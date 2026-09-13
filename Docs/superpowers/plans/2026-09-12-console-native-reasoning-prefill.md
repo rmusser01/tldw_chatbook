@@ -572,6 +572,9 @@ identity source remains gated.
 **Files:**
 - Extend `tldw_chatbook/LLM_Calls/reasoning_prefill.py`, introduced in Task 3.
 - Modify `Chat/console_provider_gateway.py` at `prepare_chat_request`, `_stream_generic_chat`, `_chat_api_kwargs_from_prepared`, `LLM_Calls/LLM_API_Calls.py` at `chat_with_deepseek`, and `Chat/Chat_Functions.py::chat_api_call`/its parameter map for common caller propagation.
+- Extend `Chat/console_prepared_request.py` with repr-redacted native snapshot/capability and use its central serializer for the native final messages and accounting; retain one immutable payload owner.
+- Modify only the direct native handoff in `Chat/console_chat_controller.py::_run_direct_provider_reply`: pass the accepted response-prefill explicitly and bypass the legacy answer-prefix append when the native serializer owns both fields. Output attribution and tool replay remain Task 6.
+- Extend `Chat/console_trace_final_values.py` only for independent seeded endpoint/API-mode reconstruction. Verify projected native messages using existing capture provenance, then attach typed native ownership at runtime immediately before the common caller; never persist snapshot/capability/slot metadata.
 - Modify `LLM_Calls/hosted_chat.py` only if this execution route uses its allowlists; test the actual route rather than an unused sibling.
 - Create `Tests/LLM_Calls/test_deepseek_reasoning_prefill.py`.
 
@@ -580,7 +583,7 @@ The capability's DeepSeek candidate wire format is `deepseek_prefix`. The exact
 supported models, echo mode, tools, and simultaneous response-prefill combinations
 are evidence-backed records added only by Task 8.
 
-- [ ] **1. Write red tests at both the pure projection and real transport call.**
+- [x] **1. Write red tests at both the pure projection and real transport call.**
 
 ```python
 from tldw_chatbook.Chat.reasoning_prefill import PrefillValue, PrefillSnapshot, PrefillTarget, PrefillCapability
@@ -613,8 +616,8 @@ def test_deepseek_prefix_is_one_native_assistant_message():
   identity, redirect refusal, and a destination change between queue acceptance
   and dispatch. Each negative case must show zero contact with the replacement
   destination, with an unchanged-target successful control.
-- [ ] **2. Run red:** `.venv/bin/python -m pytest Tests/LLM_Calls/test_deepseek_reasoning_prefill.py -q`.
-- [ ] **3. Implement the native branch and final-wire propagation.**
+- [x] **2. Run red:** `.venv/bin/python -m pytest Tests/LLM_Calls/test_deepseek_reasoning_prefill.py -q`.
+- [x] **3. Implement the native branch and final-wire propagation.**
 
 ```python
 def deepseek_prefix_message(seed, response_prefill=None):
@@ -630,8 +633,8 @@ def deepseek_prefix_message(seed, response_prefill=None):
   module exists. Verify the final stream and non-stream response retain reasoning
   for Task 6. Keep Responses mode Unverified unless its independent native
   contract is implemented and qualified; do not reuse the Chat payload shape.
-- [ ] **4. Run green**, `Tests/LLM_Calls/test_hosted_chat.py`, and the existing affected gateway tests selected by the new keyword's call sites. Run scoped Ruff. No live provider call is needed for this candidate task.
-- [ ] **5. Commit** with message `feat: add gated DeepSeek reasoning prefix transport`.
+- [x] **4. Run green**, `Tests/LLM_Calls/test_hosted_chat.py`, and the existing affected gateway tests selected by the new keyword's call sites. Run scoped Ruff. No live provider call is needed for this candidate task.
+- [x] **5. Commit** with message `feat: add gated DeepSeek reasoning prefix transport`.
 
 ## Task 5: Local template-qualified native prefix projection
 
@@ -719,6 +722,7 @@ def vllm_continuation_fields() -> dict[str, bool]:
 - Modify `Chat/console_agent_bridge.py` (`_StreamingModelAdapter` and `run_reply`), `Chat/console_provider_gateway.py`, `Chat/console_thinking_capture.py`, `Chat/console_thinking_history.py`, `Chat/provider_continuation.py`, and `Chat/console_history_budget.py`.
 - Modify `Chat/thinking_blocks.py` for the versioned optional replay-eligibility field and `Sync_Interop/chat_outbox_producer.py` only where its message capability/version handling changes.
 - Modify `Chat/chat_persistence_service.py:thinking_round_trip_version` (currently hard-coded to 1) and the existing exchange capability boundaries when adding version-2 support.
+- Modify the captured native routing/budget/preview gates in `Chat/console_chat_controller.py` so qualified reasoning/answer/tool combinations preserve tools; retain ordinary answer-only routing.
 - Modify `Agents/agent_service.py` only at reasoning history/counting boundaries actually used by the bridge.
 - Create `Tests/Chat/test_reasoning_prefill_tool_replay.py` and `test_reasoning_prefill_budget.py`.
 

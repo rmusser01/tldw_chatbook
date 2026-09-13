@@ -703,6 +703,11 @@ class PreparedProviderRequest:
     )
 
     live_native_custody: object | None = field(default=None, repr=False, compare=False)
+    reasoning_prefill: PrefillSnapshot | None = field(default=None, repr=False)
+    reasoning_prefill_capability: PrefillCapability | None = field(
+        default=None, repr=False
+    )
+    response_prefill: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.semantic, PreparedConsoleRequest):
@@ -756,6 +761,15 @@ class PreparedProviderRequest:
             self.semantic,
             self.wire_style,
         )
+        expected_payload, expected_messages = _project_native_messages(
+            expected_payload,
+            expected_messages,
+            self.tools,
+            self.model,
+            self.reasoning_prefill,
+            self.reasoning_prefill_capability,
+            self.response_prefill,
+        )
         object.__setattr__(
             self,
             "cache_boundary",
@@ -791,6 +805,7 @@ class PreparedProviderRequest:
                 self.wire_style,
                 system_message=self.system_message,
             )
+            expected_provenance = _native_provenance(expected_provenance, self.reasoning_prefill, self.semantic)
             if provenance != expected_provenance:
                 raise TraceProvenanceAlignmentError(
                     "trace provenance alignment mismatch: provider provenance"
@@ -1692,8 +1707,20 @@ def _count_wire(
     model: str,
     per_image_tokens: int,
     count_fn: Callable[[list[dict[str, Any]], str], int],
+    reasoning_prefill: PrefillSnapshot | None = None,
+    reasoning_prefill_capability: PrefillCapability | None = None,
+    response_prefill: str | None = None,
 ) -> int:
     _system, _payload, counted = _serialize_messages(semantic, wire_style)
+    _payload, counted = _project_native_messages(
+        _payload,
+        counted,
+        semantic.tools,
+        model,
+        reasoning_prefill,
+        reasoning_prefill_capability,
+        response_prefill,
+    )
     mutable = [thaw_json(message) for message in counted]
     total = count_fn(mutable, model)
     if semantic.tools:
@@ -1877,6 +1904,57 @@ def _account_categories(
     )
 
 
+def _project_native_messages(
+    payload: tuple[Mapping[str, Any], ...],
+    counted: tuple[Mapping[str, Any], ...],
+    tools: tuple[Mapping[str, Any], ...],
+    model: str,
+    seed: PrefillSnapshot | None,
+    capability: PrefillCapability | None,
+    response_prefill: str | None,
+) -> tuple[tuple[Mapping[str, Any], ...], tuple[Mapping[str, Any], ...]]:
+    """Project the same final native row for validation, accounting and dispatch."""
+    if seed is None:
+        if capability is not None or response_prefill is not None:
+            raise ValueError("Native prefill owner is missing.")
+        return payload, counted
+    if capability is None:
+        raise ValueError("Native prefill capability is missing.")
+    options = {}
+    if capability.target.thinking_enabled is not None:
+        options["thinking"] = {
+            "type": "enabled" if capability.target.thinking_enabled else "disabled"
+        }
+    projected = build_native_prefill_payload(
+        {"model": model, "messages": payload, "tools": tools, **options},
+        target=capability.target,
+        capability=capability,
+        seed=seed,
+        response_prefill=response_prefill,
+    )
+    native_row = freeze_json(projected["messages"][-1])
+    return (*payload, native_row), (*counted, native_row)
+
+
+def _native_provenance(
+    provenance: ProviderRequestProvenance | None,
+    seed: PrefillSnapshot | None,
+    semantic: PreparedConsoleRequest,
+) -> ProviderRequestProvenance | None:
+    """Assign authored input to the existing opt-in prefill capture category."""
+    if provenance is None or seed is None:
+        return provenance
+    assert semantic.provenance is not None
+    descriptor = ProviderArtifactTraceProvenance(
+        TraceProvenanceSource.PREFILL, semantic.provenance.capture_policy
+    )
+    return replace(
+        provenance,
+        messages=(*provenance.messages, descriptor),
+        messages_payload=(*provenance.messages_payload, descriptor),
+    )
+
+
 def prepare_provider_request(
     semantic: PreparedConsoleRequest,
     *,
@@ -1889,6 +1967,9 @@ def prepare_provider_request(
     apply_safety_window: bool = True,
     response_format: Mapping[str, Any] | None = None,
     reasoning_replay: ReasoningReplayPolicy | None = None,
+    reasoning_prefill: PrefillSnapshot | None = None,
+    reasoning_prefill_capability: PrefillCapability | None = None,
+    response_prefill: str | None = None,
 ) -> PreparedProviderRequest:
     """Window, serialize once, and account one exact provider request.
 
@@ -1906,6 +1987,9 @@ def prepare_provider_request(
         response_format: Optional structured-response configuration to freeze.
         reasoning_replay: Frozen local policy applied before serialization and
             counting; defaults to the policy already attached to ``semantic``.
+        reasoning_prefill: Accepted native input owned by this exact request.
+        reasoning_prefill_capability: Exact application-owned qualification.
+        response_prefill: Accepted answer prefix combined by the native projector.
 
     Returns:
         One immutable provider artifact whose serialized messages, ownership,
@@ -1950,6 +2034,9 @@ def prepare_provider_request(
                 model=model,
                 per_image_tokens=per_image_tokens,
                 count_fn=counter,
+                reasoning_prefill=reasoning_prefill,
+                reasoning_prefill_capability=reasoning_prefill_capability,
+                response_prefill=response_prefill,
             )
             if candidate_tokens <= ceiling:
                 best = candidate_drop
@@ -1981,6 +2068,9 @@ def prepare_provider_request(
         model=model,
         per_image_tokens=per_image_tokens,
         count_fn=counter,
+        reasoning_prefill=reasoning_prefill,
+        reasoning_prefill_capability=reasoning_prefill_capability,
+        response_prefill=response_prefill,
     )
     if final_total != accounting.total_input_tokens:
         accounting = replace(
@@ -1994,7 +2084,20 @@ def prepare_provider_request(
             ),
         )
     overflow = ceiling is not None and accounting.total_input_tokens > ceiling
+    payload, counted = _project_native_messages(
+        payload,
+        counted,
+        selected.tools,
+        model,
+        reasoning_prefill,
+        reasoning_prefill_capability,
+        response_prefill,
+    )
+    provider_provenance = _native_provenance(provider_provenance, reasoning_prefill, selected)
     return PreparedProviderRequest(
+        reasoning_prefill=reasoning_prefill,
+        reasoning_prefill_capability=reasoning_prefill_capability,
+        response_prefill=response_prefill,
         semantic=selected,
         wire_style=wire_style,
         provider=provider,

@@ -26668,10 +26668,11 @@ class ConsoleChatController:
         except KeyError:
             return self._session_closed_result()
         one_shot_used = one_shot_prefill_revision if prefill_from_one_shot else None
-        provider_messages = self._provider_messages_with_prefill(
-            provider_messages,
-            prefill,
-        )
+        if reasoning_prefill is None:
+            provider_messages = self._provider_messages_with_prefill(
+                provider_messages,
+                prefill,
+            )
         dispatch_request: Any = provider_messages
         capture_mode = capture_mode_override or ConsoleTraceCaptureMode.CAPTURE_OFF
         if capture_mode_override is None and preparation_id is not None:
@@ -26694,7 +26695,7 @@ class ConsoleChatController:
                     provider_messages,
                     route=route,
                 )
-            native_options = {"reasoning_prefill": reasoning_prefill} if reasoning_prefill is not None else {}
+            native_options = {"reasoning_prefill": reasoning_prefill, "response_prefill": prefill} if reasoning_prefill is not None else {}
             dispatch_request = prepare_request(
                 resolution,
                 preparation_input,
@@ -26961,6 +26962,7 @@ class ConsoleChatController:
             }
             if reasoning_prefill is not None:
                 gateway_options["reasoning_prefill"] = reasoning_prefill
+                gateway_options["response_prefill"] = prefill
             provider_stream = self.provider_gateway.stream_chat(
                 resolution,
                 dispatch_request,

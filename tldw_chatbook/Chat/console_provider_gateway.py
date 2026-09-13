@@ -42,6 +42,11 @@ from tldw_chatbook.Chat.reasoning_prefill import (
 from tldw_chatbook.Chat.provider_endpoint_contract import (
     normalize_provider_key_for_contract,
 )
+from tldw_chatbook.LLM_Calls.reasoning_prefill import (
+    deepseek_prefill_target,
+    prefill_target_from_endpoint,
+    resolve_native_prefill,
+)
 from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill, prefill_target_from_endpoint
 from tldw_chatbook.Provider_Contract import (
     ChatAuthenticationError,
@@ -3893,6 +3898,7 @@ class ConsoleProviderGateway:
         messages: list[Mapping[str, Any]] | PreparedConsoleRequest,
         *,
         reasoning_prefill: PrefillSnapshot | None = None,
+        response_prefill: str | None = None,
         tools: list[Mapping[str, Any]] | None = None,
         context_window_override_tokens: int | None = None,
         apply_safety_window: bool = True,
@@ -3915,6 +3921,8 @@ class ConsoleProviderGateway:
             self,
             resolution,
             messages,
+            reasoning_prefill=reasoning_prefill,
+            response_prefill=response_prefill,
             tools=tools,
             context_window_override_tokens=context_window_override_tokens,
             apply_safety_window=apply_safety_window,
@@ -6085,6 +6093,7 @@ class ConsoleProviderGateway:
         signals: _ProviderStreamSignals | None = None,
         *,
         reasoning_prefill: PrefillSnapshot | None = None,
+        response_prefill: str | None = None,
         route: ConsoleRequestRoute | None = None,
         route_actor_id: str | None = None,
         route_chain_id: str | None = None,
@@ -6114,10 +6123,6 @@ class ConsoleProviderGateway:
             passed and the provider returned native tool-calls -- a final
             ``ProviderToolCalls``.
         """
-        if reasoning_prefill is not None:
-            raise PrefillUnsupportedError(
-                "Native reasoning prefill transport is not qualified."
-            )
 
         from tldw_chatbook.Chat.console_voice_trace_gateway import (
             ProvisionalTraceAttempt,
@@ -6212,12 +6217,23 @@ class ConsoleProviderGateway:
                     resolution,
                     messages,
                     tools=tools,
+                    reasoning_prefill=reasoning_prefill,
+                    response_prefill=response_prefill,
                     route=route,
                     route_actor_id=route_actor_id,
                     route_chain_id=route_chain_id,
                     capture_mode=capture_mode,
                 )
             )
+            if (
+                reasoning_prefill is not None
+                and prepared.reasoning_prefill != reasoning_prefill
+            ):
+                raise PrefillUnsupportedError(
+                    "Native prefill does not match the prepared request."
+                )
+            if prepared.reasoning_prefill is not None:
+                self._chat_api_kwargs_from_prepared(resolution, prepared)
             if automatic is not None:
                 prepared = _cap_automatic_prepared(prepared, resolution.max_tokens)
             if isinstance(messages, PreparedProviderRequest) and tools is not None:
@@ -7072,6 +7088,7 @@ class ConsoleProviderGateway:
         def consume_provider() -> None:
             try:
                 kwargs = self._chat_api_kwargs_from_prepared(resolution, request)
+                native_owner = kwargs.pop("native_prefill_request", None)
                 kwargs = self._trace_surface_kwargs(trace_call_boundary, kwargs)
                 provenance = request.provenance
                 fallback_shadow: dict[str, Any] = {}
@@ -7202,6 +7219,8 @@ class ConsoleProviderGateway:
                     return
                 try:
                     _check_automatic_dispatch()
+                    if native_owner is not None:
+                        kwargs["native_prefill_request"] = native_owner
                     response = self._enter_provider_adapter(
                         admission,
                         self._chat_api_call,
@@ -7971,6 +7990,27 @@ class ConsoleProviderGateway:
                     "console_clean_history_cache_unavailable",
                     labels={"reason": "adapter_capability_or_mapping"},
                 )
+        if request.reasoning_prefill is not None:
+            if (resolution.execution_key or resolution.provider) != "deepseek":
+                raise PrefillUnsupportedError("Native prefill provider changed.")
+            capability = request.reasoning_prefill_capability
+            current_target = deepseek_prefill_target(
+                request_url=resolution.base_url.rstrip("/") + "/chat/completions",
+                model=resolution.model or "",
+                api_mode=resolution.api_mode,
+                effort=(
+                    resolution.thinking_effort
+                    if resolution.thinking_effort is not None
+                    else resolution.reasoning_effort
+                ),
+                tools_enabled=bool(request.tools),
+                response_prefill=bool(request.response_prefill),
+            )
+            if capability is None or capability.target != current_target:
+                raise PrefillUnsupportedError("Native prefill destination changed.")
+            kwargs["native_prefill_request"] = request
+            kwargs["api_base_url"] = resolution.base_url
+            kwargs["api_mode"] = resolution.api_mode or "chat_completions"
         local = supports_local_reasoning(
             resolution.execution_key or resolution.provider, resolution.model or ""
         )

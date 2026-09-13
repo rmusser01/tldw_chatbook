@@ -439,6 +439,11 @@ PROVIDER_PARAM_MAP = {
         "reasoning_effort": "reasoning_effort",
         "api_mode": "api_mode",
         "api_key": "api_key",
+        "api_base_url": "api_base_url",
+        "api_mode": "api_mode",
+        "native_prefill_request": "native_prefill_request",
+        "thinking_effort": "thinking_effort",
+        "reasoning_effort": "reasoning_effort",
         "messages_payload": "input_data",
         "temp": "temp",  # generic name is 'temp' — 'temperature' was a dead key (temp silently dropped)
         "system_message": "system_message",
@@ -1184,6 +1189,7 @@ def chat_api_call(
     console_cache_boundary: "ConsoleCacheBoundary | None" = None,
     api_key_resolved: bool | None = None,
     chat_template_kwargs: dict[str, Any] | None = None,
+    native_prefill_request: Any = None,
 ):
     """
     Acts as a unified dispatcher to call various LLM API providers.
@@ -1198,6 +1204,7 @@ def chat_api_call(
         messages_payload: A list of message objects (OpenAI format: `{'role': ..., 'content': ...}`)
                           representing the conversation history and current user message.
         api_base_url: Optional request-pinned provider endpoint override.
+        native_prefill_request: Runtime-only immutable native request owner.
         api_mode: Optional provider-specific external API mode. Only mapped
             providers receive this value.
         api_key: The API key for the specified provider.
@@ -1263,6 +1270,10 @@ def chat_api_call(
         raise ChatConfigurationError(
             "Native response-rule helpers are unavailable for this provider."
         )
+    if native_prefill_request is not None and endpoint_lower != "deepseek":
+        from tldw_chatbook.Chat.reasoning_prefill import PrefillUnsupportedError
+
+        raise PrefillUnsupportedError("Native prefill provider changed.")
     # TASK-17165: never echo the raw value -- these two fire on EVERY call,
     # not just failures, and the label additionally lands in exported
     # metrics (where it is also an unbounded-cardinality hazard).
