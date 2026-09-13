@@ -229,6 +229,23 @@ def prepare_chat_request(
             capture_mode=capture_mode,
         )
 
+    local_groups = (
+        tuple(
+            group
+            for unit in semantic.compactable
+            for group in unit.continuation_groups
+        )
+        + semantic.active_continuation_groups
+    )
+    if any(group.checkpoint.schema_version == 4 for group in local_groups):
+        self._validate_local_continuations(
+            local_groups,
+            self._local_prefill_target(
+                resolution, tools_enabled=bool(semantic.tools)
+            ),
+            resolution.base_url,
+        )
+
     native_host._validate_request_trace_binding(
         semantic,
         route=route,

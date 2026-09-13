@@ -168,6 +168,7 @@ class ThinkingCapture:
                 source_format=event.source_format,
                 status="complete",
                 text=event.text,
+                prefill_replay_eligible=event.prefill_replay_eligible,
             )
             self._install((*self._blocks, candidate))
         elif isinstance(current, DisplayableThinkingBlock) and (

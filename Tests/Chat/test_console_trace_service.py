@@ -5066,3 +5066,187 @@ def test_durable_prefix_match_accepts_bytes_stored_under_credentials_v1() -> Non
         matches(projected(CREDENTIAL_FILTER_VERSION), value),
         matches(projected("credentials-v1"), other),
     ) == (True, True, False)
+
+
+def test_native_continuation_replay_round_trips_as_message_artifact(db, repository):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_trace_native_reader import ConsoleTraceNativeReader
+
+    owner_id, segment_id = _owned_segment(db, repository)
+    owner = repository.get_owner(db.get_connection().cursor(), owner_id)
+    source = SavedRevisionTraceProvenance(
+        _revision(db, repository, owner.conversation_id, content="answer")
+    )
+    artifact = ProviderArtifactTraceProvenance(
+        TraceProvenanceSource.CONTINUATION, _policy()
+    )
+    attachment = DerivedTraceProvenance(
+        TraceTransformKind.CONTINUATION_ATTACHMENT, (source,), artifact=artifact
+    )
+    replay = DerivedTraceProvenance(
+        TraceTransformKind.CONTINUATION_REPLAY, (source, attachment), artifact=artifact
+    )
+    provenance = _provenance((replay,))
+    rows = [
+        {
+            "role": "assistant",
+            "content": "answer",
+            "reasoning_content": "literal seed plus generated",
+        }
+    ]
+    service = ConsoleTraceService(repository)
+    with db.transaction() as cursor:
+        persisted = _persist(
+            service,
+            cursor,
+            owner_id=owner_id,
+            segment_id=segment_id,
+            provenance=provenance,
+            bundle=_available_bundle(provenance, messages=rows),
+        )
+        call = SimpleNamespace(
+            surface_node_id=persisted.surface_head_id,
+            request_header_id=persisted.header.header_id,
+            segment_id=segment_id,
+            policy_id=artifact.policy.policy_id,
+        )
+        reader = ConsoleTraceNativeReader(db, repository=repository, service=service)
+        restored, omissions = reader._reconstruct_request(cursor, call)
+        node = repository.get_surface_node(cursor, persisted.surface_head_id)
+        key = service._reference_key(cursor, replay, rows[0])
+        assert key == ("message", "artifact", node.artifact_id)
+        assert service._surface_reference_matches(cursor, node, replay, rows[0])
+        assert service._durable_reference_matches(
+            cursor, replay, rows[0], key, {key: rows[0]}, owner_id=owner_id
+        )
+        assert (
+            service._reference(
+                cursor, owner_id=owner_id, descriptor=replay, value=rows[0]
+            )[1].content_id
+            == node.artifact_id
+        )
+        # The prior reader consumes the unchanged generic message artifact;
+        # the new in-memory transform is never required to decode it.
+        import subprocess
+        from pathlib import Path
+        from types import ModuleType
+
+        old = ModuleType("prior_native_reader")
+        source_text = subprocess.check_output(
+            [
+                "git",
+                "show",
+                "5deb9ecc1b:tldw_chatbook/Chat/console_trace_native_reader.py",
+            ],
+            cwd=Path(__file__).resolve().parents[2],
+            text=True,
+        )
+        exec(compile(source_text, "prior_native_reader.py", "exec"), old.__dict__)  # noqa: S102 -- fixed reviewed repository revision compatibility test
+        old_request, old_omissions = old.ConsoleTraceNativeReader(
+            db, repository=repository, service=service
+        )._reconstruct_request(cursor, call)
+        assert old_request == restored
+        assert old_omissions == omissions
+    assert restored["messages_payload"] == rows
+    assert "provider_continuations" not in restored
+    assert omissions == ()
+
+
+def test_native_replay_private_policy_preserves_provider_body_and_stores_only_omission(
+    db, repository
+):
+    from tldw_chatbook.Chat.console_trace_custom_pii import (
+        CUSTOM_PII_RULESET_UNAVAILABLE,
+    )
+
+    owner_id, segment_id = _owned_segment(db, repository)
+    policy = FrozenTracePolicy(new_opaque_id(), "credentials-v1", True, new_opaque_id())
+    source = ProviderArtifactTraceProvenance(TraceProvenanceSource.TOOL_CALL, policy)
+    artifact = ProviderArtifactTraceProvenance(
+        TraceProvenanceSource.CONTINUATION, policy
+    )
+    attachment = DerivedTraceProvenance(
+        TraceTransformKind.CONTINUATION_ATTACHMENT, (source,), artifact=artifact
+    )
+    replay = DerivedTraceProvenance(
+        TraceTransformKind.CONTINUATION_REPLAY, (source, attachment), artifact=artifact
+    )
+    rows = [
+        {"role": "assistant", "content": "", "reasoning_content": "PRIVATE-SEED-CANARY"}
+    ]
+    provenance = _provenance((replay,))
+    bundle = _available_bundle(provenance, messages=rows)
+    service = ConsoleTraceService(repository)
+    with db.transaction() as cursor:
+        persisted = _persist(
+            service,
+            cursor,
+            owner_id=owner_id,
+            segment_id=segment_id,
+            provenance=provenance,
+            bundle=bundle,
+        )
+        node = repository.get_surface_node(cursor, persisted.surface_head_id)
+        value = repository.get_artifact(cursor, node.artifact_id)
+        assert json.loads(value.sanitized_bytes) == {
+            "omitted": CUSTOM_PII_RULESET_UNAVAILABLE
+        }
+        all_bytes = b"".join(
+            bytes(row[0])
+            for row in cursor.execute(
+                "SELECT sanitized_bytes FROM console_trace_artifacts"
+            )
+        )
+    assert b"PRIVATE-SEED-CANARY" not in all_bytes
+    assert rows[0]["reasoning_content"] == "PRIVATE-SEED-CANARY"
+
+
+def test_native_replay_runtime_guidance_never_promotes_omitted_project_body(
+    db, repository
+):
+    owner_id, segment_id = _owned_segment(db, repository)
+    policy = _policy()
+    source = ProviderArtifactTraceProvenance(TraceProvenanceSource.TOOL_RESULT, policy)
+    artifact = ProviderArtifactTraceProvenance(
+        TraceProvenanceSource.CONTINUATION, policy
+    )
+    attachment = DerivedTraceProvenance(
+        TraceTransformKind.CONTINUATION_ATTACHMENT, (source,), artifact=artifact
+    )
+    replay = DerivedTraceProvenance(
+        TraceTransformKind.CONTINUATION_REPLAY, (source, attachment), artifact=artifact
+    )
+    omitted = OmittedTraceProvenance(
+        TraceProvenanceSource.PROJECT_INSTRUCTION,
+        TraceOmissionReason.SOURCE_UNAVAILABLE,
+    )
+    guidance = DerivedTraceProvenance(
+        TraceTransformKind.RUNTIME_GUIDANCE, (replay, omitted)
+    )
+    provenance = _provenance((guidance,))
+    rows = [
+        {
+            "role": "tool",
+            "content": "result\n\n[Runtime guidance]\nPROJECT-INSTRUCTION-CANARY",
+        }
+    ]
+    service = ConsoleTraceService(repository)
+    with db.transaction() as cursor:
+        persisted = _persist(
+            service,
+            cursor,
+            owner_id=owner_id,
+            segment_id=segment_id,
+            provenance=provenance,
+            bundle=_available_bundle(provenance, messages=rows),
+        )
+        node = repository.get_surface_node(cursor, persisted.surface_head_id)
+        assert node.reference_kind == "omission"
+        all_bytes = b"".join(
+            bytes(row[0])
+            for row in cursor.execute(
+                "SELECT sanitized_bytes FROM console_trace_artifacts"
+            )
+        )
+    assert b"PROJECT-INSTRUCTION-CANARY" not in all_bytes

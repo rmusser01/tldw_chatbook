@@ -113,6 +113,31 @@ projection must enforce these capabilities before enqueue or partial mutation.
 An older peer leaves incompatible intent pending; it never receives a lossy
 downgrade. Ordinary thinking without the new semantics remains canonical v1.
 
+## Required replay projection and provenance
+
+The existing prepared-request serializer owns native required replay on the wire.
+A pure projection within each existing semantic unit returns rows and their exact
+original source-index groups, together with IDs of the owners actually projected.
+It validates the canonical owner and ordered tool contents, then composes the
+same mapping with existing runtime-guidance transformations for capture. Each
+rewritten row retains the causal source and protected continuation attachment;
+no separate payload owner or synthetic provenance is introduced. Required bytes
+are counted on that final wire once, and trimming removes their whole existing
+conversation unit. A repeated tool ID in another owner is not authority to match
+or overwrite its reasoning.
+The typed `CONTINUATION_REPLAY` provenance transform has one or two exact
+source-row descriptors followed by exactly one `CONTINUATION_ATTACHMENT`, whose
+sole owner matches a source. Its artifact is `CONTINUATION`. The last source
+supplies the rewritten row's category; admission still traverses every source
+and attachment. Existing `MESSAGE_REWRITE` restrictions remain unchanged.
+The replayed row uses the existing persisted `message` component so native
+readers reconstruct it as a wire message, while its in-memory artifact policy
+and admission source remain `CONTINUATION`. The actual checkpoint attachment
+keeps its separate continuation component. All reference creation and matching
+use the same component classification. Generic artifact reconstruction and
+reuse must prove compatibility; excluded causal input cannot be promoted into
+the new message artifact.
+
 ## Alternatives considered
 
 | Alternative | Reason rejected |

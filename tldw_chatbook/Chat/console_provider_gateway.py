@@ -39,6 +39,7 @@ from tldw_chatbook.Chat.reasoning_prefill import (
     PrefillCapability,
     PrefillUnsupportedError,
 )
+from tldw_chatbook.Chat.reasoning_prefill_output import PrefillOutputProjector
 from tldw_chatbook.Chat.provider_endpoint_contract import (
     normalize_provider_key_for_contract,
 )
@@ -165,6 +166,7 @@ from tldw_chatbook.Chat.console_history_budget import (
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     project_provider_continuation,
     ContinuationRestoreTarget,
+    NativeContinuationTarget,
     ProviderContinuationCheckpoint,
     validate_continuation_restore as validate_continuation_restore,
 )
@@ -669,6 +671,7 @@ class ProviderThinkingDelta:
     model: str
     protocol: str
     source_format: str
+    prefill_replay_eligible: bool = True
 
     def __init__(
         self,
@@ -677,6 +680,7 @@ class ProviderThinkingDelta:
         model: str,
         protocol: str,
         source_format: str,
+        prefill_replay_eligible: bool = True,
     ) -> None:
         # Initialize only content-free state before validation so a rejected
         # identity cannot survive through constructor traceback locals.
@@ -686,7 +690,8 @@ class ProviderThinkingDelta:
         object.__setattr__(self, "protocol", "")
         object.__setattr__(self, "source_format", "")
         valid = (
-            _is_valid_provider_thinking_text(text)
+            type(prefill_replay_eligible) is bool
+            and _is_valid_provider_thinking_text(text)
             and _is_valid_provider_thinking_identity(provider)
             and _is_valid_provider_thinking_identity(model)
             and _is_valid_provider_thinking_identity(protocol)
@@ -695,6 +700,7 @@ class ProviderThinkingDelta:
         if not valid:
             del text, provider, model, protocol, source_format
             raise ValueError("Invalid provider thinking event.")
+        object.__setattr__(self, "prefill_replay_eligible", prefill_replay_eligible)
         object.__setattr__(self, "text", text)
         object.__setattr__(self, "provider", provider)
         object.__setattr__(self, "model", model)
@@ -2356,6 +2362,116 @@ class ProviderToolCalls:
     metadata: ProviderTurnMetadata | None = field(default=None, repr=False)
 
 
+class _NativePrefillCallOutput:
+    """One completed native call's generated display and protected tool record."""
+
+    def __init__(
+        self, prepared: PreparedProviderRequest, resolution: ConsoleProviderResolution
+    ):
+        active = [
+            group.checkpoint
+            for group in prepared.continuation_groups
+            if group.checkpoint.state == "active"
+        ]
+        if len(active) > 1:
+            raise ContinuationConflictError("Multiple active continuation owners.")
+        self.current = active[0] if active else None
+        self.enabled = prepared.reasoning_prefill is not None or (
+            self.current is not None
+            and self.current.provider in {"llama_cpp", "deepseek"}
+        )
+        self.projector = None
+        native_target = self.current.native_target if self.current else None
+        if prepared.reasoning_prefill is not None:
+            capability = prepared.reasoning_prefill_capability
+            assert capability is not None
+            self.projector = PrefillOutputProjector(
+                prepared.reasoning_prefill.value.text,
+                capability.echo,
+                echo_prefix_rule=capability.echo_prefix_rule,
+            )
+            if capability.target.provider == "llama_cpp":
+                native_target = NativeContinuationTarget(
+                    **{
+                        key: getattr(capability.target, key)
+                        for key in (
+                            "endpoint_key",
+                            "server_version",
+                            "template_sha256",
+                            "served_model_sha256",
+                        )
+                    }
+                )
+        self.target = ContinuationRestoreTarget(
+            provider=resolution.execution_key or resolution.provider,
+            model=resolution.model or "",
+            protocol=_thinking_protocol(resolution),
+            api_base_url=resolution.base_url,
+            native_target=native_target,
+        )
+        self.reasoning = []
+        self.answer = []
+        self.terminal = False
+
+    def feed(self, item: ProviderStreamItem) -> ProviderStreamItem | None:
+        if not self.enabled:
+            return item
+        if isinstance(item, ProviderThinkingDelta):
+            self.reasoning.append(item.text)
+            if self.projector is not None:
+                text = self.projector.feed(item.text)
+                return (
+                    replace(item, text=text, prefill_replay_eligible=False)
+                    if text
+                    else None
+                )
+        elif isinstance(item, str):
+            self.answer.append(item)
+        elif isinstance(item, ProviderToolCalls):
+            self.terminal = True
+            return replace(
+                item, metadata=self._metadata(item.tool_calls, item.metadata)
+            )
+        return item
+
+    def _metadata(
+        self, calls: tuple[dict, ...], prior: ProviderTurnMetadata | None = None
+    ) -> ProviderTurnMetadata:
+        from tldw_chatbook.Chat.provider_continuation import (
+            build_native_tool_continuation,
+        )
+
+        if self.projector is not None:
+            self.projector.finish()
+        candidate = build_native_tool_continuation(
+            current=self.current,
+            target=self.target,
+            assistant_content="".join(self.answer),
+            reasoning_text=self.projector.continuation_text
+            if self.projector
+            else "".join(self.reasoning),
+            tool_calls=list(calls),
+        )
+        if prior is not None and prior.provider_continuation is not None:
+            raise ValueError("Native continuation has conflicting ownership.")
+        return ProviderTurnMetadata(
+            finish_reason=prior.finish_reason
+            if prior
+            else ("tool_calls" if calls else "stop"),
+            provider_continuation=candidate,
+            usage=prior.usage if prior else None,
+        )
+
+    def finish(self) -> ProviderToolCalls | None:
+        if not self.enabled:
+            return None
+        if self.projector is not None:
+            self.projector.finish()
+        if not self.terminal and self.current is not None:
+            return ProviderToolCalls((), metadata=self._metadata(()))
+        return None
+
+
 ProviderStreamItem = (
     str
     | ProviderToolCalls
@@ -2674,9 +2790,16 @@ _local_reasoning_sink: ContextVar[Callable[[Mapping[str, Any]], bool] | None] = 
 
 
 def _structured_local_thinking(
-    item: Mapping[str, Any], *, provider: str, model: str, protocol: str
+    item: Mapping[str, Any],
+    *,
+    provider: str,
+    model: str,
+    protocol: str,
+    native_deepseek: bool = False,
 ) -> ProviderThinkingDelta | None:
-    if not supports_local_reasoning(provider, model) or "kimi" in model.lower():
+    if not (native_deepseek and provider == "deepseek") and (
+        not supports_local_reasoning(provider, model) or "kimi" in model.lower()
+    ):
         return None
     choices = item.get("choices")
     if (
@@ -2817,7 +2940,7 @@ class _ToolCallAccumulator:
     def __init__(self) -> None:
         self._by_index: dict[int, dict] = {}
 
-    def feed_payload(self, payload: Any) -> None:
+    def feed_payload(self, payload: Any, *, native: bool = False) -> None:
         if not isinstance(payload, Mapping):
             return
         choices = payload.get("choices")
@@ -2826,6 +2949,17 @@ class _ToolCallAccumulator:
         first = choices[0]
         if not isinstance(first, Mapping):
             return
+        if native:
+            for key in ("message", "delta"):
+                row = first.get(key)
+                calls = row.get("tool_calls") if isinstance(row, Mapping) else None
+                if calls is not None and (
+                    not isinstance(calls, list)
+                    or any(not isinstance(call, Mapping) for call in calls)
+                ):
+                    raise ChatProviderError(
+                        "Native local tool response is invalid.", provider="llama_cpp"
+                    )
         message = first.get("message")
         if isinstance(message, Mapping):
             for i, raw in enumerate(message.get("tool_calls") or []):
@@ -2871,6 +3005,31 @@ class _ToolCallAccumulator:
         for key in _PRESERVED_FRAGMENT_EXTRAS:
             if key in fragment and fragment[key] is not None:
                 entry[key] = fragment[key]
+
+    def validated_native_calls(self) -> tuple[dict, ...]:
+        """Refuse incomplete native output instead of treating it as empty."""
+        calls = self.calls()
+        valid = len(calls) == len(self._by_index)
+        ids = set()
+        for call in calls:
+            valid = (
+                valid
+                and bool(call["id"])
+                and call["id"] not in ids
+                and call["type"] == "function"
+            )
+            ids.add(call["id"])
+            try:
+                arguments = json.loads(call["function"]["arguments"])
+            except (ValueError, TypeError):
+                valid = False
+            else:
+                valid = valid and isinstance(arguments, dict)
+        if not valid:
+            raise ChatProviderError(
+                "Native local tool response is invalid.", provider="llama_cpp"
+            )
+        return calls
 
     def calls(self) -> tuple[dict, ...]:
         # Numeric index order, not first-seen order: the provider's index
@@ -3083,22 +3242,29 @@ def build_llamacpp_chat_payload(
         }
     if native_prefill_request is not None:
         owner = native_prefill_request
-        if (
+        if payload["messages"] != [thaw_json(row) for row in owner.messages] or (
             owner.reasoning_prefill is None
-            or owner.reasoning_prefill_capability is None
-            or payload["messages"] != [thaw_json(row) for row in owner.messages]
+            and not any(
+                group.checkpoint.schema_version == 4
+                for group in owner.continuation_groups
+            )
         ):
             raise PrefillUnsupportedError(
                 "Native local prefill owner does not match messages."
             )
-        payload["messages"] = payload["messages"][:-1]
-        payload = build_native_prefill_payload(
-            payload,
-            target=owner.reasoning_prefill_capability.target,
-            capability=owner.reasoning_prefill_capability,
-            seed=owner.reasoning_prefill,
-            response_prefill=owner.response_prefill,
-        )
+        if owner.tools:
+            payload["tools"] = thaw_json(owner.tools)
+        if owner.reasoning_prefill is not None:
+            if owner.reasoning_prefill_capability is None:
+                raise PrefillUnsupportedError("Native local capability is unavailable.")
+            payload["messages"] = payload["messages"][:-1]
+            payload = build_native_prefill_payload(
+                payload,
+                target=owner.reasoning_prefill_capability.target,
+                capability=owner.reasoning_prefill_capability,
+                seed=owner.reasoning_prefill,
+                response_prefill=owner.response_prefill,
+            )
     return payload
 
 
@@ -3973,6 +4139,19 @@ class ConsoleProviderGateway:
             response_prefill=response_prefill,
         )
 
+    @staticmethod
+    def expand_provider_continuation(
+        checkpoint: ProviderContinuationCheckpoint,
+    ) -> list[dict]:
+        """Recover exact native tool rows; runtime owns pending-call admission."""
+        from tldw_chatbook.Chat.provider_continuation import continuation_round_messages
+
+        if checkpoint.provider not in {"llama_cpp", "deepseek"}:
+            raise ContinuationConflictError(
+                "Continuation replay support is unavailable."
+            )
+        return continuation_round_messages(checkpoint.rounds, require_results=False)
+
     def _validate_local_native_owner(
         self,
         owner: PreparedProviderRequest | None,
@@ -3998,11 +4177,41 @@ class ConsoleProviderGateway:
             tools_enabled=bool(owner.tools),
             response_prefill=bool(owner.response_prefill),
         )
-        if (
+        if owner.reasoning_prefill is not None and (
             owner.reasoning_prefill_capability is None
             or current != owner.reasoning_prefill_capability.target
         ):
             raise PrefillUnsupportedError("Native local prefill destination changed.")
+        self._validate_local_continuations(owner.continuation_groups, current, base_url)
+
+    @staticmethod
+    def _validate_local_continuations(
+        groups, current: PrefillTarget, base_url: str
+    ) -> None:
+        for group in groups:
+            if group.checkpoint.schema_version != 2:
+                continue
+            native_target = NativeContinuationTarget(
+                **{
+                    key: getattr(current, key)
+                    for key in (
+                        "endpoint_key",
+                        "server_version",
+                        "template_sha256",
+                        "served_model_sha256",
+                    )
+                }
+            )
+            validate_continuation_restore(
+                group.checkpoint,
+                ContinuationRestoreTarget(
+                    provider=current.provider,
+                    model=current.model,
+                    protocol=current.api_mode,
+                    api_base_url=base_url,
+                    native_target=native_target,
+                ),
+            )
 
     def _native_prefill_target(
         self,
@@ -5355,6 +5564,7 @@ class ConsoleProviderGateway:
             if thinking_stream_disposition == "displayable"
             else None
         )
+        tool_accumulator = _ToolCallAccumulator() if payload.get("tools") else None
         emitted_content = False
         received_content = False
         stream_error: Exception | None = None
@@ -5401,6 +5611,29 @@ class ConsoleProviderGateway:
                         raise
                     self._note_provider_outcome(_trace_signals, None)
                     async for line in response.aiter_lines():
+                        decoded = _decode_stream_item(line)
+                        if (
+                            native_prefill_request is not None
+                            and isinstance(decoded, Mapping)
+                            and decoded.get("error") is not None
+                        ):
+                            raise ChatProviderError(
+                                "Native local provider request failed.",
+                                provider=provider,
+                            )
+                        if (
+                            native_prefill_request is not None
+                            and line.startswith("data:")
+                            and line[5:].strip() not in {"", "[DONE]"}
+                            and not isinstance(decoded, Mapping)
+                        ):
+                            raise ChatProviderError(
+                                "Native local response is invalid.", provider=provider
+                            )
+                        if tool_accumulator is not None:
+                            tool_accumulator.feed_payload(
+                                decoded, native=native_prefill_request is not None
+                            )
                         _check_automatic_dispatch()
                         if line.startswith("data:"):
                             # Parse independent of call_signals: the console
@@ -5487,6 +5720,19 @@ class ConsoleProviderGateway:
         # with a failed transport must not automatically inject the seed again.
         if native_prefill_request is not None and stream_error is not None:
             raise stream_error
+        if (
+            stream_error is None
+            and tool_accumulator is not None
+            and native_prefill_request is not None
+        ):
+            tool_accumulator.validated_native_calls()
+        if (
+            stream_error is None
+            and tool_accumulator is not None
+            and tool_accumulator.calls()
+        ):
+            yield ProviderToolCalls(tool_accumulator.calls())
+            return
         if emitted_content:
             return
         if received_content:
@@ -5771,6 +6017,16 @@ class ConsoleProviderGateway:
                     )
                     raise
                 self._note_provider_outcome(_trace_signals, None)
+                response.raise_for_status()
+                if native_prefill_request is not None:
+                    decoded = response.json()
+                    if (
+                        isinstance(decoded, Mapping)
+                        and decoded.get("error") is not None
+                    ):
+                        raise ChatProviderError(
+                            "Native local provider request failed.", provider=provider
+                        )
                 if call_signals is not None:
                     payload_response = response.json()
                     if isinstance(payload_response, Mapping):
@@ -5805,6 +6061,20 @@ class ConsoleProviderGateway:
                     if thinking_stream_disposition == "displayable"
                     else _LocalCompletionResult(items=(content,) if content else ())
                 )
+                if payload.get("tools"):
+                    accumulator = _ToolCallAccumulator()
+                    accumulator.feed_payload(
+                        response.json(), native=native_prefill_request is not None
+                    )
+                    if native_prefill_request is not None:
+                        accumulator.validated_native_calls()
+                    if accumulator.calls():
+                        result = _LocalCompletionResult(
+                            items=(
+                                *result.items,
+                                ProviderToolCalls(accumulator.calls()),
+                            )
+                        )
                 if include_thinking_events:
                     return result
                 if result.capture_failed:
@@ -6450,6 +6720,20 @@ class ConsoleProviderGateway:
                 raise PrefillUnsupportedError(
                     "Native prefill does not match the prepared request."
                 )
+            native_output = _NativePrefillCallOutput(prepared, resolution)
+            local_protected_owner = (
+                prepared
+                if (
+                    prepared.reasoning_prefill is not None
+                    or any(
+                        group.checkpoint.schema_version == 4
+                        for group in prepared.continuation_groups
+                    )
+                )
+                else None
+            )
+            if native_output.enabled:
+                resolution = replace(resolution, local_structured_thinking=True)
             if prepared.reasoning_prefill is not None:
                 self._chat_api_kwargs_from_prepared(resolution, prepared)
             if automatic is not None:
@@ -6586,7 +6870,7 @@ class ConsoleProviderGateway:
 
             if (
                 resolution.provider in {"llama_cpp", "local_llamacpp"}
-                and not prepared.tools
+                and (not prepared.tools or local_protected_owner is not None)
             ):
                 wire_messages = [thaw_json(item) for item in prepared.messages]
 
@@ -6672,9 +6956,7 @@ class ConsoleProviderGateway:
                 verified_bundle: ProviderRequestShadowBundle | None = None
                 if capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON:
                     verified_wire = build_llamacpp_chat_payload(
-                        native_prefill_request=(
-                            prepared if prepared.reasoning_prefill is not None else None
-                        ),
+                        native_prefill_request=(local_protected_owner),
                         reasoning_replay=resolution.reasoning_replay,
                         model=resolution.model,
                         messages=wire_messages,
@@ -6735,11 +7017,7 @@ class ConsoleProviderGateway:
                     try:
                         budget = CaptureBudget()
                         wire = verified_wire or build_llamacpp_chat_payload(
-                            native_prefill_request=(
-                                prepared
-                                if prepared.reasoning_prefill is not None
-                                else None
-                            ),
+                            native_prefill_request=(local_protected_owner),
                             reasoning_replay=resolution.reasoning_replay,
                             model=resolution.model,
                             messages=wire_messages,
@@ -6797,11 +7075,7 @@ class ConsoleProviderGateway:
                     # close_exchange(status="error") before it re-raises.
                     try:
                         completion_result = await self.complete_llamacpp_chat(
-                            native_prefill_request=(
-                                prepared
-                                if prepared.reasoning_prefill is not None
-                                else None
-                            ),
+                            native_prefill_request=(local_protected_owner),
                             local_structured_thinking=resolution.local_structured_thinking,
                             reasoning_replay=resolution.reasoning_replay,
                             base_url=resolution.base_url,
@@ -6841,6 +7115,9 @@ class ConsoleProviderGateway:
                         _unpack_local_completion_result(completion_result)
                     )
                     for item in completion_items:
+                        item = native_output.feed(item)
+                        if item is None:
+                            continue
                         if call_signals is not None and isinstance(item, str):
                             call_signals.record_exchange_content(item)
                         observe_response(item)
@@ -6851,6 +7128,9 @@ class ConsoleProviderGateway:
                         raise ProviderThinkingCaptureError(
                             "Provider thinking capture failed."
                         )
+                    final_native = native_output.finish()
+                    if final_native is not None:
+                        yield final_native
                     completed = True
                     return
 
@@ -6971,9 +7251,7 @@ class ConsoleProviderGateway:
 
                 try:
                     async for chunk in self.stream_llamacpp_chat(
-                        native_prefill_request=(
-                            prepared if prepared.reasoning_prefill is not None else None
-                        ),
+                        native_prefill_request=(local_protected_owner),
                         local_structured_thinking=resolution.local_structured_thinking,
                         reasoning_replay=resolution.reasoning_replay,
                         base_url=resolution.base_url,
@@ -7016,6 +7294,9 @@ class ConsoleProviderGateway:
                         before_adapter=commit_llama_dispatch,
                         _trace_signals=call_signals,
                     ):
+                        chunk = native_output.feed(chunk)
+                        if chunk is None:
+                            continue
                         synthetic = (
                             call_signals.take_synthetic_pending()
                             if call_signals is not None
@@ -7040,6 +7321,9 @@ class ConsoleProviderGateway:
                     if call_signals is not None:
                         call_signals.close_exchange(status="error")
                     raise
+                final_native = native_output.finish()
+                if final_native is not None:
+                    yield final_native
                 completed = True
                 return
             if resolution.execution_key:
@@ -7061,9 +7345,12 @@ class ConsoleProviderGateway:
                             stream_fallback=retries_refused_stream(effective_resolution),
                             fallback_retry=resuming_stream_fallback,
                         ):
-                            observe_response(emission.item, synthetic=emission.synthetic)
+                            item = native_output.feed(emission.item)
+                            if item is None:
+                                continue
+                            observe_response(item, synthetic=emission.synthetic)
                             observe_emission(emission.synthetic)
-                            yield emission.item
+                            yield item
                     except _StreamFallbackRequired:
                         # The retry runs after this handler, so its own
                         # failure is not chained to the internal signal.
@@ -7094,9 +7381,16 @@ class ConsoleProviderGateway:
                             dispatch_purpose=dispatch_purpose,
                             fallback_retry=True,
                         ):
-                            observe_response(emission.item, synthetic=emission.synthetic)
+                            item = native_output.feed(emission.item)
+                            if item is None:
+                                continue
+                            observe_response(item, synthetic=emission.synthetic)
                             observe_emission(emission.synthetic)
-                            yield emission.item
+                            yield item
+                final_native = native_output.finish()
+                if final_native is not None:
+                    yield final_native
+
                 completed = True
                 return
         except Exception as exc:
@@ -7318,6 +7612,12 @@ class ConsoleProviderGateway:
                 provider=resolution.execution_key or resolution.provider,
                 model=resolution.model or "",
                 protocol=_thinking_protocol(resolution),
+                native_deepseek=request.reasoning_prefill is not None
+                or any(
+                    group.checkpoint.provider == "deepseek"
+                    and group.checkpoint.state == "active"
+                    for group in request.continuation_groups
+                ),
             )
             if event is None:
                 return False

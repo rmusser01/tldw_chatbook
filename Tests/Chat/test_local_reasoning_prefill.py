@@ -88,7 +88,10 @@ async def test_fresh_metadata_reaches_prepared_and_actual_local_wire(streaming):
                 },
             )
         posted.append(json.loads(request.content))
-        message = {"content": "done", "reasoning_content": "continued"}
+        message = {
+            "content": "done",
+            "reasoning_content": SEED.value.text + "continued",
+        }
         if posted[-1]["stream"]:
             return httpx.Response(
                 200,
@@ -162,7 +165,19 @@ async def test_identity_expiry_failure_and_replacement_refuse_old_owner(
                 else httpx.Response(200, json=props)
             )
         posts.append(request)
-        return httpx.Response(200, json={"choices": [{"message": {"content": "done"}}]})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "done",
+                            "reasoning_content": SEED.value.text + "continued",
+                        }
+                    }
+                ]
+            },
+        )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         gateway = ConsoleProviderGateway(http_client=client)
@@ -205,7 +220,19 @@ async def test_stream_fallback_preserves_same_native_owner():
         posts.append(json.loads(request.content))
         if posts[-1]["stream"]:
             return httpx.Response(200, text="data: [DONE]\n\n")
-        return httpx.Response(200, json={"choices": [{"message": {"content": "done"}}]})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "done",
+                            "reasoning_content": SEED.value.text + "continued",
+                        }
+                    }
+                ]
+            },
+        )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         gateway = ConsoleProviderGateway(http_client=client)
@@ -303,7 +330,19 @@ async def test_capture_on_retains_native_wire_and_excludes_runtime_owner():
                 },
             )
         posts.append(json.loads(request.content))
-        return httpx.Response(200, json={"choices": [{"message": {"content": "done"}}]})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "done",
+                            "reasoning_content": SEED.value.text + "continued",
+                        }
+                    }
+                ]
+            },
+        )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         gateway = ConsoleProviderGateway(
@@ -336,7 +375,7 @@ async def test_capture_on_retains_native_wire_and_excludes_runtime_owner():
                 capture_mode=ConsoleTraceCaptureMode.CAPTURE_ON,
             )
         ]
-        assert output == ["done"]
+        assert [item for item in output if isinstance(item, str)] == ["done"]
     assert len(shadows) == 1 and shadows[0].available
     captured = json.dumps(shadows[0].boundary_kwargs)
     assert "reasoning_content" in captured
@@ -640,7 +679,12 @@ async def test_success_status_provider_failures_do_not_retain_private_error_data
         if not broken[0]:
             body = {
                 "choices": [
-                    {"delta" if payload["stream"] else "message": {"content": "done"}}
+                    {
+                        "delta" if payload["stream"] else "message": {
+                            "content": "done",
+                            "reasoning_content": SEED.value.text + "continued",
+                        }
+                    }
                 ]
             }
         else:
