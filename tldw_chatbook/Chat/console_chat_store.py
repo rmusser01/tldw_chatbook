@@ -606,6 +606,24 @@ def require_thinking_persistence_support(
         )
 
 
+def require_continuation_persistence_support(
+    persistence: ConsoleChatPersistence | None,
+    *,
+    persistent: bool,
+    required_version: int = 2,
+) -> None:
+    """Refuse required local replay before a backend can lose its semantics."""
+    if not persistent or required_version == 1:
+        return
+    reader = getattr(persistence, "continuation_round_trip_version", None)
+    version = reader() if callable(reader) else None
+    if type(version) is not int or version != 2 or version < required_version:
+        raise RuntimeError(
+            "This persistent backend cannot preserve provider continuation version 2. "
+            "Upgrade it before sending."
+        )
+
+
 def _refuse_roleplay_projection_write(**_kwargs: object) -> bool:
     """Represent a missing durable projection seam in an immutable plan."""
     return False
@@ -4590,6 +4608,18 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             return
         original = message.provider_continuation
         original_json = dump_provider_continuation_json(original)
+        try:
+            require_continuation_persistence_support(
+                self.persistence,
+                persistent=True,
+                required_version=original.schema_version,
+            )
+        except RuntimeError:
+            message.provider_continuation_actions_enabled = False
+            message.provider_continuation_warning = (
+                "This backend cannot preserve provider continuation version 2."
+            )
+            return
         try:
             for _attempt in range(2):
                 observed = snapshot_reader(
@@ -17489,6 +17519,51 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             self._persist_new_message_or_defer(session_id=session_id, message=message)
             return self._snapshot(message)
 
+    def prepare_provider_continuation_resume(
+        self,
+        message_id: str,
+        *,
+        expected_message_version: int,
+        generation_token: int | None,
+    ) -> ConsoleChatMessage:
+        """Reopen the exact active owner for a replacement live answer buffer."""
+        with self._generation_owner_scope(message_id):
+            self._require_generation_attempt_locked(message_id, generation_token)
+            message = self._message_or_raise(message_id)
+            self._reject_quarantined_generation_mutation(message)
+            checkpoint = message.provider_continuation
+            if (
+                message.role is not ConsoleMessageRole.ASSISTANT
+                or checkpoint is None
+                or checkpoint.state != "active"
+                or not message.provider_continuation_actions_enabled
+                or type(expected_message_version) is not int
+                or message.provider_continuation_message_version
+                != expected_message_version
+            ):
+                raise RuntimeError("Provider continuation owner changed before resume.")
+            require_continuation_persistence_support(
+                self.persistence,
+                persistent=not self.session_is_ephemeral(
+                    self._message_session_index[message.id]
+                ),
+                required_version=checkpoint.schema_version,
+            )
+            reader = getattr(self.persistence, "get_message_version", None)
+            if (
+                not callable(reader)
+                or reader(message.persisted_message_id) != expected_message_version
+            ):
+                raise RuntimeError("Provider continuation owner changed before resume.")
+            message.content = ""
+            message.status = "pending"
+            self._begin_new_terminal_attempt(message)
+            self._stream_chunks_by_message.pop(message.id, None)
+            self._stream_materialized_counts.pop(message.id, None)
+            self._bump_message_speech_revision(message.id)
+            self._bump_payload_revision(self._message_session_index[message.id])
+            return self._snapshot(message)
+
     def prepare_message_retry(
         self,
         message_id: str,
@@ -17722,6 +17797,12 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         self._validate_generation_variant(message, current)
         self._validate_generation_variant(message, variant)
         for selected in (current, variant):
+            if selected.provider_continuation is not None:
+                require_continuation_persistence_support(
+                    self.persistence,
+                    persistent=self.persistence is not None,
+                    required_version=selected.provider_continuation.schema_version,
+                )
             raw = dump_thinking_blocks_json(selected.thinking)
             if raw is not None and json.loads(raw)["version"] == 2:
                 require_thinking_persistence_support(
@@ -21412,6 +21493,10 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         )
 
         checkpoint, content = continuation_event_value(message, event)
+        checkpoint, content = self._continuation_event_value(message, event)
+        require_continuation_persistence_support(
+            persistence, persistent=True, required_version=checkpoint.schema_version
+        )
         session_id = self._message_session_index.get(message.id)
         if session_id is None:
             raise RuntimeError("Durable continuation owner is unavailable.")

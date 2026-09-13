@@ -348,7 +348,7 @@ async def test_gateway_shared_raw_owner_marker_attaches_continuation_and_thinkin
             "rounds": [
                 {
                     "assistant_content": "visible answer",
-                    "reasoning_blocks": [],
+                    "reasoning_blocks": ["REQUIRED-OWNER-CANARY"],
                     "calls": [
                         {
                             "call_id": "call_shared",
@@ -406,9 +406,11 @@ async def test_gateway_shared_raw_owner_marker_attaches_continuation_and_thinkin
 
     assert [group.owner_message_id for group in prepared.continuation_groups] == ["a1"]
     assert [group.owner_message_id for group in prepared.thinking_groups] == ["a1"]
-    assert repr(prepared.messages_payload).count("SHARED-OWNER-CANARY") == 1
+    assert "SHARED-OWNER-CANARY" not in repr(prepared.messages_payload)
+    assert repr(prepared.messages_payload).count("REQUIRED-OWNER-CANARY") == 1
     assert [item async for item in gateway.stream_chat(resolution, prepared)] == ["ok"]
-    assert repr(dispatched[0]["messages_payload"]).count("SHARED-OWNER-CANARY") == 1
+    assert "SHARED-OWNER-CANARY" not in repr(dispatched[0]["messages_payload"])
+    assert repr(dispatched[0]["messages_payload"]).count("REQUIRED-OWNER-CANARY") == 1
 
 
 def test_user_edited_block_text_replays_in_original_encoding() -> None:

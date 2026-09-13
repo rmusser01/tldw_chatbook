@@ -138,6 +138,22 @@ use the same component classification. Generic artifact reconstruction and
 reuse must prove compatibility; excluded causal input cannot be promoted into
 the new message artifact.
 
+The existing runtime role boundary establishes an explicit primary-call scope;
+child scopes suspend and restore its native state. Prompt text and shared call
+counts cannot confer primary ownership. Runtime continuation events tag the
+first assistant row of the validated owner, including recovered history, and
+service preparation preserves that exact marker. Matching later tool IDs is
+insufficient to create or move native continuation ownership. These are ephemeral
+routing markers for the existing owner, not additional persisted seed state.
+
+Native agent preview uses the existing full first-request assembly before the
+common serializer. A catalog-only message/tool projection cannot claim the full
+request's estimate. Runtime-only inputs that cannot be resolved without a real
+run retain explicit preview-unavailable behavior. Detached Context transcript
+snapshots omit protected continuation bodies; the actual stored owner and its
+input-retention policy are unchanged. Native preview preparation stays disposable,
+with only content-free summaries crossing ordinary snapshot boundaries.
+
 ## Alternatives considered
 
 | Alternative | Reason rejected |
@@ -181,3 +197,5 @@ Related evidence:
 - [Thinking display and replay ownership](090-console-thinking-block-ownership-and-replay.md)
 - [Fork exclusions](334-console-chat-fork-copy-and-authority-boundary.md)
 - [Conversation settings ownership](095-conversation-owned-console-generation-settings.md)
+
+When runtime-only inputs prevent exact native agent memory preflight, automatic compaction is skipped while selected effective memory is preserved; accounting is explicitly unavailable and manual compaction refuses. Sending still uses the actual prepared request and its existing capacity check before provider dispatch. Preview availability does not itself grant or deny native support.

@@ -458,6 +458,7 @@ async def test_server_sync_service_dry_run_maps_coarse_requests_to_m1_dotted_dom
         "compatibility_flags": {
             "chat.reasoning_prefill.v1": True,
             "chat.thinking.v2": True,
+            "chat.provider_continuation.v2": True,
         },
     }
 

@@ -708,6 +708,7 @@ class LoopDeps:
     # the call (fail safe). ``None`` (the default) wires no stop at all.
     # Appended to preserve the positional constructor slots above.
     emergency_stop_refusal: Callable[[], str | None] | None = None
+    continuation_owner_key: str | None = None
 
 
 def _continuation_calls_match(
@@ -803,11 +804,13 @@ def _same_continuation_target(
         current.protocol,
         current.model,
         current.api_base_url,
+        current.native_target,
     ) == (
         candidate.provider,
         candidate.protocol,
         candidate.model,
         candidate.api_base_url,
+        candidate.native_target,
     )
 
 
@@ -835,6 +838,12 @@ def _valid_final_update(
         or candidate.checkpoint_revision != current.checkpoint_revision + 1
     ):
         return False
+    if current.schema_version == 4:
+        return (
+            candidate.rounds[:-1] == current.rounds
+            and not candidate.rounds[-1].calls
+            and candidate.rounds[-1].assistant_content == assistant_content
+        )
     if current.provider == "moonshot" and moonshot_model_returns_reasoning_content(
         current.model
     ):
@@ -1200,6 +1209,7 @@ class LoopState:
     #: consumed by ``_continuation_error`` or ``_keep_reply_without_replay``.
     continuation_store_failure: str | None = None
     restored_calls: list[ToolCall] | None = None
+    first_native_continuation_batch: bool = False
     restore_history_start: int | None = None
     recent_calls: deque = field(
         default_factory=lambda: deque(maxlen=LOOP_DETECTION_N * MAX_LOOP_PERIOD)
@@ -2268,6 +2278,11 @@ def _expand_restore_history(
             rows[index] = {**row, "content": original}
     if state.restore_history_start is None:
         state.restore_history_start = len(state.messages)
+    if state.deps.continuation_owner_key and rows:
+        context = state.deps.continuation_context
+        if context is None or not context.owner_message_id:
+            return False
+        rows[0] = {**rows[0], state.deps.continuation_owner_key: context.owner_message_id}
     state.messages[state.restore_history_start :] = rows
     return True
 
@@ -2984,6 +2999,7 @@ def _phase_persist_tool_batch(state: LoopState) -> RunOutcome | None:
         )
         if not _persist_continuation(state, batch_event):
             return _continuation_error(state, "batch_persist_failed")
+        state.first_native_continuation_batch = state.continuation_checkpoint is None
         state.continuation_checkpoint = candidate
         state.ephemeral_continuation = bool(
             context is not None and context.durability == "ephemeral"
@@ -3137,9 +3153,16 @@ def _phase_record_model_turn(state: LoopState) -> RunOutcome | None:
             assistant_message=turn.assistant_message,
         )
     if not state.restoring_batch:
-        state.messages.append(
+        assistant_row = dict(
             turn.assistant_message or {"role": "assistant", "content": turn.text}
         )
+        if state.first_native_continuation_batch and state.deps.continuation_owner_key:
+            context = state.deps.continuation_context
+            if context is None or not context.owner_message_id:
+                return _continuation_error(state, "batch_context_invalid")
+            assistant_row[state.deps.continuation_owner_key] = context.owner_message_id
+        state.first_native_continuation_batch = False
+        state.messages.append(assistant_row)
     return None
 
 

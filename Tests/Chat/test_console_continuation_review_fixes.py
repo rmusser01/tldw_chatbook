@@ -420,7 +420,7 @@ async def test_queued_reasoning_only_final_event_settles_once(
     coordinator = controller.prompt_queue_coordinator
     registry = coordinator.registry
     begun = registry.begin_chain("session-1", context_epoch=0, expected_revision=0)
-    first = registry.admit(
+    first = controller.queue_prompt(
         "session-1",
         text="queued one",
         expected_revision=begun.snapshot.revision,

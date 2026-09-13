@@ -239,6 +239,7 @@ from tldw_chatbook.Chat.console_chat_store import require_thinking_persistence_s
 from tldw_chatbook.Chat.console_session_settings import (
     CONSOLE_SETTINGS_EXECUTION_PROVIDER_KEYS,  # noqa: F401 - lazy request helper compatibility seam
 )
+from tldw_chatbook.Chat.console_chat_store import require_continuation_persistence_support
 from tldw_chatbook.Chat.console_thinking_capture import (
     ThinkingCapture,
     consume_call_thinking,  # noqa: F401 - lazy request helper compatibility seam
@@ -3017,8 +3018,10 @@ class _StreamingProviderResponse(dict[str, Any]):
         value: Mapping[str, Any],
         metadata: ProviderTurnMetadata | None,
         thinking_envelope: ThinkingEnvelope | None = None,
+        prepared_input_tokens: int | None = None,
     ) -> None:
         super().__init__(value)
+        self.prepared_input_tokens = prepared_input_tokens
         self.thinking_envelope = thinking_envelope
         self._provider_continuation = (
             metadata.provider_continuation if metadata is not None else None
@@ -3727,6 +3730,8 @@ class _StreamingModelAdapter:
         live_usage_sink: Callable[[AgentLiveUsageEvent], None] | None = None,
         fallback_providers: tuple[str, ...] = (),
         preset_fallback_state: Callable[[str], dict | None] | None = None,
+        reasoning_prefill: PrefillSnapshot | None = None,
+        response_prefill: str | None = None,
     ):
         self._store = store
         # The run's configured provider fallback list (TASK-42525), and a
@@ -3743,6 +3748,10 @@ class _StreamingModelAdapter:
         self._primary_stream_abort: Callable[[], bool] = lambda: False
         self._loop = loop
         self._native_tools = native_tools
+        self._reasoning_prefill = reasoning_prefill
+        self._response_prefill = response_prefill
+        self._native_primary_token = object()
+        self._native_primary_dispatched = False
         self._provider_stream_signals = provider_stream_signals
         # Its run's Retry start, kept: a later press re-arms the shared signals.
         self._before_provider_dispatch = getattr(
@@ -3851,6 +3860,16 @@ class _StreamingModelAdapter:
         return self._loop if child_loop is None else child_loop
 
     @contextlib.contextmanager
+    def primary_scope(self):
+        """Bind accepted native input to the actual primary runtime role."""
+        previous = getattr(self._thread_loop, "native_scope", None)
+        self._thread_loop.native_scope = self._native_primary_token
+        try:
+            yield
+        finally:
+            self._thread_loop.native_scope = previous
+
+    @contextlib.contextmanager
     def child_lifeline(self):
         """Own a private model-call lifeline for ONE fleet child's run.
 
@@ -3904,11 +3923,32 @@ class _StreamingModelAdapter:
             lifeline.shutdown()
             raise
         previous = getattr(self._thread_loop, "loop", None)
+        missing_native_value = object()
+        native_previous = {
+            key: getattr(self._thread_loop, key, missing_native_value)
+            for key in (
+                "native_scope",
+                "request_count",
+                "route_actor_id",
+                "route_chain_id",
+            )
+        }
+        if self._reasoning_prefill is not None:
+            self._thread_loop.native_scope = object()
+            self._thread_loop.request_count = 0
+            self._thread_loop.route_actor_id = None
+            self._thread_loop.route_chain_id = None
         self._thread_loop.loop = lifeline.loop
         try:
             yield
         finally:
             self._thread_loop.loop = previous
+            if self._reasoning_prefill is not None:
+                for key, value in native_previous.items():
+                    if value is missing_native_value:
+                        delattr(self._thread_loop, key)
+                    else:
+                        setattr(self._thread_loop, key, value)
             lifeline.shutdown()
 
     @contextlib.contextmanager
@@ -6237,10 +6277,13 @@ class ConsoleAgentBridge:
     def build_project_instruction_preview_request(
         self,
         *,
-        candidate: StartupInstructionCandidate,
+        candidate: StartupInstructionCandidate | None,
         session_id: str,
         resolution: Any,
         fallback_model: str,
+        native_tools_enabled: bool | None = None,
+        fork_chat_enabled: bool = False,
+        new_chat_enabled: bool = False,
         session_system_prompt: str,
         agent_messages: list[dict],
         mcp_provider: Any | None = None,
@@ -6262,8 +6305,12 @@ class ConsoleAgentBridge:
         profile_context_service: Any | None = None,
         profile_provider: Any | None = None,
         personal_context_snapshot: ProfileContextSnapshot | None = None,
-    ) -> tuple[dict[str, Any], InstructionSnapshot] | None:
-        """Build a disposable exact first request without a run or consent."""
+    ) -> tuple[dict[str, Any], InstructionSnapshot | None] | None:
+        """Build a disposable first request; None candidate omits project guidance.
+
+        Return None when runtime-only run-log inputs cannot be established.
+        Captured native_tools_enabled overrides the mutable bridge default.
+        """
         context: Mapping[str, Any] = skills_context or {}
         if self._skills_service is not None and skills_context is None:
             context = asyncio.run(self._skills_service.get_context(mode="local"))
@@ -6279,9 +6326,13 @@ class ConsoleAgentBridge:
             except KeyError:
                 pass
         native_tools = (
-            True
-            if self._native_tools_enabled is None
-            else bool(self._native_tools_enabled())
+            native_tools_enabled
+            if native_tools_enabled is not None
+            else (
+                True
+                if self._native_tools_enabled is None
+                else bool(self._native_tools_enabled())
+            )
         )
         script_tool_enabled = False
         if self._skills_service is not None and request_skill_script_enabled:
@@ -6339,7 +6390,7 @@ class ConsoleAgentBridge:
             light_surface=light_surface,
             session_disabled_tools=self.session_disabled_tools(session_id),
         )
-        if plan.run_log.requested:
+        if plan.run_log.requested or self._session_progress_inbox(session_id) is None:
             # A disposable preview cannot bind a real run-log writer, so it
             # cannot know whether live first-request history/log tools are
             # admissible. The controller turns this content-free sentinel
@@ -6383,6 +6434,21 @@ class ConsoleAgentBridge:
             input_budget_tokens=plan.schemas.schema_input_budget_tokens,
             log_active=False,
         )
+        request_options = {
+            "config": plan.config,
+            "api_endpoint": plan.api_endpoint,
+            "runtime_schemas": runtime_schemas,
+            "messages": list(plan.messages),
+            "active_schemas": plan.schemas.active_schemas,
+            "log_active": False,
+        }
+        if candidate is None:
+            request = service._build_model_request(**request_options)
+            snapshot = None
+        else:
+            request, snapshot = service.build_project_instruction_request(
+                candidate=candidate, **request_options
+            )
         payload: dict[str, Any] = {
             "model": plan.config.model,
             "messages": [dict(message) for message in request.messages],
@@ -6642,6 +6708,7 @@ class ConsoleAgentBridge:
         on_primary_budget_settled: Callable[[RunBudget | bool], None] | None = None,
         session_disabled_tools: Collection[str] = (),
         reasoning_prefill: PrefillSnapshot | None = None,
+        response_prefill: str | None = None,
     ) -> tuple[str, RunOutcome]:
         with self._prepare_native_reply(
             conversation_id=conversation_id,

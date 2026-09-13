@@ -20713,6 +20713,58 @@ class ConsoleChatController:
             self, session_id
         )
 
+    def _native_agent_preview_request(
+        self,
+        *,
+        session_id: str,
+        resolution: ConsoleProviderResolution,
+        messages: list[dict[str, Any]],
+        turn_context: ConsoleTurnExecutionContext,
+        skill_bindings: tuple[str, ...] = (),
+        skill_bundle_block: str = "",
+    ) -> tuple[dict[str, Any], Any] | None:
+        """Use the shared planner, or decline inputs requiring live composition."""
+        session = next(
+            (item for item in self.store.sessions() if item.id == session_id), None
+        )
+        if (
+            session is None
+            or self._agent_bridge is None
+            or session.project_instruction_state.project_instructions_enabled
+            or self.app is not None
+            or self._library_provider_factory is not None
+        ):
+            # These routes require independently admitted project/provider state.
+            # A catalog-only count must never be presented as the native input.
+            return None
+        rows = copy.deepcopy(messages)
+        system = ""
+        if rows and rows[0].get("role") == "system":
+            system = str(rows.pop(0).get("content", ""))
+        chat_create = (
+            self.set_pending_chat_create is not None
+            and self.complete_agent_chat_create is not None
+        )
+        return self._agent_bridge.build_project_instruction_preview_request(
+            candidate=None,
+            session_id=session_id,
+            resolution=resolution,
+            fallback_model=resolution.model or "",
+            session_system_prompt=system,
+            agent_messages=rows,
+            native_tools_enabled=bool(
+                turn_context.tool_configuration.get("native_tool_calls_enabled", True)
+            ),
+            fork_chat_enabled=chat_create,
+            new_chat_enabled=chat_create,
+            turn_skill_bindings=skill_bindings,
+            turn_bundle_block=skill_bundle_block,
+            persona_policy_rules=turn_context.persona_policy_rules,
+            skills_context=turn_context.skill_context_maximum
+            if turn_context.skill_context_maximum.get("backend") == "local"
+            else None,
+        )
+
     async def build_context_snapshot(
         self,
         draft: str,
@@ -20756,6 +20808,22 @@ class ConsoleChatController:
             for s in (staged_sources or ())
         ]
 
+        def context_transcript():
+            rows = self._presented_message_snapshots(session_id, current_messages)
+            for row in rows:
+                row.provider_continuation = None
+                row.opaque_thinking_json = None
+                if row.variants is not None:
+                    row.variants.variants = [
+                        replace(
+                            variant,
+                            provider_continuation=None,
+                            opaque_thinking_json=None,
+                        )
+                        for variant in row.variants.variants
+                    ]
+            return rows
+
         provider_messages: list[dict[str, Any]] = []
 
         try:
@@ -20794,6 +20862,9 @@ class ConsoleChatController:
                 synthetic_user[-1][NATIVE_MESSAGE_ID_KEY] = synthetic_anchor
                 provider_messages.extend(synthetic_user)
 
+            native_preview = self.store.reasoning_prefill_state(
+                session_id
+            ).preview_snapshot()
             prefill, prefill_from_one_shot = self._resolve_submit_prefill(session_id)
             dispatch_eligible = self._agent_dispatch_is_eligible(
                 session, prefill=prefill
@@ -20858,7 +20929,7 @@ class ConsoleChatController:
             # read-only preview). Placed after dictionaries to match
             # `_stream_assistant_response`'s ordering (dictionaries never
             # rewrite prefill text).
-            if prefill:
+            if prefill and native_preview is None:
                 provider_messages = [
                     *provider_messages,
                     {
@@ -20871,6 +20942,7 @@ class ConsoleChatController:
             # admission.  Redaction and image placeholders are display-only:
             # applying either before AgentService's token admission can change
             # whether the project source fits compared with the live request.
+            native_source_messages = copy.deepcopy(provider_messages)
             exact_provider_messages = copy.deepcopy(
                 [
                     {
@@ -20940,6 +21012,78 @@ class ConsoleChatController:
                         },
                     )
 
+            if personal_context_snapshot.serialized_block:
+                if (
+                    native_source_messages
+                    and native_source_messages[0].get("role") == "system"
+                ):
+                    native_source_messages[0]["content"] = append_personal_context(
+                        str(native_source_messages[0].get("content", "")),
+                        personal_context_snapshot.serialized_block,
+                    )
+                else:
+                    native_source_messages.insert(
+                        0,
+                        {
+                            "role": "system",
+                            "content": personal_context_snapshot.serialized_block,
+                        },
+                    )
+            native_accounting = None
+            native_unavailable = None
+            if native_preview is not None:
+                resolution = await self.provider_gateway.resolve_for_send(
+                    provider_selection
+                )
+                continuation_sidecar, continuation_target = (
+                    self._provider_continuation_history_for_resolution(
+                        session_id, resolution
+                    )
+                )
+                native_payload = {"messages": native_source_messages, "tools": []}
+                if dispatch_eligible:
+                    preview_request = await asyncio.to_thread(
+                        self._native_agent_preview_request,
+                        session_id=session_id,
+                        resolution=resolution,
+                        messages=native_source_messages,
+                        turn_context=turn_context,
+                        skill_bindings=skill_bindings,
+                        skill_bundle_block=skill_bundle_block,
+                    )
+                    if preview_request is None:
+                        native_payload = None
+                        native_unavailable = (
+                            "Exact native input requires live runtime admission."
+                        )
+                    else:
+                        native_payload = preview_request[0]
+                if native_payload is not None:
+                    native_prepared = self.provider_gateway.prepare_chat_request(
+                        resolution,
+                        native_payload["messages"],
+                        tools=native_payload.get("tools", []),
+                        reasoning_prefill=native_preview,
+                        response_prefill=prefill,
+                        continuation_sidecar=continuation_sidecar,
+                        continuation_target=continuation_target,
+                        continuation_owner_key=NATIVE_MESSAGE_ID_KEY
+                        if continuation_sidecar
+                        else None,
+                        thinking_sidecar=self._provider_thinking_sidecar_for_session(
+                            session_id
+                        ),
+                        thinking_policy=normalize_thinking_history_policy(
+                            session.thinking_history_policy
+                            if session is not None
+                            else None
+                        ),
+                        thinking_owner_key=NATIVE_MESSAGE_ID_KEY,
+                    )
+                    native_accounting = native_prepared.accounting.total_input_tokens
+                    del native_prepared
+                del native_payload
+
             # Replace image data with placeholders for the preview, including historical images.
             provider_messages = self._replace_image_data_with_placeholders(
                 provider_messages
@@ -20971,9 +21115,7 @@ class ConsoleChatController:
             redacted_system = self._redact_secrets(leading_system)
 
             # Deep-copy messages so the snapshot is independent of the store.
-            copied_messages = self._presented_message_snapshots(
-                session_id, current_messages
-            )
+            copied_messages = context_transcript()
 
             next_send_payload: dict[str, Any] = {
                 "model": (
@@ -20997,15 +21139,20 @@ class ConsoleChatController:
                     for item in mixins.items
                 ],
             }
+            if native_preview is not None:
+                next_send_payload["reasoning_prefill"] = {
+                    "source": native_preview.source,
+                    "input_tokens": native_accounting,
+                    "preview_only": True,
+                    "unavailable": native_unavailable,
+                }
             if prefill:
                 # Text mirrors the redacted trailing assistant turn so the
                 # indicator can never leak what the messages list redacted.
                 next_send_payload["response_prefill"] = {
                     "source": "one-shot" if prefill_from_one_shot else "pinned",
-                    "text": redacted_messages[-1]["content"]
-                    if redacted_messages
-                    else prefill,
-                    "agent_loop_bypassed": True,
+                    "text": self._redact_secrets([{"content": prefill}])[0]["content"],
+                    "agent_loop_bypassed": not dispatch_eligible,
                 }
             preview = None
             if dispatch_eligible:
@@ -21083,9 +21230,7 @@ class ConsoleChatController:
                 )
             )
             return ConsoleContextSnapshot(
-                current_messages=self._presented_message_snapshots(
-                    session_id, current_messages
-                ),
+                current_messages=context_transcript(),
                 next_send_payload={
                     "model": (
                         provider_selection.explicit_model
@@ -21689,8 +21834,12 @@ class ConsoleChatController:
         return bool(
             self._agent_runtime_enabled
             and self._agent_bridge is not None
-            and not prefill
             and session is not None
+            and (
+                not prefill
+                or self.store.reasoning_prefill_state(session.id).preview_snapshot()
+                is not None
+            )
             and session.assistant_kind != "character"
         )
 
@@ -25752,7 +25901,7 @@ class ConsoleChatController:
                 agent_tools_enabled=(
                     self._agent_runtime_enabled
                     and self._agent_bridge is not None
-                    and not prefill
+                    and (not prefill or turn_context.reasoning_prefill is not None)
                     and not force_plain
                 ),
                 turn_skill_bindings=skill_bindings,
@@ -25950,10 +26099,13 @@ class ConsoleChatController:
                     )
                 )
                 and self._agent_bridge is not None
-                and not prefill
+                and (not prefill or turn_context.reasoning_prefill is not None)
                 and not force_plain
             ):
                 return await self._run_agent_reply(
+                    response_prefill=prefill
+                    if turn_context.reasoning_prefill is not None
+                    else None,
                     resolution=resolution,
                     work_origin=work_origin,
                     work_chain_id=work_chain_id,
@@ -28777,7 +28929,7 @@ class ConsoleChatController:
         keep_all = target.provider == "moonshot" and (
             moonshot_model_returns_reasoning_content(target.model)
         )
-        keep_tool_history = target.provider == "deepseek"
+        keep_tool_history = target.provider in {"deepseek", "llama_cpp"}
         if not keep_all and not keep_tool_history:
             return (), None
 

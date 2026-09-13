@@ -182,6 +182,21 @@ class ChatSyncV2OutboxProducer:
         if source_record is None:
             return {"status": "skipped", "reason": "source_intent_unavailable"}
 
+        if source_record.provider_continuation_json is not None:
+            import json
+
+            version = json.loads(source_record.provider_continuation_json)[
+                "schema_version"
+            ]
+            saved = self.state_repository.get_sync_v2_profile_state(
+                server_profile_id=server_profile_id,
+                authenticated_principal_id=authenticated_principal_id,
+                workspace_scope=workspace_scope,
+            )
+            flags = (saved.get("capabilities") or {}).get("compatibility_flags", {})
+            if version == 2 and flags.get("chat.provider_continuation.v2") is not True:
+                return {"status": "skipped", "reason": "peer_continuation_unsupported"}
+
         if source_record.thinking_blocks_json is not None:
             import json
 

@@ -491,6 +491,11 @@ class ChatPersistenceService:
             ),
         )
 
+    def continuation_round_trip_version(self) -> int:
+        """Report the actual whole-record backend's protected replay support."""
+        reader = getattr(self.db, "continuation_round_trip_version", None)
+        return reader() if callable(reader) else 0
+
     @staticmethod
     def thinking_round_trip_version() -> int:
         """Return the latest thinking version supported, including V1 history."""
