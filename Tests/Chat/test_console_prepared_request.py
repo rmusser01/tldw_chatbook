@@ -277,7 +277,9 @@ def test_response_format_is_frozen_and_dispatched_only_when_present() -> None:
 
     assert prepared.response_format is not None
     assert prepared.response_format["json_schema"]["required"] == ("answer",)
-    kwargs = ConsoleProviderGateway._chat_api_kwargs_from_prepared(resolution, prepared)
+    kwargs = ConsoleProviderGateway()._chat_api_kwargs_from_prepared(
+        resolution, prepared
+    )
     assert kwargs["response_format"]["json_schema"]["required"] == ["answer"]
     assert kwargs["api_base_url"] == "https://api.openai.com/v1"
 
@@ -289,7 +291,7 @@ def test_response_format_is_frozen_and_dispatched_only_when_present() -> None:
         capacity=_capacity(None),
         count_fn=_word_count,
     )
-    plain_kwargs = ConsoleProviderGateway._chat_api_kwargs_from_prepared(
+    plain_kwargs = ConsoleProviderGateway()._chat_api_kwargs_from_prepared(
         resolution, plain
     )
     assert "response_format" not in plain_kwargs
