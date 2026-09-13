@@ -33,7 +33,18 @@ from rich.markup import escape as escape_markup  # noqa: F401 -- live recovery-c
 
 from tldw_chatbook.Metrics.metrics_logger import log_counter
 
+from tldw_chatbook.Chat.reasoning_prefill import (
+    PrefillSnapshot,
+    PrefillTarget,
+    PrefillCapability,
+    PrefillUnsupportedError,
+)
+from tldw_chatbook.Chat.provider_endpoint_contract import (
+    normalize_provider_key_for_contract,
+)
+from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill, prefill_target_from_endpoint
 from tldw_chatbook.Provider_Contract import (
+    ChatAuthenticationError,
     ChatAPIError,
     project_provider_error,
     ChatBadRequestError,
@@ -216,6 +227,7 @@ if TYPE_CHECKING:
     from tldw_chatbook.LLM_Calls.hosted_provider_engine import (  # noqa: F401 - name is referenced by the _FinishPolicy string alias
         HostedPresetFinishPolicy,
     )
+    from tldw_chatbook.Chat.console_turn_context import ConsoleTurnConfigurationSnapshot
     from tldw_chatbook.Chat.console_voice_trace_gateway import (
         ProvisionalTraceAttempt,
         ProvisionalTraceEnvelope,
@@ -3826,11 +3838,61 @@ class ConsoleProviderGateway:
         """Project validated recovery state after the host's explicit Resume gate."""
         return project_provider_continuation(checkpoint)
 
+    @staticmethod
+    def resolve_reasoning_prefill(target: PrefillTarget) -> PrefillCapability:
+        """Query exact qualification without probing or changing configuration."""
+        return resolve_native_prefill(target)
+
+    def reasoning_prefill_target(
+        self,
+        configuration: ConsoleTurnConfigurationSnapshot,
+        *,
+        resolution: ConsoleProviderResolution | None = None,
+    ) -> PrefillTarget:
+        """Project endpoint facts once; asynchronous readiness revalidates them."""
+        selection = configuration.provider_selection
+        app_config = self._config_provider() or {}
+        entry = entry_for(app_config, selection.provider)
+        provider = (
+            family_execution_key(entry.family)
+            if entry is not None
+            else normalize_provider_key_for_contract(selection.provider.lower())
+        )
+        settings = (
+            custom_endpoint_provider_settings(app_config, selection.provider) or {}
+            if entry is not None
+            else _provider_settings(app_config, provider)
+        )
+        endpoint = effective_provider_endpoint(
+            provider,
+            entry.base_url if entry is not None else selection.base_url,
+            settings,
+        )
+        model = (
+            configuration.effective_model
+            or settings.get("model")
+            or settings.get("api_model")
+        )
+        api_mode = settings.get("api_mode") or "chat_completions"
+        if resolution is not None:
+            provider = getattr(resolution, "execution_key", None) or resolution.provider
+            endpoint = resolution.base_url
+            model = resolution.model
+            api_mode = getattr(resolution, "api_mode", None) or api_mode
+        return prefill_target_from_endpoint(
+            configuration,
+            provider=provider,
+            endpoint=endpoint,
+            model=model,
+            api_mode=api_mode,
+        )
+
     def prepare_chat_request(
         self,
         resolution: ConsoleProviderResolution,
         messages: list[Mapping[str, Any]] | PreparedConsoleRequest,
         *,
+        reasoning_prefill: PrefillSnapshot | None = None,
         tools: list[Mapping[str, Any]] | None = None,
         context_window_override_tokens: int | None = None,
         apply_safety_window: bool = True,
@@ -5010,6 +5072,7 @@ class ConsoleProviderGateway:
     async def stream_llamacpp_chat(
         self,
         *,
+        reasoning_prefill: PrefillSnapshot | None = None,
         base_url: str,
         model: str,
         reasoning_replay: ReasoningReplayPolicy | None = None,
@@ -5072,6 +5135,11 @@ class ConsoleProviderGateway:
         Yields:
             Assistant-visible content chunks.
         """
+        if reasoning_prefill is not None:
+            raise PrefillUnsupportedError(
+                "Native reasoning prefill transport is not qualified."
+            )
+
         normalized_base_url = normalize_llamacpp_base_url(base_url)
         if endpoint_refusal("llama_cpp", normalized_base_url):
             raise ValueError("invalid llama.cpp base URL")
@@ -5333,6 +5401,7 @@ class ConsoleProviderGateway:
     async def complete_llamacpp_chat(
         self,
         *,
+        reasoning_prefill: PrefillSnapshot | None = None,
         base_url: str,
         model: str,
         reasoning_replay: ReasoningReplayPolicy | None = None,
@@ -5394,6 +5463,11 @@ class ConsoleProviderGateway:
         Returns:
             Assistant-visible completion text.
         """
+        if reasoning_prefill is not None:
+            raise PrefillUnsupportedError(
+                "Native reasoning prefill transport is not qualified."
+            )
+
         normalized_base_url = normalize_llamacpp_base_url(base_url)
         if endpoint_refusal("llama_cpp", normalized_base_url):
             raise ValueError("invalid llama.cpp base URL")
@@ -6010,6 +6084,7 @@ class ConsoleProviderGateway:
         tools: Sequence[Mapping[str, Any]] | None = None,
         signals: _ProviderStreamSignals | None = None,
         *,
+        reasoning_prefill: PrefillSnapshot | None = None,
         route: ConsoleRequestRoute | None = None,
         route_actor_id: str | None = None,
         route_chain_id: str | None = None,
@@ -6039,6 +6114,11 @@ class ConsoleProviderGateway:
             passed and the provider returned native tool-calls -- a final
             ``ProviderToolCalls``.
         """
+        if reasoning_prefill is not None:
+            raise PrefillUnsupportedError(
+                "Native reasoning prefill transport is not qualified."
+            )
+
         from tldw_chatbook.Chat.console_voice_trace_gateway import (
             ProvisionalTraceAttempt,
         )

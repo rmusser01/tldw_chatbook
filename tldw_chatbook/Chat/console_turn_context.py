@@ -8,6 +8,7 @@ streams, and other live authority stay behind their existing runtime seams.
 
 from __future__ import annotations
 
+
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
@@ -17,6 +18,7 @@ from loguru import logger
 
 from .console_prompt_mixins import MixinAttemptSnapshot
 
+from tldw_chatbook.Chat.reasoning_prefill import PrefillSnapshot, PrefillTarget
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleProviderSelection,
     ConsoleStagedSource,
@@ -625,6 +627,8 @@ class ConsoleTurnCustodyRequest:
     attachment_ids: tuple[str, ...] = ()
     one_shot_prefill: str | None = field(default=None, repr=False)
     one_shot_prefill_revision: int | None = field(default=None, repr=False)
+    reasoning_prefill: PrefillSnapshot | None = field(default=None, repr=False)
+    reasoning_prefill_target: PrefillTarget | None = field(default=None, repr=False)
     staged_evidence_launch: ConsoleLiveWorkLaunch | None = field(
         default=None,
         repr=False,
@@ -744,6 +748,12 @@ class ConsoleTurnExecutionContext:
     configuration: ConsoleTurnConfigurationSnapshot = field(repr=False)
     library_authority: ConsoleTurnLibraryAuthority = field(repr=False)
     resolved_destination: ConsoleResolvedDestination = field(repr=False)
+
+    reasoning_prefill: PrefillSnapshot | None = field(default=None, repr=False)
+    reasoning_prefill_target: PrefillTarget | None = field(default=None, repr=False)
+    reasoning_prefill_response_prefix: str | None = field(default=None, repr=False)
+    reasoning_prefill_response_from_one_shot: bool = field(default=False, repr=False)
+    reasoning_prefill_response_revision: int | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         """Reject incomplete contexts and detach every constructor input."""

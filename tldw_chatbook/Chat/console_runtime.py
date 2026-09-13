@@ -3765,6 +3765,27 @@ class ConsoleRuntime:
                 record is not None and record.inputs.durable_accepted
             )
             if record is not None:
+                if (
+                    not accepted
+                    and recover_before_acceptance
+                    and self._chat_store is not None
+                    and any(
+                        session.id == record.session_id
+                        for session in self._chat_store.sessions()
+                    )
+                ):
+                    preparation = self._chat_store.preparation_for_session(
+                        record.session_id
+                    )
+                    if preparation is None:
+                        self._chat_store.reasoning_prefill_state(
+                            record.session_id
+                        ).settle(
+                            record.turn_id,
+                            attempt_id=None,
+                            outcome="released",
+                            dispatched=False,
+                        )
                 self._release_custody(record.turn_id)
             if terminal_callback is not None:
                 try:

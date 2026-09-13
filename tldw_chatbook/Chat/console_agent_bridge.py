@@ -10,6 +10,7 @@ asyncio.to_thread). No widget mutation.
 
 from __future__ import annotations
 
+
 import asyncio
 import contextlib
 import functools
@@ -57,6 +58,11 @@ from tldw_chatbook.app_services import read_mcp_service
 from tldw_chatbook.Agents.activation import guarded as agent_execution_guard
 from tldw_chatbook.Agents.activation import (
     async_worker_guard as agent_async_worker_guard,  # noqa: F401 - lazy request helper compatibility seam
+)
+
+from tldw_chatbook.Chat.reasoning_prefill import (
+    PrefillSnapshot,
+    PrefillUnsupportedError,
 )
 
 from tldw_chatbook.Agents.agent_models import (
@@ -6635,6 +6641,7 @@ class ConsoleAgentBridge:
         parent_budget_deadline: float | None = None,
         on_primary_budget_settled: Callable[[RunBudget | bool], None] | None = None,
         session_disabled_tools: Collection[str] = (),
+        reasoning_prefill: PrefillSnapshot | None = None,
     ) -> tuple[str, RunOutcome]:
         with self._prepare_native_reply(
             conversation_id=conversation_id,

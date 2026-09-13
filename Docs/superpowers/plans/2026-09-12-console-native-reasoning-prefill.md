@@ -407,6 +407,7 @@ def write(self, conversation_id, value, *, expected_version):
 - Create `LLM_Calls/reasoning_prefill.py` with the shared exact-target builder
   defined below; admission already needs it before candidate transport exists.
 - Modify `Chat/console_chat_controller.py`, `Chat/console_chat_store.py`, `Chat/console_prompt_queue.py`, `Chat/console_prompt_queue_coordinator.py`, and `UI/Console_Modules/wiring.py`.
+- Add only the captured seed keyword/ownership handoff at `Chat/console_agent_bridge.py:run_reply`; Task 6 implements exact first-primary-call injection and replay. Seeded agent calls fail closed until that transport boundary can safely retain and apply the snapshot.
 - Create `Tests/Chat/test_reasoning_prefill_lifecycle.py` and extend `Tests/Chat/test_console_turn_execution_context.py`, `test_console_prompt_queue_coordinator.py`, and `test_console_dispatch_recovery.py`.
 
 **Consumes:** Task 1 reservations, Task 2 live store access and hydrated pins.
@@ -414,7 +415,12 @@ def write(self, conversation_id, value, *, expected_version):
 `ConsoleTurnCustodyRequest`, `ConsoleTurnExecutionContext`, and retained prepared
 continuations, all `repr=False`. Snapshot includes frozen absence: a queued entry
 accepted without a seed must not acquire a later pin. Existing configuration
-custody owns the full target; it is not duplicated into a second settings object.
+custody owns provider settings; it is not duplicated into a second settings object.
+A pure gateway target-fact projection resolves the accepted endpoint/family/API
+mode through existing endpoint helpers without network or credentials. Its
+content-free `PrefillTarget` accompanies custody, then async readiness compares
+it against the actual resolved destination before execution. This supports
+synchronous queue admission without silently resolving an edited custom slug.
 Controller exposes `release_reasoning_prefill(session_id: str, submission_id: str) -> bool`
 for the exact failed/undispatched owner, and rejects release while dispatch is live
 or delivery is unknown. Existing recovery Discard handles unknown delivery.
@@ -430,7 +436,7 @@ the optional seed keyword on gateway preparation/stream/completion signatures
 here, preserving the no-seed path byte-for-byte. It cannot cross network entry
 while the target remains unqualified.
 
-- [ ] **1. Write red behavioral tests through real runtime custody.** Extend the
+- [x] **1. Write red behavioral tests through real runtime custody.** Extend the
   existing queue fixture (`_arm_controller`, `_queue`, `SequencedGateway`) and
   assert two entries retain different snapshots without starting the drain.
 
@@ -461,8 +467,8 @@ def test_queue_acceptance_reserves_only_one_next_seed():
   provider failure, failed later tool round, and unknown-delivery recovery.
   Inject a Supported test capability using the gateway interface defined below;
   do not accidentally make negative assertions pass on an unrelated support error.
-- [ ] **2. Run red:** `.venv/bin/python -m pytest Tests/Chat/test_reasoning_prefill_lifecycle.py Tests/Chat/test_console_turn_execution_context.py Tests/Chat/test_console_prompt_queue_coordinator.py -q`.
-- [ ] **3. Thread snapshots through existing admission and terminal owners.**
+- [x] **2. Run red:** `.venv/bin/python -m pytest Tests/Chat/test_reasoning_prefill_lifecycle.py Tests/Chat/test_console_turn_execution_context.py Tests/Chat/test_console_prompt_queue_coordinator.py -q`.
+- [x] **3. Thread snapshots through existing admission and terminal owners.**
   Queue mutation and reservation commit occur without an intervening await; roll
   back the reservation if registry insertion fails. For manual admission reserve
   before the accepted turn is published, after compatibility succeeds. A failed
@@ -495,10 +501,14 @@ def settle_reasoning_prefill(store, session_id, submission_id, *,
   with explicit new-generation/discard actions. Test Capture On and Off separately.
   Add barrier tests for failure, explicit retry, a delayed stop/failure from the
   first attempt, successful retry settlement, and duplicate final notification.
+  Exercise real chat closure and clear same-session retained native retry/context
+  references. The inherited `finalize_session_close` uses `session_id` before
+  assignment; move its existing grant removal after ticket validation and ID
+  assignment so canonical store cleanup can run, preserving other chats.
   Assert the retry retains its seed and an independently rearmed next-send value
   survives all callbacks. Unknown delivery cannot start a new attempt.
-- [ ] **4. Run green** plus `Tests/Chat/test_console_dispatch_recovery.py` and `Tests/UI/test_console_runtime_ownership.py`; verify seeded and successful unseeded controls both reach their intended paths. Run scoped Ruff checks.
-- [ ] **5. Commit** with message `feat: bind reasoning prefill to accepted Console turns`.
+- [x] **4. Run green** plus `Tests/Chat/test_console_dispatch_recovery.py` and `Tests/UI/test_console_runtime_ownership.py`; verify seeded and successful unseeded controls both reach their intended paths. Run scoped Ruff checks.
+- [x] **5. Commit** with message `feat: bind reasoning prefill to accepted Console turns`.
 
 ## Shared native transport interface for Tasks 4–6
 
@@ -560,8 +570,8 @@ identity source remains gated.
 **Backlog:** [TASK-32526](../../../backlog/tasks/task-32526%20-%20Add-explicit-DeepSeek-native-reasoning-prefix-transport.md). **Dependencies:** TASK-32521, TASK-32523, TASK-32525.
 
 **Files:**
-- Create `tldw_chatbook/LLM_Calls/reasoning_prefill.py`.
-- Modify `Chat/console_provider_gateway.py` at `prepare_chat_request`, `_stream_generic_chat`, `_chat_api_kwargs_from_prepared`, and `LLM_Calls/LLM_API_Calls.py` at `chat_with_deepseek` and the common caller's parameter propagation.
+- Extend `tldw_chatbook/LLM_Calls/reasoning_prefill.py`, introduced in Task 3.
+- Modify `Chat/console_provider_gateway.py` at `prepare_chat_request`, `_stream_generic_chat`, `_chat_api_kwargs_from_prepared`, `LLM_Calls/LLM_API_Calls.py` at `chat_with_deepseek`, and `Chat/Chat_Functions.py::chat_api_call`/its parameter map for common caller propagation.
 - Modify `LLM_Calls/hosted_chat.py` only if this execution route uses its allowlists; test the actual route rather than an unused sibling.
 - Create `Tests/LLM_Calls/test_deepseek_reasoning_prefill.py`.
 
