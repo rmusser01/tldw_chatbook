@@ -1922,9 +1922,14 @@ def _project_native_messages(
         raise ValueError("Native prefill capability is missing.")
     options = {}
     if capability.target.thinking_enabled is not None:
-        options["thinking"] = {
-            "type": "enabled" if capability.target.thinking_enabled else "disabled"
-        }
+        if capability.wire_format == "llamacpp_reasoning":
+            options["chat_template_kwargs"] = {
+                "enable_thinking": capability.target.thinking_enabled
+            }
+        else:
+            options["thinking"] = {
+                "type": "enabled" if capability.target.thinking_enabled else "disabled"
+            }
     projected = build_native_prefill_payload(
         {"model": model, "messages": payload, "tools": tools, **options},
         target=capability.target,

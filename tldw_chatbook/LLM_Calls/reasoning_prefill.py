@@ -106,7 +106,19 @@ def prefill_target_from_endpoint(
         if selection.thinking_effort is not None
         else selection.reasoning_effort
     )
-    thinking_enabled = thinking_enabled_from_effort(thinking_effort)
+    if provider in {"llama_cpp", "local_llamacpp", "vllm", "local_vllm"}:
+        from tldw_chatbook.Chat.console_provider_support import (
+            build_local_thinking_payload_fields,
+        )
+
+        options = build_local_thinking_payload_fields(
+            provider, selection.reasoning_effort, selection.thinking_budget_tokens
+        )
+        thinking_enabled = options.get("chat_template_kwargs", {}).get(
+            "enable_thinking"
+        )
+    else:
+        thinking_enabled = thinking_enabled_from_effort(thinking_effort)
     tools = configuration.tool_configuration
     return build_prefill_target(
         provider=provider,
@@ -164,6 +176,7 @@ def build_native_prefill_payload(
 ) -> dict[str, object]:
     """Return a detached native wire projection only for exact qualified facts."""
     require_native_prefill(target, capability)
+    local = capability.wire_format == "llamacpp_reasoning"
     thinking = payload.get("thinking")
     if "thinking" in payload and (
         not isinstance(thinking, Mapping)
@@ -179,10 +192,29 @@ def build_native_prefill_payload(
         and thinking.get("type") in {"enabled", "disabled"}
         else None
     )
+    if local:
+        template = payload.get("chat_template_kwargs", {})
+        if not isinstance(template, Mapping):
+            raise PrefillUnsupportedError(
+                "Native reasoning prefill template settings are invalid."
+            )
+        actual_thinking = template.get("enable_thinking")
+        if actual_thinking is not None and not isinstance(actual_thinking, bool):
+            raise PrefillUnsupportedError(
+                "Native reasoning prefill thinking setting is invalid."
+            )
+        if template.get("reasoning_effort") == "none":
+            actual_thinking = False
+        if not all(
+            (target.server_version, target.template_sha256, target.served_model_sha256)
+        ):
+            raise PrefillUnsupportedError(
+                "Native reasoning prefill requires current local identity."
+            )
     if (
-        target.provider != "deepseek"
+        (target.provider != "llama_cpp" if local else target.provider != "deepseek")
         or target.api_mode != "chat_completions"
-        or capability.wire_format != "deepseek_prefix"
+        or capability.wire_format not in {"deepseek_prefix", "llamacpp_reasoning"}
         or actual_thinking != target.thinking_enabled
         or bool(payload.get("tools")) != target.tools_enabled
         or bool(response_prefill) != target.response_prefill
@@ -203,7 +235,7 @@ def build_native_prefill_payload(
         {
             "role": "assistant",
             "content": response_prefill or "",
-            "prefix": True,
+            **({} if local else {"prefix": True}),
             "reasoning_content": seed.value.text,
         }
     )

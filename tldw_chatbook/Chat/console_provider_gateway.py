@@ -43,6 +43,8 @@ from tldw_chatbook.Chat.provider_endpoint_contract import (
     normalize_provider_key_for_contract,
 )
 from tldw_chatbook.LLM_Calls.reasoning_prefill import (
+    build_native_prefill_payload,
+    build_prefill_target,
     deepseek_prefill_target,
     prefill_target_from_endpoint,
     resolve_native_prefill,
@@ -2971,6 +2973,7 @@ def _tee_tool_calls(response: Any, accumulator: _ToolCallAccumulator) -> Any:
 
 def build_llamacpp_chat_payload(
     *,
+    native_prefill_request: PreparedProviderRequest | None = None,
     model: str,
     messages: list[Mapping[str, Any]],
     stream: bool,
@@ -2989,6 +2992,8 @@ def build_llamacpp_chat_payload(
     """Build the OpenAI-compatible llama.cpp chat completion payload.
 
     Args:
+        native_prefill_request: Immutable native owner whose projected last row
+            is verified and retained without the legacy answer-prefill toggle.
         model: Model identifier to send to llama.cpp.
         messages: OpenAI-compatible chat messages.
         stream: Whether llama.cpp should stream chunks.
@@ -3061,7 +3066,11 @@ def build_llamacpp_chat_payload(
             "llama_cpp", reasoning_effort, thinking_budget_tokens
         )
     )
-    if messages and messages[-1].get("role") == "assistant":
+    if (
+        native_prefill_request is None
+        and messages
+        and messages[-1].get("role") == "assistant"
+    ):
         template_kwargs = dict(payload.get("chat_template_kwargs") or {})
         template_kwargs["enable_thinking"] = False
         payload["chat_template_kwargs"] = template_kwargs
@@ -3071,6 +3080,24 @@ def build_llamacpp_chat_payload(
             **payload.get("chat_template_kwargs", {}),
             **template_options,
         }
+    if native_prefill_request is not None:
+        owner = native_prefill_request
+        if (
+            owner.reasoning_prefill is None
+            or owner.reasoning_prefill_capability is None
+            or payload["messages"] != [thaw_json(row) for row in owner.messages]
+        ):
+            raise PrefillUnsupportedError(
+                "Native local prefill owner does not match messages."
+            )
+        payload["messages"] = payload["messages"][:-1]
+        payload = build_native_prefill_payload(
+            payload,
+            target=owner.reasoning_prefill_capability.target,
+            capability=owner.reasoning_prefill_capability,
+            seed=owner.reasoning_prefill,
+            response_prefill=owner.response_prefill,
+        )
     return payload
 
 
@@ -3212,6 +3239,10 @@ class ConsoleProviderGateway:
         self._normalized_writes_enabled = normalized_writes_enabled or (lambda: True)
         self._trace_compatibility_metrics = trace_compatibility_metrics
         self._adapter_admission_issuer = object()
+        # Separate expiry is intentional: historical replay retains stale facts,
+        # but fresh native admission never inherits them or user overrides.
+        # Tuple holds expiry, server build, template hash, model-path identity hash.
+        self._native_metadata_cache: dict[str, tuple[float, str, str, str]] = {}
         self._reasoning_metadata_cache: dict[str, tuple[float, str | None, bool]] = {}
         self.reasoning_policies: dict[str, ReasoningReplayPolicy] = {}
         self._provisional_trace_registry = provisional_trace_registry
@@ -3884,12 +3915,124 @@ class ConsoleProviderGateway:
             endpoint = resolution.base_url
             model = resolution.model
             api_mode = getattr(resolution, "api_mode", None) or api_mode
-        return prefill_target_from_endpoint(
+        target = prefill_target_from_endpoint(
             configuration,
             provider=provider,
             endpoint=endpoint,
             model=model,
             api_mode=api_mode,
+        )
+        if normalize_provider_key_for_contract(provider) == "llama_cpp":
+            local_resolution = resolution or ConsoleProviderResolution(
+                provider=provider,
+                execution_key=provider,
+                base_url=endpoint or "",
+                model=model,
+                ready=True,
+                reasoning_effort=selection.reasoning_effort,
+            )
+            return self._local_prefill_target(
+                local_resolution,
+                tools_enabled=target.tools_enabled,
+                response_prefill=target.response_prefill,
+            )
+        return target
+
+    def _local_prefill_target(
+        self,
+        resolution: ConsoleProviderResolution,
+        *,
+        tools_enabled: bool = False,
+        response_prefill: bool = False,
+    ) -> PrefillTarget:
+        """Project only unexpired server observations, never user/history overrides."""
+        provider = normalize_provider_key_for_contract(
+            resolution.execution_key or resolution.provider
+        )
+        key = reasoning_override_key(
+            provider, resolution.base_url, resolution.model or ""
+        )
+        cached = self._native_metadata_cache.get(key)
+        facts = cached[1:] if cached and monotonic() < cached[0] else (None, None, None)
+        options = build_local_thinking_payload_fields(
+            provider, resolution.reasoning_effort, resolution.thinking_budget_tokens
+        )
+        return build_prefill_target(
+            provider=provider,
+            api_mode=resolution.api_mode or "chat_completions",
+            request_url=f"{normalize_llamacpp_base_url(resolution.base_url).rstrip('/')}/v1/chat/completions",
+            model=resolution.model or "",
+            server_version=facts[0],
+            template_sha256=facts[1],
+            served_model_sha256=facts[2],
+            thinking_enabled=options.get("chat_template_kwargs", {}).get(
+                "enable_thinking"
+            ),
+            tools_enabled=tools_enabled,
+            response_prefill=response_prefill,
+        )
+
+    def _validate_local_native_owner(
+        self,
+        owner: PreparedProviderRequest | None,
+        *,
+        provider: str,
+        base_url: str,
+        model: str,
+        protocol: str,
+        reasoning_effort: str | None,
+    ) -> None:
+        """Recheck current metadata at the final local adapter admission boundary."""
+        if owner is None:
+            return
+        current = self._local_prefill_target(
+            ConsoleProviderResolution(
+                provider=provider,
+                base_url=base_url,
+                model=model,
+                ready=True,
+                api_mode=protocol,
+                reasoning_effort=reasoning_effort,
+            ),
+            tools_enabled=bool(owner.tools),
+            response_prefill=bool(owner.response_prefill),
+        )
+        if (
+            owner.reasoning_prefill_capability is None
+            or current != owner.reasoning_prefill_capability.target
+        ):
+            raise PrefillUnsupportedError("Native local prefill destination changed.")
+
+    def _native_prefill_target(
+        self,
+        resolution: ConsoleProviderResolution,
+        *,
+        tools_enabled: bool = False,
+        response_prefill: bool = False,
+    ) -> PrefillTarget:
+        """Resolve exact candidate facts through the existing adapter route."""
+        provider = normalize_provider_key_for_contract(
+            resolution.execution_key or resolution.provider
+        )
+        if provider == "llama_cpp":
+            return self._local_prefill_target(
+                resolution,
+                tools_enabled=tools_enabled,
+                response_prefill=response_prefill,
+            )
+        if provider != "deepseek":
+            raise PrefillUnsupportedError(
+                "Native reasoning prefill transport is not qualified."
+            )
+        return deepseek_prefill_target(
+            request_url=resolution.base_url.rstrip("/") + "/chat/completions",
+            model=resolution.model or "",
+            api_mode=resolution.api_mode,
+            effort=resolution.thinking_effort
+            if resolution.thinking_effort is not None
+            else resolution.reasoning_effort,
+            tools_enabled=tools_enabled,
+            response_prefill=response_prefill,
         )
 
     def prepare_chat_request(
@@ -4420,18 +4563,32 @@ class ConsoleProviderGateway:
         base = base.removesuffix("/v1")
         cached = self._reasoning_metadata_cache.get(key)
         template, native_tools = cached[1:] if cached else (None, False)
+        def observe_identity(build, template, model_path):
+            self._native_metadata_cache.pop(key, None)
+            if all(isinstance(value, str) and value.strip() for value in (build, template, model_path)):
+                self._native_metadata_cache[key] = (
+                    monotonic() + REASONING_METADATA_TTL_SECONDS,
+                    build,
+                    hashlib.sha256(template.encode()).hexdigest(),
+                    hashlib.sha256(model_path.encode()).hexdigest(),
+                )
+                while len(self._native_metadata_cache) > REASONING_METADATA_CACHE_SIZE:
+                    self._native_metadata_cache.pop(next(iter(self._native_metadata_cache)))
+
         try:
             template, tools_supported = await read_local_reasoning_metadata(
                 self._active_http_client(),
                 base + route,
                 headers=self._authorization_headers(resolution.api_key),
                 model=resolution.model if family in {"strata", "polystrata"} else None,
+                **({"observe_identity": observe_identity} if family == "llama_cpp" else {}),
             )
             native_tools = (
                 family in {"llama_cpp", "strata", "polystrata"} and tools_supported
             )
             ttl = REASONING_METADATA_TTL_SECONDS
         except Exception:  # noqa: BLE001 -- background metadata must never raise
+            self._native_metadata_cache.pop(key, None)
             # Back off missing routes and keep the last successful facts.
             # Preferences are reapplied per send, never cached with metadata.
             ttl = REASONING_METADATA_RETRY_SECONDS
@@ -5081,6 +5238,7 @@ class ConsoleProviderGateway:
         self,
         *,
         reasoning_prefill: PrefillSnapshot | None = None,
+        native_prefill_request: PreparedProviderRequest | None = None,
         base_url: str,
         model: str,
         reasoning_replay: ReasoningReplayPolicy | None = None,
@@ -5148,6 +5306,14 @@ class ConsoleProviderGateway:
                 "Native reasoning prefill transport is not qualified."
             )
 
+        self._validate_local_native_owner(
+            native_prefill_request,
+            provider=provider,
+            base_url=base_url,
+            model=model,
+            protocol=protocol,
+            reasoning_effort=reasoning_effort,
+        )
         normalized_base_url = normalize_llamacpp_base_url(base_url)
         if endpoint_refusal("llama_cpp", normalized_base_url):
             raise ValueError("invalid llama.cpp base URL")
@@ -5167,6 +5333,7 @@ class ConsoleProviderGateway:
                 call_signals or ConsoleProviderStreamSignals().new_usage_call()
             )
         payload = build_llamacpp_chat_payload(
+            native_prefill_request=native_prefill_request,
             reasoning_replay=reasoning_replay,
             model=model,
             messages=messages,
@@ -5189,13 +5356,21 @@ class ConsoleProviderGateway:
         )
         emitted_content = False
         received_content = False
-        stream_error: httpx.HTTPError | None = None
+        stream_error: Exception | None = None
         client = self._active_http_client()
         request_url = f"{normalized_base_url.rstrip('/')}/v1/chat/completions"
         headers = self._authorization_headers(api_key)
         if before_adapter is None:
             raise TraceCallPersistenceError()
         admission = await before_adapter()
+        self._validate_local_native_owner(
+            native_prefill_request,
+            provider=provider,
+            base_url=base_url,
+            model=model,
+            protocol=protocol,
+            reasoning_effort=reasoning_effort,
+        )
         try:
             with _automatic_generation(prepared, call_signals):
                 _check_automatic_dispatch()
@@ -5207,6 +5382,11 @@ class ConsoleProviderGateway:
                     json=payload,
                     headers=headers,
                     _console_trace_signals=_trace_signals,
+                    **(
+                        {"follow_redirects": False}
+                        if native_prefill_request is not None
+                        else {}
+                    ),
                 )
                 async with stream_context as response:
                     if getattr(response, "is_error", False) is True:
@@ -5274,11 +5454,16 @@ class ConsoleProviderGateway:
                                 emitted_content = True
                                 yield split.content
         except httpx.HTTPError as exc:
-            if emitted_content:
-                raise
-            if isinstance(exc, httpx.HTTPStatusError):
-                _raise_if_context_overflow(exc, provider=provider, api_key=api_key)
-            stream_error = exc
+            if native_prefill_request is not None:
+                stream_error = ChatProviderError(
+                    "Native local provider request failed.", provider=provider
+                )
+            else:
+                if emitted_content:
+                    raise
+                if isinstance(exc, httpx.HTTPStatusError):
+                    _raise_if_context_overflow(exc, provider=provider, api_key=api_key)
+                stream_error = exc
         finally:
             if call_signals is not None:
                 call_signals.close_usage_call()
@@ -5297,6 +5482,10 @@ class ConsoleProviderGateway:
                 yield terminal.content
             if terminal.status == "failed":
                 raise ProviderThinkingCaptureError("Provider thinking capture failed.")
+        # No response bytes does not establish no delivery. A seeded request
+        # with a failed transport must not automatically inject the seed again.
+        if native_prefill_request is not None and stream_error is not None:
+            raise stream_error
         if emitted_content:
             return
         if received_content:
@@ -5315,6 +5504,7 @@ class ConsoleProviderGateway:
         if on_fallback_transition is not None:
             await on_fallback_transition(stream_error is not None)
         fallback_payload = build_llamacpp_chat_payload(
+            native_prefill_request=native_prefill_request,
             reasoning_replay=reasoning_replay,
             model=model,
             messages=messages,
@@ -5339,6 +5529,7 @@ class ConsoleProviderGateway:
             fallback_endpoint, fallback_payload
         )
         fallback_result = await self.complete_llamacpp_chat(
+            native_prefill_request=native_prefill_request,
             local_structured_thinking=local_structured_thinking,
             reasoning_replay=reasoning_replay,
             base_url=normalized_base_url,
@@ -5410,6 +5601,7 @@ class ConsoleProviderGateway:
         self,
         *,
         reasoning_prefill: PrefillSnapshot | None = None,
+        native_prefill_request: PreparedProviderRequest | None = None,
         base_url: str,
         model: str,
         reasoning_replay: ReasoningReplayPolicy | None = None,
@@ -5476,6 +5668,14 @@ class ConsoleProviderGateway:
                 "Native reasoning prefill transport is not qualified."
             )
 
+        self._validate_local_native_owner(
+            native_prefill_request,
+            provider=provider,
+            base_url=base_url,
+            model=model,
+            protocol=protocol,
+            reasoning_effort=reasoning_effort,
+        )
         normalized_base_url = normalize_llamacpp_base_url(base_url)
         if endpoint_refusal("llama_cpp", normalized_base_url):
             raise ValueError("invalid llama.cpp base URL")
@@ -5496,6 +5696,7 @@ class ConsoleProviderGateway:
             )
         request_url = f"{normalized_base_url.rstrip('/')}/v1/chat/completions"
         payload = build_llamacpp_chat_payload(
+            native_prefill_request=native_prefill_request,
             reasoning_replay=reasoning_replay,
             model=model,
             messages=messages,
@@ -5524,6 +5725,14 @@ class ConsoleProviderGateway:
                     admission = await before_adapter()
                 if admission is None:
                     raise TraceCallPersistenceError()
+                self._validate_local_native_owner(
+                    native_prefill_request,
+                    provider=provider,
+                    base_url=base_url,
+                    model=model,
+                    protocol=protocol,
+                    reasoning_effort=reasoning_effort,
+                )
                 request_call = (
                     self._post_without_high_level_http_log if sensitive_request else client.post
                 )
@@ -5532,6 +5741,8 @@ class ConsoleProviderGateway:
                     if sensitive_request
                     else {"json": payload, "headers": headers}
                 )
+                if native_prefill_request is not None and not sensitive_request:
+                    request_kwargs["follow_redirects"] = False
                 if request_timeout is not None:
                     request_kwargs["timeout"] = request_timeout
                 if sensitive_request:
@@ -5598,9 +5809,15 @@ class ConsoleProviderGateway:
                 if result.capture_failed:
                     return ""
                 return "".join(item for item in result.items if isinstance(item, str))
+        except (httpx.HTTPError, json.JSONDecodeError):
+            if native_prefill_request is None:
+                raise
         finally:
             if call_signals is not None:
                 call_signals.close_usage_call()
+        raise ChatProviderError(
+            "Native local provider request failed.", provider=provider
+        )
 
     @staticmethod
     @_provider_recovery.unqualified
@@ -6454,6 +6671,9 @@ class ConsoleProviderGateway:
                 verified_bundle: ProviderRequestShadowBundle | None = None
                 if capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON:
                     verified_wire = build_llamacpp_chat_payload(
+                        native_prefill_request=(
+                            prepared if prepared.reasoning_prefill is not None else None
+                        ),
                         reasoning_replay=resolution.reasoning_replay,
                         model=resolution.model,
                         messages=wire_messages,
@@ -6514,6 +6734,11 @@ class ConsoleProviderGateway:
                     try:
                         budget = CaptureBudget()
                         wire = verified_wire or build_llamacpp_chat_payload(
+                            native_prefill_request=(
+                                prepared
+                                if prepared.reasoning_prefill is not None
+                                else None
+                            ),
                             reasoning_replay=resolution.reasoning_replay,
                             model=resolution.model,
                             messages=wire_messages,
@@ -6571,6 +6796,11 @@ class ConsoleProviderGateway:
                     # close_exchange(status="error") before it re-raises.
                     try:
                         completion_result = await self.complete_llamacpp_chat(
+                            native_prefill_request=(
+                                prepared
+                                if prepared.reasoning_prefill is not None
+                                else None
+                            ),
                             local_structured_thinking=resolution.local_structured_thinking,
                             reasoning_replay=resolution.reasoning_replay,
                             base_url=resolution.base_url,
@@ -6593,8 +6823,12 @@ class ConsoleProviderGateway:
                                 resolution.thinking_stream_disposition
                             ),
                             include_thinking_events=True,
-                            _automatic_prepared=prepared if automatic is not None else None,
-                            _automatic_signals=call_signals if automatic is not None else None,
+                            _automatic_prepared=prepared
+                            if automatic is not None
+                            else None,
+                            _automatic_signals=call_signals
+                            if automatic is not None
+                            else None,
                             before_adapter=commit_llama_dispatch,
                             _trace_signals=call_signals,
                         )
@@ -6736,6 +6970,9 @@ class ConsoleProviderGateway:
 
                 try:
                     async for chunk in self.stream_llamacpp_chat(
+                        native_prefill_request=(
+                            prepared if prepared.reasoning_prefill is not None else None
+                        ),
                         local_structured_thinking=resolution.local_structured_thinking,
                         reasoning_replay=resolution.reasoning_replay,
                         base_url=resolution.base_url,
@@ -6753,7 +6990,9 @@ class ConsoleProviderGateway:
                         thinking_budget_tokens=resolution.thinking_budget_tokens,
                         api_key=resolution.api_key,
                         _automatic_prepared=prepared if automatic is not None else None,
-                        _automatic_signals=call_signals if automatic is not None else None,
+                        _automatic_signals=call_signals
+                        if automatic is not None
+                        else None,
                         provider=resolution.execution_key or resolution.provider,
                         protocol=_thinking_protocol(resolution),
                         thinking_stream_disposition=(
@@ -7810,6 +8049,7 @@ class ConsoleProviderGateway:
     ) -> dict[str, Any]:
         """Use the service-issued surface objects at the final verifier seam."""
 
+        kwargs.pop("native_prefill_request", None)
         surface_boundary = getattr(trace_call_boundary, "surface_boundary", None)
         issued_values = getattr(
             surface_boundary,
@@ -7943,8 +8183,8 @@ class ConsoleProviderGateway:
         except Exception:
             raise TraceCallPersistenceError() from None
 
-    @staticmethod
     def _chat_api_kwargs_from_prepared(
+        self,
         resolution: ConsoleProviderResolution,
         request: PreparedProviderRequest,
     ) -> dict[str, Any]:
@@ -7991,18 +8231,9 @@ class ConsoleProviderGateway:
                     labels={"reason": "adapter_capability_or_mapping"},
                 )
         if request.reasoning_prefill is not None:
-            if (resolution.execution_key or resolution.provider) != "deepseek":
-                raise PrefillUnsupportedError("Native prefill provider changed.")
             capability = request.reasoning_prefill_capability
-            current_target = deepseek_prefill_target(
-                request_url=resolution.base_url.rstrip("/") + "/chat/completions",
-                model=resolution.model or "",
-                api_mode=resolution.api_mode,
-                effort=(
-                    resolution.thinking_effort
-                    if resolution.thinking_effort is not None
-                    else resolution.reasoning_effort
-                ),
+            current_target = self._native_prefill_target(
+                resolution,
                 tools_enabled=bool(request.tools),
                 response_prefill=bool(request.response_prefill),
             )

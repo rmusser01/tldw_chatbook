@@ -556,7 +556,7 @@ must not follow redirects to an unqualified destination.
 For local identity, the feasibility evidence for that candidate names the server's
 actual version/template read interface (or an explicit managed deployment
 artifact), including a separate hash of actual served-model identity. A configured
-model alias alone does not bind the underlying model. Task 1 needs only one passing target; if that target is hosted, Task 5
+model alias alone does not bind the underlying model. The observed llama.cpp source is `/props.model_path`: `served_model_sha256` hashes that reported identity, not model-file contents. Changed reported paths invalidate the target; replacement bytes at the same path with unchanged metadata are undetectable and must remain an explicit qualification limitation. Task 1 needs only one passing target; if that target is hosted, Task 5
 must establish these local facts independently before supporting a local target.
 Task 5 wires that
 source and its freshness/invalidation rules through readiness; unavailable,
@@ -642,6 +642,7 @@ def deepseek_prefix_message(seed, response_prefill=None):
 
 **Files:**
 - Extend `LLM_Calls/reasoning_prefill.py` and `Chat/console_provider_gateway.py` at `build_llamacpp_chat_payload`, local streaming/completion, and prepared-request rebuilding.
+- Add bounded native readiness before acceptance in `UI/Console_Modules/prompt_queue.py` and the controller async entry/helper; keep `wiring.py` admission and `ConsoleRuntime.accept_turn` synchronous. Reuse the helper at an existing async runtime admission seam only if that actual path needs it.
 - Inspect `Chat/console_provider_support.py`, `Chat/local_reasoning.py`, and `LLM_Calls/Local_Summarization_Lib.py` for the actual vLLM call path.
 - Create `Tests/Chat/test_local_reasoning_prefill.py`; use pinned fixtures in `Tests/fixtures/reasoning_templates/` and add new source/fixture pairs only from verified official templates.
 
@@ -652,7 +653,7 @@ boundary; otherwise retain explicit Unverified results and negative evidence.
 Local/custom endpoint identities reuse `custom_endpoint_registry.py`;
 never apply a format merely because the endpoint presents as OpenAI-compatible.
 
-- [ ] **1. Write red local boundary tests.** In `test_local_reasoning_prefill.py`,
+- [x] **1. Write red local boundary tests.** In `test_local_reasoning_prefill.py`,
   exercise the full projection with a synthetic test-only qualification record:
 
 ```python
@@ -692,8 +693,8 @@ def test_local_native_seed_keeps_thinking_and_uses_one_open_assistant():
   trims seed whitespace. Retain that negative test; current vLLM's Chat API
   exposes a boolean continuation flag, so Transformers main-branch named-field
   support alone does not establish vLLM native reasoning prefill.
-- [ ] **2. Run red:** `.venv/bin/python -m pytest Tests/Chat/test_local_reasoning_prefill.py -q`.
-- [ ] **3. Implement candidates against verified template contracts.**
+- [x] **2. Run red:** `.venv/bin/python -m pytest Tests/Chat/test_local_reasoning_prefill.py -q`.
+- [x] **3. Implement candidates against verified template contracts.**
 
 ```python
 def vllm_continuation_fields() -> dict[str, bool]:
@@ -710,8 +711,8 @@ def vllm_continuation_fields() -> dict[str, bool]:
   result with a precise reason and test its refusal. Do not patch user templates,
   raw-completion endpoints, or server binaries as a workaround. Check both the
   initial wire and the non-stream fallback/reprepared wire.
-- [ ] **4. Run green**, `Tests/Chat/test_local_thinking_wire_formats.py`, `Tests/Chat/test_local_reasoning_gateway.py`, and `Tests/Chat/test_local_qwen_reasoning.py`. Run scoped Ruff. Record any unsupported candidate accurately instead of treating absence of a live server as proof of support.
-- [ ] **5. Commit** with message `feat: gate local reasoning prefill on template capability`.
+- [x] **4. Run green**, `Tests/Chat/test_local_thinking_wire_formats.py`, `Tests/Chat/test_local_reasoning_gateway.py`, and `Tests/Chat/test_console_controller_local_reasoning.py` (the pinned Qwen negative render is in the new native-prefill test file). Run scoped Ruff. Record any unsupported candidate accurately instead of treating absence of a live server as proof of support.
+- [x] **5. Commit** with message `feat: gate local reasoning prefill on template capability`.
 
 ## Task 6: Generated attribution, tool history, and common input budgeting
 

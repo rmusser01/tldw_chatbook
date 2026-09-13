@@ -288,19 +288,8 @@ def prepare_chat_request(
     )
     native_capability = None
     if reasoning_prefill is not None:
-        if (resolution.execution_key or resolution.provider) != "deepseek":
-            raise native_host.PrefillUnsupportedError(
-                "Native reasoning prefill transport is not qualified."
-            )
-        native_target = native_host.deepseek_prefill_target(
-            request_url=resolution.base_url.rstrip("/") + "/chat/completions",
-            model=resolution.model or "",
-            api_mode=resolution.api_mode,
-            effort=(
-                resolution.thinking_effort
-                if resolution.thinking_effort is not None
-                else resolution.reasoning_effort
-            ),
+        native_target = self._native_prefill_target(
+            resolution,
             tools_enabled=bool(semantic.tools),
             response_prefill=bool(response_prefill),
         )

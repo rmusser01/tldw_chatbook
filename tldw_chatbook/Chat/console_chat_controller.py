@@ -6266,6 +6266,68 @@ class ConsoleChatController:
             api_mode=getattr(resolution, "api_mode", None) or "chat_completions",
         )
 
+    async def prepare_reasoning_prefill_admission(
+        self,
+        session_id: str,
+        configuration: ConsoleTurnConfigurationSnapshot,
+        *,
+        use_next: bool = True,
+    ) -> None:
+        """Refresh local readiness before synchronous native custody begins."""
+        state = self.store.reasoning_prefill_state(session_id)
+        inspection = state.inspect()
+        if not (
+            (use_next and inspection["next_enabled"] and not inspection["next_leased"])
+            or inspection["pinned_enabled"]
+        ):
+            return
+        target = self._reasoning_prefill_target(configuration)
+        if target.provider != "llama_cpp":
+            return
+        from tldw_chatbook import config
+
+        origin = self.store.active_session_id
+        origin_epoch = self.store.active_session_epoch()
+        session = next(item for item in self.store.sessions() if item.id == session_id)
+        settings_revision = session.generation_settings_revision
+        selection = self._provider_selection_for_session(session_id)
+        config_generation = config.get_runtime_config_generation()
+        values = (state.next_value, state.pinned_value)
+        status = self.store.reasoning_prefill_pin_status(session_id)
+        resolution = await self._resolve_for_send_bounded(
+            configuration.provider_selection
+        )
+        # Consumption may clear a value without advancing its editor revision.
+        if (
+            self.store.active_session_id != origin
+            or self.store.reasoning_prefill_state(session_id) is not state
+            or state.inspect() != inspection
+            or (state.next_value, state.pinned_value) != values
+            or self.store.reasoning_prefill_pin_status(session_id) != status
+            or self.store.active_session_epoch() != origin_epoch
+            or not any(item is session for item in self.store.sessions())
+            or session.generation_settings_revision != settings_revision
+            or self._provider_selection_for_session(session_id) != selection
+            or config.get_runtime_config_generation() != config_generation
+        ):
+            raise PrefillUnsupportedError(
+                "Reasoning prefill changed while checking readiness. Send again."
+            )
+        if not resolution.ready:
+            raise PrefillUnsupportedError(
+                "Native reasoning prefill provider is not ready."
+            )
+        current = self._reasoning_prefill_target(configuration, resolution=resolution)
+        # Metadata refresh may add identity; endpoint/model/config may not move.
+        if replace(
+            current, server_version=None, template_sha256=None, served_model_sha256=None
+        ) != replace(
+            target, server_version=None, template_sha256=None, served_model_sha256=None
+        ):
+            raise PrefillUnsupportedError(
+                "Native reasoning prefill destination changed."
+            )
+
     def capture_reasoning_prefill_request(
         self, request: ConsoleTurnCustodyRequest, *, use_next: bool = True
     ) -> ConsoleTurnCustodyRequest:
@@ -9600,6 +9662,9 @@ class ConsoleChatController:
                     else self.store.session_one_shot_prefill_snapshot(owner_id)
                 )
                 try:
+                    await self.prepare_reasoning_prefill_admission(
+                        owner_id, native_configuration, use_next=not preserve_composer
+                    )
                     reasoning_prefill_custody = self.capture_reasoning_prefill_request(
                         ConsoleTurnCustodyRequest(
                             turn_id=reasoning_prefill_custody.turn_id
