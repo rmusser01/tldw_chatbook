@@ -218,6 +218,8 @@ def test_runtime_owned_custody_tracks_only_lifetime_handles():
         "staged_evidence_launch",
         "one_shot_prefill",
         "one_shot_prefill_revision",
+        "reasoning_prefill",
+        "reasoning_prefill_target",
         "draft_revision",
         # Exact input and attachment witnesses for the originating composer.
         "_pressed_inputs",

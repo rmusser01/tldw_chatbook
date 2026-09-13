@@ -735,7 +735,7 @@ async def _controller_accept_durable_turn(
             skill_bindings=skill_bindings,
             mixins=turn_context.prompt_mixins.items,
             prepared=prepared_continuation,
-            prefilled=prefill is not None or prefill_from_one_shot,
+            prefilled=prefill is not None or prefill_from_one_shot or turn_context.reasoning_prefill is not None,
             hook_owner=getattr(self, "_hooks_v2_submissions", {}).get(
                 asyncio.current_task()
             ),
