@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.console_turn_context import ConsoleTurnConfigurationSnapshot
@@ -12,8 +13,11 @@ if TYPE_CHECKING:
 from tldw_chatbook.Chat.provider_endpoint_contract import resolve_provider_endpoint
 from tldw_chatbook.Chat.reasoning_prefill import (
     PrefillCapability,
+    PrefillSnapshot,
     PrefillTarget,
+    PrefillUnsupportedError,
     PrefillValidationError,
+    require_native_prefill,
 )
 
 
@@ -97,8 +101,12 @@ def prefill_target_from_endpoint(
             endpoint if endpoint.endswith("/messages") else endpoint + "/messages"
         )
     selection = configuration.provider_selection
-    thinking_effort = selection.thinking_effort or selection.reasoning_effort
-    thinking_enabled = False if thinking_effort in {"none", "off", "disabled"} else None
+    thinking_effort = (
+        selection.thinking_effort
+        if selection.thinking_effort is not None
+        else selection.reasoning_effort
+    )
+    thinking_enabled = thinking_enabled_from_effort(thinking_effort)
     tools = configuration.tool_configuration
     return build_prefill_target(
         provider=provider,
@@ -117,4 +125,124 @@ def prefill_target_from_endpoint(
             configuration.session_settings
             and configuration.session_settings.pinned_prefill
         ),
+    )
+
+
+def thinking_enabled_from_effort(effort: str | None) -> bool | None:
+    """Preserve provider defaults unless the accepted selection is explicit."""
+    if effort is None:
+        return None
+    if effort in {"none", "off", "disabled"}:
+        return False
+    if effort in {"enabled", "on", "minimal", "low", "medium", "high", "xhigh", "max"}:
+        return True
+    raise PrefillUnsupportedError(
+        "Native reasoning prefill thinking selection is invalid."
+    )
+
+
+def deepseek_thinking_options(effort: str | None) -> dict[str, object]:
+    """Project the user's explicit thinking selection without inferring defaults."""
+    enabled = thinking_enabled_from_effort(effort)
+    if enabled is None:
+        return {}
+    options: dict[str, object] = {
+        "thinking": {"type": "enabled" if enabled else "disabled"}
+    }
+    if enabled and effort not in {"enabled", "on"}:
+        options["reasoning_effort"] = effort
+    return options
+
+
+def build_native_prefill_payload(
+    payload: Mapping[str, object],
+    *,
+    target: PrefillTarget,
+    capability: PrefillCapability,
+    seed: PrefillSnapshot,
+    response_prefill: str | None = None,
+) -> dict[str, object]:
+    """Return a detached native wire projection only for exact qualified facts."""
+    require_native_prefill(target, capability)
+    thinking = payload.get("thinking")
+    if "thinking" in payload and (
+        not isinstance(thinking, Mapping)
+        or set(thinking) != {"type"}
+        or thinking.get("type") not in {"enabled", "disabled"}
+    ):
+        raise PrefillUnsupportedError(
+            "Native reasoning prefill thinking setting is invalid."
+        )
+    actual_thinking = (
+        thinking.get("type") == "enabled"
+        if isinstance(thinking, Mapping)
+        and thinking.get("type") in {"enabled", "disabled"}
+        else None
+    )
+    if (
+        target.provider != "deepseek"
+        or target.api_mode != "chat_completions"
+        or capability.wire_format != "deepseek_prefix"
+        or actual_thinking != target.thinking_enabled
+        or bool(payload.get("tools")) != target.tools_enabled
+        or bool(response_prefill) != target.response_prefill
+        or (payload.get("model") is not None and payload["model"] != target.model)
+        or not isinstance(seed, PrefillSnapshot)
+        or not seed.value.enabled
+    ):
+        raise PrefillUnsupportedError(
+            "Native reasoning prefill wire facts do not match qualification."
+        )
+    messages = payload.get("messages")
+    if not isinstance(messages, (list, tuple)) or any(
+        not isinstance(row, Mapping) or row.get("prefix") is True for row in messages
+    ):
+        raise PrefillUnsupportedError("Native reasoning prefill messages are invalid.")
+    result = _detached(payload)
+    result["messages"].append(
+        {
+            "role": "assistant",
+            "content": response_prefill or "",
+            "prefix": True,
+            "reasoning_content": seed.value.text,
+        }
+    )
+    return result
+
+
+def _detached(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _detached(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_detached(item) for item in value]
+    return value
+
+
+def deepseek_prefill_target(
+    *,
+    request_url: str,
+    model: str,
+    api_mode: str | None,
+    effort: str | None,
+    tools_enabled: bool,
+    response_prefill: bool,
+) -> PrefillTarget:
+    """Validate the explicit beta route and bind final DeepSeek execution facts."""
+    from urllib.parse import urlsplit
+
+    if urlsplit(request_url).path.rstrip("/") != "/beta/chat/completions":
+        raise PrefillUnsupportedError(
+            "Native DeepSeek prefill requires a qualified beta route."
+        )
+    return build_prefill_target(
+        provider="deepseek",
+        api_mode=api_mode or "chat_completions",
+        request_url=request_url,
+        model=model,
+        server_version=None,
+        template_sha256=None,
+        served_model_sha256=None,
+        thinking_enabled=thinking_enabled_from_effort(effort),
+        tools_enabled=tools_enabled,
+        response_prefill=response_prefill,
     )

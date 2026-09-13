@@ -11,6 +11,8 @@ def prepare_chat_request(
     messages: list[native_host.Mapping[str, native_host.Any]]
     | native_host.PreparedConsoleRequest,
     *,
+    reasoning_prefill: native_host.PrefillSnapshot | None = None,
+    response_prefill: str | None = None,
     tools: list[native_host.Mapping[str, native_host.Any]] | None = None,
     context_window_override_tokens: int | None = None,
     apply_safety_window: bool = True,
@@ -284,8 +286,30 @@ def prepare_chat_request(
         if resolution.provider in {"llama_cpp", "local_llamacpp"}
         else "single_preamble"
     )
+    native_capability = None
+    if reasoning_prefill is not None:
+        if (resolution.execution_key or resolution.provider) != "deepseek":
+            raise native_host.PrefillUnsupportedError(
+                "Native reasoning prefill transport is not qualified."
+            )
+        native_target = native_host.deepseek_prefill_target(
+            request_url=resolution.base_url.rstrip("/") + "/chat/completions",
+            model=resolution.model or "",
+            api_mode=resolution.api_mode,
+            effort=(
+                resolution.thinking_effort
+                if resolution.thinking_effort is not None
+                else resolution.reasoning_effort
+            ),
+            tools_enabled=bool(semantic.tools),
+            response_prefill=bool(response_prefill),
+        )
+        native_capability = self.resolve_reasoning_prefill(native_target)
     return native_host.prepare_provider_request(
         semantic,
+        reasoning_prefill=reasoning_prefill,
+        reasoning_prefill_capability=native_capability,
+        response_prefill=response_prefill,
         reasoning_replay=resolution.reasoning_replay,
         wire_style=wire_style,
         model=resolution.model or "",
