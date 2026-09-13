@@ -2532,6 +2532,15 @@ def generate_chat_history_content(
 
     raw_policy = conversation.get("thinking_history_policy") if conversation else None
     chat_data["thinking_history_policy"] = normalize_thinking_history_policy(raw_policy)
+    from tldw_chatbook.Chat.reasoning_prefill_persistence import (
+        prefill_exchange_metadata,
+    )
+
+    pin_metadata = prefill_exchange_metadata(
+        conversation.get("metadata") if conversation else None
+    )
+    if pin_metadata is not None:
+        chat_data["metadata"] = pin_metadata
 
     contains_private = False
     contains_thinking = False

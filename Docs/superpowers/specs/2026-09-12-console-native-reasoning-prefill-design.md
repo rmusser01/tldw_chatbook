@@ -224,8 +224,13 @@ Validation failures must not expose input through exception strings, structured
 error payloads, chained exceptions, UI notices, or logs. Field repr redaction
 alone does not meet this requirement.
 
-Pin updates merge only this key under the existing transaction and optimistic
-revision rules. Persist both enabled and disabled pins. A failed save remains
+Pin updates merge the owned object and a content-free sibling marker,
+`reasoning_prefill_configured_version: 1`, under the existing transaction and
+optimistic revision rules. The marker uses strict integer version validation
+(boolean values are invalid); unknown/invalid versions require explicit reset.
+It survives explicit clear/reset and lossless exchange, and is excluded together
+with the pin from fork/default inheritance. A legacy present pin establishes
+configured intent without the marker; subsequent writes add it. Persist both enabled and disabled pins. A failed save remains
 visibly unsaved, and stale asynchronous completion cannot overwrite a newer edit.
 Temporary chats keep the pin in memory; promotion persists the current value.
 The pin is excluded from global/model defaults and from automatically inherited
@@ -239,6 +244,19 @@ on unrelated writes but cannot be executed; a present invalid/unknown pin causes
 an explicit recovery state instead of silently behaving as though no pin exists.
 Backends that cannot round-trip this object must reject persistent enabling/save
 before provider contact. Do not describe it as local-only metadata.
+
+Sync may coalesce superseded local pin edits that never reached the durable
+outbox. It publishes the latest committed source intent against the last proven
+delivery baseline; already-enqueued envelopes retain their exact chain. Missing
+baseline evidence permits only create-if-absent behavior, and older source
+versions cannot publish after newer ones. This does not add historical seed
+retention to the conversation Sync log. A conversation with neither pin nor
+configured marker bypasses the new peer capability gate. Explicit clear provenance
+requires publication of null even without a baseline, conflicting if the peer
+already has an unknown pin. The marker does not change the encrypted pin payload;
+its existing null value communicates clear intent. First receipt of a clear
+persists the marker even when the pin was already absent, so lossless exchange
+retains that intent; later replay remains idempotent.
 
 The next-send slot and accepted submission's seed snapshot are process-memory
 state, excluded from disk screen snapshots, sync/export, forks, and global

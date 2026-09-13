@@ -775,6 +775,10 @@ class ChatbookCreator:
                         citation_messages,
                     )
                 title = conv.get("title", conv.get("conversation_name", "Untitled"))
+                from tldw_chatbook.Chat.reasoning_prefill_persistence import (
+                    prefill_exchange_metadata,
+                )
+
                 citation_metadata: dict[str, Any] = {}
                 if citation_messages:
                     citation_report_path, citation_report_metadata = (
@@ -800,6 +804,7 @@ class ChatbookCreator:
                     "created_at": created_at,
                     "updated_at": last_modified,
                     "character_id": conv.get("character_id"),
+                    "metadata": prefill_exchange_metadata(conv.get("metadata")),
                     "thinking_history_policy": normalize_thinking_history_policy(
                         conv.get("thinking_history_policy")
                     ),

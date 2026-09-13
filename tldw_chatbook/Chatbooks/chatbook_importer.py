@@ -1487,9 +1487,14 @@ class ChatbookImporter:
                         status.record_failure(ContentType.CONVERSATION)
                         continue
 
-                    # Load conversation data
+                    from tldw_chatbook.Chat.reasoning_prefill_persistence import (
+                        load_prefill_exchange_document,
+                        validate_persisted_prefill_exchange,
+                    )
+
                     with open(conv_file, "r", encoding="utf-8") as f:
-                        conv_data = json.load(f)
+                        conv_data = load_prefill_exchange_document(f.read())
+                    validate_persisted_prefill_exchange(conv_data.get("metadata"))
 
                     graph_messages = None
                     if manifest.version in {
@@ -1589,6 +1594,7 @@ class ChatbookImporter:
                         "assistant_authority_id": None,
                         "root_id": f"imported_{conv_data.get('id', 'unknown')}",
                         "thinking_history_policy": thinking_policy,
+                        "metadata": conv_data.get("metadata"),
                     }
                     # Stage all filesystem work FIRST (attachment byte loads),
                     # so the transaction below holds the write lock only for
@@ -2016,7 +2022,13 @@ class ChatbookImporter:
             manifest,
             conversation_id,
         )
-        expected = json.loads(path.read_text(encoding="utf-8"))
+        from tldw_chatbook.Chat.reasoning_prefill_persistence import (
+            load_prefill_exchange_document,
+            prefill_exchange_metadata,
+        )
+
+        expected = load_prefill_exchange_document(path.read_text(encoding="utf-8"))
+        prefill_exchange_metadata(expected.get("metadata"))
         try:
             _SameIdentityConversationEnvelope.model_validate(expected)
             self._validate_v2_conversation_graph(expected)
@@ -2037,6 +2049,7 @@ class ChatbookImporter:
                 conversation.get("thinking_history_policy")
             ),
             "active_leaf_message_id": db.get_conversation_active_leaf(conversation_id),
+            "metadata": prefill_exchange_metadata(conversation.get("metadata")),
         }
         for key, value in actual.items():
             if hasattr(value, "isoformat"):

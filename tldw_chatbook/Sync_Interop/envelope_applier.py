@@ -122,6 +122,19 @@ class SyncEnvelopeApplier:
                 conflict_type="missing_dataset_key",
                 message="dataset_key is required to apply encrypted Sync v2 envelopes.",
             )
+        if (
+            envelope.domain == "chat"
+            and envelope.routing_metadata.get("record_type")
+            == "conversation_reasoning_prefill"
+        ):
+            from .reasoning_prefill_sync import ReasoningPrefillSyncAdapter
+
+            return ReasoningPrefillSyncAdapter().apply(
+                envelope,
+                dataset_key=self.dataset_key,
+                local_store=self.local_store,
+                record_conflict=self._record_conflict,
+            )
         local_store = self.local_store
         chat_store = None
         if envelope.domain == "chat":

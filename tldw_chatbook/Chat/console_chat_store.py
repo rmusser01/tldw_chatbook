@@ -195,6 +195,19 @@ from tldw_chatbook.Chat.console_library_policy_coordinator import (
     ConsoleLibraryPolicyCoordinator,
 )
 from tldw_chatbook.Chat.console_prefill import PINNED_PREFILL_METADATA_KEY
+from tldw_chatbook.Chat.reasoning_prefill import (
+    PrefillValidationError,
+    PrefillValue,
+)
+from tldw_chatbook.Chat.reasoning_prefill_state import ReasoningPrefillState
+from tldw_chatbook.DB.ChaChaNotes_DB import ConflictError
+from tldw_chatbook.Chat.reasoning_prefill_persistence import (
+    PrefillPinPersistence,
+    PrefillUnavailableError,
+    PrefillPinSave,
+    supports_prefill_backend,
+    merge_durable_prefill_metadata,
+)
 from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
     encode_project_context_json,
@@ -1970,6 +1983,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         self._progress_message_store: MessageStore | None = None
         self._sessions: dict[str, ConsoleChatSession] = {}
         self._conversation_title_transitions: set[str] = set()
+        self._reasoning_prefill_states: dict[str, ReasoningPrefillState] = {}
+        self._reasoning_prefill_persistence: dict[str, PrefillPinPersistence] = {}
         self._ephemeral_promotion_lock = threading.RLock()
         self._ephemeral_promotion_reservations: dict[
             str, _ConsoleEphemeralPromotionReservation
@@ -3319,6 +3334,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     session._progress_owner_id = sibling._progress_owner_id
             session.generation_durable_snapshot = generation_durable_snapshot
             session.generation_metadata_status = generation_metadata_status
+            self.hydrate_reasoning_prefill_pin(session.id)
             self.hydrate_session_capture_policy(session.id)
             recovery = self._hydrate_dispatch_recovery(
                 session.id,
@@ -4654,6 +4670,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         """Project exact current unbridged Chat intents during normal restore."""
         if self.sync_v2_server_profile_id is None or self.sync_v2_chat_producer is None:
             return
+        self._reconcile_reasoning_prefill_intents(session_id, conversation_id)
         from tldw_chatbook.Sync_Interop.chat_sync_source import chat_sync_source_for
         source = chat_sync_source_for(getattr(self.persistence, "db", None))
         if source is None:
@@ -5458,6 +5475,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         )
         self._advance_console_settings_session_incarnation(session_id)
         self._sessions.pop(session_id, None)
+        self._reasoning_prefill_states.pop(session_id, None)
+        self._reasoning_prefill_persistence.pop(session_id, None)
         self._cleanup_console_settings_lifecycle_if_idle(session_id)
         with self._preparation_lock:
             preparation = self._preparations_by_session.get(session_id)
@@ -10859,6 +10878,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     )
                 previous._progress_owner_id = None
             self._sessions.clear()
+            self._reasoning_prefill_states.clear()
+            self._reasoning_prefill_persistence.clear()
         self._messages_by_session.clear()
         self._message_session_index.clear()
         self._pending_persistence_message_ids.clear()
@@ -10946,6 +10967,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     restored_session._progress_owner_id = sibling._progress_owner_id
                 self._sessions[session.id] = restored_session
             self._seed_console_settings_owned_bases(restored_session)
+            self.hydrate_reasoning_prefill_pin(restored_session.id)
             if self.library_policy_coordinator is not None:
                 self.library_policy_coordinator.register_holder(
                     session.id,
@@ -19067,6 +19089,16 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             else session.settings
         )
         metadata: dict[str, object] = {}
+        pin_state = self._reasoning_prefill_states.get(session.id)
+        pin_revision = pin_state.pinned_revision if pin_state is not None else 0
+        if pin_revision > 0:
+            if not supports_prefill_backend(self.persistence, session.runtime_backend):
+                raise PrefillUnavailableError(
+                    "Reasoning prefill persistence is unavailable."
+                )
+            metadata = json.loads(
+                merge_durable_prefill_metadata(metadata, pin_state.pinned_value)
+            )
         if persisted_settings is not None:
             serialized_settings = asdict(persisted_settings)
             if session.ephemeral_endpoint_policy is not None:
@@ -19248,6 +19280,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             except Exception:
                 logger.exception("on_scope_flushed callback failed after promotion.")
         self._flush_context_policy_on_first_persist(session)
+        self._confirm_initial_reasoning_prefill_pin(session_id, pin_revision)
         return identity.conversation_id
 
     @_fork_session_transition
@@ -19352,6 +19385,232 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                         type(exc).__name__,
                     )
         return session, persisted
+
+    def _confirm_initial_reasoning_prefill_pin(
+        self, session_id: str, revision: int
+    ) -> None:
+        """Publish the durable baseline after atomic creation without changing slots."""
+        state = self._reasoning_prefill_states.get(session_id)
+        session = self._sessions.get(session_id)
+        if (
+            not revision
+            or state is None
+            or state.pinned_revision != revision
+            or session is None
+        ):
+            return
+        status = self.reasoning_prefill_pin_status(session_id)
+        try:
+            read, version = self.persistence.read_reasoning_prefill(
+                session.persisted_conversation_id
+            )
+        except Exception:  # noqa: BLE001 - preserve honest recovery without private diagnostics
+            status.save_status = "failed"
+            return
+        if read.value == state.pinned_value and state.pinned_revision == revision:
+            status.conversation_version = version
+            status.saved_revision = revision
+            status.metadata_status = read.status
+            status.save_status = "saved"
+            self._reconcile_reasoning_prefill_intents(
+                session_id, session.persisted_conversation_id
+            )
+
+    def reasoning_prefill_state(self, session_id: str) -> ReasoningPrefillState:
+        """Return the sole memory-only slot/reservation owner for a live chat."""
+        self._session_or_raise(session_id)
+        return self._reasoning_prefill_states.setdefault(
+            session_id, ReasoningPrefillState()
+        )
+
+    def reasoning_prefill_pin_status(self, session_id: str) -> PrefillPinPersistence:
+        """Return content-free persistence status separately from authored slots."""
+        self._session_or_raise(session_id)
+        return self._reasoning_prefill_persistence.setdefault(
+            session_id, PrefillPinPersistence()
+        )
+
+    def supports_reasoning_prefill_pin(self, session_id: str) -> bool:
+        session = self._session_or_raise(session_id)
+        return session.ephemeral or supports_prefill_backend(
+            self.persistence, session.runtime_backend
+        )
+
+    def hydrate_reasoning_prefill_pin(self, session_id: str) -> PrefillPinPersistence:
+        """Explicitly load durable configuration; never rebuild next-send/retry state."""
+        session = self._session_or_raise(session_id)
+        state = self.reasoning_prefill_state(session_id)
+        status = self.reasoning_prefill_pin_status(session_id)
+        if session.persisted_conversation_id is None:
+            return status
+        if not self.supports_reasoning_prefill_pin(session_id):
+            status.metadata_status = "unsupported"
+            return status
+        try:
+            read, version = self.persistence.read_reasoning_prefill(
+                session.persisted_conversation_id
+            )
+        except Exception:  # noqa: BLE001 - retain recoverable state without logging private inputs
+            status.metadata_status = "unavailable"
+            status.save_status = "failed"
+            return status
+        state.set_pinned(read.value)
+        status.metadata_status = read.status
+        status.conversation_version = version
+        status.saved_revision = state.pinned_revision
+        status.save_status = "clean"
+        return status
+
+    def prepare_reasoning_prefill_pin_save(
+        self,
+        session_id: str,
+        value: PrefillValue | None,
+        *,
+        expected_version: int | None = None,
+        expected_revision: int | None = None,
+        reset: bool = False,
+    ) -> PrefillPinSave:
+        """Capture save ownership and stage a recoverable draft on the owner thread."""
+        session = self._session_or_raise(session_id)
+        state = self.reasoning_prefill_state(session_id)
+        status = self.reasoning_prefill_pin_status(session_id)
+        if not self.supports_reasoning_prefill_pin(session_id):
+            raise PrefillUnavailableError(
+                "Reasoning prefill persistence is unavailable."
+            )
+        if expected_revision is not None and state.pinned_revision != expected_revision:
+            raise ConflictError("Reasoning prefill changed before save.")
+        cid = session.persisted_conversation_id
+        if cid is not None and status.conversation_version is None:
+            self.hydrate_reasoning_prefill_pin(session_id)
+        if (
+            status.metadata_status
+            in {"invalid", "unknown", "unavailable", "unsupported"}
+            and not reset
+        ):
+            raise PrefillValidationError(
+                "Reasoning prefill requires explicit recovery."
+            )
+        if reset and value is not None:
+            raise PrefillValidationError("Reasoning prefill reset must clear the pin.")
+        revision = state.set_pinned(value)
+        session.has_user_work = True
+        status.save_status = "pending" if cid is not None else "staged"
+        self._bump_payload_revision(session_id)
+        return PrefillPinSave(
+            session_id,
+            session,
+            self.persistence,
+            cid,
+            revision,
+            status.conversation_version
+            if expected_version is None
+            else expected_version,
+            state.pinned_value,
+            reset,
+        )
+
+    @staticmethod
+    def _write_reasoning_prefill_save(request: PrefillPinSave) -> int | None:
+        """Run only durable persistence on a worker; no live state access."""
+        if request.conversation_id is None:
+            return None
+        if request.reset:
+            return request.persistence_owner.reset_reasoning_prefill(
+                request.conversation_id, expected_version=request.expected_version
+            )
+        return request.persistence_owner.write_reasoning_prefill(
+            request.conversation_id,
+            request.value,
+            expected_version=request.expected_version,
+        )
+
+    def complete_reasoning_prefill_pin_save(
+        self, request: PrefillPinSave, version: int | None, *, failed: bool = False
+    ) -> PrefillPinPersistence:
+        """Publish a completion only to the same live owner and pin revision."""
+        session = self._sessions.get(request.session_id)
+        state = self._reasoning_prefill_states.get(request.session_id)
+        status = self._reasoning_prefill_persistence.get(request.session_id)
+        if (
+            session is not request.session_owner
+            or session.persisted_conversation_id != request.conversation_id
+            or self.persistence is not request.persistence_owner
+            or state is None
+            or status is None
+            or state.pinned_revision != request.revision
+        ):
+            return PrefillPinPersistence(save_status="superseded")
+        if failed:
+            status.save_status = "failed"
+        elif version is not None:
+            status.conversation_version = version
+            status.saved_revision = request.revision
+            status.metadata_status = "absent" if request.value is None else "valid"
+            status.save_status = "saved"
+        return status
+
+    async def save_reasoning_prefill_pin(
+        self, session_id: str, value: PrefillValue | None, **kwargs: Any
+    ) -> PrefillPinPersistence:
+        """Stage and finish on the Console loop, running the durable write off-loop."""
+        request = self.prepare_reasoning_prefill_pin_save(session_id, value, **kwargs)
+        producer = self.sync_v2_chat_producer
+        scope = {
+            "server_profile_id": self.sync_v2_server_profile_id,
+            "authenticated_principal_id": self.sync_v2_authenticated_principal_id,
+            "workspace_scope": self.sync_v2_workspace_scope,
+        }
+        try:
+            version = await asyncio.to_thread(
+                self._write_reasoning_prefill_save, request
+            )
+        except Exception:
+            self.complete_reasoning_prefill_pin_save(request, None, failed=True)
+            raise
+        result = self.complete_reasoning_prefill_pin_save(request, version)
+        # Publication failures do not undo the committed pin. Restore/startup
+        # reconciliation retains the source intent and retries idempotently.
+        if (
+            version is not None
+            and result.save_status == "saved"
+            and producer is not None
+            and scope["server_profile_id"] is not None
+        ):
+            result.sync_pending = True
+            try:
+                publication = await asyncio.to_thread(
+                    producer.reconcile_reasoning_prefill_intents,
+                    conversation_id=request.conversation_id,
+                    **scope,
+                )
+            except Exception:  # noqa: BLE001 - retain recoverable state without logging private inputs
+                publication = {"status": "pending"}
+            state = self._reasoning_prefill_states.get(session_id)
+            if state is not None and state.pinned_revision == request.revision:
+                result.sync_pending = publication.get("status") != "enqueued"
+        return result
+
+    def _reconcile_reasoning_prefill_intents(
+        self, session_id: str, conversation_id: str
+    ) -> None:
+        producer = self.sync_v2_chat_producer
+        if producer is None or self.sync_v2_server_profile_id is None:
+            return
+        reconcile = getattr(producer, "reconcile_reasoning_prefill_intents", None)
+        if not callable(reconcile):
+            return
+        status = self.reasoning_prefill_pin_status(session_id)
+        try:
+            result = reconcile(
+                server_profile_id=self.sync_v2_server_profile_id,
+                authenticated_principal_id=self.sync_v2_authenticated_principal_id,
+                workspace_scope=self.sync_v2_workspace_scope,
+                conversation_id=conversation_id,
+            )
+            status.sync_pending = result.get("status") != "enqueued"
+        except Exception:  # noqa: BLE001 - retain recoverable state without logging private inputs
+            status.sync_pending = True
 
     @_fork_session_transition
     def set_session_pinned_prefill(

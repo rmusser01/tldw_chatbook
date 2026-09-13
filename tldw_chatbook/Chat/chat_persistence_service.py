@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from tldw_chatbook.Chat.console_voice_promotion import (
         CompletedVoicePairCommit, ResolvedVoicePromotionDestination, VoicePromotionContext, VoicePromotionIdentitySet,
     )
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillRead, PrefillValue
 from tldw_chatbook.Chat.console_prefill import PINNED_PREFILL_METADATA_KEY
 from tldw_chatbook.Chat.console_roleplay_metadata import (
     ConsoleRoleplayContext, merge_console_roleplay_context, parse_console_roleplay_context,
@@ -264,6 +265,35 @@ class GoalConversationConflict(ValueError):
 
 
 class ChatPersistenceService:
+    supports_reasoning_prefill_version = 1
+
+    def read_reasoning_prefill(self, conversation_id: str) -> "tuple[PrefillRead, int]":
+        from .reasoning_prefill_persistence import ReasoningPrefillRepository
+
+        return ReasoningPrefillRepository(self.db).read(conversation_id)
+
+    def write_reasoning_prefill(
+        self,
+        conversation_id: str,
+        value: "PrefillValue | None",
+        *,
+        expected_version: int,
+    ) -> int:
+        from .reasoning_prefill_persistence import ReasoningPrefillRepository
+
+        return ReasoningPrefillRepository(self.db).write(
+            conversation_id, value, expected_version=expected_version
+        )
+
+    def reset_reasoning_prefill(
+        self, conversation_id: str, *, expected_version: int
+    ) -> int:
+        from .reasoning_prefill_persistence import ReasoningPrefillRepository
+
+        return ReasoningPrefillRepository(self.db).reset(
+            conversation_id, expected_version=expected_version
+        )
+
     def __init__(
         self,
         db: CharactersRAGDB,

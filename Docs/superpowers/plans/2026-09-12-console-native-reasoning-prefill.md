@@ -308,7 +308,7 @@ uses the existing whole-record hash/conflict pattern and the repository writer.
 A missing target conversation is a retained conflict requiring restoration of
 that conversation; this record does not create a synthetic conversation.
 
-- [ ] **1. Write a real SQLite red test and exchange canary tests.** The initial
+- [x] **1. Write a real SQLite red test and exchange canary tests.** The initial
   repository test must use the DB's actual version and preserve sibling metadata.
 
 ```python
@@ -340,8 +340,8 @@ def test_disabled_pin_round_trips_without_erasing_sibling_metadata(tmp_path):
   `Tests/Sync_Interop/test_console_thinking_sync.py`; insert the seed inside the
   conversation pin, decrypt the actual envelope, import it, and check exact bytes.
   Assert the canary is absent from clear routing fields and human-readable outputs.
-- [ ] **2. Run red:** `.venv/bin/python -m pytest Tests/Chat/test_reasoning_prefill_persistence.py Tests/Chatbooks/test_reasoning_prefill_round_trip.py Tests/Sync_Interop/test_reasoning_prefill_sync.py -q`.
-- [ ] **3. Implement repository writes and wire hydration/exchange.** The write
+- [x] **2. Run red:** `.venv/bin/python -m pytest Tests/Chat/test_reasoning_prefill_persistence.py Tests/Chatbooks/test_reasoning_prefill_round_trip.py Tests/Sync_Interop/test_reasoning_prefill_sync.py -q`.
+- [x] **3. Implement repository writes and wire hydration/exchange.** The write
   core is a transaction-owned read/check/merge/update; do not copy the permissive
   metadata reset behavior from the older answer-prefill helper.
 
@@ -373,13 +373,29 @@ def write(self, conversation_id, value, *, expected_version):
   existing Sync state/outbox ownership. A committed local change followed by
   outbox failure remains pending for reconciliation; do not claim a cross-DB
   transaction. Reject unsupported peer capability before network publication. On
-  persistent servers, block pin Save/enable and seeded sends unless round-trip
+  reconciliation, use the latest retained committed conversation source intent.
+  The existing log prunes older conversation versions: do not add seed-history
+  retention to recover superseded unprojected edits. Coalesce those edits against
+  the last scoped projected envelope or accepted remote head; preserve every
+  already-enqueued envelope and its base chain. Serialize baseline selection and
+  enqueue under existing Sync state ownership, refusing lower source versions
+  after newer projections. No known baseline means create-if-absent only. Test
+  a failed enqueue followed by a newer edit, an already-enqueued predecessor,
+  and an incoming remote baseline followed by a local edit. Persist the strict
+  integer `reasoning_prefill_configured_version: 1` sibling marker atomically on
+  writes/clear/reset; preserve it through lossless exchange and exclude it from
+  fork/default inheritance. Preserve unknown/invalid marker versions until explicit
+  reset. Legacy present pins count as configured. Test never-configured absence
+  bypassing the peer gate and explicit clear without a baseline publishing null
+  create-if-absent rather than silently succeeding. Keep the encrypted payload
+  unchanged and retain no seed history.
+  On persistent servers, block pin Save/enable and seeded sends unless round-trip
   version support is advertised. Do not infer it from generic metadata acceptance.
   Explicitly exclude live state and reservations from disk screen serialization/restore,
   defaults, forks, and serializers using `asdict`; pin hydration is the sole
   restart configuration source. Current answer-prefill behavior is unchanged.
-- [ ] **4. Run green**, the three new files plus `Tests/Chat/test_thinking_conversation_exchange.py` and `Tests/Chatbooks/test_chatbook_thinking_round_trip.py`. Check the modified files with Ruff and the existing exchange validators; no new SQL migration is required by this repository design.
-- [ ] **5. Commit** the scoped files and task evidence with message `feat: persist conversation reasoning prefill pins`.
+- [x] **4. Run green**, the three new files plus `Tests/Chat/test_thinking_conversation_exchange.py` and `Tests/Chatbooks/test_chatbook_thinking_round_trip.py`. Check the modified files with Ruff and the existing exchange validators; no new SQL migration is required by this repository design.
+- [x] **5. Commit** the scoped files and task evidence with message `feat: persist conversation reasoning prefill pins`.
 
 ## Task 3: Accepted-turn, queue, retry, and recovery ownership
 
@@ -616,9 +632,11 @@ def deepseek_prefix_message(seed, response_prefill=None):
 - Inspect `Chat/console_provider_support.py`, `Chat/local_reasoning.py`, and `LLM_Calls/Local_Summarization_Lib.py` for the actual vLLM call path.
 - Create `Tests/Chat/test_local_reasoning_prefill.py`; use pinned fixtures in `Tests/fixtures/reasoning_templates/` and add new source/fixture pairs only from verified official templates.
 
-**Consumes:** Task 4's shared transport module and interface. **Produces:** candidate wire formats
-`vllm_reasoning` and `llamacpp_reasoning`, each tied to a known server/template
-contract. Local/custom endpoint identities reuse `custom_endpoint_registry.py`;
+**Consumes:** Task 4's shared transport module and interface. **Produces:**
+`llamacpp_reasoning` from the proven feasibility contract. Add a `vllm_reasoning`
+candidate only after its complete projection demonstrates an unfinished reasoning
+boundary; otherwise retain explicit Unverified results and negative evidence.
+Local/custom endpoint identities reuse `custom_endpoint_registry.py`;
 never apply a format merely because the endpoint presents as OpenAI-compatible.
 
 - [ ] **1. Write red local boundary tests.** In `test_local_reasoning_prefill.py`,
@@ -629,33 +647,38 @@ from tldw_chatbook.Chat.reasoning_prefill import PrefillValue, PrefillSnapshot, 
 from tldw_chatbook.LLM_Calls.reasoning_prefill import build_native_prefill_payload
 
 def test_local_native_seed_keeps_thinking_and_uses_one_open_assistant():
-    target = PrefillTarget(provider="vllm", api_mode="chat_completions",
+    target = PrefillTarget(provider="llama_cpp", api_mode="chat_completions",
         endpoint_key="local-test", model="test-template-model",
         server_version="test-pinned", template_sha256="f" * 64,
         served_model_sha256="a" * 64,
         thinking_enabled=True, tools_enabled=False, response_prefill=False)
     capability = PrefillCapability(target=target, status="supported",
-        reason_code="qualified", wire_format="vllm_reasoning", echo="suffix",
+        reason_code="qualified", wire_format="llamacpp_reasoning", echo="full",
         supports_tools=False, supports_response_prefill=False, evidence_ref="test-fixture")
     seed = PrefillSnapshot("turn-local", PrefillValue(text=" First,\n"), "next_send", 1)
     source = {"messages": [{"role": "user", "content": "Solve"}],
               "chat_template_kwargs": {"enable_thinking": True}}
     wire = build_native_prefill_payload(source, target=target,
                                        capability=capability, seed=seed)
-    assert wire["continue_final_message"] is True
-    assert wire["add_generation_prompt"] is False
     assert wire["chat_template_kwargs"]["enable_thinking"] is True
     assert len(wire["messages"]) == 2
-    assert wire["messages"][-1]["reasoning"] == " First,\n"
+    assert wire["messages"][-1]["reasoning_content"] == " First,\n"
     assert len(source["messages"]) == 1
 ```
 
-  The meaningful integration test renders the complete request using the pinned
-  real template and tokenizer interface for that backend. Assert the seed appears
+  The meaningful integration test exercises the complete backend projection,
+  including llama.cpp's native continuation construction outside Jinja. Use the
+  pinned template/tokenizer where that is the real implementation boundary and
+  the recorded server projection contract where it is not. Assert the seed appears
   once at the open reasoning suffix, before neither a closing-thinking delimiter
   nor an answer-generation prefix. A flag-only test cannot qualify a template.
   Add rejects for absent/mismatched template/server identity and test ordinary
   answer-prefill behavior still forces thinking off only on its old path.
+  A read-only preflight using installed Transformers 5.6.2 and the pinned Qwen 3.8
+  fixture showed boolean continuation closes `</think>` before generation and
+  trims seed whitespace. Retain that negative test; current vLLM's Chat API
+  exposes a boolean continuation flag, so Transformers main-branch named-field
+  support alone does not establish vLLM native reasoning prefill.
 - [ ] **2. Run red:** `.venv/bin/python -m pytest Tests/Chat/test_local_reasoning_prefill.py -q`.
 - [ ] **3. Implement candidates against verified template contracts.**
 
