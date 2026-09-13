@@ -111,16 +111,22 @@ Callers may dispatch only when it returns true. A duplicate or stale attempt's
 settlement is a no-op returning false. `attempt_id=None` is accepted only for
 release/undispatched cancellation before any attempt has begun. Failed owners
 can settle again after a new attempt begins; complete/released owners cannot.
+`discard_unknown(submission_id: str, *, attempt_id: str) -> bool` is the narrow
+recovery transition for an explicitly discarded unknown delivery. It retires
+only the matching attempt and consumes only its captured next-send revision,
+preserving any newer rearm. Retired submission IDs retain content-free
+tombstones so delayed callbacks cannot resurrect discarded bodies.
 
 `PrefillTarget` freezes `provider`, `api_mode`, `endpoint_key`, `model`,
-`server_version`, `template_sha256`, `thinking_enabled: bool | None`,
+`server_version`, `template_sha256`, `served_model_sha256`, `thinking_enabled: bool | None`,
 `tools_enabled: bool`, and `response_prefill: bool`. Optional version/template
-strings default to None. `endpoint_key` is derived from the frozen final
+strings and served-model hash default to None. `endpoint_key` is derived from the frozen final
 destination; it is not an existing opaque ID or the custom endpoint's slug.
 Task 4 defines its construction and the required identity evidence below.
 
 `PrefillCapability` freezes the target plus `status`, `reason_code`,
 `wire_format: str | None`, `echo: Literal['suffix', 'full'] | None`,
+`echo_prefix_rule: Literal['literal', 'strip_leading_ascii_whitespace'] = 'literal'`,
 `supports_tools: bool`, `supports_response_prefill: bool`, and
 `evidence_ref: str | None`. `require_native_prefill(target, capability) -> None`
 raises a content-free `PrefillUnsupportedError` for unavailable or mismatched
@@ -128,7 +134,7 @@ targets and combinations. A Supported result requires a native wire format,
 known echo contract, and evidence reference. No production Supported entry is
 introduced in this task.
 
-- [ ] **0. Establish native feasibility before building the foundation.** Add a
+- [x] **0. Establish native feasibility before building the foundation.** Add a
   bounded standalone QA helper using existing configured endpoint/credential
   resolution and HTTP session helpers. Its arguments are `--provider`, `--model`,
   `--live`, and `--output-dir`; without `--live` it only reports the selected
@@ -158,7 +164,7 @@ def feasibility_passes(report: dict[str, object]) -> bool:
   past this gate. Feasibility does not register Supported production targets or
   advertise tools. Task 8 still qualifies the actual complete Console path.
 
-- [ ] **1. Write the red codec and ownership tests.** Start with these exact cases,
+- [x] **1. Write the red codec and ownership tests.** Start with these exact cases,
   then parameterize invalid types, 4,000/4,001 code points, blank input, controls,
   disabled pins, invalid JSON, unknown versions, and sibling metadata preservation.
 
@@ -203,8 +209,8 @@ def test_retry_ignores_old_attempt_and_can_complete_retained_reservation():
     assert state.reserve("turn-b") is None
 ```
 
-- [ ] **2. Run red:** `.venv/bin/python -m pytest Tests/Chat/test_reasoning_prefill.py Tests/Chat/test_reasoning_prefill_state.py -q`. Expect missing new modules first; after import scaffolding, retain failing behavioral assertions until implemented.
-- [ ] **3. Implement the strict value, codec, and state transitions.** Use strict
+- [x] **2. Run red:** `.venv/bin/python -m pytest Tests/Chat/test_reasoning_prefill.py Tests/Chat/test_reasoning_prefill_state.py -q`. Expect missing new modules first; after import scaffolding, retain failing behavioral assertions until implemented.
+- [x] **3. Implement the strict value, codec, and state transitions.** Use strict
   JSON-object parsing and the existing validator in rejection-only mode; compare
   accepted text with its original value rather than accepting sanitization.
   Route editor/import/Sync input through `make_prefill_value`. Use the following
@@ -253,10 +259,10 @@ def checked_seed_text(text: str) -> str:
   Use the existing queue limit plus one primary owner as the reservation cap;
   refuse new admission when retained failed owners fill it, with explicit release
   available in Task 7. Never evict an unresolved owner to meet the cap.
-- [ ] **4. Run green and scoped lint:** rerun the two files; then
+- [x] **4. Run green and scoped lint:** rerun the two files; then
   `.venv/bin/python -m ruff check tldw_chatbook/Chat/reasoning_prefill.py tldw_chatbook/Chat/reasoning_prefill_state.py Tests/Chat/test_reasoning_prefill.py Tests/Chat/test_reasoning_prefill_state.py`
   and the same paths with `ruff format --check`. Fix only these files.
-- [ ] **5. Record evidence and commit** the feasibility helper/report, two modules, their tests, and the task record with message `feat: define native reasoning prefill ownership`.
+- [x] **5. Record evidence and commit** the feasibility helper/report, two modules, their tests, and the task record with message `feat: define native reasoning prefill ownership`.
 
 ## Task 2: Conversation persistence, portability, and ephemeral exclusions
 
@@ -382,6 +388,8 @@ def write(self, conversation_id, value, *, expected_version):
 **Files:**
 - Modify `Chat/console_turn_context.py`, `Chat/console_turn_preparation.py`, `Chat/console_runtime.py`, `Chat/console_dispatch_checkpoint.py`.
 - Modify `Chat/console_provider_gateway.py` to introduce its pure capability query, initially returning Unverified.
+- Create `LLM_Calls/reasoning_prefill.py` with the shared exact-target builder
+  defined below; admission already needs it before candidate transport exists.
 - Modify `Chat/console_chat_controller.py`, `Chat/console_chat_store.py`, `Chat/console_prompt_queue.py`, `Chat/console_prompt_queue_coordinator.py`, and `UI/Console_Modules/wiring.py`.
 - Create `Tests/Chat/test_reasoning_prefill_lifecycle.py` and extend `Tests/Chat/test_console_turn_execution_context.py`, `test_console_prompt_queue_coordinator.py`, and `test_console_dispatch_recovery.py`.
 
@@ -478,7 +486,8 @@ def settle_reasoning_prefill(store, session_id, submission_id, *,
 
 ## Shared native transport interface for Tasks 4–6
 
-Create `tldw_chatbook/LLM_Calls/reasoning_prefill.py` in Task 4. It owns:
+Introduce `tldw_chatbook/LLM_Calls/reasoning_prefill.py` with its exact-target
+builder in Task 3, then extend it with the candidate transport in Task 4. It owns:
 
 - `resolve_native_prefill(target: PrefillTarget) -> PrefillCapability`: a bounded
   lookup in application-owned qualification records. Unknown combinations never
@@ -491,6 +500,7 @@ Create `tldw_chatbook/LLM_Calls/reasoning_prefill.py` in Task 4. It owns:
   PrefillCapability`: the Task 3 method now delegates the lookup; tests can inject a fake implementation.
 - `build_prefill_target(*, provider: str, api_mode: str, request_url: str,
   model: str, server_version: str | None, template_sha256: str | None,
+  served_model_sha256: str | None,
   thinking_enabled: bool | None, tools_enabled: bool,
   response_prefill: bool) -> PrefillTarget`: constructs facts from the accepted
   execution configuration and resolved final request destination. `request_url`
@@ -519,7 +529,8 @@ result. The final HTTP route must match the qualified route; seeded requests
 must not follow redirects to an unqualified destination.
 For local identity, the feasibility evidence for that candidate names the server's
 actual version/template read interface (or an explicit managed deployment
-artifact). Task 1 needs only one passing target; if that target is hosted, Task 5
+artifact), including a separate hash of actual served-model identity. A configured
+model alias alone does not bind the underlying model. Task 1 needs only one passing target; if that target is hosted, Task 5
 must establish these local facts independently before supporting a local target.
 Task 5 wires that
 source and its freshness/invalidation rules through readiness; unavailable,
@@ -621,6 +632,7 @@ def test_local_native_seed_keeps_thinking_and_uses_one_open_assistant():
     target = PrefillTarget(provider="vllm", api_mode="chat_completions",
         endpoint_key="local-test", model="test-template-model",
         server_version="test-pinned", template_sha256="f" * 64,
+        served_model_sha256="a" * 64,
         thinking_enabled=True, tools_enabled=False, response_prefill=False)
     capability = PrefillCapability(target=target, status="supported",
         reason_code="qualified", wire_format="vllm_reasoning", echo="suffix",
@@ -682,6 +694,15 @@ def vllm_continuation_fields() -> dict[str, bool]:
 with `feed(delta: str) -> str`, `finish() -> None`, and
 `continuation_text: str`. Display receives only feed's generated suffix;
 continuation_text contains the exact seed-plus-generated record when required.
+Add keyword-only `echo_prefix_rule: Literal['literal',
+'strip_leading_ascii_whitespace'] = 'literal'` to that constructor, copied from
+the exact qualified capability. In full mode the expected echoed prefix is the
+literal seed unless that capability explicitly selects the pinned parser's
+ASCII-whitespace rule, in which case it is `seed.lstrip(' \t\r\n')`. Match only
+that declared prefix; never try alternate rules after a mismatch. Required
+continuation is always the original exact seed plus the newly generated suffix.
+In suffix mode no prefix is stripped. This rule follows the live Gemma 4
+feasibility finding, not a provider-independent heuristic.
 Full-echo mismatch or incomplete echo raises `PrefillEchoError` with no body.
 `PrefillEchoError` subclasses ValueError in the same module.
 `prefill_replay_eligible: bool = True` is an additive displayable-thinking block
@@ -707,6 +728,14 @@ def test_suffix_contract_does_not_strip_generated_text_that_matches_seed():
     assert output.feed("First again") == "First again"
     output.finish()
     assert output.continuation_text == "FirstFirst again"
+
+def test_declared_parser_projection_preserves_original_seed_for_replay():
+    output = PrefillOutputProjector(
+        seed=" \t\nFirst, ", echo="full",
+        echo_prefix_rule="strip_leading_ascii_whitespace")
+    assert output.feed("First, next") == "next"
+    output.finish()
+    assert output.continuation_text == " \t\nFirst, next"
 ```
 
   Add a real bridge fixture with one native tool call and a final answer. Capture

@@ -1,0 +1,59 @@
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "What is 17 + 25? Give a short answer."
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "First, compute the units digit: "
+      }
+    ],
+    "chat_template_kwargs": {
+      "enable_thinking": true
+    },
+    "model": "local-model",
+    "stream": false,
+    "max_tokens": 256,
+    "temperature": 0
+  },
+  "response": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "42",
+          "reasoning_content": "First, compute the units digit: 7 + 5 = 12. The units digit is 2.\nNext, compute the tens digit: 1 + 2 = 3.\nCombine the results: 32.\nThe sum of 17 and 25 is 42. Wait, let me re-calculate.\n17 + 25:\n10 + 20 = 30\n7 + 5 = 12\n30 + 12 = 42.\nThe user wants a short answer.\n\nFinal check:\n17 + 25 = 42."
+        }
+      }
+    ],
+    "created": 1789274817,
+    "model_identity_sha256": "561c1cee1846c2afe2a2addd40d3dbd654042ff3cbac52703db96c9771bc00b6",
+    "system_fingerprint": "b10430-4c1a0af40",
+    "object": "chat.completion",
+    "usage": {
+      "completion_tokens": 134,
+      "prompt_tokens": 42,
+      "total_tokens": 176,
+      "prompt_tokens_details": {
+        "cached_tokens": 7
+      }
+    },
+    "id": "chatcmpl-Q02fsky10nrt33FDZDMOMrY2BeBLUt02",
+    "timings": {
+      "cache_n": 7,
+      "prompt_n": 35,
+      "prompt_ms": 5788.57,
+      "prompt_per_token_ms": 165.38771428571428,
+      "prompt_per_second": 6.046398333267111,
+      "predicted_n": 134,
+      "predicted_ms": 1514.281,
+      "predicted_per_token_ms": 11.385571428571428,
+      "predicted_per_second": 87.83046211370281
+    }
+  }
+}
