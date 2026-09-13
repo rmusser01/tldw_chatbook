@@ -272,6 +272,11 @@ async def test_actual_async_gateway_retains_native_wire(
         )
     ]
     assert "Answer" in "".join(item for item in chunks if isinstance(item, str))
+    from tldw_chatbook.Chat.console_provider_gateway import ProviderThinkingDelta
+
+    thinking = [item for item in chunks if isinstance(item, ProviderThinkingDelta)]
+    assert "".join(item.text for item in thinking) == "Suffix"
+    assert all(item.prefill_replay_eligible is False for item in thinking)
     assert wire_http.calls[0][0] == URL + "/chat/completions"
     assert (
         wire_http.calls[0][1]["json"]["messages"][-1]["reasoning_content"]
@@ -622,6 +627,7 @@ async def test_capture_on_records_native_wire_without_runtime_owner(
             route=ConsoleRequestRoute.FRESH,
             capture_mode=ConsoleTraceCaptureMode.CAPTURE_ON,
         )
+        if isinstance(item, str)
     ] == ["Answer"]
     assert len(shadows) == 1 and shadows[0].available
     captured = json.dumps(shadows[0].boundary_kwargs)
@@ -679,9 +685,11 @@ async def test_provider_200_error_objects_cannot_echo_seed_into_gateway(
     gateway, selected, prepared = prepared_gateway(
         monkeypatch, resolution(streaming=streaming)
     )
-    assert [item async for item in gateway.stream_chat(selected, prepared)] == [
-        "Answer"
-    ]
+    assert [
+        item
+        async for item in gateway.stream_chat(selected, prepared)
+        if isinstance(item, str)
+    ] == ["Answer"]
     wire_http.provider_error = SEED.value.text
     logs = []
     sink = logger.add(lambda event: logs.append(str(event)))

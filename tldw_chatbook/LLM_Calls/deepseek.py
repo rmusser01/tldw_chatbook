@@ -45,6 +45,7 @@ from tldw_chatbook.LLM_Calls.hosted_chat import (
     HostedChatTurn,
     HostedHTTPTransportConfig,
     hosted_chat_request,
+    normalize_hosted_chat_base_url,
 )
 from tldw_chatbook.LLM_Calls.legacy_line_stream import LegacyLineStream
 from tldw_chatbook.Metrics.metrics_logger import log_counter, log_histogram
@@ -103,11 +104,24 @@ def _protocol_error(exc: HostedChatProtocolError) -> ChatProviderError:
 
 
 class _DeepSeekLineStream(LegacyLineStream):
+    def __init__(self, stream: HostedChatStream, *, private_request: bool) -> None:
+        super().__init__(stream)
+        self._private_request = private_request
+
     def __next__(self) -> str:
         try:
             return super().__next__()
-        except HostedChatProtocolError as exc:
-            raise _protocol_error(exc) from None
+        except StopIteration:
+            raise
+        except Exception as exc:
+            if not self._private_request:
+                if isinstance(exc, HostedChatProtocolError):
+                    raise _protocol_error(exc) from None
+                raise
+        # Raise outside the handler so provider exceptions cannot survive as context.
+        raise ChatProviderError(
+            provider="deepseek", message="Native prefill stream failed."
+        )
 
 
 class DeepSeekResponse(dict):
@@ -172,6 +186,77 @@ def _log_error_metrics(model: str, duration: float, exc: BaseException) -> None:
     log_histogram("deepseek_api_error_response_time", duration, labels=labels)
 
 
+def _validate_private_request(
+    payload: dict[str, Any],
+    *,
+    owner: object,
+    base_url: str,
+    model: str,
+    effort: str | None,
+) -> dict[str, Any]:
+    from tldw_chatbook.Chat.console_prepared_request import (
+        PreparedProviderRequest,
+        thaw_json,
+    )
+    from tldw_chatbook.Chat.provider_continuation import (
+        ContinuationRestoreTarget,
+        validate_continuation_restore,
+    )
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillUnsupportedError
+    from tldw_chatbook.LLM_Calls.reasoning_prefill import (
+        build_native_prefill_payload,
+        deepseek_prefill_target,
+        deepseek_thinking_options,
+    )
+
+    if (
+        not isinstance(owner, PreparedProviderRequest)
+        or owner.provider != "deepseek"
+        or owner.model != model
+    ):
+        raise PrefillUnsupportedError("Native prefill requires its prepared owner.")
+    messages = thaw_json(owner.messages)
+    if payload["messages"] != messages:
+        raise PrefillUnsupportedError("Native prefill prepared messages changed.")
+    payload.update(deepseek_thinking_options(effort))
+    if owner.reasoning_prefill is not None:
+        if owner.reasoning_prefill_capability is None:
+            raise PrefillUnsupportedError("Native prefill owner is incomplete.")
+        target = deepseek_prefill_target(
+            request_url=f"{base_url}/chat/completions",
+            model=model,
+            api_mode="chat_completions",
+            effort=effort,
+            tools_enabled=bool(payload.get("tools")),
+            response_prefill=bool(owner.response_prefill),
+        )
+        wire = build_native_prefill_payload(
+            {**payload, "messages": messages[:-1]},
+            target=target,
+            capability=owner.reasoning_prefill_capability,
+            seed=owner.reasoning_prefill,
+            response_prefill=owner.response_prefill,
+        )
+        if wire["messages"] != messages:
+            raise PrefillUnsupportedError("Native prefill prepared messages changed.")
+        return wire
+
+    if not owner.continuation_groups:
+        raise PrefillUnsupportedError("Native continuation owner is incomplete.")
+    restore_target = ContinuationRestoreTarget(
+        provider="deepseek",
+        model=model,
+        protocol="chat_completions",
+        api_base_url=base_url,
+    )
+    try:
+        for group in owner.continuation_groups:
+            validate_continuation_restore(group.checkpoint, restore_target)
+    except ValueError:
+        raise PrefillUnsupportedError("Native continuation destination changed.") from None
+    return payload
+
+
 @_provider_recovery.unqualified
 def chat_with_deepseek(
     input_data: list[dict[str, Any]],
@@ -198,9 +283,12 @@ def chat_with_deepseek(
     api_base_url: str | None = None,
     reasoning_effort: str | None = None,
     api_mode: str | None = None,
+    thinking_effort: str | None = None,
+    native_prefill_request: object | None = None,
 ):
     del custom_prompt_arg
     start_time = time.time()
+    private_request = native_prefill_request is not None
     cli_api_settings = get_runtime_config_snapshot().values.get("api_settings", {})
     deepseek_config = cli_api_settings.get("deepseek", {})
     final_api_key = api_key or resolve_provider_api_key(deepseek_config.get("api_key"))
@@ -221,13 +309,17 @@ def chat_with_deepseek(
         else deepseek_config.get("api_mode", "chat_completions")
     )
     if not isinstance(mode, str) or mode.strip().lower() != "chat_completions":
+        if private_request:
+            from tldw_chatbook.Chat.reasoning_prefill import PrefillUnsupportedError
+
+            raise PrefillUnsupportedError("Native prefill requires Chat Completions.")
         raise ChatConfigurationError(
             provider="deepseek",
             message="DeepSeek Responses is unsupported; select Chat Completions.",
         )
     # Omission preserves the provider default; Console passes its frozen selection.
     effort = reasoning_effort
-    if effort is not None and (
+    if not private_request and effort is not None and (
         not isinstance(effort, str)
         or effort not in {"none", "low", "high", "max"}
         or not deepseek_model_supports_reasoning_effort(current_model)
@@ -280,7 +372,7 @@ def chat_with_deepseek(
         "messages": api_messages,
         "stream": current_streaming,
     }
-    if effort is not None:
+    if not private_request and effort is not None:
         data["reasoning_effort"] = effort
     if current_temp is not None:
         data["temperature"] = current_temp
@@ -320,7 +412,16 @@ def chat_with_deepseek(
         or deepseek_config.get("api_base_url")
         or builtin_provider_endpoint("deepseek", deepseek_config)
     )
-    if not is_sensitive_llm_request():
+    if private_request:
+        base_url = normalize_hosted_chat_base_url(base_url, default=base_url)
+        data = _validate_private_request(
+            data,
+            owner=native_prefill_request,
+            base_url=base_url,
+            model=current_model,
+            effort=thinking_effort if thinking_effort is not None else effort,
+        )
+    if not private_request and not is_sensitive_llm_request():
         # task-2116: allowlisted summary only; see the OpenAI branch in
         # LLM_API_Calls for why a denylist isn't safe here.
         logger.debug(
@@ -333,8 +434,9 @@ def chat_with_deepseek(
         base_url=base_url,
         api_key=final_api_key,
         timeout=180.0 if current_streaming else 120.0,
-        retries=llm_retry_count(int(deepseek_config.get("api_retries", 3))),
-        retry_delay=float(deepseek_config.get("api_retry_delay", 1)),
+        retries=0 if private_request else llm_retry_count(int(deepseek_config.get("api_retries", 3))),
+        retry_delay=0.0 if private_request else float(deepseek_config.get("api_retry_delay", 1)),
+        private_request=private_request,
     )
     try:
         result = hosted_chat_request(
@@ -348,21 +450,29 @@ def chat_with_deepseek(
             # DeepSeek also emits tool indices in whole-response bodies.
             allowed_tool_call_keys=frozenset({"index"}),
         )
-    except HostedChatProtocolError as exc:
-        error = _protocol_error(exc)
-        _log_error_metrics(current_model, time.time() - start_time, exc=error)
-        raise error from None
-    except (
-        ChatAuthenticationError,
-        ChatRateLimitError,
-        ChatBadRequestError,
-        ChatProviderError,
-    ) as exc:
-        # The engine converts every transport failure to a typed, redacted
-        # Chat error before it reaches here (ADR-062); matching the moonshot
-        # exemplar, anything else propagates raw rather than being wrapped.
-        _log_error_metrics(current_model, time.time() - start_time, exc=exc)
-        raise
+    except Exception as exc:
+        if private_request:
+            private_failure = ChatProviderError(
+                provider="deepseek",
+                message="Native prefill request failed.",
+                status_code=getattr(exc, "status_code", None),
+            )
+        elif isinstance(exc, HostedChatProtocolError):
+            error = _protocol_error(exc)
+            _log_error_metrics(current_model, time.time() - start_time, exc=error)
+            raise error from None
+        else:
+            if isinstance(
+                exc,
+                (ChatAuthenticationError, ChatRateLimitError, ChatBadRequestError, ChatProviderError),
+            ):
+                _log_error_metrics(current_model, time.time() - start_time, exc=exc)
+            raise
+    else:
+        private_failure = None
+    if private_failure is not None:
+        _log_error_metrics(current_model, time.time() - start_time, exc=private_failure)
+        raise private_failure
 
     duration = time.time() - start_time
     log_histogram(
@@ -376,7 +486,7 @@ def chat_with_deepseek(
     )
 
     if isinstance(result, HostedChatStream):
-        return _DeepSeekLineStream(result)
+        return _DeepSeekLineStream(result, private_request=private_request)
     if result.usage is not None:
         _log_usage_metrics(current_model, result.usage)
     return _deepseek_turn_response(result)

@@ -721,6 +721,7 @@ def vllm_continuation_fields() -> dict[str, bool]:
 **Files:**
 - Create `Chat/reasoning_prefill_output.py` and `Tests/Chat/test_reasoning_prefill_output.py`.
 - Modify `Chat/console_agent_bridge.py` (`_StreamingModelAdapter` and `run_reply`), `Chat/console_provider_gateway.py`, `Chat/console_thinking_capture.py`, `Chat/console_thinking_history.py`, `Chat/provider_continuation.py`, and `Chat/console_history_budget.py`.
+- Extend existing `Chat/console_prepared_request.py` required-owner wire projection/counting and the optional gateway continuation-expansion seam, preserving exact source provenance and whole-owner trimming. Count projected required reasoning once; refuse ambiguous owner matches rather than overlay by tool ID alone.
 - Modify `Chat/thinking_blocks.py` for the versioned optional replay-eligibility field and `Sync_Interop/chat_outbox_producer.py` only where its message capability/version handling changes.
 - Modify `Chat/chat_persistence_service.py:thinking_round_trip_version` (currently hard-coded to 1) and the existing exchange capability boundaries when adding version-2 support.
 - Modify the captured native routing/budget/preview gates in `Chat/console_chat_controller.py` so qualified reasoning/answer/tool combinations preserve tools; retain ordinary answer-only routing.
@@ -737,7 +738,29 @@ parallel seed store. Local checkpoint v2 adds only `native_target` with
 `endpoint_key`, `server_version`, `template_sha256`, `served_model_sha256` to
 existing owner/round fields. Require fresh exact restore identity and actual
 `chat.provider_continuation.v2`/`chat.thinking.v2` peer capabilities. Preserve
-ordinary canonical v1 and pending incompatible intent. See ADR-159.
+ordinary canonical v1 and pending incompatible intent. See ADR-159. The common existing gateway `ProviderTurnMetadata` seam constructs protected candidates for actual seeded tool calls: DeepSeek uses its existing v1 pairing, local llama.cpp uses v2 (`llama_cpp`, `chat_completions`). Extend subsequent tool rounds and finalize that same owner; DeepSeek v1 retains its existing unchanged-rounds completion shape, while new local final-round semantics belong only to gated v2. Immediate tool-free finals create no seed-bearing checkpoint. Ordinary hosted metadata paths remain unchanged. Seeded/local-v2 requests with tools use the existing hardened HTTPX local adapters with their exact prepared schemas; extend native tool-call parsing there instead of routing to the unqualified synchronous common local adapter. Preserve ordinary local-tool routing and treat tool-call output as output even when answer text is empty, preventing an accidental empty-stream retry.
+
+**6b serialization checkpoint:** finish and review 6b-1 codec/transport/shared
+projection before 6b-2 bridge/controller/runtime integration. One pure projection
+per existing semantic unit returns wire rows, exact original source-index
+groups, and actually projected continuation-owner IDs. Validate existing source
+provenance alignment before transformation. Match the canonical owner and its
+ordered tool IDs/content/results; never infer ownership from a tool ID alone.
+Every expanded or rewritten row derives from its actual source rows and used
+protected continuation attachment. Compose this map with existing runtime-guidance
+origins for capture; no synthetic provenance or extra request owner. Required
+reasoning takes precedence over optional display suffix. A local v2 final round
+matching the visible answer emits once; DeepSeek v1 retains its separate final
+answer. Suppress separate checkpoint counting only for the exact projected IDs
+in the currently retained units. Tests cover both second-call modes, Capture On
+and Off including runtime-guidance merge, visible-only historical expansion,
+unrelated owners reusing tool IDs, exact common-wire count and whole-owner eviction. Add the narrow
+`CONTINUATION_REPLAY` provenance transform in `console_trace_provenance.py`:
+one/two exact source rows, exactly one matching continuation attachment, required
+continuation artifact, role/category from the last source, every causal input
+still admitted. Preserve existing message-rewrite gates; verify strict negative
+shapes and actual generic artifact/native-reader reconstruction before claiming
+Capture On compatibility. Persist replayed rows as the existing `message` component via one service reference/matching classifier while retaining `CONTINUATION` policy/admission; checkpoint sidecars remain continuation components. Prove native-reader reconstruction, artifact reuse, and private/omitted runtime-guidance input exclusion without relaxing capture rules.
 
 **Consumes:** captured seed and native projection from Tasks 1, 3–5.
 **Produces:** `PrefillOutputProjector(seed: str, echo: Literal['suffix', 'full'])`
@@ -1049,9 +1072,10 @@ def qualification_arguments():
 | Thinking v1/v2 compatibility without lossy downgrade | 6, 8 |
 
 Planning self-review covers local file paths, earlier-only Backlog dependencies,
-code-block syntax, interface names, and this coverage table. The new
-thinking-envelope eligibility field is the only planned versioned replay-format
-extension. The scoped Sync pin record is a separate versioned wire contract;
+code-block syntax, interface names, and this coverage table. The
+thinking-envelope eligibility field and local protected continuation v2 are
+versioned replay-format extensions. The scoped Sync pin record is a separate
+versioned wire contract;
 no SQL schema change is planned. Do not conflate the pinned input object with
 safe generation defaults.
 
@@ -1063,3 +1087,17 @@ planned requirements, not completed implementation or live evidence.
 This document is an implementation plan, not evidence that the feature exists.
 No feature tests or live qualification ran during planning. Choose inline
 execution with checkpoints or subagent-driven task execution before starting.
+
+
+### Task 6b-1 recovery and privacy refinement
+
+The shared canonical round builder has strict dispatch mode (all tool results
+required) and recovery mode (pending call stubs plus available results). Existing
+runtime transitions and permissions still gate subsequent dispatch. An active
+owner missing required call history fails during preparation; mandatory budget
+coverage uses valid complete rows rather than a partial prepared request.
+CONTINUATION_REPLAY rejects omitted or project-instruction source descriptors;
+subsequent runtime-guidance omission rules remain intact. A valid provider
+artifact whose capture policy disables body storage remains valid dispatch input
+and persists an omission-only reference. These refinements implement ADR-159;
+actual resume integration remains Task 6b-2.

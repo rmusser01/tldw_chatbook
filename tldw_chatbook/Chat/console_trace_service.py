@@ -6879,6 +6879,8 @@ def _artifact_component_kind(descriptor: TraceProvenance) -> str:
         return descriptor.source.value
     derived = cast(DerivedTraceProvenance, descriptor)
     assert derived.artifact is not None
+    if derived.transform is TraceTransformKind.CONTINUATION_REPLAY:
+        return "message"
     if (
         derived.transform is TraceTransformKind.MESSAGE_REWRITE
         and derived.artifact.source is TraceProvenanceSource.THINKING
