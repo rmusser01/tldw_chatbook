@@ -35,7 +35,7 @@
 
 | Task | Backlog | Prerequisites |
 | --- | --- | --- |
-| 1. Define native reasoning prefill values and reservation state | [TASK-32523](../../../backlog/tasks/task-32523%20-%20Define-native-reasoning-prefill-values-and-reservation-state.md) | TASK-32521 |
+| 1. Prove native feasibility, then define values and reservation state | [TASK-32523](../../../backlog/tasks/task-32523%20-%20Define-native-reasoning-prefill-values-and-reservation-state.md) | TASK-32521 |
 | 2. Persist and exchange conversation reasoning prefill pins | [TASK-32524](../../../backlog/tasks/task-32524%20-%20Persist-and-exchange-conversation-reasoning-prefill-pins.md) | TASK-32521, TASK-32523 |
 | 3. Bind reasoning prefill to Console turn and queue ownership | [TASK-32525](../../../backlog/tasks/task-32525%20-%20Bind-reasoning-prefill-to-Console-turn-and-queue-ownership.md) | TASK-32521, TASK-32523, TASK-32524 |
 | 4. Add explicit DeepSeek native reasoning prefix transport | [TASK-32526](../../../backlog/tasks/task-32526%20-%20Add-explicit-DeepSeek-native-reasoning-prefix-transport.md) | TASK-32521, TASK-32523, TASK-32525 |
@@ -70,6 +70,7 @@ and `backlog/docs/design-language.md` for the UI task. Use the selected worktree
 **Backlog:** [TASK-32523](../../../backlog/tasks/task-32523%20-%20Define-native-reasoning-prefill-values-and-reservation-state.md). **Dependencies:** TASK-32521.
 
 **Files:**
+- Create `Helper_Scripts/QA/reasoning_prefill_feasibility.py` and `backlog/docs/console-native-reasoning-prefill-feasibility.md` for the initial gate below.
 - Create `tldw_chatbook/Chat/reasoning_prefill.py` and `reasoning_prefill_state.py`.
 - Create `Tests/Chat/test_reasoning_prefill.py` and `test_reasoning_prefill_state.py`.
 - Read `Chat/console_prefill.py`, `Chat/console_generation_settings_metadata.py`, and `Utils/input_validation.py`.
@@ -77,7 +78,13 @@ and `backlog/docs/design-language.md` for the UI task. Use the selected worktree
 **Interfaces produced:**
 
 `PrefillValue(text: str, enabled: bool = True)` is a frozen, strict Pydantic model
-with text excluded from repr. `PrefillRead(status: Literal['absent', 'valid',
+with text excluded from repr and `hide_input_in_errors=True`.
+`make_prefill_value(text: object, enabled: object = True) -> PrefillValue` is the
+untrusted-input boundary. It translates Pydantic failures into
+`PrefillValidationError(ValueError)` with a fixed message and no retained cause
+or context. Never forward a raw `ValidationError`, its `errors()`/`json()` output,
+or exception-local dumps to UI or logs. Repr redaction alone is insufficient.
+`PrefillRead(status: Literal['absent', 'valid',
 'invalid', 'unknown'], value: PrefillValue | None)` contains no malformed raw body.
 `read_prefill_metadata(raw: object) -> PrefillRead`,
 `merge_prefill_metadata(raw: object, value: PrefillValue | None) -> str`, and
@@ -93,14 +100,24 @@ Literal['next_send', 'pinned'], revision: int)` is frozen and body-redacted.
 `ReasoningPrefillState` exposes `set_next(value) -> int`, `set_pinned(value) -> int`,
 `reserve(submission_id: str, *, use_next: bool = True) -> PrefillSnapshot | None`,
 `snapshot(submission_id: str) -> PrefillSnapshot | None`, and
-`settle(submission_id: str, *, outcome: Literal['complete', 'stopped', 'failed',
-'unknown', 'released'], dispatched: bool) -> None`.
+`begin_attempt(submission_id: str, attempt_id: str) -> bool`.
+`settle(submission_id: str, *, attempt_id: str | None,
+outcome: Literal['complete', 'stopped', 'failed', 'unknown', 'released'],
+dispatched: bool) -> bool` returns whether the transition was applied.
+Submission identity owns the immutable seed; each explicit retry gets a fresh
+attempt identity. `begin_attempt` permits the first attempt or a retry from
+failed state, but returns false for duplicate, live, unknown, or retired owners.
+Callers may dispatch only when it returns true. A duplicate or stale attempt's
+settlement is a no-op returning false. `attempt_id=None` is accepted only for
+release/undispatched cancellation before any attempt has begun. Failed owners
+can settle again after a new attempt begins; complete/released owners cannot.
 
 `PrefillTarget` freezes `provider`, `api_mode`, `endpoint_key`, `model`,
 `server_version`, `template_sha256`, `thinking_enabled: bool | None`,
 `tools_enabled: bool`, and `response_prefill: bool`. Optional version/template
-strings default to None. `endpoint_key` is the existing resolved destination's
-opaque identity, not a URL displayed or logged by this module.
+strings default to None. `endpoint_key` is derived from the frozen final
+destination; it is not an existing opaque ID or the custom endpoint's slug.
+Task 4 defines its construction and the required identity evidence below.
 
 `PrefillCapability` freezes the target plus `status`, `reason_code`,
 `wire_format: str | None`, `echo: Literal['suffix', 'full'] | None`,
@@ -110,6 +127,36 @@ raises a content-free `PrefillUnsupportedError` for unavailable or mismatched
 targets and combinations. A Supported result requires a native wire format,
 known echo contract, and evidence reference. No production Supported entry is
 introduced in this task.
+
+- [ ] **0. Establish native feasibility before building the foundation.** Add a
+  bounded standalone QA helper using existing configured endpoint/credential
+  resolution and HTTP session helpers. Its arguments are `--provider`, `--model`,
+  `--live`, and `--output-dir`; without `--live` it only reports the selected
+  candidate and missing prerequisites. It must not depend on the new state,
+  persistence, UI, or qualification registry. Use synthetic input and capped
+  output, preserve the configured destination, and capture stream/non-stream
+  wire and reasoning output with credentials removed. For a hosted candidate,
+  verify the current official native-prefix contract against the observed
+  request and continuation; for a local candidate, additionally capture the
+  effective rendered unfinished reasoning boundary and server/template identity.
+  Confirm reasoning-to-answer transition and whether output echoes the seed.
+  Field acceptance, HTTP success, or following the seed's advice does not pass.
+  Record command, versions, exact constraints, evidence paths, and pass/fail in
+  the feasibility document. Its report uses this content-free decision shape:
+
+```python
+def feasibility_passes(report: dict[str, object]) -> bool:
+    return all(report.get(key) is True for key in (
+        "native_boundary_verified", "stream_verified", "nonstream_verified",
+        "echo_contract_verified", "reasoning_to_answer_verified",
+    ))
+```
+
+  Proceed with the remaining Task 1 steps and Tasks 2–7 only after at least one
+  candidate passes. If a configured eligible target is unavailable or all fail,
+  record the evidence and missing prerequisite; do not build the main feature
+  past this gate. Feasibility does not register Supported production targets or
+  advertise tools. Task 8 still qualifies the actual complete Console path.
 
 - [ ] **1. Write the red codec and ownership tests.** Start with these exact cases,
   then parameterize invalid types, 4,000/4,001 code points, blank input, controls,
@@ -123,9 +170,10 @@ def test_preserves_whitespace_and_old_completion_cannot_clear_new_seed():
     state = ReasoningPrefillState()
     state.set_next(PrefillValue(text="  First,\n"))
     old = state.reserve("turn-a")
+    assert state.begin_attempt("turn-a", "attempt-a")
     assert old.value.text == "  First,\n"
     state.set_next(PrefillValue(text="  First,\n"))
-    state.settle("turn-a", outcome="complete", dispatched=True)
+    state.settle("turn-a", attempt_id="attempt-a", outcome="complete", dispatched=True)
     newer = state.reserve("turn-b")
     assert newer.value.text == old.value.text
     assert newer.revision != old.revision
@@ -137,14 +185,45 @@ def test_second_queue_entry_uses_pin_and_failure_keeps_first_seed():
     first = state.reserve("queue-a")
     second = state.reserve("queue-b")
     assert (first.value.text, second.value.text) == ("Once", "Pinned")
-    state.settle("queue-a", outcome="failed", dispatched=True)
+    assert state.begin_attempt("queue-a", "attempt-a")
+    state.settle("queue-a", attempt_id="attempt-a", outcome="failed", dispatched=True)
     assert state.snapshot("queue-a") == first
+
+def test_retry_ignores_old_attempt_and_can_complete_retained_reservation():
+    state = ReasoningPrefillState()
+    state.set_next(PrefillValue(text="Once"))
+    captured = state.reserve("turn-a")
+    assert state.begin_attempt("turn-a", "attempt-1")
+    state.settle("turn-a", attempt_id="attempt-1", outcome="failed", dispatched=True)
+    assert state.begin_attempt("turn-a", "attempt-2")
+    assert not state.settle("turn-a", attempt_id="attempt-1", outcome="stopped", dispatched=True)
+    assert state.snapshot("turn-a") == captured
+    assert state.settle("turn-a", attempt_id="attempt-2", outcome="complete", dispatched=True)
+    assert not state.settle("turn-a", attempt_id="attempt-2", outcome="complete", dispatched=True)
+    assert state.reserve("turn-b") is None
 ```
 
 - [ ] **2. Run red:** `.venv/bin/python -m pytest Tests/Chat/test_reasoning_prefill.py Tests/Chat/test_reasoning_prefill_state.py -q`. Expect missing new modules first; after import scaffolding, retain failing behavioral assertions until implemented.
 - [ ] **3. Implement the strict value, codec, and state transitions.** Use strict
   JSON-object parsing and the existing validator in rejection-only mode; compare
   accepted text with its original value rather than accepting sanitization.
+  Route editor/import/Sync input through `make_prefill_value`. Use the following
+  error boundary; raising after the except block avoids retaining the raw
+  validation exception as context. Test overlength/control/type failures with
+  a synthetic canary in the input and assert it is absent from public exception
+  strings, cause/context, UI notices, and captured logs. Never log raw validation
+  objects even with `hide_input_in_errors`, since structured errors retain input.
+
+```python
+from pydantic import ValidationError
+
+def make_prefill_value(text: object, enabled: object = True) -> PrefillValue:
+    try:
+        return PrefillValue(text=text, enabled=enabled)
+    except ValidationError:
+        pass
+    raise PrefillValidationError("Reasoning prefill is invalid.")
+```
 
 ```python
 def checked_seed_text(text: str) -> str:
@@ -167,14 +246,17 @@ def checked_seed_text(text: str) -> str:
   Failed/unknown settlement leaves the immutable snapshot; complete/dispatched
   stop clears next-send only when its revision still matches. Release or
   undispatched stop restores availability without overwriting a newer slot.
-  Reject a second terminal mutation rather than resurrecting a retired lease.
+  Ignore duplicate/stale attempt callbacks. Failure remains retryable under the
+  same submission snapshot with a new attempt ID; successful or released owners
+  stay retired. Unknown delivery requires existing explicit recovery/discard,
+  never `begin_attempt` as an automatic retry escape hatch.
   Use the existing queue limit plus one primary owner as the reservation cap;
   refuse new admission when retained failed owners fill it, with explicit release
   available in Task 7. Never evict an unresolved owner to meet the cap.
 - [ ] **4. Run green and scoped lint:** rerun the two files; then
   `.venv/bin/python -m ruff check tldw_chatbook/Chat/reasoning_prefill.py tldw_chatbook/Chat/reasoning_prefill_state.py Tests/Chat/test_reasoning_prefill.py Tests/Chat/test_reasoning_prefill_state.py`
   and the same paths with `ruff format --check`. Fix only these files.
-- [ ] **5. Record evidence and commit** the two modules, their tests, and the task record with message `feat: define native reasoning prefill ownership`.
+- [ ] **5. Record evidence and commit** the feasibility helper/report, two modules, their tests, and the task record with message `feat: define native reasoning prefill ownership`.
 
 ## Task 2: Conversation persistence, portability, and ephemeral exclusions
 
@@ -312,6 +394,11 @@ custody owns the full target; it is not duplicated into a second settings object
 Controller exposes `release_reasoning_prefill(session_id: str, submission_id: str) -> bool`
 for the exact failed/undispatched owner, and rejects release while dispatch is live
 or delivery is unknown. Existing recovery Discard handles unknown delivery.
+Keep the original submission ID on retry and bind a fresh existing runtime
+attempt identity to `begin_attempt` before call entry. Terminal callbacks capture
+both IDs; they never look up whichever attempt happens to be current at callback
+time. An explicit failed-owner release passes its last attempt ID. Delayed
+callbacks from prior attempts and repeated settlement are harmless no-ops.
 `ConsoleProviderGateway.resolve_reasoning_prefill(target: PrefillTarget) ->
 PrefillCapability` is introduced here with a default Unverified result;
 Task 4 replaces that default with the qualification-record lookup. Introduce
@@ -360,13 +447,14 @@ def test_queue_acceptance_reserves_only_one_next_seed():
 
 ```python
 def settle_reasoning_prefill(store, session_id, submission_id, *,
-                             terminal_status, provider_started):
+                             attempt_id, terminal_status, provider_started):
     outcome = {
         "complete": "complete", "stopped": "stopped", "failed": "failed",
         "unknown": "unknown", "released": "released",
     }[terminal_status]
     store.reasoning_prefill_state(session_id).settle(
-        submission_id, outcome=outcome, dispatched=provider_started)
+        submission_id, attempt_id=attempt_id, outcome=outcome,
+        dispatched=provider_started)
 ```
 
   Call this from the owning run's existing terminal callback, never the
@@ -381,6 +469,10 @@ def settle_reasoning_prefill(store, session_id, submission_id, *,
   a seed snapshot cannot survive restart; do not persist its text or a reversible
   encoding in checkpoint metadata. Live retry is possible; cold retry is refused
   with explicit new-generation/discard actions. Test Capture On and Off separately.
+  Add barrier tests for failure, explicit retry, a delayed stop/failure from the
+  first attempt, successful retry settlement, and duplicate final notification.
+  Assert the retry retains its seed and an independently rearmed next-send value
+  survives all callbacks. Unknown delivery cannot start a new attempt.
 - [ ] **4. Run green** plus `Tests/Chat/test_console_dispatch_recovery.py` and `Tests/UI/test_console_runtime_ownership.py`; verify seeded and successful unseeded controls both reach their intended paths. Run scoped Ruff checks.
 - [ ] **5. Commit** with message `feat: bind reasoning prefill to accepted Console turns`.
 
@@ -397,6 +489,19 @@ Create `tldw_chatbook/LLM_Calls/reasoning_prefill.py` in Task 4. It owns:
   projection. Requires Supported target-matching capability. No input mutation.
 - `ConsoleProviderGateway.resolve_reasoning_prefill(target: PrefillTarget) ->
   PrefillCapability`: the Task 3 method now delegates the lookup; tests can inject a fake implementation.
+- `build_prefill_target(*, provider: str, api_mode: str, request_url: str,
+  model: str, server_version: str | None, template_sha256: str | None,
+  thinking_enabled: bool | None, tools_enabled: bool,
+  response_prefill: bool) -> PrefillTarget`: constructs facts from the accepted
+  execution configuration and resolved final request destination. `request_url`
+  is boundary-validated through the existing endpoint contract; preserve the API
+  path, including `/beta` versus normal routes. Hash the canonical provider,
+  API mode, and final request URL using a deterministic encoding for the
+  content-free `endpoint_key`. Do not hash a display label or saved slug.
+  URL values remain repr-redacted and outside diagnostics; validation errors
+  do not reproduce them. Known hosted qualification records match only their
+  explicitly listed destinations. Local records also require independently
+  established server/template identity, never a model-name inference.
 - `reasoning_prefill: PrefillSnapshot | None = None` is a keyword argument on
   gateway preparation, streaming, completion, and the bridge's captured first
   primary call. Its typed internal object never leaks into outgoing JSON.
@@ -404,6 +509,24 @@ Create `tldw_chatbook/LLM_Calls/reasoning_prefill.py` in Task 4. It owns:
 Candidate serializers can be tested with explicitly constructed Supported test
 capabilities. Production qualification records remain empty until Task 8 records
 live proof. This avoids adding a user-facing "force support" escape hatch.
+
+Use one target builder at admission, preview, queued readiness, and final wire
+validation. Resolve custom slugs through the frozen entry's actual base URL and
+family. Before dispatch compare the frozen destination with the destination the
+adapter will use; if they differ, pause/refuse instead of silently rereading a
+new endpoint. An unchanged slug with an edited URL invalidates the old support
+result. The final HTTP route must match the qualified route; seeded requests
+must not follow redirects to an unqualified destination.
+For local identity, the feasibility evidence for that candidate names the server's
+actual version/template read interface (or an explicit managed deployment
+artifact). Task 1 needs only one passing target; if that target is hosted, Task 5
+must establish these local facts independently before supporting a local target.
+Task 5 wires that
+source and its freshness/invalidation rules through readiness; unavailable,
+stale, or changed facts remain Unverified. Model-list discovery and a saved
+template checksum alone cannot prove the currently running template. Do not add
+paid generation probes at startup/send time. A backend without a trustworthy
+identity source remains gated.
 
 ## Task 4: DeepSeek native prefix wire and refusal behavior
 
@@ -449,6 +572,10 @@ def test_deepseek_prefix_is_one_native_assistant_message():
   non-stream calls. Refuse a normal endpoint when the contract requires beta;
   assert the request URL is not rewritten. Test API-mode, thinking-off, tools,
   response-prefill, and evidence mismatch with a successful compatible control.
+  Test changing a custom endpoint URL under the same slug, beta/non-beta route
+  identity, redirect refusal, and a destination change between queue acceptance
+  and dispatch. Each negative case must show zero contact with the replacement
+  destination, with an unchanged-target successful control.
 - [ ] **2. Run red:** `.venv/bin/python -m pytest Tests/LLM_Calls/test_deepseek_reasoning_prefill.py -q`.
 - [ ] **3. Implement the native branch and final-wire propagation.**
 
@@ -546,6 +673,7 @@ def vllm_continuation_fields() -> dict[str, bool]:
 - Create `Chat/reasoning_prefill_output.py` and `Tests/Chat/test_reasoning_prefill_output.py`.
 - Modify `Chat/console_agent_bridge.py` (`_StreamingModelAdapter` and `run_reply`), `Chat/console_provider_gateway.py`, `Chat/console_thinking_capture.py`, `Chat/console_thinking_history.py`, `Chat/provider_continuation.py`, and `Chat/console_history_budget.py`.
 - Modify `Chat/thinking_blocks.py` for the versioned optional replay-eligibility field and `Sync_Interop/chat_outbox_producer.py` only where its message capability/version handling changes.
+- Modify `Chat/chat_persistence_service.py:thinking_round_trip_version` (currently hard-coded to 1) and the existing exchange capability boundaries when adding version-2 support.
 - Modify `Agents/agent_service.py` only at reasoning history/counting boundaries actually used by the bridge.
 - Create `Tests/Chat/test_reasoning_prefill_tool_replay.py` and `test_reasoning_prefill_budget.py`.
 
@@ -558,7 +686,8 @@ Full-echo mismatch or incomplete echo raises `PrefillEchoError` with no body.
 `PrefillEchoError` subclasses ValueError in the same module.
 `prefill_replay_eligible: bool = True` is an additive displayable-thinking block
 field carried by a new thinking-envelope version; false marks a suffix that is
-not a complete optional replay source. Version-1 records default true. This flag
+not a complete optional replay source. The new serialized version is 2.
+Version-1 records default true. This flag
 contains no seed bytes and cannot override required provider continuation.
 
 - [ ] **1. Write red streaming attribution and replay tests.**
@@ -610,6 +739,19 @@ def check_echo_prefix(expected: str, received: str) -> None:
   supported; unknown versions preserve on unrelated local writes and reject on
   incoming exchange. Auto omits an ineligible suffix; Include refuses it unless
   compatible required continuation already supplies the complete owner record.
+  Update `ChatPersistenceService.thinking_round_trip_version()` to advertise 2
+  only with functioning v1/v2 read/write support; audit exact-version comparisons
+  in the gateway and history resolver. Keep canonical v1 writing for records
+  with no new semantics when exchanging with a v1-only destination; never remove
+  a false eligibility flag to downgrade a v2 record. Such a record must retain
+  pending sync intent or refuse the lossless export/save with a content-free
+  incompatibility. Unknown future versions remain preserved locally and rejected
+  on strict ingress as above. Add a mixed-version matrix: v1 existing history on
+  the upgraded reader; v2 seeded history on the upgraded reader; ordinary
+  unseeded records to a v1-only backend/peer; v2 ineligible suffix refusal to that
+  peer without loss or partial mutation; future-version preservation/refusal.
+  Test ordinary thinking capture and optional replay with no seed so a global
+  version bump cannot disable those existing paths.
   Use the prepared final wire projection for Context estimate, direct request,
   and agent budgets. Record provider usage unchanged; do not add seed length to
   completion tokens or display it as generated Thinking. Selected-variant
@@ -633,15 +775,25 @@ def check_echo_prefix(expected: str, received: str) -> None:
 **Produces:** `ReasoningPrefillEdit` with `session_id`, `expected_revision`,
 `scope: Literal['next_send', 'pinned']`, and `value: PrefillValue | None`;
 the value is repr-redacted. `ConsoleReasoningPrefillModal` calls an async host
-apply callback and closes only on successful application. A failed save or stale
-revision keeps the draft and focus. The host handles worker dispatch and origin
+apply callback and remains open after each section Save/Clear/Reset. A failed
+save or stale revision keeps both drafts and focus. The host handles worker dispatch and origin
 checks; the modal has no DB or provider calls. Store editor mutation has one
 per-session revision covering pin and next-send writes so stale modals cannot
 write into a different owner.
+`ReasoningPrefillApplyResult(applied: bool, revision: int,
+reason_code: str | None = None)` is the content-free async callback result.
+On success, update the saved baseline for the applied section and the modal's
+expected revision; preserve the other section's exact draft and dirty state.
+Disable additional apply buttons while one apply is in flight. If text changes
+during Save, mark only the captured submitted value saved; retain the newer
+draft as dirty. On conflict do not silently rebase: keep drafts and offer an
+explicit refresh/review. Close/Escape invokes the dirty guard whenever either
+section is dirty. Closing after both are saved is an explicit user action.
 
 - [ ] **1. Write mounted red tests.** Create a minimal Textual harness that
   opens the real modal with a captured originating session, using an apply
-  callback that records a `ReasoningPrefillEdit` and returns success. Then verify
+  callback that records a `ReasoningPrefillEdit` and returns a successful
+  `ReasoningPrefillApplyResult` with the new revision. Then verify
   dirty dismissal and a callback failure retain the exact TextArea text. The
   production wiring test must launch the editor through the actual command and
   Context entry rather than calling its apply callback directly.
@@ -669,6 +821,10 @@ def test_editor_result_repr_never_contains_authored_seed():
   Mounted assertions must cover both lifetimes, override revealing the pin,
   Disable retaining text, unsupported active state, reserved owner summary,
   failure release, model change, and switching chats during Save.
+  Add a two-draft case: edit both sections, save Next send, assert Pinned text
+  remains dirty and the modal stays open, then save Pinned using the returned
+  revision. Also test Clear in one section, typing during an async save, and
+  Escape with only the other section dirty. Failures must not reset either draft.
 - [ ] **2. Run red:** `.venv/bin/python -m pytest Tests/UI/test_console_reasoning_prefill_modal.py Tests/UI/test_console_reasoning_prefill_wiring.py -q`.
 - [ ] **3. Compose the editor and wire the existing host.** Use a stacked
   section for each lifetime with standard TextArea, enabled Checkbox, Save, and
@@ -719,6 +875,9 @@ qualification constraints, a reproducible test command, and an honest support
 inventory. No new provider configuration, credentials, network scan, or startup
 probe is introduced. The helper uses existing configured provider resolution,
 credential handling, and ConsoleRuntime; an explicit `--live` flag is required.
+Task 1's feasibility report is input evidence, not a substitute for this
+production-path qualification. Revalidate its exact target facts before using
+them; changed models/endpoints/templates require new evidence.
 
 - [ ] **1. Add a hermetic production-path test before live work.** Its fixtures
   use real SQLite and ConsoleRuntime with a fake network responder, never a fake
@@ -796,15 +955,19 @@ def qualification_arguments():
 | Approved requirement | Owning tasks |
 | --- | --- |
 | Native-only, no silent fallback/settings change | 1, 4, 5, 8 |
+| Early native feasibility before main implementation | 1 (entry gate), 8 (release proof) |
 | Next-send/pinned precedence and Disable | 1, 2, 7 |
-| Queue reservation, failure retention, retry and cold recovery | 1, 3, 8 |
-| Whitespace, size and owned metadata validation | 1, 2 |
+| Queue reservation, attempt-safe retry and cold recovery | 1, 3, 8 |
+| Whitespace, size, content-free validation errors and owned metadata | 1, 2, 7 |
 | Pins in lossless exchange and protected Sync; ephemeral exclusion | 2, 6, 8 |
 | Inject once, required replay, no child/automatic inheritance | 3, 6 |
 | Generated-only thinking and exact echo contract | 4, 5, 6, 8 |
 | Token budgets from final wire projection | 6, 7, 8 |
 | Origin-safe editor, Context preview, keyboard/token rules | 3, 7, 8 |
 | Provider inventory and actual live qualification | 4, 5, 8 |
+| Exact destination identity and changed-target invalidation | 1, 4, 5, 8 |
+| Independent dirty drafts and per-section saves | 7 |
+| Thinking v1/v2 compatibility without lossy downgrade | 6, 8 |
 
 Planning self-review covers local file paths, earlier-only Backlog dependencies,
 code-block syntax, interface names, and this coverage table. The new
@@ -812,6 +975,11 @@ thinking-envelope eligibility field is the only planned versioned replay-format
 extension. The scoped Sync pin record is a separate versioned wire contract;
 no SQL schema change is planned. Do not conflate the pinned input object with
 safe generation defaults.
+
+The user-authorized plan review adds attempt identities, content-free validation
+boundaries, destination-derived capabilities, independent editor drafts, an
+early feasibility gate, and explicit thinking v1/v2 compatibility. These are
+planned requirements, not completed implementation or live evidence.
 
 This document is an implementation plan, not evidence that the feature exists.
 No feature tests or live qualification ran during planning. Choose inline

@@ -28,7 +28,9 @@ portability. These require explicit shared contracts.
    and execution combination. Results distinguish Supported, Unsupported, and
    Unverified. An enabled seed blocks when native support is unavailable; no
    ordinary-prompt fallback, silent omission, automatic endpoint/mode change, or
-   implicit disabling of tools/thinking is allowed.
+   implicit disabling of tools/thinking is allowed. Target identity binds the
+   actual destination/API route and current server/template evidence, not a
+   saved endpoint label; changed destinations invalidate qualification.
 2. Conversation configuration, accepted submission, and provider continuation
    are separate owners. The conversation pin is durable. The next-send slot is
    live-session state with an opaque revision. An accepted manual/queued turn
@@ -37,7 +39,9 @@ portability. These require explicit shared contracts.
    retains it for retry/release; undispatched cancellation releases it. Unknown
    delivery keeps recovery ownership. A newer armed value survives an older
    run's terminal callbacks. Retries use the failed turn's captured seed, while
-   regeneration uses the current pin. Continue injects no fresh seed.
+   regeneration uses the current pin. Continue injects no fresh seed. Each retry
+   has a distinct attempt identity under the same reservation; stale/duplicate
+   attempt callbacks are no-ops and cannot settle the active retry.
 4. The first model call receives the seed once. Tool rounds replay completed
    reasoning under the existing exact assistant/tool owner as required by the
    adapter; they never inject the configured seed again. Parent configuration
@@ -49,7 +53,9 @@ portability. These require explicit shared contracts.
    the full reasoning when the target requires the seed.
 6. Count the native seed once in the actual input projection. Never report it as
    generated output or truncate it silently. Preserve accepted whitespace;
-   reject blank-only, invalid-control, and over-4,000-code-point seeds.
+   reject blank-only, invalid-control, and over-4,000-code-point seeds. Translate
+   validation errors at the boundary without exposing seed bodies in exception
+   strings, structured errors, chained exceptions, notices, or logs.
 7. Store the pin as a versioned `reasoning_prefill` object in conversation
    metadata containing version, exact text, and enabled state. Merge only this
    key under existing optimistic ownership. Preserve disabled text. The pin
@@ -69,7 +75,9 @@ portability. These require explicit shared contracts.
 10. Context and `/reasoning-prefill` open one editor with independent Next send
     and Pinned values, enable controls, Save/Clear, origin guards, and dirty-draft
     recovery. The explicit Next Send preview identifies user-authored seed text.
-    Existing response-prefill commands keep their meanings.
+    Section saves keep the editor open, refresh its revision, and preserve the
+    other draft; dismissal guards both drafts. Existing response-prefill commands
+    keep their meanings.
 
 The spec defines queue reservation, terminal outcomes, exact recovery, and the
 verification matrix. Runtime state transitions belong in focused shared code,
@@ -95,7 +103,10 @@ operation. Qualification remains bounded to tested and documented combinations,
 including local template/server constraints, API mode, tools, and answer prefill.
 No live qualification has been performed as part of this ADR. At least one native
 target must be qualified before shipping enabled execution; tools need their own
-multi-round proof.
+multi-round proof. Establish a native candidate with a bounded feasibility gate
+before the main implementation; final qualification still requires the complete
+Console path. Thinking-envelope v2 retains v1 compatibility for ordinary history
+and must never downgrade away the new replay-ineligibility semantics.
 
 No SQL migration is specified for configuration: the pin uses existing metadata.
 Any serialized envelope extension must increment its version and update validators,
