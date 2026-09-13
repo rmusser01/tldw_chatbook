@@ -420,6 +420,16 @@ class LocalFirstSyncService:
         # Final review C-1: whatever the organization service, a purged
         # note's queued upsert never leaves the device (both Notes domains).
         outbox_entries = self._drop_purged_note_outbox_entries(outbox_entries)
+        from .reasoning_prefill_sync import RECORD_TYPE, peer_supports_prefill
+
+        supports_pins = peer_supports_prefill(profile.get("capabilities"))
+        if not supports_pins:
+            outbox_entries = [
+                entry
+                for entry in outbox_entries
+                if entry["envelope"].get("routing_metadata", {}).get("record_type")
+                != RECORD_TYPE
+            ]
         try:
             outbox_parsed = []
             for entry in outbox_entries:
@@ -435,6 +445,11 @@ class LocalFirstSyncService:
                 self._coerce_envelope(envelope)
                 for envelope in (outgoing_envelopes or [])
             ]
+            if not supports_pins and any(
+                envelope.routing_metadata.get("record_type") == RECORD_TYPE
+                for envelope in outgoing_parsed
+            ):
+                raise ValueError("Peer does not support reasoning prefill records.")
             if self.notes_organization_sync_service is not None:
                 notes_db = self.notes_organization_sync_service.notes_repository.db
                 outgoing_parsed = [
@@ -637,10 +652,16 @@ class LocalFirstSyncService:
             results = [applier.apply(envelope) for envelope in envelopes]
             for envelope, result in zip(envelopes, results):
                 if (
-                    result.get("status") == "applied"
-                    and envelope.domain.startswith("personal_context.")
-                    and (envelope.server_cursor or envelope.server_sequence) is not None
-                ):
+                    (
+                        result.get("status") == "applied"
+                        and envelope.domain.startswith("personal_context.")
+                    )
+                    or (
+                        result.get("status") in {"applied", "noop"}
+                        and envelope.domain == "chat"
+                        and envelope.routing_metadata.get("record_type") == RECORD_TYPE
+                    )
+                ) and (envelope.server_cursor or envelope.server_sequence) is not None:
                     server_cursor = envelope.server_cursor
                     if server_cursor is None:
                         server_cursor = envelope.server_sequence

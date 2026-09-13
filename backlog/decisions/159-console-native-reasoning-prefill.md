@@ -57,11 +57,22 @@ portability. These require explicit shared contracts.
    validation errors at the boundary without exposing seed bodies in exception
    strings, structured errors, chained exceptions, notices, or logs.
 7. Store the pin as a versioned `reasoning_prefill` object in conversation
-   metadata containing version, exact text, and enabled state. Merge only this
-   key under existing optimistic ownership. Preserve disabled text. The pin
+   metadata containing version, exact text, and enabled state. Merge this object
+   and its content-free `reasoning_prefill_configured_version: 1` sibling under
+   existing optimistic ownership. The marker survives explicit clear/reset so
+   Sync can distinguish a clear intent from never-configured absence without
+   retaining seed history. First incoming clear also persists the marker even
+   when the pin is already absent; subsequent replay remains idempotent. Preserve
+   disabled text. The pin
    round-trips through lossless conversation export/import and Sync v2 under
    content protection, and is excluded from model/global defaults and fork
    inheritance. Temporary chats remain non-durable until promotion.
+   Sync publishes the latest committed whole-pin source intent. Superseded edits
+   that never reached the durable outbox may coalesce; the CAS base comes from
+   the scoped last projected envelope or accepted remote head, never today's
+   edited pin. Already-enqueued envelopes retain their exact ordered chain.
+   A missing baseline permits only create-if-absent behavior. Source-version
+   ordering prevents an older reconciliation from following a newer projection.
 8. Unknown pin versions are preserved but not executed; malformed/unknown stored
    pins require explicit recovery. Persistent backends must support lossless
    round-trip before accepting the setting. Human-readable answer exports,
@@ -109,6 +120,10 @@ Console path. Thinking-envelope v2 retains v1 compatibility for ordinary history
 and must never downgrade away the new replay-ineligibility semantics.
 
 No SQL migration is specified for configuration: the pin uses existing metadata.
+The existing conversation Sync log retains only its current version. Preserve
+that retention policy: this feature synchronizes current configuration, not an
+additional history of authored seeds. Existing content-free remote heads and
+projection receipts provide the delivery baseline for coalesced unprojected edits.
 Any serialized envelope extension must increment its version and update validators,
 capability advertisements, and round-trip tests. Actual schema changes, if needed
 by implementation, follow the repository migration rules before landing.

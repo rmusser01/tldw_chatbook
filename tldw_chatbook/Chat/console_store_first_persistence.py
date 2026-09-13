@@ -98,6 +98,19 @@ def _persist_session_if_needed(
                 "Persistence adapter cannot store staged reply-speech preferences."
             )
         create_kwargs["speech_preferences"] = session.speech_preferences
+    from .reasoning_prefill_persistence import (
+        PrefillUnavailableError,
+        merge_durable_prefill_metadata,
+    )
+
+    pin_state = self._reasoning_prefill_states.get(session_id)
+    pin_revision = pin_state.pinned_revision if pin_state is not None else 0
+    if pin_revision:
+        if not self.supports_reasoning_prefill_pin(session_id):
+            raise PrefillUnavailableError("Reasoning prefill persistence is unavailable.")
+        create_kwargs["metadata"] = merge_durable_prefill_metadata(
+            create_kwargs.get("metadata"), pin_state.pinned_value
+        )
     staged_identity = staged_identity or self.stage_first_persistence(session_id)
     policy_snapshot = session.library_policy_holder.snapshot
     policy_candidate = native_host.ConsoleLibraryPolicyCandidate(
@@ -124,6 +137,7 @@ def _persist_session_if_needed(
         )
         committed_policy = None
     self.publish_committed_identity(session_id, committed_identity)
+    self._confirm_initial_reasoning_prefill_pin(session_id, pin_revision)
     if staged_generation_snapshot is not None:
         session.generation_durable_snapshot = staged_generation_snapshot
     if isinstance(committed_policy, native_host.ConsoleLibraryPolicySnapshot):

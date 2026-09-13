@@ -73,7 +73,10 @@ def encrypt_sync_payload(
 
 
 def decrypt_sync_payload(
-    encrypted: SyncEncryptedPayload | Mapping[str, Any], *, key: bytes
+    encrypted: SyncEncryptedPayload | Mapping[str, Any],
+    *,
+    key: bytes,
+    strict_json: bool = False,
 ) -> dict[str, Any]:
     """Decrypt and authenticate a Sync v2 payload."""
 
@@ -85,7 +88,14 @@ def decrypt_sync_payload(
             _b64decode(record.ciphertext),
             _b64decode(record.tag),
         )
-        value = json.loads(plaintext.decode("utf-8"))
+        if strict_json:
+            from tldw_chatbook.Chat.reasoning_prefill_persistence import (
+                load_prefill_exchange_document,
+            )
+
+            value = load_prefill_exchange_document(plaintext.decode("utf-8"))
+        else:
+            value = json.loads(plaintext.decode("utf-8"))
     except (
         binascii.Error,
         json.JSONDecodeError,

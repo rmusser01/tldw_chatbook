@@ -532,3 +532,41 @@ def test_chatbook_rejects_proprietary_text_inside_thinking_without_echo() -> Non
         ChatbookImporter._validate_v2_conversation_graph(graph)
 
     _assert_content_free_diagnostic(str(caught.value))
+
+
+def test_authored_reasoning_pin_never_enters_readable_export_or_search(tmp_path):
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
+    from tldw_chatbook.Chat.reasoning_prefill_persistence import (
+        ReasoningPrefillRepository,
+    )
+
+    db = CharactersRAGDB(tmp_path / "authored-privacy.db", client_id="authored-privacy")
+    try:
+        cid = db.add_conversation({"title": "Answer export"})
+        db.add_message(
+            {
+                "conversation_id": cid,
+                "sender": "assistant",
+                "role": "assistant",
+                "content": "Ordinary answer",
+            }
+        )
+        ReasoningPrefillRepository(db).write(
+            cid,
+            PrefillValue(text="AUTHORED-PRIVATE-SEED-CANARY"),
+            expected_version=db.get_conversation_by_id(cid)["version"],
+        )
+        exported = export_conversation_to_text(db, cid)
+        assert "Ordinary answer" in exported
+        assert "AUTHORED-PRIVATE-SEED-CANARY" not in exported
+        rows = (
+            db.get_connection()
+            .execute(
+                "SELECT rowid FROM conversations_fts WHERE conversations_fts MATCH ?",
+                ('"AUTHORED-PRIVATE-SEED-CANARY"',),
+            )
+            .fetchall()
+        )
+        assert rows == []
+    finally:
+        db.close_connection()
