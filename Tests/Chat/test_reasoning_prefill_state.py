@@ -260,3 +260,19 @@ def test_invalid_slot_write_cannot_change_existing_value_or_revision():
             owner.set_next(invalid)
         assert owner.next_revision == before
         assert owner.next_value.text == "Safe"
+
+
+def test_editor_revision_covers_both_slots_and_consumption_without_changing_slot_identity():
+    owner = state()
+    initial = owner.editor_revision
+    owner.set_pinned(make_prefill_value("pin"))
+    assert owner.editor_revision > initial
+    pinned = owner.editor_revision
+    slot_revision = owner.set_next(make_prefill_value("once"))
+    assert owner.editor_revision > pinned
+    edited = owner.editor_revision
+    owner.reserve("turn")
+    owner.begin_attempt("turn", "attempt")
+    owner.settle("turn", attempt_id="attempt", outcome="complete", dispatched=True)
+    assert owner.editor_revision > edited
+    assert owner.next_revision == slot_revision

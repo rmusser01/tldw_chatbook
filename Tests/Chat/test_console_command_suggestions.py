@@ -28,6 +28,7 @@ COMMANDS = [
     "/system",
     "/skills",
     "/fewer-permission-prompts",
+    "/reasoning-prefill",
     "/prefill",
     "/generate-image",
     "/generate-video",

@@ -1,0 +1,258 @@
+"""Disposable two-lifetime native reasoning editor; all mutations belong to host."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import ClassVar, Literal
+
+from textual import on
+from textual.app import ComposeResult
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.widgets import Button, Checkbox, Static, TextArea
+
+from tldw_chatbook.Chat.reasoning_prefill import (
+    PrefillValidationError,
+    PrefillValue,
+    make_prefill_value,
+)
+from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
+
+Scope = Literal["next_send", "pinned"]
+
+
+@dataclass(frozen=True)
+class ReasoningPrefillEdit:
+    """Captured section submission; authored body never appears in repr."""
+
+    session_id: str
+    expected_revision: int
+    scope: Scope
+    value: PrefillValue | None = field(repr=False)
+
+
+@dataclass(frozen=True)
+class ReasoningPrefillApplyResult:
+    """Content-free host acknowledgment."""
+
+    applied: bool
+    revision: int
+    reason_code: str | None = None
+
+
+class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
+    """Keep each exact draft independently until explicit save or discard."""
+
+    SAFE_MODAL_CONTENT = "#reasoning-prefill-modal"
+    BINDINGS: ClassVar[list] = [("escape", "request_safe_cancel", "Close")]
+
+    def __init__(
+        self,
+        *,
+        session_id: str,
+        revision: int,
+        apply: Callable[[ReasoningPrefillEdit], Awaitable[ReasoningPrefillApplyResult]],
+        next_send: PrefillValue | None = None,
+        pinned: PrefillValue | None = None,
+        summary: str = "",
+        recovery: bool = False,
+        refresh: Callable[
+            [], Awaitable[tuple[int, str, dict[Scope, PrefillValue | None]]]
+        ]
+        | None = None,
+        change_model: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__()
+        self.session_id = session_id
+        self.expected_revision = revision
+        self._apply = apply
+        self._refresh = refresh
+        self._change_model = change_model
+        self._summary = summary
+        self._recovery = recovery
+        self._baselines = {
+            scope: (value.text, value.enabled) if value else ("", True)
+            for scope, value in [("next_send", next_send), ("pinned", pinned)]
+        }
+        self._pending = False
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="reasoning-prefill-modal"):
+            yield Static(
+                "Reasoning prefill", classes="console-modal-header", markup=False
+            )
+            with VerticalScroll(id="reasoning-sections"):
+                yield Static(self._summary, id="reasoning-summary", markup=False)
+                for scope, label in [
+                    ("next_send", "Next send"),
+                    ("pinned", "Pinned to this chat"),
+                ]:
+                    text, enabled = self._baselines[scope]
+                    with Vertical(classes="reasoning-section"):
+                        yield Static(label, classes="form-section-title", markup=False)
+                        yield Checkbox(
+                            "Enabled", value=enabled, id=f"reasoning-{scope}-enabled"
+                        )
+                        yield TextArea(text, id=f"reasoning-{scope}-text")
+                        with Horizontal(classes="reasoning-actions"):
+                            yield Button(
+                                "Save",
+                                id=f"reasoning-{scope}-save",
+                                disabled=scope == "pinned" and self._recovery,
+                            )
+                            yield Button(
+                                "Clear",
+                                id=f"reasoning-{scope}-clear",
+                                disabled=scope == "pinned" and self._recovery,
+                            )
+                            if scope == "pinned" and self._recovery:
+                                yield Button(
+                                    "Reset unreadable pin", id="reasoning-pinned-reset"
+                                )
+                yield Static(
+                    "Clearing or disabling Next send exposes an enabled pin. Disable retains your text. Accepted turns keep their captured input.",
+                    markup=False,
+                )
+            yield Static("", id="reasoning-status", markup=False)
+            with Horizontal(classes="reasoning-actions"):
+                yield Button(
+                    "Refresh / review",
+                    id="reasoning-refresh",
+                    disabled=self._refresh is None,
+                )
+                if self._change_model:
+                    yield Button("Change model", id="reasoning-model")
+                yield Button("Close", id="reasoning-close")
+                yield Button("Discard changes", id="reasoning-discard")
+
+    def on_mount(self) -> None:
+        self.query_one("#reasoning-discard", Button).display = False
+        self.query_one("#reasoning-next_send-text", TextArea).focus()
+
+    def _draft(self, scope: Scope) -> tuple[str, bool]:
+        return (
+            self.query_one(f"#reasoning-{scope}-text", TextArea).text,
+            self.query_one(f"#reasoning-{scope}-enabled", Checkbox).value,
+        )
+
+    def section_dirty(self, scope: Scope) -> bool:
+        """Whether this section differs from its last acknowledged submission."""
+        return self._draft(scope) != self._baselines[scope]
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        if self._pending:
+            self.query_one("#reasoning-status", Static).update(
+                "Save is finishing. Your drafts remain here."
+            )
+            return
+        if any(self.section_dirty(scope) for scope in ("next_send", "pinned")):
+            self.query_one("#reasoning-status", Static).update(
+                "Unsaved changes. Keep editing or discard changes."
+            )
+            self.query_one("#reasoning-discard", Button).display = True
+            return
+        self.dismiss_safe_once(None)
+
+    @on(Button.Pressed)
+    def _button(self, event: Button.Pressed) -> None:
+        action = event.button.id or ""
+        if not action.startswith("reasoning-"):
+            return
+        event.stop()
+        if self._pending:
+            return
+        if action == "reasoning-close":
+            self.run_worker(self.request_safe_cancel(source="button"))
+        elif action == "reasoning-discard":
+            self.dismiss_safe_once(None)
+        elif action == "reasoning-model" and self._change_model:
+            self._change_model()
+        elif action == "reasoning-refresh":
+            self.run_worker(self._review(), exclusive=True)
+        else:
+            parts = action.split("-")
+            if len(parts) == 3 and parts[1] in ("next_send", "pinned"):
+                self._pending = True
+                self.run_worker(self._submit(parts[1], parts[2]), exclusive=True)
+
+    async def _review(self) -> None:
+        if self._refresh is None:
+            return
+        try:
+            revision, summary, baselines = await self._refresh()
+        except Exception:  # noqa: BLE001 - callback failures must not expose authored inputs
+            self.query_one("#reasoning-status", Static).update(
+                "Refresh unavailable. Drafts retained."
+            )
+            return
+        self.expected_revision = revision
+        for scope, value in baselines.items():
+            self._baselines[scope] = (
+                (value.text, value.enabled) if value else ("", True)
+            )
+        self.query_one("#reasoning-summary", Static).update(summary)
+        self.query_one("#reasoning-status", Static).update(
+            "Latest state reviewed. Drafts retained; Save explicitly applies them."
+        )
+
+    async def _refresh_summary(self, revision: int) -> None:
+        if self._refresh is None:
+            return
+        try:
+            current_revision, summary, _ = await self._refresh()
+        except Exception:  # noqa: BLE001 - summary failure must not change save result
+            return
+        if current_revision == revision:
+            self.query_one("#reasoning-summary", Static).update(summary)
+
+    async def _submit(self, scope: Scope, action: str) -> None:
+        submitted = self._draft(scope) if action == "save" else ("", True)
+        before = self._draft(scope)
+        buttons = list(self.query(Button))
+        disabled = [button.disabled for button in buttons]
+        for button in buttons:
+            button.disabled = True
+        try:
+            value = make_prefill_value(*submitted) if action == "save" else None
+            result = await self._apply(
+                ReasoningPrefillEdit(
+                    self.session_id, self.expected_revision, scope, value
+                )
+            )
+            if result.applied:
+                self.expected_revision = result.revision
+                self._baselines[scope] = submitted
+                await self._refresh_summary(result.revision)
+                if action != "save" and self._draft(scope) == before:
+                    self.query_one(f"#reasoning-{scope}-text", TextArea).load_text("")
+                    self.query_one(f"#reasoning-{scope}-enabled", Checkbox).value = True
+                self.query_one("#reasoning-status", Static).update(
+                    "Section saved. Other drafts retained."
+                )
+            else:
+                self.query_one("#reasoning-status", Static).update(
+                    "Save not applied. Drafts retained; Refresh / review before retrying."
+                )
+        except PrefillValidationError:
+            self.query_one("#reasoning-status", Static).update(
+                "Use 1–4,000 characters with nonblank text and no invalid controls."
+            )
+        except Exception:  # noqa: BLE001 - callback failures must not expose authored inputs
+            self.query_one("#reasoning-status", Static).update(
+                "Save failed. Drafts retained; Refresh / review before retrying."
+            )
+        finally:
+            self._pending = False
+            for button, was_disabled in zip(buttons, disabled):
+                button.disabled = was_disabled
+            if (
+                scope == "pinned"
+                and action == "reset"
+                and "result" in locals()
+                and result.applied
+            ):
+                self._recovery = False
+                self.query_one("#reasoning-pinned-save", Button).disabled = False
+                self.query_one("#reasoning-pinned-clear", Button).disabled = False
+                self.query_one("#reasoning-pinned-reset", Button).display = False

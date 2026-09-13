@@ -363,6 +363,10 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
         mixin_snapshot_loader: Callable | None = None,
         context_budget_provider: Callable[[], tuple[int | None, int | None]]
         | None = None,
+        reasoning_prefill_editor: Callable[[], None] | None = None,
+        reasoning_prefill_preview: Callable[[], tuple[str | None, str]] | None = None,
+        reasoning_prefill_set_visible: Callable[[bool], None] | None = None,
+        initial_tab: str = TAB_COSTS,
     ) -> None:
         """Initialize the inspector.
 
@@ -473,6 +477,13 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
         }
         self._mixin_snapshot_loader = mixin_snapshot_loader
         self._exchanges_loader = exchanges_loader
+        self._reasoning_prefill_editor = reasoning_prefill_editor
+        self._reasoning_prefill_preview = reasoning_prefill_preview
+        self._reasoning_prefill_set_visible = reasoning_prefill_set_visible
+        self._reasoning_prefill_body = None
+        self._reasoning_prefill_summary = ""
+        self._reasoning_prefill_suspended = False
+        self._reasoning_prefill_epoch = 0
         self._snapshot_factory = snapshot_factory
         self._token_estimate = token_estimate
         self._estimate_factory = estimate_factory
@@ -597,6 +608,11 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
                         yield Static(
                             "", id="console-inspector-next-send-warning", markup=False
                         )
+                        if self._reasoning_prefill_editor is not None:
+                            yield Button(
+                                "Reasoning prefill", id="console-reasoning-prefill-edit"
+                            )
+                        yield VerticalScroll(id="console-native-prefill-body", classes="h-auto")
                         if self._project_instruction_state is not None:
                             with VerticalScroll(
                                 id="console-inspector-project-recovery"
@@ -1045,6 +1061,7 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
             self._request_snapshot()
 
     def on_unmount(self) -> None:
+        self._drop_native_body()
         self._snapshot_generation += 1
         self._disclosure_generation += 1
         self._detail_generation += 1
@@ -1053,7 +1070,10 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
 
     def on_screen_resume(self) -> None:
         self._selection_suspended = False
-        self._target_authority_is_current()
+        if self._target_authority_is_current():
+            self._reasoning_prefill_suspended = False
+            if self._reasoning_prefill_set_visible and self._native_body_view_active():
+                self._request_snapshot()
 
     def _target_authority_is_current(self) -> bool:
         try:
@@ -1064,6 +1084,7 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
             return True
         if not self._target_invalid:
             self._target_invalid = True
+            self._drop_native_body()
             self._selection_generation += 1
             self._clear_selection(render=False)
             for body in self.query("#console-inspector-selection-body"):
@@ -1088,6 +1109,8 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
     def on_screen_suspend(self) -> None:
         """Discard disposable selection data while another screen covers us."""
 
+        self._reasoning_prefill_suspended = True
+        self._clear_native_preview()
         self._selection_suspended = True
         self._snapshot_generation += 1
         self._selection_generation += 1
@@ -1646,6 +1669,19 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
         )
         header.update(header_text)
 
+        native_body = self.query_one("#console-native-prefill-body", VerticalScroll)
+        native_body.remove_children()
+        native_body.display = self._reasoning_prefill_body is not None
+        if self._reasoning_prefill_body is not None:
+            native_body.mount(
+                Collapsible(
+                    Label(self._reasoning_prefill_summary, markup=False),
+                    TextArea(self._reasoning_prefill_body, read_only=True),
+                    title="User-authored reasoning prefill",
+                    collapsed=False,
+                )
+            )
+
         selection_body = self.query_one(
             "#console-inspector-selection-body", VerticalScroll
         )
@@ -1673,6 +1709,54 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
             pane.select(key, open_detail=pane.detail_open)
         else:
             pane.clear_detail(self._snapshot_status)
+
+    def _native_body_view_active(self) -> bool:
+        return (
+            not self._reasoning_prefill_suspended
+            and self.app.screen is self
+            and self.query_one("#console-inspector-tabs", TabbedContent).active
+            == TAB_NEXT_SEND
+        )
+
+    def _clear_native_preview(self) -> None:
+        self._drop_native_body()
+        self.workers.cancel_group(self, _NEXT_SEND_WORKER_GROUP)
+        self._update_view()
+
+    def _drop_native_body(self) -> None:
+        self._reasoning_prefill_epoch += 1
+        if self._reasoning_prefill_set_visible is not None:
+            self._reasoning_prefill_set_visible(False)
+        self._reasoning_prefill_body = None
+        self._reasoning_prefill_summary = ""
+        for area in self.query("#console-native-prefill-body TextArea").results(TextArea):
+            area.load_text("")
+
+    @on(TabbedContent.TabActivated)
+    def _native_body_tab_changed(self, event: TabbedContent.TabActivated) -> None:
+        if (
+            self._reasoning_prefill_set_visible is None
+            or event.tabbed_content.id
+            not in {"console-inspector-tabs", "console-inspector-next-send-tabs"}
+        ):
+            return
+        active = self._native_body_view_active()
+        self._reasoning_prefill_set_visible(active)
+        if active:
+            self.run_worker(
+                self._load_snapshot,
+                exclusive=True,
+                group=_NEXT_SEND_WORKER_GROUP,
+                name="load_snapshot",
+            )
+        else:
+            self._clear_native_preview()
+
+    @on(Button.Pressed, "#console-reasoning-prefill-edit")
+    def _edit_reasoning_prefill(self, event: Button.Pressed) -> None:
+        event.stop()
+        if self._reasoning_prefill_editor is not None:
+            self._reasoning_prefill_editor()
 
     @staticmethod
     def _selection_identifier(value: str) -> str:
@@ -1833,16 +1917,20 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
 
         self._selection_generation += 1
         self._clear_selection()
+        epoch = self._reasoning_prefill_epoch
         self.next_send_loading = True
         self._snapshot_status = (
             "Refreshing preview…" if self._snapshot_ready else "Preparing preview…"
         )
+        if self._reasoning_prefill_set_visible is not None:
+            self._reasoning_prefill_set_visible(self._native_body_view_active())
         try:
             await self._name_unchecked_project_folder(generation)
 
             result = await self._snapshot_factory()
             if (
                 generation != self._snapshot_generation
+                or epoch != self._reasoning_prefill_epoch
                 or self._selection_suspended
                 or not self.is_mounted
                 or self.app.screen is not self
@@ -1879,6 +1967,8 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
             # turn, tool schemas, staged evidence) over the draft-only
             # factory; fall back to the factory when the payload yields
             # nothing estimable (e.g. an assembly-error payload).
+            if epoch != self._reasoning_prefill_epoch:
+                return
             if self._payload_estimate is not None:
                 payload_tokens = self._payload_estimate(new_snapshot)
                 if payload_tokens is not None:
@@ -1898,6 +1988,7 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
                     pass
             if (
                 generation != self._snapshot_generation
+                or epoch != self._reasoning_prefill_epoch
                 or self._selection_suspended
                 or not self.is_mounted
                 or self.app.screen is not self
@@ -1927,6 +2018,16 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
             self._snapshot_status = (
                 "Prepared now · refresh after changing the draft or settings"
             )
+            if self._reasoning_prefill_preview is not None:
+                self._reasoning_prefill_body, self._reasoning_prefill_summary = (
+                    self._reasoning_prefill_preview()
+                )
+                if not self._native_body_view_active():
+                    self._reasoning_prefill_body = None
+                    self._reasoning_prefill_summary = ""
+                native = new_snapshot.next_send_payload.get("reasoning_prefill")
+                if native is not None:
+                    self._token_estimate = native.get("input_tokens")
             if self.snapshot == new_snapshot:
                 self._update_view()
             else:
