@@ -193,6 +193,7 @@ from tldw_chatbook.Provider_Contract.thinking_blocks import (
     MAX_THINKING_PROVENANCE_CHARS,
     MAX_THINKING_TEXT_BYTES,
     THINKING_ENVELOPE_VERSION,
+    SUPPORTED_THINKING_ENVELOPE_VERSIONS,
     ThinkingHistoryPolicy,
 )
 from tldw_chatbook.Chat.provider_catalog import provider_display_name
@@ -2104,7 +2105,7 @@ class ConsoleProviderResolution:
             self.thinking_round_trip_version is None
             if self.thinking_stream_disposition == "ignored"
             else type(self.thinking_round_trip_version) is int
-            and self.thinking_round_trip_version == THINKING_ENVELOPE_VERSION
+            and self.thinking_round_trip_version in SUPPORTED_THINKING_ENVELOPE_VERSIONS
         )
         if not valid_disposition or not valid_version:
             raise ValueError("Invalid provider thinking capability.")

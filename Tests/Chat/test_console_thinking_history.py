@@ -437,3 +437,33 @@ def test_user_edited_block_text_with_think_tags_is_skipped_under_auto() -> None:
     )
 
     assert resolved.groups == ()
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_ordinary_replay_remains_available_on_both_reader_versions(version):
+    result = resolve_thinking_history(
+        target=_target(round_trip_version=version),
+        policy="include",
+        sidecars=(_sidecar(_displayable()),),
+    )
+    assert result.groups[0].blocks[0].text == "DISPLAYABLE-THINKING-CANARY"
+
+
+@pytest.mark.parametrize("policy", ["auto", "include"])
+@pytest.mark.parametrize("required_owner_ids", [(), ("other-owner",), ("assistant-1",)])
+def test_suffix_only_replay_requires_its_exact_protected_owner(
+    policy, required_owner_ids
+):
+    suffix = replace(_displayable(), prefill_replay_eligible=False)
+    kwargs = {
+        "target": _target(round_trip_version=2),
+        "policy": policy,
+        "sidecars": (_sidecar(suffix),),
+        "continuation_required": bool(required_owner_ids),
+        "required_owner_ids": frozenset(required_owner_ids),
+    }
+    if policy == "include" and "assistant-1" not in required_owner_ids:
+        with pytest.raises(ThinkingHistorySerializationError):
+            resolve_thinking_history(**kwargs)
+    else:
+        assert resolve_thinking_history(**kwargs).groups == ()

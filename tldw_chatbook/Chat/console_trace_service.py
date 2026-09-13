@@ -6804,7 +6804,8 @@ def _response_projection_profile(resolution: object | None) -> dict[str, object]
     if (
         getattr(resolution, "thinking_stream_disposition", None)
         not in {"displayable", "proprietary"}
-        or getattr(resolution, "thinking_round_trip_version", None) != 1
+        or type(getattr(resolution, "thinking_round_trip_version", None)) is not int
+        or getattr(resolution, "thinking_round_trip_version", None) not in (1, 2)
     ):
         return None
     from tldw_chatbook.Chat.console_provider_gateway import (

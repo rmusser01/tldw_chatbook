@@ -601,3 +601,99 @@ def test_conversation_policy_uses_existing_whole_conversation_sync_intent(
         assert json.loads(updated["payload"])["thinking_history_policy"] == "exclude"
     finally:
         db.close_connection()
+
+
+@pytest.mark.parametrize("peer_v2", [False, True])
+def test_v2_source_intent_requires_peer_capability_without_consuming_intent(
+    tmp_path, peer_v2
+):
+    from dataclasses import replace
+
+    from tldw_chatbook.Chat.thinking_blocks import parse_thinking_blocks_json
+
+    source, _conversation_id, message_id, _payload_hash = _source_message(tmp_path)
+    repository = _sync_repository(tmp_path)
+    try:
+        block = parse_thinking_blocks_json(_thinking()).blocks[0]
+        raw = dump_thinking_blocks_json(
+            ThinkingEnvelope((replace(block, prefill_replay_eligible=False),))
+        )
+        row = source.get_message_by_id(message_id)
+        source.update_message(message_id, {"thinking_blocks_json": raw}, row["version"])
+        row = source.get_message_by_id(message_id)
+        scope = {
+            "server_profile_id": "server-a",
+            "authenticated_principal_id": "user-a",
+            "workspace_scope": None,
+        }
+        repository.set_sync_v2_profile_state(
+            **scope,
+            profile_mode="local_first",
+            device_id="source-device",
+            dataset_id="dataset-1",
+            capabilities={"compatibility_flags": {"chat.thinking.v2": peer_v2}},
+        )
+        dataset_key = generate_dataset_key()
+        producer = ChatSyncV2OutboxProducer(
+            state_repository=repository,
+            dataset_keys={"dataset-1": dataset_key},
+            source=source,
+        )
+        payload = {
+            "content": row["content"],
+            "role": row["role"],
+            "thinking_blocks_json": raw,
+            "assistant_generation_state": row["assistant_generation_state"],
+        }
+        if row["provider_continuation_json"]:
+            payload["provider_continuation_json"] = row["provider_continuation_json"]
+        intent = source.read_committed_chat_sync_intent(
+            message_id=message_id,
+            message_version=row["version"],
+            payload_hash=canonical_payload_hash(payload),
+        )
+        assert intent is not None
+        result = producer.reconcile_chat_message_intent(
+            **scope,
+            message_id=message_id,
+            message_version=row["version"],
+            payload_hash=intent.payload_hash,
+        )
+        if peer_v2:
+            assert result["status"] == "enqueued"
+            target = _target_db(tmp_path)
+            try:
+                envelope = SyncV2Envelope.model_validate(
+                    result["outbox_entry"]["envelope"]
+                )
+                assert (
+                    SyncEnvelopeApplier(
+                        dataset_key=dataset_key, local_store=target
+                    ).apply(envelope)["status"]
+                    == "applied"
+                )
+                assert (
+                    target.get_message_by_id(message_id)["thinking_blocks_json"] == raw
+                )
+            finally:
+                target.close_connection()
+        else:
+            assert result == {
+                "status": "skipped",
+                "reason": "peer_thinking_unsupported",
+            }
+            assert (
+                repository.list_sync_v2_outbox_entries(**scope, dataset_id="dataset-1")
+                == []
+            )
+            assert (
+                source.read_committed_chat_sync_intent(
+                    message_id=message_id,
+                    message_version=row["version"],
+                    payload_hash=intent.payload_hash,
+                )
+                == intent
+            )
+        assert source.get_message_by_id(message_id)["thinking_blocks_json"] == raw
+    finally:
+        source.close_connection()

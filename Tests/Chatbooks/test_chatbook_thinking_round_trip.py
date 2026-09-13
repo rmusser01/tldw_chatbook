@@ -7,6 +7,7 @@ import json
 import shutil
 import zipfile
 from pathlib import Path
+from dataclasses import replace
 
 import pytest
 
@@ -214,9 +215,27 @@ def _import(
     return success, message, status
 
 
+@pytest.mark.parametrize("seeded", [False, True])
 def test_chatbook_v2_round_trip_preserves_every_graph_owner_policy_and_warning(
-    tmp_path: Path, chachanotes_template_db: Path
+    tmp_path: Path, chachanotes_template_db: Path, monkeypatch, seeded
 ) -> None:
+    if seeded:
+        original = _thinking
+
+        def seeded_thinking(**kwargs):
+            envelope = original(**kwargs)
+            return ThinkingEnvelope(
+                tuple(
+                    replace(block, prefill_replay_eligible=False)
+                    if isinstance(block, DisplayableThinkingBlock)
+                    else block
+                    for block in envelope.blocks
+                )
+            )
+
+        monkeypatch.setattr(
+            __import__(__name__, fromlist=["_thinking"]), "_thinking", seeded_thinking
+        )
     source_paths, conversation_id, ids = _source_graph(
         tmp_path, chachanotes_template_db
     )
@@ -298,7 +317,7 @@ def test_chatbook_export_blocks_opaque_future_thinking_with_upgrade_copy(
                     (
                         json.dumps(
                             {
-                                "version": 2,
+                                "version": 3,
                                 "blocks": [],
                                 "secret": "FUTURE-THINKING-CANARY",
                             }
@@ -323,7 +342,7 @@ def test_chatbook_export_blocks_opaque_future_thinking_with_upgrade_copy(
     "role,thinking",
     [
         ("user", json.loads(dump_thinking_blocks_json(_thinking()) or "null")),
-        ("assistant", {"version": 2, "blocks": []}),
+        ("assistant", {"version": 3, "blocks": []}),
         (
             "assistant",
             {

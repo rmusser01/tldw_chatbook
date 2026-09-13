@@ -592,15 +592,16 @@ def require_thinking_persistence_support(
     *,
     persistent: bool,
     may_emit_thinking: bool,
+    required_version: int = 1,
 ) -> None:
-    """Fail before send when a durable backend cannot round-trip thinking V1."""
+    """Fail before mutation or send when a backend cannot retain required thinking."""
     if not persistent or not may_emit_thinking:
         return
     version_reader = getattr(persistence, "thinking_round_trip_version", None)
     version = version_reader() if callable(version_reader) else None
-    if type(version) is not int or version != 1:
+    if type(version) is not int or version not in (1, 2) or version < required_version:
         raise ConsoleThinkingCompatibilityError(
-            "This persistent backend cannot preserve model thinking version 1. "
+            f"This persistent backend cannot preserve model thinking version {required_version}. "
             "Upgrade it before sending."
         )
 
@@ -17720,6 +17721,15 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         current = current or self._generation_variant(message)
         self._validate_generation_variant(message, current)
         self._validate_generation_variant(message, variant)
+        for selected in (current, variant):
+            raw = dump_thinking_blocks_json(selected.thinking)
+            if raw is not None and json.loads(raw)["version"] == 2:
+                require_thinking_persistence_support(
+                    self.persistence,
+                    persistent=self.persistence is not None,
+                    may_emit_thinking=True,
+                    required_version=2,
+                )
         producer = self.sync_v2_chat_producer
         reconcile = getattr(producer, "reconcile_chat_message_intent", None)
         sync_configured = self.sync_v2_server_profile_id is not None
@@ -18187,6 +18197,15 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             # incrementally per delta, and a full canonical round-trip of
             # the growing envelope here made reasoning streams quadratic.
             dump_thinking_blocks_json(envelope)
+        if envelope is not None and any(
+            not getattr(block, "prefill_replay_eligible", True) for block in envelope.blocks
+        ):
+            require_thinking_persistence_support(
+                self.persistence,
+                persistent=self.persistence is not None,
+                may_emit_thinking=True,
+                required_version=2,
+            )
         message.thinking = envelope
         message.opaque_thinking_json = None
         message.thinking_warning = None
@@ -20358,6 +20377,14 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             ]
         if message.role is ConsoleMessageRole.ASSISTANT:
             generation = self._generation_variant(message)
+            raw_thinking = dump_thinking_blocks_json(generation.thinking)
+            if raw_thinking is not None and json.loads(raw_thinking)["version"] == 2:
+                require_thinking_persistence_support(
+                    self.persistence,
+                    persistent=True,
+                    may_emit_thinking=True,
+                    required_version=2,
+                )
             generation_fields = (
                 "thinking_blocks_json",
                 "provider_continuation_json",

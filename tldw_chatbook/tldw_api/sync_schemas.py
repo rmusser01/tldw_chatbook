@@ -815,7 +815,10 @@ class SyncV2DeviceRegisterRequest(BaseModel):
     supported_domains: list[SyncV2Domain] = Field(default_factory=list)
     capabilities: dict[str, Any] = Field(
         default_factory=lambda: {
-            "compatibility_flags": {"chat.reasoning_prefill.v1": True}
+            "compatibility_flags": {
+                "chat.reasoning_prefill.v1": True,
+                "chat.thinking.v2": True,
+            }
         },
         validation_alias=AliasChoices("capabilities", "client_capabilities"),
     )
