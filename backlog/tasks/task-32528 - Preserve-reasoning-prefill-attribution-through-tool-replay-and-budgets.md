@@ -4,6 +4,7 @@ title: Preserve reasoning prefill attribution through tool replay and budgets
 status: To Do
 assignee: []
 created_date: '2026-09-13 03:21'
+updated_date: '2026-09-13 04:22'
 labels: []
 dependencies:
   - TASK-32521
@@ -27,4 +28,5 @@ Keep authored seeds distinct from generated reasoning while preserving exact pro
 - [ ] #1 Only the primary first model call injects the seed; later tool rounds replay the completed owner record with no extra injection and no child inheritance.
 - [ ] #2 Exact adapter echo contracts produce generated-only display thinking; required continuation preserves replay bytes and optional suffix-only replay fails or omits according to policy.
 - [ ] #3 Preview, direct and agent requests budget the same projection; seed input is counted once and never manufactured as output; selected-generation ownership survives retry and persistence.
+- [ ] #4 Thinking-envelope v2 and persistence capability advertisements agree; v1 history remains readable and ordinary unseeded records round-trip to v1-only peers, while v2 replay-ineligible suffixes cannot be silently downgraded or partially saved.
 <!-- AC:END -->

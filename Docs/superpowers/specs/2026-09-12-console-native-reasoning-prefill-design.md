@@ -61,6 +61,10 @@ section exposes its enabled state, text, Save, and Clear. The modal uses the
 existing dirty-draft dismissal contract: closing or switching chats cannot
 silently apply or discard edits. Application targets the originating chat and
 revision; a stale editor keeps its draft and reports the conflict.
+Saving, clearing, or resetting one section keeps the editor open and preserves
+the other section's draft. A successful section save refreshes the editor's
+revision and that section's saved baseline; edits made while Save is pending
+remain dirty. Closing checks both sections for unsaved changes.
 
 The Context summary identifies the effective lifetime and reports **Supported**,
 **Unsupported**, or **Unverified**, with one concise explanation and relevant
@@ -120,6 +124,11 @@ next-send value. Resolving that retry cannot erase the new value. An explicit
 release abandons the failed turn's reservation; the UI explains whether the
 original slot becomes available or has already been superseded. Queue failure
 and stop follow the existing queue-pause rules, preventing automatic reuse.
+The reservation belongs to the submission; every explicit retry has a distinct
+attempt identity. Only the owning attempt may settle it. Duplicate or delayed
+callbacks from an earlier attempt are harmless no-ops, while failure followed
+by a successful explicit retry may consume the original reserved revision.
+Unknown delivery never permits an automatic new attempt.
 
 Consumption follows the terminal outcome of the owning Console run, not the
 first model call's successful tool response. Changing pin/enable state during a
@@ -140,6 +149,12 @@ An unknown target is Unverified and blocked while a seed is active. Documented,
 qualified combinations may be Supported without requiring every user to make a
 probe request. Local support rules must declare their server/template constraints;
 if those constraints cannot be established for a target, it remains Unverified.
+Destination identity is derived from the actual resolved endpoint and API route,
+not a saved endpoint's name or slug. Editing a URL under the same slug invalidates
+the previous capability. Before dispatch, the final destination must still match
+the frozen qualified target, including redirect handling. Local server/template
+identity needs a trustworthy current source; saved labels or model names alone
+are not evidence.
 An OpenAI-compatible label or support for reasoning replay does not satisfy this
 contract. No automatic paid compatibility probes run at startup or send time.
 
@@ -205,6 +220,9 @@ Unicode code points, matching the current response-prefill size bound without
 copying its trimming behavior. Reject invalid controls through the existing
 boundary validator; never normalize or silently rewrite accepted whitespace.
 Transient disabled empty editor drafts are not persisted as pins.
+Validation failures must not expose input through exception strings, structured
+error payloads, chained exceptions, UI notices, or logs. Field repr redaction
+alone does not meet this requirement.
 
 Pin updates merge only this key under the existing transaction and optimistic
 revision rules. Persist both enabled and disabled pins. A failed save remains
@@ -254,7 +272,11 @@ Generation capture, continuation, context budgeting, persistence hydration,
 import/export/sync validation, settings drafts, and fork exclusion all participate
 in the same ownership contract. Reuse the existing versioned columns; increment
 their envelope versions and advertised capabilities if their serialized contracts
-change. Any actual SQL schema change follows the repository migration policy.
+change. The planned thinking-envelope v2 preserves v1 reading and lossless v1
+writing when no new semantics are present. A suffix marked ineligible for replay
+cannot be downgraded by dropping that flag. Version-limited destinations must
+refuse such records without loss, while ordinary unseeded history remains usable.
+Any actual SQL schema change follows the repository migration policy.
 
 The existing response-prefill feature is a compatibility reference, not an
 implementation shortcut. Its current durable-acceptance clearing differs from
@@ -283,6 +305,13 @@ Targeted checks must cover:
 - Existing response-prefill, thinking display/replay, agent continuation, queue,
   and recovery regressions, plus applicable lint, formatting, token-governance,
   and stylesheet bundle checks.
+
+An initial bounded live feasibility gate must establish at least one native
+candidate before the main state, persistence, runtime, and UI implementation.
+It verifies native boundary, stream/non-stream output, echo behavior, and the
+reasoning-to-answer transition. Missing targets or failed candidates stop that
+implementation sequence; this early evidence does not enable production support.
+Final qualification still runs through the complete Console path.
 
 Live checks use an explicitly configured test target and report actual coverage.
 No live provider calls or feature tests have run during this design work. Do not
