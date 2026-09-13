@@ -493,8 +493,8 @@ class ChatPersistenceService:
 
     @staticmethod
     def thinking_round_trip_version() -> int:
-        """Return the thinking envelope version this local adapter round-trips."""
-        return 1
+        """Return the latest thinking version supported, including V1 history."""
+        return 2
 
     def persist_console_library_activity(
         self,

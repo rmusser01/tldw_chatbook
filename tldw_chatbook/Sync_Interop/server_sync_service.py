@@ -732,7 +732,10 @@ class ServerSyncService:
                 capabilities={
                     "dry_run": True,
                     "protocol_version": "sync-v2-m1",
-                    "compatibility_flags": {"chat.reasoning_prefill.v1": True},
+                    "compatibility_flags": {
+                        "chat.reasoning_prefill.v1": True,
+                        "chat.thinking.v2": True,
+                    },
                 },
             )
         )

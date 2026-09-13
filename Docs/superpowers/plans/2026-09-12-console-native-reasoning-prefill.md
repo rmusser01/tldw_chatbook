@@ -727,6 +727,18 @@ def vllm_continuation_fields() -> dict[str, bool]:
 - Modify `Agents/agent_service.py` only at reasoning history/counting boundaries actually used by the bridge.
 - Create `Tests/Chat/test_reasoning_prefill_tool_replay.py` and `test_reasoning_prefill_budget.py`.
 
+**Execution milestones:** 6a implements the output projector and thinking-v2
+read/write/exchange compatibility; 6b integrates exact primary/child ownership,
+local protected continuation v2, controller routing and common budgets. Review
+these sequential slices independently; Task 6 remains In Progress until both
+are complete. Extend existing actual continuation builders/restore and exchange
+boundaries as required, including agent runtime and device registration; no
+parallel seed store. Local checkpoint v2 adds only `native_target` with
+`endpoint_key`, `server_version`, `template_sha256`, `served_model_sha256` to
+existing owner/round fields. Require fresh exact restore identity and actual
+`chat.provider_continuation.v2`/`chat.thinking.v2` peer capabilities. Preserve
+ordinary canonical v1 and pending incompatible intent. See ADR-159.
+
 **Consumes:** captured seed and native projection from Tasks 1, 3–5.
 **Produces:** `PrefillOutputProjector(seed: str, echo: Literal['suffix', 'full'])`
 with `feed(delta: str) -> str`, `finish() -> None`, and

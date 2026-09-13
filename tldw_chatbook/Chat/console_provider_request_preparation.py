@@ -108,6 +108,7 @@ def prepare_chat_request(
                     if item.owner_message_id in selected_thinking_owner_ids
                 ),
                 continuation_required=bool(continuation_groups),
+                required_owner_ids=frozenset(group.owner_message_id for group in continuation_groups),
             )
             semantic = native_host.attach_thinking_history(
                 semantic,
@@ -176,6 +177,7 @@ def prepare_chat_request(
                 if item.owner_message_id in selected_thinking_owner_ids
             ),
             continuation_required=bool(continuation_groups),
+                required_owner_ids=frozenset(group.owner_message_id for group in continuation_groups),
         )
         continuation_owner_ids = {
             group.owner_message_id for group in continuation_groups

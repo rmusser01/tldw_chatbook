@@ -197,7 +197,7 @@ def test_parse_accepts_oversized_raw_json_when_canonical_envelope_is_bounded() -
 
 
 def test_unknown_durable_version_is_preserved_while_direct_parse_rejects_it() -> None:
-    raw = '{"version":2,"blocks":[]}'
+    raw = '{"version":3,"blocks":[]}'
 
     with pytest.raises(ThinkingEnvelopeValidationError):
         parse_thinking_blocks_json(raw)
@@ -210,7 +210,7 @@ def test_unknown_durable_version_is_preserved_while_direct_parse_rejects_it() ->
 
 
 def test_oversized_unknown_durable_version_is_not_retained_opaquely() -> None:
-    raw = json.dumps({"version": 2, "blocks": ["x" * MAX_THINKING_ENVELOPE_BYTES]})
+    raw = json.dumps({"version": 3, "blocks": ["x" * MAX_THINKING_ENVELOPE_BYTES]})
 
     result = read_thinking_blocks_json(raw)
 
@@ -222,7 +222,7 @@ def test_oversized_unknown_durable_version_is_not_retained_opaquely() -> None:
 
 
 def test_raw_oversized_unknown_version_is_not_retained_and_blocks_actions() -> None:
-    raw = '{"version":2,"blocks":[]}' + (" " * MAX_THINKING_ENVELOPE_BYTES)
+    raw = '{"version":3,"blocks":[]}' + (" " * MAX_THINKING_ENVELOPE_BYTES)
 
     result = read_thinking_blocks_json(raw)
 
@@ -271,3 +271,41 @@ def test_block_types_are_immutable_and_proprietary_data_is_structurally_absent()
         displayable.text = "changed"  # type: ignore[misc]
     assert not hasattr(proprietary, "text")
     assert "private to repr" not in repr(displayable)
+
+
+def test_prefill_suffix_uses_v2_and_retains_ineligibility():
+    block = DisplayableThinkingBlock(
+        block_id="suffix",
+        round_ordinal=0,
+        provider="llama_cpp",
+        model="gemma",
+        protocol="chat_completions",
+        source_format="reasoning_content",
+        status="complete",
+        text="generated",
+        prefill_replay_eligible=False,
+    )
+    raw = dump_thinking_blocks_json(ThinkingEnvelope((block,)))
+    assert json.loads(raw)["version"] == 2
+    assert json.loads(raw)["blocks"][0]["prefill_replay_eligible"] is False
+    assert parse_thinking_blocks_json(raw).blocks == (block,)
+
+
+def test_ordinary_v1_history_defaults_eligible_and_writes_canonical_v1():
+    raw = json.dumps(_envelope(_displayable()))
+    envelope = parse_thinking_blocks_json(raw)
+    assert envelope.blocks[0].prefill_replay_eligible is True
+    assert json.loads(dump_thinking_blocks_json(envelope))["version"] == 1
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "false"])
+def test_v2_eligibility_is_exact_boolean(value):
+    raw = json.dumps(_envelope(_displayable(prefill_replay_eligible=value), version=2))
+    with pytest.raises(ThinkingEnvelopeValidationError):
+        parse_thinking_blocks_json(raw)
+
+
+def test_v1_cannot_smuggle_v2_replay_semantics():
+    raw = json.dumps(_envelope(_displayable(prefill_replay_eligible=False)))
+    with pytest.raises(ThinkingEnvelopeValidationError):
+        parse_thinking_blocks_json(raw)

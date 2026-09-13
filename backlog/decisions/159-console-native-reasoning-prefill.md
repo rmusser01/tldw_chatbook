@@ -94,6 +94,25 @@ The spec defines queue reservation, terminal outcomes, exact recovery, and the
 verification matrix. Runtime state transitions belong in focused shared code,
 not duplicated between the editor, screen, direct gateway, and agent bridge.
 
+## Protected local continuation compatibility
+
+Local native tool continuation extends the existing protected checkpoint with
+schema version 2, retaining its owner fields and ordered rounds. The additional
+`native_target` contains only `endpoint_key`, `server_version`,
+`template_sha256`, and `served_model_sha256`; provider, model, and protocol
+remain in their existing fields. Restore requires current fresh matching
+identity. Accepted snapshots, submission identities, slot revisions, and editor
+configuration are not persisted in this checkpoint. As with native admission,
+the observed served-model identity is a hash of the server-reported model path,
+not a digest of model-file bytes.
+
+Hosted checkpoints continue to serialize canonical version 1. Local version 2
+requires `chat.provider_continuation.v2`; replay-ineligible display thinking
+requires `chat.thinking.v2`. Actual device registration and committed source-intent
+projection must enforce these capabilities before enqueue or partial mutation.
+An older peer leaves incompatible intent pending; it never receives a lossy
+downgrade. Ordinary thinking without the new semantics remains canonical v1.
+
 ## Alternatives considered
 
 | Alternative | Reason rejected |
