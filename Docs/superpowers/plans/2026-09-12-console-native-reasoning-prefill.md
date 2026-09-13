@@ -784,7 +784,7 @@ not a complete optional replay source. The new serialized version is 2.
 Version-1 records default true. This flag
 contains no seed bytes and cannot override required provider continuation.
 
-- [ ] **1. Write red streaming attribution and replay tests.**
+- [x] **1. Write red streaming attribution and replay tests.**
 
 ```python
 from tldw_chatbook.Chat.reasoning_prefill_output import PrefillOutputProjector
@@ -816,8 +816,8 @@ def test_declared_parser_projection_preserves_original_seed_for_replay():
   completed provider history and no newly appended seed. Include a child call
   before the primary call to prove a shared adapter counter cannot steal the seed.
   A successful first call followed by tool failure must not consume next-send.
-- [ ] **2. Run red:** `.venv/bin/python -m pytest Tests/Chat/test_reasoning_prefill_output.py Tests/Chat/test_reasoning_prefill_tool_replay.py Tests/Chat/test_reasoning_prefill_budget.py -q`.
-- [ ] **3. Implement explicit echo projection and exact replay ownership.**
+- [x] **2. Run red:** `.venv/bin/python -m pytest Tests/Chat/test_reasoning_prefill_output.py Tests/Chat/test_reasoning_prefill_tool_replay.py Tests/Chat/test_reasoning_prefill_budget.py -q`.
+- [x] **3. Implement explicit echo projection and exact replay ownership.**
 
 ```python
 class PrefillEchoError(ValueError):
@@ -859,8 +859,8 @@ def check_echo_prefix(expected: str, received: str) -> None:
   completion tokens or display it as generated Thinking. Selected-variant
   restore/edit/delete must retain or remove the matching eligibility and replay
   owner together. Keep proprietary continuation out of the display projector.
-- [ ] **4. Run green**, the three new files and `Tests/Chat/test_console_agent_call_thinking.py`, `Tests/Chat/test_console_thinking_history.py`, `Tests/Chat/test_console_thinking_capture.py`, and the three version/round-trip files above. Add canary assertions to privacy tests and run scoped Ruff.
-- [ ] **5. Commit** with message `feat: preserve reasoning prefill attribution and replay`.
+- [x] **4. Run green**, the three new files and `Tests/Chat/test_console_agent_call_thinking.py`, `Tests/Chat/test_console_thinking_history.py`, `Tests/Chat/test_console_thinking_capture.py`, and the three version/round-trip files above. Add canary assertions to privacy tests and run scoped Ruff.
+- [x] **5. Commit** with message `feat: preserve reasoning prefill attribution and replay`.
 
 ## Task 7: Context editor, source summary, and exact Next Send preview
 
@@ -1101,3 +1101,89 @@ subsequent runtime-guidance omission rules remain intact. A valid provider
 artifact whose capture policy disables body storage remains valid dispatch input
 and persists an omission-only reference. These refinements implement ADR-159;
 actual resume integration remains Task 6b-2.
+
+
+### Task 6b-2 concrete runtime ownership seams
+
+Use the existing service continuation owner key through an optional LoopDeps
+field. Tag the first assistant row when its validated ToolBatchReady owner is
+established, and the first recovered row during expansion. Native continuation
+preparation preserves exactly that marker instead of guessing from the last
+matching tool IDs; test two rounds/third request and reused historical IDs.
+An optional AgentService.primary_model_scope hooks the existing _run_owned
+primary branch, alongside existing fleet/inline child scopes. It defaults to a
+no-op. The bridge's explicit primary token is suspended/restored for children,
+including exceptions and cancellation. Native failure paths cannot change the
+accepted target or issue another unowned seed request. These implement ADR-159;
+no new durable owner or configuration is added.
+
+
+The existing in-memory streaming response may carry prepared_input_tokens from
+its final PreparedProviderRequest accounting. Service fallback estimation consumes
+this strict nonnegative integer only when provider usage is absent, then adds its
+existing output estimate. The public usage dictionary and provider-reported
+counts remain unchanged. No prepared object or accepted snapshot is retained;
+ordinary responses without a prepared count retain the existing estimator.
+Thread exact continuation groups through local_reasoning.project_reasoning_history
+and service canonical accounting where that existing fallback is still used.
+
+
+Actual ChatPersistenceService declares continuation_round_trip_version() == 2.
+A narrow compatibility guard requires localV2 support before persistent seeded
+local tool dispatch and before localV2 live, restore, or selected-generation
+mutation. OrdinaryV1 and ephemeral behavior remain compatible. Actual backend
+and Sync/ingress/roundtrip controls precede chat.provider_continuation.v2
+advertisement; this mirrors the existing thinking version seam.
+
+
+ReasoningPrefillState exposes read-only preview selection through reserve's shared
+pure precedence/lease rules. It returns explicitly preview-labelled input without
+creating custody or changing revisions/tombstones. Controller native preview uses
+it for ephemeral final-wire accounting and qualification; actual dispatch and
+retry retain accepted snapshots. Serialized Inspector/screen summaries remain
+content-free; Task7 owns the explicit disposable Next Send body view.
+
+
+For cold active continuation recovery, prepare_provider_continuation_resume
+validates the exact active checkpoint/message version and generation token under
+the existing owner lock after preflight. It rearms only live stream/terminal
+attempt state, preserving checkpoint and thinking. The replacement stream buffer
+produces the new final visible answer; earlier pre-tool content remains in its
+checkpoint round. Optional ThinkingCapture initial_envelope retains only the
+exact resumed owner's generated blocks and advances their ordinal; fresh retries
+keep existing behavior. Generic stream-state validators remain strict.
+
+The actual Sync whole-record writer, CharactersRAGDB, declares its continuation
+roundtrip version; ChatPersistenceService delegates to that declaration. LocalV2
+and future-version ingress must refuse before legacy normalization can remove
+unsupported private data or partially mutate an envelope. OrdinaryV1 tolerance
+is preserved. These are direct ADR-159 ownership/compatibility implementations.
+
+
+Native agent preview uses existing full first-request plan/model-request assembly,
+including runtime tools/system inputs. Common serialization of a smaller catalog
+preview is not sufficient proof. If existing runtime-only/run-log admission makes
+an exact disposable projection unavailable, report that explicitly rather than
+claiming the smaller estimate is exact. No preview run/provider call/consent is
+created. Detached Context transcript/variant projections omit protected private
+continuation bodies while actual store/history remains untouched; preparation
+retains private source IDs only until its final serializer and never returns them
+in normal or degraded snapshot payloads.
+
+
+The existing build_project_instruction_preview_request accepts candidate=None
+for ordinary native first-request preview, reusing its plan and unavailable guard
+and invoking the existing service model-request builder. It returns payload with
+no instruction snapshot in that case. Captured native-tools mode is forwarded;
+the existing project-candidate path remains unchanged and gets a regression
+control. No synthetic project candidate or parallel request builder is added.
+
+
+The existing project-preview builder references undefined fork/new-chat closure
+locals. Replace them with explicit availability flags, default false for callers
+without those tools. Native preview derives availability from the same captured
+confirmation/execution callbacks as run_reply, without constructing or invoking
+tools; test enabled runtime-tool parity and the ordinary project-candidate path.
+
+
+Memory-preflight refinement: when full native agent preview assembly is unavailable, preserve selected effective-memory rows, skip automatic compaction, and clear stale accounting rather than using catalog-only estimates. Explicit manual/forced compaction reports unavailable. Actual runtime PreparedProviderRequest capacity admission remains mandatory before HTTP dispatch; cover overflow/no-HTTP through the real bridge.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, TYPE_CHECKING
 
 from tldw_chatbook.Provider_Contract.provider_continuation import (
@@ -308,6 +309,28 @@ class _ContinuationValidatingChatStore:
                 raise _InvalidChatMessagePayload from None
 
         private_value = payload.get("provider_continuation_json")
+        if private_value is not None:
+            try:
+                encoded = (
+                    json.loads(private_value)
+                    if isinstance(private_value, str)
+                    else private_value
+                )
+            except (TypeError, ValueError):
+                encoded = None
+            version = (
+                encoded.get("schema_version") if isinstance(encoded, dict) else None
+            )
+            if type(version) is int and version >= 2:
+                reader = getattr(self.store, "continuation_round_trip_version", None)
+                supported = reader() if callable(reader) else None
+                if (
+                    type(supported) is not int
+                    or supported != 2
+                    or version != 2
+                    or read_provider_continuation_json(private_value).checkpoint is None
+                ):
+                    raise _InvalidChatMessagePayload
         active_continuation = False
         if "provider_continuation_json" in payload and private_value is not None:
             safe_read = read_provider_continuation_json(private_value)

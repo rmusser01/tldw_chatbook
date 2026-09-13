@@ -2401,6 +2401,10 @@ class _NativePrefillCallOutput:
             build_native_tool_continuation,
         )
 
+        if not calls and not "".join(self.answer).strip():
+            raise PrefillUnsupportedError(
+                "Native reasoning response has no final answer."
+            )
         if self.projector is not None:
             self.projector.finish()
         candidate = build_native_tool_continuation(
@@ -2427,6 +2431,10 @@ class _NativePrefillCallOutput:
             return None
         if self.projector is not None:
             self.projector.finish()
+        if not self.terminal and not "".join(self.answer).strip():
+            raise PrefillUnsupportedError(
+                "Native reasoning response has no final answer."
+            )
         if not self.terminal and self.current is not None:
             return ProviderToolCalls((), metadata=self._metadata(()))
         return None
@@ -4098,6 +4106,33 @@ class ConsoleProviderGateway:
             ),
             tools_enabled=tools_enabled,
             response_prefill=response_prefill,
+        )
+
+    def continuation_restore_target(
+        self, resolution: ConsoleProviderResolution
+    ) -> ContinuationRestoreTarget:
+        """Resolve current continuation identity through the normal metadata owner."""
+        provider = resolution.execution_key or resolution.provider
+        native = None
+        if normalize_provider_key_for_contract(provider) == "llama_cpp":
+            current = self._local_prefill_target(resolution)
+            native = NativeContinuationTarget(
+                **{
+                    key: getattr(current, key)
+                    for key in (
+                        "endpoint_key",
+                        "server_version",
+                        "template_sha256",
+                        "served_model_sha256",
+                    )
+                }
+            )
+        return ContinuationRestoreTarget(
+            provider=provider,
+            model=resolution.model or "",
+            protocol=_thinking_protocol(resolution),
+            api_base_url=resolution.base_url,
+            native_target=native,
         )
 
     @staticmethod
@@ -7083,6 +7118,7 @@ class ConsoleProviderGateway:
                             else None,
                             _automatic_signals=call_signals
                             if automatic is not None
+                            or local_protected_owner is not None
                             else None,
                             before_adapter=commit_llama_dispatch,
                             _trace_signals=call_signals,
@@ -7247,7 +7283,7 @@ class ConsoleProviderGateway:
                         api_key=resolution.api_key,
                         _automatic_prepared=prepared if automatic is not None else None,
                         _automatic_signals=call_signals
-                        if automatic is not None
+                        if automatic is not None or local_protected_owner is not None
                         else None,
                         provider=resolution.execution_key or resolution.provider,
                         protocol=_thinking_protocol(resolution),

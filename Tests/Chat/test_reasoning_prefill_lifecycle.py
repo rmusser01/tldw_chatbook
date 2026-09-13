@@ -432,33 +432,17 @@ async def test_durable_unknown_delivery_retains_owner_until_explicit_discard(
         db.close_connection()
 
 
-def test_bridge_accepts_typed_seed_and_refuses_before_running_unimplemented_transport():
-    from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
-    from tldw_chatbook.Chat.reasoning_prefill import (
-        PrefillSnapshot,
-        PrefillUnsupportedError,
-    )
+def test_bridge_refuses_native_seed_with_non_native_tool_protocol(tmp_path):
+    from Tests.Chat.test_reasoning_prefill_bridge import native_harness, run_native
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillUnsupportedError
 
-    snapshot = PrefillSnapshot("turn", PrefillValue(text="Once"), "next_send", 1)
-    from types import SimpleNamespace
-
-    bridge = object.__new__(ConsoleAgentBridge)
-    bridge._store = SimpleNamespace(
-        begin_generation_attempt=lambda *args, **kwargs: 1,
-        retire_generation_attempt=lambda *args, **kwargs: None,
-    )
-    with pytest.raises(PrefillUnsupportedError):
-        bridge.run_reply(
-            conversation_id="chat",
-            session_id="session",
-            resolution=None,
-            assistant_message_id="assistant",
-            model="model",
-            session_system_prompt="",
-            agent_messages=[],
-            should_cancel=lambda: False,
-            reasoning_prefill=snapshot,
-        )
+    with native_harness(
+        tmp_path, False, lambda *_: pytest.fail("Refused run dispatched")
+    ) as harness:
+        harness.bridge._native_tools_enabled = lambda: False
+        with pytest.raises(PrefillUnsupportedError, match="native-tool protocol"):
+            run_native(harness)
+        assert harness.posted == []
 
 
 @pytest.mark.asyncio
@@ -868,7 +852,7 @@ async def test_native_retry_keeps_original_direct_or_agent_route(accepted, monke
     store.set_session_pinned_prefill(session_id, "New:" if accepted is None else None)
     gateway.release[1].set()
     await controller.retry_message(failed.id)
-    assert routes == (["agent", "agent"] if accepted is None else ["direct", "direct"])
+    assert routes == ["agent", "agent"]
     assert len(gateway.seeds) == 2
 
 

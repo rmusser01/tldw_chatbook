@@ -119,22 +119,33 @@ class ReasoningPrefillState:
             raise PrefillReservationLimitError(
                 "Reasoning prefill reservations are full."
             )
-        snapshot = None
+        selected = self._selected_value(use_next=use_next)
+        snapshot = PrefillSnapshot(submission_id, *selected) if selected else None
+        self._reservations[submission_id] = _Reservation(snapshot)
+        return snapshot
+
+    def _selected_value(self, *, use_next: bool):
         if (
             use_next
             and self._next_value
             and self._next_value.enabled
             and not self._next_is_leased()
         ):
-            snapshot = PrefillSnapshot(
-                submission_id, self._next_value, "next_send", self._next_revision
-            )
-        elif self._pinned_value and self._pinned_value.enabled:
-            snapshot = PrefillSnapshot(
-                submission_id, self._pinned_value, "pinned", self._pinned_revision
-            )
-        self._reservations[submission_id] = _Reservation(snapshot)
-        return snapshot
+            return self._next_value, "next_send", self._next_revision
+        if self._pinned_value and self._pinned_value.enabled:
+            return self._pinned_value, "pinned", self._pinned_revision
+        return None
+
+    def preview_snapshot(self, *, use_next: bool = True) -> PrefillSnapshot | None:
+        """Return a non-custodial preview without changing editor or turn state."""
+        if type(use_next) is not bool:
+            raise PrefillValidationError("Reasoning prefill preview is invalid.")
+        selected = self._selected_value(use_next=use_next)
+        return (
+            PrefillSnapshot("preview:reasoning-prefill", *selected)
+            if selected
+            else None
+        )
 
     def snapshot(self, submission_id: str) -> PrefillSnapshot | None:
         """Read the exact accepted body, never today's editor state."""

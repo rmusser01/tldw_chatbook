@@ -6,7 +6,10 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .provider_continuation import ContinuationOwnerGroup
 from urllib.parse import urlsplit, urlunsplit
 
 LOCAL_TOOL_RESULT_KEY = "_tldw_local_tool_result"
@@ -269,6 +272,7 @@ def project_reasoning_history(
     model: str,
     policy: ReasoningReplayPolicy | None = None,
     enabled: bool = True,
+    continuation_groups: Sequence[ContinuationOwnerGroup] = (),
 ) -> list[dict[str, Any]]:
     """Project ephemeral per-call canonical envelopes through the wire serializer.
 
@@ -330,6 +334,7 @@ def project_reasoning_history(
     ]
     semantic = build_console_request(
         rows,
+        continuation_groups=continuation_groups,
         thinking_groups=resolved.groups,
         thinking_policy=resolved.saved_policy,
         effective_thinking_policy=resolved.effective_policy,

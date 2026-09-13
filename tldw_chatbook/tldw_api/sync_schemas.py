@@ -818,6 +818,7 @@ class SyncV2DeviceRegisterRequest(BaseModel):
             "compatibility_flags": {
                 "chat.reasoning_prefill.v1": True,
                 "chat.thinking.v2": True,
+                "chat.provider_continuation.v2": True,
             }
         },
         validation_alias=AliasChoices("capabilities", "client_capabilities"),
