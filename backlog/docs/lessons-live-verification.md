@@ -1555,6 +1555,28 @@ pops the screen first
 (`test_a_late_advanced_config_save_after_settings_closed_updates_only_the_lists`
 failed with `is_mounted`).
 
+## A server can construct native reasoning prefill outside its chat template
+
+**TASK-32523, 2026-09-13.** The running llama.cpp b10430 Gemma 4 template
+rendered historical reasoning only alongside tool calls, suggesting a fresh
+reasoning prefix would disappear. The actual `/apply-template` route instead
+returned the exact seed at an unfinished thought boundary. Matching upstream
+source showed the native adapter separates the last assistant message and builds
+that continuation outside Jinja. Stream and non-stream generation confirmed it.
+The same server preserved leading whitespace in the input prompt but consumed
+it while parsing the echoed reasoning; literal full-echo comparison was therefore
+wrong for whitespace-prefixed seeds.
+
+The helper's review then demonstrated that echoing the seed plus one space and
+immediately answering could pass its initial continuation check. A recognized
+full echo must have a nonblank generated suffix; echoed input alone is not proof
+of generated reasoning. Both actual live responses met the corrected check.
+
+Inspect the complete server projection and parser, not only the model template
+or accepted JSON fields. Verify exact authored bytes on input separately from
+echo attribution on output. Evidence is recorded in
+[native reasoning feasibility](console-native-reasoning-prefill-feasibility.md).
+
 ## A process's No route to host can be an app privacy denial
 
 **TASK-32459, 2026-09-10.** curl and Python sockets to the user-authorized

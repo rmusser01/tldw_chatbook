@@ -1,0 +1,64 @@
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "What is 17 + 25? Give a short answer."
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": " \t\nFirst, compute the units digit: "
+      }
+    ],
+    "chat_template_kwargs": {
+      "enable_thinking": true
+    },
+    "model": "local-model",
+    "stream": false,
+    "max_tokens": 256,
+    "temperature": 0
+  },
+  "responses": {
+    "apply-template": {
+      "prompt": "<|turn>system\n<|think|>\n<turn|>\n<|turn>user\nWhat is 17 + 25? Give a short answer.<turn|>\n<|turn>model\n<|channel>thought\n \t\nFirst, compute the units digit: "
+    },
+    "v1/chat/completions": {
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "42",
+            "reasoning_content": "First, compute the units digit: 7 + 5 = 12. Write down 2, carry over 1.\n    Second, compute the tens digit: 1 + 2 = 3. Add the carry-over: 3 + 1 = 4.\n    Result: 42.\n\"Give a short answer.\"\n\n    *   \"42\"\n    *   \"The answer is 42.\"\n    *   \"17 + 25 = 42.\"\n\n    *   \"42\" is the shortest and most direct."
+          }
+        }
+      ],
+      "created": 1789274953,
+      "model_identity_sha256": "561c1cee1846c2afe2a2addd40d3dbd654042ff3cbac52703db96c9771bc00b6",
+      "system_fingerprint": "b10430-4c1a0af40",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 122,
+        "prompt_tokens": 45,
+        "total_tokens": 167,
+        "prompt_tokens_details": {
+          "cached_tokens": 5
+        }
+      },
+      "id": "chatcmpl-C7lkP32HLGK2ezVZAHhZunuC3cZqocHY",
+      "timings": {
+        "cache_n": 5,
+        "prompt_n": 40,
+        "prompt_ms": 120.837,
+        "prompt_per_token_ms": 3.020925,
+        "prompt_per_second": 331.0244378791264,
+        "predicted_n": 122,
+        "predicted_ms": 1355.54,
+        "predicted_per_token_ms": 11.202809917355372,
+        "predicted_per_second": 89.26331941514083
+      }
+    }
+  }
+}

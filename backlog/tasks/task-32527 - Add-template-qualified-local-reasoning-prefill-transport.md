@@ -4,7 +4,7 @@ title: Add template-qualified local reasoning prefill transport
 status: To Do
 assignee: []
 created_date: '2026-09-13 03:20'
-updated_date: '2026-09-13 04:22'
+updated_date: '2026-09-13 05:03'
 labels: []
 dependencies:
   - TASK-32521
@@ -28,4 +28,5 @@ Support native reasoning continuation for qualified local server and template co
 - [ ] #2 The reasoning path never forces thinking off, bypasses tools, or rewrites endpoint settings; unknown custom endpoints remain Unverified.
 - [ ] #3 Rendered-boundary and transport tests cover streaming and non-stream candidates; qualified flags require separate live evidence.
 - [ ] #4 Local qualification uses a trustworthy current server/template identity source with explicit freshness rules; missing, stale, or changed facts remain Unverified despite unchanged model names or endpoint slugs.
+- [ ] #5 Local identity binds the actual served-model hash separately from aliases; replacing the underlying model invalidates qualification even when alias, server build, and template are unchanged.
 <!-- AC:END -->
