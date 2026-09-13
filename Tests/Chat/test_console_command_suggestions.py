@@ -29,6 +29,7 @@ COMMANDS = [
     "/skills",
     "/skill-cost",
     "/fewer-permission-prompts",
+    "/reasoning-prefill",
     "/prefill",
     "/generate-image",
     "/generate-video",

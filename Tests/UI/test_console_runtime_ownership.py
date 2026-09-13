@@ -4483,3 +4483,55 @@ async def test_cold_native_start_commits_both_receipts(
         if not rig_registered:
             runs.close()
             store.persistence.db.close_connection()
+
+
+@pytest.mark.asyncio
+async def test_native_prefill_owner_survives_view_detach_and_consumes_before_reopen(
+    tmp_path,
+):
+    from textual.widgets import TextArea
+
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
+    from tldw_chatbook.Widgets.Console.console_reasoning_prefill_modal import (
+        ConsoleReasoningPrefillModal,
+    )
+
+    app = _build_test_app()
+    _attach_real_dbs(app, tmp_path)
+    _configure_native_ready_console(app)
+    async with app.run_test(size=(160, 48)) as pilot:
+        chat = ChatScreen(app)
+        await app.push_screen(chat)
+        app._initial_screen_pushed = True
+        app.current_tab = "chat"
+        await pilot.pause()
+        await _wait_for_selector(chat, pilot, "#console-native-composer")
+        store = chat._ensure_console_chat_store()
+        owner = store.active_session_id
+        runtime = chat._console_runtime()
+        state = store.reasoning_prefill_state(owner)
+        state.set_next(PrefillValue(text="native once"))
+        state.reserve("accepted-turn")
+        state.begin_attempt("accepted-turn", "attempt")
+        await app.handle_screen_navigation(NavigateToScreen("library"))
+        await pilot.pause()
+        revision = state.editor_revision
+        assert state.settle(
+            "accepted-turn", attempt_id="attempt", outcome="complete", dispatched=True
+        )
+        assert state.editor_revision > revision
+        await app.handle_screen_navigation(NavigateToScreen("chat"))
+        await pilot.pause()
+        reopened = app.screen
+        await _wait_for_selector(reopened, pilot, "#console-native-composer")
+        assert reopened._console_runtime() is runtime
+        assert (
+            reopened._ensure_console_chat_store().reasoning_prefill_state(owner)
+            is state
+        )
+        await reopened._dispatch_console_command(
+            reopened._console_command_registry.parse("/reasoning-prefill")
+        )
+        await pilot.pause()
+        assert isinstance(app.screen, ConsoleReasoningPrefillModal)
+        assert app.screen.query_one("#reasoning-next_send-text", TextArea).text == ""

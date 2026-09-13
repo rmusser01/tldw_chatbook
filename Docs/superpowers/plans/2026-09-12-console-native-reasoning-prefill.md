@@ -892,7 +892,7 @@ draft as dirty. On conflict do not silently rebase: keep drafts and offer an
 explicit refresh/review. Close/Escape invokes the dirty guard whenever either
 section is dirty. Closing after both are saved is an explicit user action.
 
-- [ ] **1. Write mounted red tests.** Create a minimal Textual harness that
+- [x] **1. Write mounted red tests.** Create a minimal Textual harness that
   opens the real modal with a captured originating session, using an apply
   callback that records a `ReasoningPrefillEdit` and returns a successful
   `ReasoningPrefillApplyResult` with the new revision. Then verify
@@ -927,8 +927,8 @@ def test_editor_result_repr_never_contains_authored_seed():
   remains dirty and the modal stays open, then save Pinned using the returned
   revision. Also test Clear in one section, typing during an async save, and
   Escape with only the other section dirty. Failures must not reset either draft.
-- [ ] **2. Run red:** `.venv/bin/python -m pytest Tests/UI/test_console_reasoning_prefill_modal.py Tests/UI/test_console_reasoning_prefill_wiring.py -q`.
-- [ ] **3. Compose the editor and wire the existing host.** Use a stacked
+- [x] **2. Run red:** `.venv/bin/python -m pytest Tests/UI/test_console_reasoning_prefill_modal.py Tests/UI/test_console_reasoning_prefill_wiring.py -q`.
+- [x] **3. Compose the editor and wire the existing host.** Use a stacked
   section for each lifetime with standard TextArea, enabled Checkbox, Save, and
   Clear. The relevant construction pattern is:
 
@@ -959,8 +959,8 @@ def prefill_section(scope: str, label: str, text: str, enabled: bool) -> Vertica
   user chooses that destructive-to-the-pin action. Explain when clearing the
   override exposes the pin. Use the existing dirty-modal guard and token classes;
   inspect compositor output/focus at narrow and normal terminal sizes.
-- [ ] **4. Run green**, `Tests/UI/test_console_runtime_ownership.py`, `Tests/UI/test_design_token_governance.py`, and `Tests/UI/test_css_bundle_sync_guard.py`. If CSS changed, first run `.venv/bin/python tldw_chatbook/css/build_css.py`. Check keyboard focus and dismissal in a real Console session; run scoped Ruff.
-- [ ] **5. Commit** with message `feat: expose native reasoning prefill in Console Context`.
+- [x] **4. Run green**, `Tests/UI/test_console_runtime_ownership.py`, `Tests/UI/test_design_token_governance.py`, and `Tests/UI/test_css_bundle_sync_guard.py`. If CSS changed, first run `.venv/bin/python tldw_chatbook/css/build_css.py`. Check keyboard focus and dismissal in a real Console session; run scoped Ruff.
+- [x] **5. Commit** with message `feat: expose native reasoning prefill in Console Context`.
 
 ## Task 8: Qualification inventory and end-to-end release evidence
 

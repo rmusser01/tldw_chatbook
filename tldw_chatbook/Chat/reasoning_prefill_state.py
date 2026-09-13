@@ -41,6 +41,7 @@ class ReasoningPrefillState:
         self._pinned_value: PrefillValue | None = None
         self._next_revision = 0
         self._pinned_revision = 0
+        self._editor_revision = 0
         self._reservations: dict[str, _Reservation] = {}
         # Body-free tombstones last for the chat's live session: an old accepted
         # ID must never resurrect just because its captured body was released.
@@ -66,6 +67,11 @@ class ReasoningPrefillState:
         """Return the current pin edit revision."""
         return self._pinned_revision
 
+    @property
+    def editor_revision(self) -> int:
+        """Combined editor baseline, including consumption without slot edits."""
+        return self._editor_revision
+
     @staticmethod
     def _checked_value(value: PrefillValue | None) -> PrefillValue | None:
         if value is None:
@@ -79,6 +85,7 @@ class ReasoningPrefillState:
         checked = self._checked_value(value)
         self._next_value = checked
         self._next_revision += 1
+        self._editor_revision += 1
         return self._next_revision
 
     def set_pinned(self, value: PrefillValue | None) -> int:
@@ -86,6 +93,7 @@ class ReasoningPrefillState:
         checked = self._checked_value(value)
         self._pinned_value = checked
         self._pinned_revision += 1
+        self._editor_revision += 1
         return self._pinned_revision
 
     def _next_is_leased(self) -> bool:
@@ -178,6 +186,7 @@ class ReasoningPrefillState:
             and snapshot.revision == self._next_revision
         ):
             self._next_value = None
+            self._editor_revision += 1
         self._retired.add(submission_id)
 
     def settle(
@@ -246,6 +255,14 @@ class ReasoningPrefillState:
             "pinned_enabled": bool(self._pinned_value and self._pinned_value.enabled),
             "next_leased": self._next_is_leased(),
             "reservation_count": len(self._reservations),
+            "accepted_next_send_count": sum(
+                entry.snapshot is not None and entry.snapshot.source == "next_send"
+                for entry in self._reservations.values()
+            ),
+            "accepted_pinned_count": sum(
+                entry.snapshot is not None and entry.snapshot.source == "pinned"
+                for entry in self._reservations.values()
+            ),
             "failed_count": sum(
                 entry.phase == "failed" for entry in self._reservations.values()
             ),

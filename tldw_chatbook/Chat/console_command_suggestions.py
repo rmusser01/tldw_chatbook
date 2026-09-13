@@ -43,6 +43,7 @@ _COMMAND_DESCRIPTIONS: dict[str, str] = {
     "skills": "List or run a skill",
     "skill-cost": "Show skill context costs and usage observed in this chat session",
     "fewer-permission-prompts": "Reduce approval prompts for trusted tool actions",
+    "reasoning-prefill": "Edit native reasoning input for Next send or this chat",
     "prefill": "Prepare the start of the assistant's reply",
     "generate-image": "Generate an image (optionally via a chosen backend)",
     "generate-video": "Generate a video (optionally via a chosen backend)",
