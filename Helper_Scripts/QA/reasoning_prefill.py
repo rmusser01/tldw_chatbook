@@ -51,6 +51,45 @@ def preflight(config: dict, provider: str, model: str, *, tools: bool) -> dict:
     return report
 
 
+def _wire_reasoning(wire: list[dict], *, streaming: bool) -> list[str]:
+    """Read exact reasoning output for each actual model response round."""
+    rounds = []
+    for call in wire:
+        raw = "".join(call["response_chunks"])
+        events = (
+            [
+                json.loads(line[6:])
+                for line in raw.splitlines()
+                if line.startswith("data: {")
+            ]
+            if streaming
+            else [json.loads(raw)]
+        )
+        rounds.append(
+            "".join(
+                choice.get("delta" if streaming else "message", {}).get(
+                    "reasoning_content"
+                )
+                or ""
+                for event in events
+                for choice in event.get("choices", [])
+            )
+        )
+    return rounds
+
+
+def generated_suffix_verified(
+    thinking: list[str], wire: list[dict], *, streaming: bool
+) -> bool:
+    """Require stored thinking to equal every wire suffix, stripping only first echo."""
+    rounds = _wire_reasoning(wire, streaming=streaming)
+    if not rounds or not rounds[0].startswith(SYNTHETIC_SEED):
+        return False
+    expected = rounds[0][len(SYNTHETIC_SEED) :] + "".join(rounds[1:])
+    actual = "".join(thinking)
+    return bool(actual.strip()) and SYNTHETIC_SEED not in actual and actual == expected
+
+
 def support_inventory() -> list[dict]:
     """Inventory every offered execution family, plus selectable API variants."""
     from tldw_chatbook.Chat.console_provider_support import (
@@ -75,6 +114,9 @@ def support_inventory() -> list[dict]:
                 provider
                 in {"llama_cpp", "local_llamacpp", "deepseek", "vllm", "local_vllm"}
                 or "custom" in provider
+            )
+            candidate = candidate and not (
+                provider == "deepseek" and mode == "responses"
             )
             rows.append(
                 {
@@ -650,32 +692,14 @@ async def live_qualification(config, args, report):
                     case["failure"] = "no_native_http_dispatch"
                     continue
                 case["boundary"] = await _boundary(h, target, wire[0]["request"])
-                suffix = "".join(case["thinking"])
-                raw = "".join(wire[0]["response_chunks"])
-                events = (
-                    [
-                        json.loads(line[6:])
-                        for line in raw.splitlines()
-                        if line.startswith("data: {")
-                    ]
-                    if streaming
-                    else [json.loads(raw)]
-                )
-                echoed = "".join(
-                    choice.get("delta" if streaming else "message", {}).get(
-                        "reasoning_content"
-                    )
-                    or ""
-                    for event in events
-                    for choice in event.get("choices", [])
-                )
+                echoed = _wire_reasoning(wire, streaming=streaming)[0]
                 case["echo_contract_verified"] = echoed.startswith(
                     SYNTHETIC_SEED
                 ) and bool(echoed[len(SYNTHETIC_SEED) :].strip())
-                case["generated_suffix_verified"] = (
-                    bool(suffix.strip())
-                    and SYNTHETIC_SEED not in suffix
-                    and case["echo_contract_verified"]
+                case["generated_suffix_verified"] = case[
+                    "echo_contract_verified"
+                ] and generated_suffix_verified(
+                    case["thinking"], wire, streaming=streaming
                 )
                 case["final_answer_verified"] = (
                     bool(case["answer"].strip()) and case["seed_consumed"]

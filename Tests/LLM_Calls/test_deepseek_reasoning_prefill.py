@@ -726,3 +726,172 @@ def test_common_caller_does_not_drop_native_owner_on_provider_switch(
     with pytest.raises(PrefillUnsupportedError):
         Chat_Functions.chat_api_call(**kwargs)
     assert foreign_calls == []
+
+
+def completed_deepseek_request(gateway, selected):
+    from tldw_chatbook.Chat.console_prepared_request import (
+        CONTINUATION_OWNER_KEY,
+        ContinuationOwnerGroup,
+        build_console_request,
+    )
+    from tldw_chatbook.Chat.provider_continuation import (
+        ContinuationRestoreTarget,
+        ContinuationResult,
+        build_native_tool_continuation,
+        continuation_round_messages,
+    )
+
+    restore = ContinuationRestoreTarget(
+        provider="deepseek",
+        model=selected.model,
+        protocol="chat_completions",
+        api_base_url=URL,
+    )
+    checkpoint = build_native_tool_continuation(
+        current=None,
+        target=restore,
+        assistant_content="",
+        reasoning_text=SEED.value.text + "Suffix",
+        tool_calls=[
+            {
+                "id": "call1",
+                "function": {"name": "calculator", "arguments": '{"expression":"1+1"}'},
+            }
+        ],
+    )
+    round_ = checkpoint.rounds[0]
+    checkpoint = replace(
+        checkpoint,
+        rounds=(
+            replace(
+                round_,
+                calls=(
+                    replace(
+                        round_.calls[0],
+                        state="completed",
+                        result=ContinuationResult("2"),
+                    ),
+                ),
+            ),
+        ),
+    )
+    rows = continuation_round_messages(checkpoint.rounds, require_results=True)
+    rows[0][CONTINUATION_OWNER_KEY] = "owner"
+    semantic = build_console_request(
+        [{"role": "user", "content": "Solve"}, *rows],
+        continuation_groups=[
+            ContinuationOwnerGroup(
+                owner_message_id="owner",
+                checkpoint=checkpoint,
+                rounds=checkpoint.rounds,
+            )
+        ],
+    )
+    prepared = gateway.prepare_chat_request(
+        selected, semantic, continuation_target=restore
+    )
+    return prepared
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("redirect", [False, True])
+def test_required_tool_continuation_preserves_prepared_transport(
+    monkeypatch, wire_http, streaming, redirect
+):
+    selected = resolution(streaming=streaming, thinking_effort="high")
+    gateway, _, first = prepared_gateway(monkeypatch, selected)
+    initial = Chat_Functions.chat_api_call(
+        **gateway._chat_api_kwargs_from_prepared(selected, first)
+    )
+    if streaming:
+        list(initial)
+    prepared = completed_deepseek_request(gateway, selected)
+    monkeypatch.setattr(
+        LLM_API_Calls,
+        "get_runtime_config_snapshot",
+        lambda: type(
+            "Config",
+            (),
+            {
+                "values": {
+                    "api_settings": {
+                        "deepseek": {"api_base_url": "https://changed.invalid"}
+                    }
+                }
+            },
+        )(),
+    )
+    wire_http.status = 302 if redirect else 200
+
+    def invoke():
+        result = Chat_Functions.chat_api_call(
+            **gateway._chat_api_kwargs_from_prepared(selected, prepared)
+        )
+        return list(result) if streaming else result
+
+    if redirect:
+        with pytest.raises(ChatProviderError):
+            invoke()
+    else:
+        invoke()
+    url, options = wire_http.calls[-1]
+    assert url == URL + "/chat/completions"
+    assert options["allow_redirects"] is False
+    assert options["json"]["reasoning_effort"] == "high"
+    assert options["json"]["messages"][-1]["role"] == "tool"
+    assert (
+        options["json"]["messages"][-2]["reasoning_content"]
+        == SEED.value.text + "Suffix"
+    )
+    assert wire_http.replacements == []
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("tamper", ["endpoint", "model", "mode", "owner", "messages"])
+def test_required_continuation_refuses_changed_adapter_inputs(
+    monkeypatch, wire_http, streaming, tamper
+):
+    selected = resolution(streaming=streaming, thinking_effort="high")
+    gateway, _, _ = prepared_gateway(monkeypatch, selected)
+    prepared = completed_deepseek_request(gateway, selected)
+    kwargs = gateway._chat_api_kwargs_from_prepared(selected, prepared)
+    if tamper == "endpoint":
+        kwargs["api_base_url"] = "https://changed.invalid"
+    elif tamper == "model":
+        kwargs["model"] = "other-model"
+    elif tamper == "mode":
+        kwargs["api_mode"] = "responses"
+    elif tamper == "owner":
+        kwargs["native_prefill_request"] = object()
+    else:
+        kwargs["messages_payload"] = [{"role": "user", "content": "changed"}]
+    with pytest.raises((PrefillUnsupportedError, ChatBadRequestError)):
+        result = Chat_Functions.chat_api_call(**kwargs)
+        if streaming:
+            list(result)
+    assert wire_http.calls == []
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_ordinary_standard_endpoint_continuation_does_not_require_beta(
+    monkeypatch, wire_http, streaming
+):
+    import sys
+
+    standard = "https://api.deepseek.com"
+    monkeypatch.setattr(sys.modules[__name__], "URL", standard)
+    gateway = ConsoleProviderGateway(config_provider=dict)
+    selected = resolution(base_url=standard, streaming=streaming)
+    prepared = completed_deepseek_request(gateway, selected)
+    assert prepared.reasoning_prefill is None
+    result = Chat_Functions.chat_api_call(
+        **gateway._chat_api_kwargs_from_prepared(selected, prepared)
+    )
+    if streaming:
+        list(result)
+    assert len(wire_http.calls) == 1
+    url, options = wire_http.calls[0]
+    assert url == standard + "/chat/completions"
+    assert options["json"]["messages"][-1]["role"] == "tool"
+    assert "prefix" not in options["json"]["messages"][-2]
+    assert options["allow_redirects"] is False

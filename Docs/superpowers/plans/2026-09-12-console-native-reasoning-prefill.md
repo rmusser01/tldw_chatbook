@@ -1193,3 +1193,17 @@ Task8 release-path repair: actual ConsoleRuntime first durable-turn acceptance h
 
 
 Task8 queue release-path repair: acknowledge_durable_acceptance must distinguish the exact still-live held drain from lost-chain/recovery settlement. Preserve live queue state only for its matching entry/context and no recovery owner; default pause/release, tombstone and preparation checks remain. Verify two queued entries, stale/lost/recovery controls and empty finalization.
+
+## Final review repairs
+
+ADR required: no.
+ADR path: backlog/decisions/159-console-native-reasoning-prefill.md.
+Reason: repair the already accepted dispatch ownership, lossless backend, explicit refresh and exact continuation contracts.
+
+Task32530 was reopened after the final whole-branch review to cover pre-HTTP Stop release, thinking-v2 backend refusal before native dispatch, explicit durable CAS refresh, and preservation of DeepSeek continuation endpoint/settings/redirect protection. One fix wave also strengthens structured UI readiness, exact QA suffix comparison and provider/API inventory. Targeted regressions and one scoped independent rereview precede final completion.
+
+The final repairs use a separate content-free actual-primary-dispatch notification, guarded asynchronous explicit pin refresh, and the existing typed prepared request for protected DeepSeek continuation. These preserve existing durable checkpoints and request ownership under ADR159.
+
+Scoped rereview found two fix-introduced regressions. A bounded additional correction preserves standard-endpoint DeepSeek continuation by limiting beta validation to fresh seeds, and updates existing recovery controls when explicit refresh changes metadata status. Only these amended paths receive further focused review/verification.
+
+Final outcome: all original and correction review findings addressed; final independent scoped review approved. Task32530 all ten acceptance criteria complete. Targeted release/ownership/transport/compatibility/UI checks and amended static checks pass; no full-suite claim. Exact live qualification bounds remain unchanged.

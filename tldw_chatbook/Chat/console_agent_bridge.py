@@ -3729,6 +3729,7 @@ class _StreamingModelAdapter:
         live_usage_sink: Callable[[AgentLiveUsageEvent], None] | None = None,
         fallback_providers: tuple[str, ...] = (),
         preset_fallback_state: Callable[[str], dict | None] | None = None,
+        native_provider_dispatched: Callable[[], None] | None = None,
         reasoning_prefill: PrefillSnapshot | None = None,
         response_prefill: str | None = None,
     ):
@@ -3751,6 +3752,7 @@ class _StreamingModelAdapter:
         self._response_prefill = response_prefill
         self._native_primary_token = object()
         self._native_primary_dispatched = False
+        self._native_provider_dispatched = native_provider_dispatched
         self._provider_stream_signals = provider_stream_signals
         # Its run's Retry start, kept: a later press re-arms the shared signals.
         self._before_provider_dispatch = getattr(
@@ -6556,6 +6558,7 @@ class ConsoleAgentBridge:
         parent_budget_deadline: float | None = None,
         on_primary_budget_settled: Callable[[RunBudget | bool], None] | None = None,
         session_disabled_tools: Collection[str] = (),
+        native_provider_dispatched: Callable[[], None] | None = None,
         reasoning_prefill: PrefillSnapshot | None = None,
         response_prefill: str | None = None,
     ) -> tuple[str, RunOutcome]:

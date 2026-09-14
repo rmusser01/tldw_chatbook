@@ -58,7 +58,7 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
         summary: str = "",
         recovery: bool = False,
         refresh: Callable[
-            [], Awaitable[tuple[int, str, dict[Scope, PrefillValue | None]]]
+            ..., Awaitable[tuple[int, str, dict[Scope, PrefillValue | None]]]
         ]
         | None = None,
         change_model: Callable[[], None] | None = None,
@@ -106,10 +106,12 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
                                 id=f"reasoning-{scope}-clear",
                                 disabled=scope == "pinned" and self._recovery,
                             )
-                            if scope == "pinned" and self._recovery:
-                                yield Button(
+                            if scope == "pinned":
+                                reset = Button(
                                     "Reset unreadable pin", id="reasoning-pinned-reset"
                                 )
+                                reset.display = self._recovery
+                                yield reset
                 yield Static(
                     "Clearing or disabling Next send exposes an enabled pin. Disable retains your text. Accepted turns keep their captured input.",
                     markup=False,
@@ -176,15 +178,26 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
                 self._pending = True
                 self.run_worker(self._submit(parts[1], parts[2]), exclusive=True)
 
+    def set_recovery(self, recovery: bool) -> None:
+        """Update controls from reviewed metadata without replacing either draft."""
+        self._recovery = recovery
+        self.query_one("#reasoning-pinned-save", Button).disabled = recovery
+        self.query_one("#reasoning-pinned-clear", Button).disabled = recovery
+        self.query_one("#reasoning-pinned-reset", Button).display = recovery
+
     async def _review(self) -> None:
         if self._refresh is None:
             return
         try:
-            revision, summary, baselines = await self._refresh()
+            revision, summary, baselines = await self._refresh(durable=True)
         except Exception:  # noqa: BLE001 - callback failures must not expose authored inputs
+            if not self.is_mounted or self not in self.app.screen_stack:
+                return
             self.query_one("#reasoning-status", Static).update(
                 "Refresh unavailable. Drafts retained."
             )
+            return
+        if not self.is_mounted or self not in self.app.screen_stack:
             return
         self.expected_revision = revision
         for scope, value in baselines.items():
@@ -252,7 +265,4 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
                 and "result" in locals()
                 and result.applied
             ):
-                self._recovery = False
-                self.query_one("#reasoning-pinned-save", Button).disabled = False
-                self.query_one("#reasoning-pinned-clear", Button).disabled = False
-                self.query_one("#reasoning-pinned-reset", Button).display = False
+                self.set_recovery(False)

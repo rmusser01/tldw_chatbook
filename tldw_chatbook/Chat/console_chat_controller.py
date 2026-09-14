@@ -6374,6 +6374,20 @@ class ConsoleChatController:
                 resolve_native_prefill,
             )(target)
             require_native_prefill(target, capability)
+            try:
+                require_thinking_persistence_support(
+                    self.store.persistence,
+                    persistent=(
+                        self.store.persistence is not None
+                        and not self.store.session_is_ephemeral(request.session_id)
+                    ),
+                    may_emit_thinking=True,
+                    required_version=2,
+                )
+            except ConsoleThinkingCompatibilityError:
+                raise PrefillUnsupportedError(
+                    "This persistent backend cannot preserve native thinking version 2."
+                ) from None
             return replace(
                 request, reasoning_prefill=snapshot, reasoning_prefill_target=target
             )
@@ -18926,6 +18940,7 @@ class ConsoleChatController:
         thinking_block = self._thinking_persistence_preflight(
             session_id=session_id,
             resolution=resolution,
+            reasoning_prefill=turn_context.reasoning_prefill,
         )
         if thinking_block is not None:
             return thinking_block
@@ -19374,6 +19389,7 @@ class ConsoleChatController:
         thinking_block = self._thinking_persistence_preflight(
             session_id=session_id,
             resolution=resolution,
+            reasoning_prefill=turn_context.reasoning_prefill,
         )
         if thinking_block is not None:
             return thinking_block
@@ -25515,7 +25531,7 @@ class ConsoleChatController:
         native_attempt = (
             turn_context.library_authority.attempt_id if native is not None else None
         )
-        native_started = False
+        native_dispatch = threading.Event()
         native_outcome = "failed"
         native_before = before_provider_dispatch
         if native is not None:
@@ -25530,7 +25546,6 @@ class ConsoleChatController:
                 )
 
             async def enter_native_dispatch():
-                nonlocal native_started
                 if native_before is not None:
                     await native_before()
                 elif preparation_id is not None and not self._transition_preparation(
@@ -25541,7 +25556,6 @@ class ConsoleChatController:
                     raise RuntimeError(
                         "Prepared turn changed before provider dispatch."
                     )
-                native_started = True
 
             before_provider_dispatch = enter_native_dispatch
         if native is not None:
@@ -25577,6 +25591,9 @@ class ConsoleChatController:
                     stream_signals=stream_signals,
                     generation_token=generation_token,
                     before_provider_dispatch=before_provider_dispatch,
+                    native_provider_dispatched=native_dispatch.set
+                    if native is not None
+                    else None,
                     capture_mode_override=capture_mode_override,
                     trace_request=trace_request,
                     propagate_trace_call_persistence_errors=(
@@ -25611,13 +25628,13 @@ class ConsoleChatController:
                 if (
                     recovery is not None
                     and recovery.assistant_message_id == assistant_message_id
-                    and native_started
+                    and native_dispatch.is_set()
                 ):
                     native_outcome = "unknown"
                 self._settle_reasoning_prefill_attempt(
                     turn_context,
                     terminal_status=native_outcome,
-                    provider_started=native_started,
+                    provider_started=native_dispatch.is_set(),
                 )
             if (
                 native_outcome not in {"failed", "unknown"}
@@ -25661,6 +25678,7 @@ class ConsoleChatController:
         stream_signals: ConsoleProviderStreamSignals | None = None,
         generation_token: int | None = None,
         before_provider_dispatch: Callable[[], Awaitable[None]] | None = None,
+        native_provider_dispatched: Callable[[], None] | None = None,
         capture_mode_override: ConsoleTraceCaptureMode | None = None,
         trace_request: PreparedConsoleRequest | None = None,
         propagate_trace_call_persistence_errors: bool = False,
@@ -26143,6 +26161,7 @@ class ConsoleChatController:
                     preparation_id=preparation_id,
                     generation_token=generation_token,
                     before_provider_dispatch=before_provider_dispatch,
+                    native_provider_dispatched=native_provider_dispatched,
                     capture_mode_override=capture_mode_override,
                     trace_request=trace_request,
                     propagate_trace_call_persistence_errors=(
@@ -26158,6 +26177,14 @@ class ConsoleChatController:
                 raise AutomaticWorkRefused("native_goal_required")
             from .console_plugin_context import _native_provider_entries
             from .console_trace_row_sources import with_conversation_memory as with_memory
+
+            direct_before = before_provider_dispatch
+
+            async def enter_direct_dispatch():
+                if direct_before is not None:
+                    await direct_before()
+                if native_provider_dispatched is not None:
+                    native_provider_dispatched()
 
             return await self._run_direct_provider_reply(
                 reasoning_prefill=turn_context.reasoning_prefill,
@@ -26179,7 +26206,9 @@ class ConsoleChatController:
                 character_emote_snapshot=character_emote_snapshot,
                 preparation_id=preparation_id,
                 generation_token=generation_token,
-                before_provider_dispatch=before_provider_dispatch,
+                before_provider_dispatch=enter_direct_dispatch
+                if native_provider_dispatched is not None
+                else direct_before,
                 capture_mode_override=capture_mode_override,
                 trace_request=with_memory(trace_request, preflight_rows, projected_rows),
                 plugin_context=_native_provider_entries(
@@ -26832,6 +26861,7 @@ class ConsoleChatController:
         *,
         session_id: str,
         resolution: Any,
+        reasoning_prefill: PrefillSnapshot | None = None,
     ) -> ConsoleSubmitResult | None:
         """Reject an unsupported durable thinking stream without transcript writes."""
         try:
@@ -26841,7 +26871,9 @@ class ConsoleChatController:
                     self.store.persistence is not None
                     and not self.store.session_is_ephemeral(session_id)
                 ),
-                may_emit_thinking=bool(getattr(resolution, "may_emit_thinking", False)),
+                may_emit_thinking=reasoning_prefill is not None
+                or bool(getattr(resolution, "may_emit_thinking", False)),
+                required_version=2 if reasoning_prefill is not None else 1,
             )
         except ConsoleThinkingCompatibilityError as exc:
             visible_copy = str(exc)
@@ -26991,7 +27023,9 @@ class ConsoleChatController:
                 self.store.persistence is not None
                 and not self.store.session_is_ephemeral(owner_id)
             ),
-            may_emit_thinking=bool(getattr(resolution, "may_emit_thinking", False)),
+            may_emit_thinking=reasoning_prefill is not None
+            or bool(getattr(resolution, "may_emit_thinking", False)),
+            required_version=2 if reasoning_prefill is not None else 1,
         )
         from .console_pre_provider_stop import AcceptedStopAuthority
 
