@@ -18303,7 +18303,10 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         ):
             require_thinking_persistence_support(
                 self.persistence,
-                persistent=self.persistence is not None,
+                persistent=self.persistence is not None
+                and not self.session_is_ephemeral(
+                    self.session_id_for_message(message_id)
+                ),
                 may_emit_thinking=True,
                 required_version=2,
             )
@@ -19579,6 +19582,53 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         status.conversation_version = version
         status.saved_revision = state.pinned_revision
         status.save_status = "clean"
+        return status
+
+    async def refresh_reasoning_prefill_pin(
+        self,
+        session_id: str,
+        *,
+        expected_revision: int,
+        origin_current: Callable[[], bool],
+    ) -> PrefillPinPersistence:
+        """Explicitly reload a durable baseline without publishing stale reads."""
+        session = self._session_or_raise(session_id)
+        state = self.reasoning_prefill_state(session_id)
+        status = self.reasoning_prefill_pin_status(session_id)
+        persistence = self.persistence
+        conversation_id = session.persisted_conversation_id
+        if (
+            not origin_current()
+            or state.editor_revision != expected_revision
+            or status.save_status == "pending"
+        ):
+            raise PrefillUnavailableError("Reasoning prefill changed during refresh.")
+        if conversation_id is None:
+            return status
+        if not self.supports_reasoning_prefill_pin(session_id):
+            raise PrefillUnavailableError(
+                "Reasoning prefill persistence is unavailable."
+            )
+        read, version = await asyncio.to_thread(
+            persistence.read_reasoning_prefill, conversation_id
+        )
+        if (
+            not origin_current()
+            or self._sessions.get(session_id) is not session
+            or self.persistence is not persistence
+            or session.persisted_conversation_id != conversation_id
+            or self._reasoning_prefill_states.get(session_id) is not state
+            or self._reasoning_prefill_persistence.get(session_id) is not status
+            or state.editor_revision != expected_revision
+            or status.save_status == "pending"
+        ):
+            raise PrefillUnavailableError("Reasoning prefill changed during refresh.")
+        state.set_pinned(read.value)
+        status.metadata_status = read.status
+        status.conversation_version = version
+        status.saved_revision = state.pinned_revision
+        status.save_status = "clean"
+        self._bump_payload_revision(session_id)
         return status
 
     def prepare_reasoning_prefill_pin_save(

@@ -8579,6 +8579,18 @@ class ConsoleProviderGateway:
             kwargs["native_prefill_request"] = request
             kwargs["api_base_url"] = resolution.base_url
             kwargs["api_mode"] = resolution.api_mode or "chat_completions"
+        elif resolution.provider == "deepseek" and request.continuation_groups:
+            target = ContinuationRestoreTarget(
+                provider=resolution.provider,
+                model=resolution.model,
+                protocol=resolution.api_mode or "chat_completions",
+                api_base_url=resolution.base_url,
+            )
+            for group in request.continuation_groups:
+                validate_continuation_restore(group.checkpoint, target)
+            kwargs["native_prefill_request"] = request
+            kwargs["api_base_url"] = resolution.base_url
+            kwargs["api_mode"] = resolution.api_mode or "chat_completions"
         local = supports_local_reasoning(
             resolution.execution_key or resolution.provider, resolution.model or ""
         )

@@ -12,6 +12,37 @@ from tldw_chatbook.Widgets.Console.console_reasoning_prefill_modal import (
 )
 
 
+def compatibility(screen, session_id: str) -> tuple[bool, str]:
+    """Return structured admission capability separately from presentation text."""
+    controller = screen._ensure_console_chat_controller()
+    store = controller.store
+    try:
+        configuration = controller.resolve_turn_configuration_snapshot(session_id)
+        target = controller._reasoning_prefill_target(configuration)
+        if store.session_one_shot_prefill(session_id):
+            target = replace(target, response_prefill=True)
+        capability = getattr(
+            controller.provider_gateway,
+            "resolve_reasoning_prefill",
+            resolve_native_prefill,
+        )(target)
+        try:
+            require_native_prefill(target, capability)
+        except ValueError:
+            supported = False
+            label = (
+                "Unsupported"
+                if capability.status == "supported"
+                else capability.status.capitalize()
+            )
+        else:
+            supported = True
+            label = "Supported"
+        return supported, f"{label}: {capability.reason_code}."
+    except Exception:  # noqa: BLE001 - private provider errors stay out of the UI
+        return False, "Unverified: current target unavailable."
+
+
 def summary(screen, session_id: str) -> str:
     """Describe configured slots and exact target without retaining authored bodies."""
     controller = screen._ensure_console_chat_controller()
@@ -44,34 +75,11 @@ def summary(screen, session_id: str) -> str:
             "Accepted input needs recovery in the run controls: retry/release failed delivery or discard unknown delivery."
         )
     parts.append(f"Pin storage: {status.metadata_status}; {status.save_status}.")
-    try:
-        configuration = controller.resolve_turn_configuration_snapshot(session_id)
-        target = controller._reasoning_prefill_target(configuration)
-        if store.session_one_shot_prefill(session_id):
-            target = replace(target, response_prefill=True)
-        capability = getattr(
-            controller.provider_gateway,
-            "resolve_reasoning_prefill",
-            resolve_native_prefill,
-        )(target)
-        try:
-            require_native_prefill(target, capability)
-        except ValueError:
-            label = (
-                "Unsupported"
-                if capability.status == "supported"
-                else capability.status.capitalize()
-            )
-        else:
-            label = "Supported"
-        parts.append(f"{label}: {capability.reason_code}.")
-        if label != "Supported":
-            parts.append(
-                "Enabled input blocks sending. Edit, disable, or change model; tools, answer prefill and thinking mode must also be compatible."
-            )
-    except Exception:  # noqa: BLE001 - authored inputs and provider errors stay private
+    supported, description = compatibility(screen, session_id)
+    parts.append(description)
+    if not supported:
         parts.append(
-            "Unverified: current target unavailable. Edit, disable, or change model."
+            "Enabled input blocks sending. Edit, disable, or change model; tools, answer prefill and thinking mode must also be compatible."
         )
     return "\n".join(parts)
 
@@ -93,6 +101,8 @@ def open_editor(screen, *, session_id: str | None = None) -> None:
     def origin_current() -> bool:
         return (
             screen.is_mounted
+            and modal.is_mounted
+            and modal in screen.app.screen_stack
             and store.active_session_id == session_id
             and any(session is owner for session in store.sessions())
         )
@@ -135,9 +145,18 @@ def open_editor(screen, *, session_id: str | None = None) -> None:
             None if saved.save_status in {"saved", "staged"} else "save_failed",
         )
 
-    async def refresh():
+    async def refresh(*, durable=False):
+        nonlocal recovery
         if not origin_current():
             raise ValueError("Origin changed.")
+        if durable:
+            await store.refresh_reasoning_prefill_pin(
+                session_id,
+                expected_revision=state.editor_revision,
+                origin_current=origin_current,
+            )
+            recovery = status.metadata_status in {"invalid", "unknown"}
+            modal.set_recovery(recovery)
         baselines = {"next_send": state.next_value}
         if status.save_status not in {"pending", "failed"}:
             baselines["pinned"] = state.pinned_value
@@ -147,19 +166,18 @@ def open_editor(screen, *, session_id: str | None = None) -> None:
         if origin_current():
             screen.run_worker(screen.action_open_console_model_popover())
 
-    screen.app.push_screen(
-        ConsoleReasoningPrefillModal(
-            session_id=session_id,
-            revision=state.editor_revision,
-            apply=apply,
-            next_send=state.next_value,
-            pinned=state.pinned_value,
-            summary=summary(screen, session_id),
-            recovery=recovery,
-            refresh=refresh,
-            change_model=change_model,
-        )
+    modal = ConsoleReasoningPrefillModal(
+        session_id=session_id,
+        revision=state.editor_revision,
+        apply=apply,
+        next_send=state.next_value,
+        pinned=state.pinned_value,
+        summary=summary(screen, session_id),
+        recovery=recovery,
+        refresh=refresh,
+        change_model=change_model,
     )
+    screen.app.push_screen(modal)
 
 
 def inspector_bindings(screen, snapshot_factory) -> dict:
@@ -248,7 +266,8 @@ def inspector_rows(screen, session_id: str) -> tuple:
     blocked = status.metadata_status in {"invalid", "unknown", "unavailable"} or (
         active
         and (
-            "Supported:" not in description
+            not compatibility(screen, session_id)[0]
+            or status.metadata_status == "unsupported"
             or status.save_status in {"pending", "failed"}
         )
     )

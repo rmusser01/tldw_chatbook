@@ -55,7 +55,8 @@ chat support does not imply native prefill support.
 | --- | --- | --- |
 | llama_cpp | chat_completions | Only the exact record above is Supported; all other targets Unverified |
 | local_llamacpp, vllm, local_vllm | chat_completions | Unverified; aliases are not the reviewed llama_cpp identity |
-| deepseek | chat_completions, responses | Unverified; only the chat-completions prefix serializer exists; Responses cannot execute native prefill |
+| deepseek | chat_completions | Unverified; the prefix serializer requires reviewed exact-target proof |
+| deepseek | responses | Unsupported; no native prefill serializer exists |
 | custom-openai-api, custom-openai-api-2 | chat_completions | Unverified; URL compatibility is not proof |
 | custom-ep:llama_cpp, custom-ep:ollama, custom-ep:openai_compatible | chat_completions | Unverified; each registry destination needs its own proof |
 | openai, qwencloud | chat_completions, responses | Unsupported by native prefill serializer |

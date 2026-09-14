@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-13 03:22'
-updated_date: '2026-09-14 00:36'
+updated_date: '2026-09-14 01:22'
 labels: []
 dependencies:
   - TASK-32521
@@ -33,6 +33,10 @@ Establish release evidence for actual native continuation and the complete Conso
 - [x] #4 Final Console qualification revalidates the earlier feasibility target and does not treat the standalone probe as release evidence; attempt-safe recovery and mixed thinking-envelope versions pass production-path checks.
 - [x] #5 A pin staged before the first durable Console send survives atomic conversation creation and cold reopening, without losing concurrent edits, sibling metadata or failure recovery; next-send input remains ephemeral.
 - [x] #6 Normal durable acceptance preserves an exact live queue drain through two waiting entries; lost-chain, stale-owner and dispatch-recovery cases remain paused without implicit resumption.
+- [x] #7 Stopping an accepted native agent run before its first provider dispatch releases its reservation and preserves the seed; post-dispatch Stop retains the existing consume behavior.
+- [x] #8 After a durable pin save conflict, explicit Refresh reloads the current optimistic-lock baseline while retaining independent drafts and permits a valid subsequent save.
+- [x] #9 Persistent native reasoning sends require lossless thinking-v2 backend support before HTTP; older backends retain ordinary non-native functionality without partial native result persistence.
+- [x] #10 Required native DeepSeek tool continuation retains the exact prepared endpoint, thinking settings and redirect refusal on every round; ordinary hosted requests retain their established behavior.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,18 +51,21 @@ Reason: Provider qualification uses the already accepted exact-target evidence b
 3. Implement explicit --live qualification helper with existing configured provider resolution and temporary credential-free bootstrap. Candidate-only injected capability is confined to exactly the test target; ordinary production remains Unverified until reviewed evidence.
 4. Refresh exact configured llama_cpp localhost9099 identity before bounded live tests. Record stream/nonstream, native boundary/echo/generated answer, tool multi-rounds when claimed, stop/retry and answer-prefix coexistence when claimed. No endpoint/model substitution, unrequested paid probe, stored credentials or automatic startup discovery.
 5. Add only proven exact-target support records and honest inventory/limitations; if no eligible target is available retain InProgress and report concrete missing target. Run targeted release slice, exchange/version/lifecycle/privacy/UI and static/token checks, not full suite. Independent spec and quality reviews, then whole-branch final review with deferred minors.
+6. Address the final whole-branch review in one focused fix wave: actual-dispatch Stop settlement, explicit durable CAS refresh, backend thinking-v2 admission and actionable helper/readiness improvements. Add regressions at real boundaries, preserve ordinary behavior, run targeted checks, then one scoped independent rereview.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Implemented a production-path qualification helper, complete offered-family/API inventory, synthetic evidence and real ConsoleRuntime/editor/SQLite release tests under ADR-159 (backlog/decisions/159-console-native-reasoning-prefill.md); no new ADR required.
+Implemented and independently reviewed Console native reasoning prefill qualification and release coverage under ADR-159 (backlog/decisions/159-console-native-reasoning-prefill.md); no new ADR required. The QA helper drives the real editor, ConsoleRuntime/controller/bridge/gateway, HTTP boundary and SQLite, with explicit live opt-in, isolated profiles, bounded synthetic output and credential-free evidence. The complete provider/API inventory and user guide document supported and gated combinations.
 
-Only the exact tested localhost llama.cpp deployment is Supported: captured endpoint/model/build/template/model-path hashes, thinking unset, answer prefill disabled, tools off/on. Both modes prove native boundary, generated-only thinking, final answer, retry and Stop; tools use two real calculator rounds. Answer coexistence fails its rendered boundary and remains gated. Model identity hashes the reported path, not bytes; nonstream Stop proves settlement after response bytes; retry failures are QA-injected before real retry generation. Other targets remain explicitly gated.
+Only the exact tested localhost llama.cpp deployment is Supported: captured endpoint/model/build/template/model-path hashes, thinking unset, answer prefill disabled, tools off/on. Both streaming modes prove native boundary, exact generated-only Thinking, final answer, retry and Stop; tools use two real calculator rounds. Answer coexistence fails its rendered boundary and stays gated. The model hash identifies the reported path, not file bytes; nonstream Stop proves settlement after response bytes; retry failures are injected before real retry generation. Other targets, including hosted DeepSeek, remain gated pending live proof.
 
-Release tests exposed and repaired staged-pin omission from the first atomic durable acceptance and unconditional pausing of an exact live queue drain. Captured-revision acknowledgement, rollback/concurrent edits, cold disabled-pin restoration and lost/stale/recovery queue guards are covered. Corrected one unchanged-HEAD future-version fixture from now-known v2 to v3 without weakening strict v2 validation.
+Production repairs include atomic persistence of staged pins on first durable acceptance; exact live queue drain preservation; separate actual-primary dispatch notification so pre-HTTP Stop releases rather than consumes; thinking-v2 backend refusal before native acceptance/dispatch with ordinary-v1 and ephemeral behavior retained; explicit asynchronous pin CAS refresh with origin/revision/save guards and draft-preserving recovery controls; and exact endpoint/settings/redirect protection on DeepSeek required continuation, preserving standard-endpoint ordinary replay. UI readiness uses structured state, and QA verifies exact full generated wire suffixes and per-API serializer availability.
 
-Validation: requested release slice 110 passed plus one QA variable failure subsequently covered by the 20-pass final integration run; final changed functionality/exchange 47 passed, CLI/inventory/token governance 9 passed, exact qualified-record controls 2 passed. Scoped Ruff, new-file formatting, changed-range existing formatting and diff whitespace checks pass. Existing RequestsDependencyWarning remains; no full sweep. Independent spec and quality review approved without blocking findings; minor helper verification/classification improvements proceed to final branch review.
+Validation used targeted release, exchange, privacy, ordinary-prefill, queue, owner, backend, transport/tamper and mounted UI checks. Task8 release functionality/exchange47 passed, CLI/inventory/token9 passed and exact records2 passed. Final fixes included ownership99 passed and focused dispatch/compatibility/refresh/ordinary/ephemeral controls; bounded final correction25 passed plus dismissal1 passed and modal companions7 passed. New/small-file Ruff and changed-range formatting/compilation/whitespace pass, with zero diagnostics on amended lines. No full sweep. Existing RequestsDependencyWarning, unrelated static diagnostics and previously proved UI/size-ratchet baseline failures remain disclosed; no whole-repository green claim.
 
-Main files: Helper_Scripts/QA/reasoning_prefill.py, Tests/integration/test_reasoning_prefill_end_to_end.py, console_chat_store.py, console_prompt_queue.py/coordinator.py, LLM_Calls/reasoning_prefill.py, user guide, qualification guide and retained evidence. Reproduction and exact evidence bounds: backlog/docs/console-native-reasoning-prefill-qualification.md.
+Independent task spec/quality review and whole-branch review completed. Every final finding is addressed, including two fix-introduced regressions corrected in a bounded additional pass; final scoped review found no remaining or newly introduced issue. Tests exercise failed commit/concurrent pin revisions, zero-POST cancellation, exact post-dispatch consumption, cold disabled-pin restoration, stale/asynchronous refresh and removed-modal guards, old-backend refusal, ordinary standard-endpoint replay and tampering/redirect refusal.
+
+Main files: Helper_Scripts/QA/reasoning_prefill.py; Tests/integration/test_reasoning_prefill_end_to_end.py and test_reasoning_prefill_final_fixes.py; Console store/controller/bridge/gateway/queue modules; DeepSeek common adapter; reasoning prefill editor/host; qualification inventory/guide/evidence. Reproduction and retained live evidence: backlog/docs/console-native-reasoning-prefill-qualification.md. Updated lessons-testing-evidence.md with the observed durable-checkpoint versus actual-dispatch distinction and Textual removed-modal membership trap. Plan and all ten acceptance criteria complete.
 <!-- SECTION:NOTES:END -->
