@@ -1,0 +1,26 @@
+{
+  "status": "unverified",
+  "generation_attempted": false,
+  "synthetic_answer_prefix": "The answer is ",
+  "request": {
+    "model": "local-model",
+    "messages": [
+      {
+        "role": "user",
+        "content": "What is 17 + 25? Give a short answer."
+      },
+      {
+        "role": "assistant",
+        "content": "The answer is ",
+        "reasoning_content": "First, compute the units digit: "
+      }
+    ],
+    "stream": false,
+    "temperature": 0,
+    "top_p": 0.95,
+    "max_tokens": 256
+  },
+  "rendered_prompt": "<|turn>system\n<|think|>\n<turn|>\n<|turn>user\nWhat is 17 + 25? Give a short answer.<turn|>\n<|turn>model\n<|channel>thought\nFirst, compute the units digit: <channel|>The answer is ",
+  "unfinished_reasoning_boundary": false,
+  "identity_source": "Same freshly resolved configured local target; model_path hash, not model binary digest"
+}

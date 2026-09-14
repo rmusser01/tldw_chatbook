@@ -1185,5 +1185,7 @@ lossless export/sync settings.
 
 **Unsupported** and **Unverified** active input block sending; edit, disable,
 or change model without losing your text. Tools, answer prefill, and thinking
-mode must be supported together. No target is qualified for enabled native
-execution yet; the editor does not imply provider support.
+mode must be supported together. Only an exact reviewed local llama.cpp deployment
+is currently qualified; other targets and answer-prefix coexistence stay gated.
+See the [qualification inventory](../../../backlog/docs/console-native-reasoning-prefill-qualification.md)
+for tested settings and limits. The editor does not imply provider support.
