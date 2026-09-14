@@ -1697,7 +1697,6 @@ class ConsolePromptQueueCoordinator:
     ) -> bool:
         """Acknowledge one exact committed queue claim independently of a chain."""
 
-        del context_epoch  # The committed checkpoint, not a live epoch, owns re-entry.
         chain = self._chains.get(session_id)
         if chain is not None and chain.current_entry_id not in {None, entry_id}:
             return False

@@ -813,6 +813,7 @@ class ConsoleDurableTurnCommit:
     roleplay_identity_revision: int = 0
     tool_overrides: ConsoleSessionToolOverrides | None = None
     tool_overrides_durable_revision: int = 0
+    reasoning_prefill_revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -6807,6 +6808,20 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                         allow_nan=False,
                         sort_keys=True,
                     )
+                pin_state = self._reasoning_prefill_states.get(session.id)
+                pin_revision = (
+                    pin_state.pinned_revision
+                    if first_persist and pin_state is not None
+                    else 0
+                )
+                if pin_revision:
+                    if not self.supports_reasoning_prefill_pin(session.id):
+                        raise PrefillUnavailableError(
+                            "Reasoning prefill persistence is unavailable."
+                        )
+                    initial_metadata = merge_durable_prefill_metadata(
+                        initial_metadata, pin_state.pinned_value
+                    )
                 if initial_metadata is not None:
                     conversation_kwargs["metadata"] = initial_metadata
                 context_policy_revision = session.context_policy_revision
@@ -6983,6 +6998,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 roleplay_identity_revision=roleplay_identity_revision,
                 tool_overrides=tool_overrides,
                 tool_overrides_durable_revision=1 if tool_overrides is not None else 0,
+                reasoning_prefill_revision=pin_revision,
             )
             with self._preparation_lock:
                 if (
@@ -7364,6 +7380,10 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         """Publish committed identity, policy, and first-send settings bases."""
 
         self.publish_committed_identity(session_id, commit.identity)
+        if commit.first_persist:
+            self._confirm_initial_reasoning_prefill_pin(
+                session_id, commit.reasoning_prefill_revision
+            )
         with self._preparation_lock:
             reservation = self._first_identity_reservations.get(session_id)
             if reservation is not None and reservation[1] == commit.identity:

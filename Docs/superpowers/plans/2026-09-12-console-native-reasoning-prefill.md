@@ -981,7 +981,7 @@ Task 1's feasibility report is input evidence, not a substitute for this
 production-path qualification. Revalidate its exact target facts before using
 them; changed models/endpoints/templates require new evidence.
 
-- [ ] **1. Add a hermetic production-path test before live work.** Its fixtures
+- [x] **1. Add a hermetic production-path test before live work.** Its fixtures
   use real SQLite and ConsoleRuntime with a fake network responder, never a fake
   controller or direct serialization-only invocation. Drive editor application,
   submit, a tool round, terminal settlement, close/reopen, and the next turn.
@@ -1000,8 +1000,8 @@ def test_unrecognized_endpoint_stays_unverified():
     assert resolve_native_prefill(target).status == "unverified"
 ```
 
-- [ ] **2. Run the hermetic release slice:** `.venv/bin/python -m pytest Tests/integration/test_reasoning_prefill_end_to_end.py Tests/Chat/test_reasoning_prefill_lifecycle.py Tests/Chat/test_reasoning_prefill_tool_replay.py Tests/UI/test_console_reasoning_prefill_wiring.py -q`. Add the pin exchange and version tests from Tasks 2 and 6 once; do not repeat the whole repo suite.
-- [ ] **3. Build the explicit qualification helper and run it against configured targets.**
+- [x] **2. Run the hermetic release slice:** `.venv/bin/python -m pytest Tests/integration/test_reasoning_prefill_end_to_end.py Tests/Chat/test_reasoning_prefill_lifecycle.py Tests/Chat/test_reasoning_prefill_tool_replay.py Tests/UI/test_console_reasoning_prefill_wiring.py -q`. Add the pin exchange and version tests from Tasks 2 and 6 once; do not repeat the whole repo suite.
+- [x] **3. Build the explicit qualification helper and run it against configured targets.**
   Its CLI contract is `--provider`, `--model`, `--live`, `--tools`, and `--output-dir`.
   Without `--live`, validate configuration and print the required test matrix
   without sending a request. With `--live`, use a temporary test conversation
@@ -1040,7 +1040,7 @@ def qualification_arguments():
   untested arbitrary custom URLs or version ranges. If no eligible target is
   available, leave the task In Progress and all unqualified candidates gated;
   report the missing target rather than shipping an enabled claim.
-- [ ] **4. Perform mounted/live acceptance and final scoped checks.** In Console,
+- [x] **4. Perform mounted/live acceptance and final scoped checks.** In Console,
   save and disable/re-enable both lifetimes, queue two sends, rearm while the first
   runs, navigate to a second chat, return after completion, retry a failed owner,
   and restart with a disabled pin. Confirm exact-origin persistence and no cold
@@ -1048,7 +1048,7 @@ def qualification_arguments():
   `git diff --check`, relevant token/bundle checks, and the existing response
   prefill regression slice. Record unrelated baseline failures separately with
   an unchanged control; never weaken tests to label the feature complete.
-- [ ] **5. Commit** qualification records, evidence, tests, guide updates, and task
+- [x] **5. Commit** qualification records, evidence, tests, guide updates, and task
   notes with message `test: qualify native Console reasoning prefill`. Mark only
   genuinely completed tasks Done through Backlog CLI.
 
@@ -1187,3 +1187,9 @@ tools; test enabled runtime-tool parity and the ordinary project-candidate path.
 
 
 Memory-preflight refinement: when full native agent preview assembly is unavailable, preserve selected effective-memory rows, skip automatic compaction, and clear stale accounting rather than using catalog-only estimates. Explicit manual/forced compaction reports unavailable. Actual runtime PreparedProviderRequest capacity admission remains mandatory before HTTP dispatch; cover overflow/no-HTTP through the real bridge.
+
+
+Task8 release-path repair: actual ConsoleRuntime first durable-turn acceptance has its own initial metadata assembly, separate from ensure_persisted and temporary promotion. Include the staged conversation pin in that existing atomic creation transaction and confirm only the captured pin revision after identity publication. Preserve sibling metadata, failed-commit recovery and concurrent edits; never include next-send or accepted ephemeral input. Governed by ADR159; release tests cover disabled-pin cold reopening and boundary controls.
+
+
+Task8 queue release-path repair: acknowledge_durable_acceptance must distinguish the exact still-live held drain from lost-chain/recovery settlement. Preserve live queue state only for its matching entry/context and no recovery owner; default pause/release, tombstone and preparation checks remain. Verify two queued entries, stale/lost/recovery controls and empty finalization.

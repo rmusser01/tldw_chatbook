@@ -1,4 +1,4 @@
-"""Exact, content-free native-prefill destination facts. No targets are qualified."""
+"""Exact, content-free native-prefill destination facts and reviewed evidence."""
 
 from __future__ import annotations
 
@@ -58,7 +58,37 @@ def build_prefill_target(
 
 
 def resolve_native_prefill(target: PrefillTarget) -> PrefillCapability:
-    """Keep execution closed until exact application-owned evidence is present."""
+    """Require exact reviewed deployment and execution facts before admission."""
+    qualified_local = PrefillTarget(
+        provider="llama_cpp",
+        api_mode="chat_completions",
+        endpoint_key="97fa2a6b702807efa458d2cec0a5d14d65047ea7675d21a72de2079cd5f6b23b",
+        model="local-model",
+        thinking_enabled=None,
+        tools_enabled=target.tools_enabled,
+        response_prefill=False,
+        server_version="b10430-4c1a0af40",
+        template_sha256="1d35a24a2a63cc600c0cab43628a6df4cd3318e959b03307cf5f9f7e29ecf783",
+        served_model_sha256="561c1cee1846c2afe2a2addd40d3dbd654042ff3cbac52703db96c9771bc00b6",
+    )
+    if target == qualified_local:
+        return PrefillCapability(
+            target=target,
+            status="supported",
+            reason_code="exact_console_release_evidence",
+            wire_format="llamacpp_reasoning",
+            echo="full",
+            supports_tools=target.tools_enabled,
+            supports_response_prefill=False,
+            evidence_ref=(
+                "backlog/docs/evidence/reasoning-prefill-2026-09-13/"
+                + (
+                    "console-release-tools.json"
+                    if target.tools_enabled
+                    else "console-release-no-tools.json"
+                )
+            ),
+        )
     return PrefillCapability(
         target=target,
         status="unverified",
