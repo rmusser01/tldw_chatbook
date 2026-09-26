@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
@@ -41,6 +42,10 @@ def _bootstrap_attention_safe_blockers(blockers: tuple[str, ...]) -> bool:
     )
 
 if TYPE_CHECKING:
+    from ..Personal_Context.purge_models import (
+        PersonalContextPurgeBinding,
+        PersonalContextPurgeReceipt,
+    )
     from ..tldw_api import ClientChangesPayload, SyncV2Envelope, TLDWAPIClient
 
 
@@ -1131,6 +1136,195 @@ class ServerSyncService:
         """Private transport reached only after LocalFirst validates the exact receipt."""
 
         return await self._pull_v2_envelopes(**kwargs)
+
+    def _capture_purge_context(
+        self, binding: PersonalContextPurgeBinding
+    ) -> tuple[Any, ...]:
+        """Bind one request to observed authentication and the exact stored link.
+
+        Static clients and missing runtime observations are not peer/account proof.
+        Runtime revision catches a selection switch even when it switches back.
+        """
+
+        from ..runtime_policy.server_event_scope import (
+            event_principal_id_from_active_context,
+        )
+
+        provider = self.client_provider
+        snapshot = getattr(getattr(provider, "runtime_context", None), "snapshot", None)
+        get_context = getattr(provider, "get_active_context", None)
+        if (
+            not callable(snapshot)
+            or not callable(get_context)
+            or self.state_repository is None
+            or self.client is not None
+        ):
+            raise ValueError("personal_context_purge_authenticated_context_required")
+        state, revision = snapshot()
+        if (
+            state.active_source != "server"
+            or not state.server_configured
+            or state.server_auth_state != "authenticated"
+            or state.active_server_id != binding.server_profile_id
+        ):
+            raise ValueError("personal_context_purge_authenticated_context_required")
+        context = get_context()
+        principal = event_principal_id_from_active_context(context)
+        if (
+            context.active_server_id != binding.server_profile_id
+            or principal != binding.authenticated_principal_id
+        ):
+            raise ValueError("personal_context_purge_account_mismatch")
+        client = self._require_client()
+        bearer = context.auth_method in {"bearer", "custom_token"}
+        if (
+            client.base_url != context.base_url.rstrip("/")
+            or (client.bearer_token if bearer else client.token) != context.auth_token
+            or (client.token if bearer else client.bearer_token) is not None
+        ):
+            raise ValueError("personal_context_purge_peer_mismatch")
+        link = self.state_repository.get_personal_context_link_state(
+            server_profile_id=binding.server_profile_id,
+            authenticated_principal_id=binding.authenticated_principal_id,
+        )
+        expected = {
+            name: getattr(binding, name)
+            for name in (
+                "server_profile_id",
+                "authenticated_principal_id",
+                "authority_id",
+                "dataset_id",
+                "device_id",
+                "profile_id",
+                "integrity_key_id",
+                "key_record_id",
+            )
+        }
+        expected["purge_generation"] = binding.linked_generation
+        if (
+            link is None
+            or link.get("state") not in {"complete", "attention_required"}
+            or any(link.get(name) != value for name, value in expected.items())
+        ):
+            raise ValueError("personal_context_purge_link_mismatch")
+        identity = (
+            context.active_server_id,
+            context.base_url,
+            context.auth_method,
+            context.credential_source,
+            hashlib.sha256((context.auth_token or "").encode("utf-8")).hexdigest(),
+            tuple(sorted(context.server_headers.items())),
+        )
+        if snapshot() != (state, revision):
+            raise ValueError("personal_context_purge_context_changed")
+        return client, state, revision, identity, link
+
+    @_sync_call
+    async def _pull_v2_personal_context_purge(
+        self, *, binding: PersonalContextPurgeBinding, cursor: str | None = None
+    ) -> dict[str, Any]:
+        """Receive purge controls only; never update ordinary cursors or content."""
+
+        from ..tldw_api import PersonalContextPurgePullResponse, SyncV2PullRequest
+
+        self._enforce("sync.v2.restore.pull.server")
+        captured = self._capture_purge_context(binding)
+        request = SyncV2PullRequest(
+            dataset_id=binding.dataset_id,
+            device_id=binding.device_id,
+            cursor=cursor,
+            domains=["personal_context.purge"],
+            page_size=100,
+        )
+        response = await captured[0].pull_sync_v2_personal_context_purge(request)
+        self._enforce("sync.v2.restore.pull.server")
+        if self._capture_purge_context(binding) != captured:
+            raise ValueError("personal_context_purge_context_changed")
+        page = PersonalContextPurgePullResponse.model_validate(self._dump(response))
+        if page.dataset_id != binding.dataset_id:
+            raise ValueError("personal_context_purge_dataset_mismatch")
+        seen = set()
+        for envelope in page.envelopes:
+            identity = (envelope.envelope_id, envelope.client_envelope_id)
+            if any(part in seen for part in identity):
+                raise ValueError("personal_context_purge_duplicate_identity")
+            seen.update(identity)
+            if (
+                envelope.dataset_id != binding.dataset_id
+                or envelope.object_id != binding.profile_id
+                or envelope.routing_metadata.integrity_key_id
+                != binding.integrity_key_id
+            ):
+                raise ValueError("personal_context_purge_binding_mismatch")
+        # The server's purge fallback may keep the supplied cursor unchanged.
+        # Null pages remain retryable; only numeric cursors admit ordering checks.
+        if (
+            page.next_cursor is not None
+            and page.next_cursor.isascii()
+            and page.next_cursor.isdecimal()
+        ):
+            minimum = (
+                int(cursor)
+                if cursor is not None and cursor.isascii() and cursor.isdecimal()
+                else max((item.server_cursor for item in page.envelopes), default=0)
+            )
+            if int(page.next_cursor) < minimum:
+                raise ValueError("personal_context_purge_cursor_regression")
+        return page.model_dump(mode="json")
+
+    @_sync_call
+    async def _ack_v2_personal_context_purge(
+        self, *, receipt: PersonalContextPurgeReceipt, applied_at: str
+    ) -> dict[str, Any]:
+        """Send the exact control ACK; journal/cleanup authorization is upstream.
+
+        This private transport has no production caller until the committed-journal
+        recovery coordinator supplies proof of every owner's completed cleanup.
+        """
+
+        from ..tldw_api import (
+            SyncDeviceAcknowledgmentsRequest,
+            SyncDeviceAcknowledgmentsResponse,
+            SyncDeviceDomainAckRequest,
+        )
+
+        self._enforce("sync.v2.push.server")
+        binding = receipt.binding
+        captured = self._capture_purge_context(binding)
+        ack = SyncDeviceDomainAckRequest(
+            domain="personal_context.purge",
+            through_server_sequence=receipt.server_cursor,
+            adapter_version=1,
+            applied_at=applied_at,
+            idempotency_key=receipt.ack_idempotency_key,
+        )
+        request = SyncDeviceAcknowledgmentsRequest(
+            dataset_id=binding.dataset_id,
+            device_id=binding.device_id,
+            domain_acks=[ack],
+        )
+        response = await captured[0].acknowledge_sync_v2_device_state(request)
+        self._enforce("sync.v2.push.server")
+        if self._capture_purge_context(binding) != captured:
+            raise ValueError("personal_context_purge_context_changed")
+        confirmed = SyncDeviceAcknowledgmentsResponse.model_validate(
+            self._dump(response)
+        )
+        stored = confirmed.domain_acks.get("personal_context.purge")
+        if (
+            confirmed.dataset_id != binding.dataset_id
+            or confirmed.device_id != binding.device_id
+            or stored is None
+        ):
+            raise ValueError("personal_context_purge_ack_mismatch")
+        expected = {
+            **ack.model_dump(mode="json"),
+            "dataset_id": binding.dataset_id,
+            "device_id": binding.device_id,
+        }
+        if any(getattr(stored, name) != value for name, value in expected.items()):
+            raise ValueError("personal_context_purge_ack_mismatch")
+        return confirmed.model_dump(mode="json")
 
     @_sync_call
     async def list_v2_conflicts(
