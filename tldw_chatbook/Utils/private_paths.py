@@ -1540,12 +1540,21 @@ def unlink_private_file(
     path: PathInput,
     *,
     application_owned_directory: PathInput | None = None,
+    synchronize_parent: bool = False,
 ) -> bool:
-    """Delete one verified private regular file without following links."""
+    """Delete one verified private file, optionally confirming durable absence."""
 
     selected = lexical_path(path)
     _prepare_application_owned_parent(selected, application_owned_directory)
     if not _atomic_posix_guards_available():
+        if synchronize_parent:
+            raise PrivatePathError(
+                PrivatePathResult(
+                    selected,
+                    PrivatePathStatus.OPERATION_FAILED,
+                    reason="required_posix_guards_unavailable",
+                )
+            )
         try:
             with open_private_binary(selected):
                 pass
@@ -1557,14 +1566,18 @@ def unlink_private_file(
     try:
         parent_fd, leaf = _open_verified_parent(
             selected,
-            missing_leaf_allowed=False,
+            missing_leaf_allowed=synchronize_parent,
         )
     except FileNotFoundError:
+        if synchronize_parent:
+            raise
         return False
     try:
         try:
             target_stat = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
         except FileNotFoundError:
+            if synchronize_parent:
+                os.fsync(parent_fd)
             return False
         rejected = _classify_private_file_stat(
             target_stat,
@@ -1572,8 +1585,22 @@ def unlink_private_file(
         )
         if rejected is not None:
             raise PrivatePathError(PrivatePathResult(selected, rejected))
+        if synchronize_parent and stat.S_IMODE(target_stat.st_mode) & 0o077:
+            raise PrivatePathError(
+                PrivatePathResult(
+                    selected,
+                    PrivatePathStatus.OPERATION_FAILED,
+                    reason="file_not_private",
+                )
+            )
         os.unlink(leaf, dir_fd=parent_fd)
+        if synchronize_parent:
+            os.fsync(parent_fd)
         return True
+    except OSError as exc:
+        if not synchronize_parent or isinstance(exc, PrivatePathError):
+            raise
+        raise _private_path_error_from_oserror(selected, exc) from None
     finally:
         os.close(parent_fd)
 

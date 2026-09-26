@@ -188,12 +188,12 @@ def test_interview_passphrase_protector_without_posix_identity_api(
     key_directory.mkdir(mode=0o755)
     monkeypatch.delattr(key_protector_module.os, "geteuid", raising=False)
 
-    protector = InterviewPassphraseKeyProtector(
-        key_directory, lambda: "portable passphrase"
-    )
-
-    created = protector.load_or_create("session-ref")
-    assert protector.load("session-ref") == created
+    with pytest.raises(ProfileLockedError):
+        protector = InterviewPassphraseKeyProtector(
+            key_directory, lambda: "portable passphrase"
+        )
+        protector.load_or_create("session-ref")
+    assert list(key_directory.iterdir()) == []
 
 
 def test_interview_passphrase_protector_rejects_directory_symlink(tmp_path) -> None:

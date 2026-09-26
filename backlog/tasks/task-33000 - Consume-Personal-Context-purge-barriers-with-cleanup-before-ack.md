@@ -15,7 +15,7 @@ references:
 - backlog/decisions/190-personal-context-purge-receipt-custody.md
 - Docs/superpowers/specs/2026-08-28-unified-personal-context-profile-design.md
 - Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md
-updated_date: 2026-09-26 20:01
+updated_date: 2026-09-26 23:45
 ---
 
 ## Description
@@ -38,7 +38,7 @@ Let a linked Chatbook safely receive server-confirmed Personal Context deletion,
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Accepted plan/ADR-190: Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md. Stage 1 complete and locally committed d26d73add2 after TDD, 298 focused passes, 97% immutable-model coverage, zero Bandit findings, no new Ruff findings against 783 legacy BASE findings, clean new-code formatting/whitespace and independent review. Stages 2-4 remain Not Started and require further authorization at this checkpoint. Full task remains In Progress; journal, lifecycle fences, owner cleanup, recovery/Settings composition and actual-peer rollout are not implemented.
+Accepted plan/ADR-190: Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md. Stage 1 complete (d26d73add2, closeout742dda098d). User authorized Stage 2 continuation. Stage 2 In Progress; reviewable custody/durability foundation TASK-33000.1 currently verified with182core passes and81% key-protector coverage, independent review pending. Journal/lifecycle, owner fences, custody inventory and cleanup gates remain unimplemented. Stages3-4 remain Not Started and unapproved; no ACK/UI/coordinator/live cleanup. Parent runtime acceptance criteria remain unchecked.
 <!-- SECTION:PLAN:END -->
 ## Implementation Notes
 
@@ -63,6 +63,7 @@ Final boundary checks: new immutable models/new tests are Ruff-clean; legacy tou
 Final combined Stage 1 verification: 298 passed, exit 0, no pytest warnings, 97% purge_models.py coverage; /private/tmp/chatbook-purge-stage1-final-review.log. Post-lint timestamp cases: 5 passed, exit 0. Bandit final touched runtime scope zero findings/errors. New files and new-code format ranges clean; legacy touched scope retains 783 BASE Ruff findings, no new findings. Exact link/captured context, raw strict numbers, real producer receipt identity, HMAC/publication, null/unchanged cursor fallback, generation jump and exact ACK tests pass. Reviewer focused re-check pending; no commit yet. Runtime acceptance criteria remain unchecked because full journal/owner cleanup/recovery/UI are later stages.
 Independent focused Stage 1 re-review completed: no remaining actionable findings; timestamp P2 resolved and numeric/opaque/null/unchanged cursor compatibility confirmed. Ready to commit verified Stage 1 explicit scope. Production ACK remains private/uncomposed; no cleanup/journal/provider/UI runtime. Ordinary ongoing Personal Context sync remains v0. Stages 2-4 remain Not Started; broader runtime acceptance criteria remain unchecked.
 Stage 1 implementation commit: d26d73add2 (feat(personal-context): validate purge control receipts (TASK-33000)), branch codex/chatbook-personal-context-purge. Review re-check has no remaining actionable Stage 1 findings. Plan now marks Stage 1 Complete; later stages unchanged Not Started. No push, PR, merge, production purge caller, live cleanup or ordinary ongoing sync activation. Original dirty checkout and independent memory worktree untouched. This closes only the approved Stage 1 checkpoint, not the whole task.
+2026-09-26: user authorized Stage 2 with continue. Starting custody/durability foundation as a separate reviewable child unit from clean BASE 742dda098d. Stages 3-4 remain unapproved; no ACK/UI/coordinator or live user deletion. Stage 2 will remain In Progress until its journal, lifecycle and owner cleanup requirements are verified.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

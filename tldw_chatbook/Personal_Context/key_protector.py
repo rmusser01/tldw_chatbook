@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 import secrets
 import stat
 from collections.abc import Callable
@@ -17,12 +16,15 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from tldw_chatbook.runtime_policy.server_credentials import is_secure_keyring_backend
+from tldw_chatbook.Utils.platform_files import os
 from tldw_chatbook.Utils.private_paths import (
+    PrivateFileWritePrecondition,
     PrivatePathError,
     PrivatePathStatus,
+    atomic_private_write_bytes,
     open_private_binary,
+    unlink_private_file,
 )
-
 
 _KEYRING_SERVICE = "tldw_chatbook.personal_context"
 _KEYRING_PREFIX = "profile-key-v1:"
@@ -219,7 +221,7 @@ class PassphraseProfileKeyProtector:
     def load_or_create(self, profile_ref: str) -> ProfileKeyMaterial:
         profile_ref = _normalized_ref(profile_ref)
         if os.path.lexists(self._path):
-            return self.load(profile_ref)
+            return self._load(profile_ref, confirm_custody=True)
         material = _new_material()
         self._store(profile_ref, material)
         return material
@@ -247,9 +249,14 @@ class PassphraseProfileKeyProtector:
         self._write_private(json.dumps(payload, separators=(",", ":")).encode())
 
     def load(self, profile_ref: str) -> ProfileKeyMaterial:
+        return self._load(profile_ref)
+
+    def _load(
+        self, profile_ref: str, *, confirm_custody: bool = False
+    ) -> ProfileKeyMaterial:
         profile_ref = _normalized_ref(profile_ref)
         try:
-            encoded = self._read_private()
+            encoded, identity = self._read_private()
             passphrase = self._get_passphrase()
             payload = json.loads(encoded)
             if payload.get("version") != 1 or payload.get("scrypt") != {
@@ -265,7 +272,16 @@ class PassphraseProfileKeyProtector:
             plaintext = AESGCM(self._derive_key(passphrase, salt, profile_ref)).decrypt(
                 nonce, ciphertext, aad
             )
-            return _deserialize_material(plaintext)
+            material = _deserialize_material(plaintext)
+            if confirm_custody:
+                # A prior rename may have succeeded before its directory sync failed.
+                self._write_private(
+                    encoded,
+                    target_precondition=PrivateFileWritePrecondition(
+                        target_identity=identity
+                    ),
+                )
+            return material
         except FileNotFoundError:
             raise ProfileLockedError("Profile key material is unavailable.") from None
         except ProfileLockedError:
@@ -277,14 +293,15 @@ class PassphraseProfileKeyProtector:
                 "Profile key material could not be unlocked."
             ) from exc
 
-    def _read_private(self) -> bytes:
+    def _read_private(self) -> tuple[bytes, tuple[int, int]]:
         """Read the bundle from a pinned private regular file."""
 
         try:
             with open_private_binary(self._path) as opened:
                 if opened.result.status is PrivatePathStatus.HARDENED_PRIVATE:
                     raise ProfileLockedError("Profile key material is not private.")
-                return opened.stream.read()
+                metadata = os.fstat(opened.stream.fileno())
+                return opened.stream.read(), (metadata.st_dev, metadata.st_ino)
         except PrivatePathError as exc:
             if exc.result.reason != "required_posix_guards_unavailable":
                 raise
@@ -294,7 +311,7 @@ class PassphraseProfileKeyProtector:
             raise ProfileLockedError("Profile key material is not private.")
         descriptor = os.open(self._path, os.O_RDONLY | nofollow)
         try:
-            lexical = self._path.lstat()
+            lexical = os.stat(self._path, follow_symlinks=False)
             opened = os.fstat(descriptor)
             if (
                 not stat.S_ISREG(lexical.st_mode)
@@ -306,7 +323,7 @@ class PassphraseProfileKeyProtector:
                 raise ProfileLockedError("Profile key material is not private.")
             with os.fdopen(descriptor, "rb", closefd=True) as stream:
                 descriptor = -1
-                return stream.read()
+                return stream.read(), (opened.st_dev, opened.st_ino)
         finally:
             if descriptor >= 0:
                 os.close(descriptor)
@@ -314,7 +331,7 @@ class PassphraseProfileKeyProtector:
     def delete(self, profile_ref: str) -> None:
         _normalized_ref(profile_ref)
         try:
-            self._path.unlink(missing_ok=True)
+            unlink_private_file(self._path, synchronize_parent=True)
         except OSError as exc:
             raise ProfileLockedError(
                 "Profile key material could not be deleted."
@@ -345,31 +362,49 @@ class PassphraseProfileKeyProtector:
         except ValueError as exc:
             raise ProfileLockedError("Profile key derivation is unavailable.") from exc
 
-    def _write_private(self, payload: bytes) -> None:
-        if not self._path.parent.is_dir():
-            raise ProfileLockedError("Profile key destination is unavailable.")
-        temporary = self._path.with_name(
-            f".{self._path.name}.{secrets.token_hex(8)}.tmp"
-        )
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-        if hasattr(os, "O_NOFOLLOW"):
-            flags |= os.O_NOFOLLOW
-        descriptor = -1
+    def _write_private(
+        self,
+        payload: bytes,
+        *,
+        target_precondition: PrivateFileWritePrecondition | None = None,
+    ) -> None:
         try:
-            descriptor = os.open(temporary, flags, 0o600)
-            os.write(descriptor, payload)
-            os.fsync(descriptor)
-            os.close(descriptor)
-            descriptor = -1
-            os.replace(temporary, self._path)
+            if target_precondition is None:
+                try:
+                    existing = os.stat(self._path, follow_symlinks=False)
+                except FileNotFoundError:
+                    identity = None
+                else:
+                    identity = (existing.st_dev, existing.st_ino)
+                target_precondition = PrivateFileWritePrecondition(
+                    target_identity=identity
+                )
+            result = atomic_private_write_bytes(
+                self._path,
+                payload,
+                target_precondition=target_precondition,
+            )
+            if not result.verified_private:
+                raise ProfileLockedError("Profile key destination is not verified.")
         except OSError as exc:
             raise ProfileLockedError(
                 "Profile key material could not be persisted."
             ) from exc
-        finally:
-            if descriptor >= 0:
-                os.close(descriptor)
-            temporary.unlink(missing_ok=True)
+
+
+def _require_private_bundle_directory(directory: Path, *, purpose: str) -> None:
+    get_effective_uid = getattr(os, "geteuid", None)
+    if not callable(get_effective_uid):
+        raise ProfileLockedError(f"{purpose} key destination cannot be verified.")
+    try:
+        metadata = os.stat(directory, follow_symlinks=False)
+        effective_uid = get_effective_uid()
+    except OSError as exc:
+        raise ProfileLockedError(f"{purpose} key destination is unavailable.") from exc
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise ProfileLockedError(f"{purpose} key destination is not private.")
+    if metadata.st_uid != effective_uid or stat.S_IMODE(metadata.st_mode) & 0o077:
+        raise ProfileLockedError(f"{purpose} key destination is not private.")
 
 
 class InterviewPassphraseKeyProtector:
@@ -382,20 +417,7 @@ class InterviewPassphraseKeyProtector:
     ) -> None:
         self._directory = Path(bundle_directory)
         self._passphrase_provider = passphrase_provider
-        try:
-            metadata = self._directory.lstat()
-        except OSError as exc:
-            raise ProfileLockedError(
-                "Interview key destination is unavailable."
-            ) from exc
-        if not stat.S_ISDIR(metadata.st_mode):
-            raise ProfileLockedError("Interview key destination is not private.")
-        get_effective_uid = getattr(os, "geteuid", None)
-        if callable(get_effective_uid) and (
-            metadata.st_uid != get_effective_uid()
-            or stat.S_IMODE(metadata.st_mode) & 0o077
-        ):
-            raise ProfileLockedError("Interview key destination is not private.")
+        _require_private_bundle_directory(self._directory, purpose="Interview")
 
     def _protector(self, profile_ref: str) -> PassphraseProfileKeyProtector:
         profile_ref = _normalized_ref(profile_ref)
@@ -416,3 +438,58 @@ class InterviewPassphraseKeyProtector:
 
     def delete(self, profile_ref: str) -> None:
         self._protector(profile_ref).delete(profile_ref)
+
+
+class _PurgeReceiptPassphraseKeyProtector:
+    """Keep receipt custody separate from canonical and interview key files."""
+
+    def __init__(
+        self,
+        private_directory: Path,
+        passphrase_provider: Callable[[], str | None],
+    ) -> None:
+        _require_private_bundle_directory(private_directory, purpose="Purge receipt")
+        self._directory = private_directory
+        self._passphrase_provider = passphrase_provider
+
+    def _protector(self, profile_ref: str) -> PassphraseProfileKeyProtector:
+        profile_ref = _normalized_ref(profile_ref)
+        digest = hashlib.sha256(
+            b"tldw-chatbook:purge-receipt-passphrase-bundle:v1\x00"
+            + profile_ref.encode("utf-8")
+        ).hexdigest()
+        return PassphraseProfileKeyProtector(
+            self._directory / f"purge-receipt-{digest}.keys",
+            self._passphrase_provider,
+        )
+
+    def load_or_create(self, profile_ref: str) -> ProfileKeyMaterial:
+        return self._protector(profile_ref).load_or_create(profile_ref)
+
+    def load(self, profile_ref: str) -> ProfileKeyMaterial:
+        return self._protector(profile_ref).load(profile_ref)
+
+    def replace(self, profile_ref: str, material: ProfileKeyMaterial) -> None:
+        self._protector(profile_ref).replace(profile_ref, material)
+
+    def delete(self, profile_ref: str) -> None:
+        self._protector(profile_ref).delete(profile_ref)
+
+
+def build_purge_receipt_key_protector(
+    *,
+    private_directory: Path,
+    passphrase_provider: Callable[[], str | None] | None = None,
+) -> ProfileKeyProtector:
+    """Select durable, independently addressed custody; never fall back to memory.
+
+    Passphrase custody requires an existing private directory provisioned by the
+    caller. This factory never creates directories or touches canonical keys.
+    """
+
+    try:
+        return KeyringProfileKeyProtector()
+    except (ProfileLockedError, ImportError) as exc:
+        if passphrase_provider is None:
+            raise ProfileLockedError("Purge receipt custody is unavailable.") from exc
+    return _PurgeReceiptPassphraseKeyProtector(private_directory, passphrase_provider)

@@ -119,7 +119,9 @@ Each pytest command below explicitly loads asyncio support and clears default ad
 **Goal:** Persist an authenticated purge decision and erase canonical, interview, retained Sync content and keys under owner-wide admission.
 **Success Criteria:** Every interruption remains fenced; exact target generation survives restart; unrelated content remains intact; no old content-decrypting key is retained for recovery.
 **Tests:** Transaction rollback/migration, generation jumps, retained-state isolation, missing/tampered receipt key, key-deletion failure and stale owner writes.
-**Status:** Not Started
+**Status:** In Progress
+
+Requester authorized Stage 2 on 2026-09-26. Execute its custody/durability foundation as reviewable child TASK-33000.1 before journal/lifecycle/cleanup integration. This child does not satisfy Stage 2's owner-cleanup or journal ordering gates; all remaining checks below stay outstanding until exercised end to end.
 
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_journal.py` (receipt sealing through existing protector; not SQL ownership).

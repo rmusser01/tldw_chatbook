@@ -1,6 +1,6 @@
 # ADR-190: Separate purge-recovery receipt custody from deleted profile keys
 
-Status: Accepted - requester approved on 2026-09-26; Stage 1 inline execution authorized
+Status: Accepted - requester approved on 2026-09-26; Stages 1 and 2 inline execution authorized
 Date: 2026-09-26
 Task: TASK-33000
 
@@ -197,5 +197,6 @@ Actual authenticated HTTP interoperability against server revision `d47a545c4b`
 is a required rollout gate. An unavailable-peer skip leaves it outstanding,
 not satisfied. The server revision is local/unpushed; ordinary sync remains v0.
 Requester accepted this corrected ADR and plan on 2026-09-26 and authorized
-Stage 1 inline execution. Later cleanup/recovery/rollout stages remain unstarted;
+Stage 1 inline execution, then authorized Stage 2 by requesting continuation.
+Recovery/rollout stages 3 and 4 remain unstarted;
 acceptance is not evidence that runtime privacy guarantees have been implemented.

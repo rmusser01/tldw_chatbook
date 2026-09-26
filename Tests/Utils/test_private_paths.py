@@ -44,6 +44,81 @@ def test_private_path_result_classifies_posture(status, verified_private, usable
     assert result.usable is usable
 
 
+@pytest.mark.parametrize("present", [True, False])
+def test_durable_unlink_synchronizes_parent_for_existing_or_missing_file(
+    tmp_path, monkeypatch, present
+):
+    target = tmp_path / "private.keys"
+    if present:
+        create_private_text(target, "wrapped")
+    events = []
+    real_fsync = os.fsync
+
+    def synchronize(fd):
+        assert stat.S_ISDIR(os.fstat(fd).st_mode)
+        assert not target.exists()
+        events.append("directory")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", synchronize)
+    assert private_paths.unlink_private_file(target, synchronize_parent=True) is present
+    assert events == ["directory"]
+
+
+def test_default_unlink_does_not_require_directory_sync(tmp_path, monkeypatch):
+    target = tmp_path / "private.keys"
+    create_private_text(target, "wrapped")
+
+    def unexpected_sync(fd):
+        pytest.fail("default unlink added a durability requirement")
+
+    monkeypatch.setattr(os, "fsync", unexpected_sync)
+    assert private_paths.unlink_private_file(target) is True
+    assert private_paths.unlink_private_file(target) is False
+
+
+def test_durable_unlink_refuses_public_file(tmp_path):
+    target = tmp_path / "private.keys"
+    create_private_text(target, "wrapped")
+    target.chmod(0o644)
+    with pytest.raises(PrivatePathError):
+        private_paths.unlink_private_file(target, synchronize_parent=True)
+    assert target.read_text() == "wrapped"
+
+
+def test_durable_unlink_refuses_unverified_guards_without_removing_file(
+    tmp_path, monkeypatch
+):
+    target = tmp_path / "private.keys"
+    create_private_text(target, "wrapped")
+    monkeypatch.setattr(private_paths, "_atomic_posix_guards_available", lambda: False)
+    with pytest.raises(PrivatePathError):
+        private_paths.unlink_private_file(target, synchronize_parent=True)
+    assert target.read_text() == "wrapped"
+
+
+def test_durable_missing_unlink_requires_existing_parent(tmp_path):
+    with pytest.raises(PrivatePathError):
+        private_paths.unlink_private_file(
+            tmp_path / "missing" / "private.keys", synchronize_parent=True
+        )
+
+
+@pytest.mark.parametrize("durable", [True, False])
+def test_parent_open_failure_is_not_durable_absence(tmp_path, monkeypatch, durable):
+    def missing_parent(*args, **kwargs):
+        raise FileNotFoundError("injected parent-open failure")
+
+    monkeypatch.setattr(private_paths, "_open_verified_parent", missing_parent)
+    if durable:
+        with pytest.raises(OSError):
+            private_paths.unlink_private_file(
+                tmp_path / "private.keys", synchronize_parent=True
+            )
+    else:
+        assert private_paths.unlink_private_file(tmp_path / "private.keys") is False
+
+
 def test_private_path_error_exposes_bounded_result_without_original_exception():
     result = PrivatePathResult(
         Path("/tmp/config.toml"),
