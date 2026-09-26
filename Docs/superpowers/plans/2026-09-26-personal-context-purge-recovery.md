@@ -72,7 +72,7 @@ Each pytest command below explicitly loads asyncio support and clears default ad
 **Goal:** Preserve and validate the real server wire receipt and expose only narrow purge pull/ACK transport.
 **Success Criteria:** Wrong identities cannot reach cleanup; real server barriers retain their envelope ID; ordinary Personal Context domain guards remain intact.
 **Tests:** Strict identity/HMAC/version matrix, request serialization, real producer envelope fixture, pagination and context-switch rejection.
-**Status:** In Progress
+**Status:** Complete
 
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_models.py` (immutable control values only).
@@ -100,7 +100,7 @@ Each pytest command below explicitly loads asyncio support and clears default ad
 - [x] Add ACK request/response schemas matching server `SyncDeviceDomainAckRequest` and `SyncDeviceAcknowledgmentsRequest/Response`. POST `/api/v1/sync/device-acknowledgments`; only one domain entry with `domain="personal_context.purge"`, exact `through_server_sequence`, fixed `applied_at`, `adapter_version=1`, and stable `idempotency_key`; empty blob lists. Validate response dataset/device/domain/cursor before treating it as success.
 - [x] Implement hardcoded `domains=["personal_context.purge"]` pull with existing runtime-policy admission and captured exact link. Use purge-only pagination: the server fallback preserves the supplied cursor, so a delivered barrier may have `next_cursor=None`; an empty `has_more=True, next_cursor=None` page is a retryable budget result. The envelope's positive delivered cursor authorizes ACK, not `next_cursor`. Reject invalid cursor types/regressions and bound repeated/no-progress pages; do not call the ordinary envelope-count pagination validator or weaken it. Do not route through `sync_once`, bootstrap, registration, or completion; activation-required alone never authorizes destruction or ordinary cursor advancement.
 - [x] Run GREEN: the RED command plus `python -m pytest -o addopts='' -p pytest_asyncio.plugin Tests/Sync_Interop/test_server_sync_service.py -q`. Expected: all selected cases pass; no ordinary Personal Context guard regression.
-- [ ] Review and commit this stage with TASK-33000 evidence, explicit staging only: `feat(personal-context): validate purge control receipts (TASK-33000)`. Update this stage status and Backlog notes after verification, not beforehand.
+- [x] Review and commit this stage with TASK-33000 evidence, explicit staging only: `feat(personal-context): validate purge control receipts (TASK-33000)`. Update this stage status and Backlog notes after verification, not beforehand.
 
 ### Stage 1 Evidence and Scope Rulings
 
@@ -111,7 +111,8 @@ Each pytest command below explicitly loads asyncio support and clears default ad
 - Combined verification: **298 passed**, exit 0, no pytest warnings; **97%** coverage for `purge_models.py`. Scope: new transport plus existing adapter, dispatcher, server service, Sync client/M1/bootstrap schemas and lazy-import tests. Log: `/private/tmp/chatbook-purge-stage1-final-review.log`. Post-lint timestamp verification: 5 passed, exit 0.
 - One existing real-config-provider test reproducibly failed alone under per-test config relocation; the repo's existing `bootstrap_profile` marker now keeps its admitted sandbox source. No production guard or test assertion disabled.
 - Bandit on all touched runtime Python files: zero findings/errors, exit 0. New Python files are Ruff-clean; existing touched files retain the same **783** pre-existing findings as BASE. New ranges/files pass formatting; whitespace checks pass. No full sweep, native UI, cross-process cleanup or actual-peer interoperability claimed.
-- Independent review found one P2: ACK timestamp normalization. Verified against server `normalize_sync_timestamp`, canonicalized aware timestamps before serialization, added retry/no-HTTP regressions, and passed the focused tests. Final reviewer re-check and explicit-scope commit pending.
+- Independent review found one P2: ACK timestamp normalization. Verified against server `normalize_sync_timestamp`, canonicalized aware timestamps before serialization, added retry/no-HTTP regressions, and passed the focused tests. Final reviewer re-check found no remaining actionable Stage 1 findings. Implementation committed locally as `d26d73add2`; no push or PR.
+- Stage 1 is complete. TASK-33000 remains In Progress with full runtime criteria unchecked; Stages 2-4 are unstarted and require further authorization at this checkpoint. Ordinary ongoing sync remains v0.
 
 ## Stage 2: Durable Fences and Owner Cleanup
 
