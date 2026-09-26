@@ -123,6 +123,8 @@ Each pytest command below explicitly loads asyncio support and clears default ad
 
 Requester authorized Stage 2 on 2026-09-26. Execute its custody/durability foundation as reviewable child TASK-33000.1 before journal/lifecycle/cleanup integration. This child does not satisfy Stage 2's owner-cleanup or journal ordering gates; all remaining checks below stay outstanding until exercised end to end.
 
+Custody checkpoint complete in local commit `25e599c2ed` (TASK-33000.1): independently addressed receipt keys, checked native private-file publication/durable unlink, and fail-closed metadata validation. Final core verification: 200 passed, 4 native-Windows skips on macOS, 85% key-protector coverage; three independent review findings fixed and rechecked. No new Ruff/Bandit findings against BASE. Untouched BASE reproduces the same 20 broader combined-suite failures; standalone raw backup tests pass. Journal admission, durable directory provisioning, lifecycle/owner fences, authenticated inventory and destruction/ACK phase gates remain outstanding.
+
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_journal.py` (receipt sealing through existing protector; not SQL ownership).
 - Create: `tldw_chatbook/Personal_Context/lifecycle.py` (local owner admission/custody guard using existing portalocker dependency).
