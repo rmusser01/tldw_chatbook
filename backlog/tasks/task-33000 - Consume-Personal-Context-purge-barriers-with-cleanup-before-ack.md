@@ -15,7 +15,7 @@ references:
 - backlog/decisions/190-personal-context-purge-receipt-custody.md
 - Docs/superpowers/specs/2026-08-28-unified-personal-context-profile-design.md
 - Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md
-updated_date: 2026-09-27 16:12
+updated_date: 2026-09-27 16:14
 ---
 
 ## Description
@@ -73,6 +73,7 @@ Lifecycle/verifier implementation committed locally d12c9c23ac. ChildTASK33000.3
 Stage2 registry checkpoint TASK33000.4 Done fromBASEf54f5bd338: fixed SyncState registry/independent receipt custody, explicit fresh provisioning and existing-only recovery, checked namespace sync/FULL and native identity rechecks. Alternate-root bypass and two independent review findings reproduced/fixed. Final13modules608passed357.11s, no pytest warnings; no new Ruff/Bandit findings. Stage2 remains InProgress and runtime acceptance criteria unchecked; stages3/4NotStarted. Next mandatory production bootstrap/canonical/custody admission, removing key I/O from SQL and holding guard through post-commit activation; explicit legacy/partial/external-path setup remains unresolved. No destructive integrations/ACK/UI/live deletion/push/PR/merge. Evidence and boundaries in childtask/plan.
 TASK33000.4 verified implementation is local commit e20229a52d. Parent remains InProgress; mandatory owner/custody admission and explicit existing-installation resolution next, not further isolated proof scaffolding. Final608 targeted tests and review/security evidence in child. No source changes after verification, no push/PR/merge.
 Stage2 constructor checkpoint TASK-33000.5 integrates direct/app/standalone admission before canonical opening and key access, holds shared lifecycle through transaction-free custody and post-commit recovery activation, and leaves missing/legacy/partial installations locked without implicit setup. Full selected25-module suite623passed/1BASE-reproduced descriptor warning; no new Bandit/Ruff findings. Three old UI snapshot races reproduced on BASE and fixed in tests only; final affected-module lint/format recheck is running before child closeout/commit. Parent runtime AC1-6 remain unchecked: cached-owner ordinary reads/writes, creation/StartFresh/rebaseline/local removal, draft/custody owners, dispatch/provider leases and actual cleanup-before-ACK remain outstanding. Stage2 staysInProgress;3/4NotStarted, no cleanup/ACK/UI/ordinary sync or live-data action enabled.
+TASK-33000.5 complete in local implementation commit 668bc684ce68e477784e863dff6b6f86a01e1944. Final evidence:623passed1BASE-reproduced descriptor warning, then66passed1warning after test-only import/format correction; no new Ruff/Bandit findings. Constructor-only admission/custody activation now composed; ordinary owner read/write/create/StartFresh/rebaseline/removal/drafts/custody deletion/dispatch/provider leases and actual cleanup-before-ACK remain next. Stage2InProgress,3/4NotStarted, runtimeAC1-6unchecked. No production cleanup/ACK/UI enablement, live-data operation, push/PR/merge.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
