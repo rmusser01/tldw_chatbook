@@ -22,10 +22,16 @@ from .repository import (
 from .service import PersonalContextService
 
 
-def _profile_presence_hint(db_path: str | os.PathLike[str]) -> bool:
+def _profile_presence_hint(
+    db_path: str | os.PathLike[str],
+    *,
+    receipt_passphrase_provider: Callable[[], str | None] | None = None,
+) -> bool:
     """Inspect only unencrypted profile metadata without creating a database."""
 
-    return profile_presence_hint(db_path)
+    return profile_presence_hint(
+        db_path, receipt_passphrase_provider=receipt_passphrase_provider
+    )
 
 
 def bootstrap_personal_context_service(
@@ -62,17 +68,23 @@ def bootstrap_personal_context_service(
     except ProfileLockedError as exc:
         return PersonalContextService.locked(
             getattr(exc, "reason_code", "profile_locked"),
-            profile_present=_profile_presence_hint(destination),
+            profile_present=_profile_presence_hint(
+                destination, receipt_passphrase_provider=receipt_passphrase_provider
+            ),
         )
     except RepositorySchemaError:
         return PersonalContextService.locked(
             "repository_schema_invalid",
-            profile_present=_profile_presence_hint(destination),
+            profile_present=_profile_presence_hint(
+                destination, receipt_passphrase_provider=receipt_passphrase_provider
+            ),
         )
     except ProfileIntegrityError:
         return PersonalContextService.locked(
             "profile_integrity_invalid",
-            profile_present=_profile_presence_hint(destination),
+            profile_present=_profile_presence_hint(
+                destination, receipt_passphrase_provider=receipt_passphrase_provider
+            ),
         )
     except (OSError, sqlite3.Error, TypeError, ValueError):
         # Input/path validation can fail before any admission has taken place.

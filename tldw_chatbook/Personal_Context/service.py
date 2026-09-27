@@ -33,6 +33,11 @@ from tldw_profile_core import (
 )
 
 from .key_protector import ProfileLockedError
+from .lifecycle import (
+    PersonalContextLifecycleBusy,
+    PersonalContextLifecycleError,
+    PersonalContextPurgeFenced,
+)
 from .repository import (
     AgentAuthorityFence,
     ConcurrentProfileUpdateError,
@@ -306,47 +311,61 @@ class PersonalContextService:
                 False,
                 self._locked_reason or "profile_locked",
             )
-        if self._repository.is_destroyed():
-            return ProfileOperationalStatus(
-                ProfileOperationalState.REMOVED,
-                False,
-                False,
-                False,
-                "local_profile_removed",
-            )
         try:
-            manifest = self._repository.get_manifest()
+            with self._repository._operation():
+                if self._repository.is_destroyed():
+                    return ProfileOperationalStatus(
+                        ProfileOperationalState.REMOVED,
+                        False,
+                        False,
+                        False,
+                        "local_profile_removed",
+                    )
+                manifest = self._repository.get_manifest()
+                if manifest is None:
+                    return ProfileOperationalStatus(
+                        ProfileOperationalState.ABSENT,
+                        False,
+                        False,
+                        False,
+                        "profile_absent",
+                    )
+                try:
+                    policy = self._global_policy()
+                except PersonalContextAuthorityError as exc:
+                    return ProfileOperationalStatus(
+                        ProfileOperationalState.DISABLED,
+                        True,
+                        False,
+                        False,
+                        exc.reason_code,
+                    )
+                if not policy.enabled:
+                    return ProfileOperationalStatus(
+                        ProfileOperationalState.DISABLED,
+                        True,
+                        False,
+                        False,
+                        "personal_context_disabled",
+                    )
+                return ProfileOperationalStatus(
+                    ProfileOperationalState.READY, True, False, True, None
+                )
+        except (
+            PersonalContextLifecycleBusy,
+            PersonalContextLifecycleError,
+            PersonalContextPurgeFenced,
+        ) as exc:
+            # Unavailable admission is not absence authority or a creation grant.
+            return ProfileOperationalStatus(
+                ProfileOperationalState.LOCKED, False, True, False, exc.reason_code
+            )
         except ProfileLockedError:
             self._locked_reason = "profile_locked"
             self._profile_present_hint = True
             return ProfileOperationalStatus(
                 ProfileOperationalState.LOCKED, True, True, False, "profile_locked"
             )
-        if manifest is None:
-            return ProfileOperationalStatus(
-                ProfileOperationalState.ABSENT, False, False, False, "profile_absent"
-            )
-        try:
-            policy = self._global_policy()
-        except PersonalContextAuthorityError as exc:
-            return ProfileOperationalStatus(
-                ProfileOperationalState.DISABLED,
-                True,
-                False,
-                False,
-                exc.reason_code,
-            )
-        if not policy.enabled:
-            return ProfileOperationalStatus(
-                ProfileOperationalState.DISABLED,
-                True,
-                False,
-                False,
-                "personal_context_disabled",
-            )
-        return ProfileOperationalStatus(
-            ProfileOperationalState.READY, True, False, True, None
-        )
 
     def create_profile(self) -> ProfileManifest:
         repository = self._repo()
@@ -527,7 +546,7 @@ class PersonalContextService:
     def start_fresh_profile(self) -> ProfileManifest:
         """Create a new profile only after an explicit local-removal transition."""
 
-        with self._destructive_lifecycle_lock:
+        with self._destructive_lifecycle_lock, self._repo()._operation():
             repository = self._repo()
             if not repository.is_destroyed():
                 raise ValueError("Start Fresh is available only after local removal.")
@@ -688,10 +707,12 @@ class PersonalContextService:
             PersonalContextSyncAdapter,
         )
 
-        return PersonalContextSyncAdapter(
-            integrity_key=self._repo()._require_keys().integrity_key,
-            integrity_key_id=integrity_key_id,
-        )
+        repository = self._repo()
+        with repository._operation():
+            return PersonalContextSyncAdapter(
+                integrity_key=repository._require_keys().integrity_key,
+                integrity_key_id=integrity_key_id,
+            )
 
     def build_personal_context_outbox_dispatcher(
         self, *, state_repository: Any, integrity_key_id: str
@@ -1753,7 +1774,7 @@ class PersonalContextService:
             raise ValueError(
                 "Explicit confirmation is required to destroy the only copy."
             )
-        with self._destructive_lifecycle_lock:
+        with self._destructive_lifecycle_lock, self._repo()._operation():
             self._repo().destroy_profile_content()
             self._locked_reason = None
             self._profile_present_hint = False
@@ -1761,7 +1782,7 @@ class PersonalContextService:
     def finish_secure_removal(self) -> None:
         """Retry key-custody deletion without creating a new profile generation."""
 
-        with self._destructive_lifecycle_lock:
+        with self._destructive_lifecycle_lock, self._repo()._operation():
             repository = self._repo()
             if not repository.is_destroyed():
                 raise ValueError(

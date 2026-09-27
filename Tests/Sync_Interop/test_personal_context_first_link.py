@@ -16,6 +16,7 @@ from tldw_chatbook.Personal_Context.reconciliation import (
 from Tests.Personal_Context.installation import (
     ProvisionedPersonalContextRepository as PersonalContextRepository,
 )
+from Tests.Personal_Context.installation import receipt_passphrase
 from tldw_chatbook.Personal_Context.repository import (
     ProfileKeyActivationPendingError,
     release_first_link_freeze_for_recovery,
@@ -639,13 +640,19 @@ async def test_locked_restart_releases_only_the_exact_content_free_freeze(
 
     assert (
         release_first_link_freeze_for_recovery(
-            profile_path, plan_id="different-plan"
+            profile_path,
+            plan_id="different-plan",
+            receipt_passphrase_provider=receipt_passphrase,
         )
         is False
     )
     assert profile.first_link_freeze_plan_id() == plan.plan_id
     assert (
-        release_first_link_freeze_for_recovery(profile_path, plan_id=plan.plan_id)
+        release_first_link_freeze_for_recovery(
+            profile_path,
+            plan_id=plan.plan_id,
+            receipt_passphrase_provider=receipt_passphrase,
+        )
         is True
     )
     assert profile.first_link_freeze_plan_id() is None
