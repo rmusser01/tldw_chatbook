@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import json
+import sqlite3
 from dataclasses import asdict
+from typing import TYPE_CHECKING
 
 from cryptography.exceptions import InvalidTag
 from tldw_profile_core.canonical import canonical_json_bytes
@@ -17,6 +19,7 @@ from .key_protector import (
 )
 from .purge_models import (
     MAX_SEALED_PURGE_JOURNAL_BYTES,
+    PURGE_JOURNAL_PHASES,
     PersonalContextOwner,
     PersonalContextPurgeBinding,
     PersonalContextPurgeCustodyTarget,
@@ -24,6 +27,9 @@ from .purge_models import (
     PersonalContextPurgeReceipt,
     purge_binding_digest,
 )
+
+if TYPE_CHECKING:
+    from .lifecycle import PersonalContextLifecycle
 
 _FORMAT = "tldw-personal-context-purge-journal-v1"
 _BINARY_FIELDS = {"nonce", "wrap_nonce", "ciphertext", "wrapped_dek"}
@@ -162,3 +168,97 @@ class PurgeReceiptProtector:
             RecursionError,
         ):
             raise PurgeJournalError() from None
+
+
+class PurgeJournalVerifier:
+    """Require committed, authenticated complete proof at an owner boundary.
+
+    The owning service must retain its outer lifecycle mutation guard from this
+    verification through its SQL/custody work. A returned DTO is a snapshot, not
+    a transferable destruction capability. No content keys are loaded here.
+    """
+
+    def __init__(
+        self,
+        *,
+        lifecycle: PersonalContextLifecycle,
+        receipt_protector: PurgeReceiptProtector,
+    ) -> None:
+        self._lifecycle = lifecycle
+        self._protector = receipt_protector
+
+    def require_committed(
+        self,
+        receipt: PersonalContextPurgeReceipt,
+        *,
+        allowed_phases: tuple[str, ...],
+    ) -> PersonalContextPurgeJournal:
+        """Reload exact sealed proof, its complete inventory and atomic fence.
+
+        A complete `received` decision may be replayed before the canonical
+        fence exists. Discovery authenticates ALL indexed entries before path
+        filtering; its Sync snapshot verifies journal/fence consistency.
+        """
+
+        if (
+            not isinstance(receipt, PersonalContextPurgeReceipt)
+            or type(allowed_phases) is not tuple
+            or not allowed_phases
+            or any(
+                type(phase) is not str or phase not in PURGE_JOURNAL_PHASES
+                for phase in allowed_phases
+            )
+        ):
+            raise PurgeJournalError()
+        owner = receipt.binding.owner
+        with self._lifecycle.mutation(owner):
+            try:
+                records = self._lifecycle.committed_records(owner)
+                journals = tuple(
+                    self._protector.open(record.sealed_journal, binding=record.binding)
+                    for record in records
+                )
+                matched = next(
+                    (
+                        value
+                        for value in journals
+                        if value.receipt.binding == receipt.binding
+                    ),
+                    None,
+                )
+                if (
+                    matched is None
+                    or matched.receipt != receipt
+                    or matched.phase not in allowed_phases
+                    or not matched.inventory_complete
+                ):
+                    raise PurgeJournalError()
+                # A later retained binding may share every coarse account/dataset
+                # scope. Require its full custody identity, not those closures.
+                retained = set()
+                for value in journals:
+                    if value.receipt.binding.owner == owner:
+                        retained.add(value.receipt.binding)
+                        retained.update(
+                            target.binding
+                            for target in value.custody_targets
+                            if target.binding is not None
+                        )
+                inventoried = {
+                    target.binding
+                    for target in matched.custody_targets
+                    if target.binding is not None
+                }
+                if not retained <= inventoried:
+                    raise PurgeJournalError()
+                return matched
+            except (
+                ProfileLockedError,
+                OSError,
+                RuntimeError,
+                ValueError,
+                TypeError,
+                LookupError,
+                sqlite3.Error,
+            ):
+                raise PurgeJournalError() from None

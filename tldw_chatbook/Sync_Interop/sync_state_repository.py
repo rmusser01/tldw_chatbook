@@ -39,6 +39,7 @@ from tldw_chatbook.Personal_Context.purge_models import (
 )
 from tldw_chatbook.runtime_policy.server_parity_models import SourceAuthority
 from tldw_chatbook.Sync_Interop.sync_state import NOTES_ORGANIZATION_DOMAINS
+from tldw_chatbook.Utils.platform_files import os
 
 if TYPE_CHECKING:
     from tldw_chatbook.tldw_api import SyncV2Envelope
@@ -645,15 +646,62 @@ class SyncStateRepository(BaseDB):
             "inventory_complete": int(journal.inventory_complete),
         }
 
+    @contextmanager
+    def _purge_discovery_transaction(
+        self, *, existing_only: bool, expected_identity: os.stat_result | None
+    ) -> Iterator[sqlite3.Connection]:
+        """Read admission evidence without lazy creation, migration or repair."""
+
+        if not existing_only:
+            with self.transaction() as conn:
+                yield conn
+            return
+        from tldw_chatbook.Backup_Recovery.participants import _repository_participant
+
+        self._require_purge_custody()
+        with _repository_participant(self).operation():
+            _core_access(self)
+            conn = connect_private_sqlite(
+                "db.base",
+                self.db_path_str,
+                must_exist=True,
+                expected_identity=expected_identity,
+            )
+            try:
+                _register_core_connection(self, conn)
+                conn.row_factory = sqlite3.Row
+                # The existing core participant requires db.base provenance;
+                # its must-exist URI cannot create a file. Forbid writes before
+                # any schema read rather than widen BaseDB's owner policy.
+                conn.execute("PRAGMA query_only = ON")
+                if conn.execute("PRAGMA query_only").fetchone()[0] != 1:
+                    raise PurgeJournalError()
+                conn.execute("BEGIN")
+                self._check_supported_schema(conn)
+                if [
+                    row[0] for row in conn.execute("SELECT version FROM schema_version")
+                ] != [SYNC_STATE_SCHEMA_VERSION]:
+                    raise PurgeJournalError()
+                _core_access(self)
+                yield conn
+            finally:
+                conn.close()
+
     def _purge_snapshot(
         self,
+        *,
+        existing_only: bool = False,
+        expected_identity: os.stat_result | None = None,
     ) -> tuple[
         dict[str, tuple[dict[str, Any], PersonalContextPurgeJournal]],
         set[tuple[str, str, int]],
     ]:
         custody = self._require_purge_custody()
-        with self.transaction() as conn:
-            conn.execute("BEGIN")
+        with self._purge_discovery_transaction(
+            existing_only=existing_only, expected_identity=expected_identity
+        ) as conn:
+            if not conn.in_transaction:
+                conn.execute("BEGIN")
             self._check_supported_schema(conn)
             rows = [
                 dict(row)
@@ -708,10 +756,44 @@ class SyncStateRepository(BaseDB):
             for scope in scopes
         ):
             raise PurgeJournalError()
+        if existing_only:
+            complete_owners = {
+                (
+                    value.receipt.binding.owner.canonical_db_path,
+                    value.receipt.binding.profile_id,
+                )
+                for _row, value in result.values()
+                if value.inventory_complete
+            }
+            authenticated_scopes = {
+                _purge_bound_scope(binding)
+                for _row, value in result.values()
+                for binding in (
+                    value.receipt.binding,
+                    *(
+                        target.binding
+                        for target in value.custody_targets
+                        if target.binding is not None
+                    ),
+                )
+            }
+            # Coarse retained scopes close admission; they are not deletion
+            # targets. An uncovered scope invalidates complete cleanup proof
+            # until its exact ownership/custody can be resolved and sealed.
+            if any(
+                (scope[0], scope[1]) in complete_owners
+                and scope not in authenticated_scopes
+                for scope in scopes
+            ):
+                raise PurgeJournalError()
         return result, fences
 
     def list_personal_context_purge_journals(
-        self, *, owner: PersonalContextOwner
+        self,
+        *,
+        owner: PersonalContextOwner,
+        existing_only: bool = False,
+        expected_identity: os.stat_result | None = None,
     ) -> tuple[PersonalContextPurgeJournalRecord, ...]:
         """Discover all profiles/bindings at the installation, never selected peer.
 
@@ -721,7 +803,9 @@ class SyncStateRepository(BaseDB):
 
         if not isinstance(owner, PersonalContextOwner):
             raise PurgeJournalError()
-        rows, _fences = self._purge_snapshot()
+        rows, _fences = self._purge_snapshot(
+            existing_only=existing_only, expected_identity=expected_identity
+        )
         return tuple(
             PersonalContextPurgeJournalRecord(
                 journal.receipt.binding, row["sealed_journal"]
