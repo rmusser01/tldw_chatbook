@@ -15,7 +15,7 @@ references:
 - backlog/decisions/190-personal-context-purge-receipt-custody.md
 - Docs/superpowers/specs/2026-08-28-unified-personal-context-profile-design.md
 - Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md
-updated_date: 2026-09-27 04:23
+updated_date: 2026-09-27 04:25
 ---
 
 ## Description
@@ -38,7 +38,7 @@ Let a linked Chatbook safely receive server-confirmed Personal Context deletion,
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Accepted plan/ADR-190: Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md. Stage1 complete d26d73add2; Stage2 authorized/InProgress. CustodyTASK33000.1complete25e599c2ed, journal/Sync-fenceTASK33000.2complete3c71058394, lifecycle/verifierTASK33000.3complete pending local commit:454 targeted passes, three independent findings RED->GREEN, no new lint/security findings. Remaining Stage2: resolve/provision fixed durable registry before production bootstrap, mandatory production owner/generation/custody admission, canonical/draft fences and cleanup, key deletion and end-to-end recovery. Documented private-SQLite final-stat/pathname-open limitation remains; stronger hostile-source guarantees need a seam-level decision before rollout. Stages3-4NotStarted/unapproved; no production ACK/UI/coordinator or live cleanup. Parent runtime criteria remain unchecked.
+Accepted plan/ADR-190: Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md. Stage1 complete d26d73add2; Stage2 authorized/InProgress. CustodyTASK33000.1complete25e599c2ed, journal/Sync-fenceTASK33000.2complete3c71058394, lifecycle/verifierTASK33000.3complete d12c9c23ac:454 targeted passes, three independent findings RED->GREEN, no new lint/security findings. Remaining Stage2: resolve/provision fixed durable registry before production bootstrap, mandatory production owner/generation/custody admission, canonical/draft fences and cleanup, key deletion and end-to-end recovery. Documented private-SQLite final-stat/pathname-open limitation remains; stronger hostile-source guarantees need a seam-level decision before rollout. Stages3-4NotStarted/unapproved; no production ACK/UI/coordinator or live cleanup. Parent runtime criteria remain unchecked.
 <!-- SECTION:PLAN:END -->
 ## Implementation Notes
 
@@ -69,6 +69,7 @@ Stage2control-statechildTASK33000.2complete before localcommit:373tests pass335.
 Stage 2 control-state implementation committed locally as3c71058394 (TASK-33000.2). Only child foundation is complete; Stage2 remains In Progress. Next: shared lifecycle and committed-journal verifier before owner cleanup. Original dirty checkout, memory worktree and server reference remain untouched. No push/PR/merge.
 Stage2 lifecycle/verifier child TASK-33000.3 InProgress fromBASEb46b6ae7f8. Adds persistent canonical-path thread/process serialization and authenticated complete committed-journal proof. Opt-in Sync admission snapshot uses must-exist/query-only normalized schema10 without lazy initialization, migration or repair. Focused regression/review running. Production owners/bootstrap/custody/dispatch and cleanup remain unchanged; no ACK/UI/live deletion. Parent runtime criteria remain unchecked.
 Lifecycle/verifier childTASK33000.3Done after454passed217.33s final regression (91%lifecycle/95%journal/90%Sync). Independent3findings each RED->GREEN; no new Ruff/Bandit findings. Forkchild teardown cannot unlock parent, pinned expected_identity reaches SQL admission, uncovered retained scope evidence blocks complete cleanup proof. Existing seam final-stat/pathname-open race remains explicit, not claimed fixed. No production owner/custody/dispatch/bootstrap composition or destruction; Stage2InProgress. Explicit local checkpoint commit follows; original dirty checkout/memory worktree/server reference unchanged.
+Lifecycle/verifier implementation committed locally d12c9c23ac. ChildTASK33000.3Done, Stage2InProgress. Next approved work is production fixed-registry/durable-provisioning and owner/custody admission before canonical/draft/Sync cleanup and key deletion. No runtime source changes after final454passes. No push/PR/merge/live user-data operation.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
