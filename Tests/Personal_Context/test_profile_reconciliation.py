@@ -1362,6 +1362,12 @@ def test_schema_v7_marker_migrates_to_ambiguous_key_record_binding(tmp_path) -> 
         _scope("profile-server", "scope-server", ScopeKind.GLOBAL),
     )
     with sqlite3.connect(db_path) as connection:
+        for (name,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND name GLOB 'canonical_purge_*'"
+        ).fetchall():
+            connection.execute(f"DROP TRIGGER {name}")
+        connection.execute("DROP TABLE IF EXISTS canonical_purge_fence")
         connection.execute("DROP TABLE first_link_rebaseline_commit")
         connection.execute(
             """
@@ -1421,6 +1427,12 @@ def test_authenticated_complete_cleanup_binds_only_exact_legacy_v7_marker(
         _scope("profile-server", "scope-server", ScopeKind.GLOBAL),
     )
     with sqlite3.connect(db_path) as connection:
+        for (name,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND name GLOB 'canonical_purge_*'"
+        ).fetchall():
+            connection.execute(f"DROP TRIGGER {name}")
+        connection.execute("DROP TABLE IF EXISTS canonical_purge_fence")
         connection.execute("DROP TABLE first_link_rebaseline_commit")
         connection.execute(
             """
@@ -1497,6 +1509,12 @@ def test_authenticated_complete_cleanup_rejects_ambiguous_legacy_marker(
         _scope("profile-server", "scope-server", ScopeKind.GLOBAL),
     )
     with sqlite3.connect(db_path) as connection:
+        for (name,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND name GLOB 'canonical_purge_*'"
+        ).fetchall():
+            connection.execute(f"DROP TRIGGER {name}")
+        connection.execute("DROP TABLE IF EXISTS canonical_purge_fence")
         connection.execute("DROP TABLE first_link_rebaseline_commit")
         connection.execute(
             """

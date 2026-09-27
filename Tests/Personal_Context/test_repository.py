@@ -687,6 +687,12 @@ def test_v1_repository_migrates_atomically_and_preserves_encrypted_objects(
 
     # Exact Task-24400 storage shape: schema v1 predates the local Undo table.
     with sqlite3.connect(db_path) as connection:
+        for (name,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND name GLOB 'canonical_purge_*'"
+        ).fetchall():
+            connection.execute(f"DROP TRIGGER {name}")
+        connection.execute("DROP TABLE canonical_purge_fence")
         connection.execute("DROP TABLE local_undo")
         connection.execute("DROP TABLE local_record_links")
         connection.execute(
@@ -719,6 +725,12 @@ def test_v5_repository_adds_explicit_unlinked_workspace_state(
     original.close()
 
     with sqlite3.connect(db_path) as connection:
+        for (name,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND name GLOB 'canonical_purge_*'"
+        ).fetchall():
+            connection.execute(f"DROP TRIGGER {name}")
+        connection.execute("DROP TABLE canonical_purge_fence")
         connection.execute("DROP TABLE local_unlinked_scopes")
         connection.execute(
             "UPDATE personal_context_schema SET version = 5 WHERE singleton = 1"
@@ -770,7 +782,8 @@ def test_repeated_reads_close_every_operation_connection(
             self.closed = True
             super().close()
 
-    def tracked_connect(_owner_id, database, **kwargs):
+    def tracked_connect(_owner_id, database, *, must_exist=False, **kwargs):
+        assert must_exist is False
         connection = sqlite3.connect(database, factory=TrackingConnection, **kwargs)
         opened.append(connection)
         return connection

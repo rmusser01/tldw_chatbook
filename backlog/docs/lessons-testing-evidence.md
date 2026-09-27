@@ -16504,3 +16504,11 @@ the artifact, before claiming the engine works. For a new provider in an
 existing pipeline, drive one request through the real admission and
 persistence layers: both defects above lived in code the provider's own tests
 never touched.
+
+## Immutable purge fences must cover SQLite replacement, not only UPDATE/DELETE (TASK-33000.8, 2026-09-27)
+
+**Incident.** Canonical schema-9 purge fences had UPDATE and DELETE guards, but an independent review found that REPLACE and INSERT OR REPLACE substituted the receipt/generation when recursive_triggers was off (SQLite's default). The four-case regression produced two missing-refusal failures with that setting and two passing controls with recursive triggers on. A BEFORE INSERT guard when a fence exists fixes both replacement forms without relying on a connection-local setting; the original authenticated receipt still completes recovery afterward.
+
+**What to do.** Test persistent immutability against all replacement forms with recursive triggers both off and on. UPDATE/DELETE coverage alone cannot prove it. Keep duplicate recovery idempotent by checking existing exact identity before inserting, not by replacing the authority row.
+
+The same checkpoint's legacy-NULL inventory test initially failed during setup: fresh first-link rows require a key-record ID. The real v7-to-v8 migration adds a nullable column. Rebuilding that historical shape and reopening through the actual migration produced the intended missing-refusal RED (1 failure, 5.41s), then all 13 inventory/guard controls passed. Do not count fixture errors as behavioral RED, or weaken fresh constraints to model legacy state. Before erasing a last recovery-key reference, compare it with authenticated custody inventory; a structurally complete journal flag alone does not cover an unknown owner reference.

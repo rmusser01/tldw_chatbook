@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
@@ -45,11 +45,17 @@ from .key_protector import (
     ProfileKeyProtector,
     ProfileLockedError,
 )
-from .purge_models import PersonalContextOwner
+from .lifecycle import PersonalContextLifecycle, PersonalContextPurgeFenced
+from .purge_journal import PurgeJournalError, PurgeJournalVerifier
+from .purge_models import (
+    PURGE_JOURNAL_PHASES,
+    PersonalContextOwner,
+    PersonalContextPurgeJournal,
+)
 from .repository_models import QuarantineEntry
 from .runtime_policy import GLOBAL_POLICY_ID
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 _ENVELOPE_SCHEMA_VERSION = 1
 _WRAP_NONCE_BYTES = 12
 _PEER_ENVELOPE = "chatbook-local-v1"
@@ -67,6 +73,60 @@ _PROFILE_CONTENT_TABLES = (
     "encrypted_objects",
     "quarantine",
 )
+_PURGE_CONTENT_TABLES = (
+    *_PROFILE_CONTENT_TABLES,
+    "first_link_freeze",
+    "first_link_rebaseline_commit",
+)
+_CANONICAL_PURGE_FENCE_SCHEMA = """
+    CREATE TABLE canonical_purge_fence (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        profile_id TEXT NOT NULL,
+        source_generation INTEGER NOT NULL CHECK (source_generation >= 0),
+        target_generation INTEGER NOT NULL CHECK (target_generation > source_generation),
+        journal_identity TEXT NOT NULL
+    )
+    """
+
+
+def _canonical_purge_triggers() -> dict[str, str]:
+    """Keep baseline SQL writers fenced, including creation and first-link state."""
+
+    result = {}
+    # Identifiers below come only from the fixed canonical owner's table inventory.
+    for table in (*_PURGE_CONTENT_TABLES, "profile_meta"):
+        for operation in ("INSERT", "UPDATE"):
+            name = f"canonical_purge_{table}_{operation.lower()}"
+            predicate = "EXISTS (SELECT 1 FROM canonical_purge_fence)"
+            if table == "profile_meta" and operation == "UPDATE":
+                predicate += (
+                    " AND NOT EXISTS (SELECT 1 FROM canonical_purge_fence f "
+                    "WHERE OLD.profile_id = f.profile_id AND OLD.destroyed = 0 "
+                    "AND OLD.purge_generation = f.source_generation "
+                    "AND NEW.profile_id = f.profile_id AND NEW.destroyed = 1 "
+                    "AND NEW.purge_generation = f.target_generation "
+                    "AND NEW.current_manifest_version = '')"
+                )
+            result[name] = (
+                f"CREATE TRIGGER {name} BEFORE {operation} ON {table} "
+                f"WHEN {predicate} BEGIN "
+                "SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END"
+            )
+    for table, operation in (
+        ("profile_meta", "DELETE"),
+        ("canonical_purge_fence", "INSERT"),
+        ("canonical_purge_fence", "UPDATE"),
+        ("canonical_purge_fence", "DELETE"),
+    ):
+        name = f"canonical_purge_{table}_{operation.lower()}"
+        result[name] = (
+            f"CREATE TRIGGER {name} BEFORE {operation} ON {table} "  # nosec B608
+            "WHEN EXISTS (SELECT 1 FROM canonical_purge_fence) BEGIN "
+            "SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END"
+        )
+    return result
+
+
 _FIRST_LINK_WRITE_PLAN: ContextVar[str | None] = ContextVar(
     "personal_context_first_link_write_plan", default=None
 )
@@ -358,6 +418,8 @@ _SCHEMA_STATEMENTS = (
     """,
     _FIRST_LINK_REBASELINE_SCHEMA,
     "CREATE INDEX quarantine_object_idx ON quarantine(object_type, object_id, version_id)",
+    _CANONICAL_PURGE_FENCE_SCHEMA,
+    *_canonical_purge_triggers().values(),
 )
 
 
@@ -418,6 +480,7 @@ class PersonalContextRepository:
             + hashlib.sha256(os.fsencode(str(self.db_path.absolute()))).hexdigest()
         )
         self._keys: ProfileKeyMaterial | None = None
+        self._purge_recovery_only = False
         self._bound_identity: tuple[str, int, int] | None = None
         self._owner_binding_ready = False
         # Resolve the fixed durable owner, never the app's optional Sync fallback.
@@ -477,7 +540,7 @@ class PersonalContextRepository:
                     key_version=int(versions[0]),
                 )
             self._lifecycle.assert_admissible(owner)
-            with self._transaction() as connection:
+            with self._transaction(full_durability=True) as connection:
                 still_new = self._inspect_schema(connection)
                 if (
                     still_new != is_new
@@ -540,6 +603,7 @@ class PersonalContextRepository:
             "personal_context.repository",
             self.db_path,
             isolation_level=None,
+            must_exist=self._purge_recovery_only,
         )
         try:
             connection.row_factory = sqlite3.Row
@@ -686,7 +750,17 @@ class PersonalContextRepository:
         if len(rows) != 1 or rows[0]["singleton"] != 1:
             raise RepositorySchemaError("Personal Context schema marker is invalid.")
         version = rows[0]["version"]
-        if version not in {1, 2, 3, 4, 5, 6, 7, SCHEMA_VERSION}:
+        if type(version) is not int or version not in {
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            SCHEMA_VERSION,
+        }:
             raise RepositorySchemaError(
                 f"Unsupported Personal Context schema version: {version!r}."
             )
@@ -702,6 +776,13 @@ class PersonalContextRepository:
         }
         if not v1_expected.issubset(tables):
             raise RepositorySchemaError("Personal Context schema is incomplete.")
+        if version == SCHEMA_VERSION:
+            self._verify_purge_schema(connection)
+            if (
+                not self._purge_recovery_only
+                and connection.execute("SELECT 1 FROM canonical_purge_fence").fetchone()
+            ):
+                raise PersonalContextPurgeFenced()
         if not migrate:
             return False
         if version == 1:
@@ -802,6 +883,11 @@ class PersonalContextRepository:
                     "ALTER TABLE first_link_rebaseline_commit "
                     "ADD COLUMN target_key_record_id TEXT"
                 )
+            version = 8
+        if version == 8:
+            connection.execute(_CANONICAL_PURGE_FENCE_SCHEMA)
+            for statement in _canonical_purge_triggers().values():
+                connection.execute(statement)
             version = SCHEMA_VERSION
         connection.execute(
             "UPDATE personal_context_schema SET version = ? WHERE singleton = 1",
@@ -829,6 +915,180 @@ class PersonalContextRepository:
             (SCHEMA_VERSION,),
         )
 
+    @staticmethod
+    def _verify_purge_schema(connection: sqlite3.Connection) -> None:
+        """Reject newer markers with missing or modified durable owner guards."""
+
+        table = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'canonical_purge_fence'"
+        ).fetchone()
+        triggers = {
+            row[0]: row[1]
+            for row in connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' "
+                "AND name GLOB 'canonical_purge_*'"
+            )
+        }
+        if (
+            table is None
+            or table[0].strip() != _CANONICAL_PURGE_FENCE_SCHEMA.strip()
+            or any(
+                triggers.get(name) != sql
+                for name, sql in _canonical_purge_triggers().items()
+            )
+        ):
+            raise PurgeJournalError()
+
+    @staticmethod
+    def _set_full_durability(connection: sqlite3.Connection) -> None:
+        """Require checked FULL outside SQL before a control transaction starts."""
+
+        if connection.in_transaction:
+            raise PurgeJournalError()
+        connection.execute("PRAGMA synchronous = FULL")
+        if connection.execute("PRAGMA synchronous").fetchone()[0] != 2:
+            raise PurgeJournalError()
+
+    @classmethod
+    def for_server_purge(
+        cls,
+        *,
+        owner: PersonalContextOwner,
+        lifecycle: PersonalContextLifecycle,
+        journal_verifier: PurgeJournalVerifier,
+    ) -> PersonalContextRepository:
+        """Compose keyless recovery only; do not bootstrap or open canonical SQL.
+
+        Authority is reloaded on each control operation while the service holds
+        the same lifecycle. No ordinary operation or key custody is available.
+        """
+
+        if (
+            not isinstance(owner, PersonalContextOwner)
+            or not isinstance(lifecycle, PersonalContextLifecycle)
+            or not isinstance(journal_verifier, PurgeJournalVerifier)
+            or journal_verifier._lifecycle is not lifecycle
+        ):
+            raise PurgeJournalError()
+        repository = cls.__new__(cls)
+        repository.db_path = Path(owner.canonical_db_path)
+        repository._owner = owner
+        repository._lifecycle = lifecycle
+        repository._purge_verifier = journal_verifier
+        repository._purge_recovery_only = True
+        repository._keys = None
+        return repository
+
+    @contextmanager
+    def _server_purge_transaction(
+        self, journal: PersonalContextPurgeJournal
+    ) -> Iterator[sqlite3.Connection]:
+        """Reverify committed proof before SQL, keeping one exclusive guard."""
+
+        if (
+            not self._purge_recovery_only
+            or not isinstance(journal, PersonalContextPurgeJournal)
+            or journal.receipt.binding.owner != self._owner
+        ):
+            raise PurgeJournalError()
+        with self._lifecycle.mutation(self._owner):
+            committed = self._purge_verifier.require_committed(
+                journal.receipt, allowed_phases=PURGE_JOURNAL_PHASES
+            )
+            if committed != journal:
+                raise PurgeJournalError()
+            with closing(self._connect()) as connection:
+                self._set_full_durability(connection)
+                connection.execute("BEGIN IMMEDIATE")
+                try:
+                    if self._inspect_schema(connection):
+                        raise PurgeJournalError()
+                    yield connection
+                    connection.commit()
+                    self._truncate_wal_if_possible(connection)
+                except BaseException:
+                    connection.rollback()
+                    raise
+
+    @staticmethod
+    def _server_purge_identity(journal: PersonalContextPurgeJournal) -> tuple:
+        """Bind the persisted fence to the full verified immutable receipt."""
+
+        return (
+            journal.receipt.binding.profile_id,
+            journal.receipt.binding.linked_generation,
+            journal.receipt.purge_generation,
+            hashlib.sha256(canonical_json_bytes(asdict(journal.receipt))).hexdigest(),
+        )
+
+    def _check_server_purge_owner(
+        self, connection: sqlite3.Connection, journal: PersonalContextPurgeJournal
+    ) -> tuple | None:
+        """Compare exact source or already-cleaned identity inside destination SQL."""
+
+        expected = self._server_purge_identity(journal)
+        fence = connection.execute(
+            "SELECT profile_id, source_generation, target_generation, journal_identity "
+            "FROM canonical_purge_fence WHERE singleton = 1"
+        ).fetchone()
+        if fence is not None and tuple(fence) != expected:
+            raise PurgeJournalError()
+        identity = self._canonical_identity(connection)
+        source = (expected[0], expected[1], 0)
+        removed = (expected[0], expected[2], 1)
+        if identity != source and not (fence is not None and identity == removed):
+            raise PurgeJournalError()
+        # Do not erase an owner's last recovery-key reference before inventory.
+        inventoried = {
+            (
+                target.binding.profile_id,
+                target.binding.linked_generation,
+                target.binding.integrity_key_id,
+                target.binding.key_record_id,
+            )
+            for target in journal.custody_targets
+            if target.binding is not None
+        }
+        markers = connection.execute(
+            "SELECT target_profile_id, target_purge_generation, "
+            "target_integrity_key_id, target_key_record_id "
+            "FROM first_link_rebaseline_commit"
+        )
+        if any(tuple(marker) not in inventoried for marker in markers):
+            raise PurgeJournalError()
+        return None if fence is None else tuple(fence)
+
+    def fence_server_purge(self, *, journal: PersonalContextPurgeJournal) -> None:
+        """Durably fence the exact committed barrier without touching content."""
+
+        with self._server_purge_transaction(journal) as connection:
+            if self._check_server_purge_owner(connection, journal) is None:
+                connection.execute(
+                    "INSERT INTO canonical_purge_fence "
+                    "(singleton, profile_id, source_generation, target_generation, "
+                    "journal_identity) VALUES (1, ?, ?, ?, ?)",
+                    self._server_purge_identity(journal),
+                )
+
+    def destroy_server_purge_content(
+        self, *, journal: PersonalContextPurgeJournal
+    ) -> None:
+        """Erase canonical owners only after an exact durable fence; never keys."""
+
+        with self._server_purge_transaction(journal) as connection:
+            if self._check_server_purge_owner(connection, journal) is None:
+                raise PurgeJournalError()
+            for table in _PURGE_CONTENT_TABLES:
+                # No caller-selected identifiers: this is the fixed owner inventory.
+                connection.execute(f"DELETE FROM {table}")  # nosec B608
+            if self._canonical_identity(connection)[2] == 0:
+                connection.execute(
+                    "UPDATE profile_meta SET destroyed = 1, purge_generation = ?, "
+                    "current_manifest_version = '' WHERE singleton = 1",
+                    (journal.receipt.purge_generation,),
+                )
+
     @contextmanager
     def _operation(self) -> Iterator[None]:
         """Authenticate before SQL and retain the cooperating installation lock.
@@ -838,6 +1098,8 @@ class PersonalContextRepository:
         inside a nested canonical transaction.
         """
 
+        if self._purge_recovery_only:
+            raise PersonalContextPurgeFenced()
         with self._lifecycle.mutation(self._owner):
             pid = os.getpid()
             if getattr(self._operation_local, "pid", None) != pid:
@@ -858,11 +1120,15 @@ class PersonalContextRepository:
                 self._operation_local.depth = depth
 
     @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
+    def _transaction(
+        self, *, full_durability: bool = False
+    ) -> Iterator[sqlite3.Connection]:
         with self._operation():
             transaction_depth = getattr(self._operation_local, "transaction_depth", 0)
             connection = self._connect()
             try:
+                if full_durability:
+                    self._set_full_durability(connection)
                 connection.execute("BEGIN IMMEDIATE")
                 self._operation_local.transaction_depth = transaction_depth + 1
                 self._assert_canonical_owner(connection)

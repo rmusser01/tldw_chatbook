@@ -34,9 +34,16 @@ from tldw_profile_core import (
 
 from .key_protector import ProfileLockedError
 from .lifecycle import (
+    PersonalContextLifecycle,
     PersonalContextLifecycleBusy,
     PersonalContextLifecycleError,
     PersonalContextPurgeFenced,
+)
+from .purge_journal import PurgeJournalError, PurgeJournalVerifier
+from .purge_models import (
+    PURGE_JOURNAL_PHASES,
+    PersonalContextOwner,
+    PersonalContextPurgeReceipt,
 )
 from .repository import (
     AgentAuthorityFence,
@@ -174,6 +181,46 @@ class PersonalContextService:
         if self._repository is None or self._locked_reason is not None:
             raise ProfileLockedError("Personal Context profile is locked.")
         return self._repository
+
+    @classmethod
+    def for_server_purge(
+        cls,
+        *,
+        owner: PersonalContextOwner,
+        lifecycle: PersonalContextLifecycle,
+        journal_verifier: PurgeJournalVerifier,
+    ) -> PersonalContextService:
+        """Compose control-only recovery from mandatory authenticated owners."""
+
+        return cls(
+            PersonalContextRepository.for_server_purge(
+                owner=owner, lifecycle=lifecycle, journal_verifier=journal_verifier
+            )
+        )
+
+    def apply_confirmed_server_purge(
+        self, receipt: PersonalContextPurgeReceipt
+    ) -> None:
+        """Fence then erase canonical content from reloaded committed authority.
+
+        No content keys, network, journal phase advancement or ACK are involved.
+        Retain lifecycle serialization across both separately durable commits.
+        """
+
+        repository = self._repository
+        if (
+            repository is None
+            or not repository._purge_recovery_only
+            or not isinstance(receipt, PersonalContextPurgeReceipt)
+            or receipt.binding.owner != repository._owner
+        ):
+            raise PurgeJournalError()
+        with repository._lifecycle.mutation(repository._owner):
+            journal = repository._purge_verifier.require_committed(
+                receipt, allowed_phases=PURGE_JOURNAL_PHASES
+            )
+            repository.fence_server_purge(journal=journal)
+            repository.destroy_server_purge_content(journal=journal)
 
     def _new_profile_id(self, label: str) -> str:
         """Issue a canonical identity for one service-owned collaborator."""
