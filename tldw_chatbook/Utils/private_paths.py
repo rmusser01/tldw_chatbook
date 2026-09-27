@@ -66,6 +66,9 @@ class PrivatePathResult:
         offender_mode: Diagnostics-only ``stat.S_IMODE`` value of the
             refusing entry, when it was stat'd; lets callers reason about
             the write bits without parsing ``offender_detail``.
+        directory_identity: Native device/inode snapshot for an opt-in durable
+            directory walk. Callers must recheck it after subsequent work;
+            this value does not retain a live descriptor or grant authority.
     """
 
     lexical_path: Path
@@ -74,6 +77,7 @@ class PrivatePathResult:
     offender_path: Path | None = None
     offender_detail: str | None = None
     offender_mode: int | None = None
+    directory_identity: tuple[int, int] | None = None
 
     @property
     def verified_private(self) -> bool:
@@ -1761,10 +1765,15 @@ def secure_private_directory(
     *,
     create: bool,
     application_owned: bool,
+    synchronize_parents: bool = False,
     _open: Callable[..., int] | None = None,
     _close: Callable[[int], None] | None = None,
 ) -> PrivatePathResult:
-    """Create or harden an application-owned directory."""
+    """Create or harden an application-owned directory.
+
+    Opt-in durability synchronizes every traversed child and its pinned parent,
+    including existing entries on retry. Unsupported durability fails closed.
+    """
 
     close = _close or _native_close
     open_options = {} if _open is None else {"_open": _open}
@@ -1777,6 +1786,14 @@ def secure_private_directory(
     if selected == Path(selected.anchor):
         raise ValueError("The filesystem root cannot be application-owned")
     if not _posix_guards_available():
+        if synchronize_parents:
+            raise PrivatePathError(
+                PrivatePathResult(
+                    selected,
+                    PrivatePathStatus.OPERATION_FAILED,
+                    reason="directory_durability_unavailable",
+                )
+            )
         if _WINDOWS_PLATFORM:
             if create:
                 selected.mkdir(parents=True, exist_ok=True)
@@ -1948,6 +1965,23 @@ def secure_private_directory(
                 if is_final and created_component:
                     created_final = True
 
+                if synchronize_parents:
+                    # Existing entries may be the result of an interrupted
+                    # earlier mkdir. Sync those too before admitting custody.
+                    os.fsync(next_fd)
+                    os.fsync(current_fd)
+                    if not _same_identity(
+                        os.fstat(next_fd),
+                        os.stat(component, dir_fd=current_fd, follow_symlinks=False),
+                    ):
+                        raise PrivatePathError(
+                            PrivatePathResult(
+                                selected,
+                                PrivatePathStatus.OPERATION_FAILED,
+                                reason="directory_publication_identity_changed",
+                            )
+                        )
+
                 old_fd = current_fd
                 current_fd = next_fd
                 transferred = True
@@ -1967,7 +2001,13 @@ def secure_private_directory(
                 else PrivatePathStatus.ALREADY_PRIVATE
             )
         )
-        return PrivatePathResult(selected, status)
+        return PrivatePathResult(
+            selected,
+            status,
+            directory_identity=(current_stat.st_dev, current_stat.st_ino)
+            if synchronize_parents
+            else None,
+        )
     except PrivatePathError:
         raise
     except OSError as exc:
@@ -1980,10 +2020,14 @@ def verify_trusted_directory(
     path: PathInput,
     *,
     allow_shared_sticky: bool,
+    synchronize_parents: bool = False,
     _close: Callable[[int], None] | None = None,
     _open: Callable[..., int] | None = None,
 ) -> PrivatePathResult:
     """Verify an existing lexical directory without creating or changing it.
+
+    Optional namespace synchronization checks durability without mkdir/chmod;
+    existing names alone do not prove a previous publication completed.
 
     Security intent — do not weaken this to make a test pass:
 
@@ -2018,6 +2062,14 @@ def verify_trusted_directory(
             raise RuntimeError("raw_source_helper_not_supported")
 
     if not _posix_guards_available():
+        if synchronize_parents:
+            raise PrivatePathError(
+                PrivatePathResult(
+                    selected,
+                    PrivatePathStatus.OPERATION_FAILED,
+                    reason="directory_durability_unavailable",
+                )
+            )
         if _WINDOWS_PLATFORM:
             if not selected.is_dir():
                 raise PrivatePathError(
@@ -2180,6 +2232,20 @@ def verify_trusted_directory(
                         )
                     )
 
+                if synchronize_parents:
+                    os.fsync(next_fd)
+                    os.fsync(current_fd)
+                    if not _trusted_directory_postcondition_holds(
+                        next_fd, current_fd, component, expected_identity=next_stat
+                    ):
+                        raise PrivatePathError(
+                            PrivatePathResult(
+                                selected,
+                                PrivatePathStatus.OPERATION_FAILED,
+                                reason="directory_publication_identity_changed",
+                            )
+                        )
+
                 old_fd = current_fd
                 current_fd = next_fd
                 transferred = True
@@ -2194,6 +2260,9 @@ def verify_trusted_directory(
             selected,
             PrivatePathStatus.TRUSTED_DIRECTORY,
             reason="trusted_existing_directory",
+            directory_identity=(current_stat.st_dev, current_stat.st_ino)
+            if synchronize_parents
+            else None,
         )
     except PrivatePathError:
         raise

@@ -77,6 +77,75 @@ def test_default_unlink_does_not_require_directory_sync(tmp_path, monkeypatch):
     assert private_paths.unlink_private_file(target) is False
 
 
+@pytest.mark.parametrize("preexisting", [True, False])
+def test_durable_directory_syncs_child_then_parent_even_on_retry(
+    tmp_path, monkeypatch, preexisting
+):
+    create_private_text(tmp_path / "admission-probe", "probe")
+    target = tmp_path / "owned" / "receipts"
+    if preexisting:
+        target.mkdir(parents=True, mode=0o700)
+    events = []
+    real_sync = os.fsync
+
+    def sync(fd):
+        metadata = os.fstat(fd)
+        events.append((metadata.st_dev, metadata.st_ino))
+        real_sync(fd)
+
+    monkeypatch.setattr(os, "fsync", sync)
+    result = secure_private_directory(
+        target, create=True, application_owned=True, synchronize_parents=True
+    )
+    child = os.stat(target)
+    parent = os.stat(target.parent)
+    assert result.verified_private
+    assert events[-2:] == [(child.st_dev, child.st_ino), (parent.st_dev, parent.st_ino)]
+
+
+def test_directory_sync_failure_does_not_become_success_on_existing_retry(
+    tmp_path, monkeypatch
+):
+    create_private_text(tmp_path / "admission-probe", "probe")
+    target = tmp_path / "receipts"
+    target.mkdir(mode=0o700)
+
+    def fail(fd):
+        raise OSError("sync failed")
+
+    monkeypatch.setattr(os, "fsync", fail)
+    with pytest.raises(PrivatePathError):
+        secure_private_directory(
+            target, create=True, application_owned=True, synchronize_parents=True
+        )
+
+
+def test_default_private_directory_does_not_require_sync(tmp_path, monkeypatch):
+    create_private_text(tmp_path / "admission-probe", "probe")
+
+    def fail(fd):
+        pytest.fail("default directory helper added a sync requirement")
+
+    monkeypatch.setattr(os, "fsync", fail)
+    assert secure_private_directory(
+        tmp_path / "ordinary", create=True, application_owned=True
+    ).verified_private
+
+
+def test_durable_directory_rejects_unverified_platform_before_creation(
+    tmp_path, monkeypatch
+):
+    create_private_text(tmp_path / "admission-probe", "probe")
+    target = tmp_path / "receipts"
+    monkeypatch.setattr(private_paths, "_posix_guards_available", lambda: False)
+    monkeypatch.setattr(private_paths, "_WINDOWS_PLATFORM", True)
+    with pytest.raises(PrivatePathError):
+        secure_private_directory(
+            target, create=True, application_owned=True, synchronize_parents=True
+        )
+    assert not target.exists()
+
+
 def test_durable_unlink_refuses_public_file(tmp_path):
     target = tmp_path / "private.keys"
     create_private_text(target, "wrapped")

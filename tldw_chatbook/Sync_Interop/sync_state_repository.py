@@ -609,6 +609,19 @@ class SyncStateRepository(BaseDB):
             raise PurgeJournalError()
         return self._purge_receipt_protector
 
+    def provision_personal_context_purge_registry(self) -> None:
+        """Explicitly initialize durable control state before profile bootstrap.
+
+        Callers own fresh-install admission and durable parent publication. This
+        is never used by existing-only discovery or missing-registry recovery.
+        """
+
+        with self._purge_control_transaction() as conn:
+            if [
+                row[0] for row in conn.execute("SELECT version FROM schema_version")
+            ] != [SYNC_STATE_SCHEMA_VERSION]:
+                raise PurgeJournalError()
+
     @contextmanager
     def _purge_control_transaction(self) -> Iterator[sqlite3.Connection]:
         from tldw_chatbook.Backup_Recovery.participants import _repository_participant
