@@ -19,9 +19,12 @@ from tldw_chatbook.Personal_Context.key_protector import (
     ProfileKeyMaterial,
     ProfileLockedError,
 )
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+    prepare_installation,
+)
 from tldw_chatbook.Personal_Context.repository import (
     ConcurrentProfileUpdateError,
-    PersonalContextRepository,
     ProfileAlreadyExistsError,
     ProfileDestroyedError,
     RepositorySchemaError,
@@ -84,6 +87,7 @@ class _FailDeleteOnceProtector(InMemoryProfileKeyProtector):
 
 def test_simultaneous_first_openers_share_the_winning_key(tmp_path) -> None:
     db_path = tmp_path / "personal-context.db"
+    prepare_installation(db_path)
     protector = _DeliberatelyRacyProtector()
     repository_module.connect_private_sqlite(
         "personal_context.repository", db_path, isolation_level=None
@@ -653,6 +657,7 @@ def test_repository_fails_closed_on_foreign_or_newer_schema(
     tmp_path, memory_protector, version
 ) -> None:
     db_path = tmp_path / "personal-context.db"
+    prepare_installation(db_path)
     connection = sqlite3.connect(db_path)
     if version == 0:
         connection.execute("CREATE TABLE foreign_owner (value TEXT)")

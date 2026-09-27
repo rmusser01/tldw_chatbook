@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from types import SimpleNamespace
 
 import pytest
@@ -38,7 +40,9 @@ from tldw_chatbook.Personal_Context.key_protector import (
     InMemoryProfileKeyProtector,
     ProfileLockedError,
 )
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.service import (
     PersonalContextSettingsSnapshot,
     PersonalContextService,
@@ -59,6 +63,9 @@ from tldw_chatbook.Widgets.Settings_Widgets.personal_context_panel import (
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.enhanced_file_picker import EnhancedFileSave
 
+
+# Real app imports bind config at collection; retain its hermetic test profile.
+pytestmark = pytest.mark.bootstrap_profile
 
 NOW = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
 
@@ -279,6 +286,23 @@ async def _wait_for_record_rows(panel, pilot, count: int) -> None:
         if len(panel.query(".personal-context-record-row")) == count:
             return
     assert len(panel.query(".personal-context-record-row")) == count
+
+
+async def _wait_for_profile_snapshot(
+    panel: PersonalContextSettingsPanel,
+    pilot,
+    predicate: Callable[[PersonalContextSettingsSnapshot], bool],
+) -> None:
+    """Wait for the mutation's follow-up reload and its UI recomposition."""
+    deadline = monotonic() + 15.0
+    while True:
+        await pilot.pause(0.02)
+        assert not panel.load_failed, "Profile snapshot reload failed"
+        if panel.snapshot is not None and predicate(panel.snapshot):
+            await pilot.pause()
+            return
+        if monotonic() >= deadline:
+            raise AssertionError("Updated profile snapshot never reached the panel")
 
 
 def test_my_profile_is_registered_in_data_privacy_and_settings_contracts() -> None:
@@ -966,8 +990,9 @@ async def test_working_context_retention_defaults_can_be_overridden_and_are_pres
         panel.query_one("#personal-context-value", Input).value = "draft"
         await pilot.pause()
         panel._save_editor()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel, pilot, lambda snapshot: len(snapshot.records) == 1
+        )
         bounded = service.settings_snapshot().records[0]
         assert bounded.expires_at == bounded.created_at + timedelta(days=30)
         assert bounded.no_expiry is False
@@ -983,8 +1008,11 @@ async def test_working_context_retention_defaults_can_be_overridden_and_are_pres
         )
         panel.query_one("#personal-context-value", Input).value = "revised"
         panel._save_editor()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel,
+            pilot,
+            lambda snapshot: snapshot.records[0].payload.value == "revised",
+        )
         preserved = service.settings_snapshot().records[0]
         assert preserved.expires_at == bounded.expires_at
 
@@ -998,7 +1026,9 @@ async def test_working_context_retention_defaults_can_be_overridden_and_are_pres
         panel.query_one("#personal-context-value", Input).value = "keep"
         panel.query_one("#personal-context-retention", Select).value = "no_expiry"
         panel._save_editor()
-        await host.workers.wait_for_complete()
+        await _wait_for_profile_snapshot(
+            panel, pilot, lambda snapshot: len(snapshot.records) == 2
+        )
         records = service.settings_snapshot().records
         forever = next(
             record for record in records if record.payload.subject == "long term"
@@ -1322,8 +1352,9 @@ async def test_profile_record_add_edit_archive_restore_and_delete_use_service(
         panel.query_one("#personal-context-subject", Input).value = "response.detail"
         panel.query_one("#personal-context-value", Input).value = "brief"
         panel._save_editor()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel, pilot, lambda snapshot: len(snapshot.records) == 1
+        )
         record = service.settings_snapshot().records[0]
         assert record.payload.value == "brief"
 
@@ -1336,8 +1367,11 @@ async def test_profile_record_add_edit_archive_restore_and_delete_use_service(
         panel.query_one("#personal-context-sync-mode", Select).value = "device_only"
         panel.query_one("#personal-context-visibility", Select).value = "user_only"
         panel._save_editor()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel,
+            pilot,
+            lambda snapshot: snapshot.records[0].payload.value == "detailed",
+        )
         record = service.settings_snapshot().records[0]
         assert record.payload.value == "detailed"
         assert record.controls.sync_mode is SyncMode.DEVICE_ONLY
@@ -1347,15 +1381,21 @@ async def test_profile_record_add_edit_archive_restore_and_delete_use_service(
             "#personal-context-settings-panel", PersonalContextSettingsPanel
         )
         panel._archive_or_restore()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel,
+            pilot,
+            lambda snapshot: snapshot.records[0].state is RecordState.ARCHIVED,
+        )
         assert service.settings_snapshot().records[0].state is RecordState.ARCHIVED
         panel = screen.query_one(
             "#personal-context-settings-panel", PersonalContextSettingsPanel
         )
         panel._archive_or_restore()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel,
+            pilot,
+            lambda snapshot: snapshot.records[0].state is RecordState.ACTIVE,
+        )
         assert service.settings_snapshot().records[0].state is RecordState.ACTIVE
 
         panel = screen.query_one(
@@ -1365,8 +1405,9 @@ async def test_profile_record_add_edit_archive_restore_and_delete_use_service(
         await pilot.pause()
         assert isinstance(host.screen, ConfirmationDialog)
         await pilot.click("#confirm-button")
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel, pilot, lambda snapshot: not snapshot.records
+        )
         assert not service.settings_snapshot().records
 
 
@@ -1427,8 +1468,11 @@ async def test_runtime_and_scope_authority_controls_show_exact_state_and_persist
             panel.query_one("#personal-context-runtime").label
         )
         panel._toggle_runtime()
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel,
+            pilot,
+            lambda snapshot: snapshot.status.state is ProfileOperationalState.DISABLED,
+        )
         assert service.status().state is ProfileOperationalState.DISABLED
 
         panel = screen.query_one(
@@ -1437,8 +1481,11 @@ async def test_runtime_and_scope_authority_controls_show_exact_state_and_persist
         authority = panel.query_one("#personal-context-authority-0", Select)
         assert authority.value == AgentAuthority.PROPOSE.value
         authority.value = AgentAuthority.READ_ONLY.value
-        await host.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_profile_snapshot(
+            panel,
+            pilot,
+            lambda snapshot: snapshot.scopes[0].authority is AgentAuthority.READ_ONLY,
+        )
         assert (
             service.get_scope_authority(service.list_scopes()[0].scope_id)
             is AgentAuthority.READ_ONLY

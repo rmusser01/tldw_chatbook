@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 
 
 def test_plaintext_never_appears_in_database_wal_or_sidecars_and_reopens(

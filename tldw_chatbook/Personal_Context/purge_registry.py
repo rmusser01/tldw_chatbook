@@ -2,7 +2,7 @@
 
 Fresh provisioning is explicit. Ordinary/recovery composition only opens an
 existing authenticated registry and never repairs it or substitutes memory.
-Production owner wiring consumes this boundary in the next Stage 2 checkpoint.
+Production repository construction consumes this boundary before content keys.
 """
 
 from __future__ import annotations

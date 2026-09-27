@@ -20,7 +20,9 @@ from tldw_chatbook.Personal_Context.export_service import (
     _decode_snapshot,
     load_recovery_export,
 )
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.service import (
     PersonalContextService,
     RecordMutation,

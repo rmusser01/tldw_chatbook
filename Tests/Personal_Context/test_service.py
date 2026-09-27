@@ -21,7 +21,9 @@ from tldw_profile_core import (
     ProposalOperation,
 )
 
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.key_protector import ProfileLockedError
 from tldw_chatbook.Personal_Context.runtime_policy import (
     AgentAuthority,

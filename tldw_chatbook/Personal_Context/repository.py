@@ -8,7 +8,7 @@ import json
 import os
 import sqlite3
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -43,9 +43,9 @@ from .key_protector import (
     ProfileKeyProtector,
     ProfileLockedError,
 )
+from .purge_models import PersonalContextOwner
 from .repository_models import QuarantineEntry
 from .runtime_policy import GLOBAL_POLICY_ID
-
 
 SCHEMA_VERSION = 8
 _ENVELOPE_SCHEMA_VERSION = 1
@@ -338,10 +338,9 @@ class PersonalContextRepository:
         key_protector: ProfileKeyProtector | None = None,
         recovery_integrity_key: bytes | None = None,
         expected_recovery_profile_id: str | None = None,
+        receipt_passphrase_provider: Callable[[], str | None] | None = None,
     ) -> None:
-        if (recovery_integrity_key is None) != (
-            expected_recovery_profile_id is None
-        ):
+        if (recovery_integrity_key is None) != (expected_recovery_profile_id is None):
             raise ValueError("link_recovery_binding_incomplete")
         if recovery_integrity_key is not None and (
             not isinstance(recovery_integrity_key, bytes)
@@ -359,62 +358,114 @@ class PersonalContextRepository:
             "personal-context:"
             + hashlib.sha256(os.fsencode(str(self.db_path.absolute()))).hexdigest()
         )
-        self._protector = key_protector or KeyringProfileKeyProtector()
         self._keys: ProfileKeyMaterial | None = None
+        # Resolve the fixed durable owner, never the app's optional Sync fallback.
+        # A missing/legacy installation requires explicit setup, not empty proof.
+        # Resolve at construction: SyncState also imports this package at startup.
+        from .purge_registry import open_purge_registry
 
-        with self._transaction() as connection:
-            is_new = self._inspect_schema(connection)
-            if is_new:
-                if recovery_integrity_key is not None:
-                    raise ProfileLockedError("No interrupted profile link is present.")
-                keys = self._protector.load_or_create(self._profile_ref)
-                self._initialize_schema(connection)
-            else:
-                meta = connection.execute(
-                    "SELECT destroyed FROM profile_meta WHERE singleton = 1"
-                ).fetchone()
-                protected_keys = (
-                    None
-                    if meta is not None and bool(meta["destroyed"])
-                    else self._protector.load(self._profile_ref)
-                )
-                keys = protected_keys
-                if recovery_integrity_key is not None:
-                    if protected_keys is None:
-                        raise ProfileLockedError(
-                            "Destroyed profile keys cannot be recovered."
-                        )
-                    versions = {
-                        int(row["key_version"])
+        self._purge_registry = open_purge_registry(
+            data_dir=self.db_path.absolute().parent,
+            canonical_db_path=self.db_path,
+            passphrase_provider=receipt_passphrase_provider,
+        )
+        self._lifecycle = self._purge_registry.lifecycle
+        owner = PersonalContextOwner(str(self.db_path), "repository-bootstrap")
+        with self._lifecycle.mutation(owner):
+            self._lifecycle.assert_admissible(owner)
+            self._protector = key_protector or KeyringProfileKeyProtector()
+            with self._transaction() as connection:
+                is_new = self._inspect_schema(connection, migrate=False)
+                state = self._bootstrap_state(connection, is_new=is_new)
+                destroyed = bool(state and state[0][3])
+                versions = (
+                    tuple(
+                        row[0]
                         for row in connection.execute(
-                            "SELECT DISTINCT key_version FROM encrypted_objects"
+                            "SELECT DISTINCT key_version FROM encrypted_objects "
+                            "ORDER BY key_version"
                         )
-                    }
-                    if len(versions) != 1:
-                        raise ProfileLockedError(
-                            "Interrupted profile link rebaseline is incomplete."
-                        )
-                    keys = ProfileKeyMaterial(
-                        encryption_key=protected_keys.encryption_key,
-                        integrity_key=recovery_integrity_key,
-                        key_version=versions.pop(),
                     )
-        self._keys = keys
-        if recovery_integrity_key is not None:
-            manifest = self.get_manifest()
-            if (
-                manifest is None
-                or manifest.profile_id != expected_recovery_profile_id
-            ):
-                self._keys = protected_keys
-                raise ProfileLockedError(
-                    "Interrupted profile link binding could not be authenticated."
+                    if not is_new and recovery_integrity_key is not None
+                    else ()
                 )
-            try:
-                self._protector.replace(self._profile_ref, keys)
-            except BaseException:
-                self._keys = protected_keys
-                raise
+            if is_new and recovery_integrity_key is not None:
+                raise ProfileLockedError("No interrupted profile link is present.")
+            # No SQLite transaction may span protected storage or passphrase I/O.
+            if is_new:
+                protected_keys = self._protector.load_or_create(self._profile_ref)
+            elif destroyed:
+                protected_keys = None
+            else:
+                protected_keys = self._protector.load(self._profile_ref)
+            keys = protected_keys
+            if recovery_integrity_key is not None:
+                if protected_keys is None:
+                    raise ProfileLockedError(
+                        "Destroyed profile keys cannot be recovered."
+                    )
+                if len(versions) != 1:
+                    raise ProfileLockedError(
+                        "Interrupted profile link rebaseline is incomplete."
+                    )
+                keys = ProfileKeyMaterial(
+                    encryption_key=protected_keys.encryption_key,
+                    integrity_key=recovery_integrity_key,
+                    key_version=int(versions[0]),
+                )
+            self._lifecycle.assert_admissible(owner)
+            with self._transaction() as connection:
+                still_new = self._inspect_schema(connection)
+                if (
+                    still_new != is_new
+                    or self._bootstrap_state(connection, is_new=still_new) != state
+                ):
+                    raise ProfileLockedError("personal_context_bootstrap_changed")
+                if is_new:
+                    self._initialize_schema(connection)
+                elif (
+                    recovery_integrity_key is not None
+                    and tuple(
+                        row[0]
+                        for row in connection.execute(
+                            "SELECT DISTINCT key_version FROM encrypted_objects ORDER BY key_version"
+                        )
+                    )
+                    != versions
+                ):
+                    raise ProfileLockedError("personal_context_bootstrap_changed")
+            self._keys = keys
+            if recovery_integrity_key is not None:
+                try:
+                    manifest = self.get_manifest()
+                    if (
+                        manifest is None
+                        or manifest.profile_id != expected_recovery_profile_id
+                    ):
+                        raise ProfileLockedError(
+                            "Interrupted profile link binding could not be authenticated."
+                        )
+                    self._lifecycle.assert_admissible(owner)
+                    self._protector.replace(self._profile_ref, keys)
+                except BaseException:
+                    self._keys = protected_keys
+                    raise
+
+    @staticmethod
+    def _bootstrap_state(
+        connection: sqlite3.Connection, *, is_new: bool
+    ) -> tuple[tuple, ...]:
+        """Capture trusted identity/generation under the owning write transaction."""
+
+        if is_new:
+            return ()
+        return tuple(
+            tuple(row)
+            for row in connection.execute(
+                "SELECT singleton, profile_id, purge_generation, destroyed, "
+                "current_manifest_version FROM profile_meta ORDER BY singleton"
+            )
+        )
 
     def _connect(self) -> sqlite3.Connection:
         """Open a new owner-checked autocommit connection for this operation."""
@@ -475,7 +526,9 @@ class PersonalContextRepository:
             ).fetchone()
         return row is not None and bool(row["destroyed"])
 
-    def _inspect_schema(self, connection: sqlite3.Connection) -> bool:
+    def _inspect_schema(
+        self, connection: sqlite3.Connection, *, migrate: bool = True
+    ) -> bool:
         tables = {
             row[0]
             for row in connection.execute(
@@ -511,6 +564,8 @@ class PersonalContextRepository:
         }
         if not v1_expected.issubset(tables):
             raise RepositorySchemaError("Personal Context schema is incomplete.")
+        if not migrate:
+            return False
         if version == 1:
             connection.execute(_LOCAL_UNDO_SCHEMA)
             connection.execute(_LOCAL_RECORD_LINK_SCHEMA)

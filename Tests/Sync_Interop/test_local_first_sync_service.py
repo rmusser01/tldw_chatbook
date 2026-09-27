@@ -26,7 +26,9 @@ from tldw_chatbook.Personal_Context.reconciliation import (
     CanonicalBootstrapSnapshot,
     build_reconciliation_plan,
 )
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.service import (
     PersonalContextService,
     RecordMutation,

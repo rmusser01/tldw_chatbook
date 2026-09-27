@@ -31,7 +31,9 @@ from tldw_chatbook.Sync_Interop.personal_context_adapter import (
 )
 from tldw_chatbook.Sync_Interop.envelope_applier import SyncEnvelopeApplier
 from tldw_chatbook.Personal_Context.key_protector import InMemoryProfileKeyProtector
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.service import (
     PersonalContextService,
     ProfileConflictError,

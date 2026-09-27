@@ -431,7 +431,9 @@ def test_lazy_runtime_repairs_exact_v7_complete_marker_before_enabling_sync(
     from tldw_chatbook.Personal_Context.key_protector import (
         InMemoryProfileKeyProtector,
     )
-    from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+    from Tests.Personal_Context.installation import (
+        ProvisionedPersonalContextRepository as PersonalContextRepository,
+    )
     from tldw_chatbook.Personal_Context.service import PersonalContextService
     from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
 

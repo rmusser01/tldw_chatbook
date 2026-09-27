@@ -1,7 +1,7 @@
 """Cooperative, installation-scoped serialization and local purge admission.
 
-These synchronous guards belong in workers, never across network awaits. They
-do not yet compose production bootstrap or provider read leases. Callers acquire
+These synchronous guards belong in workers, never across network awaits.
+Production constructors use them; provider read leases remain outstanding. Acquire
 the lifecycle guard before any owner SQL transaction and keep it through custody
 activation; recovery verifies committed authority instead of ordinary admission.
 """
@@ -38,6 +38,8 @@ if TYPE_CHECKING:
 class PersonalContextLifecycleError(ProfileLockedError):
     """Bounded failure of the locking or durable discovery boundary."""
 
+    reason_code = "personal_context_lifecycle_unavailable"
+
     def __init__(self) -> None:
         super().__init__("personal_context_lifecycle_unavailable")
 
@@ -45,8 +47,19 @@ class PersonalContextLifecycleError(ProfileLockedError):
 class PersonalContextLifecycleBusy(ProfileLockedError):
     """Retryable contention; the caller has not been admitted."""
 
+    reason_code = "personal_context_lifecycle_busy"
+
     def __init__(self) -> None:
         super().__init__("personal_context_lifecycle_busy")
+
+
+class PersonalContextPurgeFenced(ProfileLockedError):
+    """Ordinary content admission is closed by authenticated control state."""
+
+    reason_code = "personal_context_purge_fenced"
+
+    def __init__(self) -> None:
+        super().__init__(self.reason_code)
 
 
 @dataclass
@@ -248,4 +261,4 @@ class PersonalContextLifecycle:
         if generation is not None and (type(generation) is not int or generation < 0):
             raise PersonalContextLifecycleError()
         if self.committed_records(owner):
-            raise ProfileLockedError("personal_context_purge_fenced")
+            raise PersonalContextPurgeFenced()
