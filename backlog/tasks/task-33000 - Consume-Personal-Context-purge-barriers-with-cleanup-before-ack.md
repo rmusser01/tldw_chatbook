@@ -15,7 +15,7 @@ references:
 - backlog/decisions/190-personal-context-purge-receipt-custody.md
 - Docs/superpowers/specs/2026-08-28-unified-personal-context-profile-design.md
 - Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md
-updated_date: 2026-09-26 23:54
+updated_date: 2026-09-27 03:26
 ---
 
 ## Description
@@ -38,7 +38,7 @@ Let a linked Chatbook safely receive server-confirmed Personal Context deletion,
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Accepted plan/ADR-190: Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md. Stage1complete(d26d73add2;closeout742dda098d). Stage2authorized/InProgress. Custody foundationTASK-33000.1complete25e599c2ed: independently addressed receipt keys, checked native publication/durable unlink, review fixes verified.200corepasses/4nativeWindows skips,85% key-protector coverage;no new lint/security findings. Journal/lifecycle, durable directory provisioning, owner fences, authenticated inventory and cleanup gates remain outstanding. Stages3-4NotStarted/unapproved; no ACK/UI/coordinator/live cleanup. Parent runtime acceptance criteria remain unchecked.
+Accepted plan/ADR190:Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md. Stage1complete(d26d73add2;closeout742dda098d). Stage2authorized/InProgress. CustodyfoundationTASK33000.1complete25e599c2ed; control-statefoundationTASK33000.2complete, localcommitpending:sealedjournal/independentrecovery, FULL atomic Syncfence, exact inventory/phaseCAS, path-first discovery, checked schema10/baseline writer guards.373targetedpasses; independent4findings fixed/rechecked;no new lint/security findings. Durable directory provisioning, shared lifecycle/committed-journal verifier, canonical/draft fences and cleanup/key deletion/end-to-end recovery remain. Stages3-4NotStarted/unapproved; no productionACK/UI/coordinator/livecleanup. Parent runtime criteria remainunchecked.
 <!-- SECTION:PLAN:END -->
 ## Implementation Notes
 
@@ -65,6 +65,7 @@ Independent focused Stage 1 re-review completed: no remaining actionable finding
 Stage 1 implementation commit: d26d73add2 (feat(personal-context): validate purge control receipts (TASK-33000)), branch codex/chatbook-personal-context-purge. Review re-check has no remaining actionable Stage 1 findings. Plan now marks Stage 1 Complete; later stages unchanged Not Started. No push, PR, merge, production purge caller, live cleanup or ordinary ongoing sync activation. Original dirty checkout and independent memory worktree untouched. This closes only the approved Stage 1 checkpoint, not the whole task.
 2026-09-26: user authorized Stage 2 with continue. Starting custody/durability foundation as a separate reviewable child unit from clean BASE 742dda098d. Stages 3-4 remain unapproved; no ACK/UI/coordinator or live user deletion. Stage 2 will remain In Progress until its journal, lifecycle and owner cleanup requirements are verified.
 Stage2 custody checkpoint implemented/reviewed/committed25e599c2ed; childTASK-33000.1Done. Independent review3findings fixed/rechecked9passes. Final200passed/4nativeWindows skips31.37s/85%coverage. BASE comparison confirms20unchanged combined failures; standalone rawbackup55passes. No push/PR/merge/live-data deletion. ContinueStage2 with sealed journal and mandatory owner admission/fences; laterStage3ACK/UI andStage4rollout still not authorized.
+Stage2control-statechildTASK33000.2complete before localcommit:373tests pass335.78s,93%journal/96%models/89%Sync coverage. Four independentreview findings fixed and focusedrechecked; no new Ruff/Bandit findings. Actual baseline9->10/held/reopened SQL writers guarded. Exact provenance on new heads; ambiguous legacy provenance remains conservatively closed and is not deletion authority. No live cleanup, keys/canonical/drafts swept, ACK/UI composition, push/PR/merge. Next approved Stage2 work: shared lifecycle and committed-journal verifier, then owner cleanup integrations. Parent criteria remainunchecked.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

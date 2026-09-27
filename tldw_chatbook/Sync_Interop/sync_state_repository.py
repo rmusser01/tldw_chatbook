@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Mapping
+
+from tldw_profile_core.canonical import canonical_json_bytes
 
 from tldw_chatbook.Backup_Recovery.participants import (
     _core_access,
@@ -20,6 +23,20 @@ from tldw_chatbook.Backup_Recovery.participants import (
 from tldw_chatbook.DB.base_db import BaseDB
 from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
 from tldw_chatbook.DB.sql_validation import validate_column_name
+from tldw_chatbook.Personal_Context.purge_journal import (
+    PurgeJournalError,
+    PurgeReceiptProtector,
+    decode_purge_binding,
+)
+from tldw_chatbook.Personal_Context.purge_models import (
+    PURGE_JOURNAL_PHASES,
+    PersonalContextOwner,
+    PersonalContextPurgeBinding,
+    PersonalContextPurgeJournal,
+    PersonalContextPurgeJournalRecord,
+    PersonalContextPurgeReceipt,
+    purge_binding_digest,
+)
 from tldw_chatbook.runtime_policy.server_parity_models import SourceAuthority
 from tldw_chatbook.Sync_Interop.sync_state import NOTES_ORGANIZATION_DOMAINS
 
@@ -55,7 +72,7 @@ _SYNC_V2_CONFLICT_RESOLUTION_STATUSES = {
     "defer-later",
 }
 SYNC_V2_CONFLICT_REVIEW_DEFAULT_LIMIT = 100
-SYNC_STATE_SCHEMA_VERSION = 9
+SYNC_STATE_SCHEMA_VERSION = 10
 _FILTER_UNSET = object()
 _PERSONAL_CONTEXT_LINK_STATES = {
     "review_required",
@@ -101,7 +118,14 @@ class RemotePullCursorRecord:
 class SyncStateRepository(BaseDB):
     """SQLite-backed sync/mirror repository and local-first outbox."""
 
-    def __init__(self, db_path: str | Path, client_id: str = "default") -> None:
+    def __init__(
+        self,
+        db_path: str | Path,
+        client_id: str = "default",
+        *,
+        purge_receipt_protector: PurgeReceiptProtector | None = None,
+    ) -> None:
+        self._purge_receipt_protector = purge_receipt_protector
         self._memory_conn: sqlite3.Connection | None = None
         # TASK-21105: file-backed schema creation (16 DDL statements) is
         # deferred to the first connection (initialize_schema=False below);
@@ -146,18 +170,20 @@ class SyncStateRepository(BaseDB):
         default isolation level instead of ``isolation_level = None`` (the
         held-connection rule in ``Library_Ingest_Jobs_DB.py``'s module
         docstring, the store template). Every write path here relies on
-        implicit transactions: ``transaction()`` is a bare ``with conn:``
+        implicit transactions: default ``transaction()`` uses ``with conn:``
         and several write bodies are multi-statement spans ended by a
         trailing ``conn.commit()`` (``record_identity_mapping``'s mapping
         INSERT plus its per-conflict-type report INSERTs;
         ``clear_server_profile_state``'s eight DELETEs;
         ``mark_sync_v2_outbox_push_results``' paired UPDATEs). Flipping to
         autocommit would silently strip their atomicity. The degradation
-        risk is bounded: nothing issues an explicit BEGIN on these
-        connections, and only the ``:memory:`` branch HOLDS one (the
+        risk is bounded: only the ``:memory:`` branch HOLDS a connection (the
         file-backed branch opens per call). Converting this store means
         adding an explicit-BEGIN manager and auditing every commit span --
         its own task; do NOT copy this pattern into new stores.
+
+        Purge-control and fenced Sync writers explicitly BEGIN before reads;
+        control transactions additionally check FULL durability (TASK-33000.2).
         """
         if getattr(self, "is_memory_db", False):
             if self._memory_conn is None:
@@ -171,12 +197,14 @@ class SyncStateRepository(BaseDB):
                 # in-memory database; set for uniformity with the file-backed
                 # branch below (task-15465).
                 self._memory_conn.execute("PRAGMA synchronous = NORMAL")
+            self._check_supported_schema(self._memory_conn)
             return self._memory_conn
         _core_access(self)
         conn = super()._get_connection()
         _register_core_connection(self, conn)
         try:
             _core_access(self)
+            self._check_supported_schema(conn)
             conn.execute("PRAGMA foreign_keys = ON")
             conn.execute("PRAGMA journal_mode = WAL")
             # NORMAL is safe under WAL (app-crash-safe; only an OS/power crash can
@@ -200,7 +228,7 @@ class SyncStateRepository(BaseDB):
         return not self.is_memory_db
 
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
+    def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
         """Commit/rollback and retire file handles on their creating thread."""
         from tldw_chatbook.Backup_Recovery.participants import _repository_participant
 
@@ -212,6 +240,9 @@ class SyncStateRepository(BaseDB):
         with operation:
             conn = self._get_connection()
             try:
+                if immediate:
+                    conn.execute("BEGIN IMMEDIATE")
+                    self._check_supported_schema(conn)
                 with conn:
                     yield conn
             finally:
@@ -221,12 +252,11 @@ class SyncStateRepository(BaseDB):
     def _initialize_schema(self) -> None:
         # Raw connection: runs under _ensure_schema's lock (TASK-21105).
         # File-backed: one short-lived connection, closed below (:memory:
-        # keeps its shared cached connection open). The inner ``with conn``
-        # transaction block is load-bearing: _record_schema_version runs
-        # bare DML whose implicit transaction it commits -- closing without
-        # it would roll the version stamp back.
+        # keeps its shared cached connection open). Legacy column migration
+        # finishes before the separate FULL control-schema/version commit.
         conn = self._open_connection()
         try:
+            self._check_supported_schema(conn)
             with conn:
                 conn.executescript(
                     """
@@ -456,10 +486,527 @@ class SyncStateRepository(BaseDB):
                 self._ensure_sync_v2_profile_columns(conn)
                 self._ensure_sync_v2_outbox_columns(conn)
                 self._ensure_personal_context_link_columns(conn)
-                self._record_schema_version(conn)
+            self._migrate_purge_control_schema(conn)
         finally:
             if not getattr(self, "is_memory_db", False):
                 conn.close()
+
+    @staticmethod
+    def _check_supported_schema(conn: sqlite3.Connection) -> None:
+        if (
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_version'"
+            ).fetchone()
+            is None
+        ):
+            return
+        versions = [
+            row[0] for row in conn.execute("SELECT version FROM schema_version")
+        ]
+        if any(
+            type(version) is not int
+            or version < 1
+            or version > SYNC_STATE_SCHEMA_VERSION
+            for version in versions
+        ):
+            raise PurgeJournalError()
+        if SYNC_STATE_SCHEMA_VERSION in versions:
+            SyncStateRepository._verify_purge_control_schema(conn)
+
+    @staticmethod
+    def _verify_purge_control_schema(conn: sqlite3.Connection) -> None:
+        required = {
+            "personal_context_purge_journals",
+            "personal_context_purge_owner_fences",
+            "personal_context_purge_bound_scopes",
+        }
+        present = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        actual = {
+            row[0]: row[1]
+            for row in conn.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name GLOB 'purge_guard_*'"
+            )
+        }
+        if not required <= present or any(
+            actual.get(name) != sql for name, sql in _purge_fence_triggers().items()
+        ):
+            raise PurgeJournalError()
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(sync_v2_remote_heads)")
+        }
+        if not {"server_profile_id", "authenticated_principal_id"} <= columns:
+            raise PurgeJournalError()
+
+    @staticmethod
+    def _set_full_durability(conn: sqlite3.Connection) -> None:
+        if conn.in_transaction:
+            raise PurgeJournalError()
+        conn.execute("PRAGMA synchronous = FULL")
+        if conn.execute("PRAGMA synchronous").fetchone()[0] != 2:
+            raise PurgeJournalError()
+
+    def _migrate_purge_control_schema(self, conn: sqlite3.Connection) -> None:
+        triggers = _purge_fence_triggers()
+        self._set_full_durability(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._check_supported_schema(conn)
+            version = conn.execute(
+                "SELECT MAX(version) FROM schema_version"
+            ).fetchone()[0]
+            if version == SYNC_STATE_SCHEMA_VERSION:
+                self._record_schema_version(conn)
+                conn.commit()
+                return
+            columns = {
+                row[1]
+                for row in conn.execute("PRAGMA table_info(sync_v2_remote_heads)")
+            }
+            if "server_profile_id" not in columns:
+                conn.execute(
+                    "ALTER TABLE sync_v2_remote_heads ADD COLUMN server_profile_id TEXT"
+                )
+            if "authenticated_principal_id" not in columns:
+                conn.execute(
+                    "ALTER TABLE sync_v2_remote_heads ADD COLUMN authenticated_principal_id TEXT"
+                )
+            conn.execute("""CREATE TABLE personal_context_purge_journals (
+                binding_id TEXT PRIMARY KEY NOT NULL,
+                canonical_db_path TEXT NOT NULL, profile_id TEXT NOT NULL,
+                binding_json TEXT NOT NULL, receipt_hash TEXT NOT NULL,
+                purge_generation INTEGER NOT NULL CHECK(purge_generation > 0),
+                applied_at TEXT NOT NULL, phase TEXT NOT NULL,
+                inventory_complete INTEGER NOT NULL CHECK(inventory_complete IN (0,1)),
+                sealed_journal BLOB NOT NULL
+            )""")
+            conn.execute("""CREATE TABLE personal_context_purge_owner_fences (
+                canonical_db_path TEXT NOT NULL, profile_id TEXT NOT NULL,
+                purge_generation INTEGER NOT NULL CHECK(purge_generation > 0),
+                PRIMARY KEY(canonical_db_path, profile_id)
+            )""")
+            conn.execute("""CREATE TABLE personal_context_purge_bound_scopes (
+                canonical_db_path TEXT NOT NULL, profile_id TEXT NOT NULL,
+                server_profile_id TEXT NOT NULL, authenticated_principal_id TEXT NOT NULL,
+                dataset_id TEXT NOT NULL, scope_prefix TEXT NOT NULL,
+                PRIMARY KEY(canonical_db_path, profile_id, server_profile_id, authenticated_principal_id, dataset_id)
+            )""")
+            for sql in triggers.values():
+                conn.execute(sql)
+            self._record_schema_version(conn)
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+
+    def _require_purge_custody(self) -> PurgeReceiptProtector:
+        if not self.is_durable or not isinstance(
+            self._purge_receipt_protector, PurgeReceiptProtector
+        ):
+            raise PurgeJournalError()
+        return self._purge_receipt_protector
+
+    @contextmanager
+    def _purge_control_transaction(self) -> Iterator[sqlite3.Connection]:
+        from tldw_chatbook.Backup_Recovery.participants import _repository_participant
+
+        self._require_purge_custody()
+        with _repository_participant(self).operation():
+            conn = self._get_connection()
+            try:
+                self._set_full_durability(conn)
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    self._check_supported_schema(conn)
+                    yield conn
+                    conn.commit()
+                except BaseException:
+                    conn.rollback()
+                    raise
+            finally:
+                conn.close()
+
+    @staticmethod
+    def _purge_metadata(journal: PersonalContextPurgeJournal) -> dict[str, Any]:
+        binding = journal.receipt.binding
+        return {
+            "binding_id": purge_binding_digest(binding),
+            "canonical_db_path": binding.owner.canonical_db_path,
+            "profile_id": binding.profile_id,
+            "binding_json": canonical_json_bytes(asdict(binding)).decode("utf-8"),
+            "receipt_hash": hashlib.sha256(
+                canonical_json_bytes(asdict(journal.receipt))
+            ).hexdigest(),
+            "purge_generation": journal.receipt.purge_generation,
+            "applied_at": journal.applied_at,
+            "phase": journal.phase,
+            "inventory_complete": int(journal.inventory_complete),
+        }
+
+    def _purge_snapshot(
+        self,
+    ) -> tuple[
+        dict[str, tuple[dict[str, Any], PersonalContextPurgeJournal]],
+        set[tuple[str, str, int]],
+    ]:
+        custody = self._require_purge_custody()
+        with self.transaction() as conn:
+            conn.execute("BEGIN")
+            self._check_supported_schema(conn)
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT * FROM personal_context_purge_journals ORDER BY binding_id"
+                )
+            ]
+            fences = {
+                tuple(row)
+                for row in conn.execute(
+                    "SELECT canonical_db_path, profile_id, purge_generation FROM personal_context_purge_owner_fences"
+                )
+            }
+            scopes = {
+                tuple(row)
+                for row in conn.execute(
+                    "SELECT canonical_db_path, profile_id, server_profile_id, authenticated_principal_id, dataset_id, scope_prefix FROM personal_context_purge_bound_scopes"
+                )
+            }
+        result = {}
+        expected_fences = set()
+        for row in rows:
+            try:
+                binding = decode_purge_binding(json.loads(row["binding_json"]))
+                journal = custody.open(row["sealed_journal"], binding=binding)
+            except (KeyError, TypeError, ValueError):
+                raise PurgeJournalError() from None
+            if any(
+                row[name] != value
+                for name, value in self._purge_metadata(journal).items()
+            ):
+                raise PurgeJournalError()
+            fence = (
+                binding.owner.canonical_db_path,
+                binding.profile_id,
+                journal.receipt.purge_generation,
+            )
+            expected_fences.add(fence)
+            for linked in (
+                binding,
+                *(
+                    target.binding
+                    for target in journal.custody_targets
+                    if target.binding is not None
+                ),
+            ):
+                if _purge_bound_scope(linked) not in scopes:
+                    raise PurgeJournalError()
+            result[row["binding_id"]] = (row, journal)
+        if fences != expected_fences or any(
+            (scope[0], scope[1]) not in {(fence[0], fence[1]) for fence in fences}
+            for scope in scopes
+        ):
+            raise PurgeJournalError()
+        return result, fences
+
+    def list_personal_context_purge_journals(
+        self, *, owner: PersonalContextOwner
+    ) -> tuple[PersonalContextPurgeJournalRecord, ...]:
+        """Discover all profiles/bindings at the installation, never selected peer.
+
+        Validate the whole control index before filtering so corrupt index paths
+        cannot hide an old receipt. Custody I/O runs after retiring SQL readers.
+        """
+
+        if not isinstance(owner, PersonalContextOwner):
+            raise PurgeJournalError()
+        rows, _fences = self._purge_snapshot()
+        return tuple(
+            PersonalContextPurgeJournalRecord(
+                journal.receipt.binding, row["sealed_journal"]
+            )
+            for row, journal in rows.values()
+            if journal.receipt.binding.owner.canonical_db_path
+            == owner.canonical_db_path
+        )
+
+    def get_personal_context_purge_journal(
+        self, *, binding: PersonalContextPurgeBinding
+    ) -> bytes | None:
+        rows, _fences = self._purge_snapshot()
+        item = rows.get(purge_binding_digest(binding))
+        return None if item is None else item[0]["sealed_journal"]
+
+    @staticmethod
+    def _require_snapshot_unchanged(
+        conn: sqlite3.Connection, binding_id: str, previous: dict[str, Any] | None
+    ) -> None:
+        row = conn.execute(
+            "SELECT * FROM personal_context_purge_journals WHERE binding_id = ?",
+            (binding_id,),
+        ).fetchone()
+        if (None if row is None else dict(row)) != previous:
+            raise PurgeJournalError()
+
+    @staticmethod
+    def _require_owner_fence(
+        conn: sqlite3.Connection, receipt: PersonalContextPurgeReceipt
+    ) -> None:
+        owner = receipt.binding.owner
+        row = conn.execute(
+            "SELECT purge_generation FROM personal_context_purge_owner_fences WHERE canonical_db_path = ? AND profile_id = ?",
+            (owner.canonical_db_path, owner.profile_id),
+        ).fetchone()
+        if row is None or row[0] != receipt.purge_generation:
+            raise PurgeJournalError()
+
+    @staticmethod
+    def _add_purge_scope(
+        conn: sqlite3.Connection, binding: PersonalContextPurgeBinding
+    ) -> None:
+        conn.execute(
+            "INSERT OR IGNORE INTO personal_context_purge_bound_scopes VALUES (?, ?, ?, ?, ?, ?)",
+            _purge_bound_scope(binding),
+        )
+
+    def begin_personal_context_purge(
+        self, receipt: PersonalContextPurgeReceipt, *, sealed_journal: bytes
+    ) -> None:
+        """Atomically admit a protected received decision and exact owner fence."""
+
+        custody = self._require_purge_custody()
+        incoming = custody.open(sealed_journal, binding=receipt.binding)
+        if (
+            incoming.receipt != receipt
+            or incoming.phase != "received"
+            or incoming.inventory_complete
+        ):
+            raise PurgeJournalError()
+        rows, _fences = self._purge_snapshot()
+        binding_id = purge_binding_digest(receipt.binding)
+        previous = rows.get(binding_id)
+        if previous is not None and previous[1].receipt != receipt:
+            raise PurgeJournalError()
+        with self._purge_control_transaction() as conn:
+            self._require_snapshot_unchanged(
+                conn, binding_id, None if previous is None else previous[0]
+            )
+            if previous is not None:
+                self._require_owner_fence(conn, receipt)
+                return
+            owner = receipt.binding.owner
+            fence = conn.execute(
+                "SELECT purge_generation FROM personal_context_purge_owner_fences WHERE canonical_db_path = ? AND profile_id = ?",
+                (owner.canonical_db_path, owner.profile_id),
+            ).fetchone()
+            if fence is not None and fence[0] != receipt.purge_generation:
+                raise PurgeJournalError()
+            conn.execute(
+                "INSERT OR IGNORE INTO personal_context_purge_owner_fences VALUES (?, ?, ?)",
+                (owner.canonical_db_path, owner.profile_id, receipt.purge_generation),
+            )
+            metadata = self._purge_metadata(incoming)
+            conn.execute(
+                """INSERT INTO personal_context_purge_journals
+                (binding_id, canonical_db_path, profile_id, binding_json, receipt_hash,
+                 purge_generation, applied_at, phase, inventory_complete, sealed_journal)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (*metadata.values(), sealed_journal),
+            )
+            self._add_purge_scope(conn, receipt.binding)
+            # These untrusted link rows may close admission, never authorize erasure.
+            for link in conn.execute(
+                "SELECT server_profile_id, authenticated_principal_id, dataset_id FROM personal_context_link_state WHERE profile_id = ?",
+                (owner.profile_id,),
+            ):
+                server, principal, dataset = tuple(link)
+                conn.execute(
+                    "INSERT OR IGNORE INTO personal_context_purge_bound_scopes VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        owner.canonical_db_path,
+                        owner.profile_id,
+                        server,
+                        principal,
+                        dataset,
+                        _purge_scope_prefix(server, principal),
+                    ),
+                )
+
+    def complete_personal_context_purge_inventory(
+        self, *, receipt: PersonalContextPurgeReceipt, sealed_journal: bytes
+    ) -> None:
+        self._update_purge_journal(
+            receipt,
+            sealed_journal=sealed_journal,
+            expected_phase="received",
+            phase="received",
+            complete_inventory=True,
+        )
+
+    def advance_personal_context_purge(
+        self,
+        *,
+        receipt: PersonalContextPurgeReceipt,
+        expected_phase: str,
+        phase: str,
+        sealed_journal: bytes,
+    ) -> None:
+        self._update_purge_journal(
+            receipt,
+            sealed_journal=sealed_journal,
+            expected_phase=expected_phase,
+            phase=phase,
+            complete_inventory=False,
+        )
+
+    def _update_purge_journal(
+        self,
+        receipt: PersonalContextPurgeReceipt,
+        *,
+        sealed_journal: bytes,
+        expected_phase: str,
+        phase: str,
+        complete_inventory: bool,
+    ) -> None:
+        custody = self._require_purge_custody()
+        next_journal = custody.open(sealed_journal, binding=receipt.binding)
+        rows, _fences = self._purge_snapshot()
+        item = rows.get(purge_binding_digest(receipt.binding))
+        if item is None:
+            raise PurgeJournalError()
+        previous, current = item
+        if (
+            current.receipt != receipt
+            or next_journal.receipt != receipt
+            or current.applied_at != next_journal.applied_at
+            or current.phase != expected_phase
+            or next_journal.phase != phase
+        ):
+            raise PurgeJournalError()
+        if complete_inventory:
+            if (
+                current.inventory_complete
+                or not next_journal.inventory_complete
+                or phase != "received"
+            ):
+                raise PurgeJournalError()
+            if any(target.deleted for target in next_journal.custody_targets):
+                raise PurgeJournalError()
+        else:
+            if (
+                not current.inventory_complete
+                or not next_journal.inventory_complete
+                or phase not in PURGE_JOURNAL_PHASES
+                or expected_phase not in PURGE_JOURNAL_PHASES
+                or PURGE_JOURNAL_PHASES.index(phase)
+                not in {
+                    PURGE_JOURNAL_PHASES.index(expected_phase),
+                    PURGE_JOURNAL_PHASES.index(expected_phase) + 1,
+                }
+            ):
+                raise PurgeJournalError()
+            if tuple(
+                target.custody_reference for target in current.custody_targets
+            ) != tuple(
+                target.custody_reference for target in next_journal.custody_targets
+            ) or any(
+                old.deleted and not new.deleted
+                for old, new in zip(
+                    current.custody_targets, next_journal.custody_targets, strict=True
+                )
+            ):
+                raise PurgeJournalError()
+        with self._purge_control_transaction() as conn:
+            self._require_snapshot_unchanged(conn, previous["binding_id"], previous)
+            self._require_owner_fence(conn, receipt)
+            owner = receipt.binding.owner
+            owner_rows = {
+                key: raw
+                for key, (raw, known) in rows.items()
+                if known.receipt.binding.owner == owner
+            }
+            committed_owner_rows = {
+                row["binding_id"]: dict(row)
+                for row in conn.execute(
+                    "SELECT * FROM personal_context_purge_journals WHERE canonical_db_path = ? AND profile_id = ?",
+                    (owner.canonical_db_path, owner.profile_id),
+                )
+            }
+            if committed_owner_rows != owner_rows:
+                raise PurgeJournalError()
+            required_bindings = {
+                known.receipt.binding
+                for _raw, known in rows.values()
+                if known.receipt.binding.owner == owner
+            } | {
+                target.binding
+                for _raw, known in rows.values()
+                if known.receipt.binding.owner == owner
+                for target in known.custody_targets
+                if target.binding is not None
+            }
+            for link in conn.execute(
+                "SELECT * FROM personal_context_link_state WHERE profile_id = ?",
+                (owner.profile_id,),
+            ):
+                try:
+                    required_bindings.add(
+                        PersonalContextPurgeBinding(
+                            owner=owner,
+                            server_profile_id=link["server_profile_id"],
+                            authenticated_principal_id=link[
+                                "authenticated_principal_id"
+                            ]
+                            or None,
+                            authority_id=link["authority_id"],
+                            dataset_id=link["dataset_id"],
+                            device_id=link["device_id"],
+                            profile_id=link["profile_id"],
+                            integrity_key_id=link["integrity_key_id"],
+                            key_record_id=link["key_record_id"],
+                            linked_generation=link["purge_generation"],
+                        )
+                    )
+                except (TypeError, ValueError):
+                    raise PurgeJournalError() from None
+            authenticated_bindings = {receipt.binding} | {
+                target.binding
+                for target in next_journal.custody_targets
+                if target.binding is not None
+            }
+            if not required_bindings <= authenticated_bindings:
+                raise PurgeJournalError()
+            authenticated_scopes = {_purge_bound_scope(receipt.binding)} | {
+                _purge_bound_scope(target.binding)
+                for target in next_journal.custody_targets
+                if target.binding is not None
+            }
+            retained_scopes = {
+                tuple(row)
+                for row in conn.execute(
+                    "SELECT canonical_db_path, profile_id, server_profile_id, authenticated_principal_id, dataset_id, scope_prefix "
+                    "FROM personal_context_purge_bound_scopes WHERE canonical_db_path = ? AND profile_id = ?",
+                    (
+                        receipt.binding.owner.canonical_db_path,
+                        receipt.binding.profile_id,
+                    ),
+                )
+            }
+            if not retained_scopes <= authenticated_scopes:
+                raise PurgeJournalError()
+            for target in next_journal.custody_targets:
+                if target.binding is not None:
+                    self._add_purge_scope(conn, target.binding)
+            conn.execute(
+                "UPDATE personal_context_purge_journals SET phase = ?, inventory_complete = ?, sealed_journal = ? WHERE binding_id = ?",
+                (
+                    phase,
+                    int(next_journal.inventory_complete),
+                    sealed_journal,
+                    previous["binding_id"],
+                ),
+            )
 
     def record_identity_mapping(
         self,
@@ -1038,7 +1585,7 @@ class SyncStateRepository(BaseDB):
             authenticated_principal_id=authenticated_principal_id,
             workspace_scope=workspace_scope,
         )
-        with self.transaction() as conn:
+        with self.transaction(immediate=True) as conn:
             return self._enqueue_sync_v2_outbox_in_transaction(
                 conn,
                 source_scope_key=source_scope_key,
@@ -1083,7 +1630,7 @@ class SyncStateRepository(BaseDB):
             workspace_scope=workspace_scope,
         )
         now = _utc_now()
-        with self.transaction() as conn:
+        with self.transaction(immediate=True) as conn:
             outbox_entry = self._enqueue_sync_v2_outbox_in_transaction(
                 conn,
                 source_scope_key=source_scope_key,
@@ -1361,10 +1908,12 @@ class SyncStateRepository(BaseDB):
             authenticated_principal_id=authenticated_principal_id,
             workspace_scope=workspace_scope,
         )
-        with self.transaction() as conn:
+        with self.transaction(immediate=True) as conn:
             self._record_sync_v2_remote_head_in_transaction(
                 conn,
                 source_scope_key=source_scope_key,
+                server_profile_id=server_profile_id,
+                authenticated_principal_id=authenticated_principal_id,
                 dataset_id=dataset_id,
                 domain=domain,
                 object_id=object_id,
@@ -1470,7 +2019,7 @@ class SyncStateRepository(BaseDB):
         now = _utc_now()
         dispatched = 0
         retained = 0
-        with self.transaction() as conn:
+        with self.transaction(immediate=True) as conn:
             for client_envelope_id, accepted_result in sorted(accepted_by_id.items()):
                 existing = conn.execute(
                     "SELECT domain, envelope FROM sync_v2_local_outbox "
@@ -1580,6 +2129,8 @@ class SyncStateRepository(BaseDB):
                     self._record_sync_v2_remote_head_in_transaction(
                         conn,
                         source_scope_key=source_scope_key,
+                        server_profile_id=server_profile_id,
+                        authenticated_principal_id=authenticated_principal_id,
                         dataset_id=dataset_id,
                         domain=stamped.domain,
                         object_id=str(stamped.object_id),
@@ -1641,6 +2192,8 @@ class SyncStateRepository(BaseDB):
         conn: sqlite3.Connection,
         *,
         source_scope_key: str,
+        server_profile_id: str,
+        authenticated_principal_id: str | None,
         dataset_id: str,
         domain: str,
         object_id: str,
@@ -1652,14 +2205,17 @@ class SyncStateRepository(BaseDB):
             """
             INSERT INTO sync_v2_remote_heads (
                 source_scope_key, dataset_id, domain, object_id,
-                server_cursor, object_revision, payload_hash, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                server_cursor, object_revision, payload_hash, updated_at,
+                server_profile_id, authenticated_principal_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(source_scope_key, dataset_id, domain, object_id)
             DO UPDATE SET
                 server_cursor = excluded.server_cursor,
                 object_revision = excluded.object_revision,
                 payload_hash = excluded.payload_hash,
-                updated_at = excluded.updated_at
+                updated_at = excluded.updated_at,
+                server_profile_id = excluded.server_profile_id,
+                authenticated_principal_id = excluded.authenticated_principal_id
             WHERE excluded.server_cursor >= sync_v2_remote_heads.server_cursor
             """,
             (
@@ -1671,6 +2227,8 @@ class SyncStateRepository(BaseDB):
                 object_revision,
                 payload_hash,
                 _utc_now(),
+                server_profile_id,
+                _scope_value(authenticated_principal_id),
             ),
         )
 
@@ -1716,7 +2274,7 @@ class SyncStateRepository(BaseDB):
             workspace_scope=workspace_scope,
         )
         now = _utc_now()
-        with self.transaction() as conn:
+        with self.transaction(immediate=True) as conn:
             conn.execute(
                 """
                 INSERT INTO sync_v2_conflict_reviews (
@@ -2166,7 +2724,7 @@ class SyncStateRepository(BaseDB):
         )
         principal = _scope_value(authenticated_principal_id)
         now = _utc_now()
-        with self.transaction() as conn:
+        with self.transaction(immediate=True) as conn:
             current = conn.execute(
                 "SELECT state, plan_id FROM personal_context_link_state "
                 "WHERE server_profile_id = ? AND authenticated_principal_id = ?",
@@ -3378,6 +3936,81 @@ def _validate_personal_context_lineage(
             raise ValueError("personal_context_reviewed_lineage_invalid")
         normalized.append([str(part) for part in item])
     return [list(item) for item in sorted({tuple(item) for item in normalized})]
+
+
+def _purge_scope_prefix(server: str, principal: str | None) -> str:
+    return f"server:{server or 'none'}:{principal or 'none'}:"
+
+
+def _purge_bound_scope(binding: PersonalContextPurgeBinding) -> tuple[str, ...]:
+    return (
+        binding.owner.canonical_db_path,
+        binding.profile_id,
+        binding.server_profile_id,
+        _scope_value(binding.authenticated_principal_id),
+        binding.dataset_id,
+        _purge_scope_prefix(
+            binding.server_profile_id, binding.authenticated_principal_id
+        ),
+    )
+
+
+def _purge_fence_triggers() -> dict[str, str]:
+    """Guard old as well as current writers, without obstructing cleanup DELETEs.
+
+    Head/review/projection rows lack an authenticated profile ID. Close their
+    retained binding/dataset across workspaces conservatively. Outbox routing
+    can preserve explicitly unrelated profiles; absent/malformed routing cannot
+    be used to escape a closed binding.
+    """
+
+    def bound(row: str, *, head: bool = False) -> str:
+        if row not in {"OLD", "NEW"}:
+            raise ValueError("invalid purge trigger row")
+        exact = f"{row}.server_profile_id = f.server_profile_id AND {row}.authenticated_principal_id = f.authenticated_principal_id"
+        scope = exact
+        if head:
+            # Legacy heads lack account provenance. Never guess a delimiter's
+            # meaning; ambiguous legacy writes stay closed until upgraded.
+            unknown = f"({row}.server_profile_id IS NULL OR {row}.authenticated_principal_id IS NULL)"
+            prefix = f"substr({row}.source_scope_key, 1, length(f.scope_prefix)) = f.scope_prefix"
+            scope = f"(({exact}) OR ({unknown} AND {prefix}))"
+        # SQL fragments are built only from fixed internal NEW/OLD identifiers.
+        return f"EXISTS (SELECT 1 FROM personal_context_purge_bound_scopes f WHERE {scope} AND {row}.dataset_id = f.dataset_id)"  # nosec B608
+
+    def condition(table: str, row: str) -> str:
+        # This private helper is invoked only with literal NEW/OLD below.
+        profile = f"EXISTS (SELECT 1 FROM personal_context_purge_owner_fences f WHERE f.profile_id = {row}.profile_id)"  # nosec B608
+        if table == "personal_context_link_state":
+            return f"({profile} OR {bound(row)})"
+        domain = f"{row}.domain GLOB 'personal_context.*'"
+        if table == "sync_v2_local_outbox":
+            routed = f"CASE WHEN json_valid({row}.envelope) THEN json_extract({row}.envelope, '$.routing_metadata.profile_id') END"
+            known = f"EXISTS (SELECT 1 FROM personal_context_purge_owner_fences f WHERE f.profile_id = ({routed}))"  # nosec B608
+            kind = f"CASE WHEN json_valid({row}.envelope) THEN json_type({row}.envelope, '$.routing_metadata.profile_id') END"
+            missing = f"(coalesce(({kind}), '') != 'text' OR ({routed}) = '')"
+            return f"({domain} AND ({known} OR ({missing} AND {bound(row)})))"
+        return f"({domain} AND {bound(row, head=table == 'sync_v2_remote_heads')})"
+
+    result = {}
+    for table in (
+        "sync_v2_local_outbox",
+        "sync_v2_remote_heads",
+        "sync_v2_source_projection_receipts",
+        "sync_v2_conflict_reviews",
+        "personal_context_link_state",
+    ):
+        for operation in ("INSERT", "UPDATE"):
+            name = f"purge_guard_{table}_{operation.lower()}"
+            predicate = condition(table, "NEW")
+            if operation == "UPDATE":
+                predicate = f"({condition(table, 'OLD')} OR {predicate})"
+            result[name] = (
+                f"CREATE TRIGGER {name} BEFORE {operation} ON {table} "
+                f"WHEN {predicate} BEGIN "
+                "SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END"
+            )
+    return result
 
 
 def _utc_now() -> str:

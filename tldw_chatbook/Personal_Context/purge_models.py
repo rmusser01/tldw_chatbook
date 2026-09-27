@@ -6,9 +6,13 @@ requires the later committed-journal boundary and owning cleanup services.
 
 from __future__ import annotations
 
+import hashlib
 import re
-from dataclasses import dataclass, fields
+from dataclasses import asdict, dataclass, fields
+from datetime import UTC, datetime
 from pathlib import Path
+
+from tldw_profile_core.canonical import canonical_json_bytes
 
 
 def _control_text(value: str, *, maximum: int = 512) -> None:
@@ -120,3 +124,187 @@ class PersonalContextPurgeReceipt:
             raise ValueError("personal_context_purge_hash_invalid")
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", self.barrier_digest):
             raise ValueError("personal_context_purge_digest_invalid")
+
+
+PURGE_JOURNAL_PHASES = (
+    "received",
+    "canonical_removed",
+    "drafts_removed",
+    "sync_removed",
+    "keys_removed",
+    "acknowledged",
+)
+MAX_SEALED_PURGE_JOURNAL_BYTES = 1024 * 1024
+
+
+def purge_binding_digest(binding: PersonalContextPurgeBinding) -> str:
+    """Derive the stable custody/index identity from the entire exact binding."""
+
+    if not isinstance(binding, PersonalContextPurgeBinding):
+        raise TypeError("personal_context_purge_binding_invalid")
+    return hashlib.sha256(canonical_json_bytes(asdict(binding))).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class PersonalContextPurgeCustodyTarget:
+    """Authenticated owner reference, never a content key or deletion path."""
+
+    owner_kind: str
+    owner: PersonalContextOwner
+    binding: PersonalContextPurgeBinding | None = None
+    session_id: str | None = None
+    custody_reference: str = ""
+    deleted: bool = False
+
+    def __post_init__(self) -> None:
+        if self.owner_kind not in {
+            "canonical",
+            "interview",
+            "link_integrity",
+            "link_storage",
+        }:
+            raise ValueError("personal_context_purge_custody_invalid")
+        if (
+            not isinstance(self.owner, PersonalContextOwner)
+            or type(self.deleted) is not bool
+        ):
+            raise ValueError("personal_context_purge_custody_invalid")
+        if self.owner_kind.startswith("link_"):
+            if (
+                not isinstance(self.binding, PersonalContextPurgeBinding)
+                or self.binding.owner != self.owner
+                or self.session_id is not None
+            ):
+                raise ValueError("personal_context_purge_custody_invalid")
+        elif self.binding is not None:
+            raise ValueError("personal_context_purge_custody_invalid")
+        if self.owner_kind == "interview":
+            _control_text(self.session_id)
+        elif self.session_id is not None:
+            raise ValueError("personal_context_purge_custody_invalid")
+        identity = {
+            "owner_kind": self.owner_kind,
+            "owner": asdict(self.owner),
+            "binding": None if self.binding is None else asdict(self.binding),
+            "session_id": self.session_id,
+        }
+        reference = (
+            "personal-context-purge-custody-v1:"
+            + hashlib.sha256(canonical_json_bytes(identity)).hexdigest()
+        )
+        if type(self.custody_reference) is not str or (
+            self.custody_reference and self.custody_reference != reference
+        ):
+            raise ValueError("personal_context_purge_custody_invalid")
+        object.__setattr__(self, "custody_reference", reference)
+
+
+@dataclass(frozen=True, slots=True)
+class PersonalContextPurgeJournal:
+    """Content-free exact-barrier decision and fixed cleanup inventory."""
+
+    receipt: PersonalContextPurgeReceipt
+    applied_at: str
+    phase: str = "received"
+    inventory_complete: bool = False
+    custody_targets: tuple[PersonalContextPurgeCustodyTarget, ...] = ()
+    attention_code: str | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.receipt, PersonalContextPurgeReceipt)
+            or self.phase not in PURGE_JOURNAL_PHASES
+            or type(self.inventory_complete) is not bool
+        ):
+            raise ValueError("personal_context_purge_journal_invalid")
+        _control_text(self.applied_at, maximum=64)
+        try:
+            applied_at = datetime.fromisoformat(self.applied_at)
+            if applied_at.tzinfo is None or applied_at.utcoffset() is None:
+                raise ValueError
+        except ValueError:
+            raise ValueError("personal_context_purge_journal_invalid") from None
+        object.__setattr__(self, "applied_at", applied_at.astimezone(UTC).isoformat())
+        if self.attention_code is not None and (
+            type(self.attention_code) is not str
+            or re.fullmatch(r"[a-z][a-z0-9_]{0,127}", self.attention_code) is None
+        ):
+            raise ValueError("personal_context_purge_attention_invalid")
+        if type(self.custody_targets) is not tuple or len(self.custody_targets) > 512:
+            raise ValueError("personal_context_purge_inventory_invalid")
+        if any(
+            not isinstance(target, PersonalContextPurgeCustodyTarget)
+            or target.owner != self.receipt.binding.owner
+            for target in self.custody_targets
+        ):
+            raise ValueError("personal_context_purge_inventory_invalid")
+        references = [target.custody_reference for target in self.custody_targets]
+        if len(references) != len(set(references)):
+            raise ValueError("personal_context_purge_inventory_invalid")
+        if not self.inventory_complete:
+            if self.phase != "received" or self.custody_targets:
+                raise ValueError("personal_context_purge_inventory_incomplete")
+            return
+        if (
+            sum(target.owner_kind == "canonical" for target in self.custody_targets)
+            != 1
+        ):
+            raise ValueError("personal_context_purge_inventory_invalid")
+        links = {self.receipt.binding}
+        links.update(
+            target.binding
+            for target in self.custody_targets
+            if target.binding is not None
+        )
+        for link in links:
+            if link.linked_generation >= self.receipt.purge_generation or {
+                target.owner_kind
+                for target in self.custody_targets
+                if target.binding == link
+            } != {"link_integrity", "link_storage"}:
+                raise ValueError("personal_context_purge_inventory_invalid")
+        if self.phase in {"keys_removed", "acknowledged"} and not all(
+            target.deleted for target in self.custody_targets
+        ):
+            raise ValueError("personal_context_purge_keys_pending")
+
+
+@dataclass(frozen=True, slots=True)
+class PersonalContextPurgeJournalRecord:
+    """Untrusted discovery metadata requiring sealed authentication before use."""
+
+    binding: PersonalContextPurgeBinding
+    sealed_journal: bytes
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.binding, PersonalContextPurgeBinding)
+            or type(self.sealed_journal) is not bytes
+            or not 0 < len(self.sealed_journal) <= MAX_SEALED_PURGE_JOURNAL_BYTES
+        ):
+            raise ValueError("personal_context_purge_journal_invalid")
+
+
+@dataclass(frozen=True, slots=True)
+class PersonalContextPurgeResult:
+    """Bounded, content-free recovery status for the later coordinator."""
+
+    state: str
+    generation: int | None = None
+    reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.state not in {
+            "no_barrier",
+            "retry_required",
+            "acknowledged",
+            "attention_required",
+        }:
+            raise ValueError("personal_context_purge_result_invalid")
+        if self.generation is not None:
+            _control_integer(self.generation, minimum=1)
+        if self.reason is not None and (
+            type(self.reason) is not str
+            or re.fullmatch(r"[a-z][a-z0-9_]{0,127}", self.reason) is None
+        ):
+            raise ValueError("personal_context_purge_result_invalid")
