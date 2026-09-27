@@ -418,6 +418,8 @@ class PersonalContextRepository:
             + hashlib.sha256(os.fsencode(str(self.db_path.absolute()))).hexdigest()
         )
         self._keys: ProfileKeyMaterial | None = None
+        self._bound_identity: tuple[str, int, int] | None = None
+        self._owner_binding_ready = False
         # Resolve the fixed durable owner, never the app's optional Sync fallback.
         # A missing/legacy installation requires explicit setup, not empty proof.
         # Resolve at construction: SyncState also imports this package at startup.
@@ -496,6 +498,9 @@ class PersonalContextRepository:
                 ):
                     raise ProfileLockedError("personal_context_bootstrap_changed")
             self._keys = keys
+            with closing(self._connect()) as connection:
+                self._bound_identity = self._canonical_identity(connection)
+            self._owner_binding_ready = True
             if recovery_integrity_key is not None:
                 try:
                     manifest = self.get_manifest()
@@ -549,6 +554,76 @@ class PersonalContextRepository:
         except BaseException:
             connection.close()
             raise
+
+    @staticmethod
+    def _canonical_identity(
+        connection: sqlite3.Connection,
+    ) -> tuple[str, int, int] | None:
+        """Read the owning database's bounded empty/active/removed identity."""
+
+        rows = connection.execute(
+            "SELECT singleton, profile_id, purge_generation, destroyed "
+            "FROM profile_meta"
+        ).fetchall()
+        if not rows:
+            return None
+        row = rows[0]
+        if (
+            len(rows) != 1
+            or row["singleton"] != 1
+            or not isinstance(row["profile_id"], str)
+            or not row["profile_id"]
+            or type(row["purge_generation"]) is not int
+            or row["purge_generation"] < 0
+            or type(row["destroyed"]) is not int
+            or row["destroyed"] not in (0, 1)
+        ):
+            raise ProfileLockedError("personal_context_owner_invalid")
+        return row["profile_id"], row["purge_generation"], row["destroyed"]
+
+    def _assert_canonical_owner(self, connection: sqlite3.Connection) -> None:
+        """Reject stale cached identity or keys without adopting their successor."""
+
+        if not self._owner_binding_ready:
+            return
+        try:
+            identity = self._canonical_identity(connection)
+            if identity != self._bound_identity and self._bound_identity is not None:
+                if (
+                    identity is not None
+                    and identity[2]
+                    and identity[0] == self._bound_identity[0]
+                ):
+                    raise ProfileDestroyedError(
+                        "The Personal Context profile was destroyed."
+                    )
+                raise ProfileLockedError("personal_context_owner_stale")
+            if identity is None or identity[2]:
+                if identity != self._bound_identity:
+                    raise ProfileLockedError("personal_context_owner_stale")
+                return
+            row = connection.execute(
+                "SELECT encrypted_objects.* FROM profile_meta "
+                "JOIN encrypted_objects ON object_type = 'manifest' "
+                "AND object_id = profile_id AND version_id = current_manifest_version "
+                "WHERE singleton = 1"
+            ).fetchone()
+            if row is None:
+                raise ProfileLockedError("The profile manifest is unavailable.")
+            manifest = ProfileManifest.model_validate_json(self._decrypt_row(row))
+            if (manifest.profile_id, manifest.purge_generation) != identity[:2]:
+                raise ProfileLockedError("personal_context_owner_invalid")
+            if self._bound_identity is None:
+                # Empty first-openers share only the authenticated winning key epoch.
+                self._bound_identity = identity
+        except ProfileDestroyedError:
+            self._keys = None
+            raise
+        except (ProfileLockedError, ProfileIntegrityError, ValidationError) as exc:
+            self._keys = None
+            raise ProfileLockedError(
+                "personal_context_owner_stale_or_unverifiable"
+            ) from exc
 
     def _iter_head_rows(self, object_type: str) -> Iterator[sqlite3.Row]:
         """Yield one complete head set through bounded, stable keyset pages."""
@@ -758,9 +833,9 @@ class PersonalContextRepository:
     def _operation(self) -> Iterator[None]:
         """Authenticate before SQL and retain the cooperating installation lock.
 
-        Reentry always checks lifecycle holder identity first. Only an active
-        same-instance/thread scope skips receipt I/O, which may call key custody
-        and therefore must never run inside a nested canonical transaction.
+        Same-holder reentry may contain another owner's committed replacement.
+        Recheck admission outside canonical SQL; custody I/O must never run
+        inside a nested canonical transaction.
         """
 
         with self._lifecycle.mutation(self._owner):
@@ -768,11 +843,16 @@ class PersonalContextRepository:
             if getattr(self._operation_local, "pid", None) != pid:
                 self._operation_local.pid = pid
                 self._operation_local.depth = 0
+                self._operation_local.transaction_depth = 0
             depth = getattr(self._operation_local, "depth", 0)
-            if depth == 0:
+            transaction_depth = getattr(self._operation_local, "transaction_depth", 0)
+            if depth == 0 or transaction_depth == 0:
                 self._lifecycle.assert_admissible(self._owner)
             self._operation_local.depth = depth + 1
             try:
+                if transaction_depth == 0 and self._owner_binding_ready:
+                    with closing(self._connect()) as connection:
+                        self._assert_canonical_owner(connection)
                 yield
             finally:
                 self._operation_local.depth = depth
@@ -780,11 +860,21 @@ class PersonalContextRepository:
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
         with self._operation():
+            transaction_depth = getattr(self._operation_local, "transaction_depth", 0)
             connection = self._connect()
             try:
                 connection.execute("BEGIN IMMEDIATE")
+                self._operation_local.transaction_depth = transaction_depth + 1
+                self._assert_canonical_owner(connection)
                 yield connection
+                identity = (
+                    self._canonical_identity(connection)
+                    if self._owner_binding_ready
+                    else None
+                )
                 connection.commit()
+                if self._owner_binding_ready:
+                    self._bound_identity = identity
                 self._truncate_wal_if_possible(connection)
             except BaseException:
                 try:
@@ -793,6 +883,7 @@ class PersonalContextRepository:
                     pass
                 raise
             finally:
+                self._operation_local.transaction_depth = transaction_depth
                 connection.close()
 
     @staticmethod
