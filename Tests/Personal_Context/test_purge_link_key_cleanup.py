@@ -83,6 +83,55 @@ def destroy(authority, custodian, target):
     )
 
 
+@pytest.mark.parametrize("route", ["original", "same_config_store", "default_alias"])
+@pytest.mark.parametrize("kind", ["link_integrity", "link_storage"])
+@pytest.mark.parametrize("swept", [False, True])
+def test_native_link_custody_refuses_before_io_even_after_source_loss(
+    control, monkeypatch, route, kind, swept
+):
+    monkeypatch.setattr(
+        custody_module, "is_secure_keyring_backend", lambda _backend: True
+    )
+    backend = Keyring()
+    owner = custody_module.KeyringPersonalContextLinkKeyCustodian(backend)
+    binding = key_binding(control[2].receipt.binding)
+    owner.stage(**binding, integrity_key=b"i" * 32)
+    owner.load_or_create_storage_key(**binding)
+    backend.set_password(
+        custody_module._KEYRING_SERVICE, custody_module._WRAPPING_KEY_NAME, "keep"
+    )
+    values = backend.values
+    original_keys = dict(values)
+    seed(control)
+    authority = commit(control)
+    if swept:
+        cleanup(control, authority)
+    target = next(t for t in authority[2].custody_targets if t.owner_kind == kind)
+    sealed = control[0].get_personal_context_purge_journal(
+        binding=control[2].receipt.binding
+    )
+    if route == "same_config_store":
+        owner._keyring = Keyring()
+    elif route == "default_alias":
+        backend.values = {}
+    with monkeypatch.context() as blocked:
+        for operation in ("get_password", "set_password", "delete_password"):
+            blocked.setattr(
+                owner._keyring,
+                operation,
+                lambda *_args: pytest.fail("native custody I/O"),
+            )
+        with pytest.raises(ProfileLockedError, match="link_key_custody_unproven"):
+            destroy(authority, owner, target)
+    assert values == original_keys
+    assert (
+        control[0].get_personal_context_purge_journal(
+            binding=control[2].receipt.binding
+        )
+        == sealed
+    )
+
+
 def test_storage_key_deletion_is_exact_and_missing_safe(control, custodian):
     owner, backend = custodian
     binding = key_binding(control[2].receipt.binding)
@@ -112,7 +161,7 @@ def test_storage_key_deletion_is_exact_and_missing_safe(control, custodian):
 
 
 def test_two_retained_bindings_recover_key_cleanup_after_link_sweep(control, custodian):
-    owner, _backend = custodian
+    owner, backend = custodian
     original = control[2].receipt.binding
     retained = replace(
         original, server_profile_id="retained-server", dataset_id="retained-dataset"
@@ -131,17 +180,32 @@ def test_two_retained_bindings_recover_key_cleanup_after_link_sweep(control, cus
     first = next(
         t for t in authority[2].custody_targets if t.owner_kind == "link_integrity"
     )
-    destroy(authority, owner, first)
+    if backend:
+        original_keys = dict(backend.values)
+        with pytest.raises(ProfileLockedError, match="link_key_custody_unproven"):
+            destroy(authority, owner, first)
+    else:
+        destroy(authority, owner, first)
     cleanup(control, authority)
     for target in authority[2].custody_targets:
         if target.binding:
-            destroy(authority, owner, target)
-            destroy(authority, owner, target)
+            for _retry in range(2):
+                if backend:
+                    with pytest.raises(
+                        ProfileLockedError, match="link_key_custody_unproven"
+                    ):
+                        destroy(authority, owner, target)
+                else:
+                    destroy(authority, owner, target)
     for link in (original, retained):
-        with pytest.raises(ValueError):
-            owner.load(**key_binding(link))
-        with pytest.raises(ValueError):
-            owner.load_storage_key(**key_binding(link))
+        if backend:
+            assert owner.load(**key_binding(link)) == b"i" * 32
+            assert backend.values == original_keys
+        else:
+            with pytest.raises(ValueError):
+                owner.load(**key_binding(link))
+            with pytest.raises(ValueError):
+                owner.load_storage_key(**key_binding(link))
     assert (
         control[1].open(
             control[0].get_personal_context_purge_journal(binding=original),
@@ -193,7 +257,7 @@ def test_unproved_key_deletion_is_refused(control, custodian, invalid):
     assert owner.load_storage_key(**binding) == original_storage
 
 
-def test_keyring_failure_remains_retryable_without_journal_advance(
+def test_native_keyring_recovery_remains_pending_after_backend_recovers(
     control, monkeypatch
 ):
     monkeypatch.setattr(
@@ -212,7 +276,9 @@ def test_keyring_failure_remains_retryable_without_journal_advance(
         destroy(authority, owner, target)
     assert owner.load_storage_key(**binding) == original_storage
     backend.fail_delete = False
-    destroy(authority, owner, target)
+    with pytest.raises(ProfileLockedError, match="link_key_custody_unproven"):
+        destroy(authority, owner, target)
+    assert owner.load_storage_key(**binding) == original_storage
     assert (
         control[1]
         .open(
@@ -246,9 +312,9 @@ def test_another_account_cannot_lose_a_shared_dataset_device_storage_key(
 def test_key_deletion_rechecks_sql_before_keyring_io_and_holds_lifecycle(
     control, custodian, monkeypatch
 ):
-    owner, _backend = custodian
+    owner, backend = custodian
     binding = key_binding(control[2].receipt.binding)
-    owner.load_or_create_storage_key(**binding)
+    original_storage = owner.load_or_create_storage_key(**binding)
     authority = commit(control)
     target = next(
         t for t in authority[2].custody_targets if t.owner_kind == "link_storage"
@@ -261,6 +327,11 @@ def test_key_deletion_rechecks_sql_before_keyring_io_and_holds_lifecycle(
         original(**binding)
 
     monkeypatch.setattr(owner, "delete_storage_key", deletion)
+    if backend:
+        with pytest.raises(ProfileLockedError, match="link_key_custody_unproven"):
+            destroy(authority, owner, target)
+        assert owner.load_storage_key(**binding) == original_storage
+        return
     destroy(authority, owner, target)
     with pytest.raises(ValueError):
         owner.load_storage_key(**binding)
@@ -289,7 +360,9 @@ def test_shared_storage_key_is_preserved_after_other_link_row_is_gone(
 
 
 @pytest.mark.parametrize("kind", ["link_integrity", "link_storage"])
-def test_unconfirmed_keyring_deletion_cannot_report_success(control, monkeypatch, kind):
+def test_ordinary_keyring_deletion_requires_confirmed_absence(
+    control, monkeypatch, kind
+):
     monkeypatch.setattr(
         custody_module, "is_secure_keyring_backend", lambda _backend: True
     )
@@ -298,11 +371,12 @@ def test_unconfirmed_keyring_deletion_cannot_report_success(control, monkeypatch
     binding = key_binding(control[2].receipt.binding)
     owner.stage(**binding, integrity_key=b"i" * 32)
     original_storage = owner.load_or_create_storage_key(**binding)
-    authority = commit(control)
-    target = next(t for t in authority[2].custody_targets if t.owner_kind == kind)
     monkeypatch.setattr(backend, "delete_password", lambda _service, _name: None)
     with pytest.raises(ProfileLockedError):
-        destroy(authority, owner, target)
+        if kind == "link_integrity":
+            owner.delete(**binding)
+        else:
+            owner.delete_storage_key(**binding)
     assert owner.load(**binding) == b"i" * 32
     assert owner.load_storage_key(**binding) == original_storage
 
@@ -337,9 +411,9 @@ def test_shared_lifecycle_remains_held_through_keyring_io(
 ):
     from Tests.Personal_Context.test_purge_lifecycle import lifecycle
 
-    owner, _backend = custodian
+    owner, backend = custodian
     binding = key_binding(control[2].receipt.binding)
-    owner.load_or_create_storage_key(**binding)
+    original_storage = owner.load_or_create_storage_key(**binding)
     authority = commit(control)
     target = next(
         t for t in authority[2].custody_targets if t.owner_kind == "link_storage"
@@ -353,6 +427,12 @@ def test_shared_lifecycle_remains_held_through_keyring_io(
         original(**binding)
 
     monkeypatch.setattr(owner, "delete_storage_key", held)
+    if backend:
+        with pytest.raises(ProfileLockedError, match="link_key_custody_unproven"):
+            destroy(authority, owner, target)
+        assert not paused.is_set()
+        assert owner.load_storage_key(**binding) == original_storage
+        return
     with ThreadPoolExecutor(max_workers=1) as pool:
         worker = pool.submit(destroy, authority, owner, target)
         try:

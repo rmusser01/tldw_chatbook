@@ -601,6 +601,9 @@ def delete_purge_link_key(
             lifecycle=lifecycle,
             journal_verifier=journal_verifier,
         )
+        # Absence in a selected/default native store is not custody provenance.
+        if isinstance(custodian, KeyringPersonalContextLinkKeyCustodian):
+            raise ProfileLockedError("link_key_custody_unproven")
         key_binding = {
             key: getattr(binding, key)
             for key in (

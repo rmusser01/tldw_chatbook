@@ -25,12 +25,14 @@ from tldw_chatbook.Personal_Context.interview_draft_repository import (
 from tldw_chatbook.Personal_Context.key_protector import (
     InMemoryProfileKeyProtector,
     InterviewPassphraseKeyProtector,
+    KeyringProfileKeyProtector,
     ProfileLockedError,
 )
 from tldw_chatbook.Personal_Context.lifecycle import (
     PersonalContextLifecycle,
     PersonalContextLifecycleBusy,
 )
+from tldw_chatbook.Personal_Context.purge_inventory import complete_purge_inventory
 from tldw_chatbook.Personal_Context.purge_journal import (
     PurgeJournalError,
     PurgeJournalVerifier,
@@ -39,6 +41,7 @@ from tldw_chatbook.Personal_Context.purge_models import (
     PersonalContextOwner,
     PersonalContextPurgeCustodyTarget,
 )
+from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
 
 canonical = _canonical
 installation = _installation
@@ -100,6 +103,125 @@ def _recovery(case):
         owner=owner,
         lifecycle=registry.lifecycle,
         journal_verifier=verifier,
+    )
+
+
+def test_native_interview_ordinary_save_load_and_delete_still_work(canonical):
+    from Tests.Personal_Context.test_key_protector import SecureKeyring
+
+    original, _memory, registry, owner, _verifier, _barrier = _case(canonical)
+    keys = KeyringProfileKeyProtector(SecureKeyring())
+    drafts = InterviewDraftRepository(
+        original._path,
+        key_protector=keys,
+        clock=lambda: NOW,
+        owner=owner,
+        generation=0,
+        lifecycle=registry.lifecycle,
+        identity_provider=original._identity_provider,
+    )
+    for session in ("removed", "kept"):
+        drafts.save(session, {"answer": session}, expires_at=NOW + timedelta(days=1))
+    kept = keys.load(drafts._key_ref("kept"))
+    assert drafts.load("removed").payload == {"answer": "removed"}
+    drafts.delete("removed")
+    assert drafts.load("removed") is None
+    assert drafts.load("kept").payload == {"answer": "kept"}
+    assert keys.load(drafts._key_ref("kept")) == kept
+
+
+@pytest.mark.parametrize("route", ["original", "same_config_store", "default_alias"])
+@pytest.mark.parametrize(
+    "boundary", ["inventory", "composed_inventory", "fence", "sweep"]
+)
+def test_native_interview_custody_refuses_before_io_or_source_loss(
+    canonical, monkeypatch, route, boundary
+):
+    from Tests.Personal_Context.test_key_protector import SecureKeyring
+    from tldw_chatbook.Personal_Context import key_protector as keys_module
+
+    case = _case(canonical)
+    drafts, _memory, registry, owner, verifier, barrier = case
+    monkeypatch.setattr(keys_module, "is_secure_keyring_backend", lambda _backend: True)
+    backend = SecureKeyring()
+    keys = KeyringProfileKeyProtector(backend)
+    drafts._protector = keys
+    case = drafts, keys, registry, owner, verifier, barrier
+    drafts.save(
+        "native-session", {"answer": "keep"}, expires_at=NOW + timedelta(days=1)
+    )
+    values = backend.values
+    original_keys = dict(values)
+    targets = (
+        PersonalContextPurgeCustodyTarget(
+            owner_kind="interview", owner=owner, session_id="native-session"
+        ),
+    )
+    committed = _commit(
+        case,
+        targets=targets,
+        complete=boundary not in ("inventory", "composed_inventory"),
+    )
+    recovery = _recovery(case)
+    if boundary == "sweep":
+        # Old committed inventories/fences must not bypass the new refusal.
+        with sqlite3.connect(drafts._path) as connection:
+            connection.execute(
+                "INSERT INTO interview_draft_purge_fence VALUES (1, ?, ?, ?, ?, ?)",
+                recovery._purge_identity(committed),
+            )
+    with sqlite3.connect(drafts._path) as connection:
+        original_rows = connection.execute(
+            "SELECT * FROM interview_drafts ORDER BY session_id"
+        ).fetchall()
+        original_fence = connection.execute(
+            "SELECT * FROM interview_draft_purge_fence"
+        ).fetchall()
+    sealed = registry.state_repository.get_personal_context_purge_journal(
+        binding=barrier.binding
+    )
+    if route == "same_config_store":
+        keys._keyring = SecureKeyring()
+    elif route == "default_alias":
+        backend.values = {}
+    with monkeypatch.context() as blocked:
+        for operation in ("get_password", "set_password", "delete_password"):
+            blocked.setattr(
+                keys._keyring,
+                operation,
+                lambda *_args: pytest.fail("native custody I/O"),
+            )
+        with pytest.raises(ProfileLockedError, match="interview_key_custody_unproven"):
+            if boundary == "inventory":
+                recovery.purge_custody_targets(owner=owner, generation=0)
+            elif boundary == "composed_inventory":
+                canonical_recovery = PersonalContextRepository.for_server_purge(
+                    owner=owner, lifecycle=registry.lifecycle, journal_verifier=verifier
+                )
+                complete_purge_inventory(
+                    barrier, canonical=canonical_recovery, interviews=recovery
+                )
+            elif boundary == "fence":
+                recovery.fence_server_purge(journal=committed)
+            else:
+                recovery.destroy_server_purge_drafts(journal=committed)
+    with sqlite3.connect(drafts._path) as connection:
+        assert (
+            connection.execute(
+                "SELECT * FROM interview_drafts ORDER BY session_id"
+            ).fetchall()
+            == original_rows
+        )
+        assert (
+            connection.execute("SELECT * FROM interview_draft_purge_fence").fetchall()
+            == original_fence
+        )
+    assert values == original_keys
+    assert (
+        registry.state_repository.get_personal_context_purge_journal(
+            binding=barrier.binding
+        )
+        == sealed
     )
 
 

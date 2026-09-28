@@ -22,7 +22,12 @@ from tldw_profile_core.canonical import canonical_json_bytes
 from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
 
 from .crypto import ALGORITHM, NONCE_BYTES, EncryptedEnvelope, EnvelopeCipher
-from .key_protector import ProfileKeyProtector, ProfileLockedError, _new_material
+from .key_protector import (
+    KeyringProfileKeyProtector,
+    ProfileKeyProtector,
+    ProfileLockedError,
+    _new_material,
+)
 from .lifecycle import PersonalContextLifecycle
 from .purge_journal import PurgeJournalError, PurgeJournalVerifier
 from .purge_models import (
@@ -403,6 +408,9 @@ class InterviewDraftRepository:
         ):
             raise PurgeJournalError()
         with self._lifecycle.mutation(self._owner):
+            # Logical native settings do not pin the original concrete store.
+            if isinstance(self._protector, KeyringProfileKeyProtector):
+                raise ProfileLockedError("interview_key_custody_unproven")
             if (
                 self._purge_verifier.require_committed(
                     journal.receipt, allowed_phases=PURGE_JOURNAL_PHASES
@@ -435,6 +443,8 @@ class InterviewDraftRepository:
         if self._path is None:
             return ()
         with self._lifecycle.mutation(owner):
+            if isinstance(self._protector, KeyringProfileKeyProtector):
+                raise ProfileLockedError("interview_key_custody_unproven")
             try:
                 self._path.lstat()
             except FileNotFoundError:

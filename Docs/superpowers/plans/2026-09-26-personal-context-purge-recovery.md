@@ -187,6 +187,34 @@ Final qualification: 645 targeted tests passed in 1602.56s, exit 0, no pytest wa
 
 One independent review/one fix pass addressed unproved keyring routing and the incompatible opener double; no second clean-review claim. Ordinary keyring use remains available but its logical fingerprint is not a concrete-store erasure guarantee. Native custody across all owners remains an end-to-end rollout gate. Cleanup-owner composition/runtime retirement, provider/transport leases and recovery/ACK/UI/parity proof remain mandatory. Parent runtime criteria stay unchecked; Stage 2 stays In Progress and Stages 3-4 Not Started. No live-data, native-keyring/Windows, power-loss, physical-erasure, hostile-filesystem, performance or full-suite qualification is claimed.
 
+### Remaining Native Custody Refusal: TASK-33000.16
+
+**BASE:** `204faf30c2477e78c699ba50ee53d1e05f35d6d4`. Apply the existing canonical native-store ruling to interview recovery and proof-checked link-key deletion. Same logical backend settings or default aliases cannot prove the original concrete store. Ordinary native operations remain unchanged. No new backend, schema, phase, ACK or UI.
+
+**Stage 16.1: Reproduce Unproved Native Cleanup**
+**Goal:** Real-owner regressions for original, same-config replacement and default-alias stores, including old committed inventories and source-row loss.
+**Success Criteria:** RED names the missing refusal, not an import or fixture failure.
+**Tests:** Interview and link purge cleanup modules, with only external secret stores faked.
+**Status:** Complete (21 intended missing-refusal/custody-I/O RED failures, 66 deselected, 49.29s).
+
+**Stage 16.2: Refuse Native Recovery**
+**Goal:** Reject native interview inventory/fence/destruction and committed link deletion before custody I/O or source loss.
+**Success Criteria:** Sources, original keys and sealed proof survive; ordinary native use and explicit memory/real-passphrase controls still work.
+**Tests:** RED cases plus existing owner/caller regressions; update fake-native success expectations without disabling tests.
+**Status:** Complete (87 owner/custodian checks passed in 213.91s, no pytest warnings; ordinary-native control and final formatting/caller qualification follow).
+
+**Stage 16.3: Qualify Checkpoint**
+**Goal:** Targeted verification, baseline-relative Ruff/format/Bandit, compile/whitespace and scoped local commit evidence.
+**Success Criteria:** No new findings; Stage 2 remains In Progress until owner composition and runtime retirement are proved.
+**Tests:** Affected owner/custodian/inventory callers only; no full suite or actual native keyring changes.
+**Status:** In Progress
+
+Ruling: close the reproduced native-store confirmation gap before cleanup composition, using the existing ADR-190 refusal policy rather than a speculative routing adapter. This does not prove memory/passphrase interview/link provenance or qualify native erasure; those remain composition/rollout gates.
+
+Qualification: 238 affected tests passed in 481.38s across eight selected modules, exit 0, no pytest warnings. Self-review moved the existing no-op link-keyring deletion assertion to its ordinary backend boundary so the new purge refusal cannot mask it; the final link module then passed 39 checks in 37.19s. A signature-only format wrap retained identical ASTs and its two backend checks passed again in 1.63s. Runtime/interview hashes and ASTs are unchanged from the eight-module run; the final link-test AST matches the post-review run. Final four-file hashes match the static freeze. Ruff 3/3 and Bandit 9/9 current/BASE introduce no findings; named production/test scans retain five/four inherited findings and zero errors, excluding B101 only for tests. Compilation, touched formatting and whitespace checks pass. Runtime statement coverage is interview 87%, link 70%, combined 82%, not whole-repository coverage. Logs/reports: `/private/tmp/chatbook-native-custody-*`, `/private/tmp/bandit_chatbook_native_custody_*`.
+
+This is a selected-native-backend refusal checkpoint, not proof that a substituted memory/passphrase backend owned historical keys. Bind remaining interview/link custody provenance before composing deletion confirmations/runtime retirement. Native routing support, provider/transport leases, recovery/ACK/Settings and actual-peer parity evidence remain required. Stage 2 remains In Progress; Stages 3-4 remain Not Started. Only self-review is claimed for this small checkpoint; whole-branch review remains the later gate. No actual native keyring/Windows, power-loss, stronger-erasure, hostile-filesystem, performance or full-suite qualification.
+
 ### Key Deletion Confirmation Unit: TASK-33000.14
 
 **BASE:** `c146a1ff746e50fcfc7f14624e8aea691902f7aa`. Confirm keyring deletion in the existing shared protector before owner cleanup can rely on its result. No new custodian, owner execution, phase advancement or ACK.
