@@ -374,18 +374,15 @@ def test_destination_rechecks_proof_after_snapshot_before_begin(
 
 
 def test_held_dispatcher_cannot_commit_after_purge(tmp_path, monkeypatch):
-    from Tests.Personal_Context.test_purge_journal import binding, protector, receipt
+    from Tests.Personal_Context.test_purge_journal import binding, receipt
     from Tests.Sync_Interop.test_personal_context_dispatcher import (
         SCOPE,
         STORAGE_KEY,
         _dependencies,
         _dispatcher,
     )
-    from tldw_chatbook.Personal_Context.key_protector import InMemoryProfileKeyProtector
-    from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
-
-    outbox, old_store, adapter, service = _dependencies(tmp_path)
-    custody = protector(InMemoryProfileKeyProtector())
+    outbox, store, adapter, service = _dependencies(tmp_path)
+    custody = store._purge_receipt_protector
     link = replace(
         binding(
             outbox.repository.db_path,
@@ -396,18 +393,21 @@ def test_held_dispatcher_cannot_commit_after_purge(tmp_path, monkeypatch):
         integrity_key_id="pc-key-1",
         linked_generation=0,
     )
-    store = SyncStateRepository(old_store.db_path, purge_receipt_protector=custody)
     case = store, custody, journal(receipt(link)), None
     dispatcher = _dispatcher(outbox, store, adapter)
+    pending = len(outbox.list_pending())
     paused, release = threading.Event(), threading.Event()
-    original = store.enqueue_sync_v2_outbox_envelope
+    original = outbox.repository._operation
 
-    def held(**kwargs):
+    @contextmanager
+    def held():
         paused.set()
-        assert release.wait(30)
-        return original(**kwargs)
+        if not release.wait(30):
+            raise RuntimeError("staging test release timed out")
+        with original():
+            yield
 
-    monkeypatch.setattr(store, "enqueue_sync_v2_outbox_envelope", held)
+    monkeypatch.setattr(outbox.repository, "_operation", held)
     with ThreadPoolExecutor(max_workers=1) as pool:
         worker = pool.submit(
             dispatcher.dispatch_pending,
@@ -421,12 +421,13 @@ def test_held_dispatcher_cannot_commit_after_purge(tmp_path, monkeypatch):
             cleanup(case, authority)
         finally:
             release.set()
-        with pytest.raises(
-            sqlite3.IntegrityError, match="personal_context_purge_fenced"
-        ):
+        with pytest.raises(ProfileLockedError):
             worker.result(timeout=30)
     assert store.list_pending_sync_v2_outbox_envelopes(**SCOPE) == []
-    assert outbox.list_pending()
+    with sqlite3.connect(outbox.repository.db_path) as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM encrypted_outbox WHERE status='pending'"
+        ).fetchone()[0] == pending
 
 
 @pytest.mark.parametrize("operation", ["sync", "storage", "integrity"])

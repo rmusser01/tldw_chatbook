@@ -2702,7 +2702,7 @@ async def test_unlinked_workspace_edit_stays_local_until_explicitly_mapped(
         expires_at=updated.updated_at + timedelta(days=90),
     )
     profile_repository.commit_proposal(proposal)
-    sync_repository = SyncStateRepository(tmp_path / "sync-state.db")
+    sync_repository = profile_repository._lifecycle.state_repository
     sync_repository.set_sync_v2_profile_state(
         server_profile_id="server-a",
         authenticated_principal_id="user-a",
