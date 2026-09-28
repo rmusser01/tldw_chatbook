@@ -3,20 +3,19 @@ id: TASK-33000
 title: Consume Personal Context purge barriers with cleanup-before-ack
 status: In Progress
 assignee:
-  - codex
-created_date: '2026-09-26 14:11'
-updated_date: '2026-09-28 18:24'
+- codex
+created_date: 2026-09-26 14:11
+updated_date: 2026-09-28 19:55
 labels:
-  - personal-context
-  - sync
-  - privacy
+- personal-context
+- sync
+- privacy
 dependencies: []
 references:
-  - >-
-    backlog/decisions/102-personal-context-profile-authority-sync-and-encryption.md
-  - backlog/decisions/190-personal-context-purge-receipt-custody.md
-  - Docs/superpowers/specs/2026-08-28-unified-personal-context-profile-design.md
-  - Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md
+- backlog/decisions/102-personal-context-profile-authority-sync-and-encryption.md
+- backlog/decisions/190-personal-context-purge-receipt-custody.md
+- Docs/superpowers/specs/2026-08-28-unified-personal-context-profile-design.md
+- Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md
 priority: high
 ---
 
@@ -45,7 +44,6 @@ Accepted plan/ADR-190: Docs/superpowers/plans/2026-09-26-personal-context-purge-
 
 ## Implementation Notes
 
-<!-- SECTION:NOTES:BEGIN -->
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 User approved creating an isolated worktree and writing the receive-only purge implementation plan. Branch codex/chatbook-personal-context-purge starts at origin/dev c4225b5d38896adb99e992efebeaa206090cdcce. Original dirty checkout and independent memory worktree remain untouched. Existing task search found no duplicate. Task-ID sweep across refs and registered worktrees reported 32959 before choosing explicit 33000.
 
@@ -98,13 +96,12 @@ TASK-33000.13 inventory-admission checkpoint qualified from BASE4075ab82a2acfc39
 Local implementation commit ca98b5b9cbdf6e9acff348c1718cf53a518646cb contains exactly 8 scoped files. Final source hashes still match the 95-test post-review qualification; worktree clean immediately after commit. Normal commit, no hook bypass/push/PR/merge. TASK-33000.13 Done; parent remains In Progress, full runtime/parity criteria still unchecked. Tracking-only closeout follows.
 Stage2 child TASK-33000.14 verifies shared profile-key deletion confirmation: 2 intended RED missing refusals, then 87 selected tests passed and 18 post-format protector tests passed; no new scoped Ruff/Bandit diagnostics. Minimal existing link-key guard reused, self-review only; no independent whole-branch review/complete cleanup claim. Read-only disposable probe confirms canonical key-address provenance gap under lexical aliases. Mandatory next gate: prove exact canonical custody address/backend before owner cleanup composition and runtime retirement; then Stage3 provider/transport leases/recovery/ACK and Stage4 parity. Parent remains In Progress, runtime AC1-6 unchecked/AC7 unchanged, Stage2 In Progress/Stages3-4 Not Started.
 TASK-33000.14 completed/committed locally as 4a5b33519981f135d6fce194d4be1326a30e964f: shared keyring absence confirmation, six regressions/controls, 87 selected tests plus 18 post-format checks, zero new scoped static/security findings. Checkpoint only; parent/Stage2 remain In Progress, runtime AC1-6 unchecked/AC7 unchanged, Stages3-4 Not Started. No owner-composition, canonical custody-provenance fix, ACK or full-parity claim. Next: establish trustworthy canonical custody addressing, then compose cleanup and runtime retirement before Stage3 integration.
-<!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 TASK33000.15 qualified fromBASE4de8aa3252933afaafb6c16de7aac1d981e36c0d: schema10 immutable canonical custody, resolved-path references, authenticated active-legacy migration, sealed exact custody and proof-checked keyless retirement through existing owners. One review/fix pass: unproved native/default keyring routes are refused before inventory/fence/sweep, including old committed proof; ordinary use remains available but is not concrete-store erasure proof. Bootstrap route drift and opener race corrected; FULL rollback and lifecycle-held/SQL-free deletion verified. Final19module scope645passed1602.56s/exit0/no pytest warnings;36newcases,10frozen Python hashes match, no new Ruff/Bandit findings againstBASE. Combined statement coverage80%/changed executable lines93%; service whole-module72% remains a coverage limit. Named scans15runtime/12test inherited findings,0errors; nosec-node warnings retained. Scoped local commit pending. Parent/runtimeAC1-6remainunchecked/AC7checked, Stage2InProgress/3-4NotStarted. Native custody across all owners, cleanup composition/runtime retirement, provider/transport leases and recovery/ACK/UI/actual-peer parity remain gates. No native/platform/power-loss/physical-erasure/hostile-FS/performance/full-suite/full-purge claim; no push/PR/merge/live-data operation. Unrelated server work untouched; plan/ledger retained.
 
 TASK33000.15 Done/all5ACs: actual local implementation e1a663955f9eef1393f4c29f8d99b010ee3a0561,13scoped files/normal commit,645selectedpasses/no warnings/36newcases and10unchanged Python hashes; no new Ruff/Bandit findings. Keyring-native routing is refused in canonical recovery, not falsely qualified; other-owner native custody remains an end-to-end gate. ParentInProgress/runtimeAC1-6unchecked/AC7checked; Stage2InProgress/3-4NotStarted. Next mandatory cleanup-owner composition/runtime retirement, then dispatch leases and recovery/ACK/UI/actual-peer parity. Plan/ledger retained; no push/PR/merge/live-data/fullsuite/erasure claim. Existing nonblocking Git GC warnings left untouched. Tracking-only closeout follows.
-<!-- SECTION:NOTES:END -->
-
+TASK-33000.16 completed locally at 7458e7c6f6: selected-native interview/link purge now refuses unproved concrete-store custody, preserving ordinary native use. Targeted eight-module run238passed481.38s/no warnings, post-review link module39passed37.19s, two signature-only rechecks2passed1.63s. Ruff3/3 and Bandit9/9currentBASE/new0; compile/touchedformat/whitespaceclean. Self-review only; whole-branch review remains a later gate. This guard is not historical provenance if a memory/passphrase backend is substituted. Bind remaining interview/link custody before deletion confirmations/composition/runtime retirement, then provider/transport leases, recovery/ACK/Settings and real-peer parity. Stage2InProgress/3-4NotStarted, runtimeAC1-6 remain unchecked; no fullpurge/parity/native-platform/erasure/full-suite claim.
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->

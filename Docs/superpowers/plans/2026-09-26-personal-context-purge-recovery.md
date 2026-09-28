@@ -207,13 +207,15 @@ One independent review/one fix pass addressed unproved keyring routing and the i
 **Goal:** Targeted verification, baseline-relative Ruff/format/Bandit, compile/whitespace and scoped local commit evidence.
 **Success Criteria:** No new findings; Stage 2 remains In Progress until owner composition and runtime retirement are proved.
 **Tests:** Affected owner/custodian/inventory callers only; no full suite or actual native keyring changes.
-**Status:** In Progress
+**Status:** Complete (local implementation `7458e7c6f6`; child Done/all four criteria checked, parent runtime criteria unchanged).
 
 Ruling: close the reproduced native-store confirmation gap before cleanup composition, using the existing ADR-190 refusal policy rather than a speculative routing adapter. This does not prove memory/passphrase interview/link provenance or qualify native erasure; those remain composition/rollout gates.
 
 Qualification: 238 affected tests passed in 481.38s across eight selected modules, exit 0, no pytest warnings. Self-review moved the existing no-op link-keyring deletion assertion to its ordinary backend boundary so the new purge refusal cannot mask it; the final link module then passed 39 checks in 37.19s. A signature-only format wrap retained identical ASTs and its two backend checks passed again in 1.63s. Runtime/interview hashes and ASTs are unchanged from the eight-module run; the final link-test AST matches the post-review run. Final four-file hashes match the static freeze. Ruff 3/3 and Bandit 9/9 current/BASE introduce no findings; named production/test scans retain five/four inherited findings and zero errors, excluding B101 only for tests. Compilation, touched formatting and whitespace checks pass. Runtime statement coverage is interview 87%, link 70%, combined 82%, not whole-repository coverage. Logs/reports: `/private/tmp/chatbook-native-custody-*`, `/private/tmp/bandit_chatbook_native_custody_*`.
 
 This is a selected-native-backend refusal checkpoint, not proof that a substituted memory/passphrase backend owned historical keys. Bind remaining interview/link custody provenance before composing deletion confirmations/runtime retirement. Native routing support, provider/transport leases, recovery/ACK/Settings and actual-peer parity evidence remain required. Stage 2 remains In Progress; Stages 3-4 remain Not Started. Only self-review is claimed for this small checkpoint; whole-branch review remains the later gate. No actual native keyring/Windows, power-loss, stronger-erasure, hostile-filesystem, performance or full-suite qualification.
+
+TASK-33000.16 implementation committed as `7458e7c6f6`; ordinary native operations remain unchanged. No new runtime or test edits after qualification; tracking-only closeout follows. Existing Git GC warnings were left untouched. Plan and ignored execution ledger remain for the incomplete parent work.
 
 ### Key Deletion Confirmation Unit: TASK-33000.14
 
