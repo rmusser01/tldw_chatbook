@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - codex
 created_date: '2026-09-26 14:11'
-updated_date: '2026-09-28 18:21'
+updated_date: '2026-09-28 18:24'
 labels:
   - personal-context
   - sync
@@ -101,14 +101,16 @@ TASK-33000.14 completed/committed locally as 4a5b33519981f135d6fce194d4be1326a30
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 TASK33000.15 qualified fromBASE4de8aa3252933afaafb6c16de7aac1d981e36c0d: schema10 immutable canonical custody, resolved-path references, authenticated active-legacy migration, sealed exact custody and proof-checked keyless retirement through existing owners. One review/fix pass: unproved native/default keyring routes are refused before inventory/fence/sweep, including old committed proof; ordinary use remains available but is not concrete-store erasure proof. Bootstrap route drift and opener race corrected; FULL rollback and lifecycle-held/SQL-free deletion verified. Final19module scope645passed1602.56s/exit0/no pytest warnings;36newcases,10frozen Python hashes match, no new Ruff/Bandit findings againstBASE. Combined statement coverage80%/changed executable lines93%; service whole-module72% remains a coverage limit. Named scans15runtime/12test inherited findings,0errors; nosec-node warnings retained. Scoped local commit pending. Parent/runtimeAC1-6remainunchecked/AC7checked, Stage2InProgress/3-4NotStarted. Native custody across all owners, cleanup composition/runtime retirement, provider/transport leases and recovery/ACK/UI/actual-peer parity remain gates. No native/platform/power-loss/physical-erasure/hostile-FS/performance/full-suite/full-purge claim; no push/PR/merge/live-data operation. Unrelated server work untouched; plan/ledger retained.
+
+TASK33000.15 Done/all5ACs: actual local implementation e1a663955f9eef1393f4c29f8d99b010ee3a0561,13scoped files/normal commit,645selectedpasses/no warnings/36newcases and10unchanged Python hashes; no new Ruff/Bandit findings. Keyring-native routing is refused in canonical recovery, not falsely qualified; other-owner native custody remains an end-to-end gate. ParentInProgress/runtimeAC1-6unchecked/AC7checked; Stage2InProgress/3-4NotStarted. Next mandatory cleanup-owner composition/runtime retirement, then dispatch leases and recovery/ACK/UI/actual-peer parity. Plan/ledger retained; no push/PR/merge/live-data/fullsuite/erasure claim. Existing nonblocking Git GC warnings left untouched. Tracking-only closeout follows.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-
 <!-- SECTION:FINAL_SUMMARY:END -->
+
 <!-- SECTION:FINAL_SUMMARY:END -->
 
 <!-- SECTION:FINAL_SUMMARY:END -->

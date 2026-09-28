@@ -181,7 +181,7 @@ Ruling after independent review: logical keyring settings cannot establish concr
 **Goal:** Affected schema/caller checks, review and scoped security/static qualification, then local commits.
 **Success Criteria:** Selected tests pass, no new touched-scope findings; parent Stage 2 remains In Progress until full owner composition and later stages are proved.
 **Tests:** Targeted pytest; Bandit/Ruff/format/compile/whitespace.
-**Status:** In Progress (verification complete; scoped local commit pending).
+**Status:** Complete (local implementation `e1a663955f9eef1393f4c29f8d99b010ee3a0561`; no source edits after qualification).
 
 Final qualification: 645 targeted tests passed in 1602.56s, exit 0, no pytest warnings. Scope: 19 custody, migration, canonical admission, journal/lifecycle and direct-caller modules; not a full suite. All 10 Python byte hashes match the frozen candidate. Compilation, touched formatting and whitespace checks pass. Ruff 8/8 and Bandit 27/27 current/BASE introduce no findings; named runtime/test scans have 15/12 inherited findings and no errors, with B101 excluded only for tests. Fixed-identifier nosec-node warnings remain recorded separately. Statement coverage: repository 81%, service 72%, key protector 86%, models 93%, inventory 95%, combined 80%; changed executable lines 116/125 (93%), not whole-repository coverage. Logs, hashes and reports: `/private/tmp/chatbook-canonical-custody-*` and `/private/tmp/bandit_chatbook_canonical_custody_*`.
 
