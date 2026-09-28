@@ -1167,6 +1167,49 @@ class PersonalContextRepository:
             raise PurgeJournalError()
         return None if fence is None else tuple(fence)
 
+    def validate_purge_inventory(
+        self, *, journal: PersonalContextPurgeJournal
+    ) -> frozenset[tuple[str, str]]:
+        """Check the canonical source/markers without keys or destructive SQL."""
+        if (
+            not self._purge_recovery_only
+            or not isinstance(journal, PersonalContextPurgeJournal)
+            or journal.receipt.binding.owner != self._owner
+            or not journal.inventory_complete
+        ):
+            raise PurgeJournalError()
+        with self._lifecycle.mutation(self._owner):
+            committed = self._purge_verifier.require_committed(
+                journal.receipt, allowed_phases=("received",), require_inventory=False
+            )
+            if (
+                journal.applied_at != committed.applied_at
+                or journal.phase != committed.phase
+            ):
+                raise PurgeJournalError()
+            with closing(self._connect()) as connection:
+                connection.execute("PRAGMA query_only = ON")
+                if connection.execute("PRAGMA query_only").fetchone()[0] != 1:
+                    raise PurgeJournalError()
+                connection.execute("BEGIN")
+                if self._inspect_schema(connection, migrate=False) or [
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT version FROM personal_context_schema"
+                    )
+                ] != [SCHEMA_VERSION]:
+                    raise PurgeJournalError()
+                self._check_server_purge_owner(connection, journal)
+                return frozenset(
+                    ("personal_context." + row[0], row[1])
+                    for row in connection.execute(
+                        "SELECT object_type, object_id FROM encrypted_objects "
+                        "UNION SELECT object_type, object_id FROM object_heads "
+                        "UNION SELECT object_type, object_id FROM encrypted_outbox "
+                        "UNION SELECT object_type, object_id FROM quarantine"
+                    )
+                )
+
     def fence_server_purge(self, *, journal: PersonalContextPurgeJournal) -> None:
         """Durably fence the exact committed barrier without touching content."""
 

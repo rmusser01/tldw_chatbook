@@ -192,9 +192,12 @@ class PurgeJournalVerifier:
         receipt: PersonalContextPurgeReceipt,
         *,
         allowed_phases: tuple[str, ...],
+        require_inventory: bool = True,
     ) -> PersonalContextPurgeJournal:
         """Reload exact sealed proof, its complete inventory and atomic fence.
 
+        Inventory preparation alone may read an incomplete received decision;
+        destructive callers retain the default complete-inventory requirement.
         A complete `received` decision may be replayed before the canonical
         fence exists. Discovery authenticates ALL indexed entries before path
         filtering; its Sync snapshot verifies journal/fence consistency.
@@ -202,6 +205,7 @@ class PurgeJournalVerifier:
 
         if (
             not isinstance(receipt, PersonalContextPurgeReceipt)
+            or type(require_inventory) is not bool
             or type(allowed_phases) is not tuple
             or not allowed_phases
             or any(
@@ -230,7 +234,7 @@ class PurgeJournalVerifier:
                     matched is None
                     or matched.receipt != receipt
                     or matched.phase not in allowed_phases
-                    or not matched.inventory_complete
+                    or (require_inventory and not matched.inventory_complete)
                 ):
                     raise PurgeJournalError()
                 # A later retained binding may share every coarse account/dataset
@@ -249,7 +253,7 @@ class PurgeJournalVerifier:
                     for target in matched.custody_targets
                     if target.binding is not None
                 }
-                if not retained <= inventoried:
+                if matched.inventory_complete and not retained <= inventoried:
                     raise PurgeJournalError()
                 return matched
             except (

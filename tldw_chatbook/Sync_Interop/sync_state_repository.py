@@ -1115,8 +1115,15 @@ class SyncStateRepository(BaseDB):
         *,
         lifecycle: PersonalContextLifecycle,
         journal_verifier: PurgeJournalVerifier,
-    ) -> Iterator[tuple[sqlite3.Connection, PersonalContextPurgeJournal]]:
-        """Hold exact committed proof through one owner's FULL destination commit."""
+        inventory_only: bool = False,
+    ) -> Iterator[
+        tuple[
+            sqlite3.Connection,
+            PersonalContextPurgeJournal,
+            set[PersonalContextPurgeBinding],
+        ]
+    ]:
+        """Hold exact proof through read-only inventory or a FULL cleanup commit."""
         from tldw_chatbook.Personal_Context.lifecycle import PersonalContextLifecycle
         from tldw_chatbook.Personal_Context.purge_journal import PurgeJournalVerifier
 
@@ -1130,13 +1137,22 @@ class SyncStateRepository(BaseDB):
             raise PurgeJournalError()
         with lifecycle.mutation(receipt.binding.owner):
             journal = journal_verifier.require_committed(
-                receipt, allowed_phases=PURGE_JOURNAL_PHASES
+                receipt,
+                allowed_phases=PURGE_JOURNAL_PHASES,
+                require_inventory=not inventory_only,
             )
             rows, _fences = self._purge_snapshot(existing_only=True)
             previous, authenticated = rows[purge_binding_digest(receipt.binding)]
             if authenticated != journal:
                 raise PurgeJournalError()
-            with self._purge_control_transaction() as conn:
+            transaction = (
+                self._purge_discovery_transaction(
+                    existing_only=True, expected_identity=None
+                )
+                if inventory_only
+                else self._purge_control_transaction()
+            )
+            with transaction as conn:
                 self._require_snapshot_unchanged(conn, previous["binding_id"], previous)
                 self._require_owner_fence(conn, receipt)
                 owner = receipt.binding.owner
@@ -1159,6 +1175,21 @@ class SyncStateRepository(BaseDB):
                     for target in journal.custody_targets
                     if target.binding
                 }
+                if inventory_only:
+                    # Only sealed control records prove retained custody identity.
+                    # Raw link/envelope metadata below can refuse coverage, not
+                    # manufacture targets for an unproved binding.
+                    bindings = {
+                        known.receipt.binding
+                        for _raw, known in rows.values()
+                        if known.receipt.binding.owner == owner
+                    } | {
+                        target.binding
+                        for _raw, known in rows.values()
+                        if known.receipt.binding.owner == owner
+                        for target in known.custody_targets
+                        if target.binding is not None
+                    }
                 for row in conn.execute(
                     "SELECT * FROM personal_context_link_state WHERE profile_id = ?",
                     (owner.profile_id,),
@@ -1177,6 +1208,18 @@ class SyncStateRepository(BaseDB):
                 # Routed owner copies outside the inventoried peers must not be
                 # silently omitted just because their old link row is gone.
                 known_scopes = {scope[2:5] for scope in scopes}
+                # Surviving owner provenance can outlive its link/outbox row.
+                # It closes uncovered scopes, never derives a binding/key target.
+                for sql in (
+                    "SELECT server_profile_id, authenticated_principal_id, dataset_id FROM sync_v2_remote_heads WHERE domain = 'personal_context.manifest' AND object_id = ?",
+                    "SELECT server_profile_id, authenticated_principal_id, dataset_id FROM sync_v2_source_projection_receipts WHERE domain = 'personal_context.manifest' AND source_entity_id = ?",
+                    "SELECT server_profile_id, authenticated_principal_id, dataset_id FROM sync_v2_conflict_reviews WHERE domain GLOB 'personal_context.*' AND json_valid(details) AND ? IN (json_extract(details, '$.profile_id'), json_extract(details, '$.routing_metadata.profile_id'), json_extract(details, '$.object_id'), json_extract(details, '$.entity_id'))",
+                ):
+                    if any(
+                        tuple(row) not in known_scopes
+                        for row in conn.execute(sql, (owner.profile_id,))
+                    ):
+                        raise PurgeJournalError()
                 storage_owners = {
                     (
                         binding.server_profile_id,
@@ -1198,7 +1241,101 @@ class SyncStateRepository(BaseDB):
                         or (*scope, device) not in storage_owners
                     ):
                         raise PurgeJournalError()
-                yield conn, journal
+                yield conn, journal, bindings
+
+    def resolve_personal_context_purge_bindings(
+        self,
+        *,
+        receipt: PersonalContextPurgeReceipt,
+        lifecycle: PersonalContextLifecycle,
+        journal_verifier: PurgeJournalVerifier,
+        canonical_objects: frozenset[tuple[str, str]] = frozenset(),
+    ) -> tuple[PersonalContextPurgeBinding, ...]:
+        """Resolve sealed bindings and reject contradictory retained evidence.
+
+        No content/key deletion, key creation, schema migration or phase change.
+        Unsealed retained links need explicit resolution, never guessed custody.
+        """
+        if not isinstance(canonical_objects, frozenset) or any(
+            type(item) is not tuple
+            or len(item) != 2
+            or any(
+                type(value) is not str or not value or len(value) > 512
+                for value in item
+            )
+            for item in canonical_objects
+        ):
+            raise PurgeJournalError()
+        with self._server_purge_transaction(
+            receipt,
+            lifecycle=lifecycle,
+            journal_verifier=journal_verifier,
+            inventory_only=True,
+        ) as (conn, _journal, bindings):
+            for binding in bindings:
+                self._require_unshared_purge_scope(conn, binding)
+                self._require_unshared_purge_storage(conn, binding)
+            scopes = {
+                (
+                    binding.server_profile_id,
+                    _scope_value(binding.authenticated_principal_id),
+                    binding.dataset_id,
+                )
+                for binding in bindings
+            }
+            # Canonical identifiers only close uncovered copy provenance; they
+            # cannot manufacture peer identities or key deletion authority.
+            for sql in (
+                "SELECT server_profile_id, authenticated_principal_id, dataset_id, domain, object_id FROM sync_v2_remote_heads WHERE domain GLOB 'personal_context.*'",
+                "SELECT server_profile_id, authenticated_principal_id, dataset_id, domain, source_entity_id FROM sync_v2_source_projection_receipts WHERE domain GLOB 'personal_context.*'",
+            ):
+                for row in conn.execute(sql):
+                    if (
+                        tuple(row)[3:] in canonical_objects
+                        and tuple(row)[:3] not in scopes
+                    ):
+                        raise PurgeJournalError()
+            for row in conn.execute(
+                "SELECT server_profile_id, authenticated_principal_id, dataset_id, domain, details FROM sync_v2_conflict_reviews WHERE domain GLOB 'personal_context.*'"
+            ):
+                try:
+                    details = json.loads(row["details"])
+                except (ValueError, TypeError):
+                    raise PurgeJournalError() from None
+                if not isinstance(details, dict):
+                    raise PurgeJournalError()
+                if (
+                    any(
+                        type(details.get(key)) is str
+                        and (row["domain"], details[key]) in canonical_objects
+                        for key in ("object_id", "entity_id")
+                    )
+                    and tuple(row)[:3] not in scopes
+                ):
+                    raise PurgeJournalError()
+            return tuple(sorted(bindings, key=purge_binding_digest))
+
+    @staticmethod
+    def _require_unshared_purge_storage(
+        conn: sqlite3.Connection, binding: PersonalContextPurgeBinding
+    ) -> None:
+        """Storage names omit principal/profile; prove aliases before cleanup."""
+        for row in conn.execute(
+            "SELECT envelope FROM sync_v2_local_outbox WHERE server_profile_id = ? AND dataset_id = ? AND domain GLOB 'personal_context.*'",
+            (binding.server_profile_id, binding.dataset_id),
+        ):
+            try:
+                body = json.loads(row[0])
+                profile = body["routing_metadata"]["profile_id"]
+                device = body["device_id"]
+            except (ValueError, KeyError, TypeError):
+                raise PurgeJournalError() from None
+            if (
+                type(device) is not str
+                or not device
+                or (profile != binding.profile_id and device == binding.device_id)
+            ):
+                raise PurgeJournalError()
 
     @staticmethod
     def _purge_link_binding(
@@ -1311,10 +1448,7 @@ class SyncStateRepository(BaseDB):
         """
         with self._server_purge_transaction(
             receipt, lifecycle=lifecycle, journal_verifier=journal_verifier
-        ) as (conn, journal):
-            bindings = {
-                target.binding for target in journal.custody_targets if target.binding
-            }
+        ) as (conn, _journal, bindings):
             for binding in bindings:
                 self._require_unshared_purge_scope(conn, binding)
             for binding in bindings:
@@ -1354,7 +1488,7 @@ class SyncStateRepository(BaseDB):
             raise PurgeJournalError()
         with self._server_purge_transaction(
             receipt, lifecycle=lifecycle, journal_verifier=journal_verifier
-        ) as (conn, journal):
+        ) as (conn, journal, _bindings):
             if not any(
                 known.custody_reference == target.custody_reference
                 for known in journal.custody_targets
@@ -1365,27 +1499,7 @@ class SyncStateRepository(BaseDB):
                 raise PurgeJournalError()
             self._require_unshared_purge_scope(conn, binding)
             if target.owner_kind == "link_storage":
-                # Storage names omit principal/profile. An unrelated retained
-                # copy can still need this key after its link row was removed.
-                for row in conn.execute(
-                    "SELECT envelope FROM sync_v2_local_outbox WHERE server_profile_id = ? AND dataset_id = ? AND domain GLOB 'personal_context.*'",
-                    (binding.server_profile_id, binding.dataset_id),
-                ):
-                    try:
-                        body = json.loads(row[0])
-                        profile = body["routing_metadata"]["profile_id"]
-                        device = body["device_id"]
-                    except (ValueError, KeyError, TypeError):
-                        raise PurgeJournalError() from None
-                    if (
-                        type(device) is not str
-                        or not device
-                        or (
-                            profile != binding.profile_id
-                            and device == binding.device_id
-                        )
-                    ):
-                        raise PurgeJournalError()
+                self._require_unshared_purge_storage(conn, binding)
             return binding
 
     def record_identity_mapping(

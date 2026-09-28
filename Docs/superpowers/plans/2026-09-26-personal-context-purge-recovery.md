@@ -125,6 +125,34 @@ Ordinary custody/runtime publication checkpoint TASK-33000.12 is qualified from 
 
 Requester authorized Stage 2 on 2026-09-26. Execute its custody/durability foundation as reviewable child TASK-33000.1 before journal/lifecycle/cleanup integration. This child does not satisfy Stage 2's owner-cleanup or journal ordering gates; all remaining checks below stay outstanding until exercised end to end.
 
+### Inventory Admission Unit: TASK-33000.13
+
+**BASE:** `4075ab82a2acfc39e285c1e8e78b765b6850e1af`. Non-destructive inventory is a separate reviewable unit before cleanup execution. Authenticated committed journals prove retained bindings; raw link/outbox/head/review/projection metadata may close incomplete coverage, never manufacture custody targets. Unproved retained bindings require explicit resolution. No new content keys, owner deletion, journal phase advancement, network, ACK or provider leases are supplied here.
+
+**Stage 13.1: Prove Requirements**
+**Goal:** Real-owner RED tests for exact committed authority and inventory coverage.
+**Success Criteria:** New composition is absent and the regressions fail for that absence.
+**Tests:** `Tests/Personal_Context/test_purge_inventory.py` initial 12 cases.
+**Status:** Complete (12 missing-entry-point failures, then 12 passed).
+
+**Stage 13.2: Compose Inventory**
+**Goal:** Shared installation admission across authenticated Sync binding resolution, canonical marker/identity checks, draft authentication, sealing outside SQL and existing FULL inventory CAS.
+**Success Criteria:** References survive interruption, retry reuses complete proof, ambiguity refuses before destruction.
+**Tests:** Five interruption/serialization/coverage cases passed; three uncovered owner-provenance cases failed then passed after the shared coverage fix.
+**Status:** Complete.
+
+**Stage 13.3: Qualify Checkpoint**
+**Goal:** One independent review/fix pass, affected-owner regressions, baseline-relative static/security checks and scoped normal commit.
+**Success Criteria:** All selected tests pass, no new touched-scope diagnostics; parent Stage 2 remains In Progress until cleanup execution is composed and proved.
+**Tests:** Pre-review: inventory, journal, lifecycle, canonical cleanup, draft cleanup, Sync purge state and Sync cleanup (276 passed in 659.77s). Post-fix: inventory, retained Sync cleanup and exact link-key cleanup (95 passed in 208.45s). No full-suite run.
+**Status:** Complete.
+
+One independent review/one fix pass addressed non-manifest canonical-copy coverage and shared storage-key alias ownership before inventory admission (4 RED refusals plus a positive control, then 5 passed). Canonical current/historical object, head, outbox and quarantine identifiers only close uncovered namespaces; they never derive retained bindings or key authority. Malformed legacy review provenance also refuses instead of silently disappearing (2 RED cases, covered by the final run). Final 27 new inventory cases and affected owner regressions preserve sources/keys on refusal or interruption. Complete proof is reused after source loss, without rebuilding references or creating keys/stores. Frozen final Python hashes match the qualification; composition statement coverage is 95%, not whole-module/repository coverage. Ruff 7/7 and Bandit 17/17 current/BASE introduce no findings; named production scan has 17 inherited findings, tests have none, and inherited nosec warnings remain. Compilation, touched formatting and whitespace checks pass. Exact logs/reports are in `/private/tmp/chatbook-inventory-*` and the child task. No second clean review was requested.
+
+This unit is not destructive owner execution or a shipped purge/parity path. Remaining Stage 2 work: compose cleanup owners, deletion confirmations and owner-scoped runtime retirement. Stage 3 provider/transport read leases, recovery/ACK and Settings integration, then Stage 4 parity proof, remain required. Parent runtime criteria stay unchecked; Stage 2 stays In Progress, Stages 3-4 Not Started. Native Windows, real keyring, power-loss, stronger erasure, hostile-filesystem and full-suite qualification are not claimed; old uncooperative custody/provider processes still require stop/upgrade.
+
+**Files:** `Personal_Context/purge_inventory.py`, `purge_journal.py`, `repository.py`, `Sync_Interop/sync_state_repository.py`, `Tests/Personal_Context/test_purge_inventory.py`; this plan and Backlog records carry qualification evidence.
+
 Custody checkpoint complete in local commit `25e599c2ed` (TASK-33000.1): independently addressed receipt keys, checked native private-file publication/durable unlink, and fail-closed metadata validation. Final core verification: 200 passed, 4 native-Windows skips on macOS, 85% key-protector coverage; three independent review findings fixed and rechecked. No new Ruff/Bandit findings against BASE. Untouched BASE reproduces the same 20 broader combined-suite failures; standalone raw backup tests pass. Journal admission, durable directory provisioning, lifecycle/owner fences, authenticated inventory and destruction/ACK phase gates remain outstanding.
 
 Control-state checkpoint complete in local commit `3c71058394` (TASK-33000.2): bounded sealed journals, independent receipt recovery, atomic FULL journal/Sync-fence admission, exact retained-key inventory and phase CAS, path-first pending/terminal discovery, and checked version-10 guards for current/baseline writers. Four independent review findings were reproduced, fixed and rechecked. Final selected suite: 373 passed; journal/model/Sync coverage 93%/96%/89%; no new Ruff/Bandit findings against BASE. Current heads now carry exact account provenance; unknown legacy head provenance conservatively closes ambiguous matches, requiring upgrade or explicit resolution, never granting deletion authority. Commit evidence is tracked in the child task. Stage 2 remains In Progress: durable directory provisioning, shared lifecycle and committed-journal verifier, canonical/draft fences and cleanup, key deletion and end-to-end recovery still remain. No destruction or production ACK/UI composition is supplied by this child.
