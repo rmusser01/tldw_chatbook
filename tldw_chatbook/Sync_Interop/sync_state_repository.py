@@ -32,6 +32,7 @@ from tldw_chatbook.Personal_Context.purge_models import (
     PURGE_JOURNAL_PHASES,
     PersonalContextOwner,
     PersonalContextPurgeBinding,
+    PersonalContextPurgeCustodyTarget,
     PersonalContextPurgeJournal,
     PersonalContextPurgeJournalRecord,
     PersonalContextPurgeReceipt,
@@ -42,6 +43,8 @@ from tldw_chatbook.Sync_Interop.sync_state import NOTES_ORGANIZATION_DOMAINS
 from tldw_chatbook.Utils.platform_files import os
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Personal_Context.lifecycle import PersonalContextLifecycle
+    from tldw_chatbook.Personal_Context.purge_journal import PurgeJournalVerifier
     from tldw_chatbook.tldw_api import SyncV2Envelope
 
 
@@ -1104,6 +1107,286 @@ class SyncStateRepository(BaseDB):
                     previous["binding_id"],
                 ),
             )
+
+    @contextmanager
+    def _server_purge_transaction(
+        self,
+        receipt: PersonalContextPurgeReceipt,
+        *,
+        lifecycle: PersonalContextLifecycle,
+        journal_verifier: PurgeJournalVerifier,
+    ) -> Iterator[tuple[sqlite3.Connection, PersonalContextPurgeJournal]]:
+        """Hold exact committed proof through one owner's FULL destination commit."""
+        from tldw_chatbook.Personal_Context.lifecycle import PersonalContextLifecycle
+        from tldw_chatbook.Personal_Context.purge_journal import PurgeJournalVerifier
+
+        if (
+            not isinstance(receipt, PersonalContextPurgeReceipt)
+            or not isinstance(lifecycle, PersonalContextLifecycle)
+            or not isinstance(journal_verifier, PurgeJournalVerifier)
+            or journal_verifier._lifecycle is not lifecycle
+            or lifecycle.state_repository.db_path != self.db_path
+        ):
+            raise PurgeJournalError()
+        with lifecycle.mutation(receipt.binding.owner):
+            journal = journal_verifier.require_committed(
+                receipt, allowed_phases=PURGE_JOURNAL_PHASES
+            )
+            rows, _fences = self._purge_snapshot(existing_only=True)
+            previous, authenticated = rows[purge_binding_digest(receipt.binding)]
+            if authenticated != journal:
+                raise PurgeJournalError()
+            with self._purge_control_transaction() as conn:
+                self._require_snapshot_unchanged(conn, previous["binding_id"], previous)
+                self._require_owner_fence(conn, receipt)
+                owner = receipt.binding.owner
+                owner_rows = {
+                    key: raw
+                    for key, (raw, known) in rows.items()
+                    if known.receipt.binding.owner == owner
+                }
+                committed = {
+                    row["binding_id"]: dict(row)
+                    for row in conn.execute(
+                        "SELECT * FROM personal_context_purge_journals WHERE canonical_db_path = ? AND profile_id = ?",
+                        (owner.canonical_db_path, owner.profile_id),
+                    )
+                }
+                if committed != owner_rows:
+                    raise PurgeJournalError()
+                bindings = {
+                    target.binding
+                    for target in journal.custody_targets
+                    if target.binding
+                }
+                for row in conn.execute(
+                    "SELECT * FROM personal_context_link_state WHERE profile_id = ?",
+                    (owner.profile_id,),
+                ):
+                    if self._purge_link_binding(row, owner) not in bindings:
+                        raise PurgeJournalError()
+                scopes = {
+                    tuple(row)
+                    for row in conn.execute(
+                        "SELECT canonical_db_path, profile_id, server_profile_id, authenticated_principal_id, dataset_id, scope_prefix FROM personal_context_purge_bound_scopes WHERE canonical_db_path = ? AND profile_id = ?",
+                        (owner.canonical_db_path, owner.profile_id),
+                    )
+                }
+                if scopes != {_purge_bound_scope(binding) for binding in bindings}:
+                    raise PurgeJournalError()
+                # Routed owner copies outside the inventoried peers must not be
+                # silently omitted just because their old link row is gone.
+                known_scopes = {scope[2:5] for scope in scopes}
+                storage_owners = {
+                    (
+                        binding.server_profile_id,
+                        _scope_value(binding.authenticated_principal_id),
+                        binding.dataset_id,
+                        binding.device_id,
+                    )
+                    for binding in bindings
+                }
+                for row in conn.execute(
+                    "SELECT server_profile_id, authenticated_principal_id, dataset_id, envelope FROM sync_v2_local_outbox WHERE domain GLOB 'personal_context.*' AND json_valid(envelope) AND json_extract(envelope, '$.routing_metadata.profile_id') = ?",
+                    (owner.profile_id,),
+                ):
+                    scope = tuple(row)[:3]
+                    device = json.loads(row["envelope"]).get("device_id")
+                    if (
+                        scope not in known_scopes
+                        or type(device) is not str
+                        or (*scope, device) not in storage_owners
+                    ):
+                        raise PurgeJournalError()
+                yield conn, journal
+
+    @staticmethod
+    def _purge_link_binding(
+        row: Mapping[str, Any], owner: PersonalContextOwner
+    ) -> PersonalContextPurgeBinding:
+        try:
+            return PersonalContextPurgeBinding(
+                owner=owner,
+                server_profile_id=row["server_profile_id"],
+                authenticated_principal_id=row["authenticated_principal_id"] or None,
+                authority_id=row["authority_id"],
+                dataset_id=row["dataset_id"],
+                device_id=row["device_id"],
+                profile_id=row["profile_id"],
+                integrity_key_id=row["integrity_key_id"],
+                key_record_id=row["key_record_id"],
+                linked_generation=row["purge_generation"],
+            )
+        except (TypeError, ValueError, KeyError):
+            raise PurgeJournalError() from None
+
+    @staticmethod
+    def _require_unshared_purge_scope(
+        conn: sqlite3.Connection, binding: PersonalContextPurgeBinding
+    ) -> None:
+        """Refuse legacy/other-profile copies in non-profile-addressed custody."""
+        scope = (
+            binding.server_profile_id,
+            _scope_value(binding.authenticated_principal_id),
+            binding.dataset_id,
+        )
+        if conn.execute(
+            "SELECT 1 FROM personal_context_link_state WHERE server_profile_id = ? AND dataset_id = ? AND profile_id != ? AND (device_id = ? OR authenticated_principal_id = ?) LIMIT 1",
+            (
+                binding.server_profile_id,
+                binding.dataset_id,
+                binding.profile_id,
+                binding.device_id,
+                scope[1],
+            ),
+        ).fetchone():
+            raise PurgeJournalError()
+        # Manifest object identities are profile IDs, unlike record/scope IDs.
+        # Surviving heads/receipts can contradict the selected binding even when
+        # the other profile's link/outbox evidence has already been removed.
+        for sql in (
+            "SELECT 1 FROM sync_v2_remote_heads WHERE server_profile_id = ? AND authenticated_principal_id = ? AND dataset_id = ? AND domain = 'personal_context.manifest' AND object_id != ? LIMIT 1",
+            "SELECT 1 FROM sync_v2_source_projection_receipts WHERE server_profile_id = ? AND authenticated_principal_id = ? AND dataset_id = ? AND domain = 'personal_context.manifest' AND source_entity_id != ? LIMIT 1",
+        ):
+            if conn.execute(sql, (*scope, binding.profile_id)).fetchone():
+                raise PurgeJournalError()
+        for row in conn.execute(
+            "SELECT domain, details FROM sync_v2_conflict_reviews WHERE server_profile_id = ? AND authenticated_principal_id = ? AND dataset_id = ? AND domain GLOB 'personal_context.*'",
+            scope,
+        ):
+            try:
+                details = json.loads(row["details"])
+                if not isinstance(details, dict):
+                    raise TypeError
+                owners = [details["profile_id"]] if "profile_id" in details else []
+                if "routing_metadata" in details:
+                    routing = details["routing_metadata"]
+                    if not isinstance(routing, dict):
+                        raise TypeError
+                    if "profile_id" in routing:
+                        owners.append(routing["profile_id"])
+                if row["domain"] == "personal_context.manifest":
+                    owners.extend(
+                        details[key]
+                        for key in ("object_id", "entity_id")
+                        if key in details
+                    )
+                    if not owners:
+                        raise ValueError
+                if any(profile != binding.profile_id for profile in owners):
+                    raise ValueError
+            except (ValueError, TypeError):
+                raise PurgeJournalError() from None
+        for row in conn.execute(
+            "SELECT envelope FROM sync_v2_local_outbox WHERE server_profile_id = ? AND authenticated_principal_id = ? AND dataset_id = ? AND domain GLOB 'personal_context.*'",
+            scope,
+        ):
+            try:
+                profile = json.loads(row[0])["routing_metadata"]["profile_id"]
+            except (ValueError, KeyError, TypeError):
+                raise PurgeJournalError() from None
+            if profile != binding.profile_id:
+                raise PurgeJournalError()
+        if conn.execute(
+            "SELECT 1 FROM sync_v2_remote_heads WHERE domain GLOB 'personal_context.*' AND dataset_id = ? AND (server_profile_id IS NULL OR authenticated_principal_id IS NULL) AND substr(source_scope_key, 1, length(?)) = ? LIMIT 1",
+            (
+                binding.dataset_id,
+                _purge_scope_prefix(*scope[:2]),
+                _purge_scope_prefix(*scope[:2]),
+            ),
+        ).fetchone():
+            raise PurgeJournalError()
+
+    def remove_personal_context_sync_content(
+        self,
+        *,
+        receipt: PersonalContextPurgeReceipt,
+        lifecycle: PersonalContextLifecycle,
+        journal_verifier: PurgeJournalVerifier,
+    ) -> None:
+        """Erase all retained states/workspaces, preserving cursors and control proof.
+
+        Shared or ambiguous scopes stay fenced for explicit resolution. No key
+        I/O, journal phase advancement or ACK occurs in this transaction.
+        """
+        with self._server_purge_transaction(
+            receipt, lifecycle=lifecycle, journal_verifier=journal_verifier
+        ) as (conn, journal):
+            bindings = {
+                target.binding for target in journal.custody_targets if target.binding
+            }
+            for binding in bindings:
+                self._require_unshared_purge_scope(conn, binding)
+            for binding in bindings:
+                scope = (
+                    binding.server_profile_id,
+                    _scope_value(binding.authenticated_principal_id),
+                    binding.dataset_id,
+                )
+                for sql in (
+                    "DELETE FROM sync_v2_source_projection_receipts WHERE server_profile_id = ? AND authenticated_principal_id = ? AND dataset_id = ? AND domain GLOB 'personal_context.*'",
+                    "DELETE FROM sync_v2_conflict_reviews WHERE server_profile_id = ? AND authenticated_principal_id = ? AND dataset_id = ? AND domain GLOB 'personal_context.*'",
+                    "DELETE FROM sync_v2_remote_heads WHERE server_profile_id = ? AND authenticated_principal_id = ? AND dataset_id = ? AND domain GLOB 'personal_context.*'",
+                    "DELETE FROM sync_v2_local_outbox WHERE server_profile_id = ? AND authenticated_principal_id = ? AND dataset_id = ? AND domain GLOB 'personal_context.*'",
+                ):
+                    conn.execute(sql, scope)
+            conn.execute(
+                "DELETE FROM personal_context_link_state WHERE profile_id = ?",
+                (receipt.binding.profile_id,),
+            )
+
+    def require_personal_context_purge_link_target(
+        self,
+        *,
+        receipt: PersonalContextPurgeReceipt,
+        target: PersonalContextPurgeCustodyTarget,
+        lifecycle: PersonalContextLifecycle,
+        journal_verifier: PurgeJournalVerifier,
+    ) -> PersonalContextPurgeBinding:
+        """Check a sealed exact link reference before its custodian deletes a key.
+
+        The caller retains the outer lifecycle guard through custody I/O; SQL
+        retires first. Missing source rows never cause reference reconstruction.
+        """
+        if not isinstance(
+            target, PersonalContextPurgeCustodyTarget
+        ) or target.owner_kind not in {"link_integrity", "link_storage"}:
+            raise PurgeJournalError()
+        with self._server_purge_transaction(
+            receipt, lifecycle=lifecycle, journal_verifier=journal_verifier
+        ) as (conn, journal):
+            if not any(
+                known.custody_reference == target.custody_reference
+                for known in journal.custody_targets
+            ):
+                raise PurgeJournalError()
+            binding = target.binding
+            if binding is None:
+                raise PurgeJournalError()
+            self._require_unshared_purge_scope(conn, binding)
+            if target.owner_kind == "link_storage":
+                # Storage names omit principal/profile. An unrelated retained
+                # copy can still need this key after its link row was removed.
+                for row in conn.execute(
+                    "SELECT envelope FROM sync_v2_local_outbox WHERE server_profile_id = ? AND dataset_id = ? AND domain GLOB 'personal_context.*'",
+                    (binding.server_profile_id, binding.dataset_id),
+                ):
+                    try:
+                        body = json.loads(row[0])
+                        profile = body["routing_metadata"]["profile_id"]
+                        device = body["device_id"]
+                    except (ValueError, KeyError, TypeError):
+                        raise PurgeJournalError() from None
+                    if (
+                        type(device) is not str
+                        or not device
+                        or (
+                            profile != binding.profile_id
+                            and device == binding.device_id
+                        )
+                    ):
+                        raise PurgeJournalError()
+            return binding
 
     def record_identity_mapping(
         self,

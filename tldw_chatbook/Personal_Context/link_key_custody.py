@@ -6,7 +6,7 @@ import base64
 import hashlib
 import json
 import secrets
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -14,6 +14,14 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from tldw_chatbook.runtime_policy.server_credentials import is_secure_keyring_backend
 
 from .key_protector import ProfileLockedError
+
+if TYPE_CHECKING:
+    from .lifecycle import PersonalContextLifecycle
+    from .purge_journal import PurgeJournalVerifier
+    from .purge_models import (
+        PersonalContextPurgeCustodyTarget,
+        PersonalContextPurgeReceipt,
+    )
 
 
 _KEYRING_SERVICE = "tldw_chatbook.personal_context.link"
@@ -134,6 +142,11 @@ class PersonalContextLinkKeyCustodian(Protocol):
             ValueError: If the binding is invalid or no staging key exists.
             ProfileLockedError: If secure key custody is unavailable.
         """
+
+        ...
+
+    def delete_storage_key(self, **binding: str) -> None:
+        """Delete existing dataset staging custody; missing keys are idempotent."""
 
         ...
 
@@ -363,6 +376,10 @@ class InMemoryPersonalContextLinkKeyCustodian:
 
         self._staged.pop(_binding_name(binding), None)
 
+    def delete_storage_key(self, **binding: str) -> None:
+        """Delete only the dataset/device staging key, without creating one."""
+        self._storage.pop(_storage_name(binding), None)
+
     def load_or_create_storage_key(self, **binding: str) -> bytes:
         """Load or create a volatile dataset staging key.
 
@@ -472,9 +489,18 @@ class KeyringPersonalContextLinkKeyCustodian:
         """
 
         name = _binding_name(binding)
+        self._delete(name)
+
+    def delete_storage_key(self, **binding: str) -> None:
+        """Delete only existing staging custody; backend failures remain pending."""
+        self._delete(_storage_name(binding))
+
+    def _delete(self, name: str) -> None:
         try:
             if self._keyring.get_password(_KEYRING_SERVICE, name) is not None:
                 self._keyring.delete_password(_KEYRING_SERVICE, name)
+            if self._keyring.get_password(_KEYRING_SERVICE, name) is not None:
+                raise ProfileLockedError("Link key deletion is not confirmed.")
         except Exception as exc:
             raise ProfileLockedError("The secure link keyring is unavailable.") from exc
 
@@ -545,3 +571,48 @@ class KeyringPersonalContextLinkKeyCustodian:
             raise
         except Exception as exc:
             raise ProfileLockedError("The secure link keyring is unavailable.") from exc
+
+
+def delete_purge_link_key(
+    *,
+    receipt: PersonalContextPurgeReceipt,
+    target: PersonalContextPurgeCustodyTarget,
+    custodian: PersonalContextLinkKeyCustodian,
+    lifecycle: PersonalContextLifecycle,
+    journal_verifier: PurgeJournalVerifier,
+) -> None:
+    """Delete one exact inventoried key under committed proof and owner serialization.
+
+    No SQL transaction spans keyring I/O. A failed deletion raises and never
+    confirms inventory/phase/ACK; retries use the same sealed reference.
+    """
+    from .lifecycle import PersonalContextLifecycle
+    from .purge_journal import PurgeJournalError
+    from .purge_models import PersonalContextPurgeReceipt
+
+    if not isinstance(receipt, PersonalContextPurgeReceipt) or not isinstance(
+        lifecycle, PersonalContextLifecycle
+    ):
+        raise PurgeJournalError()
+    with lifecycle.mutation(receipt.binding.owner):
+        binding = lifecycle.state_repository.require_personal_context_purge_link_target(
+            receipt=receipt,
+            target=target,
+            lifecycle=lifecycle,
+            journal_verifier=journal_verifier,
+        )
+        key_binding = {
+            key: getattr(binding, key)
+            for key in (
+                "server_profile_id",
+                "dataset_id",
+                "device_id",
+                "profile_id",
+                "integrity_key_id",
+                "key_record_id",
+            )
+        }
+        if target.owner_kind == "link_integrity":
+            custodian.delete(**key_binding)
+        else:
+            custodian.delete_storage_key(**key_binding)
