@@ -182,6 +182,8 @@ class KeyringProfileKeyProtector:
         try:
             if self._keyring.get_password(_KEYRING_SERVICE, profile_ref) is not None:
                 self._keyring.delete_password(_KEYRING_SERVICE, profile_ref)
+            if self._keyring.get_password(_KEYRING_SERVICE, profile_ref) is not None:
+                raise ProfileLockedError("Profile key deletion is not confirmed.")
         except Exception as exc:
             raise ProfileLockedError(
                 "The secure profile keyring is unavailable."

@@ -153,6 +153,32 @@ This unit is not destructive owner execution or a shipped purge/parity path. Rem
 
 **Files:** `Personal_Context/purge_inventory.py`, `purge_journal.py`, `repository.py`, `Sync_Interop/sync_state_repository.py`, `Tests/Personal_Context/test_purge_inventory.py`; this plan and Backlog records carry qualification evidence.
 
+### Key Deletion Confirmation Unit: TASK-33000.14
+
+**BASE:** `c146a1ff746e50fcfc7f14624e8aea691902f7aa`. Confirm keyring deletion in the existing shared protector before owner cleanup can rely on its result. No new custodian, owner execution, phase advancement or ACK.
+
+**Stage 14.1: Prove Failure**
+**Goal:** Reproduce silent deletion and unavailable confirmation reads.
+**Success Criteria:** Both fail to raise before the fix; existing error, retry and unrelated-reference checks remain passing.
+**Tests:** Six new cases in `Tests/Personal_Context/test_key_protector.py`.
+**Status:** Complete (2 intended missing-refusal failures, 4 passing controls in 1.19s).
+
+**Stage 14.2: Confirm Custody**
+**Goal:** Reuse the existing link-key confirmation pattern in `KeyringProfileKeyProtector.delete`.
+**Success Criteria:** Success requires observed absence; no key loading, creation or decoding during deletion.
+**Tests:** Profile protector, purge key durability and affected interview cleanup tests.
+**Status:** Complete (87 selected tests passed in 157.50s; post-format protector module: 18 passed in 2.15s).
+
+**Stage 14.3: Qualify Checkpoint**
+**Goal:** Review, targeted regression and baseline-relative static/security qualification, then normal scoped commit.
+**Success Criteria:** No new findings, parent Stage 2 remains In Progress, and canonical custody provenance/composition remains an explicit gate.
+**Tests:** Targeted pytest, Bandit, Ruff, formatting, compilation and whitespace checks.
+**Status:** In Progress (verification complete; local commit pending).
+
+Canonical bootstrap currently hashes a lexical absolute path for its key reference while recovery resolves the owner path. Before recovery can claim canonical key deletion, provenance for that exact custody address/backend must be established; absence under a guessed resolved-path reference is not proof. This unit does not resolve that gate. No full-suite, real-keyring, provider/ACK or purge/parity completion claim.
+
+The two-line guard is identical to the existing link-key deletion pattern. Self-review traced all protector implementations and the canonical/draft deletion callers; no new lifecycle, SQL, key parsing or key creation is introduced. Whole-branch integration review remains a later gate, not an independent clean-review claim for this child. Both touched files compile and format cleanly, with Ruff and Bandit 0/0 current/BASE (test assertion B101 excluded only in the test security scan); named production Bandit has zero findings/errors. Frozen hashes and reports are in `/private/tmp/chatbook-key-confirm-*` and the child task. A separate disposable-installation probe confirms alias creation succeeds but normalized reopening cannot locate the same content key; real keyring was disabled, no live deletion occurred. Canonical custody provenance, owner execution, runtime retirement, provider/transport leases and recovery/ACK remain required; parent Stage 2 remains In Progress and Stages 3-4 Not Started.
+
 Custody checkpoint complete in local commit `25e599c2ed` (TASK-33000.1): independently addressed receipt keys, checked native private-file publication/durable unlink, and fail-closed metadata validation. Final core verification: 200 passed, 4 native-Windows skips on macOS, 85% key-protector coverage; three independent review findings fixed and rechecked. No new Ruff/Bandit findings against BASE. Untouched BASE reproduces the same 20 broader combined-suite failures; standalone raw backup tests pass. Journal admission, durable directory provisioning, lifecycle/owner fences, authenticated inventory and destruction/ACK phase gates remain outstanding.
 
 Control-state checkpoint complete in local commit `3c71058394` (TASK-33000.2): bounded sealed journals, independent receipt recovery, atomic FULL journal/Sync-fence admission, exact retained-key inventory and phase CAS, path-first pending/terminal discovery, and checked version-10 guards for current/baseline writers. Four independent review findings were reproduced, fixed and rechecked. Final selected suite: 373 passed; journal/model/Sync coverage 93%/96%/89%; no new Ruff/Bandit findings against BASE. Current heads now carry exact account provenance; unknown legacy head provenance conservatively closes ambiguous matches, requiring upgrade or explicit resolution, never granting deletion authority. Commit evidence is tracked in the child task. Stage 2 remains In Progress: durable directory provisioning, shared lifecycle and committed-journal verifier, canonical/draft fences and cleanup, key deletion and end-to-end recovery still remain. No destruction or production ACK/UI composition is supplied by this child.
