@@ -16512,3 +16512,25 @@ never touched.
 **What to do.** Test persistent immutability against all replacement forms with recursive triggers both off and on. UPDATE/DELETE coverage alone cannot prove it. Keep duplicate recovery idempotent by checking existing exact identity before inserting, not by replacing the authority row.
 
 The same checkpoint's legacy-NULL inventory test initially failed during setup: fresh first-link rows require a key-record ID. The real v7-to-v8 migration adds a nullable column. Rebuilding that historical shape and reopening through the actual migration produced the intended missing-refusal RED (1 failure, 5.41s), then all 13 inventory/guard controls passed. Do not count fixture errors as behavioral RED, or weaken fresh constraints to model legacy state. Before erasing a last recovery-key reference, compare it with authenticated custody inventory; a structurally complete journal flag alone does not cover an unknown owner reference.
+
+## Current custody must include canonical epoch and failure retirement (TASK-33000.12, 2026-09-27)
+
+**Incident.** Three genuine-owner regressions showed that an old complete/runtime/attention
+link could borrow a newer key epoch after a same-profile, same-generation rebaseline.
+One independent review then found interrupted recovery read an obsolete staged key,
+failure retirement ran after releasing serialization, and changing the owned dataset tag
+stranded the previous cached key. Four real-owner reproductions failed before the fixes;
+all seven core cases then passed in 51.38s. Two further storage-get failures showed a
+matching plan ID did not cover a contradictory key-record commit marker. Its pre-custody
+check and the valid v7 completed-marker caller passed together with recovery controls.
+
+**What to do.** Match canonical identity and key epoch, not profile/generation alone.
+Before loading interrupted custody, classify existing content-free freeze/commit evidence
+against the current canonical metadata without creating or migrating either database.
+Keep cache failure retirement inside the same installation serialization as publication,
+including failed admission; after an await, retire only the captured publication, not a
+newer reload. Retire the previous explicitly owned dataset before replacing its tag.
+Do not hold SQL across keyring I/O or lifecycle admission across network awaits. Pure
+secret-store backends remain separate from ordinary admission so proof-checked purge
+deletion can still run. These checks do not establish memory zeroization or full purge
+inventory/composition/ACK parity.

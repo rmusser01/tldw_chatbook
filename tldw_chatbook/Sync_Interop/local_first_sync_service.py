@@ -66,6 +66,16 @@ class LocalFirstSyncService:
         self.personal_context_outbox_dispatcher = personal_context_outbox_dispatcher
         self.personal_context_service = personal_context_service
         self.personal_context_runtime_loader = personal_context_runtime_loader
+        self.personal_context_dataset_id: str | None = None
+
+    def invalidate_personal_context_runtime(self) -> None:
+        """Retire PC collaborators and only their explicitly owned cached key."""
+
+        self.personal_context_outbox_dispatcher = None
+        self.personal_context_service = None
+        if self.personal_context_dataset_id is not None:
+            self.dataset_keys.pop(self.personal_context_dataset_id, None)
+        self.personal_context_dataset_id = None
 
     @_sync_call(delegate=True, local=True)
     async def sync_once(

@@ -211,6 +211,114 @@ def _standalone_operation(
         yield
 
 
+def _first_link_apply_recovery_state(
+    connection: sqlite3.Connection,
+    *,
+    plan_id: str,
+    target_profile_id: str,
+    target_integrity_key_id: str,
+    target_key_record_id: str,
+    target_purge_generation: int,
+) -> tuple[str, int | None]:
+    """Classify only metadata still owned by the current canonical generation."""
+
+    marker = connection.execute(
+        "SELECT * FROM first_link_rebaseline_commit WHERE singleton = 1"
+    ).fetchone()
+    freeze = connection.execute(
+        "SELECT * FROM first_link_freeze WHERE singleton = 1"
+    ).fetchone()
+    meta = connection.execute(
+        "SELECT profile_id, purge_generation, destroyed FROM profile_meta "
+        "WHERE singleton = 1"
+    ).fetchone()
+    versions = {
+        int(row["key_version"])
+        for row in connection.execute(
+            "SELECT DISTINCT key_version FROM encrypted_objects"
+        )
+    }
+    if (
+        meta is None
+        or meta["destroyed"] != 0
+        or (freeze is not None and freeze["plan_id"] != plan_id)
+    ):
+        return ("ambiguous", None)
+    if marker is not None:
+        exact = (
+            marker["plan_id"] == plan_id
+            and marker["target_profile_id"] == target_profile_id == meta["profile_id"]
+            and marker["target_integrity_key_id"] == target_integrity_key_id
+            and marker["target_key_record_id"] == target_key_record_id
+            and int(marker["target_purge_generation"])
+            == target_purge_generation
+            == int(meta["purge_generation"])
+            and int(marker["rebaseline_version"]) >= 1
+            and versions == {int(marker["rebaseline_version"])}
+        )
+        return (
+            ("committed", int(marker["rebaseline_version"]))
+            if exact
+            else ("ambiguous", None)
+        )
+    if (
+        freeze is not None
+        and freeze["source_profile_id"] is not None
+        and freeze["source_purge_generation"] is not None
+        and freeze["source_key_version"] is not None
+        and meta["profile_id"] == freeze["source_profile_id"]
+        and int(meta["purge_generation"]) == int(freeze["source_purge_generation"])
+        and versions == {int(freeze["source_key_version"])}
+    ):
+        return ("uncommitted", None)
+    return ("ambiguous", None)
+
+
+def first_link_apply_recovery_state_for_custody(
+    db_path: str | os.PathLike[str],
+    *,
+    plan_id: str,
+    target_profile_id: str,
+    target_integrity_key_id: str,
+    target_key_record_id: str,
+    target_purge_generation: int,
+    receipt_passphrase_provider: Callable[[], str | None] | None = None,
+) -> tuple[str, int | None]:
+    """Read existing canonical evidence before interrupted staged-key access."""
+
+    with _standalone_operation(
+        db_path, receipt_passphrase_provider=receipt_passphrase_provider
+    ):
+        try:
+            with closing(
+                connect_private_sqlite(
+                    "personal_context.repository",
+                    db_path,
+                    read_only=True,
+                    must_exist=True,
+                )
+            ) as connection:
+                connection.row_factory = sqlite3.Row
+                schema = connection.execute(
+                    "SELECT singleton, version FROM personal_context_schema"
+                ).fetchall()
+                if len(schema) != 1 or tuple(schema[0]) != (1, SCHEMA_VERSION):
+                    raise ProfileLockedError("personal_context_link_recovery_stale")
+                PersonalContextRepository._verify_purge_schema(connection)
+                if connection.execute("SELECT 1 FROM canonical_purge_fence").fetchone():
+                    raise PersonalContextPurgeFenced()
+                return _first_link_apply_recovery_state(
+                    connection,
+                    plan_id=plan_id,
+                    target_profile_id=target_profile_id,
+                    target_integrity_key_id=target_integrity_key_id,
+                    target_key_record_id=target_key_record_id,
+                    target_purge_generation=target_purge_generation,
+                )
+        except (OSError, sqlite3.Error, TypeError, ValueError, PurgeJournalError):
+            raise ProfileLockedError("personal_context_link_recovery_stale") from None
+
+
 def profile_presence_hint(
     db_path: str | os.PathLike[str],
     *,
@@ -1379,51 +1487,14 @@ class PersonalContextRepository:
         """Classify an interrupted apply using only exact content-free evidence."""
 
         with closing(self._connect()) as connection:
-            marker = connection.execute(
-                "SELECT * FROM first_link_rebaseline_commit WHERE singleton = 1"
-            ).fetchone()
-            if marker is not None:
-                exact = (
-                    marker["plan_id"] == plan_id
-                    and marker["target_profile_id"] == target_profile_id
-                    and marker["target_integrity_key_id"] == target_integrity_key_id
-                    and marker["target_key_record_id"] == target_key_record_id
-                    and int(marker["target_purge_generation"])
-                    == target_purge_generation
-                    and int(marker["rebaseline_version"]) >= 1
-                )
-                return (
-                    ("committed", int(marker["rebaseline_version"]))
-                    if exact
-                    else ("ambiguous", None)
-                )
-            freeze = connection.execute(
-                "SELECT * FROM first_link_freeze WHERE singleton = 1"
-            ).fetchone()
-            meta = connection.execute(
-                "SELECT profile_id, purge_generation FROM profile_meta "
-                "WHERE singleton = 1"
-            ).fetchone()
-            versions = {
-                int(row["key_version"])
-                for row in connection.execute(
-                    "SELECT DISTINCT key_version FROM encrypted_objects"
-                )
-            }
-        if (
-            freeze is not None
-            and freeze["plan_id"] == plan_id
-            and freeze["source_profile_id"] is not None
-            and freeze["source_purge_generation"] is not None
-            and freeze["source_key_version"] is not None
-            and meta is not None
-            and meta["profile_id"] == freeze["source_profile_id"]
-            and int(meta["purge_generation"])
-            == int(freeze["source_purge_generation"])
-            and versions == {int(freeze["source_key_version"])}
-        ):
-            return ("uncommitted", None)
-        return ("ambiguous", None)
+            return _first_link_apply_recovery_state(
+                connection,
+                plan_id=plan_id,
+                target_profile_id=target_profile_id,
+                target_integrity_key_id=target_integrity_key_id,
+                target_key_record_id=target_key_record_id,
+                target_purge_generation=target_purge_generation,
+            )
 
     @_admitted_operation
     def clear_first_link_rebaseline_commit(

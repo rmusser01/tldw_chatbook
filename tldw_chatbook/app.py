@@ -13236,35 +13236,47 @@ class TldwCli(
             PersonalContextLinkService,
             authenticate_legacy_completed_link_artifacts,
             cleanup_completed_link_artifacts,
+            link_custody_operation,
         )
 
-        link = self.sync_state_repository.get_personal_context_link_state(
+        service = self.get_personal_context_service(retry_locked=True)
+        with link_custody_operation(
+            service,
+            self.sync_state_repository,
+            None,
             server_profile_id=server_profile_id,
             authenticated_principal_id=authenticated_principal_id,
-        )
-        if link is None or link["state"] != "complete":
-            raise ValueError("personal_context_link_incomplete")
-        custodian = KeyringPersonalContextLinkKeyCustodian()
-        storage_key = custodian.load_storage_key(
-            **PersonalContextLinkService._key_binding(link)
-        )
-        service = self.get_personal_context_service(retry_locked=True)
-        authenticate_legacy_completed_link_artifacts(service, custodian, link)
-        cleanup_completed_link_artifacts(service, link)
-        custodian.delete(**PersonalContextLinkService._key_binding(link))
-        dispatcher = service.build_personal_context_outbox_dispatcher(
-            state_repository=self.sync_state_repository,
-            integrity_key_id=str(link["integrity_key_id"]),
-        )
-        self.sync_v2_dataset_keys[str(link["dataset_id"])] = storage_key
-        self.local_first_sync_service.personal_context_outbox_dispatcher = dispatcher
-        self.local_first_sync_service.personal_context_service = service
+            runtime=self.local_first_sync_service,
+        ) as link:
+            self.local_first_sync_service.invalidate_personal_context_runtime()
+            if link["state"] != "complete":
+                raise ValueError("personal_context_link_incomplete")
+            custodian = KeyringPersonalContextLinkKeyCustodian()
+            storage_key = custodian.load_storage_key(
+                **PersonalContextLinkService._key_binding(link)
+            )
+            authenticate_legacy_completed_link_artifacts(service, custodian, link)
+            cleanup_completed_link_artifacts(service, link)
+            custodian.delete(**PersonalContextLinkService._key_binding(link))
+            dispatcher = service.build_personal_context_outbox_dispatcher(
+                state_repository=self.sync_state_repository,
+                integrity_key_id=str(link["integrity_key_id"]),
+            )
+            self.local_first_sync_service.personal_context_service = service
+            self.local_first_sync_service.personal_context_dataset_id = str(
+                link["dataset_id"]
+            )
+            self.sync_v2_dataset_keys[str(link["dataset_id"])] = storage_key
+            self.local_first_sync_service.personal_context_outbox_dispatcher = (
+                dispatcher
+            )
 
     async def _run_personal_context_link(self) -> None:
         """Plan, review, and apply one content-safe first-link attempt."""
 
         import platform
 
+        from .Personal_Context.key_protector import ProfileLockedError
         from .Personal_Context.link_key_custody import (
             KeyringPersonalContextLinkKeyCustodian,
             KeyringPersonalContextWrappingKeyProvider,
@@ -13272,8 +13284,8 @@ class TldwCli(
         from .Personal_Context.link_service import (
             PersonalContextLinkAttentionRequired,
             PersonalContextLinkService,
+            staged_link_recovery_operation,
         )
-        from .Personal_Context.key_protector import ProfileLockedError
         from .Personal_Context.paths import get_personal_context_db_path
         from .Personal_Context.repository import (
             release_first_link_freeze_for_recovery,
@@ -13301,23 +13313,25 @@ class TldwCli(
             if existing is not None and existing["state"] == "applying":
                 binding = PersonalContextLinkService._key_binding(existing)
                 try:
-                    staged_integrity_key = key_custodian.load(**binding)
-                    from .Personal_Context.bootstrap import (
-                        bootstrap_personal_context_service,
-                    )
+                    with staged_link_recovery_operation(
+                        get_personal_context_db_path(),
+                        self.sync_state_repository,
+                        existing,
+                    ):
+                        staged_integrity_key = key_custodian.load(**binding)
+                        from .Personal_Context.bootstrap import (
+                            bootstrap_personal_context_service,
+                        )
 
-                    recovered_service = bootstrap_personal_context_service(
-                        recovery_integrity_key=staged_integrity_key,
-                        expected_recovery_profile_id=str(existing["profile_id"]),
-                    )
+                        recovered_service = bootstrap_personal_context_service(
+                            recovery_integrity_key=staged_integrity_key,
+                            expected_recovery_profile_id=str(existing["profile_id"]),
+                        )
+                        if recovered_service.status().state.value == "ready":
+                            self._personal_context_service = recovered_service
+                            recovered_apply = True
                 except (ProfileLockedError, ValueError):
                     recovered_service = None
-                if (
-                    recovered_service is not None
-                    and recovered_service.status().state.value == "ready"
-                ):
-                    self._personal_context_service = recovered_service
-                    recovered_apply = True
             coordinator = PersonalContextLinkService(
                 personal_context_service=self.get_personal_context_service(
                     retry_locked=True
@@ -13340,9 +13354,7 @@ class TldwCli(
                 await coordinator.resume()
                 self._load_personal_context_sync_runtime(
                     server_profile_id=str(server_profile_id),
-                    authenticated_principal_id=scope.get(
-                        "authenticated_principal_id"
-                    ),
+                    authenticated_principal_id=scope.get("authenticated_principal_id"),
                 )
                 self.notify("Profile is already linked. Sync is ready.")
                 self._reload_personal_context_settings_panel()
@@ -13350,8 +13362,7 @@ class TldwCli(
             if recovered_apply:
                 await coordinator.resume_after_local_activation(
                     rebaseline_version=(
-                        self.get_personal_context_service()
-                        .first_link_rebaseline_version()
+                        self.get_personal_context_service().first_link_rebaseline_version()
                     )
                 )
                 self.notify("Profile link completed.")
