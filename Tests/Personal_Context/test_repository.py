@@ -31,8 +31,9 @@ from tldw_chatbook.Personal_Context.repository import (
 )
 
 
-class _DeliberatelyRacyProtector:
+class _DeliberatelyRacyProtector(InMemoryProfileKeyProtector):
     def __init__(self) -> None:
+        super().__init__()
         self.material: ProfileKeyMaterial | None = None
         self.load_or_create_calls = 0
         self._lock = threading.Lock()
@@ -693,6 +694,7 @@ def test_v1_repository_migrates_atomically_and_preserves_encrypted_objects(
         ).fetchall():
             connection.execute(f"DROP TRIGGER {name}")
         connection.execute("DROP TABLE canonical_purge_fence")
+        connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
         connection.execute("DROP TABLE local_undo")
         connection.execute("DROP TABLE local_record_links")
         connection.execute(
@@ -731,6 +733,7 @@ def test_v5_repository_adds_explicit_unlinked_workspace_state(
         ).fetchall():
             connection.execute(f"DROP TRIGGER {name}")
         connection.execute("DROP TABLE canonical_purge_fence")
+        connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
         connection.execute("DROP TABLE local_unlinked_scopes")
         connection.execute(
             "UPDATE personal_context_schema SET version = 5 WHERE singleton = 1"

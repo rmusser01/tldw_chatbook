@@ -1368,6 +1368,7 @@ def test_schema_v7_marker_migrates_to_ambiguous_key_record_binding(tmp_path) -> 
         ).fetchall():
             connection.execute(f"DROP TRIGGER {name}")
         connection.execute("DROP TABLE IF EXISTS canonical_purge_fence")
+        connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
         connection.execute("DROP TABLE first_link_rebaseline_commit")
         connection.execute(
             """
@@ -1433,6 +1434,7 @@ def test_authenticated_complete_cleanup_binds_only_exact_legacy_v7_marker(
         ).fetchall():
             connection.execute(f"DROP TRIGGER {name}")
         connection.execute("DROP TABLE IF EXISTS canonical_purge_fence")
+        connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
         connection.execute("DROP TABLE first_link_rebaseline_commit")
         connection.execute(
             """
@@ -1515,6 +1517,7 @@ def test_authenticated_complete_cleanup_rejects_ambiguous_legacy_marker(
         ).fetchall():
             connection.execute(f"DROP TRIGGER {name}")
         connection.execute("DROP TABLE IF EXISTS canonical_purge_fence")
+        connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
         connection.execute("DROP TABLE first_link_rebaseline_commit")
         connection.execute(
             """

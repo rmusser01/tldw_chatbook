@@ -50,11 +50,7 @@ def complete_purge_inventory(
             receipt=receipt, lifecycle=lifecycle, journal_verifier=verifier
         )
         targets = (
-            (
-                PersonalContextPurgeCustodyTarget(
-                    owner_kind="canonical", owner=receipt.binding.owner
-                ),
-            )
+            (canonical.canonical_purge_custody_target(receipt),)
             + interviews.purge_custody_targets(
                 owner=receipt.binding.owner,
                 generation=receipt.binding.linked_generation,

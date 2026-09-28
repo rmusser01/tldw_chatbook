@@ -32,7 +32,7 @@ from tldw_profile_core import (
     normalize_datetime,
 )
 
-from .key_protector import ProfileLockedError
+from .key_protector import ProfileKeyProtector, ProfileLockedError
 from .lifecycle import (
     PersonalContextLifecycle,
     PersonalContextLifecycleBusy,
@@ -221,6 +221,29 @@ class PersonalContextService:
             )
             repository.fence_server_purge(journal=journal)
             repository.destroy_server_purge_content(journal=journal)
+
+    def delete_confirmed_server_purge_key(
+        self,
+        receipt: PersonalContextPurgeReceipt,
+        *,
+        key_protector: ProfileKeyProtector,
+    ) -> None:
+        """Delete proven canonical custody, never load keys or advance control state."""
+        repository = self._repository
+        if (
+            repository is None
+            or not repository._purge_recovery_only
+            or not isinstance(receipt, PersonalContextPurgeReceipt)
+            or receipt.binding.owner != repository._owner
+        ):
+            raise PurgeJournalError()
+        with repository._lifecycle.mutation(repository._owner):
+            journal = repository._purge_verifier.require_committed(
+                receipt, allowed_phases=PURGE_JOURNAL_PHASES
+            )
+            repository.delete_server_purge_key(
+                journal=journal, key_protector=key_protector
+            )
 
     def _new_profile_id(self, label: str) -> str:
         """Issue a canonical identity for one service-owned collaborator."""

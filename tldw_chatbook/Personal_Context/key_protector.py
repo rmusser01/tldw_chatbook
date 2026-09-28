@@ -22,6 +22,7 @@ from tldw_chatbook.Utils.private_paths import (
     PrivatePathError,
     PrivatePathStatus,
     atomic_private_write_bytes,
+    lexical_path,
     open_private_binary,
     unlink_private_file,
 )
@@ -97,6 +98,7 @@ class InMemoryProfileKeyProtector:
 
     def __init__(self) -> None:
         self._materials: dict[str, ProfileKeyMaterial] = {}
+        self._custody_id = secrets.token_hex(32)
 
     @property
     def is_empty(self) -> bool:
@@ -500,3 +502,53 @@ def build_purge_receipt_key_protector(
         if passphrase_provider is None:
             raise ProfileLockedError("Purge receipt custody is unavailable.") from exc
     return _PurgeReceiptPassphraseKeyProtector(private_directory, passphrase_provider)
+
+
+def canonical_key_protector_id(
+    protector: ProfileKeyProtector, *, canonical_db_path: Path
+) -> str:
+    """Identify existing canonical custody without loading or creating keys.
+
+    Passphrase custody is the dedicated installation sibling. Keyring identity
+    binds its logical backend/routing configuration, not native-store erasure or
+    externally changed default aliases; canonical purge refuses that unproved
+    route. Volatile custody is instance-bound, never a production fallback.
+    """
+    if isinstance(protector, InMemoryProfileKeyProtector):
+        return "profile-key-memory-v1:" + protector._custody_id
+    route: str | dict[str, Any]
+    if isinstance(protector, PassphraseProfileKeyProtector):
+        expected = canonical_db_path.with_suffix(".keys")
+        if lexical_path(protector._path) != expected:
+            raise ProfileLockedError("canonical_key_custody_invalid")
+        kind, route = "passphrase", str(expected)
+    elif isinstance(protector, KeyringProfileKeyProtector):
+        backend = protector._keyring
+        settings = {
+            name: getattr(backend, name, None)
+            for name in (
+                "keychain",
+                "preferred_collection",
+                "scheme",
+                "appid",
+                "wallet",
+                "bus_name",
+                "object_path",
+            )
+        }
+        if any(
+            value is not None and (type(value) is not str or len(value) > 4096)
+            for value in settings.values()
+        ):
+            raise ProfileLockedError("canonical_key_custody_invalid")
+        kind = "keyring"
+        route = {
+            "backend": type(backend).__module__ + "." + type(backend).__qualname__,
+            "settings": settings,
+        }
+    else:
+        raise ProfileLockedError("canonical_key_custody_invalid")
+    digest = hashlib.sha256(
+        json.dumps(route, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return f"profile-key-{kind}-v1:{digest}"

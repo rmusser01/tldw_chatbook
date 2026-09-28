@@ -51,13 +51,24 @@ def receipt(link):
     )
 
 
-def journal(barrier, *, complete=False):
+def journal(barrier, *, complete=False, canonical_custody=None):
     targets = (
         tuple(
             models.PersonalContextPurgeCustodyTarget(
                 owner_kind=kind,
                 owner=barrier.binding.owner,
                 binding=None if kind == "canonical" else barrier.binding,
+                **(
+                    dict(
+                        zip(
+                            ("key_reference", "key_protector_id"),
+                            canonical_custody,
+                            strict=True,
+                        )
+                    )
+                    if kind == "canonical" and canonical_custody is not None
+                    else {}
+                ),
             )
             for kind in ("canonical", "link_integrity", "link_storage")
         )

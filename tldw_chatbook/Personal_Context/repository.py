@@ -44,18 +44,22 @@ from .key_protector import (
     ProfileKeyMaterial,
     ProfileKeyProtector,
     ProfileLockedError,
+    canonical_key_protector_id,
 )
 from .lifecycle import PersonalContextLifecycle, PersonalContextPurgeFenced
 from .purge_journal import PurgeJournalError, PurgeJournalVerifier
 from .purge_models import (
     PURGE_JOURNAL_PHASES,
     PersonalContextOwner,
+    PersonalContextPurgeCustodyTarget,
     PersonalContextPurgeJournal,
+    PersonalContextPurgeReceipt,
+    canonical_profile_key_reference,
 )
 from .repository_models import QuarantineEntry
 from .runtime_policy import GLOBAL_POLICY_ID
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 _ENVELOPE_SCHEMA_VERSION = 1
 _WRAP_NONCE_BYTES = 12
 _PEER_ENVELOPE = "chatbook-local-v1"
@@ -87,6 +91,27 @@ _CANONICAL_PURGE_FENCE_SCHEMA = """
         journal_identity TEXT NOT NULL
     )
     """
+_CANONICAL_KEY_CUSTODY_SCHEMA = """
+    CREATE TABLE canonical_key_custody (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        key_reference TEXT NOT NULL,
+        key_protector_id TEXT NOT NULL
+    )
+    """
+
+
+def _canonical_key_custody_triggers() -> dict[str, str]:
+    """Keep the installation's recorded address immutable, including REPLACE."""
+    # Identifiers and operations come only from the fixed enum below.
+    return {
+        f"canonical_key_custody_{operation.lower()}": (
+            f"CREATE TRIGGER canonical_key_custody_{operation.lower()} "  # nosec B608
+            f"BEFORE {operation} ON canonical_key_custody "
+            "WHEN EXISTS (SELECT 1 FROM canonical_key_custody) BEGIN "
+            "SELECT RAISE(ABORT, 'canonical_key_custody_invalid'); END"
+        )
+        for operation in ("INSERT", "UPDATE", "DELETE")
+    }
 
 
 def _canonical_purge_triggers() -> dict[str, str]:
@@ -528,6 +553,8 @@ _SCHEMA_STATEMENTS = (
     "CREATE INDEX quarantine_object_idx ON quarantine(object_type, object_id, version_id)",
     _CANONICAL_PURGE_FENCE_SCHEMA,
     *_canonical_purge_triggers().values(),
+    _CANONICAL_KEY_CUSTODY_SCHEMA,
+    *_canonical_key_custody_triggers().values(),
 )
 
 
@@ -582,11 +609,10 @@ class PersonalContextRepository:
             or len(expected_recovery_profile_id) > 512
         ):
             raise ValueError("link_recovery_profile_id_invalid")
-        self.db_path = Path(db_path)
-        self._profile_ref = (
-            "personal-context:"
-            + hashlib.sha256(os.fsencode(str(self.db_path.absolute()))).hexdigest()
-        )
+        selected_path = Path(db_path)
+        owner = PersonalContextOwner(str(selected_path), "repository-bootstrap")
+        self.db_path = Path(owner.canonical_db_path)
+        self._profile_ref = canonical_profile_key_reference(owner)
         self._keys: ProfileKeyMaterial | None = None
         self._purge_recovery_only = False
         self._bound_identity: tuple[str, int, int] | None = None
@@ -597,21 +623,31 @@ class PersonalContextRepository:
         from .purge_registry import open_purge_registry
 
         self._purge_registry = open_purge_registry(
-            data_dir=self.db_path.absolute().parent,
-            canonical_db_path=self.db_path,
+            data_dir=selected_path.absolute().parent,
+            canonical_db_path=selected_path,
             passphrase_provider=receipt_passphrase_provider,
         )
         self._lifecycle = self._purge_registry.lifecycle
-        owner = PersonalContextOwner(str(self.db_path), "repository-bootstrap")
         self._owner = owner
         self._operation_local = threading.local()
         with self._lifecycle.mutation(owner):
             self._lifecycle.assert_admissible(owner)
             self._protector = key_protector or KeyringProfileKeyProtector()
+            self._key_custody = (
+                self._profile_ref,
+                canonical_key_protector_id(
+                    self._protector, canonical_db_path=self.db_path
+                ),
+            )
             with self._transaction() as connection:
                 is_new = self._inspect_schema(connection, migrate=False)
                 state = self._bootstrap_state(connection, is_new=is_new)
                 destroyed = bool(state and state[0][3])
+                custody = self._bootstrap_custody(connection, is_new=is_new)
+                if custody is not None and custody != self._key_custody:
+                    raise ProfileLockedError("canonical_key_custody_changed")
+                if custody is None and destroyed:
+                    raise ProfileLockedError("canonical_key_custody_unknown")
                 versions = (
                     tuple(
                         row[0]
@@ -632,6 +668,13 @@ class PersonalContextRepository:
                 protected_keys = None
             else:
                 protected_keys = self._protector.load(self._profile_ref)
+            if (
+                canonical_key_protector_id(
+                    self._protector, canonical_db_path=self.db_path
+                )
+                != self._key_custody[1]
+            ):
+                raise ProfileLockedError("canonical_key_custody_changed")
             keys = protected_keys
             if recovery_integrity_key is not None:
                 if protected_keys is None:
@@ -648,16 +691,30 @@ class PersonalContextRepository:
                     key_version=int(versions[0]),
                 )
             self._lifecycle.assert_admissible(owner)
+            self._keys = keys
             with self._transaction(full_durability=True) as connection:
-                still_new = self._inspect_schema(connection)
+                still_new = self._inspect_schema(connection, migrate=False)
                 if (
                     still_new != is_new
                     or self._bootstrap_state(connection, is_new=still_new) != state
+                    or self._bootstrap_custody(connection, is_new=still_new) != custody
                 ):
                     raise ProfileLockedError("personal_context_bootstrap_changed")
+                if custody is None and state:
+                    # Existing material must authenticate the old active owner
+                    # before migration can make its custody a recovery authority.
+                    self._assert_canonical_owner(connection, bootstrap=True)
                 if is_new:
                     self._initialize_schema(connection)
-                elif (
+                else:
+                    self._inspect_schema(connection)
+                if custody is None:
+                    connection.execute(
+                        "INSERT INTO canonical_key_custody "
+                        "(singleton, key_reference, key_protector_id) VALUES (1, ?, ?)",
+                        self._key_custody,
+                    )
+                if (
                     recovery_integrity_key is not None
                     and tuple(
                         row[0]
@@ -703,6 +760,43 @@ class PersonalContextRepository:
                 "current_manifest_version FROM profile_meta ORDER BY singleton"
             )
         )
+
+    def _bootstrap_custody(
+        self, connection: sqlite3.Connection, *, is_new: bool
+    ) -> tuple[str, str] | None:
+        if (
+            is_new
+            or connection.execute(
+                "SELECT version FROM personal_context_schema"
+            ).fetchone()[0]
+            < 10
+        ):
+            return None
+        return self._read_key_custody(connection)
+
+    def _read_key_custody(self, connection: sqlite3.Connection) -> tuple[str, str]:
+        rows = connection.execute(
+            "SELECT singleton, key_reference, key_protector_id FROM canonical_key_custody"
+        ).fetchall()
+        if len(rows) != 1 or rows[0][0] != 1:
+            raise PurgeJournalError()
+        try:
+            target = PersonalContextPurgeCustodyTarget(
+                "canonical",
+                self._owner,
+                key_reference=rows[0][1],
+                key_protector_id=rows[0][2],
+            )
+        except (TypeError, ValueError):
+            raise PurgeJournalError() from None
+        if target.key_reference is None or target.key_protector_id is None:
+            raise PurgeJournalError()
+        # Logical keyring settings cannot pin the concrete native/default store.
+        if self._purge_recovery_only and target.key_protector_id.startswith(
+            "profile-key-keyring-v1:"
+        ):
+            raise ProfileLockedError("canonical_key_custody_unproven")
+        return target.key_reference, target.key_protector_id
 
     def _connect(self) -> sqlite3.Connection:
         """Open a new owner-checked autocommit connection for this operation."""
@@ -753,10 +847,12 @@ class PersonalContextRepository:
             raise ProfileLockedError("personal_context_owner_invalid")
         return row["profile_id"], row["purge_generation"], row["destroyed"]
 
-    def _assert_canonical_owner(self, connection: sqlite3.Connection) -> None:
+    def _assert_canonical_owner(
+        self, connection: sqlite3.Connection, *, bootstrap: bool = False
+    ) -> None:
         """Reject stale cached identity or keys without adopting their successor."""
 
-        if not self._owner_binding_ready:
+        if not self._owner_binding_ready and not bootstrap:
             return
         try:
             identity = self._canonical_identity(connection)
@@ -867,6 +963,7 @@ class PersonalContextRepository:
             6,
             7,
             8,
+            9,
             SCHEMA_VERSION,
         }:
             raise RepositorySchemaError(
@@ -884,13 +981,16 @@ class PersonalContextRepository:
         }
         if not v1_expected.issubset(tables):
             raise RepositorySchemaError("Personal Context schema is incomplete.")
-        if version == SCHEMA_VERSION:
+        if version >= 9:
             self._verify_purge_schema(connection)
             if (
                 not self._purge_recovery_only
                 and connection.execute("SELECT 1 FROM canonical_purge_fence").fetchone()
             ):
                 raise PersonalContextPurgeFenced()
+        if version == SCHEMA_VERSION:
+            self._verify_key_custody_schema(connection)
+            self._read_key_custody(connection)
         if not migrate:
             return False
         if version == 1:
@@ -996,6 +1096,11 @@ class PersonalContextRepository:
             connection.execute(_CANONICAL_PURGE_FENCE_SCHEMA)
             for statement in _canonical_purge_triggers().values():
                 connection.execute(statement)
+            version = 9
+        if version == 9:
+            connection.execute(_CANONICAL_KEY_CUSTODY_SCHEMA)
+            for statement in _canonical_key_custody_triggers().values():
+                connection.execute(statement)
             version = SCHEMA_VERSION
         connection.execute(
             "UPDATE personal_context_schema SET version = ? WHERE singleton = 1",
@@ -1044,6 +1149,29 @@ class PersonalContextRepository:
             or any(
                 triggers.get(name) != sql
                 for name, sql in _canonical_purge_triggers().items()
+            )
+        ):
+            raise PurgeJournalError()
+
+    @staticmethod
+    def _verify_key_custody_schema(connection: sqlite3.Connection) -> None:
+        table = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'canonical_key_custody'"
+        ).fetchone()
+        triggers = {
+            row[0]: row[1]
+            for row in connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' "
+                "AND name GLOB 'canonical_key_custody_*'"
+            )
+        }
+        if (
+            table is None
+            or table[0].strip() != _CANONICAL_KEY_CUSTODY_SCHEMA.strip()
+            or any(
+                triggers.get(name) != sql
+                for name, sql in _canonical_key_custody_triggers().items()
             )
         ):
             raise PurgeJournalError()
@@ -1110,7 +1238,13 @@ class PersonalContextRepository:
                 self._set_full_durability(connection)
                 connection.execute("BEGIN IMMEDIATE")
                 try:
-                    if self._inspect_schema(connection):
+                    if (
+                        self._inspect_schema(connection, migrate=False)
+                        or connection.execute(
+                            "SELECT version FROM personal_context_schema"
+                        ).fetchone()[0]
+                        != SCHEMA_VERSION
+                    ):
                         raise PurgeJournalError()
                     yield connection
                     connection.commit()
@@ -1136,6 +1270,11 @@ class PersonalContextRepository:
         """Compare exact source or already-cleaned identity inside destination SQL."""
 
         expected = self._server_purge_identity(journal)
+        target = next(t for t in journal.custody_targets if t.owner_kind == "canonical")
+        if (target.key_reference, target.key_protector_id) != self._read_key_custody(
+            connection
+        ):
+            raise PurgeJournalError()
         fence = connection.execute(
             "SELECT profile_id, source_generation, target_generation, journal_identity "
             "FROM canonical_purge_fence WHERE singleton = 1"
@@ -1166,6 +1305,47 @@ class PersonalContextRepository:
         if any(tuple(marker) not in inventoried for marker in markers):
             raise PurgeJournalError()
         return None if fence is None else tuple(fence)
+
+    def canonical_purge_custody_target(
+        self, receipt: PersonalContextPurgeReceipt
+    ) -> PersonalContextPurgeCustodyTarget:
+        """Read recorded custody from the exact active owner, without content keys."""
+        if (
+            not self._purge_recovery_only
+            or not isinstance(receipt, PersonalContextPurgeReceipt)
+            or receipt.binding.owner != self._owner
+        ):
+            raise PurgeJournalError()
+        with self._lifecycle.mutation(self._owner):
+            self._purge_verifier.require_committed(
+                receipt, allowed_phases=("received",), require_inventory=False
+            )
+            with closing(self._connect()) as connection:
+                connection.execute("PRAGMA query_only = ON")
+                if connection.execute("PRAGMA query_only").fetchone()[0] != 1:
+                    raise PurgeJournalError()
+                connection.execute("BEGIN")
+                if (
+                    self._inspect_schema(connection, migrate=False)
+                    or connection.execute(
+                        "SELECT version FROM personal_context_schema"
+                    ).fetchone()[0]
+                    != SCHEMA_VERSION
+                    or self._canonical_identity(connection)
+                    != (
+                        receipt.binding.profile_id,
+                        receipt.binding.linked_generation,
+                        0,
+                    )
+                ):
+                    raise PurgeJournalError()
+                reference, protector_id = self._read_key_custody(connection)
+                return PersonalContextPurgeCustodyTarget(
+                    "canonical",
+                    self._owner,
+                    key_reference=reference,
+                    key_protector_id=protector_id,
+                )
 
     def validate_purge_inventory(
         self, *, journal: PersonalContextPurgeJournal
@@ -1240,6 +1420,42 @@ class PersonalContextRepository:
                     (journal.receipt.purge_generation,),
                 )
 
+    def delete_server_purge_key(
+        self,
+        *,
+        journal: PersonalContextPurgeJournal,
+        key_protector: ProfileKeyProtector,
+    ) -> None:
+        """Retire only proven canonical custody after the exact owner was swept."""
+        with self._lifecycle.mutation(self._owner):
+            with self._server_purge_transaction(journal) as connection:
+                if (
+                    self._check_server_purge_owner(connection, journal) is None
+                    or self._canonical_identity(connection)
+                    != (
+                        journal.receipt.binding.profile_id,
+                        journal.receipt.purge_generation,
+                        1,
+                    )
+                    or any(
+                        # Fixed owner tables only, never caller-selected SQL.
+                        connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()  # nosec B608
+                        for table in _PURGE_CONTENT_TABLES
+                    )
+                ):
+                    raise PurgeJournalError()
+                recorded = self._read_key_custody(connection)
+            selected = (
+                canonical_profile_key_reference(self._owner),
+                canonical_key_protector_id(
+                    key_protector, canonical_db_path=self.db_path
+                ),
+            )
+            if recorded != selected:
+                raise PurgeJournalError()
+            # Destination/control SQL is closed; retain admission through custody.
+            key_protector.delete(recorded[0])
+
     @contextmanager
     def _operation(self) -> Iterator[None]:
         """Authenticate before SQL and retain the cooperating installation lock.
@@ -1261,6 +1477,15 @@ class PersonalContextRepository:
             transaction_depth = getattr(self._operation_local, "transaction_depth", 0)
             if depth == 0 or transaction_depth == 0:
                 self._lifecycle.assert_admissible(self._owner)
+            if (
+                self._owner_binding_ready
+                and canonical_key_protector_id(
+                    self._protector, canonical_db_path=self.db_path
+                )
+                != self._key_custody[1]
+            ):
+                self._keys = None
+                raise ProfileLockedError("canonical_key_custody_changed")
             self._operation_local.depth = depth + 1
             try:
                 if transaction_depth == 0 and self._owner_binding_ready:

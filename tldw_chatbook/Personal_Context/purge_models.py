@@ -7,6 +7,7 @@ requires the later committed-journal boundary and owning cleanup services.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime
@@ -42,6 +43,14 @@ class PersonalContextOwner:
             "canonical_db_path",
             str(Path(self.canonical_db_path).expanduser().resolve()),
         )
+
+
+def canonical_profile_key_reference(owner: PersonalContextOwner) -> str:
+    """Use one canonical installation address for ordinary and recovery custody."""
+    return (
+        "personal-context:"
+        + hashlib.sha256(os.fsencode(owner.canonical_db_path)).hexdigest()
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +164,8 @@ class PersonalContextPurgeCustodyTarget:
     session_id: str | None = None
     custody_reference: str = ""
     deleted: bool = False
+    key_reference: str | None = None
+    key_protector_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.owner_kind not in {
@@ -182,12 +193,27 @@ class PersonalContextPurgeCustodyTarget:
             _control_text(self.session_id)
         elif self.session_id is not None:
             raise ValueError("personal_context_purge_custody_invalid")
+        if (self.key_reference is not None or self.key_protector_id is not None) and (
+            self.owner_kind != "canonical"
+            or self.key_reference != canonical_profile_key_reference(self.owner)
+            or type(self.key_protector_id) is not str
+            or re.fullmatch(
+                r"profile-key-(memory|keyring|passphrase)-v1:[0-9a-f]{64}",
+                self.key_protector_id,
+            )
+            is None
+        ):
+            raise ValueError("personal_context_purge_custody_invalid")
         identity = {
             "owner_kind": self.owner_kind,
             "owner": asdict(self.owner),
             "binding": None if self.binding is None else asdict(self.binding),
             "session_id": self.session_id,
         }
+        if self.key_reference is not None:
+            identity.update(
+                key_reference=self.key_reference, key_protector_id=self.key_protector_id
+            )
         reference = (
             "personal-context-purge-custody-v1:"
             + hashlib.sha256(canonical_json_bytes(identity)).hexdigest()

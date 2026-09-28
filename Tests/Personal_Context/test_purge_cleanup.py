@@ -23,7 +23,10 @@ from tldw_chatbook.Personal_Context.purge_journal import PurgeJournalVerifier
 from tldw_chatbook.Personal_Context.purge_models import (
     PersonalContextPurgeCustodyTarget,
 )
-from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
+from tldw_chatbook.Personal_Context.repository import (
+    SCHEMA_VERSION,
+    PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.service import PersonalContextService
 
 installation = _installation_fixture
@@ -52,7 +55,9 @@ def cleanup(canonical):
         binding(repository.db_path, profile=manifest.profile_id),
         linked_generation=manifest.purge_generation,
     )
-    value = journal(receipt(link), complete=True)
+    value = journal(
+        receipt(link), complete=True, canonical_custody=repository._key_custody
+    )
     verifier = PurgeJournalVerifier(
         lifecycle=registry.lifecycle, receipt_protector=registry.receipt_protector
     )
@@ -300,6 +305,7 @@ def test_forward_schema8_migration_retains_ordinary_content(cleanup):
         for (name,) in triggers:
             connection.execute(f"DROP TRIGGER {name}")
         connection.execute("DROP TABLE IF EXISTS canonical_purge_fence")
+        connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
         connection.execute("UPDATE personal_context_schema SET version = 8")
     reopened = PersonalContextRepository(repository.db_path, key_protector=keys)
     assert reopened.get_manifest().profile_id == repository.get_manifest().profile_id
@@ -307,7 +313,7 @@ def test_forward_schema8_migration_retains_ordinary_content(cleanup):
     with closing(sqlite3.connect(repository.db_path)) as connection:
         assert connection.execute(
             "SELECT version FROM personal_context_schema"
-        ).fetchone() == (9,)
+        ).fetchone() == (SCHEMA_VERSION,)
 
 
 @pytest.mark.parametrize("operation", ["insert", "update"])
@@ -445,7 +451,7 @@ def test_direct_recovery_sweep_rechecks_committed_journal_and_requires_fence(cle
 
 
 def test_actual_schema8_owner_rejects_migration_and_held_sql_cannot_restore(cleanup):
-    repository, _service, registry, _keys, _record, value, verifier = cleanup
+    repository, _service, registry, keys, _record, value, verifier = cleanup
     source = subprocess.check_output(
         [
             "git",
@@ -463,6 +469,7 @@ def test_actual_schema8_owner_rejects_migration_and_held_sql_cannot_restore(clea
         ).fetchall():
             connection.execute(f"DROP TRIGGER {name}")
         connection.execute("DROP TABLE canonical_purge_fence")
+        connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
         connection.execute("UPDATE personal_context_schema SET version = 8")
     script = r"""
 import sqlite3, sys
@@ -503,6 +510,8 @@ print("fenced", flush=True)
             selector.register(process.stdout, selectors.EVENT_READ)
             assert selector.select(timeout=30), "baseline SQL startup timed out"
         assert process.stdout.readline().strip() == "ready"
+        # Ordinary admission authenticates custody before destructive recovery.
+        PersonalContextRepository(repository.db_path, key_protector=keys)
         _commit(cleanup)
         owner = PersonalContextRepository.for_server_purge(
             owner=value.receipt.binding.owner,
@@ -570,6 +579,7 @@ def test_complete_inventory_must_cover_canonical_recovery_key_references(
             ).fetchall():
                 connection.execute(f"DROP TRIGGER {name}")
             connection.execute("DROP TABLE canonical_purge_fence")
+            connection.execute("DROP TABLE IF EXISTS canonical_key_custody")
             connection.execute(
                 "ALTER TABLE first_link_rebaseline_commit DROP COLUMN target_key_record_id"
             )

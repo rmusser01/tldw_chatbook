@@ -153,6 +153,40 @@ This unit is not destructive owner execution or a shipped purge/parity path. Rem
 
 **Files:** `Personal_Context/purge_inventory.py`, `purge_journal.py`, `repository.py`, `Sync_Interop/sync_state_repository.py`, `Tests/Personal_Context/test_purge_inventory.py`; this plan and Backlog records carry qualification evidence.
 
+### Canonical Custody Unit: TASK-33000.15
+
+**BASE:** `4de8aa3252933afaafb6c16de7aac1d981e36c0d`. Use one immutable content-free canonical custody record in schema 10, not another key store. Newly addressed keys use the resolved owner path. Active legacy upgrades authenticate the existing manifest before binding custody in a checked FULL commit; unknown aliases/removed owners cannot be guessed. Seal reference/protector identifiers in the inventory. Existing-only recovery requires matching complete committed proof and an already-swept exact owner before SQL-free, serialized key deletion. Passphrase custody is only the dedicated owned `.keys` sibling; explicit memory custody is instance-bound and test-only, never a production fallback.
+
+Ruling after independent review: logical keyring settings cannot establish concrete native/default-store identity. All canonical keyring targets are refused by shared recovery custody admission before inventory, fence or sweep, including already committed inventories; ordinary keyring use remains available. Future support requires a verified concrete route, not a caller-asserted namespace. Bootstrap rechecks the selected route after key I/O and before binding/publication.
+
+**Stage 15.1: Prove Canonical Custody Requirements**
+**Goal:** Real-owner RED alias, migration, inventory and key-deletion checks.
+**Success Criteria:** Regressions fail on the reproduced gap or missing owner boundary, not fixture/import errors.
+**Tests:** `Tests/Personal_Context/test_purge_canonical_key_custody.py`.
+**Status:** Complete (corrected initial 19 RED; review/drift RED added nine missing refusals, one unsupported race double; FULL rollback and SQL-free lifecycle controls already passed).
+
+**Stage 15.2: Bind Proven Custody**
+**Goal:** Normalize future addressing and atomically record authenticated existing custody with immutable SQL guards.
+**Success Criteria:** Unknown/changed/missing custody refuses without key creation or schema repair; migration failure rolls back.
+**Tests:** Alias, active/removed legacy, wrong-material/backend, fixed passphrase route and immutable-binding tests.
+**Status:** Complete (36 new custody cases and the final affected-schema/caller qualification passed).
+
+**Stage 15.3: Authenticate Canonical Key Retirement**
+**Goal:** Include exact custody in sealed inventory and reuse repository/service committed-proof boundaries for keyless deletion.
+**Success Criteria:** Canonical source/fence/sweep and protector match before deletion; independent receipt and unrelated keys survive; failures retry without rebuilding inventory.
+**Tests:** Inventory, memory/real-passphrase deletion, simulated uncertain-keyring refusal, forged/incomplete proof, retry and lifecycle/SQL exclusion.
+**Status:** Complete (same qualified scope; uncertain keyring routes remain refused, not qualified).
+
+**Stage 15.4: Qualify Checkpoint**
+**Goal:** Affected schema/caller checks, review and scoped security/static qualification, then local commits.
+**Success Criteria:** Selected tests pass, no new touched-scope findings; parent Stage 2 remains In Progress until full owner composition and later stages are proved.
+**Tests:** Targeted pytest; Bandit/Ruff/format/compile/whitespace.
+**Status:** In Progress (verification complete; scoped local commit pending).
+
+Final qualification: 645 targeted tests passed in 1602.56s, exit 0, no pytest warnings. Scope: 19 custody, migration, canonical admission, journal/lifecycle and direct-caller modules; not a full suite. All 10 Python byte hashes match the frozen candidate. Compilation, touched formatting and whitespace checks pass. Ruff 8/8 and Bandit 27/27 current/BASE introduce no findings; named runtime/test scans have 15/12 inherited findings and no errors, with B101 excluded only for tests. Fixed-identifier nosec-node warnings remain recorded separately. Statement coverage: repository 81%, service 72%, key protector 86%, models 93%, inventory 95%, combined 80%; changed executable lines 116/125 (93%), not whole-repository coverage. Logs, hashes and reports: `/private/tmp/chatbook-canonical-custody-*` and `/private/tmp/bandit_chatbook_canonical_custody_*`.
+
+One independent review/one fix pass addressed unproved keyring routing and the incompatible opener double; no second clean-review claim. Ordinary keyring use remains available but its logical fingerprint is not a concrete-store erasure guarantee. Native custody across all owners remains an end-to-end rollout gate. Cleanup-owner composition/runtime retirement, provider/transport leases and recovery/ACK/UI/parity proof remain mandatory. Parent runtime criteria stay unchecked; Stage 2 stays In Progress and Stages 3-4 Not Started. No live-data, native-keyring/Windows, power-loss, physical-erasure, hostile-filesystem, performance or full-suite qualification is claimed.
+
 ### Key Deletion Confirmation Unit: TASK-33000.14
 
 **BASE:** `c146a1ff746e50fcfc7f14624e8aea691902f7aa`. Confirm keyring deletion in the existing shared protector before owner cleanup can rely on its result. No new custodian, owner execution, phase advancement or ACK.
