@@ -173,7 +173,7 @@ This unit is not destructive owner execution or a shipped purge/parity path. Rem
 **Goal:** Review, targeted regression and baseline-relative static/security qualification, then normal scoped commit.
 **Success Criteria:** No new findings, parent Stage 2 remains In Progress, and canonical custody provenance/composition remains an explicit gate.
 **Tests:** Targeted pytest, Bandit, Ruff, formatting, compilation and whitespace checks.
-**Status:** In Progress (verification complete; local commit pending).
+**Status:** Complete (local implementation commit `4a5b33519981f135d6fce194d4be1326a30e964f`; no source edits after qualification).
 
 Canonical bootstrap currently hashes a lexical absolute path for its key reference while recovery resolves the owner path. Before recovery can claim canonical key deletion, provenance for that exact custody address/backend must be established; absence under a guessed resolved-path reference is not proof. This unit does not resolve that gate. No full-suite, real-keyring, provider/ACK or purge/parity completion claim.
 
