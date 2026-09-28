@@ -6,24 +6,44 @@ import hashlib
 import json
 import os
 import sqlite3
+import weakref
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import closing, contextmanager
 from copy import deepcopy
-from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import RLock
-from typing import Any, Callable, Mapping
+from typing import Any
 
 from cryptography.exceptions import InvalidTag
+from tldw_profile_core.canonical import canonical_json_bytes
 
 from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
 
 from .crypto import ALGORITHM, NONCE_BYTES, EncryptedEnvelope, EnvelopeCipher
-from .key_protector import ProfileKeyProtector
-
+from .key_protector import ProfileKeyProtector, ProfileLockedError, _new_material
+from .lifecycle import PersonalContextLifecycle
+from .purge_journal import PurgeJournalError, PurgeJournalVerifier
+from .purge_models import (
+    PURGE_JOURNAL_PHASES,
+    PersonalContextOwner,
+    PersonalContextPurgeCustodyTarget,
+    PersonalContextPurgeJournal,
+)
 
 _MAX_RETENTION = timedelta(days=30)
 _WRAP_NONCE_BYTES = 12
+_MEMORY_REPOSITORIES: weakref.WeakSet[InterviewDraftRepository] = weakref.WeakSet()
+_MEMORY_REPOSITORIES_LOCK = RLock()
+
+_FENCE_TRIGGERS = {
+    "interview_purge_drafts_insert": "CREATE TRIGGER interview_purge_drafts_insert BEFORE INSERT ON interview_drafts WHEN EXISTS (SELECT 1 FROM interview_draft_purge_fence) BEGIN SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END",
+    "interview_purge_drafts_update": "CREATE TRIGGER interview_purge_drafts_update BEFORE UPDATE ON interview_drafts WHEN EXISTS (SELECT 1 FROM interview_draft_purge_fence) BEGIN SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END",
+    "interview_purge_fence_insert": "CREATE TRIGGER interview_purge_fence_insert BEFORE INSERT ON interview_draft_purge_fence WHEN EXISTS (SELECT 1 FROM interview_draft_purge_fence) BEGIN SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END",
+    "interview_purge_fence_update": "CREATE TRIGGER interview_purge_fence_update BEFORE UPDATE ON interview_draft_purge_fence BEGIN SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END",
+    "interview_purge_fence_delete": "CREATE TRIGGER interview_purge_fence_delete BEFORE DELETE ON interview_draft_purge_fence BEGIN SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END",
+}
 
 
 class InterviewDraftExpiredError(RuntimeError):
@@ -72,19 +92,80 @@ class InterviewDraftRepository:
         *,
         key_protector: ProfileKeyProtector | None = None,
         clock: Callable[[], datetime] = _clock,
+        owner: PersonalContextOwner | None = None,
+        generation: int | None = None,
+        lifecycle: PersonalContextLifecycle | None = None,
+        identity_provider: Callable[[], tuple[str, int]] | None = None,
     ) -> None:
+        if (
+            db_path is not None
+            or any(
+                value is not None
+                for value in (owner, generation, lifecycle, identity_provider)
+            )
+        ) and (
+            not isinstance(owner, PersonalContextOwner)
+            or type(generation) is not int
+            or generation < 0
+            or not isinstance(lifecycle, PersonalContextLifecycle)
+            or not callable(identity_provider)
+        ):
+            raise ValueError("interview_draft_owner_invalid")
         self._path = None if db_path is None else Path(db_path)
+        if self._path is not None and self._path.absolute() != Path(
+            owner.canonical_db_path
+        ).with_name("tldw_chatbook_personal_context_interviews.db"):
+            raise ValueError("interview_draft_owner_path_invalid")
         self._protector = key_protector
         self._clock = clock
+        self._owner = owner
+        self._generation = generation
+        self._lifecycle = lifecycle
+        self._identity_provider = identity_provider
+        self._purge_verifier: PurgeJournalVerifier | None = None
+        self._purge_recovery_only = False
         self._memory: dict[str, StoredInterviewDraft] = {}
         self._memory_lock = RLock()
         if self._path is not None:
             if key_protector is None:
                 raise ValueError("protected drafts require a key protector")
-            with closing(self._connect()) as connection:
+            with (
+                self._operation(owner=owner, generation=generation),
+                closing(self._connect()) as connection,
+            ):
                 connection.execute("PRAGMA journal_mode = WAL")
-                connection.execute(
-                    """
+                self._set_full_durability(connection)
+                connection.execute("BEGIN IMMEDIATE")
+                try:
+                    self._ensure_schema(connection)
+                    self._assert_draft_admissible(connection)
+                    connection.commit()
+                except BaseException:
+                    connection.rollback()
+                    raise
+        elif owner is not None:
+            with self._operation(owner=owner, generation=generation):
+                pass
+            with _MEMORY_REPOSITORIES_LOCK:
+                _MEMORY_REPOSITORIES.add(self)
+
+    @staticmethod
+    def _ensure_schema(connection: sqlite3.Connection) -> None:
+        """Forward-migrate old drafts without guessing their absent owner."""
+
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+        if "interview_draft_schema" in tables:
+            InterviewDraftRepository._check_schema(connection)
+            return
+        if tables - {"interview_drafts"}:
+            raise ProfileLockedError("interview_draft_schema_invalid")
+        connection.execute(
+            """
                     CREATE TABLE IF NOT EXISTS interview_drafts (
                         session_id TEXT PRIMARY KEY,
                         expires_at TEXT NOT NULL,
@@ -95,46 +176,414 @@ class InterviewDraftRepository:
                         key_version INTEGER NOT NULL,
                         revision INTEGER NOT NULL DEFAULT 1,
                         cleanup_pending INTEGER NOT NULL DEFAULT 0
-                            CHECK (cleanup_pending IN (0, 1))
+                            CHECK (cleanup_pending IN (0, 1)),
+                        owner_db_path TEXT,
+                        owner_profile_id TEXT,
+                        owner_generation INTEGER
                     )
                     """
-                )
-                columns = {
-                    row[1]
-                    for row in connection.execute(
-                        "PRAGMA table_info(interview_drafts)"
-                    ).fetchall()
-                }
-                if "revision" not in columns:
-                    connection.execute(
-                        "ALTER TABLE interview_drafts "
-                        "ADD COLUMN revision INTEGER NOT NULL DEFAULT 1"
-                    )
-                if "cleanup_pending" not in columns:
-                    connection.execute(
-                        "ALTER TABLE interview_drafts "
-                        "ADD COLUMN cleanup_pending INTEGER NOT NULL DEFAULT 0"
-                    )
+        )
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(interview_drafts)")
+        }
+        for name, definition in (
+            ("revision", "INTEGER NOT NULL DEFAULT 1"),
+            ("cleanup_pending", "INTEGER NOT NULL DEFAULT 0"),
+            ("owner_db_path", "TEXT"),
+            ("owner_profile_id", "TEXT"),
+            ("owner_generation", "INTEGER"),
+        ):
+            if name not in columns:
+                connection.execute(
+                    f"ALTER TABLE interview_drafts ADD COLUMN {name} {definition}"
+                )  # nosec B608
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS interview_draft_schema "
+            "(singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
+            "version INTEGER NOT NULL CHECK (version = 1))"
+        )
+        connection.execute("INSERT OR IGNORE INTO interview_draft_schema VALUES (1, 1)")
+        if (
+            connection.execute(
+                "SELECT version FROM interview_draft_schema WHERE singleton = 1"
+            ).fetchone()[0]
+            != 1
+        ):
+            raise ProfileLockedError("interview_draft_schema_invalid")
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS interview_draft_purge_fence "
+            "(singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
+            "owner_db_path TEXT NOT NULL, owner_profile_id TEXT NOT NULL, "
+            "source_generation INTEGER NOT NULL, target_generation INTEGER NOT NULL, "
+            "journal_identity TEXT NOT NULL)"
+        )
+        for sql in _FENCE_TRIGGERS.values():
+            connection.execute(sql)
+        InterviewDraftRepository._check_schema(connection)
+
+    @staticmethod
+    def _check_schema(connection: sqlite3.Connection) -> None:
+        versions = tuple(
+            tuple(row)
+            for row in connection.execute(
+                "SELECT singleton, version FROM interview_draft_schema"
+            )
+        )
+        triggers = dict(
+            connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger'"
+            )
+        )
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(interview_drafts)")
+        }
+        if (
+            versions != ((1, 1),)
+            or not {
+                "session_id",
+                "expires_at",
+                "algorithm",
+                "nonce",
+                "ciphertext",
+                "wrapped_dek",
+                "key_version",
+                "revision",
+                "cleanup_pending",
+                "owner_db_path",
+                "owner_profile_id",
+                "owner_generation",
+            }
+            <= columns
+            or any(triggers.get(name) != sql for name, sql in _FENCE_TRIGGERS.items())
+        ):
+            raise ProfileLockedError("interview_draft_schema_invalid")
 
     @classmethod
     def memory_only(
-        cls, *, clock: Callable[[], datetime] = _clock
-    ) -> "InterviewDraftRepository":
-        return cls(None, clock=clock)
+        cls,
+        *,
+        clock: Callable[[], datetime] = _clock,
+        owner: PersonalContextOwner | None = None,
+        generation: int | None = None,
+        lifecycle: PersonalContextLifecycle | None = None,
+        identity_provider: Callable[[], tuple[str, int]] | None = None,
+    ) -> InterviewDraftRepository:
+        return cls(
+            None,
+            clock=clock,
+            owner=owner,
+            generation=generation,
+            lifecycle=lifecycle,
+            identity_provider=identity_provider,
+        )
 
     @property
     def is_memory_only(self) -> bool:
         return self._path is None
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self, *, must_exist: bool = False) -> sqlite3.Connection:
         assert self._path is not None
         connection = connect_private_sqlite(
             "personal_context.interview_drafts",
             self._path,
             isolation_level=None,
+            must_exist=must_exist,
         )
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA secure_delete = ON")
         return connection
+
+    @contextmanager
+    def _operation(
+        self,
+        *,
+        owner: PersonalContextOwner | None = None,
+        generation: int | None = None,
+    ) -> Iterator[None]:
+        if self._purge_recovery_only:
+            raise PurgeJournalError()
+        if self._owner is None:
+            if owner is not None or generation is not None:
+                raise ProfileLockedError("interview_draft_owner_invalid")
+            yield
+            return
+        owner = self._owner if owner is None else owner
+        generation = self._generation if generation is None else generation
+        if (
+            owner != self._owner
+            or type(generation) is not int
+            or generation != self._generation
+        ):
+            raise ProfileLockedError("interview_draft_owner_stale")
+        if self._lifecycle is None or self._identity_provider is None:
+            raise ProfileLockedError("interview_draft_owner_invalid")
+        with self._lifecycle.mutation(owner):
+            self._lifecycle.assert_admissible(owner, generation=generation)
+            if self._identity_provider() != (owner.profile_id, generation):
+                raise ProfileLockedError("interview_draft_owner_stale")
+            yield
+
+    @staticmethod
+    def _assert_draft_admissible(connection: sqlite3.Connection) -> None:
+        InterviewDraftRepository._check_schema(connection)
+        if connection.execute(
+            "SELECT 1 FROM interview_draft_purge_fence WHERE singleton = 1"
+        ).fetchone():
+            raise ProfileLockedError("personal_context_purge_fenced")
+
+    @staticmethod
+    def _set_full_durability(connection: sqlite3.Connection) -> None:
+        if connection.in_transaction:
+            raise PurgeJournalError()
+        connection.execute("PRAGMA synchronous = FULL")
+        if connection.execute("PRAGMA synchronous").fetchone()[0] != 2:
+            raise PurgeJournalError()
+
+    @classmethod
+    def for_server_purge(
+        cls,
+        db_path: str | os.PathLike[str],
+        *,
+        key_protector: ProfileKeyProtector,
+        owner: PersonalContextOwner,
+        lifecycle: PersonalContextLifecycle,
+        journal_verifier: PurgeJournalVerifier,
+    ) -> InterviewDraftRepository:
+        if (
+            not isinstance(owner, PersonalContextOwner)
+            or not isinstance(lifecycle, PersonalContextLifecycle)
+            or not isinstance(journal_verifier, PurgeJournalVerifier)
+            or journal_verifier._lifecycle is not lifecycle
+            or key_protector is None
+            or Path(db_path).expanduser().resolve()
+            != Path(owner.canonical_db_path).with_name(
+                "tldw_chatbook_personal_context_interviews.db"
+            )
+        ):
+            raise PurgeJournalError()
+        repository = cls.__new__(cls)
+        repository._path = Path(owner.canonical_db_path).with_name(
+            "tldw_chatbook_personal_context_interviews.db"
+        )
+        repository._protector = key_protector
+        repository._clock = _clock
+        repository._owner = owner
+        repository._generation = None
+        repository._lifecycle = lifecycle
+        repository._identity_provider = None
+        repository._purge_verifier = journal_verifier
+        repository._purge_recovery_only = True
+        repository._memory = {}
+        repository._memory_lock = RLock()
+        return repository
+
+    @staticmethod
+    def _purge_identity(
+        journal: PersonalContextPurgeJournal,
+    ) -> tuple[str, str, int, int, str]:
+        receipt = journal.receipt
+        return (
+            receipt.binding.owner.canonical_db_path,
+            receipt.binding.profile_id,
+            receipt.binding.linked_generation,
+            receipt.purge_generation,
+            hashlib.sha256(canonical_json_bytes(asdict(receipt))).hexdigest(),
+        )
+
+    @contextmanager
+    def _purge_transaction(
+        self, journal: PersonalContextPurgeJournal
+    ) -> Iterator[sqlite3.Connection]:
+        if (
+            not self._purge_recovery_only
+            or not isinstance(journal, PersonalContextPurgeJournal)
+            or journal.receipt.binding.owner != self._owner
+            or self._lifecycle is None
+            or self._purge_verifier is None
+        ):
+            raise PurgeJournalError()
+        with self._lifecycle.mutation(self._owner):
+            if (
+                self._purge_verifier.require_committed(
+                    journal.receipt, allowed_phases=PURGE_JOURNAL_PHASES
+                )
+                != journal
+            ):
+                raise PurgeJournalError()
+            with closing(self._connect()) as connection:
+                self._set_full_durability(connection)
+                connection.execute("BEGIN IMMEDIATE")
+                try:
+                    self._ensure_schema(connection)
+                    yield connection
+                    connection.commit()
+                except BaseException:
+                    connection.rollback()
+                    raise
+
+    def purge_custody_targets(
+        self, *, owner: PersonalContextOwner, generation: int | None = None
+    ) -> tuple[PersonalContextPurgeCustodyTarget, ...]:
+        generation = self._generation if generation is None else generation
+        if (
+            owner != self._owner
+            or type(generation) is not int
+            or generation < 0
+            or self._lifecycle is None
+        ):
+            raise PurgeJournalError()
+        if self._path is None:
+            return ()
+        with self._lifecycle.mutation(owner):
+            try:
+                self._path.lstat()
+            except FileNotFoundError:
+                for suffix in ("-wal", "-shm", "-journal"):
+                    try:
+                        self._path.with_name(self._path.name + suffix).lstat()
+                    except FileNotFoundError:
+                        continue
+                    raise PurgeJournalError()
+                return ()
+            with closing(self._connect(must_exist=True)) as connection:
+                self._check_schema(connection)
+                rows = connection.execute(
+                    "SELECT * FROM interview_drafts ORDER BY session_id"
+                ).fetchall()
+            if any(
+                any(
+                    row[name] is None
+                    for name in (
+                        "owner_db_path",
+                        "owner_profile_id",
+                        "owner_generation",
+                    )
+                )
+                for row in rows
+            ):
+                raise PurgeJournalError()
+            try:
+                for row in rows:
+                    self._authenticate_row(row)
+            except (ValueError, TypeError, ProfileLockedError):
+                raise PurgeJournalError() from None
+            if any(
+                row["owner_db_path"] == owner.canonical_db_path
+                and row["owner_profile_id"] == owner.profile_id
+                and row["owner_generation"] != generation
+                for row in rows
+            ):
+                raise PurgeJournalError()
+            return tuple(
+                PersonalContextPurgeCustodyTarget(
+                    owner_kind="interview", owner=owner, session_id=row["session_id"]
+                )
+                for row in rows
+                if row["owner_db_path"] == owner.canonical_db_path
+                and row["owner_profile_id"] == owner.profile_id
+                and row["owner_generation"] == generation
+            )
+
+    def fence_server_purge(self, *, journal: PersonalContextPurgeJournal) -> None:
+        with self._purge_transaction(journal) as connection:
+            expected = self._purge_identity(journal)
+            row = connection.execute(
+                "SELECT owner_db_path, owner_profile_id, source_generation, "
+                "target_generation, journal_identity FROM interview_draft_purge_fence "
+                "WHERE singleton = 1"
+            ).fetchone()
+            if row is None:
+                connection.execute(
+                    "INSERT INTO interview_draft_purge_fence VALUES (1, ?, ?, ?, ?, ?)",
+                    expected,
+                )
+            elif tuple(row) != expected:
+                raise PurgeJournalError()
+
+    def destroy_server_purge_drafts(
+        self, *, journal: PersonalContextPurgeJournal
+    ) -> None:
+        if self._lifecycle is None or self._protector is None:
+            raise PurgeJournalError()
+        with self._lifecycle.mutation(self._owner):
+            self._destroy_server_purge_drafts(journal=journal)
+
+    def _destroy_server_purge_drafts(
+        self, *, journal: PersonalContextPurgeJournal
+    ) -> None:
+        with self._purge_transaction(journal) as connection:
+            expected = self._purge_identity(journal)
+            fence = connection.execute(
+                "SELECT owner_db_path, owner_profile_id, source_generation, "
+                "target_generation, journal_identity FROM interview_draft_purge_fence "
+                "WHERE singleton = 1"
+            ).fetchone()
+            if fence is None or tuple(fence) != expected:
+                raise PurgeJournalError()
+            rows = connection.execute(
+                "SELECT session_id, owner_db_path, owner_profile_id, owner_generation "
+                "FROM interview_drafts ORDER BY session_id"
+            ).fetchall()
+            if any(
+                any(
+                    row[name] is None
+                    for name in (
+                        "owner_db_path",
+                        "owner_profile_id",
+                        "owner_generation",
+                    )
+                )
+                for row in rows
+            ):
+                raise PurgeJournalError()
+            if any(
+                row["owner_db_path"] == expected[0]
+                and row["owner_profile_id"] == expected[1]
+                and row["owner_generation"] != expected[2]
+                for row in rows
+            ):
+                raise PurgeJournalError()
+            owned = tuple(
+                row["session_id"]
+                for row in rows
+                if (
+                    row["owner_db_path"],
+                    row["owner_profile_id"],
+                    row["owner_generation"],
+                )
+                == expected[:3]
+            )
+            inventoried = {
+                target.session_id
+                for target in journal.custody_targets
+                if target.owner_kind == "interview" and target.owner == self._owner
+            }
+            if any(
+                row["session_id"] in inventoried
+                and (
+                    row["owner_db_path"],
+                    row["owner_profile_id"],
+                    row["owner_generation"],
+                )
+                != expected[:3]
+                for row in rows
+            ):
+                raise PurgeJournalError()
+            if not set(owned) <= inventoried:
+                raise PurgeJournalError()
+        for session_id in sorted(inventoried):
+            self._protector.delete(self._key_ref(session_id))
+            with self._purge_transaction(journal) as connection:
+                connection.execute(
+                    "DELETE FROM interview_drafts WHERE session_id = ? AND "
+                    "owner_db_path = ? AND owner_profile_id = ? AND owner_generation = ?",
+                    (session_id, *expected[:3]),
+                )
+        with _MEMORY_REPOSITORIES_LOCK:
+            for repository in tuple(_MEMORY_REPOSITORIES):
+                if repository._owner == self._owner:
+                    with repository._memory_lock:
+                        repository._memory.clear()
 
     def _key_ref(self, session_id: str) -> str:
         session_id = _session_id(session_id)
@@ -144,15 +593,25 @@ class InterviewDraftRepository:
         ).hexdigest()
         return f"personal-context-interview:{digest}"
 
-    @staticmethod
-    def _aad(session_id: str, expires_at: str, revision: int) -> bytes:
-        return (
-            b"tldw-chatbook:interview-draft:v2\x00"
-            + session_id.encode("utf-8")
-            + b"\x00"
-            + expires_at.encode("ascii")
-            + b"\x00"
-            + str(revision).encode("ascii")
+    def _aad(
+        self,
+        session_id: str,
+        expires_at: str,
+        revision: int,
+        *,
+        owner: PersonalContextOwner,
+        generation: int,
+    ) -> bytes:
+        return canonical_json_bytes(
+            {
+                "format": "tldw-chatbook:interview-draft:v3",
+                "session_id": session_id,
+                "expires_at": expires_at,
+                "revision": revision,
+                "owner": asdict(owner),
+                "generation": generation,
+                "key_reference": self._key_ref(session_id),
+            }
         )
 
     def save(
@@ -162,6 +621,24 @@ class InterviewDraftRepository:
         *,
         expires_at: datetime,
         expected_revision: int | None = None,
+        owner: PersonalContextOwner | None = None,
+        generation: int | None = None,
+    ) -> StoredInterviewDraft:
+        with self._operation(owner=owner, generation=generation):
+            return self._save_unlocked(
+                session_id,
+                payload,
+                expires_at=expires_at,
+                expected_revision=expected_revision,
+            )
+
+    def _save_unlocked(
+        self,
+        session_id: str,
+        payload: Mapping[str, Any],
+        *,
+        expires_at: datetime,
+        expected_revision: int | None,
     ) -> StoredInterviewDraft:
         session_id = _session_id(session_id)
         now = _utc(self._clock())
@@ -208,88 +685,167 @@ class InterviewDraftRepository:
                 )
 
         assert self._protector is not None
+        if self._owner is None:
+            raise ProfileLockedError("interview_draft_owner_invalid")
         with closing(self._connect()) as connection:
+            self._assert_draft_admissible(connection)
+            row = connection.execute(
+                "SELECT * FROM interview_drafts WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                if expected_revision is not None:
+                    raise InterviewDraftConflictError(
+                        "Interview draft changed concurrently."
+                    )
+                revision = 1
+            else:
+                if row["cleanup_pending"] != 0:
+                    raise InterviewDraftConflictError(
+                        "Interview draft cleanup is already pending."
+                    )
+                if expected_revision != row["revision"]:
+                    raise InterviewDraftConflictError(
+                        "Interview draft changed concurrently."
+                    )
+                if (
+                    row["owner_db_path"],
+                    row["owner_profile_id"],
+                    row["owner_generation"],
+                ) != (
+                    self._owner.canonical_db_path,
+                    self._owner.profile_id,
+                    self._generation,
+                ):
+                    raise ProfileLockedError("interview_draft_owner_stale")
+                try:
+                    self._authenticate_row(row)
+                except (TypeError, ValueError):
+                    raise ProfileLockedError("interview_draft_owner_invalid") from None
+                revision = row["revision"] + 1
+            plaintext = json.dumps(
+                {
+                    "version": 1,
+                    "expires_at": expires_text,
+                    "revision": revision,
+                    "payload": safe_payload,
+                },
+                ensure_ascii=True,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            keys = (
+                _new_material()
+                if row is None
+                else self._protector.load(self._key_ref(session_id))
+            )
+            envelope = EnvelopeCipher(
+                keys.encryption_key, key_version=keys.key_version
+            ).encrypt(
+                plaintext,
+                self._aad(
+                    session_id,
+                    expires_text,
+                    revision,
+                    owner=self._owner,
+                    generation=self._generation,
+                ),
+            )
+            values = (
+                expires_text,
+                envelope.algorithm,
+                envelope.nonce,
+                envelope.ciphertext,
+                envelope.wrap_nonce + envelope.wrapped_dek,
+                envelope.key_version,
+                revision,
+            )
+            self._set_full_durability(connection)
             connection.execute("BEGIN IMMEDIATE")
             try:
-                row = connection.execute(
-                    "SELECT revision, cleanup_pending FROM interview_drafts "
-                    "WHERE session_id = ?",
+                self._assert_draft_admissible(connection)
+                current = connection.execute(
+                    "SELECT * FROM interview_drafts WHERE session_id = ?",
                     (session_id,),
                 ).fetchone()
-                if row is None:
-                    if expected_revision is not None:
-                        raise InterviewDraftConflictError(
-                            "Interview draft changed concurrently."
-                        )
-                    revision = 1
-                else:
-                    if row["cleanup_pending"] != 0:
-                        raise InterviewDraftConflictError(
-                            "Interview draft cleanup is already pending."
-                        )
-                    if expected_revision != row["revision"]:
-                        raise InterviewDraftConflictError(
-                            "Interview draft changed concurrently."
-                        )
-                    revision = row["revision"] + 1
-                plaintext = json.dumps(
-                    {
-                        "version": 1,
-                        "expires_at": expires_text,
-                        "revision": revision,
-                        "payload": safe_payload,
-                    },
-                    ensure_ascii=True,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                ).encode("utf-8")
-                keys = self._protector.load_or_create(self._key_ref(session_id))
-                envelope = EnvelopeCipher(
-                    keys.encryption_key,
-                    key_version=keys.key_version,
-                ).encrypt(plaintext, self._aad(session_id, expires_text, revision))
-                values = (
-                    expires_text,
-                    envelope.algorithm,
-                    envelope.nonce,
-                    envelope.ciphertext,
-                    envelope.wrap_nonce + envelope.wrapped_dek,
-                    envelope.key_version,
-                    revision,
-                )
+                if (tuple(current) if current is not None else None) != (
+                    tuple(row) if row is not None else None
+                ):
+                    raise InterviewDraftConflictError(
+                        "Interview draft changed concurrently."
+                    )
                 if row is None:
                     connection.execute(
-                        """
-                        INSERT INTO interview_drafts(
-                            session_id, expires_at, algorithm, nonce, ciphertext,
-                            wrapped_dek, key_version, revision
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (session_id, *values),
+                        "INSERT INTO interview_drafts(session_id, expires_at, algorithm, "
+                        "nonce, ciphertext, wrapped_dek, key_version, revision, "
+                        "owner_db_path, owner_profile_id, owner_generation, cleanup_pending) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                        (
+                            session_id,
+                            *values,
+                            self._owner.canonical_db_path,
+                            self._owner.profile_id,
+                            self._generation,
+                        ),
                     )
                 else:
                     updated = connection.execute(
-                        """
-                        UPDATE interview_drafts SET
-                            expires_at = ?, algorithm = ?, nonce = ?,
-                            ciphertext = ?, wrapped_dek = ?, key_version = ?,
-                            revision = ?
-                        WHERE session_id = ? AND revision = ?
-                            AND cleanup_pending = 0
-                        """,
+                        "UPDATE interview_drafts SET expires_at = ?, algorithm = ?, "
+                        "nonce = ?, ciphertext = ?, wrapped_dek = ?, key_version = ?, "
+                        "revision = ? WHERE session_id = ? AND revision = ? AND cleanup_pending = 0",
                         (*values, session_id, expected_revision),
                     )
                     if updated.rowcount != 1:
                         raise InterviewDraftConflictError(
                             "Interview draft changed concurrently."
                         )
+                reservation = connection.execute(
+                    "SELECT * FROM interview_drafts WHERE session_id = ?", (session_id,)
+                ).fetchone()
                 connection.commit()
             except BaseException:
                 connection.rollback()
                 raise
+            if row is None:
+                # Publish the complete pending ciphertext/reference before its key.
+                # Interrupted activation stays discoverable and cannot be resumed.
+                self._protector.replace(self._key_ref(session_id), keys)
+                if self._protector.load(self._key_ref(session_id)) != keys:
+                    raise ProfileLockedError("interview_draft_key_activation_failed")
+                with self._operation():
+                    self._set_full_durability(connection)
+                    connection.execute("BEGIN IMMEDIATE")
+                    try:
+                        self._assert_draft_admissible(connection)
+                        current = connection.execute(
+                            "SELECT * FROM interview_drafts WHERE session_id = ?",
+                            (session_id,),
+                        ).fetchone()
+                        if current is None or tuple(current) != tuple(reservation):
+                            raise InterviewDraftConflictError(
+                                "Interview draft changed concurrently."
+                            )
+                        connection.execute(
+                            "UPDATE interview_drafts SET cleanup_pending = 0 WHERE session_id = ?",
+                            (session_id,),
+                        )
+                        connection.commit()
+                    except BaseException:
+                        connection.rollback()
+                        raise
         return StoredInterviewDraft(session_id, expires_at, revision, safe_payload)
 
-    def load(self, session_id: str) -> StoredInterviewDraft | None:
+    def load(
+        self,
+        session_id: str,
+        *,
+        owner: PersonalContextOwner | None = None,
+        generation: int | None = None,
+    ) -> StoredInterviewDraft | None:
+        with self._operation(owner=owner, generation=generation):
+            return self._load_unlocked(session_id)
+
+    def _load_unlocked(self, session_id: str) -> StoredInterviewDraft | None:
         session_id = _session_id(session_id)
         if self._path is None:
             with self._memory_lock:
@@ -308,14 +864,44 @@ class InterviewDraftRepository:
                     )
                 )
         with closing(self._connect()) as connection:
+            self._assert_draft_admissible(connection)
             row = connection.execute(
                 "SELECT * FROM interview_drafts WHERE session_id = ?",
                 (session_id,),
             ).fetchone()
         if row is None:
             return None
+        if row["owner_db_path"] is not None and self._owner is None:
+            raise ProfileLockedError("interview_draft_owner_stale")
+        if self._owner is not None and (
+            row["owner_db_path"],
+            row["owner_profile_id"],
+            row["owner_generation"],
+        ) != (self._owner.canonical_db_path, self._owner.profile_id, self._generation):
+            raise ProfileLockedError("interview_draft_owner_stale")
         if row["cleanup_pending"] != 0:
             return None
+        try:
+            stored = self._authenticate_row(row)
+        except (TypeError, ValueError) as exc:
+            self._invalidate(session_id, str(exc))
+        if stored.expires_at <= _utc(self._clock()):
+            self.delete(session_id)
+            return None
+        return stored
+
+    def _authenticate_row(self, row: sqlite3.Row) -> StoredInterviewDraft:
+        """Authenticate provenance without invalidating rows during inventory."""
+
+        session_id = _session_id(row["session_id"])
+        owner = PersonalContextOwner(row["owner_db_path"], row["owner_profile_id"])
+        generation = row["owner_generation"]
+        if (
+            owner.canonical_db_path != row["owner_db_path"]
+            or type(generation) is not int
+            or generation < 0
+        ):
+            raise ValueError("Interview draft owner metadata is invalid.")
         expires_text = row["expires_at"]
         revision = row["revision"]
         try:
@@ -325,7 +911,7 @@ class InterviewDraftRepository:
             if type(revision) is not int or revision < 1:
                 raise ValueError("invalid revision")
         except (TypeError, ValueError):
-            self._invalidate(session_id, "Interview draft expiry metadata is invalid.")
+            raise ValueError("Interview draft expiry metadata is invalid.") from None
         assert self._protector is not None
         keys = self._protector.load(self._key_ref(session_id))
         if (
@@ -337,10 +923,10 @@ class InterviewDraftRepository:
             or type(row["key_version"]) is not int
             or row["key_version"] < 1
         ):
-            self._invalidate(session_id, "Interview draft envelope is invalid.")
+            raise ValueError("Interview draft envelope is invalid.")
         wrapped = bytes(row["wrapped_dek"])
         if len(wrapped) <= _WRAP_NONCE_BYTES:
-            self._invalidate(session_id, "Interview draft envelope is invalid.")
+            raise ValueError("Interview draft envelope is invalid.")
         envelope = EncryptedEnvelope(
             algorithm=row["algorithm"],
             nonce=bytes(row["nonce"]),
@@ -355,27 +941,30 @@ class InterviewDraftRepository:
                     keys.encryption_key,
                     key_version=keys.key_version,
                 )
-                .decrypt(envelope, self._aad(session_id, expires_text, revision))
+                .decrypt(
+                    envelope,
+                    self._aad(
+                        session_id,
+                        expires_text,
+                        revision,
+                        owner=owner,
+                        generation=generation,
+                    ),
+                )
                 .decode("utf-8")
             )
         except (InvalidTag, TypeError, ValueError, UnicodeDecodeError):
-            self._invalidate(
-                session_id, "Interview draft expiry authentication failed."
-            )
+            raise ValueError("Interview draft expiry authentication failed.") from None
         if (
             not isinstance(body, dict)
             or set(body) != {"version", "expires_at", "revision", "payload"}
+            or type(body["version"]) is not int
             or body["version"] != 1
             or body["expires_at"] != expires_text
             or body["revision"] != revision
             or not isinstance(body["payload"], dict)
         ):
-            self._invalidate(
-                session_id, "Interview draft expiry authentication failed."
-            )
-        if expires_at <= _utc(self._clock()):
-            self.delete(session_id)
-            return None
+            raise ValueError("Interview draft expiry authentication failed.")
         return StoredInterviewDraft(session_id, expires_at, revision, body["payload"])
 
     def _invalidate(self, session_id: str, message: str) -> None:
@@ -385,11 +974,22 @@ class InterviewDraftRepository:
             raise ValueError(message) from exc
         raise ValueError(message)
 
-    def require_active(self, session_id: str) -> StoredInterviewDraft:
+    def require_active(
+        self,
+        session_id: str,
+        *,
+        owner: PersonalContextOwner | None = None,
+        generation: int | None = None,
+    ) -> StoredInterviewDraft:
+        with self._operation(owner=owner, generation=generation):
+            return self._require_active_unlocked(session_id)
+
+    def _require_active_unlocked(self, session_id: str) -> StoredInterviewDraft:
         session_id = _session_id(session_id)
         existed = False
         if self._path is not None:
             with closing(self._connect()) as connection:
+                self._assert_draft_admissible(connection)
                 row = connection.execute(
                     "SELECT 1 FROM interview_drafts WHERE session_id = ?",
                     (session_id,),
@@ -404,12 +1004,46 @@ class InterviewDraftRepository:
             raise KeyError(session_id)
         return draft
 
-    def delete(self, session_id: str) -> None:
+    def delete(
+        self,
+        session_id: str,
+        *,
+        owner: PersonalContextOwner | None = None,
+        generation: int | None = None,
+    ) -> None:
+        with self._operation(owner=owner, generation=generation):
+            self._delete_unlocked(session_id)
+
+    def _delete_unlocked(self, session_id: str) -> None:
         session_id = _session_id(session_id)
         if self._path is None:
             with self._memory_lock:
                 self._memory.pop(session_id, None)
             return
+        with closing(self._connect()) as connection:
+            self._assert_draft_admissible(connection)
+            row = connection.execute(
+                "SELECT owner_db_path, owner_profile_id, owner_generation "
+                "FROM interview_drafts WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if (
+                row is not None
+                and row["owner_db_path"] is not None
+                and self._owner is None
+            ):
+                raise ProfileLockedError("interview_draft_owner_stale")
+            if (
+                row is not None
+                and self._owner is not None
+                and tuple(row)
+                != (
+                    self._owner.canonical_db_path,
+                    self._owner.profile_id,
+                    self._generation,
+                )
+            ):
+                raise ProfileLockedError("interview_draft_owner_stale")
         self._mark_cleanup_pending(session_id)
         assert self._protector is not None
         self._protector.delete(self._key_ref(session_id))
@@ -417,8 +1051,10 @@ class InterviewDraftRepository:
 
     def _mark_cleanup_pending(self, session_id: str) -> None:
         with closing(self._connect()) as connection:
+            self._set_full_durability(connection)
             connection.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_draft_admissible(connection)
                 connection.execute(
                     "UPDATE interview_drafts SET cleanup_pending = 1 "
                     "WHERE session_id = ?",
@@ -431,8 +1067,10 @@ class InterviewDraftRepository:
 
     def _delete_row(self, session_id: str) -> None:
         with closing(self._connect()) as connection:
+            self._set_full_durability(connection)
             connection.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_draft_admissible(connection)
                 connection.execute(
                     "DELETE FROM interview_drafts WHERE session_id = ?",
                     (session_id,),
@@ -453,6 +1091,10 @@ class InterviewDraftRepository:
             )
 
     def expire(self) -> tuple[str, ...]:
+        with self._operation():
+            return self._expire_unlocked()
+
+    def _expire_unlocked(self) -> tuple[str, ...]:
         now = _utc(self._clock())
         if self._path is None:
             with self._memory_lock:

@@ -113,6 +113,13 @@ class ProfileInterviewCoordinator:
     ) -> None:
         self._service = service
         self._drafts = drafts
+        self._draft_owner = drafts._owner
+        self._draft_generation = drafts._generation
+        self._draft_binding = (
+            {"owner": self._draft_owner, "generation": self._draft_generation}
+            if self._draft_owner is not None
+            else {}
+        )
         self._fixed = fixed_provider
         self._adaptive = adaptive_provider
         self._clock = clock
@@ -420,7 +427,7 @@ class ProfileInterviewCoordinator:
             pass
         draft_cleanup_succeeded = True
         try:
-            self._drafts.delete(session_id)
+            self._drafts.delete(session_id, **self._draft_binding)
         except Exception:
             draft_cleanup_succeeded = False
         return InterviewCommitReceipt(
@@ -456,11 +463,11 @@ class ProfileInterviewCoordinator:
     def retry_draft_cleanup(self, session_id: str) -> bool:
         """Retry destruction after a separately reported post-commit failure."""
 
-        self._drafts.delete(session_id)
+        self._drafts.delete(session_id, **self._draft_binding)
         return True
 
     def discard(self, session_id: str) -> None:
-        self._drafts.delete(session_id)
+        self._drafts.delete(session_id, **self._draft_binding)
 
     def _provider(self, mode: str) -> InterviewQuestionProvider:
         if mode == "fixed":
@@ -621,11 +628,12 @@ class ProfileInterviewCoordinator:
             payload,
             expires_at=datetime.fromisoformat(state["expires_at"]),
             expected_revision=state.get("_draft_revision"),
+            **self._draft_binding,
         )
         state["_draft_revision"] = stored.revision
 
     def _load(self, session_id: str) -> dict[str, Any]:
-        stored = self._drafts.require_active(session_id)
+        stored = self._drafts.require_active(session_id, **self._draft_binding)
         state = dict(stored.payload)
         pinned_pack = (
             state.get("pack_id"),

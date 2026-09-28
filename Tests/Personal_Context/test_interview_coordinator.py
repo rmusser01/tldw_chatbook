@@ -23,24 +23,25 @@ from tldw_profile_core import (
     WorkingContextPayload,
 )
 
+from Tests.Personal_Context.installation import (
+    ProvisionedInterviewDraftRepository as InterviewDraftRepository,
+)
+from Tests.Personal_Context.installation import (
+    ProvisionedPersonalContextRepository as PersonalContextRepository,
+)
 from tldw_chatbook.Personal_Context.interview_coordinator import (
     InterviewCommitOutcomeUnknownError,
     ProfileInterviewCoordinator,
 )
 from tldw_chatbook.Personal_Context.interview_draft_repository import (
     InterviewDraftConflictError,
-    InterviewDraftRepository,
 )
 from tldw_chatbook.Personal_Context.interview_provider import (
     ConfiguredModelQuestionProvider,
     FixedQuestionProvider,
     InterviewProviderError,
 )
-from Tests.Personal_Context.installation import (
-    ProvisionedPersonalContextRepository as PersonalContextRepository,
-)
 from tldw_chatbook.Personal_Context.service import PersonalContextService
-
 
 NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 
@@ -202,7 +203,7 @@ def test_session_discloses_memory_only_and_durable_draft_storage(
     durable = ProfileInterviewCoordinator(
         service=_ServiceSpy(),
         drafts=InterviewDraftRepository(
-            tmp_path / "interview-drafts.db",
+            tmp_path / "tldw_chatbook_personal_context_interviews.db",
             key_protector=memory_protector,
             clock=lambda: NOW,
         ),
@@ -513,7 +514,9 @@ def test_protected_session_resumes_with_question_turns_and_disclosure(tmp_path) 
 
     protector = InMemoryProfileKeyProtector()
     drafts = InterviewDraftRepository(
-        tmp_path / "interviews.db", key_protector=protector, clock=lambda: NOW
+        tmp_path / "tldw_chatbook_personal_context_interviews.db",
+        key_protector=protector,
+        clock=lambda: NOW,
     )
     first = ProfileInterviewCoordinator(
         service=_ServiceSpy(),
@@ -528,7 +531,7 @@ def test_protected_session_resumes_with_question_turns_and_disclosure(tmp_path) 
     resumed = ProfileInterviewCoordinator(
         service=_ServiceSpy(),
         drafts=InterviewDraftRepository(
-            tmp_path / "interviews.db",
+            tmp_path / "tldw_chatbook_personal_context_interviews.db",
             key_protector=protector,
             clock=lambda: NOW,
         ),

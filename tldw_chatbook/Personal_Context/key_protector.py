@@ -436,6 +436,11 @@ class InterviewPassphraseKeyProtector:
     def load(self, profile_ref: str) -> ProfileKeyMaterial:
         return self._protector(profile_ref).load(profile_ref)
 
+    def replace(self, profile_ref: str, material: ProfileKeyMaterial) -> None:
+        """Publish prepared session material after its durable draft reservation."""
+
+        self._protector(profile_ref)._store(_normalized_ref(profile_ref), material)
+
     def delete(self, profile_ref: str) -> None:
         self._protector(profile_ref).delete(profile_ref)
 

@@ -3,6 +3,8 @@ from types import SimpleNamespace
 import pytest
 from textual.widgets import Checkbox
 
+from Tests.Personal_Context.installation import ProvisionedPersonalContextRepository
+from Tests.Wizards.test_first_run_setup_wizard import _StepHost
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.Constants import TAB_HOME
 from tldw_chatbook.Personal_Context import interview_launch
@@ -10,9 +12,10 @@ from tldw_chatbook.Personal_Context.interview_launch import (
     ProfileInterviewLaunchRequest,
     build_profile_interview_screen,
 )
-from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import SummaryStep
+from tldw_chatbook.Personal_Context.key_protector import InMemoryProfileKeyProtector
+from tldw_chatbook.Personal_Context.service import PersonalContextService
 from tldw_chatbook.UI.Wizards.BaseWizard import WizardStepConfig
-from Tests.Wizards.test_first_run_setup_wizard import _StepHost
+from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import SummaryStep
 
 
 class _FirstRunHarness:
@@ -59,16 +62,18 @@ def test_draft_repository_falls_back_when_secure_backend_fails_operational_probe
 
     monkeypatch.setattr(
         interview_launch,
-        "get_personal_context_db_path",
-        lambda: tmp_path / "personal-context.db",
-    )
-    monkeypatch.setattr(
-        interview_launch,
         "KeyringProfileKeyProtector",
         _UnavailableProtector,
     )
 
-    repository = interview_launch._draft_repository()
+    service = PersonalContextService(
+        ProvisionedPersonalContextRepository(
+            tmp_path / "personal-context.db",
+            key_protector=InMemoryProfileKeyProtector(),
+        )
+    )
+    service.create_profile()
+    repository = interview_launch._draft_repository(service)
 
     assert repository.is_memory_only is True
 
