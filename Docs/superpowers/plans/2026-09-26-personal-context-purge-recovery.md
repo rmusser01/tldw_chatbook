@@ -168,9 +168,10 @@ cases passed in 37.21s with original assertions retained. New cleanup function
 coverage is 88%, not repository coverage; no full sweep.
 
 Existing draft owner coverage is 84%. Four qualified source hashes and static
-reports remain unchanged after the normal six-file source commit. Child task
-closeout is separate; no push/PR/merge. Read-lease task TASK-33000.22 has two
-intended missing-interface REDs, but no runtime implementation yet.
+reports remain unchanged after the normal six-file source commit. Normal
+tracking closeout committed as `ab48ad4bad`; no push/PR/merge. Shared lifecycle
+read-lease task TASK-33000.22 is now in qualification; this does not wire actual
+provider sends or prove current-canonical snapshot identity/generation.
 
 Production app/control wiring, dispatch leases, recovery/ACK/Settings and actual
 peer evidence remain required. This boundary cannot send ACK or perform Sync;
@@ -593,7 +594,20 @@ Cached dispatcher staging checkpoint TASK-33000.11 is qualified from BASE `fcf7c
 **Goal:** Compose the control path and actual provider-send fences, with explicit post-journal recovery after key/activation loss.
 **Success Criteria:** Authenticated journal recovery needs no refetch; ACK follows every cleanup owner and key deletion; startup is local-only; Removed/Locked recovery does not claim missing pre-journal keys can be restored.
 **Tests:** Per-boundary restart injection, lost/mismatched ACK, empty has-more pagination, held context/dispatch completion, mounted worker lifetime tests.
-**Status:** Not Started
+**Status:** In Progress
+
+TASK-33000.22 implements the existing lifecycle's real pinned shared OS lease,
+without a new store/dependency or SQL across the caller body. Initial lease
+and existing lifecycle qualification: 66 passed in 38.11s, 96% scoped lifecycle
+coverage; 11 existing actual-owner/cold-import checks passed in 51.66s. Additional
+terminal/public shared-recheck tests are now included in the frozen final run.
+One independent review found two cancellation settlement gaps; both reproduced
+in RED and fixed with context-copied executor Futures and cancellation precedence.
+The task-specific plan records qualification and native fixture limits.
+This is not yet actual root/retry/child/Console/interview dispatch integration.
+Current-canonical snapshot authority, complete transport/stream closure,
+control-only coordinator/ACK, Settings and peer/rollout gates remain open;
+Stage 2 concrete native custody provenance is still unproved.
 
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
