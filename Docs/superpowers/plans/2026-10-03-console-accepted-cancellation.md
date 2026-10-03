@@ -114,7 +114,7 @@ Actual implementation must not suppress worker-origin cancellation or its origin
 **Goal:** Prove live/cold recovery and ownership safety, then commit the reviewed unit.
 **Success Criteria:** Frozen scoped qualification, static/security checks, review, task evidence and normal local commits all complete; parent parity gates remain open.
 **Tests:** Explicit live Retry/Discard reuse durable IDs; cold reconcile remains ACCEPTED/no provider; repeated cancellation/Stop preserves actual worker lifetime; changing viewed session does not redirect Stop; stale task/owner cannot stop a replacement; pending checkpoint CAS remains monotonic/conservative; existing queued accepted recovery and post-dispatch receipts unchanged.
-**Status:** In Progress
+**Status:** Complete
 
 **Files:**
 - Extend `Tests/Chat/test_console_accepted_cancellation.py` for the concrete interleavings.
@@ -129,7 +129,7 @@ Actual implementation must not suppress worker-origin cancellation or its origin
 - [x] Freeze source hashes and run the scoped regression modules with explicit pytest plugins; do not modify runtime/tests during qualification. Record test count, exit status, inherited warnings, FD sentinel result and changed-line coverage (not whole-project coverage).
 - [x] Run AST compile, Ruff baseline/new finding comparison, touched-range/new-file formatting, whitespace, and project-venv Bandit on changed runtime and tests (exclude test assert rule only). Fix new findings and requalify changed code.
 - [x] Independent final review against BASE51 and this plan; fix actionable issues with genuine failing tests and a fresh frozen run.
-- [ ] Update Backlog evidence and lesson only if a generalizable incident is demonstrated. Commit only the exact reviewed files using normal hooks. Verify post-commit source hashes/static evidence and clean tracked worktree; mark TASK-33000.27 Done only after all AC are met.
+- [x] Update Backlog evidence and lesson only if a generalizable incident is demonstrated. Commit only the exact reviewed files using normal hooks. Verify post-commit source hashes/static evidence and clean tracked worktree; mark TASK-33000.27 Done only after all AC are met.
 
 ## Execution Notes
 
@@ -150,3 +150,9 @@ Actual implementation must not suppress worker-origin cancellation or its origin
   `/private/tmp/chatbook-accepted-split-{guard,core}-final`; the failed combined,
   interrupted and stale-count reports remain separately preserved. Source review
   is clear. Normal local source commits and post-commit closeout remain pending.
+- Source committed as `e27120363e0004d998bbe9b5831b1ec3ca293e2d` with normal
+  Git hooks/no bypass. Seventeen committed Python hashes and pre/post-commit
+  static reports are identical; tracked worktree and BASE-to-HEAD whitespace
+  are clean before tracking closeout. Related28/29/30 source units are committed.
+  Inherited Git GC/unreachable-object warnings remain untouched. No push,
+  merge, full sweep or full-parity claim; parent Stages2/3 remain open.

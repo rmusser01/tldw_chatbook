@@ -675,13 +675,43 @@ coverage4/4 (100%), not repository coverage. Fourteen-file Ruff236/236,
 runtimeBandit16/16 and testBandit0/0 (B101 tests only),new0/errors0; compile/AST,
 new-file/changed-range formatting and whitespace clean. Review cleared/closed;
 child Done/all four ACs checked. No push/PR/merge or full-parity claim.
-Immediate TASK-33000.27 addresses a distinct genuine baseline defect: cancelling
-a held accepted-before-provider ledger callback attempts invalid durable
-terminal settlement, and Stop misses that accepted active owner. It is not fixed
-by native retirement. Direct non-agent/prebuilt dispatch, policy freshness,
-control-only Removed/Locked recovery, cleanup-before-ACK, canonical F9 Settings,
-actual HTTP peer and native custody/rollout evidence remain required. Parent
-Stages2/3 stay In Progress, Stage4 Not Started; ordinary ongoing Sync stays v0.
+TASK-33000.27 source `e27120363e` closes accepted-before-provider cancellation:
+retain the actual ledger worker/native retirement, authenticate exact-task Stop,
+keep unexpected cancellation recoverable with the same durable IDs, and use
+guarded Discard without resuming later queue work. Unknown CAS/dispatch outcomes
+remain conservative; committed Discard releases activity before view callbacks.
+TASK-33000.29 source `15219ffdc6` captures original serialized settings/roleplay
+writer database owners and retires newly operation-owned handles on that worker,
+preserving borrowed/custom/memory and frozen-old-source contracts. TASK-33000.28
+source `862030aba7` adopts exact opt-in test creator/controller ownership and
+attempts all started test joins before reporting cleanup failures. No foreign
+close or descriptor/GC workaround. TASK-33000.30 source `92ca134a9b` restores
+the exact structural census: staged reconstruction remains canonically visible;
+immutable tuple evidence pins the actual sink and scope-aware binding, not only
+producer spelling. Implicit import/function/exception/pattern rebinding refuses.
+
+Final frozen split qualification: structural116 passed/777.23s, runtime/native
+1,116 passed/765.11s; both exit0, inherited syntax warnings3 and1. Seventeen
+changed Python hashes match both frozen and pre/post-commit static reports.
+Native teardown errors0; unchanged FD sentinel14 to23/growth9 versus285.
+Changed executable runtime coverage132/144 (91.7%), not repository coverage.
+Ruff374/374, runtime Bandit29/29, tests8/8 (B101 tests only), new0/errors0;
+AST/compile, scoped formatting and whitespace clean. Reviewed units close via
+official Backlog records; ordinary local commits only, no push/PR/merge.
+
+Next required gate is direct non-agent/prebuilt Console dispatch. Read-only
+source audit maps captured context losing its typed sibling at semantic/prebuilt
+request preparation, generic worker call/iteration/response-close ownership,
+native HTTP streaming/completion and separately admitted fallback. Agent leases
+do not qualify these direct paths. Preserve context-free preview/auxiliary flows,
+never infer authority from prompt bytes or reconstruct an owner from paths.
+TASK-33000.31 tracks that next gate as To Do; focused plan and genuine existing-
+producer egress/physical-lifetime RED are not started. No direct-path qualification
+is inferred from the completed agent/cancellation/structural work.
+Current policy freshness, control-only Removed/Locked recovery, cleanup-before-
+ACK, canonical F9 Settings, actual HTTP peer and native custody/rollout evidence
+remain required. Parent Stages2/3 stay In Progress, Stage4 Not Started; ordinary
+ongoing Sync stays v0. No full parity/purge/erasure/platform guarantee.
 
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - codex
 created_date: 2026-09-26 14:11
-updated_date: 2026-10-03 11:59
+updated_date: 2026-10-03 17:09
 labels:
 - personal-context
 - sync
@@ -16,6 +16,7 @@ references:
 - backlog/decisions/190-personal-context-purge-receipt-custody.md
 - Docs/superpowers/specs/2026-08-28-unified-personal-context-profile-design.md
 - Docs/superpowers/plans/2026-09-26-personal-context-purge-recovery.md
+- TASK-33000.31
 priority: high
 ---
 
@@ -114,6 +115,8 @@ TASK-33000.24 adaptive interview actual egress qualified: launch genuine canonic
 TASK-33000.24 Done/all4ACs. Normal local source c95a3974bdb1ee5b80065b21e6cdc72bdc1a2b0c, exact9files; final/pre/post static/hash reports identical, owned processes/handles/reviewer drained. Tracking-only closeout records identity, no source edits/push/PR/merge. Next mandatory actual Agent root/retry/child and Console send/closure integration, including retained resumed-child message provenance; control-only recovery/ACK/Settings and native custody/real peer gates remain. Parent InProgress, no full parity/purge claim.
 TASK-33000.25 source71056c66dc complete: actual agent root/retry/child provider attempts and Console agent composition require captured genuine canonical admission through actual call/parse/physical source, HTTP, generic worker/response cleanup. Retained child original provenance stays immutable. Frozen772GREEN553.71s, touched executablecoverage90.2%, all13hashes frozen, scopedreview P1fixed/closed, no new Ruff/Bandit. Immediate activeTASK-33000.26 addresses descriptor growth traced to retained disposable owned DBs (shared726GREEN withgrowth152; unchangedBASE3GREEN confirms14->32), not warning suppression. Stages2/3InProgress,4NotStarted; parentruntimeAC1-6remainunchecked/7checked. DirectnonagentConsole/prebuilt request admission/physicalcancel, policyfreshness, control-only cleanup/recovery/ACK/Settings/native/actualHTTPpeer/rollout still required. No fullparity/ongoingSync beyondv0/push/PR/merge claim.
 TASK33000.26Done/all4AC, exact18filesourcecommit0dad722a5fda850f2a5525c464388a17e2f666e1: actualfiniteConsoleledgercreate/snapshot+Contextpreview useexistingownedboundaries; caller/testnativeowners joinexactcross-turnworkers andsafecreatorretirement,noforeignforcedclose. ReviewP2cleanupshortcircuitandcallbackreturned-vs-nativeclose reproduced/fixed;P3Workspacefailedjoinpreservation proved. Currentfrozen852GREEN654.29s,22hashesunchanged/static/pre/postcommitmatch,FD14->20growth6 versus234defaultsentinelunchanged,changedcontrollerexecutable4/4. FourteenfilestaticRuff236/236,runtimeBandit16/16,test0/0,new0/errors0,ASTcompileformatswhitespaceclean;reviewclear/closed. ParentStage2/3stillInProgress,4NotStarted,ongoingSyncv0. ImmediateTASK33000.27genuineBASERED: acceptedpreledger cancellationthrowsdurablesettlementerror, Stopmissesacceptedactiveowner; no runtimefixyet. Followdirectnonagent/prebuiltPhysical cancellation,currentpolicyfreshness,control-onlyjournalRemoved/LockedcleanupbeforeACK,canonicalF9Settingscapturedworker,actualHTTPpeer/nativecustody/rollout proof. No userDB/keyring orotherdirtycheckoutoperations,pushPRmerge/fullparityclaim.
+Checkpoint27-30 complete and normally committed: cancellation e27120363e0004d998bbe9b5831b1ec3ca293e2d, testowners862030aba78a13debc1cb63c088460e3e8119a60, serializedwriters15219ffdc6a31f493599becb3e965ce9e5689c81, semanticguard92ca134a9ba99fd39b136e0ac28fa5f01a50fdfe. Frozen structural116/777.23s + runtime/native1116/765.11s allpass; inheritedsyntax3/1, source17 hashes unchanged/matchpre/poststatic, nativeerrors0, originalFD14->23 growth9 versus285. Changedexec132/144, Ruff374/374/runtimeBandit29/29/tests8/8 new0/errors0; AST/compile/format/whitespace clean. Source review issues closed with genuine controls, no forcedGC/foreignclose/threshold/filterworkaround. Next approved gap: direct/prebuilt Console typed PC identity admission and physical worker/HTTP/response-close leases; read-only map confirms fallback secondrequest needs separate admission, context-free nonagent preview remains deliberate. No actualdirect egress/lifetime RED yet. Currentpolicyfreshness/controlonly RemovedLocked recovery/cleanup-beforeACK/F9Settings/actualHTTP/nativecustody/rollout stillopen. ParentStages2/3 InProgress4NotStarted, ongoingSyncv0; no fullparity/erasure/platform/push/PR/merge/sweep claim.
+Official nextchild TASK-33000.31 created ToDo/read-back verified after duplicate search and completed27-30. Carries read-only direct/generic/HTTP/fallback map and ADR190 references; focused plan/actual source-qualified RED not started. Non-agent context-free preview remains deliberate. Parent/runtimeAC1-6 unchanged open,7checked; tracking closeout only, no new code.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

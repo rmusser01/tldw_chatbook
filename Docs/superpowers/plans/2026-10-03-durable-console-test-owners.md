@@ -27,7 +27,7 @@ The original 170-test scope passed in 104.62s but repeated FD growth285. Census 
 **Goal:** Verify and commit the reviewed test-lifetime unit.
 **Success Criteria:** Scoped native controls and unchanged behavior pass; original FD sentinel passes without mitigation; static/security and independent review complete; normal local commits and Backlog evidence recorded.
 **Tests:** Native ownership controls, selected durable modules, expanded cancellation/native regression scope, AST/Ruff/format/whitespace/Bandit baseline comparison.
-**Status:** In Progress
+**Status:** Complete
 
 No production leak fixed claim is permitted by this task. The separate serialized-writer task must resolve the remaining worker roots before final owned-native qualification. No force GC, increased limits, warning filtering, quiescence, registry clearing, foreign close, push, merge or broad sweep.
 
@@ -50,3 +50,10 @@ default cleanup/sentinel settings remain unchanged, with no forced-GC or foreign
 close workaround. Ruff374/374, runtime Bandit29/29 and tests8/8 (B101 tests only),
 new0/errors0; AST/compile, scoped formatting and whitespace clean. Final source
 review is clear; normal commits and post-commit closeout remain pending.
+
+Source committed as `862030aba78a13debc1cb63c088460e3e8119a60`, after29's
+production repair so strict ownership adoption does not knowingly introduce its
+reproduced foreign-handle failures. Normal hooks/no bypass; seventeen Python
+hashes and pre/post-commit static reports unchanged. Tracked worktree and
+BASE-to-HEAD whitespace clean before tracking closeout. Inherited Git GC
+warnings are untouched; parent remains open, no push/merge/full sweep.

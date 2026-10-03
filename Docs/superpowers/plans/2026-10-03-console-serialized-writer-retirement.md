@@ -27,7 +27,7 @@ The .28 original native census identifies six retained workers from the three `a
 **Goal:** Qualify the finite writer repair and remove the strict fixture's residual native failures.
 **Success Criteria:** Native controls, unchanged durable behavior, original FD sentinel, scoped Ruff/format/AST/Bandit, independent review and normal local commits all complete.
 **Tests:** New native controls plus original first-send/settings/roleplay interleavings and the frozen expanded cancellation/ownership scope.
-**Status:** In Progress
+**Status:** Complete
 
 No force GC, foreign native close, quiescence, registry mutation, increased thresholds, filtered warnings, broad sweep, push or merge. Independent design review approved explicit source capture over callable introspection with the old-owner/custom controls above.
 
@@ -50,3 +50,10 @@ runtime Bandit29/29 and tests8/8 (B101 tests only), new0/errors0; compile/AST,
 scoped formatting and whitespace clean. No source edits after final freeze or
 native/threshold/GC workaround. Final source review is clear. Normal local
 source commits and post-commit closeout remain pending.
+
+Source committed as `15219ffdc6a31f493599becb3e965ce9e5689c81` with normal
+hooks/no bypass. Its controls borrow unchanged first-send helper functions,
+not28's module-local fixture. Seventeen Python hashes and pre/post-commit
+static reports unchanged; tracked worktree and BASE-to-HEAD whitespace clean
+before tracking closeout. Inherited Git GC warnings untouched. Parent still
+open; no global leak-free, parity, push/merge or full-sweep claim.

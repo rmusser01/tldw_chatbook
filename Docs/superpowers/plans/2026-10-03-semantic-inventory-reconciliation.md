@@ -84,7 +84,7 @@ canonical-retarget, immutable-expansion, mutation, escape and cyclic cases.
 static/security and source review pass; scoped normal commits and task read-back.
 **Tests:** Full inventory module and unchanged affected behavior/native regression
 scope, source hashes before/after, original FD sentinel, AST/Ruff/format/Bandit.
-**Status:** In Progress
+**Status:** Complete
 
 - [x] Run the full structural module without unrelated runtime coverage overhead;
   run the frozen affected runtime/native qualification with coverage separately.
@@ -93,10 +93,10 @@ scope, source hashes before/after, original FD sentinel, AST/Ruff/format/Bandit.
 - [x] Compare scoped Ruff/Bandit with immutable BASE, exclude B101 only in tests,
   check AST/compile, touched-range formatting and whitespace. Fix new findings.
 - [x] Independent final review of guard implementation and negative controls.
-- [ ] Update plans and official Backlog notes with exact split qualification and
+- [x] Update plans and official Backlog notes with exact split qualification and
   remaining parent gates. Commit only owned files with normal hooks; no push,
   merge, broad sweep, GC workaround, warning filter or threshold change.
-- [ ] Verify post-commit hashes/static/status; mark child tasks Done only after
+- [x] Verify post-commit hashes/static/status; mark child tasks Done only after
   their acceptance criteria and normal commits are actually satisfied.
 
 Parent parity remains open: direct non-agent/prebuilt Personal Context dispatch,
@@ -134,3 +134,9 @@ F9 Settings, actual HTTP peer/native custody and rollout proof.
   repository-wide coverage. Fresh precommit static repeats Ruff374/374,
   runtime Bandit29/29, tests8/8, new0/errors0, with AST/compile, scoped format and
   whitespace clean. Normal commits/post-commit task closeout remain pending.
+- Source committed as `92ca134a9ba99fd39b136e0ac28fa5f01a50fdfe`; shared
+  incident lessons committed with27 as recorded. Normal hooks/no bypass.
+  Seventeen Python hashes and pre/post-commit static reports identical;
+  tracked worktree and BASE-to-HEAD whitespace clean before tracking closeout.
+  Existing Git GC warnings untouched. Parent parity remains open; no push,
+  merge, broad sweep, runtime-writer change or erasure claim from this task.
