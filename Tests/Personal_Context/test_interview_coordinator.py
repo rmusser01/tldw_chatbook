@@ -631,11 +631,22 @@ def test_resume_revalidates_target_before_exposing_records_or_calling_provider()
 
 
 def _configured_request(repository, record):
+    from tldw_chatbook.Personal_Context.service import PersonalContextService
+
+    identity = reference(repository)
     return InterviewProviderRequest(
         pack=_pack(),
         scope_id=record.scope_id,
         question_attempt=1,
-        dispatch_reference=reference(repository),
+        dispatch_reference=PersonalContextService(
+            repository
+        ).capture_interview_dispatch_reference(
+            scope_id=record.scope_id,
+            audience=_pack().audience,
+            owner=identity.owner,
+            generation=identity.generation,
+            existing_records=(),
+        ),
     )
 
 

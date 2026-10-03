@@ -40,7 +40,6 @@ from .interview_provider import (
     InterviewProviderRequest,
     InterviewQuestionProvider,
 )
-from .purge_models import PersonalContextDispatchReference
 
 _MAX_QUESTION_ATTEMPTS = 20
 _PROFILE_PAYLOAD_ADAPTER = TypeAdapter(ProfilePayload)
@@ -501,25 +500,31 @@ class ProfileInterviewCoordinator:
             return
         state["question_attempts"] += 1
         self._save(state)
-        request = InterviewProviderRequest(
-            pack=self._fixed.pack,
-            scope_id=state["scope_id"],
-            question_attempt=(
-                state["fixed_question_index"] + 1
-                if state["mode"] == "fixed"
-                else state["question_attempts"]
-            ),
-            turns=self._turns(state),
-            existing_records=self._eligible_existing(state["scope_id"]),
-            dispatch_reference=(
-                PersonalContextDispatchReference(
-                    self._draft_owner, self._draft_generation
+        try:
+            existing_records = self._eligible_existing(state["scope_id"])
+            dispatch_reference = (
+                self._service.capture_interview_dispatch_reference(
+                    scope_id=state["scope_id"],
+                    audience=InterviewAudience(state["kind"]),
+                    owner=self._draft_owner,
+                    generation=self._draft_generation,
+                    existing_records=existing_records,
                 )
                 if state["mode"] == "adaptive" and self._draft_owner is not None
                 else None
-            ),
-        )
-        try:
+            )
+            request = InterviewProviderRequest(
+                pack=self._fixed.pack,
+                scope_id=state["scope_id"],
+                question_attempt=(
+                    state["fixed_question_index"] + 1
+                    if state["mode"] == "fixed"
+                    else state["question_attempts"]
+                ),
+                turns=self._turns(state),
+                existing_records=existing_records,
+                dispatch_reference=dispatch_reference,
+            )
             question = provider.next_question(request)
         except InterviewProviderError as exc:
             if exc.reason_code == "question_pack_complete":

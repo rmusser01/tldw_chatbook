@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import ValidationError
 from tldw_profile_core import (
+    InterviewAudience,
     InterviewPack,
     InterviewQuestion,
     InterviewTurn,
@@ -16,7 +17,10 @@ from tldw_profile_core import (
 )
 
 from .key_protector import ProfileLockedError
-from .purge_models import PersonalContextDispatchReference
+from .purge_models import (
+    PersonalContextDispatchRecord,
+    PersonalContextDispatchReference,
+)
 
 if TYPE_CHECKING:
     from .repository import PersonalContextRepository
@@ -110,6 +114,44 @@ class ConfiguredModelQuestionProvider:
                 request.dispatch_reference, PersonalContextDispatchReference
             )
         ):
+            raise InterviewProviderError("personal_context_unavailable")
+
+        reference = request.dispatch_reference
+        scope = reference.interview_scope
+        if (
+            reference.policy is not None
+            or scope is None
+            or reference.records is None
+            or scope[0] != request.scope_id
+            or not isinstance(request.pack, InterviewPack)
+            or request.pack.audience
+            is not (
+                InterviewAudience.PERSONAL
+                if scope[2] is None
+                else InterviewAudience.WORKSPACE
+            )
+            or type(request.existing_records) is not tuple
+            or any(
+                type(record) is not ProfileRecord
+                or record.profile_id != reference.owner.profile_id
+                or record.scope_id != request.scope_id
+                for record in request.existing_records
+            )
+        ):
+            raise InterviewProviderError("personal_context_unavailable")
+        try:
+            selected = tuple(
+                PersonalContextDispatchRecord(
+                    record.record_id,
+                    record.version_id,
+                    record.scope_id,
+                    record.expires_at,
+                )
+                for record in request.existing_records
+            )
+        except (TypeError, ValueError):
+            raise InterviewProviderError("personal_context_unavailable") from None
+        if selected != reference.records:
             raise InterviewProviderError("personal_context_unavailable")
 
         messages = [

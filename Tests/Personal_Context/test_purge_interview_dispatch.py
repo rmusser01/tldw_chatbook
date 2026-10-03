@@ -36,6 +36,7 @@ from tldw_chatbook.Personal_Context.interview_provider import (
 )
 from tldw_chatbook.Personal_Context.key_protector import ProfileLockedError
 from tldw_chatbook.Personal_Context.lifecycle import PersonalContextLifecycle
+from tldw_chatbook.Personal_Context.service import PersonalContextService
 
 canonical = _canonical
 installation = _installation
@@ -52,12 +53,21 @@ def provider(repository, call):
 
 
 def request(repository, record):
+    identity = reference(repository)
     return InterviewProviderRequest(
         pack=_pack(),
         scope_id=record.scope_id,
         question_attempt=1,
         existing_records=(record,),
-        dispatch_reference=reference(repository),
+        dispatch_reference=PersonalContextService(
+            repository
+        ).capture_interview_dispatch_reference(
+            scope_id=record.scope_id,
+            audience=_pack().audience,
+            owner=identity.owner,
+            generation=identity.generation,
+            existing_records=(record,),
+        ),
     )
 
 
@@ -123,12 +133,14 @@ def test_request_held_before_admission_cannot_send_after_purge(canonical, monkey
     repository, _service, registry, _protector, record = canonical
     captured, calls = request(repository, record), []
     held, release = threading.Event(), threading.Event()
+    reached = []
     saved = repository.dispatch_sync
 
     @contextmanager
     def delayed(value):
         held.set()
-        assert release.wait(4)
+        release.wait()
+        reached.append(True)
         with saved(value):
             yield
 
@@ -137,12 +149,18 @@ def test_request_held_before_admission_cannot_send_after_purge(canonical, monkey
     with ThreadPoolExecutor(max_workers=1) as pool:
         work = pool.submit(target.next_question, captured)
         try:
-            assert held.wait(3)
+            while not held.wait(0.05):
+                if work.done():
+                    work.result()
+                    pytest.fail("request completed before dispatch admission")
             commit_barrier(repository.db_path, registry)
         finally:
             release.set()
-        with pytest.raises(InterviewProviderError):
+        with pytest.raises(
+            InterviewProviderError, match="personal_context_unavailable"
+        ):
             work.result(timeout=5)
+    assert reached == [True]
     assert not calls
 
 
@@ -233,7 +251,10 @@ def test_real_coordinator_pins_draft_owner_with_payload(canonical):
         kind="personal", scope_id=record.scope_id, mode="adaptive"
     )
     assert session.question.question_id == "q-1"
-    assert requests[0].dispatch_reference == captured
+    assert (
+        replace(requests[0].dispatch_reference, records=None, interview_scope=None)
+        == captured
+    )
     assert requests[0].existing_records == (record,)
     assert len(calls) == 1
 
@@ -296,7 +317,10 @@ def test_answered_request_keeps_original_identity_after_genuine_removal(
             release.set()
         with pytest.raises(ProfileLockedError):
             work.result(timeout=5)
-    assert requests[-1].dispatch_reference == captured
+    assert (
+        replace(requests[-1].dispatch_reference, records=None, interview_scope=None)
+        == captured
+    )
     assert requests[-1].turns[0].answer == canary
     assert requests[-1].existing_records == (record,)
     assert len(calls) == 1

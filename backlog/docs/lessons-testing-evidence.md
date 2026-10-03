@@ -1,5 +1,26 @@
 # Lessons: what counts as evidence a change works
 
+## A caught setup error can make a privacy negative pass
+
+**TASK-33000.34, 2026-10-03.** A stale interview negative used nonexistent
+`SyncMode.LOCAL_ONLY`; the coordinator caught the resulting setup exception
+before provider dispatch, so zero calls looked like success. Use the real
+`DEVICE_ONLY` conversion and assert mutation completion outside the caught
+boundary. Record intercepted requests only after their mutation callbacks finish.
+An inherited held gate had the same problem: its release assertion could time
+out before original admission. Observe reaching that admission and require the
+bounded canonical refusal, with main-thread release in `finally`.
+
+The >256 coordinator control also timed out in original per-record collection
+admission, reproduced on exact BASE before capture/dispatch. Isolate the new
+service/provider boundary on genuinely committed records, compare every selected
+metadata/body identity, and invalidate the tail beyond256; do not call that bulk
+coordinator performance qualification. Native helper readiness failure and
+fail-closed lifecycle unavailability in a frozen run are not privacy RED or
+automatically fixed by a later pass. Preserve failed reports and validate exact
+unchanged input hashes when reporting split qualification. This incident closed
+with252unique scoped cases, not a single252pass run or global native guarantee.
+
 ## Captured context needs selected-record authority and a final clock check
 
 **TASK-33000.33, 2026-10-03.** Original automatic sends reached the provider

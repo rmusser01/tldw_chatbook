@@ -1558,6 +1558,9 @@ class PersonalContextRepository:
                         reference.policy,
                         profile_id=reference.owner.profile_id,
                     )
+                if reference.interview_scope is not None:
+                    self._assert_dispatch_interview_scope(connection, reference)
+                if reference.records is not None:
                     self._assert_dispatch_records(connection, reference)
         except (
             OSError,
@@ -1598,6 +1601,10 @@ class PersonalContextRepository:
                 or record.state is not RecordState.ACTIVE
                 or record.payload is None
                 or record.controls.agent_visibility is not AgentVisibility.AGENT_VISIBLE
+                or (
+                    reference.interview_scope is not None
+                    and record.controls.sync_mode is not SyncMode.SYNCABLE
+                )
             ):
                 raise ProfileLockedError("canonical_dispatch_record_ineligible")
 
@@ -1641,21 +1648,11 @@ class PersonalContextRepository:
             raise ProfileLockedError("canonical_dispatch_policy_invalid")
         for index, (scope_id, version_id) in enumerate(policy.revisions):
             if index:
-                row = connection.execute(
-                    "SELECT encrypted_objects.* FROM object_heads "
-                    "JOIN encrypted_objects USING (object_type, object_id, version_id) "
-                    "WHERE object_type = 'scope' AND object_id = ?",
-                    (scope_id,),
-                ).fetchone()
-                if row is None:
-                    raise ProfileLockedError("canonical_dispatch_scope_unavailable")
-                scope = ProfileScope.model_validate_json(self._decrypt_row(row))
-                if (
-                    scope.scope_id != scope_id
-                    or scope.profile_id != profile_id
-                    or scope.version_id != row["version_id"]
-                    or scope.kind
-                    is not (ScopeKind.GLOBAL if index == 1 else ScopeKind.WORKSPACE)
+                scope = self._dispatch_scope(
+                    connection, scope_id, profile_id=profile_id
+                )
+                if scope.kind is not (
+                    ScopeKind.GLOBAL if index == 1 else ScopeKind.WORKSPACE
                 ):
                     raise ProfileLockedError("canonical_dispatch_scope_invalid")
             body = self._dispatch_local_body(
@@ -1671,6 +1668,47 @@ class PersonalContextRepository:
             scope_id, version_id = policy.workspace_binding
             body = self._dispatch_local_body(
                 connection, "scope_binding", scope_id, version_id
+            )
+            self._validated_workspace_binding(body)
+
+    def _dispatch_scope(
+        self, connection: sqlite3.Connection, scope_id: str, *, profile_id: str
+    ) -> ProfileScope:
+        """Authenticate a typed current scope in the original dispatch read."""
+        row = connection.execute(
+            "SELECT encrypted_objects.* FROM object_heads "
+            "JOIN encrypted_objects USING (object_type, object_id, version_id) "
+            "WHERE object_type = 'scope' AND object_id = ?",
+            (scope_id,),
+        ).fetchone()
+        if row is None:
+            raise ProfileLockedError("canonical_dispatch_scope_unavailable")
+        scope = ProfileScope.model_validate_json(self._decrypt_row(row))
+        if (
+            scope.scope_id != scope_id
+            or scope.profile_id != profile_id
+            or scope.version_id != row["version_id"]
+        ):
+            raise ProfileLockedError("canonical_dispatch_scope_invalid")
+        return scope
+
+    def _assert_dispatch_interview_scope(
+        self,
+        connection: sqlite3.Connection,
+        reference: PersonalContextDispatchReference,
+    ) -> None:
+        """Recheck explicit scope and mapping without requiring automatic policy."""
+        scope_id, version_id, binding_version = reference.interview_scope
+        scope = self._dispatch_scope(
+            connection, scope_id, profile_id=reference.owner.profile_id
+        )
+        if scope.version_id != version_id or scope.kind is not (
+            ScopeKind.GLOBAL if binding_version is None else ScopeKind.WORKSPACE
+        ):
+            raise ProfileLockedError("canonical_dispatch_scope_invalid")
+        if binding_version is not None:
+            body = self._dispatch_local_body(
+                connection, "scope_binding", scope_id, binding_version
             )
             self._validated_workspace_binding(body)
 

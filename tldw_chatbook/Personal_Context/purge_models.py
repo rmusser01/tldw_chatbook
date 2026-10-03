@@ -120,6 +120,9 @@ class PersonalContextDispatchReference:
     records: tuple[PersonalContextDispatchRecord, ...] | None = field(
         default=None, repr=False
     )
+    interview_scope: tuple[str, str, str | None] | None = field(
+        default=None, repr=False
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.owner, PersonalContextOwner):
@@ -130,14 +133,34 @@ class PersonalContextDispatchReference:
             and type(self.policy) is not PersonalContextDispatchPolicy
         ):
             raise TypeError("personal_context_dispatch_policy_invalid")
+        scope = self.interview_scope
+        if scope is not None:
+            if (
+                type(scope) is not tuple
+                or len(scope) != 3
+                or self.policy is not None
+                or self.records is None
+            ):
+                raise ValueError("personal_context_dispatch_interview_invalid")
+            _control_text(scope[0])
+            _control_text(scope[1])
+            if scope[2] is not None:
+                _control_text(scope[2])
         if self.records is not None:
             if (
                 type(self.records) is not tuple
-                or len(self.records) > _MAX_DISPATCH_RECORDS
-                or self.policy is None
+                or (
+                    self.policy is not None
+                    and len(self.records) > _MAX_DISPATCH_RECORDS
+                )
+                or (self.policy is None and scope is None)
             ):
                 raise ValueError("personal_context_dispatch_records_invalid")
-            selected_scopes = {scope_id for scope_id, _ in self.policy.revisions[1:]}
+            selected_scopes = (
+                {scope[0]}
+                if scope is not None
+                else {scope_id for scope_id, _ in self.policy.revisions[1:]}
+            )
             identities = set()
             for record in self.records:
                 if type(record) is not PersonalContextDispatchRecord:

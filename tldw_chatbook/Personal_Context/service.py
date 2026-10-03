@@ -43,6 +43,7 @@ from .purge_journal import PurgeJournalError, PurgeJournalVerifier
 from .purge_models import (
     PURGE_JOURNAL_PHASES,
     PersonalContextDispatchPolicy,
+    PersonalContextDispatchRecord,
     PersonalContextDispatchReference,
     PersonalContextOwner,
     PersonalContextPurgeReceipt,
@@ -1234,6 +1235,50 @@ class PersonalContextService:
         elif scope.scope_id not in self.list_workspace_bindings():
             raise ValueError("Workspace scope must be mapped before mutation.")
         return scope
+
+    def capture_interview_dispatch_reference(
+        self,
+        *,
+        scope_id: str,
+        audience: InterviewAudience,
+        owner: PersonalContextOwner,
+        generation: int,
+        existing_records: tuple[ProfileRecord, ...],
+    ) -> PersonalContextDispatchReference:
+        """Pin selected interview metadata without replacing its original owner."""
+        repository = self._repo()
+        before = repository.get_scope_binding_version(scope_id)
+        scope = self.validate_interview_target(scope_id=scope_id, audience=audience)
+        binding = repository.get_scope_binding_version(scope_id)
+        if before != binding or (scope.kind is ScopeKind.WORKSPACE and binding is None):
+            raise ProfileConflictError("Personal Context interview mapping changed.")
+        if owner != PersonalContextOwner(str(repository.db_path), scope.profile_id):
+            raise ProfileLockedError("personal_context_dispatch_owner_invalid")
+        if type(existing_records) is not tuple or any(
+            type(record) is not ProfileRecord
+            or record.profile_id != owner.profile_id
+            or record.scope_id != scope_id
+            for record in existing_records
+        ):
+            raise ValueError("personal_context_dispatch_records_invalid")
+        return PersonalContextDispatchReference(
+            owner,
+            generation,
+            records=tuple(
+                PersonalContextDispatchRecord(
+                    record.record_id,
+                    record.version_id,
+                    record.scope_id,
+                    record.expires_at,
+                )
+                for record in existing_records
+            ),
+            interview_scope=(
+                scope.scope_id,
+                scope.version_id,
+                binding if scope.kind is ScopeKind.WORKSPACE else None,
+            ),
+        )
 
     def get_record(self, record_id: str) -> ProfileRecord | None:
         return self._repo().get_record(record_id)
