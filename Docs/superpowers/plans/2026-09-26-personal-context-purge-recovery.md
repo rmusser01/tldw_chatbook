@@ -620,6 +620,23 @@ lease release. Frozen 116 targeted passes in 240.32s; no new touched-scope
 Ruff/Bandit findings. Actual provider/root/retry/child/Console/interview wiring,
 current policy freshness, transport closure and coordinator/ACK/UI remain open.
 
+TASK-33000.24 now qualifies actual adaptive interview egress. Production launch
+injects its genuine canonical repository, and the coordinator captures the
+already-pinned draft owner/generation with turns/eligible records. The configured
+provider refuses unbound, untyped, foreign, stale and fenced requests before its
+direct synchronous call. The existing shared dispatch lease encloses call,
+parsing/validation and returned-response closure, with canonical/control SQL
+closed first. Fixed questionnaires remain local. An adapter-error passthrough
+privacy gap is reproduced and bounded at this external-call boundary. One scoped
+review found no runtime blocker; its answered-request suggestion is qualified
+through genuine local removal without rebinding or a second provider call.
+The six-module regression suite passes 136 tests in 198.67s, followed by all
+twenty dispatch cases in 60.38s after the test-only addition; runtime hashes are
+unchanged. No new touched-scope Ruff/Bandit findings. Root/retry/child/Console
+integration, policy freshness, their transport closure, control-only recovery/
+ACK, Settings, genuine HTTP peer and native custody/rollout gates remain open.
+Stage 2 and Stage 3 stay In Progress; ordinary ongoing Sync stays v0.
+
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
 - Modify: `tldw_chatbook/app.py`, `tldw_chatbook/Sync_Interop/local_first_sync_service.py` (composition and ordinary runtime fence checks only).

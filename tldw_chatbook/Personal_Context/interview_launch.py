@@ -135,11 +135,11 @@ def build_profile_interview_screen(
     from tldw_chatbook.Chat.console_session_settings import (
         build_default_console_session_settings,
     )
+    from tldw_chatbook.Chat.provider_readiness import provider_config_key
+    from tldw_chatbook.config import get_runtime_config_snapshot
     from tldw_chatbook.UI.Screens.profile_interview_screen import (
         ProfileInterviewScreen,
     )
-    from tldw_chatbook.config import get_runtime_config_snapshot
-    from tldw_chatbook.Chat.provider_readiness import provider_config_key
 
     service = app.get_personal_context_service(retry_locked=True)
     fixed = FixedQuestionProvider(_pack(request.kind))
@@ -159,6 +159,7 @@ def build_profile_interview_screen(
             provider_label=str(defaults.provider or provider_id),
             model_id=model_id,
             call=chat_api_call,
+            canonical_repository=service._repo(),
         )
     coordinator = ProfileInterviewCoordinator(
         service=service,

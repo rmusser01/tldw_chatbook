@@ -11,8 +11,8 @@ from typing import Any
 from pydantic import TypeAdapter, ValidationError
 from tldw_profile_core import (
     AgentVisibility,
-    ConventionPayload,
     ConstraintPayload,
+    ConventionPayload,
     GoalPayload,
     IdentityPayload,
     InterviewAudience,
@@ -40,7 +40,7 @@ from .interview_provider import (
     InterviewProviderRequest,
     InterviewQuestionProvider,
 )
-
+from .purge_models import PersonalContextDispatchReference
 
 _MAX_QUESTION_ATTEMPTS = 20
 _PROFILE_PAYLOAD_ADAPTER = TypeAdapter(ProfilePayload)
@@ -511,6 +511,13 @@ class ProfileInterviewCoordinator:
             ),
             turns=self._turns(state),
             existing_records=self._eligible_existing(state["scope_id"]),
+            dispatch_reference=(
+                PersonalContextDispatchReference(
+                    self._draft_owner, self._draft_generation
+                )
+                if state["mode"] == "adaptive" and self._draft_owner is not None
+                else None
+            ),
         )
         try:
             question = provider.next_question(request)
