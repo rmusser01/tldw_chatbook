@@ -217,6 +217,66 @@ This is a selected-native-backend refusal checkpoint, not proof that a substitut
 
 TASK-33000.16 implementation committed as `7458e7c6f6`; ordinary native operations remain unchanged. No new runtime or test edits after qualification; tracking-only closeout follows. Existing Git GC warnings were left untouched. Plan and ignored execution ledger remain for the incomplete parent work.
 
+### Interview Custody Unit: TASK-33000.17
+
+**BASE:** `e5fe44ca0592a5ae2d42f366c5a88585ff848688`.
+**ADR required:** no new ADR; direct implementation of ADR-190.
+New durable draft reservations record the exact derived session reference and
+original protector identity before key activation, authenticated with ciphertext.
+Forward migration leaves historical custody unknown, never assigns the selected
+backend. Seal those identifiers in the existing inventory; recovery must match
+every session before fencing or deleting, including rowless retries. Native
+keyring remains refused even after backend substitution. No new key store,
+automatic legacy rebinding, native route adapter or cleanup coordinator.
+
+**Stage 17.1: Reproduce Custody Substitution**
+**Goal:** Genuine-owner RED tests for copied keys, replacement routes and old proof.
+**Success Criteria:** Failures reproduce missing source custody, not fixture errors.
+**Tests:** `Tests/Personal_Context/test_purge_interview_key_custody.py`.
+**Status:** Complete (source-binding/substitution, valid legacy and ordinary-delete
+RED recorded; two passphrase setup failures excluded and corrected fixtures
+reproduced against the unchanged BASE interview owner).
+
+**Stage 17.2: Bind Session Custody**
+**Goal:** Versioned nullable historical metadata, authenticated new reservations,
+and exact committed-proof recovery using existing owners and protectors.
+**Success Criteria:** Unknown or mismatched custody refuses before source/key loss;
+original memory and dedicated passphrase routes still support idempotent cleanup.
+**Tests:** Source binding, migration, route drift and recovery boundary cases.
+**Status:** Complete (32 custody cases, including the review regressions,
+covered by the fixed seven-module qualification; one review/one fix pass).
+
+**Stage 17.3: Qualify Checkpoint**
+**Goal:** Targeted owner/caller tests, self-review, baseline-relative static/security
+checks and scoped normal local commits.
+**Success Criteria:** No new findings; parent Stage 2 remains In Progress.
+**Tests:** Affected draft, custody, journal and inventory modules; no full sweep.
+**Status:** In Progress.
+
+One independent review found ordinary load/deletion could lose a source after
+custody metadata tampering. Review RED: four missing protections and one passing
+inventory control (48.05s); valid legacy copied-store deletion also failed
+(14.91s). The fix authenticates ordinary deletion and makes authentication failure
+non-destructive/locked. Legacy reads/edits remain usable, but unknown custody and
+keyless ordinary retries retain their rows for explicit recovery. Independent
+committed purge proof still permits keyless cleanup. Six focused review controls
+passed (50.33s); an affected draft/custody candidate passed 52 checks (234.86s).
+The pre-fix final run was interrupted and is not qualification. The fixed final
+seven-module run passed 231 tests in 721.95s, exit 0, no pytest warnings. All six
+Python byte hashes match the frozen candidate. No second clean-review claim.
+
+Final static/security qualification: Ruff 3/3, runtime Bandit 5/5 and test Bandit
+4/4 current/BASE, no new findings and zero errors; B101 excluded only for tests.
+All six files compile and format; whitespace passes. Runtime statement coverage:
+interview 87%, protector 82%, models 93%, combined 87%, not repository coverage.
+Logs/reports: `/private/tmp/chatbook-interview-custody-final2.log`,
+`-final2-coverage.json`, `-static2.json`, `-static-final.json` and
+`/private/tmp/bandit_chatbook_interview_custody_*`. Source commit pending.
+
+Link custody provenance, cleanup-owner composition/runtime retirement, leases,
+recovery/ACK/Settings and actual-peer parity remain required. Legacy ambiguous
+custody is attention-required, not an automatic erasure confirmation.
+
 ### Key Deletion Confirmation Unit: TASK-33000.14
 
 **BASE:** `c146a1ff746e50fcfc7f14624e8aea691902f7aa`. Confirm keyring deletion in the existing shared protector before owner cleanup can rely on its result. No new custodian, owner execution, phase advancement or ACK.

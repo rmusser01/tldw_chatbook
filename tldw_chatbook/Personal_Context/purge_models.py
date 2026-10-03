@@ -53,6 +53,24 @@ def canonical_profile_key_reference(owner: PersonalContextOwner) -> str:
     )
 
 
+def interview_session_key_reference(
+    owner: PersonalContextOwner, session_id: str
+) -> str:
+    """Derive a session address from the fixed owned draft database."""
+    _control_text(session_id, maximum=128)
+    if "\x00" in session_id:
+        raise ValueError("personal_context_purge_custody_invalid")
+    path = Path(owner.canonical_db_path).with_name(
+        "tldw_chatbook_personal_context_interviews.db"
+    )
+    return (
+        "personal-context-interview:"
+        + hashlib.sha256(
+            os.fsencode(path) + b"\x00" + session_id.encode("utf-8")
+        ).hexdigest()
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class PersonalContextPurgeBinding:
     """Exact authenticated link captured separately from the server payload."""
@@ -193,12 +211,21 @@ class PersonalContextPurgeCustodyTarget:
             _control_text(self.session_id)
         elif self.session_id is not None:
             raise ValueError("personal_context_purge_custody_invalid")
+        expected_reference = None
+        protector_pattern = r"profile-key-(memory|keyring|passphrase)-v1:[0-9a-f]{64}"
+        if self.owner_kind == "canonical":
+            expected_reference = canonical_profile_key_reference(self.owner)
+        elif self.owner_kind == "interview":
+            expected_reference = interview_session_key_reference(
+                self.owner, self.session_id
+            )
+            protector_pattern = r"(profile-key-(memory|keyring)|interview-key-passphrase)-v1:[0-9a-f]{64}"
         if (self.key_reference is not None or self.key_protector_id is not None) and (
-            self.owner_kind != "canonical"
-            or self.key_reference != canonical_profile_key_reference(self.owner)
+            expected_reference is None
+            or self.key_reference != expected_reference
             or type(self.key_protector_id) is not str
             or re.fullmatch(
-                r"profile-key-(memory|keyring|passphrase)-v1:[0-9a-f]{64}",
+                protector_pattern,
                 self.key_protector_id,
             )
             is None

@@ -27,6 +27,7 @@ from .key_protector import (
     ProfileKeyProtector,
     ProfileLockedError,
     _new_material,
+    interview_key_protector_id,
 )
 from .lifecycle import PersonalContextLifecycle
 from .purge_journal import PurgeJournalError, PurgeJournalVerifier
@@ -35,6 +36,7 @@ from .purge_models import (
     PersonalContextOwner,
     PersonalContextPurgeCustodyTarget,
     PersonalContextPurgeJournal,
+    interview_session_key_reference,
 )
 
 _MAX_RETENTION = timedelta(days=30)
@@ -48,6 +50,10 @@ _FENCE_TRIGGERS = {
     "interview_purge_fence_insert": "CREATE TRIGGER interview_purge_fence_insert BEFORE INSERT ON interview_draft_purge_fence WHEN EXISTS (SELECT 1 FROM interview_draft_purge_fence) BEGIN SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END",
     "interview_purge_fence_update": "CREATE TRIGGER interview_purge_fence_update BEFORE UPDATE ON interview_draft_purge_fence BEGIN SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END",
     "interview_purge_fence_delete": "CREATE TRIGGER interview_purge_fence_delete BEFORE DELETE ON interview_draft_purge_fence BEGIN SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END",
+}
+_CUSTODY_TRIGGERS = {
+    "interview_custody_update": "CREATE TRIGGER interview_custody_update BEFORE UPDATE ON interview_drafts WHEN NEW.key_reference IS NOT OLD.key_reference OR NEW.key_protector_id IS NOT OLD.key_protector_id BEGIN SELECT RAISE(ABORT, 'interview_key_custody_immutable'); END",
+    "interview_custody_insert": "CREATE TRIGGER interview_custody_insert BEFORE INSERT ON interview_drafts WHEN EXISTS (SELECT 1 FROM interview_drafts WHERE session_id = NEW.session_id) BEGIN SELECT RAISE(ABORT, 'interview_key_custody_immutable'); END",
 }
 
 
@@ -155,8 +161,8 @@ class InterviewDraftRepository:
                 _MEMORY_REPOSITORIES.add(self)
 
     @staticmethod
-    def _ensure_schema(connection: sqlite3.Connection) -> None:
-        """Forward-migrate old drafts without guessing their absent owner."""
+    def _ensure_schema(connection: sqlite3.Connection, *, migrate: bool = True) -> None:
+        """Forward-migrate old drafts without guessing absent owner or custody."""
 
         tables = {
             row[0]
@@ -165,9 +171,39 @@ class InterviewDraftRepository:
             )
         }
         if "interview_draft_schema" in tables:
+            versions = tuple(
+                tuple(row)
+                for row in connection.execute(
+                    "SELECT singleton, version FROM interview_draft_schema"
+                )
+            )
+            if versions == ((1, 1),):
+                InterviewDraftRepository._check_schema(connection, version=1)
+                if (
+                    not migrate
+                    or connection.execute(
+                        "SELECT 1 FROM interview_draft_purge_fence"
+                    ).fetchone()
+                ):
+                    raise ProfileLockedError("interview_key_custody_unproven")
+                connection.execute(
+                    "ALTER TABLE interview_drafts ADD COLUMN key_reference TEXT"
+                )
+                connection.execute(
+                    "ALTER TABLE interview_drafts ADD COLUMN key_protector_id TEXT"
+                )
+                connection.execute("DROP TABLE interview_draft_schema")
+                connection.execute(
+                    "CREATE TABLE interview_draft_schema "
+                    "(singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
+                    "version INTEGER NOT NULL CHECK (version = 2))"
+                )
+                connection.execute("INSERT INTO interview_draft_schema VALUES (1, 2)")
+                for sql in _CUSTODY_TRIGGERS.values():
+                    connection.execute(sql)
             InterviewDraftRepository._check_schema(connection)
             return
-        if tables - {"interview_drafts"}:
+        if tables - {"interview_drafts"} or (tables and not migrate):
             raise ProfileLockedError("interview_draft_schema_invalid")
         connection.execute(
             """
@@ -184,7 +220,9 @@ class InterviewDraftRepository:
                             CHECK (cleanup_pending IN (0, 1)),
                         owner_db_path TEXT,
                         owner_profile_id TEXT,
-                        owner_generation INTEGER
+                        owner_generation INTEGER,
+                        key_reference TEXT,
+                        key_protector_id TEXT
                     )
                     """
         )
@@ -197,6 +235,8 @@ class InterviewDraftRepository:
             ("owner_db_path", "TEXT"),
             ("owner_profile_id", "TEXT"),
             ("owner_generation", "INTEGER"),
+            ("key_reference", "TEXT"),
+            ("key_protector_id", "TEXT"),
         ):
             if name not in columns:
                 connection.execute(
@@ -205,14 +245,14 @@ class InterviewDraftRepository:
         connection.execute(
             "CREATE TABLE IF NOT EXISTS interview_draft_schema "
             "(singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
-            "version INTEGER NOT NULL CHECK (version = 1))"
+            "version INTEGER NOT NULL CHECK (version = 2))"
         )
-        connection.execute("INSERT OR IGNORE INTO interview_draft_schema VALUES (1, 1)")
+        connection.execute("INSERT OR IGNORE INTO interview_draft_schema VALUES (1, 2)")
         if (
             connection.execute(
                 "SELECT version FROM interview_draft_schema WHERE singleton = 1"
             ).fetchone()[0]
-            != 1
+            != 2
         ):
             raise ProfileLockedError("interview_draft_schema_invalid")
         connection.execute(
@@ -222,12 +262,12 @@ class InterviewDraftRepository:
             "source_generation INTEGER NOT NULL, target_generation INTEGER NOT NULL, "
             "journal_identity TEXT NOT NULL)"
         )
-        for sql in _FENCE_TRIGGERS.values():
+        for sql in (*_FENCE_TRIGGERS.values(), *_CUSTODY_TRIGGERS.values()):
             connection.execute(sql)
         InterviewDraftRepository._check_schema(connection)
 
     @staticmethod
-    def _check_schema(connection: sqlite3.Connection) -> None:
+    def _check_schema(connection: sqlite3.Connection, *, version: int = 2) -> None:
         versions = tuple(
             tuple(row)
             for row in connection.execute(
@@ -243,7 +283,8 @@ class InterviewDraftRepository:
             row[1] for row in connection.execute("PRAGMA table_info(interview_drafts)")
         }
         if (
-            versions != ((1, 1),)
+            versions != ((1, version),)
+            or (version == 2 and not {"key_reference", "key_protector_id"} <= columns)
             or not {
                 "session_id",
                 "expires_at",
@@ -260,6 +301,12 @@ class InterviewDraftRepository:
             }
             <= columns
             or any(triggers.get(name) != sql for name, sql in _FENCE_TRIGGERS.items())
+            or (
+                version == 2
+                and any(
+                    triggers.get(name) != sql for name, sql in _CUSTODY_TRIGGERS.items()
+                )
+            )
         ):
             raise ProfileLockedError("interview_draft_schema_invalid")
 
@@ -418,11 +465,52 @@ class InterviewDraftRepository:
                 != journal
             ):
                 raise PurgeJournalError()
+            for target in journal.custody_targets:
+                if target.owner_kind == "interview":
+                    self._require_custody(
+                        target.key_reference,
+                        target.key_protector_id,
+                        session_id=target.session_id,
+                        purge=True,
+                    )
             with closing(self._connect()) as connection:
                 self._set_full_durability(connection)
                 connection.execute("BEGIN IMMEDIATE")
                 try:
-                    self._ensure_schema(connection)
+                    self._ensure_schema(connection, migrate=False)
+                    rows = connection.execute(
+                        "SELECT * FROM interview_drafts"
+                    ).fetchall()
+                    targets = {
+                        target.session_id: target
+                        for target in journal.custody_targets
+                        if target.owner_kind == "interview"
+                    }
+                    for row in rows:
+                        if any(
+                            row[name] is None
+                            for name in (
+                                "owner_db_path",
+                                "owner_profile_id",
+                                "owner_generation",
+                                "key_reference",
+                                "key_protector_id",
+                            )
+                        ):
+                            raise PurgeJournalError()
+                        if (row["owner_db_path"], row["owner_profile_id"]) == (
+                            self._owner.canonical_db_path,
+                            self._owner.profile_id,
+                        ):
+                            target = targets.get(row["session_id"])
+                            if (
+                                target is None
+                                or row["owner_generation"]
+                                != journal.receipt.binding.linked_generation
+                                or (row["key_reference"], row["key_protector_id"])
+                                != (target.key_reference, target.key_protector_id)
+                            ):
+                                raise PurgeJournalError()
                     yield connection
                     connection.commit()
                 except BaseException:
@@ -474,6 +562,12 @@ class InterviewDraftRepository:
                 raise PurgeJournalError()
             try:
                 for row in rows:
+                    self._require_custody(
+                        row["key_reference"],
+                        row["key_protector_id"],
+                        session_id=row["session_id"],
+                        purge=True,
+                    )
                     self._authenticate_row(row)
             except (ValueError, TypeError, ProfileLockedError):
                 raise PurgeJournalError() from None
@@ -486,7 +580,11 @@ class InterviewDraftRepository:
                 raise PurgeJournalError()
             return tuple(
                 PersonalContextPurgeCustodyTarget(
-                    owner_kind="interview", owner=owner, session_id=row["session_id"]
+                    owner_kind="interview",
+                    owner=owner,
+                    session_id=row["session_id"],
+                    key_reference=row["key_reference"],
+                    key_protector_id=row["key_protector_id"],
                 )
                 for row in rows
                 if row["owner_db_path"] == owner.canonical_db_path
@@ -582,7 +680,18 @@ class InterviewDraftRepository:
             if not set(owned) <= inventoried:
                 raise PurgeJournalError()
         for session_id in sorted(inventoried):
-            self._protector.delete(self._key_ref(session_id))
+            target = next(
+                target
+                for target in journal.custody_targets
+                if target.owner_kind == "interview" and target.session_id == session_id
+            )
+            self._require_custody(
+                target.key_reference,
+                target.key_protector_id,
+                session_id=session_id,
+                purge=True,
+            )
+            self._protector.delete(target.key_reference)
             with self._purge_transaction(journal) as connection:
                 connection.execute(
                     "DELETE FROM interview_drafts WHERE session_id = ? AND "
@@ -597,11 +706,36 @@ class InterviewDraftRepository:
 
     def _key_ref(self, session_id: str) -> str:
         session_id = _session_id(session_id)
+        if self._path is not None and self._owner is not None:
+            return interview_session_key_reference(self._owner, session_id)
         location = "memory" if self._path is None else str(self._path.absolute())
         digest = hashlib.sha256(
             os.fsencode(location) + b"\x00" + session_id.encode("utf-8")
         ).hexdigest()
         return f"personal-context-interview:{digest}"
+
+    def _custody_id(self) -> str:
+        if self._protector is None or self._owner is None:
+            raise ProfileLockedError("interview_key_custody_unproven")
+        return interview_key_protector_id(
+            self._protector, canonical_db_path=Path(self._owner.canonical_db_path)
+        )
+
+    def _require_custody(
+        self,
+        reference: str | None,
+        protector_id: str | None,
+        *,
+        session_id: str,
+        purge: bool = False,
+    ) -> None:
+        if (
+            reference != self._key_ref(session_id)
+            or protector_id is None
+            or protector_id != self._custody_id()
+            or (purge and protector_id.startswith("profile-key-keyring-v1:"))
+        ):
+            raise ProfileLockedError("interview_key_custody_unproven")
 
     def _aad(
         self,
@@ -611,18 +745,22 @@ class InterviewDraftRepository:
         *,
         owner: PersonalContextOwner,
         generation: int,
+        key_protector_id: str | None = None,
     ) -> bytes:
-        return canonical_json_bytes(
-            {
-                "format": "tldw-chatbook:interview-draft:v3",
-                "session_id": session_id,
-                "expires_at": expires_at,
-                "revision": revision,
-                "owner": asdict(owner),
-                "generation": generation,
-                "key_reference": self._key_ref(session_id),
-            }
-        )
+        identity = {
+            "format": "tldw-chatbook:interview-draft:v3"
+            if key_protector_id is None
+            else "tldw-chatbook:interview-draft:v4",
+            "session_id": session_id,
+            "expires_at": expires_at,
+            "revision": revision,
+            "owner": asdict(owner),
+            "generation": generation,
+            "key_reference": self._key_ref(session_id),
+        }
+        if key_protector_id is not None:
+            identity["key_protector_id"] = key_protector_id
+        return canonical_json_bytes(identity)
 
     def save(
         self,
@@ -749,6 +887,9 @@ class InterviewDraftRepository:
                 if row is None
                 else self._protector.load(self._key_ref(session_id))
             )
+            protector_id = (
+                self._custody_id() if row is None else row["key_protector_id"]
+            )
             envelope = EnvelopeCipher(
                 keys.encryption_key, key_version=keys.key_version
             ).encrypt(
@@ -759,6 +900,7 @@ class InterviewDraftRepository:
                     revision,
                     owner=self._owner,
                     generation=self._generation,
+                    key_protector_id=protector_id,
                 ),
             )
             values = (
@@ -770,6 +912,10 @@ class InterviewDraftRepository:
                 envelope.key_version,
                 revision,
             )
+            if protector_id is not None:
+                self._require_custody(
+                    self._key_ref(session_id), protector_id, session_id=session_id
+                )
             self._set_full_durability(connection)
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -788,14 +934,16 @@ class InterviewDraftRepository:
                     connection.execute(
                         "INSERT INTO interview_drafts(session_id, expires_at, algorithm, "
                         "nonce, ciphertext, wrapped_dek, key_version, revision, "
-                        "owner_db_path, owner_profile_id, owner_generation, cleanup_pending) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                        "owner_db_path, owner_profile_id, owner_generation, key_reference, key_protector_id, cleanup_pending) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
                         (
                             session_id,
                             *values,
                             self._owner.canonical_db_path,
                             self._owner.profile_id,
                             self._generation,
+                            self._key_ref(session_id),
+                            protector_id,
                         ),
                     )
                 else:
@@ -819,9 +967,15 @@ class InterviewDraftRepository:
             if row is None:
                 # Publish the complete pending ciphertext/reference before its key.
                 # Interrupted activation stays discoverable and cannot be resumed.
+                self._require_custody(
+                    self._key_ref(session_id), protector_id, session_id=session_id
+                )
                 self._protector.replace(self._key_ref(session_id), keys)
                 if self._protector.load(self._key_ref(session_id)) != keys:
                     raise ProfileLockedError("interview_draft_key_activation_failed")
+                self._require_custody(
+                    self._key_ref(session_id), protector_id, session_id=session_id
+                )
                 with self._operation():
                     self._set_full_durability(connection)
                     connection.execute("BEGIN IMMEDIATE")
@@ -893,8 +1047,9 @@ class InterviewDraftRepository:
             return None
         try:
             stored = self._authenticate_row(row)
-        except (TypeError, ValueError) as exc:
-            self._invalidate(session_id, str(exc))
+        except (TypeError, ValueError):
+            # Unauthenticated metadata cannot authorize loss of custody evidence.
+            raise ProfileLockedError("interview_key_custody_unproven") from None
         if stored.expires_at <= _utc(self._clock()):
             self.delete(session_id)
             return None
@@ -923,6 +1078,10 @@ class InterviewDraftRepository:
         except (TypeError, ValueError):
             raise ValueError("Interview draft expiry metadata is invalid.") from None
         assert self._protector is not None
+        if row["key_reference"] is not None or row["key_protector_id"] is not None:
+            self._require_custody(
+                row["key_reference"], row["key_protector_id"], session_id=session_id
+            )
         keys = self._protector.load(self._key_ref(session_id))
         if (
             row["algorithm"] != ALGORITHM
@@ -959,6 +1118,7 @@ class InterviewDraftRepository:
                         revision,
                         owner=owner,
                         generation=generation,
+                        key_protector_id=row["key_protector_id"],
                     ),
                 )
                 .decode("utf-8")
@@ -976,13 +1136,6 @@ class InterviewDraftRepository:
         ):
             raise ValueError("Interview draft expiry authentication failed.")
         return StoredInterviewDraft(session_id, expires_at, revision, body["payload"])
-
-    def _invalidate(self, session_id: str, message: str) -> None:
-        try:
-            self.delete(session_id)
-        except Exception as exc:
-            raise ValueError(message) from exc
-        raise ValueError(message)
 
     def require_active(
         self,
@@ -1033,10 +1186,11 @@ class InterviewDraftRepository:
         with closing(self._connect()) as connection:
             self._assert_draft_admissible(connection)
             row = connection.execute(
-                "SELECT owner_db_path, owner_profile_id, owner_generation "
-                "FROM interview_drafts WHERE session_id = ?",
+                "SELECT * FROM interview_drafts WHERE session_id = ?",
                 (session_id,),
             ).fetchone()
+            if row is None:
+                return
             if (
                 row is not None
                 and row["owner_db_path"] is not None
@@ -1046,7 +1200,11 @@ class InterviewDraftRepository:
             if (
                 row is not None
                 and self._owner is not None
-                and tuple(row)
+                and (
+                    row["owner_db_path"],
+                    row["owner_profile_id"],
+                    row["owner_generation"],
+                )
                 != (
                     self._owner.canonical_db_path,
                     self._owner.profile_id,
@@ -1054,9 +1212,21 @@ class InterviewDraftRepository:
                 )
             ):
                 raise ProfileLockedError("interview_draft_owner_stale")
+            self._require_custody(
+                row["key_reference"], row["key_protector_id"], session_id=session_id
+            )
+        # Ordinary cleanup has no independent sealed proof after key loss.
+        # Keep the source discoverable rather than trusting plaintext custody.
+        try:
+            self._authenticate_row(row)
+        except (TypeError, ValueError):
+            raise ProfileLockedError("interview_key_custody_unproven") from None
         self._mark_cleanup_pending(session_id)
         assert self._protector is not None
         self._protector.delete(self._key_ref(session_id))
+        self._require_custody(
+            row["key_reference"], row["key_protector_id"], session_id=session_id
+        )
         self._delete_row(session_id)
 
     def _mark_cleanup_pending(self, session_id: str) -> None:

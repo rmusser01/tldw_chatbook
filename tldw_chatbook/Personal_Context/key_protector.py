@@ -504,6 +504,27 @@ def build_purge_receipt_key_protector(
     return _PurgeReceiptPassphraseKeyProtector(private_directory, passphrase_provider)
 
 
+def interview_key_protector_id(
+    protector: ProfileKeyProtector, *, canonical_db_path: Path
+) -> str:
+    """Describe existing session custody without touching keys or secret stores.
+
+    Native descriptors are recorded for ordinary use, not proof of native purge.
+    A single canonical passphrase file is not independent session custody.
+    """
+    if isinstance(protector, InterviewPassphraseKeyProtector):
+        route = str(lexical_path(protector._directory))
+        return (
+            "interview-key-passphrase-v1:"
+            + hashlib.sha256(os.fsencode(route)).hexdigest()
+        )
+    if isinstance(protector, (InMemoryProfileKeyProtector, KeyringProfileKeyProtector)):
+        return canonical_key_protector_id(
+            protector, canonical_db_path=canonical_db_path
+        )
+    raise ProfileLockedError("interview_key_custody_unproven")
+
+
 def canonical_key_protector_id(
     protector: ProfileKeyProtector, *, canonical_db_path: Path
 ) -> str:

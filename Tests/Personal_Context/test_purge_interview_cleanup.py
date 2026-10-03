@@ -314,10 +314,15 @@ def test_legacy_draft_without_owner_proof_blocks_cleanup(canonical):
         )
     committed = _commit(case)
     recovery = _recovery(case)
-    recovery.fence_server_purge(journal=committed)
+    with pytest.raises(ProfileLockedError):
+        recovery.fence_server_purge(journal=committed)
     with pytest.raises(ProfileLockedError):
         recovery.destroy_server_purge_drafts(journal=committed)
     with sqlite3.connect(drafts._path) as connection:
+        assert (
+            connection.execute("SELECT * FROM interview_draft_purge_fence").fetchall()
+            == []
+        )
         assert (
             connection.execute("SELECT COUNT(*) FROM interview_drafts").fetchone()[0]
             == 1
@@ -441,10 +446,9 @@ def test_held_key_activation_completes_before_purge_cleanup(canonical, monkeypat
             generation=0,
         )
         assert entered.wait(timeout=5)
-        target = PersonalContextPurgeCustodyTarget(
-            owner_kind="interview", owner=owner, session_id="session-1"
+        committing = pool.submit(
+            lambda: _commit(case, targets=drafts.purge_custody_targets(owner=owner))
         )
-        committing = pool.submit(_commit, case, targets=(target,))
         with pytest.raises(TimeoutError):
             committing.result(timeout=0.1)
         release.set()
