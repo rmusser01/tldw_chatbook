@@ -32,7 +32,8 @@ is settled before returning. No new dependency/store or provider wiring.
 baseline-relative Ruff/Bandit/compile/format and normal scoped local commits.
 **Success Criteria**: No stranded lease or new finding; limits remain explicit.
 **Tests**: Lease tests plus existing lifecycle/admission callers as appropriate.
-**Status**: In Progress. One review completed/closed with two P2 cancellation
+**Status**: Complete. Source committed locally as `6e07cac1de` with exactly six
+task-owned source/test/plan/tracking files. One review completed/closed with two P2 cancellation
 gaps; both reproduced in RED and fixed at the executor settlement boundary.
 Five focused GREEN in 4.41s. Native plain/fork teardown GREEN two in 6.29s;
 explicit context teardown follows the existing fixture, avoiding full inherited
@@ -52,7 +53,8 @@ test SHA256 `191b6665166f070a7cadac4c3d3912272dbfb0f273d7e591e55701465ff57d4f`.
 Native fixture stderr is file-backed, descendants have task-owned sessions,
 and fork teardown exercises the context exit without inherited interpreter
 shutdown. Final run has no cold import stall; it does not establish a general
-config import diagnosis or OS/native credential qualification. Commit pending.
+config import diagnosis or OS/native credential qualification. Normal scoped
+source commit complete; tracking closeout separate. No push/PR/merge.
 
 This unit does not wire actual root/retry/child/Console/interview sends. Their
 trusted current-canonical identity/generation check under the shared lease,
