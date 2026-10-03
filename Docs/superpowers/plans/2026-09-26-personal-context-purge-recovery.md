@@ -281,6 +281,73 @@ Link custody provenance, cleanup-owner composition/runtime retirement, leases,
 recovery/ACK/Settings and actual-peer parity remain required. Legacy ambiguous
 custody is attention-required, not an automatic erasure confirmation.
 
+### Link Custody Admission Unit: TASK-33000.18
+
+**BASE:** `08172e178670525adf763c4588e438ab9d663bcc`.
+**ADR required:** No new ADR; implement accepted ADR-190 exact-custody admission.
+Derived link names and a complete binding inventory do not prove the historical
+secret store. Reject unbound inventories at destruction for every selected
+custodian, including memory. Extend the existing sealed target fields for exact
+staged/storage references and instance-bound explicit memory custody. Native
+routes remain unqualified. Ordinary source-backed link recording/inventory
+production is separate work; this checkpoint must not imply it is implemented.
+
+**Stage 18.1: Reproduce Custody Substitution**
+**Goal:** Show unbound original/replacement memory incorrectly confirms cleanup.
+**Success Criteria:** Real-owner failures before/after source loss.
+**Tests:** `test_purge_link_custody_provenance.py`.
+**Status:** Complete (12 intended failures in 11.54s).
+
+**Stage 18.2: Require Exact Sealed Custody**
+**Goal:** Reuse sealed target metadata and shared link destruction admission.
+**Success Criteria:** Unknown/native/mismatched stores refuse before secret I/O;
+explicit bound memory supports exact missing-safe retry without unrelated loss.
+**Tests:** Substitution, derived references, sealed authentication and SQL/guard controls.
+**Status:** Complete (31 initial cases passed in 30.85s; expanded review
+qualification passed 73 cases in 71.32s, including legacy decoder and supplied
+binding/owner/kind mutation before and after source loss).
+
+**Stage 18.3: Qualify Checkpoint**
+**Goal:** Focused regressions, independent review, scoped security/static checks
+and normal local commits; parent remains incomplete.
+**Success Criteria:** Selected checks pass with no new touched-scope findings.
+**Tests:** Link custody, Sync cleanup, model/journal and direct caller modules.
+**Status:** In Progress.
+
+One independent review found two retained-provenance tests could pass on the new
+unbound-custody refusal instead of their own alias guards. Bind the actual memory
+custodian and assert surviving keys so those guards remain independently tested.
+No runtime defect was reported by static review; no second clean-review claim.
+The first selected seven-module run passed 244 cases and failed the existing
+baseline-writer startup handshake (383.38s). An isolated run also timed out.
+Capturing its child stderr to a temporary file rather than an undrained pipe
+passed the unchanged assertions/deadlines (5.97s, 4218 log bytes). The fixture now
+uses that capture without the diagnostic plugin; final qualification is pending.
+No test, guard or timeout is disabled or relaxed. Seven post-format exact-target,
+SQL-exclusion/lifecycle cases also passed (11.19s); Sync's formatting-only guard
+change preserved its complete AST.
+
+Final2 qualification: 268 tests passed in 294.89s, exit 0, no pytest warnings,
+across seven explicitly selected modules. All seven Python byte hashes match
+the frozen candidate (`/private/tmp/chatbook-link-provenance-static3.json` and
+`-static-final.json`). Ruff 3/3, runtime Bandit 4/4 and test Bandit 10/10
+current/BASE introduce no findings/errors; B101 excluded only for tests. Six
+whole-file formats and the touched Sync guard pass; the same four inherited
+Sync formatting differences remain untouched. Compilation/whitespace pass.
+Selected statement coverage: link 74%, models 93%, Sync 59%, combined 65%, not
+repository coverage; both new custody helpers cover all their statements.
+Logs: `/private/tmp/chatbook-link-provenance-final2.log`, `-final2-coverage.json`
+and `/private/tmp/bandit_chatbook_link_provenance_*`. No source edits after
+final2 qualification, no second review or full sweep. Local commit is pending.
+
+Source-backed ordinary link recording/inventory production remains mandatory;
+these descriptors are destruction admission, not a substitute for that source.
+Unbound historical/native/unknown custody stays attention-required. Cleanup
+composition/runtime retirement and later leases/recovery/ACK/Settings/peer gates
+remain open. Stage 2 stays In Progress and Stages 3-4 Not Started. No live-user
+data, native keyring/Windows, power-loss, physical-erasure, hostile-filesystem,
+performance or full-repository qualification is claimed.
+
 ### Key Deletion Confirmation Unit: TASK-33000.14
 
 **BASE:** `c146a1ff746e50fcfc7f14624e8aea691902f7aa`. Confirm keyring deletion in the existing shared protector before owner cleanup can rely on its result. No new custodian, owner execution, phase advancement or ACK.

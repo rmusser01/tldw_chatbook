@@ -36,7 +36,7 @@ TABLES = (
 control = _control
 
 
-def commit(control, *, links=(), complete=True):
+def commit(control, *, links=(), complete=True, custodian=None):
     store, custody, original, _keys = control
     guard = lifecycle(store)
     value = journal(original.receipt, complete=True)
@@ -51,6 +51,39 @@ def commit(control, *, links=(), complete=True):
             for kind in ("link_integrity", "link_storage")
         ),
     )
+    if custodian is not None:
+        from tldw_chatbook.Personal_Context.link_key_custody import (
+            link_key_custodian_id,
+            link_key_reference,
+        )
+
+        value = replace(
+            value,
+            custody_targets=tuple(
+                replace(
+                    target,
+                    custody_reference="",
+                    key_reference=link_key_reference(
+                        target.owner_kind,
+                        **{
+                            key: getattr(target.binding, key)
+                            for key in (
+                                "server_profile_id",
+                                "dataset_id",
+                                "device_id",
+                                "profile_id",
+                                "integrity_key_id",
+                                "key_record_id",
+                            )
+                        },
+                    ),
+                    key_protector_id=link_key_custodian_id(custodian),
+                )
+                if target.binding is not None
+                else target
+                for target in value.custody_targets
+            ),
+        )
     with guard.mutation(value.receipt.binding.owner):
         store.begin_personal_context_purge(
             value.receipt, sealed_journal=custody.seal(original, create=True)
@@ -381,6 +414,7 @@ def test_held_dispatcher_cannot_commit_after_purge(tmp_path, monkeypatch):
         _dependencies,
         _dispatcher,
     )
+
     outbox, store, adapter, service = _dependencies(tmp_path)
     custody = store._purge_receipt_protector
     link = replace(
@@ -425,9 +459,12 @@ def test_held_dispatcher_cannot_commit_after_purge(tmp_path, monkeypatch):
             worker.result(timeout=30)
     assert store.list_pending_sync_v2_outbox_envelopes(**SCOPE) == []
     with sqlite3.connect(outbox.repository.db_path) as connection:
-        assert connection.execute(
-            "SELECT count(*) FROM encrypted_outbox WHERE status='pending'"
-        ).fetchone()[0] == pending
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM encrypted_outbox WHERE status='pending'"
+            ).fetchone()[0]
+            == pending
+        )
 
 
 @pytest.mark.parametrize("operation", ["sync", "storage", "integrity"])
@@ -444,6 +481,9 @@ def test_unlisted_old_device_storage_cannot_be_lost_during_sweep(control, operat
     seed(control)
     old = replace(control[2].receipt.binding, device_id="old-device-2")
     keys = InMemoryPersonalContextLinkKeyCustodian()
+    current_binding = key_binding(control[2].receipt.binding)
+    keys.stage(**current_binding, integrity_key=b"i" * 32)
+    current_key = keys.load_or_create_storage_key(**current_binding)
     old_key = keys.load_or_create_storage_key(**key_binding(old))
     source = envelope(client="old-device-copy").model_copy(
         update={"device_id": old.device_id}
@@ -451,7 +491,7 @@ def test_unlisted_old_device_storage_cannot_be_lost_during_sweep(control, operat
     stored = PersonalContextSyncAdapter.protect_for_storage(source, storage_key=old_key)
     enqueue(control[0], stored)
     before = content(control)
-    authority = commit(control)
+    authority = commit(control, custodian=keys)
     with pytest.raises(ProfileLockedError):
         if operation == "sync":
             cleanup(control, authority)
@@ -463,6 +503,8 @@ def test_unlisted_old_device_storage_cannot_be_lost_during_sweep(control, operat
             )
             destroy(authority, keys, target)
     assert content(control) == before
+    assert keys.load(**current_binding) == b"i" * 32
+    assert keys.load_storage_key(**current_binding) == current_key
     assert PersonalContextSyncAdapter.restore_from_storage(
         stored, storage_key=keys.load_storage_key(**key_binding(old))
     ).payload == {"profile_id": "profile-1", "purge_generation": 1}
@@ -489,7 +531,7 @@ def test_explicit_old_device_inventory_covers_both_storage_names(control):
 def test_unrelated_manifest_provenance_survives_missing_link_and_outbox(
     control, artifact, operation
 ):
-    from Tests.Personal_Context.test_purge_link_key_cleanup import destroy
+    from Tests.Personal_Context.test_purge_link_key_cleanup import destroy, key_binding
     from tldw_chatbook.Personal_Context.link_key_custody import (
         InMemoryPersonalContextLinkKeyCustodian,
     )
@@ -536,7 +578,10 @@ def test_unrelated_manifest_provenance_survives_missing_link_and_outbox(
             )
             insert_raw(conn, "sync_v2_source_projection_receipts", row)
     before = content(control)
-    authority = commit(control)
+    keys = InMemoryPersonalContextLinkKeyCustodian()
+    binding = key_binding(control[2].receipt.binding)
+    storage = keys.load_or_create_storage_key(**binding)
+    authority = commit(control, custodian=keys)
     with pytest.raises(ProfileLockedError):
         if operation == "sync":
             cleanup(control, authority)
@@ -546,8 +591,9 @@ def test_unrelated_manifest_provenance_survives_missing_link_and_outbox(
                 for t in authority[2].custody_targets
                 if t.owner_kind == "link_storage"
             )
-            destroy(authority, InMemoryPersonalContextLinkKeyCustodian(), target)
+            destroy(authority, keys, target)
     assert content(control) == before
+    assert keys.load_storage_key(**binding) == storage
 
 
 def test_target_manifest_head_and_review_remain_cleanable(control):

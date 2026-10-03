@@ -220,6 +220,24 @@ class PersonalContextPurgeCustodyTarget:
                 self.owner, self.session_id
             )
             protector_pattern = r"(profile-key-(memory|keyring)|interview-key-passphrase)-v1:[0-9a-f]{64}"
+        elif self.owner_kind.startswith("link_"):
+            from .link_key_custody import link_key_reference
+
+            expected_reference = link_key_reference(
+                self.owner_kind,
+                **{
+                    key: getattr(self.binding, key)
+                    for key in (
+                        "server_profile_id",
+                        "dataset_id",
+                        "device_id",
+                        "profile_id",
+                        "integrity_key_id",
+                        "key_record_id",
+                    )
+                },
+            )
+            protector_pattern = r"link-key-memory-v1:[0-9a-f]{64}"
         if (self.key_reference is not None or self.key_protector_id is not None) and (
             expected_reference is None
             or self.key_reference != expected_reference

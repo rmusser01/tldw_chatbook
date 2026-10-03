@@ -795,32 +795,37 @@ for connection in (None, held):
 held.close()
 print(json.dumps(results), flush=True)
 """
-    process = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            script,
-            str(store.db_path),
-            str(baseline),
-            envelope().model_dump_json(),
-        ],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    # Startup logs must not fill an undrained pipe before the ready handshake.
+    stderr_path = tmp_path / "baseline-stderr.log"
+    with stderr_path.open("w") as stderr_file:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                script,
+                str(store.db_path),
+                str(baseline),
+                envelope().model_dump_json(),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=stderr_file,
+            text=True,
+        )
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
-            assert selector.select(timeout=20), "baseline startup timed out"
+            assert selector.select(timeout=20), (
+                "baseline startup timed out\n" + stderr_path.read_text()
+            )
         assert process.stdout.readline().strip() == "ready"
         with sqlite3.connect(store.db_path) as conn:
             assert conn.execute(
                 "SELECT MAX(version) FROM schema_version"
             ).fetchone() == (9,)
         admit(control)
-        stdout, stderr = process.communicate("continue\n", timeout=20)
-        assert process.returncode == 0, stderr
+        stdout, _stderr = process.communicate("continue\n", timeout=20)
+        assert process.returncode == 0, stderr_path.read_text()
         assert json.loads(stdout.strip()) == ["fenced", "fenced"]
         with sqlite3.connect(store.db_path) as conn:
             assert conn.execute(

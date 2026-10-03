@@ -1489,10 +1489,7 @@ class SyncStateRepository(BaseDB):
         with self._server_purge_transaction(
             receipt, lifecycle=lifecycle, journal_verifier=journal_verifier
         ) as (conn, journal, _bindings):
-            if not any(
-                known.custody_reference == target.custody_reference
-                for known in journal.custody_targets
-            ):
+            if not any(known == target for known in journal.custody_targets):
                 raise PurgeJournalError()
             binding = target.binding
             if binding is None:

@@ -176,7 +176,9 @@ def test_two_retained_bindings_recover_key_cleanup_after_link_sweep(control, cus
         dataset=retained.dataset_id,
         label="retained",
     )
-    authority = commit(control, links=(retained,))
+    authority = commit(
+        control, links=(retained,), custodian=owner if backend is None else None
+    )
     first = next(
         t for t in authority[2].custody_targets if t.owner_kind == "link_integrity"
     )
@@ -226,11 +228,15 @@ def test_two_retained_bindings_recover_key_cleanup_after_link_sweep(control, cus
     ],
 )
 def test_unproved_key_deletion_is_refused(control, custodian, invalid):
-    owner, _backend = custodian
+    owner, backend = custodian
     binding = key_binding(control[2].receipt.binding)
     owner.stage(**binding, integrity_key=b"i" * 32)
     original_storage = owner.load_or_create_storage_key(**binding)
-    authority = commit(control, complete=invalid != "uncommitted")
+    authority = commit(
+        control,
+        complete=invalid != "uncommitted",
+        custodian=owner if backend is None else None,
+    )
     target = next(
         t for t in authority[2].custody_targets if t.owner_kind == "link_storage"
     )
@@ -295,12 +301,12 @@ def test_native_keyring_recovery_remains_pending_after_backend_recovers(
 def test_another_account_cannot_lose_a_shared_dataset_device_storage_key(
     control, custodian
 ):
-    owner, _backend = custodian
+    owner, backend = custodian
     binding = key_binding(control[2].receipt.binding)
     original_storage = owner.load_or_create_storage_key(**binding)
     seed(control)
     seed(control, principal="other-account", profile="other-profile", label="shared")
-    authority = commit(control)
+    authority = commit(control, custodian=owner if backend is None else None)
     target = next(
         t for t in authority[2].custody_targets if t.owner_kind == "link_storage"
     )
@@ -315,7 +321,7 @@ def test_key_deletion_rechecks_sql_before_keyring_io_and_holds_lifecycle(
     owner, backend = custodian
     binding = key_binding(control[2].receipt.binding)
     original_storage = owner.load_or_create_storage_key(**binding)
-    authority = commit(control)
+    authority = commit(control, custodian=owner if backend is None else None)
     target = next(
         t for t in authority[2].custody_targets if t.owner_kind == "link_storage"
     )
@@ -340,7 +346,7 @@ def test_key_deletion_rechecks_sql_before_keyring_io_and_holds_lifecycle(
 def test_shared_storage_key_is_preserved_after_other_link_row_is_gone(
     control, custodian
 ):
-    owner, _backend = custodian
+    owner, backend = custodian
     binding = key_binding(control[2].receipt.binding)
     original_storage = owner.load_or_create_storage_key(**binding)
     seed(control)
@@ -349,7 +355,7 @@ def test_shared_storage_key_is_preserved_after_other_link_row_is_gone(
         conn.execute(
             "DELETE FROM personal_context_link_state WHERE authenticated_principal_id='other-account'"
         )
-    authority = commit(control)
+    authority = commit(control, custodian=owner if backend is None else None)
     cleanup(control, authority)
     target = next(
         t for t in authority[2].custody_targets if t.owner_kind == "link_storage"
@@ -384,10 +390,10 @@ def test_ordinary_keyring_deletion_requires_confirmed_absence(
 def test_missing_atomic_scope_after_verification_cannot_authorize_key_deletion(
     control, custodian, monkeypatch
 ):
-    owner, _backend = custodian
+    owner, backend = custodian
     binding = key_binding(control[2].receipt.binding)
     original_storage = owner.load_or_create_storage_key(**binding)
-    authority = commit(control)
+    authority = commit(control, custodian=owner if backend is None else None)
     target = next(
         t for t in authority[2].custody_targets if t.owner_kind == "link_storage"
     )
@@ -414,7 +420,7 @@ def test_shared_lifecycle_remains_held_through_keyring_io(
     owner, backend = custodian
     binding = key_binding(control[2].receipt.binding)
     original_storage = owner.load_or_create_storage_key(**binding)
-    authority = commit(control)
+    authority = commit(control, custodian=owner if backend is None else None)
     target = next(
         t for t in authority[2].custody_targets if t.owner_kind == "link_storage"
     )

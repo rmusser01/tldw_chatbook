@@ -191,10 +191,14 @@ class InMemoryPersonalContextWrappingKeyProvider:
             PEM-encoded RSA public key.
         """
 
-        return self._private_key.public_key().public_bytes(
-            serialization.Encoding.PEM,
-            serialization.PublicFormat.SubjectPublicKeyInfo,
-        ).decode("ascii")
+        return (
+            self._private_key.public_key()
+            .public_bytes(
+                serialization.Encoding.PEM,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+            .decode("ascii")
+        )
 
     def unwrap_integrity_key(
         self, wrapped_key_blob: str, *, integrity_key_id: str
@@ -258,7 +262,9 @@ class KeyringPersonalContextWrappingKeyProvider:
                 raise ValueError("invalid RSA key")
             return loaded
         except Exception as exc:
-            raise ProfileLockedError("The secure device keyring is unavailable.") from exc
+            raise ProfileLockedError(
+                "The secure device keyring is unavailable."
+            ) from exc
 
     @property
     def public_key_pem(self) -> str:
@@ -271,10 +277,15 @@ class KeyringPersonalContextWrappingKeyProvider:
             ProfileLockedError: If the secure device keyring is unavailable.
         """
 
-        return self._private().public_key().public_bytes(
-            serialization.Encoding.PEM,
-            serialization.PublicFormat.SubjectPublicKeyInfo,
-        ).decode("ascii")
+        return (
+            self._private()
+            .public_key()
+            .public_bytes(
+                serialization.Encoding.PEM,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+            .decode("ascii")
+        )
 
     def unwrap_integrity_key(
         self, wrapped_key_blob: str, *, integrity_key_id: str
@@ -316,20 +327,34 @@ def _binding_name(binding: dict[str, str]) -> str:
 def _storage_name(binding: dict[str, str]) -> str:
     _binding_name(binding)
     payload = json.dumps(
-        {
-            key: binding[key]
-            for key in ("server_profile_id", "dataset_id", "device_id")
-        },
+        {key: binding[key] for key in ("server_profile_id", "dataset_id", "device_id")},
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
     return "storage:" + hashlib.sha256(payload).hexdigest()
 
 
+def link_key_reference(owner_kind: str, **binding: str) -> str:
+    """Derive an exact existing staged/storage address, never a caller path."""
+    if owner_kind == "link_integrity":
+        return _binding_name(binding)
+    if owner_kind == "link_storage":
+        return _storage_name(binding)
+    raise ValueError("personal_context_purge_custody_invalid")
+
+
+def link_key_custodian_id(custodian: PersonalContextLinkKeyCustodian) -> str:
+    """Identify explicit volatile custody without secret I/O or native claims."""
+    if isinstance(custodian, InMemoryPersonalContextLinkKeyCustodian):
+        return "link-key-memory-v1:" + custodian._custody_id
+    raise ProfileLockedError("link_key_custody_unproven")
+
+
 class InMemoryPersonalContextLinkKeyCustodian:
     """Volatile staged custody used only by explicit tests."""
 
     def __init__(self) -> None:
+        self._custody_id = secrets.token_hex(32)
         self._staged: dict[str, bytes] = {}
         self._storage: dict[str, bytes] = {}
 
@@ -466,7 +491,9 @@ class KeyringPersonalContextLinkKeyCustodian:
         """
 
         try:
-            stored = self._keyring.get_password(_KEYRING_SERVICE, _binding_name(binding))
+            stored = self._keyring.get_password(
+                _KEYRING_SERVICE, _binding_name(binding)
+            )
             if not isinstance(stored, str) or not stored.startswith(_STAGED_PREFIX):
                 raise ValueError("staged_integrity_key_binding_mismatch")
             return _validate_integrity_key(
@@ -531,9 +558,7 @@ class KeyringPersonalContextLinkKeyCustodian:
                 return key
             if not isinstance(stored, str) or not stored.startswith(_STORAGE_PREFIX):
                 raise ValueError("personal_context_staging_key_invalid")
-            key = base64.b64decode(
-                stored.removeprefix(_STORAGE_PREFIX), validate=True
-            )
+            key = base64.b64decode(stored.removeprefix(_STORAGE_PREFIX), validate=True)
             if len(key) != 32:
                 raise ValueError("personal_context_staging_key_invalid")
             return key
@@ -561,9 +586,7 @@ class KeyringPersonalContextLinkKeyCustodian:
             stored = self._keyring.get_password(_KEYRING_SERVICE, name)
             if not isinstance(stored, str) or not stored.startswith(_STORAGE_PREFIX):
                 raise ValueError("personal_context_staging_key_unavailable")
-            key = base64.b64decode(
-                stored.removeprefix(_STORAGE_PREFIX), validate=True
-            )
+            key = base64.b64decode(stored.removeprefix(_STORAGE_PREFIX), validate=True)
             if len(key) != 32:
                 raise ValueError("personal_context_staging_key_unavailable")
             return key
@@ -601,9 +624,6 @@ def delete_purge_link_key(
             lifecycle=lifecycle,
             journal_verifier=journal_verifier,
         )
-        # Absence in a selected/default native store is not custody provenance.
-        if isinstance(custodian, KeyringPersonalContextLinkKeyCustodian):
-            raise ProfileLockedError("link_key_custody_unproven")
         key_binding = {
             key: getattr(binding, key)
             for key in (
@@ -615,6 +635,11 @@ def delete_purge_link_key(
                 "key_record_id",
             )
         }
+        # A key name alone cannot identify its original store, even in memory.
+        if target.key_reference != link_key_reference(
+            target.owner_kind, **key_binding
+        ) or target.key_protector_id != link_key_custodian_id(custodian):
+            raise ProfileLockedError("link_key_custody_unproven")
         if target.owner_kind == "link_integrity":
             custodian.delete(**key_binding)
         else:
