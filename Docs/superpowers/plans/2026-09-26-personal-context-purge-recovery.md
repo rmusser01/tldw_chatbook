@@ -753,7 +753,9 @@ reviewer controls2 passed33.41s,196 unique cases across two passing runs.
 Main changedexec59/61=96.72%; eight touched Python files compile/AST/format clean,
 Ruff8/11 and runtimeBandit13/13 current/BASE, tests0/0 B101-excluded, new0/errors0.
 Runtime review no blocker; both final test gaps resolved, reviewers closed.
-Source/task commit and postcommit custody closeout pending; parent stays open.
+Source/task commit `fd71211f7d9e307d19ca3b93edb2f7a1b4faa56a`; postcommit
+nineteen-input custody and eight-file static equality verified. Automatic
+record unit closes with official Done/readback; parent stays open.
 
 Original adaptive interview coordinator/configured-provider probe separately
 proved provider contact after its captured record became USER_ONLY (one actual
