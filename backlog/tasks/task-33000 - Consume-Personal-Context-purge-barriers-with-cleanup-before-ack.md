@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - codex
 created_date: 2026-09-26 14:11
-updated_date: 2026-09-28 19:55
+updated_date: 2026-10-03 01:32
 labels:
 - personal-context
 - sync
@@ -101,6 +101,7 @@ TASK33000.15 qualified fromBASE4de8aa3252933afaafb6c16de7aac1d981e36c0d: schema1
 
 TASK33000.15 Done/all5ACs: actual local implementation e1a663955f9eef1393f4c29f8d99b010ee3a0561,13scoped files/normal commit,645selectedpasses/no warnings/36newcases and10unchanged Python hashes; no new Ruff/Bandit findings. Keyring-native routing is refused in canonical recovery, not falsely qualified; other-owner native custody remains an end-to-end gate. ParentInProgress/runtimeAC1-6unchecked/AC7checked; Stage2InProgress/3-4NotStarted. Next mandatory cleanup-owner composition/runtime retirement, then dispatch leases and recovery/ACK/UI/actual-peer parity. Plan/ledger retained; no push/PR/merge/live-data/fullsuite/erasure claim. Existing nonblocking Git GC warnings left untouched. Tracking-only closeout follows.
 TASK-33000.16 completed locally at 7458e7c6f6: selected-native interview/link purge now refuses unproved concrete-store custody, preserving ordinary native use. Targeted eight-module run238passed481.38s/no warnings, post-review link module39passed37.19s, two signature-only rechecks2passed1.63s. Ruff3/3 and Bandit9/9currentBASE/new0; compile/touchedformat/whitespaceclean. Self-review only; whole-branch review remains a later gate. This guard is not historical provenance if a memory/passphrase backend is substituted. Bind remaining interview/link custody before deletion confirmations/composition/runtime retirement, then provider/transport leases, recovery/ACK/Settings and real-peer parity. Stage2InProgress/3-4NotStarted, runtimeAC1-6 remain unchecked; no fullpurge/parity/native-platform/erasure/full-suite claim.
+TASK-33000.17 completed locally in b3c6f6d377d1c4984082e30605b6c1a907dccabc: new interview reservations authenticate original key reference/protector identity, migration preserves unknown history, and sealed recovery refuses substitution/native/unbound custody even after source-row loss. One P2 independent review finding was reproduced/fixed: ordinary load/delete now retain unauthenticated/legacy/keyless source evidence rather than confirming false cleanup. Fixed seven-module run231passed721.95s, no pytest warnings, six frozen hashes match, no new touched-scope Ruff/Bandit findings; compile/format/whitespace pass. ChildDone/all4ACs. This is not full purge/parity/ACK; parent runtimeAC1-6 remain unchecked/AC7checked, Stage2InProgress/3-4NotStarted. Next: link source-custody provenance before cleanup-owner composition/runtime retirement; provider leases, recovery/ACK/Settings and actual-peer qualification remain. Native/legacy/unknown custody stays attention-required, no live-data/platform/physical-erasure/full-suite claim.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

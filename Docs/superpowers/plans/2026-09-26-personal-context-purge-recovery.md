@@ -251,7 +251,8 @@ covered by the fixed seven-module qualification; one review/one fix pass).
 checks and scoped normal local commits.
 **Success Criteria:** No new findings; parent Stage 2 remains In Progress.
 **Tests:** Affected draft, custody, journal and inventory modules; no full sweep.
-**Status:** In Progress.
+**Status:** Complete (implementation `b3c6f6d377`; child Done/all four criteria,
+parent Stage 2 still In Progress, Stages 3-4 Not Started).
 
 One independent review found ordinary load/deletion could lose a source after
 custody metadata tampering. Review RED: four missing protections and one passing
@@ -271,7 +272,10 @@ All six files compile and format; whitespace passes. Runtime statement coverage:
 interview 87%, protector 82%, models 93%, combined 87%, not repository coverage.
 Logs/reports: `/private/tmp/chatbook-interview-custody-final2.log`,
 `-final2-coverage.json`, `-static2.json`, `-static-final.json` and
-`/private/tmp/bandit_chatbook_interview_custody_*`. Source commit pending.
+`/private/tmp/bandit_chatbook_interview_custody_*`. Implementation committed as
+`b3c6f6d377d1c4984082e30605b6c1a907dccabc`; all six qualified Python hashes remain
+unchanged. Tracking-only closeout follows. Plan/ignored ledger remain for the
+incomplete parent work; unrelated checkouts and Git housekeeping are untouched.
 
 Link custody provenance, cleanup-owner composition/runtime retirement, leases,
 recovery/ACK/Settings and actual-peer parity remain required. Legacy ambiguous
