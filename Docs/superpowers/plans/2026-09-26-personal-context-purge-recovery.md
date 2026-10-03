@@ -157,7 +157,7 @@ three in 44.69s; six further recovery/isolation controls in 99.71s.
 normal local scoped commits.
 **Success Criteria:** No new touched-scope findings; parent remains incomplete.
 **Tests:** Selected owner/inventory/Sync callers, Ruff, Bandit, compile/format.
-**Status:** In Progress (verification complete, scoped commits pending). One
+**Status:** Complete. Source committed locally as `7ce32ce3f6`. One
 independent review completed and closed; one fix pass, no second clean-review
 claim. Four Python files compile/parse/format; Ruff 3/3, runtime Bandit 5/5 and
 test Bandit 4/4 current/BASE (B101 tests only), no new findings/errors. Final
@@ -166,6 +166,11 @@ draft regressions in 571.98s; both exit 0, no pytest warnings. The existing faul
 opener double now forwards the already-supported `must_exist` flag; four fault
 cases passed in 37.21s with original assertions retained. New cleanup function
 coverage is 88%, not repository coverage; no full sweep.
+
+Existing draft owner coverage is 84%. Four qualified source hashes and static
+reports remain unchanged after the normal six-file source commit. Child task
+closeout is separate; no push/PR/merge. Read-lease task TASK-33000.22 has two
+intended missing-interface REDs, but no runtime implementation yet.
 
 Production app/control wiring, dispatch leases, recovery/ACK/Settings and actual
 peer evidence remain required. This boundary cannot send ACK or perform Sync;
