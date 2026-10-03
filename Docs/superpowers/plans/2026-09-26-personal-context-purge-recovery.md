@@ -312,7 +312,8 @@ binding/owner/kind mutation before and after source loss).
 and normal local commits; parent remains incomplete.
 **Success Criteria:** Selected checks pass with no new touched-scope findings.
 **Tests:** Link custody, Sync cleanup, model/journal and direct caller modules.
-**Status:** In Progress.
+**Status:** Complete (local implementation `bd3b59edbe`; all four child criteria
+met, parent Stage 2 remains In Progress).
 
 One independent review found two retained-provenance tests could pass on the new
 unbound-custody refusal instead of their own alias guards. Bind the actual memory
@@ -322,7 +323,7 @@ The first selected seven-module run passed 244 cases and failed the existing
 baseline-writer startup handshake (383.38s). An isolated run also timed out.
 Capturing its child stderr to a temporary file rather than an undrained pipe
 passed the unchanged assertions/deadlines (5.97s, 4218 log bytes). The fixture now
-uses that capture without the diagnostic plugin; final qualification is pending.
+uses that capture without the diagnostic plugin in the final qualification below.
 No test, guard or timeout is disabled or relaxed. Seven post-format exact-target,
 SQL-exclusion/lifecycle cases also passed (11.19s); Sync's formatting-only guard
 change preserved its complete AST.
@@ -338,7 +339,9 @@ Selected statement coverage: link 74%, models 93%, Sync 59%, combined 65%, not
 repository coverage; both new custody helpers cover all their statements.
 Logs: `/private/tmp/chatbook-link-provenance-final2.log`, `-final2-coverage.json`
 and `/private/tmp/bandit_chatbook_link_provenance_*`. No source edits after
-final2 qualification, no second review or full sweep. Local commit is pending.
+final2 qualification, no second review or full sweep. Local implementation
+`bd3b59edbeb1c6f1c23a2671861aa28f65a265ab` committed exactly nine scoped files;
+all seven qualified Python hashes remain unchanged after commit.
 
 Source-backed ordinary link recording/inventory production remains mandatory;
 these descriptors are destruction admission, not a substitute for that source.
