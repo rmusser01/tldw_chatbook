@@ -20,7 +20,6 @@ import threading
 import time
 from collections import deque
 from collections.abc import Awaitable
-from concurrent.futures import TimeoutError as FuturesTimeoutError
 from collections.abc import Collection, Mapping, Set as AbstractSet
 from dataclasses import dataclass, field, replace as dataclass_replace
 from pathlib import Path
@@ -37,6 +36,7 @@ if TYPE_CHECKING:
     from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
     from tldw_chatbook.Persona_Buddy.console_adapter import PersonaBuddyConsoleAdapter
     from tldw_chatbook.Personal_Context.context_service import ProfileContextSnapshot
+    from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
     from tldw_chatbook.UI.Screens.change_review_screen import (
         AgentRunsChangeReviewProvider,
     )
@@ -2426,6 +2426,7 @@ class _ModelCallLifeline:
         "_shutdown_lock",
         "_shutdown_requested",
         "_operation",
+        "_ready",
     )
 
     def __init__(
@@ -2440,11 +2441,13 @@ class _ModelCallLifeline:
         self._shutdown_requested = False
         self._operation: OwnedOperation | None = None
         self.loop = asyncio.new_event_loop()
+        self._ready = threading.Event()
         self._thread = threading.Thread(target=self._run, name=name, daemon=True)
 
     def _run(self) -> None:
         """Keep loop-bound cleanup on its driver, even after a join times out."""
         try:
+            self.loop.call_soon(self._ready.set)
             self.loop.run_forever()
         finally:
             try:
@@ -2491,6 +2494,9 @@ class _ModelCallLifeline:
                 if self._operation is not None:
                     self._operation.finish()
                 raise
+        if not self._ready.wait(_LOOP_THREAD_JOIN_SECONDS):
+            self.shutdown()
+            raise RuntimeError("model-call loop did not become ready")
 
     def shutdown(self) -> None:
         """Stop submissions, request owner-loop cleanup, and join with a bound.
@@ -2622,6 +2628,34 @@ def _openai_usage_from_provider_call(
     if isinstance(completion_details, Mapping):
         usage["completion_tokens_details"] = dict(completion_details)
     return usage
+
+
+class _AgentProviderCallSignals(ConsoleProviderCallSignals):
+    """Own physical cleanup for one synchronous agent provider call."""
+
+    def __init__(self, aggregate: ConsoleProviderStreamSignals) -> None:
+        super().__init__(aggregate)
+        self._provider_work: list[asyncio.Future[Any]] = []
+        self._provider_closers: list[Callable[[], Any]] = []
+
+    def register_provider_work(
+        self, completion: asyncio.Future[Any], force_close: Callable[[], Any]
+    ) -> bool:
+        self._provider_work.append(completion)
+        if force_close not in self._provider_closers:
+            self._provider_closers.append(force_close)
+        return True
+
+    async def drain_provider_work(self) -> None:
+        """Close first, then wait for actual worker and response-close completion."""
+        from tldw_chatbook.Chat.stream_stall_watchdog import await_stream_cleanup
+
+        for close in tuple(self._provider_closers):
+            close()
+        index = 0
+        while index < len(self._provider_work):
+            await await_stream_cleanup(self._provider_work[index])
+            index += 1
 
 
 class _StreamingProviderResponse(dict[str, Any]):
@@ -3561,7 +3595,7 @@ class _StreamingModelAdapter:
             aggregate_signals = (
                 self._provider_stream_signals or ConsoleProviderStreamSignals()
             )
-            call_signals = aggregate_signals.new_usage_call()
+            call_signals = _AgentProviderCallSignals(aggregate_signals)
             gateway_signals = call_signals
 
         @agent_async_worker_guard(self)
@@ -3703,7 +3737,7 @@ class _StreamingModelAdapter:
                 watch_content_stalls,
             )
 
-            async for chunk in watch_content_stalls(
+            source = watch_content_stalls(
                 self._gateway.stream_chat(
                     effective_resolution,
                     dispatch_messages,
@@ -3715,150 +3749,147 @@ class _StreamingModelAdapter:
                 ),
                 _stall_timeout_seconds(),
                 provider=effective_resolution.provider,
-            ):
-                synthetic = emission_synthetic is True
-                emission_synthetic = None
-                if terminal_metadata is not None:
-                    raise ValueError("Provider terminal metadata must be final.")
-                if isinstance(
-                    chunk,
-                    (ProviderThinkingDelta, ProviderProprietaryThinkingEvidence),
-                ):
+            )
+            try:
+                async for chunk in source:
+                    synthetic = emission_synthetic is True
+                    emission_synthetic = None
+                    if terminal_metadata is not None:
+                        raise ValueError("Provider terminal metadata must be final.")
+                    if isinstance(
+                        chunk,
+                        (ProviderThinkingDelta, ProviderProprietaryThinkingEvidence),
+                    ):
+                        if (
+                            isinstance(chunk, ProviderThinkingDelta)
+                            and attributed is not None
+                        ):
+                            thinking_text = getattr(chunk, "text", None)
+                            if isinstance(thinking_text, str) and thinking_text:
+                                self._emit_live_usage(
+                                    AgentLiveUsageEvent(
+                                        "text",
+                                        usage_run_id,
+                                        usage_agent_kind,
+                                        usage_sequence,
+                                        time.monotonic(),
+                                        text=thinking_text,
+                                    )
+                                )
+                        call_capture.observe(chunk)
+                        if not is_subagent:
+                            update = self._thinking_capture.observe(chunk)
+                            if update.envelope is not None:
+                                self._store.replace_message_thinking(
+                                    self._assistant_message_id,
+                                    update.envelope,
+                                    generation_token=self._generation_token,
+                                )
+                        if stream_cut():
+                            break
+                        continue
+                    if isinstance(chunk, ProviderToolCalls):
+                        # Plan-B contract: structured deltas never hit the
+                        # transcript — captured here, surfaced only through the
+                        # returned message dict's `tool_calls`.
+                        native_calls.extend(chunk.tool_calls)
+                        if chunk.metadata is not None:
+                            if not isinstance(chunk.metadata, ProviderTurnMetadata):
+                                raise ValueError(
+                                    "Provider terminal metadata is malformed."
+                                )
+                            terminal_metadata = chunk.metadata
+                        if not is_subagent:
+                            self._thinking_capture.observe(chunk)
+                        if stream_cut():
+                            break
+                        continue
+                    visible = gate.feed(chunk)
                     if (
-                        isinstance(chunk, ProviderThinkingDelta)
+                        isinstance(chunk, str)
+                        and chunk
+                        and attributed is not None
+                        and not synthetic
+                    ):
+                        self._emit_live_usage(
+                            AgentLiveUsageEvent(
+                                "text",
+                                usage_run_id,
+                                usage_agent_kind,
+                                usage_sequence,
+                                time.monotonic(),
+                                text=chunk,
+                            )
+                        )
+                    if (
+                        live_provider_usage_enabled
+                        and call_signals is not None
                         and attributed is not None
                     ):
-                        thinking_text = getattr(chunk, "text", None)
-                        if isinstance(thinking_text, str) and thinking_text:
-                            self._emit_live_usage(
-                                AgentLiveUsageEvent(
-                                    "text",
-                                    usage_run_id,
-                                    usage_agent_kind,
-                                    usage_sequence,
-                                    time.monotonic(),
-                                    text=thinking_text,
+                        try:
+                            partial_usage = call_signals.usage_snapshot()
+                            partial_count = self._provider_output_count(partial_usage)
+                            if partial_count is not None:
+                                self._emit_live_usage(
+                                    AgentLiveUsageEvent(
+                                        "provider_usage",
+                                        usage_run_id,
+                                        usage_agent_kind,
+                                        usage_sequence,
+                                        time.monotonic(),
+                                        provider_output_tokens=partial_count,
+                                    )
                                 )
+                        except Exception:  # noqa: BLE001 — optional observation only
+                            live_provider_usage_enabled = False
+                            logger.warning(
+                                "live provider usage observation failed; "
+                                "telemetry disabled for call"
                             )
-                    call_capture.observe(chunk)
-                    if not is_subagent:
-                        update = self._thinking_capture.observe(chunk)
-                        if update.envelope is not None:
-                            self._store.replace_message_thinking(
-                                self._assistant_message_id,
-                                update.envelope,
-                                generation_token=self._generation_token,
-                            )
+                    if visible and not is_subagent:
+                        self._thinking_capture.observe_answer(visible)
+                        self._store.append_stream_chunk(
+                            self._assistant_message_id, visible
+                        )
+                        any_streamed = True
                     if stream_cut():
                         break
-                    continue
-                if isinstance(chunk, ProviderToolCalls):
-                    # Plan-B contract: structured deltas never hit the
-                    # transcript — captured here, surfaced only through the
-                    # returned message dict's `tool_calls`.
-                    native_calls.extend(chunk.tool_calls)
-                    if chunk.metadata is not None:
-                        if not isinstance(chunk.metadata, ProviderTurnMetadata):
-                            raise ValueError("Provider terminal metadata is malformed.")
-                        terminal_metadata = chunk.metadata
-                    if not is_subagent:
-                        self._thinking_capture.observe(chunk)
-                    if stream_cut():
-                        break
-                    continue
-                visible = gate.feed(chunk)
-                if (
-                    isinstance(chunk, str)
-                    and chunk
-                    and attributed is not None
-                    and not synthetic
-                ):
-                    self._emit_live_usage(
-                        AgentLiveUsageEvent(
-                            "text",
-                            usage_run_id,
-                            usage_agent_kind,
-                            usage_sequence,
-                            time.monotonic(),
-                            text=chunk,
-                        )
-                    )
-                if (
-                    live_provider_usage_enabled
-                    and call_signals is not None
-                    and attributed is not None
-                ):
-                    try:
-                        partial_usage = call_signals.usage_snapshot()
-                        partial_count = self._provider_output_count(partial_usage)
-                        if partial_count is not None:
-                            self._emit_live_usage(
-                                AgentLiveUsageEvent(
-                                    "provider_usage",
-                                    usage_run_id,
-                                    usage_agent_kind,
-                                    usage_sequence,
-                                    time.monotonic(),
-                                    provider_output_tokens=partial_count,
-                                )
-                            )
-                    except Exception:  # noqa: BLE001 — optional observation only
-                        live_provider_usage_enabled = False
-                        logger.warning(
-                            "live provider usage observation failed; "
-                            "telemetry disabled for call"
-                        )
-                if visible and not is_subagent:
-                    self._thinking_capture.observe_answer(visible)
-                    self._store.append_stream_chunk(self._assistant_message_id, visible)
-                    any_streamed = True
-                if stream_cut():
-                    break
+            finally:
+                from tldw_chatbook.Chat.stream_stall_watchdog import (
+                    await_stream_cleanup,
+                )
+
+                await await_stream_cleanup(source.aclose())
             tail = gate.flush_tail()
             if tail and not is_subagent:
                 self._thinking_capture.observe_answer(tail)
                 self._store.append_stream_chunk(self._assistant_message_id, tail)
                 any_streamed = True
 
-        # PR2a Task 6.5: submit to the run's loop rather than driving it
-        # from this thread. Every caller — the primary run's worker thread
-        # and each fleet child's own thread — may be inside `chat_call`
-        # simultaneously, and only ONE thread may ever drive a loop.
-        # `run_coroutine_threadsafe` is the documented cross-thread entry
-        # point; `.result()` blocks THIS thread (exactly as
-        # `run_until_complete` did, including re-raising the coroutine's
-        # exception) while the loop, on its own thread, interleaves this
-        # turn with whatever other agents of this run have in flight.
-        #
-        # The wait is BOUNDED. A bare `.result()` deadlocks forever in one
-        # real case: a child ABANDONED by `_settle_fleet` (which gives a
-        # wedged child `FLEET_JOIN_TIMEOUT_SECONDS` and then walks away)
-        # can still be sitting here when `run_reply`'s finally stops the
-        # loop -- after which its coroutine is never scheduled again and
-        # nothing will ever complete this future. The child's thread is a
-        # daemon, so the process still exits, but it would hold its
-        # provider connection and any locks it owns for the life of the
-        # session. Timing out turns that into an ordinary turn failure the
-        # run loop already knows how to report.
-        #
-        # PR3a-1 Task 1: `_submit_loop`, not `self._loop`. A fleet child
-        # submits to the lifeline IT owns (parked on this thread by
-        # `child_lifeline`), so `run_reply`'s end-of-turn teardown of the
-        # TURN's loop can no longer strand a child mid-call -- the case the
-        # timeout above was the last line of defence against.
-        from tldw_chatbook.Chat.stream_stall_watchdog import StreamStallError
+        from tldw_chatbook.Chat.stream_stall_watchdog import (
+            StreamStallError,
+            await_stream_cleanup,
+        )
 
-        future = asyncio.run_coroutine_threadsafe(_consume(), self._submit_loop)
+        async def consume_owned() -> None:
+            try:
+                async with asyncio.timeout(_CHAT_CALL_TIMEOUT_SECONDS):
+                    await _consume()
+            finally:
+                if isinstance(call_signals, _AgentProviderCallSignals):
+                    await await_stream_cleanup(call_signals.drain_provider_work())
+
+        # Each calling worker owns its turn/child lifeline until this call ends.
+        # A deadline cancels generation on that loop, never cleanup ownership.
+        submit_loop = self._submit_loop
+        if not submit_loop.is_running():
+            raise RuntimeError("model-call loop is not running")
+        future = asyncio.run_coroutine_threadsafe(consume_owned(), submit_loop)
         _stall_session_id = self._store.session_id_for_message(
             self._assistant_message_id
         )
         try:
-            future.result(timeout=_CHAT_CALL_TIMEOUT_SECONDS)
-        except FuturesTimeoutError:
-            future.cancel()
-            raise TimeoutError(
-                f"provider turn did not complete within {_CHAT_CALL_TIMEOUT_SECONDS}s"
-            ) from None
+            future.result()
         except StreamStallError:
             # AC#3: a content stall is reported distinctly from a network error
             # and from a user cancel. AC#4: repeated stalls against the same
@@ -4997,6 +5028,7 @@ def build_console_first_request_plan(
     config = dataclass_replace(
         config,
         personal_context_block=profile_snapshot.serialized_block,
+        personal_context_dispatch_reference=profile_snapshot.dispatch_reference,
     )
     return ConsoleFirstRequestPlan(
         registry=registry,
@@ -5789,6 +5821,7 @@ class ConsoleAgentBridge:
         persona_policy_rules: tuple[Mapping[str, Any], ...] | None = None,
         profile_context_service: Any | None = None,
         personal_context_snapshot: ProfileContextSnapshot | None = None,
+        canonical_repository: PersonalContextRepository | None = None,
     ) -> tuple[str, RunOutcome]:
         replay = getattr(resolution, "reasoning_replay", None)
         if replay is not None and thinking_policy in {"include", "exclude"}:
@@ -7115,6 +7148,7 @@ class ConsoleAgentBridge:
             self._db,
             registry,
             chat_call=adapter.chat_call,
+            canonical_repository=canonical_repository,
             runtime_capacity=self.runtime_capacity,
             work_origin=work_origin,
             work_chain_id=work_chain_id,

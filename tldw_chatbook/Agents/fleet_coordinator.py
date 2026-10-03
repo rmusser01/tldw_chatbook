@@ -20,6 +20,10 @@ from tldw_chatbook.Agents.agent_models import (
     RUN_STUCK,
 )
 if TYPE_CHECKING:
+    from tldw_chatbook.Personal_Context.purge_models import (
+        PersonalContextDispatchReference,
+    )
+
     from .fleet_messages import MessageInbox, MessageSender
 
 FLEET_STARTED = "fleet_started"
@@ -178,6 +182,9 @@ class RetainedTranscript:
     steering_with_causes: tuple[tuple[str, str, str | None], ...] = ()
     isolation: str | None = None
     definition_wall_seconds: float | None = None
+    personal_context_dispatch_reference: PersonalContextDispatchReference | None = (
+        dataclasses.field(default=None, kw_only=True, repr=False)
+    )
 
 
 class FleetCoordinator:
@@ -488,6 +495,9 @@ class FleetCoordinator:
         error: str = "",
         total_tokens: int = 0,
         transcript: "list[dict] | None" = None,
+        *,
+        personal_context_dispatch_reference: PersonalContextDispatchReference
+        | None = None,
     ) -> None:
         """Mark a handle as finished with terminal status.
 
@@ -572,7 +582,9 @@ class FleetCoordinator:
             # PR3b Task 4: retention, in the SAME critical section as the
             # transition above -- see the `transcript` arg docstring.
             if transcript is not None:
-                self._retain_locked(handle_id, transcript)
+                self._retain_locked(
+                    handle_id, transcript, personal_context_dispatch_reference
+                )
 
     def get(self, handle_id: str) -> FleetHandle | None:
         """Retrieve a handle by ID.
@@ -718,7 +730,12 @@ class FleetCoordinator:
             del self._retained[oldest]
 
     def retain_transcript(
-        self, handle_id: str, messages: "list[dict] | None"
+        self,
+        handle_id: str,
+        messages: list[dict] | None,
+        *,
+        personal_context_dispatch_reference: PersonalContextDispatchReference
+        | None = None,
     ) -> bool:
         """Retain a finished child's coherent transcript for continuation.
 
@@ -752,10 +769,16 @@ class FleetCoordinator:
             truncate); or caps of 0.
         """
         with self._lock:
-            return self._retain_locked(handle_id, messages)
+            return self._retain_locked(
+                handle_id, messages, personal_context_dispatch_reference
+            )
 
     def _retain_locked(
-        self, handle_id: str, messages: "list[dict] | None"
+        self,
+        handle_id: str,
+        messages: list[dict] | None,
+        personal_context_dispatch_reference: PersonalContextDispatchReference
+        | None = None,
     ) -> bool:
         """The retention rules + claim. Caller must hold ``self._lock``."""
         handle = self._handles.get(handle_id)
@@ -769,6 +792,11 @@ class FleetCoordinator:
             return False
         if self._retained_transcript_max_chars <= 0:
             return False
+        previous = self._retained.get(handle_id)
+        if previous is not None:
+            personal_context_dispatch_reference = (
+                previous.personal_context_dispatch_reference
+            )
 
         def retained_json_value(value):
             from tldw_chatbook.Chat.thinking_blocks import (
@@ -813,6 +841,7 @@ class FleetCoordinator:
             steering_with_causes=steering_with_causes,
             isolation=handle.isolation,
             definition_wall_seconds=handle.definition_wall_seconds,
+            personal_context_dispatch_reference=personal_context_dispatch_reference,
         )
         self._evict_over_cap_locked()
         return True

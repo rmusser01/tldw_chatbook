@@ -25,7 +25,7 @@ Console screen), never on the child's thread; with no loop ever captured
 Durability contract under test: ``set_message_usage`` on an already-
 terminal message flushes ``usage_json`` through the persistence adapter's
 version-neutral write, and that chain still lands AFTER
-``controller.shutdown()`` (the ``ChatScreen.on_unmount`` sequence) because
+``controller.leave_console()`` (the view navigation boundary) because
 nothing in teardown closes the ChaChaNotes DB or the app loop -- Task 1
 A2/A5 established the child thread and its DB writes survive teardown; this
 file proves the usage flush does too. What nothing can recover: spend not
@@ -64,6 +64,8 @@ from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderStreamSig
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+pytestmark = pytest.mark.bootstrap_profile
 
 
 async def _settle(predicate, seconds: float = 5.0) -> bool:
@@ -222,12 +224,12 @@ async def test_survivor_spend_folds_into_the_message_row_when_the_last_child_set
 
 
 @pytest.mark.asyncio
-async def test_the_fold_lands_durably_when_the_child_settles_after_console_teardown(
+async def test_the_fold_lands_durably_when_the_child_settles_after_console_navigation(
     tmp_path,
 ):
     """15667 AC#3, the hard half: the user closes Console (the exact
-    ``on_unmount`` sequence: ``busy_fleet_session_count`` then
-    ``shutdown()``) while a survivor is still running; the child settles
+    navigation boundary: ``busy_fleet_session_count`` then
+    ``leave_console()``) while a survivor is still running; the child settles
     afterwards and the fold still lands in the persisted conversation --
     read back through a FRESH DB handle, not the old store's memory."""
     db = CharactersRAGDB(str(tmp_path / "chachanotes.sqlite"), "test_client")
@@ -284,10 +286,10 @@ async def test_the_fold_lands_durably_when_the_child_settles_after_console_teard
                 "precondition: the turn's terminal mark persisted the reply"
             )
 
-            # The exact ChatScreen.on_unmount sequence, controller level
-            # (Task 1's harness): snapshot the count, then shut down.
+            # Navigation detaches the view without disposing its app-owned
+            # controller; shutdown is reserved for permanent app disposal.
             assert controller.busy_fleet_session_count() == 1
-            await controller.shutdown()
+            await controller.leave_console()
 
             # The screen is gone. The survivor bills one more call.
             signals.record_usage_payload(

@@ -26,7 +26,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import threading
-from typing import AsyncIterator, Optional, TypeVar
+from collections.abc import AsyncIterator, Awaitable
+from typing import Optional, TypeVar
 
 _T = TypeVar("_T")
 
@@ -60,6 +61,21 @@ class StreamStallError(RuntimeError):
         )
 
 
+async def await_stream_cleanup[T](cleanup: Awaitable[T]) -> T:
+    """Settle owned cleanup before propagating caller cancellation."""
+    completion = asyncio.ensure_future(cleanup)
+    cancelled = None
+    while not completion.done():
+        try:
+            await asyncio.shield(completion)
+        except asyncio.CancelledError as error:
+            cancelled = error
+    result = completion.result()
+    if cancelled is not None:
+        raise cancelled
+    return result
+
+
 async def watch_content_stalls(
     source: AsyncIterator[_T],
     timeout_seconds: Optional[float],
@@ -84,11 +100,11 @@ async def watch_content_stalls(
             underlying stream/worker is cancelled.
     """
     it = source.__aiter__()
-    if timeout_seconds is None or timeout_seconds <= 0:
-        async for item in it:
-            yield item
-        return
     try:
+        if timeout_seconds is None or timeout_seconds <= 0:
+            async for item in it:
+                yield item
+            return
         while True:
             try:
                 item = await asyncio.wait_for(it.__anext__(), timeout_seconds)
@@ -108,7 +124,7 @@ async def watch_content_stalls(
         aclose = getattr(it, "aclose", None)
         if aclose is not None:
             with contextlib.suppress(Exception):
-                await aclose()
+                await await_stream_cleanup(aclose())
 
 
 class StallTracker:

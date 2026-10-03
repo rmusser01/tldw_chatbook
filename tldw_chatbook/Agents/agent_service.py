@@ -29,6 +29,7 @@ from .activation import AgentActivationRequired, guarded, worker_guard
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
+    from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
 
     from .execution_capacity import ExecutionOwner, RuntimeCapacity
     from .agent_worktree import AgentWorktree
@@ -2087,10 +2088,7 @@ class AgentService:
         # bridge ORs into its STREAM-cancel predicate only -- never into
         # LoopDeps.should_cancel, or a redirect would kill the run.
         on_primary_redirect_ready: (
-            Callable[
-                [Callable[[str], str | None], Callable[[], bool]], None
-            ]
-            | None
+            Callable[[Callable[[str], str | None], Callable[[], bool]], None] | None
         ) = None,
         # TASK-25911: explicit prune settings override config resolution
         # (None = resolve from [agents] config; the config default is OFF).
@@ -2105,8 +2103,7 @@ class AgentService:
         | None = None,
         run_skill_script_tool: Callable[[str, str, list[str]], ToolResult]
         | None = None,
-        post_tool_call: Callable[[str, str, dict, str, bool, str], None]
-        | None = None,
+        post_tool_call: Callable[[str, str, dict, str, bool, str], None] | None = None,
         fork_chat_tool: Callable[[dict], ToolResult] | None = None,
         new_chat_tool: Callable[[dict], ToolResult] | None = None,
         run_log_writer: "RunLogWriter | None" = None,
@@ -2149,6 +2146,7 @@ class AgentService:
         work_chain_id: str | None = None,
         worktree_repo_authority: RunAdmittedWorkspaceRoot | None = None,
         app_config: Mapping[str, Any] | None = None,
+        canonical_repository: PersonalContextRepository | None = None,
     ) -> None:
         from .execution_capacity import RuntimeCapacity
         from .automatic_work_runtime import current_automatic_work
@@ -2171,6 +2169,7 @@ class AgentService:
         self.registry = registry
         self._worktree_repo_authority = worktree_repo_authority
         self.chat_call = chat_call or _default_chat_call()
+        self._canonical_repository = canonical_repository
         self.clock = clock
         self.wall_clock = wall_clock
         self._propagate_trace_call_persistence_errors = (
@@ -3126,117 +3125,144 @@ class AgentService:
                 except Exception:  # noqa: BLE001 — capture never fails a request
                     logger.warning("agent_context_capture_failed")
                 context_observed = True
-            # Review F1: while a checkpointed call is on the wire the
-            # redirect stream-cut is disarmed (see _primary_cut_suppress).
-            suppress_cut = current_continuation is not None and run_id is not None
-            if suppress_cut:
-                self._primary_cut_suppress.add(run_id)
-            try:
-                # ADR-147 (Task 6): this run's OWN resolved sampling params
-                # and base_url ride the call -- for a spawned child they are
-                # the resolver's target (never the parent's params, which
-                # simply are not on its config); both stay absent for a
-                # primary, leaving every pre-existing call byte-identical.
-                # Keys are drawn from KNOWN_SAMPLING_PARAM_KEYS by the
-                # upstream validators, so the map lookup is total.
-                for param_key, param_value in config.sampling_params:
-                    call_kwargs[_CHAT_CALL_PARAM_MAP[param_key]] = param_value
-                if config.base_url:
-                    call_kwargs["api_base_url"] = config.base_url
-                resp = self.chat_call(
-                    api_endpoint=api_endpoint,
-                    messages_payload=payload,
-                    streaming=False,
-                    model=config.model,
-                    **call_kwargs,
+            lease = contextlib.nullcontext()
+            reference = config.personal_context_dispatch_reference
+            if config.personal_context_block or reference is not None:
+                from tldw_chatbook.Personal_Context.key_protector import (
+                    ProfileLockedError,
                 )
-            finally:
-                if suppress_cut:
-                    self._primary_cut_suppress.discard(run_id)
-            text = _response_text(resp)
-            # TASK-18603: cache-aware. Identical to the flat sum whenever
-            # this turn read nothing from a prompt cache.
-            tokens = _budget_weighted_tokens(
-                resp, provider=api_endpoint, model=config.model
-            )
-            provider_continuation = getattr(resp, "provider_continuation", None)
-            if provider_continuation is not None and not isinstance(
-                provider_continuation, ProviderContinuationCheckpoint
-            ):
-                raise ValueError("Provider continuation metadata is malformed.")
-            if tokens is None:
-                # Provider reported no usage -> estimate from sent payload +
-                # response text (native tool_calls JSON is not separately
-                # counted here; the prompt term dominates the per-turn total).
-                # Strip a provider prefix ("openai/gpt-4o-mini" -> "gpt-4o-mini")
-                # so the tokenizer's model-family framing detection matches, and
-                # pass the endpoint as the provider hint for the chars ratio.
-                est_model = (
-                    config.model.split("/", 1)[-1]
-                    if "/" in config.model
-                    else config.model
+                from tldw_chatbook.Personal_Context.purge_models import (
+                    PersonalContextDispatchReference,
                 )
-                tokens = _count_model_messages(
-                    payload,
-                    config.model,
-                    api_endpoint,
-                    reasoning_replay=config.reasoning_replay,
-                    tokenizer_model=est_model,
-                ) + estimate_tokens(text, est_model, provider=api_endpoint)
-            thinking_envelope = getattr(resp, "thinking_envelope", None)
-            thinking_echo = None
-            if thinking_envelope is not None:
-                from tldw_chatbook.Chat.console_thinking_capture import (
-                    CALL_THINKING_KEY,
+                from tldw_chatbook.Personal_Context.repository import (
+                    PersonalContextRepository,
                 )
-                from tldw_chatbook.Chat.thinking_blocks import ThinkingEnvelope
 
-                if not isinstance(thinking_envelope, ThinkingEnvelope):
-                    raise ValueError("Call thinking metadata is malformed.")
-                thinking_echo = {
-                    "role": "assistant",
-                    "content": text,
-                    CALL_THINKING_KEY: thinking_envelope,
-                }
-            if not native:
-                return ModelTurn(
-                    text=text,
-                    assistant_message=thinking_echo,
-                    tokens=tokens,
-                    provider_continuation=provider_continuation,
-                )
-            message = _response_message(resp)
-            # Id-less entries get synthesized ids BEFORE parsing, and the
-            # SAME normalized list feeds the assistant echo — the echo and
-            # its role="tool" replies must always pair by id (PR #648
-            # review: a split convention 400s on strict providers).
-            raw_calls = ensure_tool_call_ids(message.get("tool_calls"))
-            if raw_calls:
-                message = {**message, "tool_calls": raw_calls}
-            tool_calls = parse_native_tool_calls(message)
-            assistant_message = thinking_echo
-            if tool_calls:
-                assistant_message = {
-                    **(thinking_echo or {}),
-                    "role": "assistant",
-                    "content": text,
-                    "tool_calls": raw_calls,
-                }
-                if (
-                    provider_continuation is not None
-                    and continuation_owner_key
-                    and continuation_owner_message_id
-                ):
-                    assistant_message[continuation_owner_key] = (
-                        continuation_owner_message_id
+                if not isinstance(
+                    self._canonical_repository, PersonalContextRepository
+                ) or not isinstance(reference, PersonalContextDispatchReference):
+                    raise ProfileLockedError("personal_context_unavailable")
+                lease = self._canonical_repository.dispatch_sync(reference)
+            with lease:
+                resp = None
+                try:
+                    # Review F1: while a checkpointed call is on the wire the
+                    # redirect stream-cut is disarmed (see _primary_cut_suppress).
+                    suppress_cut = (
+                        current_continuation is not None and run_id is not None
                     )
-            return ModelTurn(
-                text=text,
-                tool_calls=tool_calls,
-                assistant_message=assistant_message,
-                tokens=tokens,
-                provider_continuation=provider_continuation,
-            )
+                    if suppress_cut:
+                        self._primary_cut_suppress.add(run_id)
+                    try:
+                        # ADR-147 (Task 6): this run's OWN resolved sampling params
+                        # and base_url ride the call -- for a spawned child they are
+                        # the resolver's target (never the parent's params, which
+                        # simply are not on its config); both stay absent for a
+                        # primary, leaving every pre-existing call byte-identical.
+                        # Keys are drawn from KNOWN_SAMPLING_PARAM_KEYS by the
+                        # upstream validators, so the map lookup is total.
+                        for param_key, param_value in config.sampling_params:
+                            call_kwargs[_CHAT_CALL_PARAM_MAP[param_key]] = param_value
+                        if config.base_url:
+                            call_kwargs["api_base_url"] = config.base_url
+                        resp = self.chat_call(
+                            api_endpoint=api_endpoint,
+                            messages_payload=payload,
+                            streaming=False,
+                            model=config.model,
+                            **call_kwargs,
+                        )
+                    finally:
+                        if suppress_cut:
+                            self._primary_cut_suppress.discard(run_id)
+                    text = _response_text(resp)
+                    # TASK-18603: cache-aware. Identical to the flat sum whenever
+                    # this turn read nothing from a prompt cache.
+                    tokens = _budget_weighted_tokens(
+                        resp, provider=api_endpoint, model=config.model
+                    )
+                    provider_continuation = getattr(resp, "provider_continuation", None)
+                    if provider_continuation is not None and not isinstance(
+                        provider_continuation, ProviderContinuationCheckpoint
+                    ):
+                        raise ValueError("Provider continuation metadata is malformed.")
+                    if tokens is None:
+                        # Provider reported no usage -> estimate from sent payload +
+                        # response text (native tool_calls JSON is not separately
+                        # counted here; the prompt term dominates the per-turn total).
+                        # Strip a provider prefix ("openai/gpt-4o-mini" -> "gpt-4o-mini")
+                        # so the tokenizer's model-family framing detection matches, and
+                        # pass the endpoint as the provider hint for the chars ratio.
+                        est_model = (
+                            config.model.split("/", 1)[-1]
+                            if "/" in config.model
+                            else config.model
+                        )
+                        tokens = _count_model_messages(
+                            payload,
+                            config.model,
+                            api_endpoint,
+                            reasoning_replay=config.reasoning_replay,
+                            tokenizer_model=est_model,
+                        ) + estimate_tokens(text, est_model, provider=api_endpoint)
+                    thinking_envelope = getattr(resp, "thinking_envelope", None)
+                    thinking_echo = None
+                    if thinking_envelope is not None:
+                        from tldw_chatbook.Chat.console_thinking_capture import (
+                            CALL_THINKING_KEY,
+                        )
+                        from tldw_chatbook.Chat.thinking_blocks import ThinkingEnvelope
+
+                        if not isinstance(thinking_envelope, ThinkingEnvelope):
+                            raise ValueError("Call thinking metadata is malformed.")
+                        thinking_echo = {
+                            "role": "assistant",
+                            "content": text,
+                            CALL_THINKING_KEY: thinking_envelope,
+                        }
+                    if not native:
+                        return ModelTurn(
+                            text=text,
+                            assistant_message=thinking_echo,
+                            tokens=tokens,
+                            provider_continuation=provider_continuation,
+                        )
+                    message = _response_message(resp)
+                    # Id-less entries get synthesized ids BEFORE parsing, and the
+                    # SAME normalized list feeds the assistant echo — the echo and
+                    # its role="tool" replies must always pair by id (PR #648
+                    # review: a split convention 400s on strict providers).
+                    raw_calls = ensure_tool_call_ids(message.get("tool_calls"))
+                    if raw_calls:
+                        message = {**message, "tool_calls": raw_calls}
+                    tool_calls = parse_native_tool_calls(message)
+                    assistant_message = thinking_echo
+                    if tool_calls:
+                        assistant_message = {
+                            **(thinking_echo or {}),
+                            "role": "assistant",
+                            "content": text,
+                            "tool_calls": raw_calls,
+                        }
+                        if (
+                            provider_continuation is not None
+                            and continuation_owner_key
+                            and continuation_owner_message_id
+                        ):
+                            assistant_message[continuation_owner_key] = (
+                                continuation_owner_message_id
+                            )
+                    return ModelTurn(
+                        text=text,
+                        tool_calls=tool_calls,
+                        assistant_message=assistant_message,
+                        tokens=tokens,
+                        provider_continuation=provider_continuation,
+                    )
+                finally:
+                    close = getattr(resp, "close", None)
+                    if callable(close):
+                        close()
 
         return call_model
 
@@ -5726,6 +5752,9 @@ class AgentService:
                             error=error_text,
                             total_tokens=total_tokens_spent,
                             transcript=final_messages,
+                            personal_context_dispatch_reference=child_kwargs[
+                                "config"
+                            ].personal_context_dispatch_reference,
                         )
                         # Review fix (PR2a final review): `_persist` -- called
                         # from INSIDE `_run_one`'s own try/except -- is
@@ -6130,6 +6159,7 @@ class AgentService:
                 # prefix). Empty for the default workspace, so no change there.
                 workspace_context_note=config.workspace_context_note,
                 personal_context_block=config.personal_context_block,
+                personal_context_dispatch_reference=config.personal_context_dispatch_reference,
                 response_reserve_tokens=config.response_reserve_tokens,
                 # The resolved target's own endpoint override and sampling
                 # params (ADR-147) -- empty/None on the plain inherit path's
@@ -6756,6 +6786,11 @@ class AgentService:
                 ),
                 workspace_context_note=config.workspace_context_note,
                 personal_context_block=config.personal_context_block,
+                personal_context_dispatch_reference=(
+                    retained.personal_context_dispatch_reference
+                    if retained.personal_context_dispatch_reference is not None
+                    else config.personal_context_dispatch_reference
+                ),
                 response_reserve_tokens=config.response_reserve_tokens,
                 # Snapshot-owned routing (ADR-147, Task 8); both sit at
                 # their AgentConfig defaults on the legacy miss branch.

@@ -106,6 +106,8 @@ from tldw_chatbook.Chat.thinking_blocks import (
 )
 from tldw_chatbook.LLM_Calls.hosted_chat import HostedChatTurn
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class _SettlementBoundary:
     def __init__(self) -> None:
@@ -7622,7 +7624,13 @@ class _FakeMistralPostResponse:
 
     def json(self) -> dict:
         return {
-            "choices": [{"message": {"content": "ok"}}],
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "ok"},
+                    "finish_reason": "stop",
+                }
+            ],
             "usage": {},
         }
 
@@ -7643,7 +7651,7 @@ class _CapturedCustomSession:
 async def test_console_send_keeps_each_mistral_credential_on_its_own_endpoint(
     monkeypatch,
 ) -> None:
-    from tldw_chatbook.LLM_Calls import LLM_API_Calls
+    from tldw_chatbook.LLM_Calls import hosted_chat, mistral
 
     class RuntimeConfigSnapshotStub:
         def __init__(self, values) -> None:
@@ -7665,12 +7673,12 @@ async def test_console_send_keeps_each_mistral_credential_on_its_own_endpoint(
     }
     calls: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        LLM_API_Calls,
+        hosted_chat,
         "create_default_session",
         lambda: _CapturedMistralSession(calls),
     )
     monkeypatch.setattr(
-        LLM_API_Calls,
+        mistral,
         "get_runtime_config_snapshot",
         lambda: RuntimeConfigSnapshotStub(config),
     )
@@ -8105,6 +8113,7 @@ async def test_console_persisted_explicit_keyless_llamacpp_sends_no_authorizatio
     assert [(request.method, request.url.path) for request in requests] == [
         ("GET", "/health"),
         ("GET", "/props"),
+        ("GET", "/props"),
         ("POST", "/v1/chat/completions"),
     ]
     assert all("Authorization" not in request.headers for request in requests)
@@ -8169,9 +8178,11 @@ async def test_console_llamacpp_explicit_stored_source_reaches_probe_and_chat():
     assert [(request.method, request.url.path) for request in requests] == [
         ("GET", "/health"),
         ("GET", "/props"),
+        ("GET", "/props"),
         ("POST", "/v1/chat/completions"),
     ]
     assert [request.headers.get("Authorization") for request in requests] == [
+        "Bearer stored-llama-request-canary",
         "Bearer stored-llama-request-canary",
         "Bearer stored-llama-request-canary",
         "Bearer stored-llama-request-canary",
@@ -10634,7 +10645,10 @@ class TestLlamaCppExchangeCapture:
         """
         import json as _json
 
-        class _EmptyStreamResponse:
+        class _EmptyStreamResponse(httpx.Response):
+            def __init__(self):
+                super().__init__(200, stream=httpx.ByteStream(b""))
+
             def raise_for_status(self):
                 return None
 
@@ -10712,7 +10726,10 @@ class TestLlamaCppExchangeCapture:
     async def test_llamacpp_failed_fallback_capture_records_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        class _EmptyStreamResponse:
+        class _EmptyStreamResponse(httpx.Response):
+            def __init__(self):
+                super().__init__(200, stream=httpx.ByteStream(b""))
+
             def raise_for_status(self):
                 return None
 
@@ -10776,7 +10793,10 @@ class TestLlamaCppExchangeCapture:
     async def test_llamacpp_stream_to_complete_fallback_emits_retry_signal(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        class _EmptyStreamResponse:
+        class _EmptyStreamResponse(httpx.Response):
+            def __init__(self):
+                super().__init__(200, stream=httpx.ByteStream(b""))
+
             def raise_for_status(self):
                 return None
 

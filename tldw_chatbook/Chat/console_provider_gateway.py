@@ -2586,6 +2586,25 @@ def build_llamacpp_chat_payload(
     return payload
 
 
+class _CleanupOwnedAsyncByteStream(httpx.AsyncByteStream):
+    """Keep HTTPX's automatic EOF close owned through cancellation."""
+
+    def __init__(self, source: httpx.AsyncByteStream) -> None:
+        self._source = source
+        self._close_completion: asyncio.Future[None] | None = None
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        async for chunk in self._source:
+            yield chunk
+
+    async def aclose(self) -> None:
+        from tldw_chatbook.Chat.stream_stall_watchdog import await_stream_cleanup
+
+        if self._close_completion is None:
+            self._close_completion = asyncio.ensure_future(self._source.aclose())
+        await await_stream_cleanup(self._close_completion)
+
+
 class ConsoleProviderGateway:
     supports_provisional_voice = True
     """Resolve Console providers and stream chat responses.
@@ -4483,7 +4502,10 @@ class ConsoleProviderGateway:
                     json=payload,
                     headers=headers,
                 )
-                async with stream_context as response:
+                stream_exit = contextlib.AsyncExitStack()
+                try:
+                    response = await stream_exit.enter_async_context(stream_context)
+                    response.stream = _CleanupOwnedAsyncByteStream(response.stream)
                     response.raise_for_status()
                     async for line in response.aiter_lines():
                         _check_automatic_dispatch()
@@ -4532,6 +4554,12 @@ class ConsoleProviderGateway:
                             if split.content:
                                 emitted_content = True
                                 yield split.content
+                finally:
+                    from tldw_chatbook.Chat.stream_stall_watchdog import (
+                        await_stream_cleanup,
+                    )
+
+                    await await_stream_cleanup(stream_exit.aclose())
         except httpx.HTTPError as exc:
             if emitted_content:
                 raise
@@ -4859,6 +4887,7 @@ class ConsoleProviderGateway:
         _check_automatic_dispatch()
         response = await transport.handle_async_request(request)
         response.request = request
+        response.stream = _CleanupOwnedAsyncByteStream(response.stream)
         try:
             await response.aread()
         finally:
@@ -5760,7 +5789,7 @@ class ConsoleProviderGateway:
                     )
 
                 try:
-                    async for chunk in self.stream_llamacpp_chat(
+                    provider_stream = self.stream_llamacpp_chat(
                         local_structured_thinking=resolution.local_structured_thinking,
                         reasoning_replay=resolution.reasoning_replay,
                         base_url=resolution.base_url,
@@ -5778,7 +5807,9 @@ class ConsoleProviderGateway:
                         thinking_budget_tokens=resolution.thinking_budget_tokens,
                         api_key=resolution.api_key,
                         _automatic_prepared=prepared if automatic is not None else None,
-                        _automatic_signals=call_signals if automatic is not None else None,
+                        _automatic_signals=call_signals
+                        if automatic is not None
+                        else None,
                         provider=resolution.execution_key or resolution.provider,
                         protocol=_thinking_protocol(resolution),
                         thinking_stream_disposition=(
@@ -5799,22 +5830,30 @@ class ConsoleProviderGateway:
                             else None
                         ),
                         before_adapter=commit_llama_dispatch,
-                    ):
-                        synthetic = (
-                            call_signals.take_synthetic_pending()
-                            if call_signals is not None
-                            else False
-                        )
-                        if call_signals is not None and isinstance(chunk, str):
-                            call_signals.record_exchange_content(
-                                chunk, synthetic=synthetic
+                    )
+                    try:
+                        async for chunk in provider_stream:
+                            synthetic = (
+                                call_signals.take_synthetic_pending()
+                                if call_signals is not None
+                                else False
                             )
-                        observe_response(
-                            chunk,
-                            synthetic=synthetic,
+                            if call_signals is not None and isinstance(chunk, str):
+                                call_signals.record_exchange_content(
+                                    chunk, synthetic=synthetic
+                                )
+                            observe_response(
+                                chunk,
+                                synthetic=synthetic,
+                            )
+                            observe_emission(synthetic)
+                            yield chunk
+                    finally:
+                        from tldw_chatbook.Chat.stream_stall_watchdog import (
+                            await_stream_cleanup,
                         )
-                        observe_emission(synthetic)
-                        yield chunk
+
+                        await await_stream_cleanup(provider_stream.aclose())
                 except Exception:
                     # Only real provider/HTTP failures land here -- a
                     # consumer abort throws GeneratorExit/CancelledError
@@ -5828,7 +5867,7 @@ class ConsoleProviderGateway:
                 return
             if resolution.execution_key:
                 with _automatic_generation(prepared, call_signals):
-                    async for emission in self._stream_generic_chat(
+                    provider_stream = self._stream_generic_chat(
                         effective_resolution,
                         prepared,
                         signals=call_signals,
@@ -5838,10 +5877,20 @@ class ConsoleProviderGateway:
                         route=route,
                         before_provider_dispatch=before_provider_dispatch,
                         dispatch_purpose=dispatch_purpose,
-                    ):
-                        observe_response(emission.item, synthetic=emission.synthetic)
-                        observe_emission(emission.synthetic)
-                        yield emission.item
+                    )
+                    try:
+                        async for emission in provider_stream:
+                            observe_response(
+                                emission.item, synthetic=emission.synthetic
+                            )
+                            observe_emission(emission.synthetic)
+                            yield emission.item
+                    finally:
+                        from tldw_chatbook.Chat.stream_stall_watchdog import (
+                            await_stream_cleanup,
+                        )
+
+                        await await_stream_cleanup(provider_stream.aclose())
                 completed = True
                 return
         except Exception:
@@ -5912,59 +5961,96 @@ class ConsoleProviderGateway:
         retained_response: Any = None
         close_requested = False
         response_close_attempted = False
+        response_close_running = False
+        response_close_settled = threading.Event()
+        response_close_settled.set()
         response_close_task: asyncio.Task[None] | None = None
+        response_close_completion: asyncio.Future[None] | None = None
+        worker_completion: asyncio.Future[None] = loop.create_future()
+
+        def complete_physical_work(completion: asyncio.Future[None]) -> None:
+            if not completion.done():
+                completion.set_result(None)
+
+        def publish_physical_completion(completion: asyncio.Future[None]) -> None:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(complete_physical_work, completion)
 
         def call_response_close(close: Callable[[], Any]) -> None:
-            with contextlib.suppress(Exception):
+            nonlocal response_close_attempted, response_close_running
+            try:
                 close()
+            except Exception:  # noqa: BLE001 - failed close is retried by its worker
+                # A generator executing next() rejects concurrent close. The
+                # provider worker must retry once iteration has unwound.
+                with response_lock:
+                    response_close_attempted = False
+            finally:
+                with response_lock:
+                    response_close_running = False
+                    response_close_settled.set()
 
-        def claim_response_close() -> Callable[[], Any] | None:
-            nonlocal close_requested, response_close_attempted
-            with response_lock:
-                close_requested = True
-                if response_close_attempted or retained_response is None:
-                    return None
-                response_close_attempted = True
-                close = getattr(retained_response, "close", None)
-            return close if callable(close) else None
+        def claim_response_close(
+            *, wait_for_pending: bool = False
+        ) -> Callable[[], Any] | None:
+            nonlocal close_requested, response_close_attempted, response_close_running
+            while True:
+                with response_lock:
+                    close_requested = True
+                    if retained_response is None:
+                        return None
+                    if not response_close_attempted:
+                        close = getattr(retained_response, "close", None)
+                        if not callable(close):
+                            return None
+                        response_close_attempted = True
+                        response_close_running = True
+                        response_close_settled.clear()
+                        return close
+                    if not (wait_for_pending and response_close_running):
+                        return None
+                # Only the provider worker waits; never block the event loop.
+                response_close_settled.wait()
 
         def retain_response(response: Any) -> bool:
-            nonlocal retained_response, response_close_attempted
-            close = None
+            nonlocal retained_response
             with response_lock:
                 retained_response = response
                 iteration_permitted = not close_requested
-                if close_requested and not response_close_attempted:
-                    response_close_attempted = True
-                    close = getattr(retained_response, "close", None)
-            if callable(close):
-                call_response_close(close)
+            if not iteration_permitted:
+                close_response_from_worker()
             return iteration_permitted
 
         def close_response_from_worker() -> None:
-            close = claim_response_close()
+            close = claim_response_close(wait_for_pending=True)
             if close is not None:
                 call_response_close(close)
 
-        def close_response_off_loop() -> asyncio.Task[None] | None:
-            nonlocal response_close_task
+        def close_response_off_loop() -> asyncio.Future[None] | None:
+            nonlocal response_close_task, response_close_completion
             stop_event.set()
             with delivery_condition:
                 delivery_condition.notify_all()
-            if response_close_task is not None:
-                return response_close_task
+            if response_close_completion is not None:
+                return response_close_completion
             close = claim_response_close()
             if close is None:
                 return None
-            response_close_task = asyncio.create_task(
-                asyncio.to_thread(call_response_close, close)
-            )
+            response_close_completion = loop.create_future()
+
+            def close_owned() -> None:
+                try:
+                    call_response_close(close)
+                finally:
+                    publish_physical_completion(response_close_completion)
+
+            response_close_task = asyncio.create_task(asyncio.to_thread(close_owned))
             if signals is not None:
                 signals.register_provider_work(
-                    response_close_task,
+                    response_close_completion,
                     close_response_off_loop,
                 )
-            return response_close_task
+            return response_close_completion
 
         def await_delivery() -> bool:
             if voice_bounded:
@@ -6151,11 +6237,11 @@ class ConsoleProviderGateway:
                     self._commit_trace_dispatch_unknown(trace_call_boundary)
                     return
                 provider_response = response
+                if not retain_response(provider_response) or stop_event.is_set():
+                    return
                 accumulator = _ToolCallAccumulator() if request.tools else None
                 if accumulator is not None:
                     response = _tee_tool_calls(response, accumulator)
-                if not retain_response(response) or stop_event.is_set():
-                    return
                 emitted_content = False
                 think_splitter = (
                     StartAnchoredThinkSplitter()
@@ -6333,11 +6419,14 @@ class ConsoleProviderGateway:
                     consume_provider()
             finally:
                 _local_reasoning_sink.reset(token)
+                publish_physical_completion(worker_completion)
 
         worker_task = asyncio.create_task(asyncio.to_thread(worker))
         provider_work_owned = bool(
             signals is not None
-            and signals.register_provider_work(worker_task, close_response_off_loop)
+            and signals.register_provider_work(
+                worker_completion, close_response_off_loop
+            )
         )
         try:
             while True:

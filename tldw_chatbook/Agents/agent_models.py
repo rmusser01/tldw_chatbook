@@ -18,6 +18,9 @@ from typing import TYPE_CHECKING, Literal, TypeAlias
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
+    from tldw_chatbook.Personal_Context.purge_models import (
+        PersonalContextDispatchReference,
+    )
 
 from tldw_chatbook.Chat.provider_continuation import (
     ContinuationResult,
@@ -958,6 +961,9 @@ class AgentConfig:
     reasoning_replay: ReasoningReplayPolicy | None = None
     workspace_context_note: str = ""
     personal_context_block: str = ""
+    personal_context_dispatch_reference: PersonalContextDispatchReference | None = (
+        field(default=None, kw_only=True, repr=False)
+    )
     response_reserve_tokens: int = 2048
     # ADR-147 (TASK-32477 Task 6): the spawn resolver's target for THIS run.
     # Both stay empty for a primary; ``AgentService``'s spawn closure fills
