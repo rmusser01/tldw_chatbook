@@ -23,6 +23,7 @@ from tldw_chatbook.Backup_Recovery.participants import (
 from tldw_chatbook.DB.base_db import BaseDB
 from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
 from tldw_chatbook.DB.sql_validation import validate_column_name
+from tldw_chatbook.Personal_Context.key_protector import ProfileLockedError
 from tldw_chatbook.Personal_Context.purge_journal import (
     PurgeJournalError,
     PurgeReceiptProtector,
@@ -76,7 +77,14 @@ _SYNC_V2_CONFLICT_RESOLUTION_STATUSES = {
     "defer-later",
 }
 SYNC_V2_CONFLICT_REVIEW_DEFAULT_LIMIT = 100
-SYNC_STATE_SCHEMA_VERSION = 10
+SYNC_STATE_SCHEMA_VERSION = 11
+_LINK_CUSTODY_TABLE = """CREATE TABLE personal_context_link_custody (
+    binding_id TEXT NOT NULL, owner_kind TEXT NOT NULL
+        CHECK(owner_kind IN ('link_integrity', 'link_storage')),
+    canonical_db_path TEXT NOT NULL, profile_id TEXT NOT NULL,
+    binding_json TEXT NOT NULL, sealed_custody BLOB NOT NULL,
+    PRIMARY KEY(binding_id, owner_kind)
+)"""
 _FILTER_UNSET = object()
 _PERSONAL_CONTEXT_LINK_STATES = {
     "review_required",
@@ -261,6 +269,13 @@ class SyncStateRepository(BaseDB):
         conn = self._open_connection()
         try:
             self._check_supported_schema(conn)
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_version'"
+            ).fetchone() is not None and conn.execute(
+                "SELECT MAX(version) FROM schema_version"
+            ).fetchone()[0] in {10, SYNC_STATE_SCHEMA_VERSION}:
+                self._migrate_purge_control_schema(conn)
+                return
             with conn:
                 conn.executescript(
                     """
@@ -514,8 +529,23 @@ class SyncStateRepository(BaseDB):
             for version in versions
         ):
             raise PurgeJournalError()
-        if SYNC_STATE_SCHEMA_VERSION in versions:
+        if 10 in versions or SYNC_STATE_SCHEMA_VERSION in versions:
             SyncStateRepository._verify_purge_control_schema(conn)
+        if SYNC_STATE_SCHEMA_VERSION in versions:
+            table = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='personal_context_link_custody'"
+            ).fetchone()
+            actual = dict(
+                conn.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name GLOB 'link_custody_guard_*'"
+                )
+            )
+            if (
+                table is None
+                or table[0] != _LINK_CUSTODY_TABLE
+                or actual != _link_custody_triggers()
+            ):
+                raise PurgeJournalError()
 
     @staticmethod
     def _verify_purge_control_schema(conn: sqlite3.Connection) -> None:
@@ -565,6 +595,13 @@ class SyncStateRepository(BaseDB):
                 self._record_schema_version(conn)
                 conn.commit()
                 return
+            if version == 10:
+                conn.execute(_LINK_CUSTODY_TABLE)
+                for sql in _link_custody_triggers().values():
+                    conn.execute(sql)
+                self._record_schema_version(conn)
+                conn.commit()
+                return
             columns = {
                 row[1]
                 for row in conn.execute("PRAGMA table_info(sync_v2_remote_heads)")
@@ -598,6 +635,9 @@ class SyncStateRepository(BaseDB):
                 PRIMARY KEY(canonical_db_path, profile_id, server_profile_id, authenticated_principal_id, dataset_id)
             )""")
             for sql in triggers.values():
+                conn.execute(sql)
+            conn.execute(_LINK_CUSTODY_TABLE)
+            for sql in _link_custody_triggers().values():
                 conn.execute(sql)
             self._record_schema_version(conn)
             conn.commit()
@@ -696,12 +736,129 @@ class SyncStateRepository(BaseDB):
                 self._check_supported_schema(conn)
                 if [
                     row[0] for row in conn.execute("SELECT version FROM schema_version")
-                ] != [SYNC_STATE_SCHEMA_VERSION]:
+                ] not in ([10], [SYNC_STATE_SCHEMA_VERSION]):
                     raise PurgeJournalError()
                 _core_access(self)
                 yield conn
             finally:
                 conn.close()
+
+    def list_personal_context_link_custody(
+        self,
+    ) -> tuple[PersonalContextPurgeCustodyTarget, ...]:
+        """Read all authenticated origins without migration, repair or key creation.
+
+        Authenticate before filtering by owner. Historical schema 10 contains no
+        source proof; it is not inferred from the mutable latest-link row.
+        """
+
+        custody = self._require_purge_custody()
+        with self._purge_discovery_transaction(
+            existing_only=True, expected_identity=None
+        ) as conn:
+            if (
+                conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+                == 10
+            ):
+                return ()
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT * FROM personal_context_link_custody ORDER BY binding_id, owner_kind"
+                )
+            ]
+        targets = []
+        for row in rows:
+            try:
+                binding = decode_purge_binding(json.loads(row["binding_json"]))
+                target = custody.open_link_custody(
+                    row["sealed_custody"], binding=binding
+                )
+                if (
+                    row["binding_id"] != purge_binding_digest(binding)
+                    or row["owner_kind"] != target.owner_kind
+                    or row["canonical_db_path"] != binding.owner.canonical_db_path
+                    or row["profile_id"] != binding.profile_id
+                    or row["binding_json"]
+                    != canonical_json_bytes(asdict(binding)).decode("utf-8")
+                ):
+                    raise PurgeJournalError()
+                targets.append(target)
+            except (
+                ProfileLockedError,
+                KeyError,
+                TypeError,
+                ValueError,
+                OSError,
+                RecursionError,
+            ):
+                raise PurgeJournalError() from None
+        return tuple(targets)
+
+    def _record_personal_context_link_custody(
+        self, target: PersonalContextPurgeCustodyTarget
+    ) -> None:
+        """Persist actual producer origin while its caller holds link admission.
+
+        No control transaction spans receipt-key access. Rows are never replaced
+        or deleted, including after failed activation and mutable link cleanup.
+        """
+
+        custody = self._require_purge_custody()
+        if (
+            not isinstance(target, PersonalContextPurgeCustodyTarget)
+            or target.owner_kind not in {"link_integrity", "link_storage"}
+            or target.binding is None
+            or target.deleted
+        ):
+            raise PurgeJournalError()
+        known = self.list_personal_context_link_custody()
+        previous = next(
+            (
+                t
+                for t in known
+                if (t.binding, t.owner_kind) == (target.binding, target.owner_kind)
+            ),
+            None,
+        )
+        if previous is not None:
+            if previous != target:
+                raise PurgeJournalError()
+            return
+        binding = target.binding
+        binding_id = purge_binding_digest(binding)
+        with self._purge_control_transaction() as conn:
+            if (
+                conn.execute(
+                    "SELECT 1 FROM personal_context_purge_owner_fences WHERE canonical_db_path=? OR profile_id=?",
+                    (binding.owner.canonical_db_path, binding.profile_id),
+                ).fetchone()
+                is not None
+            ):
+                raise PurgeJournalError()
+            has_journal = (
+                conn.execute(
+                    "SELECT 1 FROM personal_context_purge_journals WHERE binding_id=?",
+                    (binding_id,),
+                ).fetchone()
+                is not None
+            )
+        sealed = custody.seal_link_custody(
+            target,
+            create=not has_journal and not any(t.binding == binding for t in known),
+        )
+        with self._purge_control_transaction() as conn:
+            conn.execute(
+                "INSERT INTO personal_context_link_custody (binding_id, owner_kind, canonical_db_path, profile_id, binding_json, sealed_custody) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    binding_id,
+                    target.owner_kind,
+                    binding.owner.canonical_db_path,
+                    binding.profile_id,
+                    canonical_json_bytes(asdict(binding)).decode("utf-8"),
+                    sealed,
+                ),
+            )
 
     def _purge_snapshot(
         self,
@@ -4444,6 +4601,33 @@ def _purge_bound_scope(binding: PersonalContextPurgeBinding) -> tuple[str, ...]:
             binding.server_profile_id, binding.authenticated_principal_id
         ),
     )
+
+
+def _link_custody_triggers() -> dict[str, str]:
+    """Retain source evidence and refuse recording after an owner fence."""
+
+    return {
+        "link_custody_guard_duplicate": (
+            "CREATE TRIGGER link_custody_guard_duplicate BEFORE INSERT ON personal_context_link_custody "
+            "WHEN EXISTS (SELECT 1 FROM personal_context_link_custody s WHERE "
+            "s.binding_id = NEW.binding_id AND s.owner_kind = NEW.owner_kind) "
+            "BEGIN SELECT RAISE(ABORT, 'personal_context_link_custody_immutable'); END"
+        ),
+        "link_custody_guard_insert": (
+            "CREATE TRIGGER link_custody_guard_insert BEFORE INSERT ON personal_context_link_custody "
+            "WHEN EXISTS (SELECT 1 FROM personal_context_purge_owner_fences f WHERE "
+            "f.canonical_db_path = NEW.canonical_db_path OR f.profile_id = NEW.profile_id) "
+            "BEGIN SELECT RAISE(ABORT, 'personal_context_purge_fenced'); END"
+        ),
+        "link_custody_guard_update": (
+            "CREATE TRIGGER link_custody_guard_update BEFORE UPDATE ON personal_context_link_custody "
+            "BEGIN SELECT RAISE(ABORT, 'personal_context_link_custody_immutable'); END"
+        ),
+        "link_custody_guard_delete": (
+            "CREATE TRIGGER link_custody_guard_delete BEFORE DELETE ON personal_context_link_custody "
+            "BEGIN SELECT RAISE(ABORT, 'personal_context_link_custody_immutable'); END"
+        ),
+    }
 
 
 def _purge_fence_triggers() -> dict[str, str]:

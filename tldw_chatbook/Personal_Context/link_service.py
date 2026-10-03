@@ -28,6 +28,8 @@ def link_custody_operation(
     server_profile_id: str | None = None,
     authenticated_principal_id: str | None = None,
     runtime: Any | None = None,
+    key_custodian: Any | None = None,
+    record_key_kind: str | None = None,
 ) -> Iterator[Mapping[str, Any]]:
     """Admit exact current custody through synchronous canonical/cache work."""
 
@@ -124,11 +126,82 @@ def link_custody_operation(
                         )
                     ):
                         raise ProfileLockedError("personal_context_link_owner_stale")
+                if record_key_kind is not None:
+                    _record_link_custody(
+                        repository, state, key_custodian, record_key_kind
+                    )
                 yield state
         except BaseException:
             if runtime is not None:
                 runtime.invalidate_personal_context_runtime()
             raise
+
+
+def _record_link_custody(
+    repository: Any, state: Mapping[str, Any], custodian: Any, kind: str
+) -> None:
+    """Capture origin inside genuine link admission, before secret-store I/O."""
+
+    from .link_key_custody import (
+        InMemoryPersonalContextLinkKeyCustodian,
+        KeyringPersonalContextLinkKeyCustodian,
+        link_key_custodian_id,
+        link_key_reference,
+    )
+    from .purge_models import (
+        PersonalContextOwner,
+        PersonalContextPurgeBinding,
+        PersonalContextPurgeCustodyTarget,
+    )
+
+    if not isinstance(
+        custodian,
+        (
+            InMemoryPersonalContextLinkKeyCustodian,
+            KeyringPersonalContextLinkKeyCustodian,
+        ),
+    ):
+        raise ProfileLockedError("link_key_custody_unproven")
+    binding = PersonalContextPurgeBinding(
+        owner=PersonalContextOwner(str(repository.db_path), state["profile_id"]),
+        **PersonalContextLinkService._key_binding(state),
+        authority_id=state["authority_id"],
+        authenticated_principal_id=state.get("authenticated_principal_id"),
+        linked_generation=state["purge_generation"],
+    )
+    bound = isinstance(custodian, InMemoryPersonalContextLinkKeyCustodian)
+
+    def descriptor(owner_kind: str) -> PersonalContextPurgeCustodyTarget:
+        return PersonalContextPurgeCustodyTarget(
+            owner_kind,
+            binding.owner,
+            binding=binding,
+            key_reference=link_key_reference(
+                owner_kind, **PersonalContextLinkService._key_binding(state)
+            )
+            if bound
+            else None,
+            key_protector_id=link_key_custodian_id(custodian) if bound else None,
+        )
+
+    store = repository._lifecycle.state_repository
+    if kind == "link_storage":
+        known = {
+            t.owner_kind: t
+            for t in store.list_personal_context_link_custody()
+            if t.binding == binding
+        }
+        if "link_integrity" not in known:
+            return  # Legacy links stay usable, but never acquire guessed origin.
+        if known["link_integrity"] != descriptor("link_integrity"):
+            raise ProfileLockedError("link_key_custody_unproven")
+        if state["state"] != "local_rebaseline_complete":
+            if known.get("link_storage") != descriptor("link_storage"):
+                raise ProfileLockedError("link_key_custody_unproven")
+            return
+    elif kind != "link_integrity" or state["state"] != "review_required":
+        raise ProfileLockedError("link_key_custody_unproven")
+    store._record_personal_context_link_custody(descriptor(kind))
 
 
 def _require_current_link(state_repository: Any, state: Mapping[str, Any]) -> None:
@@ -511,7 +584,12 @@ class PersonalContextLinkService:
             raise ValueError("personal_context_link_decisions_incomplete")
 
         with link_custody_operation(
-            self._profile, self._state, state, provisional=True
+            self._profile,
+            self._state,
+            state,
+            provisional=True,
+            key_custodian=self._custodian,
+            record_key_kind="link_integrity",
         ):
             locally_complete = self._apply_local(state, plan, remote, decisions)
         return await self._complete(locally_complete)
@@ -936,7 +1014,12 @@ class PersonalContextLinkService:
         published_dispatcher = None
         try:
             with link_custody_operation(
-                self._profile, self._state, state, runtime=self._local_first_sync
+                self._profile,
+                self._state,
+                state,
+                runtime=self._local_first_sync,
+                key_custodian=self._custodian,
+                record_key_kind="link_storage",
             ):
                 if self._local_first_sync is not None:
                     if self._local_first_sync.personal_context_dataset_id not in {

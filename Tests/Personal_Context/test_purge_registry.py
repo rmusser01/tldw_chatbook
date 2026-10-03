@@ -55,7 +55,7 @@ def test_fresh_provisioning_returns_durable_registry_without_profile_keys(instal
     assert list((installation["data_dir"] / RECEIPT_DIR).iterdir()) == []
     with sqlite3.connect(registry.state_repository.db_path) as connection:
         assert connection.execute("SELECT version FROM schema_version").fetchall() == [
-            (10,)
+            (11,)
         ]
 
 

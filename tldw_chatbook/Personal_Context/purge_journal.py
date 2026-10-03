@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from .lifecycle import PersonalContextLifecycle
 
 _FORMAT = "tldw-personal-context-purge-journal-v1"
+_LINK_SOURCE_FORMAT = "tldw-personal-context-link-custody-v1"
 _BINARY_FIELDS = {"nonce", "wrap_nonce", "ciphertext", "wrapped_dek"}
 
 
@@ -168,6 +169,96 @@ class PurgeReceiptProtector:
             RecursionError,
         ):
             raise PurgeJournalError() from None
+
+    def seal_link_custody(
+        self, target: PersonalContextPurgeCustodyTarget, *, create: bool = False
+    ) -> bytes:
+        """Seal ordinary key origin, not a fabricated purge decision."""
+
+        try:
+            if not isinstance(target, PersonalContextPurgeCustodyTarget):
+                raise PurgeJournalError()
+            target = _decode_link_custody(asdict(target))
+            if type(create) is not bool:
+                raise PurgeJournalError()
+            ref = self.key_reference(target.binding)
+            keys = (
+                self._protector.load_or_create(ref)
+                if create
+                else self._protector.load(ref)
+            )
+            envelope = EnvelopeCipher(
+                keys.encryption_key, key_version=keys.key_version
+            ).encrypt(
+                canonical_json_bytes(asdict(target)), _link_source_aad(target.binding)
+            )
+            body = asdict(envelope)
+            for name in _BINARY_FIELDS:
+                body[name] = base64.b64encode(body[name]).decode("ascii")
+            return canonical_json_bytes(
+                {"format": _LINK_SOURCE_FORMAT, "version": 1, "envelope": body}
+            )
+        except (ProfileLockedError, TypeError, ValueError, OSError):
+            raise PurgeJournalError() from None
+
+    def open_link_custody(
+        self, sealed: bytes, *, binding: PersonalContextPurgeBinding
+    ) -> PersonalContextPurgeCustodyTarget:
+        """Authenticate exact content-free origin using existing custody only."""
+
+        try:
+            if (
+                type(sealed) is not bytes
+                or not 0 < len(sealed) <= MAX_SEALED_PURGE_JOURNAL_BYTES
+            ):
+                raise PurgeJournalError()
+            value = json.loads(sealed)
+            if (
+                set(value) != {"format", "version", "envelope"}
+                or value["format"] != _LINK_SOURCE_FORMAT
+                or type(value["version"]) is not int
+                or value["version"] != 1
+            ):
+                raise PurgeJournalError()
+            body = dict(value["envelope"])
+            if type(body.get("key_version")) is not int:
+                raise PurgeJournalError()
+            for name in _BINARY_FIELDS:
+                body[name] = base64.b64decode(body[name], validate=True)
+            keys = self._protector.load(self.key_reference(binding))
+            plaintext = EnvelopeCipher(
+                keys.encryption_key, key_version=keys.key_version
+            ).decrypt(EncryptedEnvelope(**body), _link_source_aad(binding))
+            target = _decode_link_custody(json.loads(plaintext))
+            if target.binding != binding:
+                raise PurgeJournalError()
+            return target
+        except (
+            InvalidTag,
+            ProfileLockedError,
+            KeyError,
+            TypeError,
+            ValueError,
+            OSError,
+            RecursionError,
+        ):
+            raise PurgeJournalError() from None
+
+
+def _link_source_aad(binding: PersonalContextPurgeBinding) -> bytes:
+    return canonical_json_bytes(
+        {"format": _LINK_SOURCE_FORMAT, "version": 1, "binding": asdict(binding)}
+    )
+
+
+def _decode_link_custody(value: dict) -> PersonalContextPurgeCustodyTarget:
+    body = dict(value)
+    body["owner"] = PersonalContextOwner(**body["owner"])
+    body["binding"] = decode_purge_binding(body["binding"])
+    target = PersonalContextPurgeCustodyTarget(**body)
+    if target.owner_kind not in {"link_integrity", "link_storage"} or target.deleted:
+        raise PurgeJournalError()
+    return target
 
 
 class PurgeJournalVerifier:

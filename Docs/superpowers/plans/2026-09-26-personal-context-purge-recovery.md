@@ -123,6 +123,34 @@ Ordinary custody/runtime publication checkpoint TASK-33000.12 is qualified from 
 **Tests:** Transaction rollback/migration, generation jumps, retained-state isolation, missing/tampered receipt key, key-deletion failure and stale owner writes.
 **Status:** In Progress
 
+### Historical Link Custody Unit: TASK-33000.19
+
+**BASE:** `40d66a7e18`. Record content-free ordinary integrity/storage custody in the existing fixed Sync registry before activation, using independently addressed receipt material and a separate source format/AAD. Preserve history across mutable link changes. Native origins remain explicitly unbound; legacy links are not retrospectively adopted. Inventory consumption and owner cleanup composition are not included in this checkpoint.
+
+**Stage 19.1: Prove Source Requirements**
+**Goal:** Real-owner RED source, ordering, history and migration cases.
+**Success Criteria:** Tests fail on absent producer/history or reproduced provenance gaps.
+**Tests:** `Tests/Personal_Context/test_link_custody_history.py`.
+**Status:** Complete (18 initial RED failures on missing source behavior; one later fixture-call correction).
+
+**Stage 19.2: Record Historical Custody**
+**Goal:** Domain-separated sealing, immutable schema 11 history and existing link-admission producer.
+**Success Criteria:** Durable source precedes key I/O; retries cannot rebind or recreate missing receipt custody; safe schema 10 discovery is read-only.
+**Tests:** Source module and affected schema/custody/first-link callers.
+**Status:** Complete (18 focused GREEN, three interruption/SQL/fence checks and review REPLACE regression qualified; duplicate-insert guard preserves history).
+
+**Stage 19.3: Qualify Checkpoint**
+**Goal:** One independent review, focused regression/security/static checks and local scoped commits.
+**Success Criteria:** Targeted checks pass with no new touched-scope findings; parent Stage 2 remains In Progress.
+**Tests:** Selected pytest modules, baseline-relative Bandit/Ruff, format/compile/whitespace.
+**Status:** In Progress (all checks passed; normal local source commit and tracking closeout pending).
+
+Final qualification: **444 targeted tests passed** in three successful, disjoint runs: six owner/first-link modules 253 passed in 642.37s; Sync state/inventory 79 passed in 223.71s; general Sync state and retained/exact link cleanup 112 passed in 231.37s. All exit 0, no pytest warnings, no full suite. Runtime bytes remained unchanged through fixture-only corrections: actual native class/backend injection and matching receipt callback on app reopen, genuinely future schema values, and a faithful schema 9 concurrency fixture without the schema 11 table. No assertion, timeout or production guard was disabled. Earlier interrupted/failed runs are diagnostic evidence, not qualification.
+
+One independent review/one verified fix rejected SQLite REPLACE through a duplicate-insert guard; no second clean-review claim. Eight touched Python files compile and retain their frozen hashes. Ruff 9/9, Bandit runtime 4/4 and tests 8/8 introduce no diagnostics/errors against BASE; B101 excluded only for tests. Six full files format cleanly; inherited Link/Sync formatting differences are unchanged. Whitespace checks pass. Eight new source methods/helpers have 91/107 statements covered (85%); selected module coverage is Link 88%, journal 90%, Sync 62%, combined 71%, not repository coverage. Reports/logs: `/private/tmp/chatbook-link-history-*`, including `static-qualification.json`, owner/state2/extra-final logs and combined qualified coverage.
+
+This is an ordinary custody-history producer, not a shipped purge/parity path. Production inventory still needs to consume authenticated historical sources and close shared aliases before cleanup composition/runtime retirement. Native origins remain unbound; legacy history cannot be guessed from a selected store. Provider/transport leases, recovery/ACK/Settings and actual-peer proof remain required. Parent Stage 2 stays In Progress, Stages 3-4 Not Started. No live data, native OS keyring/Windows, power-loss, physical erasure, hostile-filesystem, performance or full-suite qualification is claimed; old uncooperative custody/provider processes require stop/upgrade.
+
 Requester authorized Stage 2 on 2026-09-26. Execute its custody/durability foundation as reviewable child TASK-33000.1 before journal/lifecycle/cleanup integration. This child does not satisfy Stage 2's owner-cleanup or journal ordering gates; all remaining checks below stay outstanding until exercised end to end.
 
 ### Inventory Admission Unit: TASK-33000.13

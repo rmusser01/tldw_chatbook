@@ -61,6 +61,19 @@ class SecureTestKeyring:
 SecureTestKeyring.__module__ = "keyring.backends.macOS"
 
 
+def bind_link_backend(monkeypatch, backend):
+    """Inject only external storage; preserve the actual custody type/validation."""
+
+    initialize = KeyringPersonalContextLinkKeyCustodian.__init__
+
+    def initialize_test_backend(self, keyring_backend=None):
+        initialize(self, backend if keyring_backend is None else keyring_backend)
+
+    monkeypatch.setattr(
+        KeyringPersonalContextLinkKeyCustodian, "__init__", initialize_test_backend
+    )
+
+
 def owners(tmp_path):
     _outbox, state, _adapter, profile = _dependencies(tmp_path)
     backend = SecureTestKeyring()
@@ -516,7 +529,7 @@ async def test_actual_app_recovers_staged_activation_only_under_path_admission(
     # Receipt custody uses the genuine OS interface against one disposable backend.
     receipt_backend = SecureTestKeyring()
     monkeypatch.setattr(keyring, "get_keyring", lambda: receipt_backend)
-    profile, state, _link, backend, custodian, coordinator, key = owners(tmp_path)
+    profile, state, _link, backend, _custodian, coordinator, key = owners(tmp_path)
     repository = profile._repo()
     profile.set_runtime_enabled(True)
     protector = repository._protector
@@ -556,9 +569,9 @@ async def test_actual_app_recovers_staged_activation_only_under_path_admission(
         commit((state, state._purge_receipt_protector, journal(receipt(target)), None))
     backend.calls.clear()
     contender = lifecycle(state, timeout=0)
-    original_load = custodian.load
+    original_load = KeyringPersonalContextLinkKeyCustodian.load
 
-    def load(**arguments):
+    def load(self, **arguments):
         assert not state._get_connection().in_transaction
         with ThreadPoolExecutor(max_workers=1) as workers:
 
@@ -570,12 +583,10 @@ async def test_actual_app_recovers_staged_activation_only_under_path_admission(
                     pytest.fail("interrupted recovery must retain path admission")
 
             workers.submit(blocked).result(timeout=15)
-        return original_load(**arguments)
+        return original_load(self, **arguments)
 
-    monkeypatch.setattr(custodian, "load", load)
-    monkeypatch.setattr(
-        link_key_custody, "KeyringPersonalContextLinkKeyCustodian", lambda: custodian
-    )
+    monkeypatch.setattr(KeyringPersonalContextLinkKeyCustodian, "load", load)
+    bind_link_backend(monkeypatch, backend)
     monkeypatch.setattr(
         link_key_custody,
         "KeyringPersonalContextWrappingKeyProvider",
@@ -590,7 +601,10 @@ async def test_actual_app_recovers_staged_activation_only_under_path_admission(
         bootstrap,
         "bootstrap_personal_context_service",
         lambda **kwargs: real_bootstrap(
-            db_path=repository.db_path, key_protector=protector, **kwargs
+            db_path=repository.db_path,
+            key_protector=protector,
+            receipt_passphrase_provider=receipt_passphrase,
+            **kwargs,
         ),
     )
 
@@ -827,14 +841,11 @@ def test_locked_reload_facade_retires_cached_owner_without_borrowing_admission(
 async def test_network_failure_retires_only_its_own_runtime_publication(
     tmp_path, monkeypatch, replacement_publication
 ):
-    profile, state, _link, _backend, custodian, coordinator, key = owners(tmp_path)
+    profile, state, _link, backend, _custodian, coordinator, key = owners(tmp_path)
     app = runtime_app(profile, state, key)
     runtime = app.local_first_sync_service
     coordinator._local_first_sync = runtime
-    monkeypatch.setattr(
-        "tldw_chatbook.Personal_Context.link_key_custody.KeyringPersonalContextLinkKeyCustodian",
-        lambda: custodian,
-    )
+    bind_link_backend(monkeypatch, backend)
 
     class FailedServer:
         async def complete_personal_context_link(self, **_binding):

@@ -28,7 +28,10 @@ from tldw_chatbook.Personal_Context.purge_models import (
     PersonalContextPurgeCustodyTarget,
 )
 from tldw_chatbook.Sync_Interop.envelope_builder import SyncEnvelopeBuilder
-from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
+from tldw_chatbook.Sync_Interop.sync_state_repository import (
+    SYNC_STATE_SCHEMA_VERSION,
+    SyncStateRepository,
+)
 
 
 @pytest.fixture
@@ -116,11 +119,11 @@ def test_exact_journal_and_owner_fence_survive_restart(control):
             "SELECT purge_generation FROM personal_context_purge_owner_fences"
         ).fetchall() == [(9,)]
         assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
-            10,
+            11,
         )
         assert conn.execute(
             "SELECT version FROM schema_version ORDER BY version"
-        ).fetchall() == [(10,)]
+        ).fetchall() == [(11,)]
 
 
 def test_duplicate_admission_preserves_original_time_and_sealed_bytes(control):
@@ -384,10 +387,10 @@ def test_corrupt_or_missing_registry_proof_never_becomes_empty_safe_state(
 
 def test_schema_newer_than_runtime_is_rejected_without_ddl(tmp_path):
     path = tmp_path / "future.db"
+    future_version = SYNC_STATE_SCHEMA_VERSION + 1
     with sqlite3.connect(path) as conn:
-        conn.executescript(
-            "CREATE TABLE schema_version(version INTEGER PRIMARY KEY); INSERT INTO schema_version VALUES(11);"
-        )
+        conn.execute("CREATE TABLE schema_version(version INTEGER PRIMARY KEY)")
+        conn.execute("INSERT INTO schema_version VALUES(?)", (future_version,))
     repo = SyncStateRepository(path)
     with pytest.raises((ProfileLockedError, RuntimeError)):
         repo.list_sync_v2_profile_states()
@@ -395,13 +398,17 @@ def test_schema_newer_than_runtime_is_rejected_without_ddl(tmp_path):
         assert conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         ).fetchall() == [("schema_version",)]
-        assert conn.execute("SELECT version FROM schema_version").fetchall() == [(11,)]
+        assert conn.execute("SELECT version FROM schema_version").fetchall() == [
+            (future_version,)
+        ]
 
 
 def test_warm_repository_rejects_a_newer_schema_before_new_connection_writes(control):
     store, _custody, _value, _keys = control
     with sqlite3.connect(store.db_path) as conn:
-        conn.execute("UPDATE schema_version SET version = 11")
+        conn.execute(
+            "UPDATE schema_version SET version = ?", (SYNC_STATE_SCHEMA_VERSION + 1,)
+        )
     with pytest.raises(ProfileLockedError):
         enqueue(store, envelope(domain="notes.note", client="future-notes"))
     with sqlite3.connect(store.db_path) as conn:
@@ -504,6 +511,7 @@ def test_concurrent_schema_migration_rechecks_version_under_write_lock(
         ).fetchall():
             conn.execute(f"DROP TRIGGER {name}")
         for table in (
+            "personal_context_link_custody",
             "personal_context_purge_journals",
             "personal_context_purge_owner_fences",
             "personal_context_purge_bound_scopes",
@@ -830,7 +838,7 @@ print(json.dumps(results), flush=True)
         with sqlite3.connect(store.db_path) as conn:
             assert conn.execute(
                 "SELECT MAX(version) FROM schema_version"
-            ).fetchone() == (10,)
+            ).fetchone() == (11,)
             assert conn.execute(
                 "SELECT domain FROM sync_v2_local_outbox"
             ).fetchall() == [("notes.note",)]
