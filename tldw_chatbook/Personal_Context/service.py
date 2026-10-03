@@ -42,6 +42,7 @@ from .lifecycle import (
 from .purge_journal import PurgeJournalError, PurgeJournalVerifier
 from .purge_models import (
     PURGE_JOURNAL_PHASES,
+    PersonalContextDispatchReference,
     PersonalContextOwner,
     PersonalContextPurgeReceipt,
 )
@@ -134,6 +135,9 @@ class AuthorizedProfileContextView:
     records: tuple[ProfileRecord, ...] = field(default=(), repr=False)
     unsupported_records_present: bool = False
     conflicted_record_ids: tuple[str, ...] = ()
+    dispatch_reference: PersonalContextDispatchReference | None = field(
+        default=None, repr=False
+    )
 
 
 def _default_id(label: str) -> str:
@@ -1778,6 +1782,10 @@ class PersonalContextService:
                 record for record in records if record.scope_id in selected_scope_ids
             ),
             unsupported_records_present=bool(unsupported),
+            dispatch_reference=PersonalContextDispatchReference(
+                PersonalContextOwner(str(repository.db_path), manifest.profile_id),
+                manifest.purge_generation,
+            ),
         )
 
     def require_agent_authority(self, scope_id: str, required: AgentAuthority) -> None:

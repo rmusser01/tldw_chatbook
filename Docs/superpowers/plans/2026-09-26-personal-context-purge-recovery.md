@@ -609,6 +609,17 @@ Current-canonical snapshot authority, complete transport/stream closure,
 control-only coordinator/ACK, Settings and peer/rollout gates remain open;
 Stage 2 concrete native custody provenance is still unproved.
 
+TASK-33000.22 source `6e07cac1de`, tracking closeout `f3cdc6ee79`.
+TASK-33000.23 now qualifies immutable owner/generation references emitted by
+actual authorized canonical views and copied into snapshots. Genuine repository
+sync/async dispatch checks current active metadata, manifest and recorded custody
+under the shared lifecycle lease, with existing-only read-only SQL closed before
+the caller body. A reviewed schema-downgrade gap is reproduced and refuses exact
+non-current schemas without migration. Canceled identity workers settle before
+lease release. Frozen 116 targeted passes in 240.32s; no new touched-scope
+Ruff/Bandit findings. Actual provider/root/retry/child/Console/interview wiring,
+current policy freshness, transport closure and coordinator/ACK/UI remain open.
+
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
 - Modify: `tldw_chatbook/app.py`, `tldw_chatbook/Sync_Interop/local_first_sync_service.py` (composition and ordinary runtime fence checks only).

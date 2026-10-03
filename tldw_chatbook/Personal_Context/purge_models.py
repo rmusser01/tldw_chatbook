@@ -45,6 +45,19 @@ class PersonalContextOwner:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class PersonalContextDispatchReference:
+    """Captured snapshot identity to verify, never a grant of send authority."""
+
+    owner: PersonalContextOwner
+    generation: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.owner, PersonalContextOwner):
+            raise TypeError("personal_context_dispatch_owner_invalid")
+        _control_integer(self.generation, minimum=0)
+
+
 def canonical_profile_key_reference(owner: PersonalContextOwner) -> str:
     """Use one canonical installation address for ordinary and recovery custody."""
     return (

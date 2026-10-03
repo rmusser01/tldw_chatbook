@@ -12,8 +12,8 @@ from tldw_profile_core import AgentVisibility, ProfileRecord, RecordState
 
 from tldw_chatbook.Utils.token_counter import estimate_tokens
 
+from .purge_models import PersonalContextDispatchReference
 from .service import AuthorizedProfileContextView, PersonalContextService
-
 
 _MAX_CONTEXT_BYTES = 12 * 1024
 _CONTEXT_HEADER = (
@@ -62,6 +62,9 @@ class ProfileContextSnapshot:
     serialized_block: str = field(repr=False)
     source_version_ids: tuple[str, ...]
     estimated_tokens: int
+    dispatch_reference: PersonalContextDispatchReference | None = field(
+        default=None, repr=False
+    )
 
     @classmethod
     def empty(cls) -> "ProfileContextSnapshot":
@@ -145,6 +148,7 @@ class ProfileContextService:
             serialized_block=block,
             source_version_ids=source_versions,
             estimated_tokens=estimated_tokens,
+            dispatch_reference=view.dispatch_reference,
         )
 
     @staticmethod

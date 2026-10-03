@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import hashlib
 import hmac
 import json
@@ -9,8 +11,8 @@ import os
 import sqlite3
 import threading
 import uuid
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import closing, contextmanager
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager, closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -50,6 +52,7 @@ from .lifecycle import PersonalContextLifecycle, PersonalContextPurgeFenced
 from .purge_journal import PurgeJournalError, PurgeJournalVerifier
 from .purge_models import (
     PURGE_JOURNAL_PHASES,
+    PersonalContextDispatchReference,
     PersonalContextOwner,
     PersonalContextPurgeCustodyTarget,
     PersonalContextPurgeJournal,
@@ -798,14 +801,15 @@ class PersonalContextRepository:
             raise ProfileLockedError("canonical_key_custody_unproven")
         return target.key_reference, target.key_protector_id
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self, *, existing_only: bool = False) -> sqlite3.Connection:
         """Open a new owner-checked autocommit connection for this operation."""
 
         connection = connect_private_sqlite(
             "personal_context.repository",
             self.db_path,
             isolation_level=None,
-            must_exist=self._purge_recovery_only,
+            read_only=existing_only,
+            must_exist=existing_only or self._purge_recovery_only,
         )
         try:
             connection.row_factory = sqlite3.Row
@@ -1455,6 +1459,104 @@ class PersonalContextRepository:
                 raise PurgeJournalError()
             # Destination/control SQL is closed; retain admission through custody.
             key_protector.delete(recorded[0])
+
+    @contextmanager
+    def dispatch_sync(
+        self, reference: PersonalContextDispatchReference
+    ) -> Iterator[None]:
+        """Authenticate a captured owner before retaining its sync send lifetime."""
+        self._validate_dispatch_reference(reference)
+        with self._lifecycle.dispatch_sync(
+            reference.owner, generation=reference.generation
+        ):
+            self._assert_dispatch_identity(reference)
+            yield
+
+    @asynccontextmanager
+    async def dispatch(
+        self, reference: PersonalContextDispatchReference
+    ) -> AsyncIterator[None]:
+        """Settle off-loop identity verification before relinquishing admission."""
+        self._validate_dispatch_reference(reference)
+        async with self._lifecycle.dispatch(
+            reference.owner, generation=reference.generation
+        ):
+            work = asyncio.get_running_loop().run_in_executor(
+                None,
+                contextvars.copy_context().run,
+                self._assert_dispatch_identity,
+                reference,
+            )
+            cancellation = None
+            while not work.done():
+                try:
+                    await asyncio.shield(work)
+                except asyncio.CancelledError as error:
+                    cancellation = cancellation or error
+                except ProfileLockedError:
+                    break
+            if cancellation is not None:
+                # Consume a settled failure without replacing caller cancellation.
+                work.exception()
+                raise cancellation
+            work.result()
+            yield
+
+    def _validate_dispatch_reference(
+        self, reference: PersonalContextDispatchReference
+    ) -> None:
+        if (
+            not isinstance(reference, PersonalContextDispatchReference)
+            or reference.owner.canonical_db_path != self._owner.canonical_db_path
+            or self._purge_recovery_only
+            or not self._owner_binding_ready
+        ):
+            raise ProfileLockedError("canonical_dispatch_owner_invalid")
+
+    def _assert_dispatch_identity(
+        self, reference: PersonalContextDispatchReference
+    ) -> None:
+        """Read genuine current metadata/custody/manifest under an owned lease."""
+        self._validate_dispatch_reference(reference)
+        try:
+            if (
+                self._keys is None
+                or self._bound_identity is None
+                or canonical_key_protector_id(
+                    self._protector, canonical_db_path=self.db_path
+                )
+                != self._key_custody[1]
+            ):
+                raise ProfileLockedError("canonical_dispatch_custody_changed")
+            with closing(self._connect(existing_only=True)) as connection:
+                connection.execute("BEGIN")
+                self._inspect_schema(connection, migrate=False)
+                version = connection.execute(
+                    "SELECT version FROM personal_context_schema WHERE singleton = 1"
+                ).fetchone()
+                if version is None or version[0] != SCHEMA_VERSION:
+                    raise ProfileLockedError("canonical_dispatch_schema_invalid")
+                if self._read_key_custody(connection) != self._key_custody:
+                    self._keys = None
+                    raise ProfileLockedError("canonical_dispatch_custody_changed")
+                self._assert_canonical_owner(connection)
+                if self._canonical_identity(connection) != (
+                    reference.owner.profile_id,
+                    reference.generation,
+                    0,
+                ):
+                    raise ProfileLockedError("canonical_dispatch_owner_stale")
+        except (
+            OSError,
+            sqlite3.Error,
+            ProfileIntegrityError,
+            RepositorySchemaError,
+            PurgeJournalError,
+            ValidationError,
+            TypeError,
+            ValueError,
+        ):
+            raise ProfileLockedError("canonical_dispatch_unverifiable") from None
 
     @contextmanager
     def _operation(self) -> Iterator[None]:
