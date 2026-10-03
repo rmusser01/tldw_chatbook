@@ -24,9 +24,9 @@ that coordinator.
   generation provenance, legacy exchange capture, or trajectory diagnostics.
   These values do not change the provider-neutral message envelope.
 
-The structural test records 40 live SQL sink identities and 65 boundary call
-identities: 67 model-visible, 12 visibility/ownership-only, and 26
-presentation-only identities in total. These are route-layer identities, not 105
+The structural test records 51 live SQL sink identities and 66 boundary call
+identities: 72 model-visible, 13 visibility/ownership-only, and 32
+presentation-only identities in total. These are route-layer identities, not 117
 distinct user actions; a public action appears once at its boundary and again at
 the SQL sink it reaches.
 
@@ -47,10 +47,12 @@ user-facing ownership chain and must be reviewed when a route changes.
 | Console fork and temporary promotion | model-visible | `ConsoleSessionController._commit_durable_console_chat_fork`; `ConsoleChatStore.promote_ephemeral_session`; `ChatPersistenceService.fork_console_conversation_bundle`, `promote_console_conversation_bundle` | creates each canonical message and its attachments in the destination conversation |
 | Canvas conversation hard purge | visibility/ownership-only | `CanvasRepository.hard_purge_conversation` | materializes semantic revisions children-before-parents through `SemanticRevisionCoordinator`, then deletes the conversation owner and cascading message/Canvas rows in the same transaction |
 | Classic chat bulk save | model-visible plus visibility | `ChatPersistenceService.save_history` | create/update retained rows and soft-delete omitted rows |
+| Active-path copy and completed voice promotion | model-visible | `ChatConversationService.copy_conversation_active_path`; `ChatPersistenceService.commit_completed_voice_pair` | atomic canonical message insertions, retaining the respective original copy/promotion contracts |
+| Credential-excluded recovery reconstruction | model-visible plus visibility and presentation | `Backup_Recovery.credentials._rewrite_database` on validated private staged output only | conservative possible INSERT/DELETE canonical-table and sidecar routes; not a live-store mutation or a non-chat SQL exemption |
 | Classic character create/post/edit | model-visible | `Character_Chat_Lib.create_conversation`, `start_new_chat_session`, `add_message_to_conversation`, `post_message_to_conversation`, `edit_message_content` | `add_message` or semantic `update_message` |
 | Character API create/update | model-visible | `LocalCharacterPersonaService.create_character_chat_message`, `update_character_chat_message` | `add_message` or semantic `update_message` |
 | Console character-greeting projection and repair | model-visible | `ConsoleChatStore.persist_roleplay_projection_plan`; producer `_snapshot_roleplay_message_projection_write` | frozen `_RoleplayMessageProjectionWrite.writer` invokes `ChatPersistenceService.update_message_content` |
-| Import | model-visible plus visibility | `ChatbookImporter.import_chatbook` via `_import_conversations`; `Character_Chat_Lib.load_chat_history_from_file_and_save_to_db` | creates messages/attachments; V2 graph restoration writes variant/selection/tombstone fields |
+| Import | model-visible plus visibility | `ChatbookImporter.import_chatbook` via `_import_conversations_with_database`; `Character_Chat_Lib.load_chat_history_from_file_and_save_to_db` | creates messages/attachments; V2 graph restoration writes variant/selection/tombstone fields |
 | Provider-continuation fallback create/update/discard | model-visible | `ConsoleChatStore.persist_provider_continuation_event`, `ConsoleChatStore.discard_provider_continuation` | `CharactersRAGDB.create_assistant_with_continuation` or `update_provider_continuation` through the persistence DB handle |
 | Sync create/update/delete | model-visible plus visibility | `SyncEnvelopeApplier.apply` → `ChatSyncAdapter.apply` → `_ContinuationValidatingChatStore` → `CharactersRAGDB.append_chat_message`/`delete_chat_message` | create/update changes the canonical envelope; delete retains those bytes and changes only tombstone visibility/ownership plus graph epoch |
 | Regeneration variants in legacy DB API | model-visible plus visibility | `CharactersRAGDB.create_message_variant`, `select_message_variant` | new variant row plus selected/total flags |
@@ -115,10 +117,10 @@ instead of being silently ignored; this includes a dynamic schema in
 `UPDATE {schema}.messages`, which is not assumed safe merely because the final
 table component is literal.
 
-The test contains an exact, self-checking allowlist for 20 existing dynamic
+The test contains an exact, self-checking allowlist for 36 existing dynamic
 executor call sites. Each review pins the normalized call template and source,
 its proven non-chat domain, and an exact target set that the test mechanically
-re-derives from the current production AST. The 20 sites form 18 target-evidence
+re-derives from the current production AST. The 36 sites form 30 target-evidence
 families. Their deliberately narrow evidence forms are literal arguments at
 private helper call sites, literal list/tuple/map table producers, and local or
 imported string constants (including a literal f-string derived from an imported
@@ -130,7 +132,28 @@ claiming a runtime-supplied table fails. It is not a function-wide exemption:
 literal canonical actions in the same function remain in the census, and a
 second dynamic call, changed template/source, canonical retarget, stale review,
 or changed target evidence fails. The reviewed domains cover keyword/library,
-media, evaluation, notification, research, TTS, and writing tables.
+media, evaluation, notification, research, Personal Context, TTS, and writing tables.
+
+Immutable module tuples may compose other proved literal module tuples. The
+guard audits every connected producer and consumer for a single immutable
+binding, mutation and escape, and fingerprints the complete composition,
+including proved inline read iterators. Cycles, mutable/unknown components and
+forwarded aliases fail. At the reviewed mutation function, the iterator must be
+the exact declared table owner; an inline expansion there refuses even if its
+original module declarations and SQL template remain unchanged.
+For composed owners, the evidence additionally pins the normalized reviewed
+mutation function AST and requires positive scope-aware use of its actual
+module binding. A literal replacement iterator, locally shadowed name, or
+reassigned SQL target cannot retain the original non-chat review.
+
+Credential-excluded reconstruction has a separate reviewed dynamic-SQL contract,
+not a non-chat exemption. Its two exact staged-copy executor sites and normalized
+full function AST are pinned to the reviewed installed-schema validation,
+private destination, row-copy and staged-publication contract. The census
+conservatively emits possible canonical INSERT/DELETE actions (including
+conversation cascade deletion) and separately classifies envelope, ownership
+and presentation sinks. A source/destination change, extra or altered site, or
+removed reviewed function fails closed. Literal actions still remain visible.
 
 This evidence check is a deterministic structural contract, not general
 interprocedural dataflow. It follows only the explicitly declared literal helper
@@ -220,6 +243,17 @@ are derived indexes/logs, not canonical semantic owners.
 
 ## Exact live SQL sink census
 
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:conversations(cascades-messages)` — visibility/ownership-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:message_attachments` — model-visible
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:message_exchanges` — presentation-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:message_generation_metadata` — presentation-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:message_trajectory_metadata` — presentation-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:delete:messages` — model-visible
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:message_attachments` — model-visible
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:message_exchanges` — presentation-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:message_generation_metadata` — presentation-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:message_trajectory_metadata` — presentation-only
+- `tldw_chatbook/Backup_Recovery/credentials.py::_rewrite_database::sql:insert:messages` — model-visible
 - `tldw_chatbook/Chat/console_dispatch_repository.py::ConsoleDispatchRepository._reconcile_checkpoint_row_uncoordinated::sql:update:messages` — model-visible
 - `tldw_chatbook/Chat/console_dispatch_repository.py::ConsoleDispatchRepository._cas_state_uncoordinated::sql:update:messages` — model-visible
 - `tldw_chatbook/Chat/console_dispatch_repository.py::ConsoleDispatchRepository._handoff_to_provider_continuation_uncoordinated::sql:update:messages` — model-visible
@@ -232,7 +266,7 @@ are derived indexes/logs, not canonical semantic owners.
 - `tldw_chatbook/Chat/console_trace_maintenance.py::LegacyTraceMaintenance.run_batch::sql:delete:message_exchanges` — presentation-only
 - `tldw_chatbook/Chat/library_activity.py::LibraryActivityContribution.write::sql:insert:message_trajectory_metadata` — presentation-only
 - `tldw_chatbook/Chat/library_preparation.py::LibraryPreparationContribution.write::sql:insert:message_trajectory_metadata` — presentation-only
-- `tldw_chatbook/Chatbooks/chatbook_importer.py::ChatbookImporter._import_conversations::sql:update:messages` — visibility/ownership-only
+- `tldw_chatbook/Chatbooks/chatbook_importer.py::ChatbookImporter._import_conversations_with_database::sql:update:messages` — visibility/ownership-only
 - `tldw_chatbook/DB/ChaChaNotes_DB.py::CharactersRAGDB._messages_insert_statement::sql:insert:messages` — model-visible
 - `tldw_chatbook/DB/ChaChaNotes_DB.py::CharactersRAGDB._update_message_uncoordinated::sql:update:messages` — model-visible
 - `tldw_chatbook/DB/ChaChaNotes_DB.py::CharactersRAGDB.append_chat_message.apply_sync_message::sql:update:messages` — model-visible
@@ -272,11 +306,13 @@ are derived indexes/logs, not canonical semantic owners.
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::set_message_ranking::call:db:update_message` — presentation-only
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::start_new_chat_session::call:db:add_message` — model-visible
 - `tldw_chatbook/Character_Chat/local_character_persona_service.py::LocalCharacterPersonaService.create_character_chat_message::call:db:add_message` — model-visible
-- `tldw_chatbook/Character_Chat/local_character_persona_service.py::LocalCharacterPersonaService.delete_character_chat_message::call:db:soft_delete_message` — visibility/ownership-only
+- `tldw_chatbook/Character_Chat/local_character_persona_service.py::LocalCharacterPersonaService._delete_character_chat_message::call:db:soft_delete_message` — visibility/ownership-only
 - `tldw_chatbook/Character_Chat/local_character_persona_service.py::LocalCharacterPersonaService.update_character_chat_message::call:db:update_message` — model-visible
 - `tldw_chatbook/Chat/chat_persistence_service.py::ChatPersistenceService.append_message_attachment::call:db:append_message_attachment_with_metadata` — model-visible
 - `tldw_chatbook/Chat/chat_persistence_service.py::ChatPersistenceService.append_message_exchanges::call:db:append_message_exchanges_local` — presentation-only
 - `tldw_chatbook/Chat/chat_persistence_service.py::ChatPersistenceService.commit_durable_turn::call:dispatch:insert_with_messages` — model-visible
+- `tldw_chatbook/Chat/chat_persistence_service.py::ChatPersistenceService.commit_completed_voice_pair::call:db:add_message` — model-visible
+- `tldw_chatbook/Chat/chat_conversation_service.py::ChatConversationService.copy_conversation_active_path::call:db:add_message` — model-visible
 - `tldw_chatbook/Chat/chat_persistence_service.py::ChatPersistenceService.create_message::call:db:add_message_with_semantic_sidecars` — model-visible
 - `tldw_chatbook/Chat/chat_persistence_service.py::ChatPersistenceService.delete_full_exchanges_for_conversation::call:db:delete_full_exchanges_for_conversation` — presentation-only
 - `tldw_chatbook/Chat/chat_persistence_service.py::ChatPersistenceService.delete_message_subtree::call:db:soft_delete_message_subtree` — visibility/ownership-only
@@ -315,8 +351,8 @@ are derived indexes/logs, not canonical semantic owners.
 - `tldw_chatbook/Chat/console_chat_store.py::ConsoleChatStore.persist_roleplay_projection_plan::call:persistence:update_message_content` — model-visible
 - `tldw_chatbook/Chat/console_chat_store.py::ConsoleChatStore.transition_dispatch_recovery_for_retry::call:dispatch:cas_state` — model-visible
 - `tldw_chatbook/Chat/console_chat_store.py::ConsoleChatStore.write_trajectory_rows::call:persistence:write_trajectory_rows` — presentation-only
-- `tldw_chatbook/Chatbooks/chatbook_importer.py::ChatbookImporter._import_conversations::call:db:add_message` — model-visible
-- `tldw_chatbook/Chatbooks/chatbook_importer.py::ChatbookImporter._import_conversations::call:db:add_message_with_semantic_sidecars` — model-visible
+- `tldw_chatbook/Chatbooks/chatbook_importer.py::ChatbookImporter._import_conversations_with_database::call:db:add_message` — model-visible
+- `tldw_chatbook/Chatbooks/chatbook_importer.py::ChatbookImporter._import_conversations_with_database::call:db:add_message_with_semantic_sidecars` — model-visible
 - `tldw_chatbook/DB/ChaChaNotes_DB.py::CharactersRAGDB._add_message_with_semantic_sidecars::call:db:set_message_generation_metadata` — presentation-only
 - `tldw_chatbook/DB/ChaChaNotes_DB.py::CharactersRAGDB.append_chat_message::call:db:add_message` — model-visible
 - `tldw_chatbook/DB/ChaChaNotes_DB.py::CharactersRAGDB.delete_chat_message::call:db:soft_delete_message` — visibility/ownership-only
