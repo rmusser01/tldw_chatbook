@@ -1,5 +1,61 @@
 # Lessons: what counts as evidence a change works
 
+## Stop intent and native checkpoint proof are separate facts
+
+**TASK-33000.27, 2026-10-03.** Actual accepted-before-provider submissions
+failed ordinary terminal settlement; Stop also missed the accepted owner.
+Review disproved using `Task.cancel(msg=...)` to distinguish Stop: a reasonless
+cancellation can coalesce before the task observes the later message. Keep
+authenticated intent in the captured continuation keyed by the exact task,
+register before warmup, and never let same-task re-entry or a Discard prerequisite
+erase the outer request. Arbitrary cancellation text is not user authority.
+
+A typed settlement failure also does not prove CAS rollback. Original CAS
+commit-then-raise and unavailable-read controls require conservative recovery.
+Only the original persisted read matching the exact ACCEPTED checkpoint can
+authorize accepted-safe handling of that error. After atomic Discard, retire
+activity before queue/view projection: genuine marker, state and queue-notification
+failures otherwise leave an already discarded turn pinned.
+
+## Green test bodies can still retain unrelated native creators
+
+**TASK-33000.28/.29, 2026-10-03.** An expanded cancellation run passed 1,054
+test bodies but the unchanged FD sentinel reported growth285. The new cancellation
+module contributed zero; older added durable modules retained their test creators.
+Original-constructor/native census distinguished MainThread creators, shared-path
+reopened borrowers, explicit test workers and three production serialized writer
+sites. A strict creator fixture refused the production leftovers rather than
+force-closing them. Fix those finite callbacks on their actual worker using the
+existing ownership helper; frozen roleplay plans must retain their original
+database source, not use whichever persistence is current at execution time.
+Unknown/custom ownership retains the original callback contract without probing
+unsupported metadata.
+
+Teardown must attempt every started worker before reporting a join failure.
+A real two-thread held-retirement control showed the first timeout assertion
+skipped the publisher join. Attempt all exact joins, aggregate failures, and
+preserve affected creators; do not change FD limits, collect garbage, clear
+registries or close foreign handles to qualify the run. Read-only census that
+retains owners can affect implicit collection, so pair it with the original
+uninstrumented reproduction, not an ownership claim inferred from filenames.
+
+## Producer evidence is not mutation-sink ownership
+
+**TASK-33000.30, 2026-10-03.** A frozen regression exposed stale structural
+writer owners and an immutable Personal Context tuple composition that the guard
+could not prove. Review then reproduced literal/local-shadow sink retargets that
+kept producer evidence unchanged. Pin the reviewed sink AST as well as connected
+literal producers, and require positive scope-aware iteration of the actual
+module binding. Never classify canonical-capable staged reconstruction as a
+non-chat exemption; retain its exact sites/source and conservative census.
+
+A separate global-import control bypassed an `ast.Name`-only rebinding audit.
+Import aliases, function names and exception/pattern captures also bind names.
+Six rebinding negatives and two harmless local imports failed before the
+scope-aware repair. Preserve local shadowing without overlooking module writes.
+The full module also caught an old fixed-count assertion omitted from focused
+tests; update exact counts without dropping bidirectional census enforcement.
+
 ## A finite callback can create a later worker's borrowed handle
 
 **TASK-33000.26, 2026-10-03.** Agent dispatch qualification passed 772 cases but
