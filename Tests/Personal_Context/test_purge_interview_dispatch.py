@@ -279,7 +279,7 @@ def test_answered_request_keeps_original_identity_after_genuine_removal(
     @contextmanager
     def delayed(value):
         held.set()
-        assert release.wait(4)
+        release.wait()
         with admit(value):
             yield
 
@@ -287,7 +287,10 @@ def test_answered_request_keeps_original_identity_after_genuine_removal(
     with ThreadPoolExecutor(max_workers=1) as pool:
         work = pool.submit(coordinator.answer, session.session_id, canary)
         try:
-            assert held.wait(3)
+            while not held.wait(0.05):
+                if work.done():
+                    work.result()
+                    pytest.fail("answer completed before dispatch admission")
             service.remove_local_profile(confirm_only_copy=True)
         finally:
             release.set()

@@ -42,6 +42,7 @@ from .lifecycle import (
 from .purge_journal import PurgeJournalError, PurgeJournalVerifier
 from .purge_models import (
     PURGE_JOURNAL_PHASES,
+    PersonalContextDispatchPolicy,
     PersonalContextDispatchReference,
     PersonalContextOwner,
     PersonalContextPurgeReceipt,
@@ -1785,6 +1786,17 @@ class PersonalContextService:
             dispatch_reference=PersonalContextDispatchReference(
                 PersonalContextOwner(str(repository.db_path), manifest.profile_id),
                 manifest.purge_generation,
+                policy=PersonalContextDispatchPolicy(
+                    revisions=(
+                        (GLOBAL_POLICY_ID, global_policy_version),
+                        *scope_policy_versions,
+                    ),
+                    workspace_binding=(
+                        (workspace_scope.scope_id, selected_binding_version)
+                        if workspace_scope is not None
+                        else None
+                    ),
+                ),
             ),
         )
 

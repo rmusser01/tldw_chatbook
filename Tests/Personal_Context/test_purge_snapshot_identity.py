@@ -55,7 +55,13 @@ def test_actual_snapshot_captures_authenticated_canonical_owner(canonical):
         ProfileContextRequest(current_user_text="context", available_input_tokens=20000)
     )
     assert snapshot.serialized_block
-    assert snapshot.dispatch_reference == reference(repository)
+    captured = snapshot.dispatch_reference
+    original = reference(repository)
+    assert (captured.owner, captured.generation) == (
+        original.owner,
+        original.generation,
+    )
+    assert captured.policy is not None
     assert ProfileContextSnapshot.empty().dispatch_reference is None
     with pytest.raises(FrozenInstanceError):
         snapshot.dispatch_reference.generation = 999

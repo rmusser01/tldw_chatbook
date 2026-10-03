@@ -1,5 +1,18 @@
 # Lessons: what counts as evidence a change works
 
+## Preparation time is not a dispatch admission signal
+
+**TASK-33000.32, 2026-10-03.** The frozen ten-module policy regression passed
+170 cases but the existing interview-removal control failed `held.wait(3)` before
+its dispatch gate. The immutable baseline passed the isolated control; that is
+not a reproduction of the combined-run failure. Draft and eligible-record
+preparation precede the gate, and no new automatic-policy checks execute there.
+Wait for the actual event while surfacing an already completed worker's error,
+then commit removal before releasing dispatch. Keep release in `finally`, join
+the original worker and retain the overall test timeout. A short startup deadline
+is not evidence that the admission contract failed, and an expiring held gate
+must not let a request escape while the main thread is still changing its owner.
+
 ## Stop intent and native checkpoint proof are separate facts
 
 **TASK-33000.27, 2026-10-03.** Actual accepted-before-provider submissions

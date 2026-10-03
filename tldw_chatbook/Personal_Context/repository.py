@@ -52,6 +52,7 @@ from .lifecycle import PersonalContextLifecycle, PersonalContextPurgeFenced
 from .purge_journal import PurgeJournalError, PurgeJournalVerifier
 from .purge_models import (
     PURGE_JOURNAL_PHASES,
+    PersonalContextDispatchPolicy,
     PersonalContextDispatchReference,
     PersonalContextOwner,
     PersonalContextPurgeCustodyTarget,
@@ -1546,6 +1547,12 @@ class PersonalContextRepository:
                     0,
                 ):
                     raise ProfileLockedError("canonical_dispatch_owner_stale")
+                if reference.policy is not None:
+                    self._assert_dispatch_policy(
+                        connection,
+                        reference.policy,
+                        profile_id=reference.owner.profile_id,
+                    )
         except (
             OSError,
             sqlite3.Error,
@@ -1557,6 +1564,98 @@ class PersonalContextRepository:
             ValueError,
         ):
             raise ProfileLockedError("canonical_dispatch_unverifiable") from None
+
+    def _assert_dispatch_policy(
+        self,
+        connection: sqlite3.Connection,
+        policy: PersonalContextDispatchPolicy,
+        *,
+        profile_id: str,
+    ) -> None:
+        """Authenticate exact captured local authority before SQL-free dispatch."""
+        from .runtime_policy import (
+            GLOBAL_POLICY_ID,
+            GlobalRuntimePolicy,
+            ScopeRuntimePolicy,
+        )
+
+        if type(policy) is not PersonalContextDispatchPolicy:
+            raise ProfileLockedError("canonical_dispatch_policy_invalid")
+        for index, (scope_id, version_id) in enumerate(policy.revisions):
+            if index:
+                row = connection.execute(
+                    "SELECT encrypted_objects.* FROM object_heads "
+                    "JOIN encrypted_objects USING (object_type, object_id, version_id) "
+                    "WHERE object_type = 'scope' AND object_id = ?",
+                    (scope_id,),
+                ).fetchone()
+                if row is None:
+                    raise ProfileLockedError("canonical_dispatch_scope_unavailable")
+                scope = ProfileScope.model_validate_json(self._decrypt_row(row))
+                if (
+                    scope.scope_id != scope_id
+                    or scope.profile_id != profile_id
+                    or scope.version_id != row["version_id"]
+                    or scope.kind
+                    is not (ScopeKind.GLOBAL if index == 1 else ScopeKind.WORKSPACE)
+                ):
+                    raise ProfileLockedError("canonical_dispatch_scope_invalid")
+            body = self._dispatch_local_body(
+                connection, "runtime_policy", scope_id, version_id
+            )
+            if scope_id == GLOBAL_POLICY_ID:
+                if body is None or not GlobalRuntimePolicy.model_validate(body).enabled:
+                    raise ProfileLockedError("canonical_dispatch_policy_disabled")
+            elif body is not None:
+                # Absent scope policy retains the service's default PROPOSE grant.
+                ScopeRuntimePolicy.model_validate(body)
+        if policy.workspace_binding is not None:
+            scope_id, version_id = policy.workspace_binding
+            body = self._dispatch_local_body(
+                connection, "scope_binding", scope_id, version_id
+            )
+            self._validated_workspace_binding(body)
+
+    def _dispatch_local_body(
+        self,
+        connection: sqlite3.Connection,
+        object_type: str,
+        scope_id: str,
+        expected_version: str | None,
+    ) -> dict[str, Any] | None:
+        """Match fixed local pointers and authenticated heads in the same read."""
+        if object_type == "runtime_policy":
+            local = connection.execute(
+                "SELECT encrypted_policy_version FROM local_runtime_policy WHERE scope_id = ?",
+                (scope_id,),
+            ).fetchone()
+        elif object_type == "scope_binding":
+            local = connection.execute(
+                "SELECT encrypted_binding_version FROM local_scope_bindings WHERE scope_id = ?",
+                (scope_id,),
+            ).fetchone()
+        else:
+            raise ProfileLockedError("canonical_dispatch_policy_invalid")
+        head = connection.execute(
+            "SELECT version_id FROM object_heads WHERE object_type = ? AND object_id = ?",
+            (object_type, scope_id),
+        ).fetchone()
+        if (None if local is None else local[0]) != expected_version or (
+            None if head is None else head[0]
+        ) != expected_version:
+            raise ProfileLockedError("canonical_dispatch_policy_stale")
+        if expected_version is None:
+            return None
+        row = connection.execute(
+            "SELECT * FROM encrypted_objects WHERE object_type = ? AND object_id = ? AND version_id = ?",
+            (object_type, scope_id, expected_version),
+        ).fetchone()
+        if row is None:
+            raise ProfileLockedError("canonical_dispatch_policy_unavailable")
+        body = json.loads(self._decrypt_row(row))
+        if not isinstance(body, dict):
+            raise ProfileLockedError("canonical_dispatch_policy_invalid")
+        return body
 
     @contextmanager
     def _operation(self) -> Iterator[None]:

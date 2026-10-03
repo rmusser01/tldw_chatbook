@@ -9,11 +9,13 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
 
 from tldw_profile_core.canonical import canonical_json_bytes
+
+from .runtime_policy import GLOBAL_POLICY_ID
 
 
 def _control_text(value: str, *, maximum: int = 512) -> None:
@@ -46,16 +48,61 @@ class PersonalContextOwner:
 
 
 @dataclass(frozen=True, slots=True)
+class PersonalContextDispatchPolicy:
+    """Exact peer-local revisions selected by an authorized automatic read."""
+
+    revisions: tuple[tuple[str, str | None], ...] = field(repr=False)
+    workspace_binding: tuple[str, str] | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if type(self.revisions) is not tuple or len(self.revisions) not in (2, 3):
+            raise ValueError("personal_context_dispatch_policy_invalid")
+        for entry in self.revisions:
+            if type(entry) is not tuple or len(entry) != 2:
+                raise ValueError("personal_context_dispatch_policy_invalid")
+            scope_id, version_id = entry
+            _control_text(scope_id)
+            if version_id is not None:
+                _control_text(version_id)
+        if (
+            self.revisions[0][0] != GLOBAL_POLICY_ID
+            or self.revisions[0][1] is None
+            or len({entry[0] for entry in self.revisions}) != len(self.revisions)
+        ):
+            raise ValueError("personal_context_dispatch_policy_invalid")
+        binding = self.workspace_binding
+        if binding is None:
+            if len(self.revisions) != 2:
+                raise ValueError("personal_context_dispatch_binding_missing")
+            return
+        if (
+            type(binding) is not tuple
+            or len(binding) != 2
+            or len(self.revisions) != 3
+            or binding[0] != self.revisions[-1][0]
+        ):
+            raise ValueError("personal_context_dispatch_binding_invalid")
+        _control_text(binding[0])
+        _control_text(binding[1])
+
+
+@dataclass(frozen=True, slots=True)
 class PersonalContextDispatchReference:
     """Captured snapshot identity to verify, never a grant of send authority."""
 
     owner: PersonalContextOwner
     generation: int
+    policy: PersonalContextDispatchPolicy | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.owner, PersonalContextOwner):
             raise TypeError("personal_context_dispatch_owner_invalid")
         _control_integer(self.generation, minimum=0)
+        if (
+            self.policy is not None
+            and type(self.policy) is not PersonalContextDispatchPolicy
+        ):
+            raise TypeError("personal_context_dispatch_policy_invalid")
 
 
 def canonical_profile_key_reference(owner: PersonalContextOwner) -> str:

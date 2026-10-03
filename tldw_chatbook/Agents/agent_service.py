@@ -3132,15 +3132,20 @@ class AgentService:
                     ProfileLockedError,
                 )
                 from tldw_chatbook.Personal_Context.purge_models import (
+                    PersonalContextDispatchPolicy,
                     PersonalContextDispatchReference,
                 )
                 from tldw_chatbook.Personal_Context.repository import (
                     PersonalContextRepository,
                 )
 
-                if not isinstance(
-                    self._canonical_repository, PersonalContextRepository
-                ) or not isinstance(reference, PersonalContextDispatchReference):
+                if (
+                    not isinstance(
+                        self._canonical_repository, PersonalContextRepository
+                    )
+                    or not isinstance(reference, PersonalContextDispatchReference)
+                    or (type(reference.policy) is not PersonalContextDispatchPolicy)
+                ):
                     raise ProfileLockedError("personal_context_unavailable")
                 lease = self._canonical_repository.dispatch_sync(reference)
             with lease:

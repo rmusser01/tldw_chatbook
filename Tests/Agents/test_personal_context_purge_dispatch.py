@@ -380,10 +380,11 @@ def test_child_spawn_releases_parent_lease_and_copies_reference(
     assert configs[1].personal_context_dispatch_reference == snapshot.dispatch_reference
 
 
+@pytest.mark.parametrize("restriction", ["purge", "disable"])
 def test_retained_child_keeps_original_reference_when_parent_has_no_context(
-    tmp_path, canonical, snapshot
+    tmp_path, canonical, snapshot, restriction
 ):
-    repository, _service, registry, _protector, _record = canonical
+    repository, service, registry, _protector, _record = canonical
     parent_calls, child_calls, holder = [], [], {}
     fleet = FleetCoordinator(max_live=3, clock=time.monotonic)
 
@@ -413,7 +414,10 @@ def test_retained_child_keeps_original_reference_when_parent_has_no_context(
     assert retained.personal_context_dispatch_reference == snapshot.dispatch_reference
     assert len(child_calls) == 1
     holder["id"] = finished.handle_id
-    commit_barrier(repository.db_path, registry)
+    if restriction == "purge":
+        commit_barrier(repository.db_path, registry)
+    else:
+        service.set_runtime_enabled(False)
     fresh = AgentConfig(
         model="m",
         system_prompt="BASE",

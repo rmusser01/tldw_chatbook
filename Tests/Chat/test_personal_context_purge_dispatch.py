@@ -263,6 +263,27 @@ def test_actual_bridge_propagates_snapshot_identity_to_agent_attempt(
         assert snapshot.serialized_block in gateway.messages_seen[0][0]["content"]
 
 
+def test_actual_bridge_refuses_snapshot_after_policy_disablement(
+    tmp_path, canonical, snapshot
+):
+    repository, service, _registry, _protector, _record = canonical
+    gateway = _ChunkGateway([["unused"]])
+    bridge, _db, store, session, assistant_id = _bridge_with_gateway(tmp_path, gateway)
+    service.set_runtime_enabled(False)
+
+    outcome = _run(
+        bridge,
+        store,
+        session,
+        assistant_id,
+        personal_context_snapshot=snapshot,
+        canonical_repository=repository,
+    )
+
+    assert gateway.calls == 0, outcome
+    assert outcome.status == RUN_ERROR
+
+
 @pytest.mark.parametrize("cut", ["timeout", "stop", "redirect", "completion"])
 def test_actual_adapter_waits_for_owned_stream_close(
     canonical, snapshot, monkeypatch, cut

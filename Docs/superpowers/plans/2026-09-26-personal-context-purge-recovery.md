@@ -699,19 +699,41 @@ Ruff374/374, runtime Bandit29/29, tests8/8 (B101 tests only), new0/errors0;
 AST/compile, scoped formatting and whitespace clean. Reviewed units close via
 official Backlog records; ordinary local commits only, no push/PR/merge.
 
-Next required gate is direct non-agent/prebuilt Console dispatch. Read-only
-source audit maps captured context losing its typed sibling at semantic/prebuilt
-request preparation, generic worker call/iteration/response-close ownership,
-native HTTP streaming/completion and separately admitted fallback. Agent leases
-do not qualify these direct paths. Preserve context-free preview/auxiliary flows,
-never infer authority from prompt bytes or reconstruct an owner from paths.
-TASK-33000.31 tracks that next gate as To Do; focused plan and genuine existing-
-producer egress/physical-lifetime RED are not started. No direct-path qualification
-is inferred from the completed agent/cancellation/structural work.
-Current policy freshness, control-only Removed/Locked recovery, cleanup-before-
+TASK-33000.31 prerequisite correction on immutable `53b69077625d5bdb4b13d49a1fd194fc94186d30`:
+independent whole-package caller review finds no automatic non-agent direct or
+prebuilt producer. Disposable Context snapshot consumers render/export/estimate;
+live automatic injection enters the first-request AgentConfig and existing
+AgentService canonical lease. Absence of a typed prepared field is not evidence
+of lost authority. Six existing producer controls pass (38.61s, one inherited
+warning); no copied-preview or missing-API RED, runtime changes, or direct-path
+qualification. .31 stays To Do with original ACs open pending a genuine producer.
+Separately issued HTTP fallback still shares one outer agent lease; its exact
+per-request admission contract remains open, not proven post-purge stale egress.
+Preserve context-free preview/auxiliary flows and do not add automatic injection.
+TASK-33000.32 now tracks actual captured local policy/binding freshness under
+the existing canonical admission; its focused plan is
+`2026-10-03-personal-context-dispatch-policy.md`. Record privacy/expiry,
+control-only Removed/Locked recovery, cleanup-before-
 ACK, canonical F9 Settings, actual HTTP peer and native custody/rollout evidence
 remain required. Parent Stages2/3 stay In Progress, Stage4 Not Started; ordinary
 ongoing Sync stays v0. No full parity/purge/erasure/platform guarantee.
+
+TASK-33000.32 narrow implementation qualified before commit: capture exact local
+global/scope policy and selected workspace binding revisions in the original
+dispatch reference, authenticate current pointers/heads/envelopes and selected
+Scope under the existing read admission, and close SQL before provider work.
+Owner-only automatic sends refuse; explicit interview owner-only consent and
+context-free sends remain separate. Split targeted proof covers174 unique cases:
+final changed three modules56 passed351.73s,118 other cases retain unchanged
+passing inputs from the earlier run. Initial170-pass/one-failure run is preserved;
+its interview startup deadline was repaired with an event/future handshake, not
+a runtime or FD-threshold workaround. Four runtime hashes and other seven test
+modules never changed between these runs. Final14-file custody, AST/compile,
+scoped formatting and whitespace match; Ruff57/65, runtimeBandit21/21,
+tests0/0 B101-excluded, new0/errors0, changedexec68/73 (93.15%). Independent
+runtime and final test-only reviews found no narrow blockers. These numbers do
+not qualify record privacy/expiry, separate HTTP fallback, recovery/ACK/UI/peer,
+native rollout, whole-project coverage or global leak freedom. Parent stays open.
 
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
