@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Callable
 
@@ -12,7 +12,10 @@ from tldw_profile_core import AgentVisibility, ProfileRecord, RecordState
 
 from tldw_chatbook.Utils.token_counter import estimate_tokens
 
-from .purge_models import PersonalContextDispatchReference
+from .purge_models import (
+    PersonalContextDispatchRecord,
+    PersonalContextDispatchReference,
+)
 from .service import AuthorizedProfileContextView, PersonalContextService
 
 _MAX_CONTEXT_BYTES = 12 * 1024
@@ -126,7 +129,7 @@ class ProfileContextService:
             current_user_text=request.current_user_text,
         )
         token_budget = request.available_input_tokens // 10
-        block, source_versions = self._serialize_whole_records(
+        block, source_versions, selected_records = self._serialize_whole_records(
             ordered,
             workspace_scope_id=view.workspace_scope_id,
             unsupported_records_present=view.unsupported_records_present,
@@ -148,7 +151,11 @@ class ProfileContextService:
             serialized_block=block,
             source_version_ids=source_versions,
             estimated_tokens=estimated_tokens,
-            dispatch_reference=view.dispatch_reference,
+            dispatch_reference=(
+                replace(view.dispatch_reference, records=selected_records)
+                if view.dispatch_reference is not None
+                else None
+            ),
         )
 
     @staticmethod
@@ -262,17 +269,18 @@ class ProfileContextService:
         token_budget: int,
         model: str,
         provider: str,
-    ) -> tuple[str, tuple[str, ...]]:
+    ) -> tuple[str, tuple[str, ...], tuple[PersonalContextDispatchRecord, ...]]:
         if byte_budget <= 0 or token_budget <= 0:
-            return "", ()
+            return "", (), ()
         selected: list[dict[str, object]] = []
         versions: list[str] = []
+        references: list[PersonalContextDispatchRecord] = []
         empty = cls._render_json([], unsupported_records_present)
         if (
             len(empty.encode("utf-8")) > byte_budget
             or estimate_tokens(empty, model=model, provider=provider) > token_budget
         ):
-            return "", ()
+            return "", (), ()
         for record in records:
             candidate_record = cls._record_json(
                 record, workspace_scope_id=workspace_scope_id
@@ -287,6 +295,18 @@ class ProfileContextService:
             ):
                 selected.append(candidate_record)
                 versions.append(record.version_id)
+                references.append(
+                    PersonalContextDispatchRecord(
+                        record.record_id,
+                        record.version_id,
+                        record.scope_id,
+                        record.expires_at,
+                    )
+                )
         if not selected and not unsupported_records_present:
-            return "", ()
-        return cls._render_json(selected, unsupported_records_present), tuple(versions)
+            return "", (), ()
+        return (
+            cls._render_json(selected, unsupported_records_present),
+            tuple(versions),
+            tuple(references),
+        )

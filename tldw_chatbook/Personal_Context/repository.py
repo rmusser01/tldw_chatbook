@@ -23,6 +23,7 @@ from typing import Any
 from cryptography.exceptions import InvalidTag
 from pydantic import BaseModel, ValidationError
 from tldw_profile_core import (
+    AgentVisibility,
     ActorType,
     ProfileManifest,
     ProfileProposal,
@@ -1471,6 +1472,7 @@ class PersonalContextRepository:
             reference.owner, generation=reference.generation
         ):
             self._assert_dispatch_identity(reference)
+            self._assert_dispatch_freshness(reference)
             yield
 
     @asynccontextmanager
@@ -1501,6 +1503,8 @@ class PersonalContextRepository:
                 work.exception()
                 raise cancellation
             work.result()
+            # Verification can settle before a delayed async continuation resumes.
+            self._assert_dispatch_freshness(reference)
             yield
 
     def _validate_dispatch_reference(
@@ -1511,6 +1515,7 @@ class PersonalContextRepository:
             or reference.owner.canonical_db_path != self._owner.canonical_db_path
             or self._purge_recovery_only
             or not self._owner_binding_ready
+            or (reference.policy is not None and reference.records is None)
         ):
             raise ProfileLockedError("canonical_dispatch_owner_invalid")
 
@@ -1553,6 +1558,7 @@ class PersonalContextRepository:
                         reference.policy,
                         profile_id=reference.owner.profile_id,
                     )
+                    self._assert_dispatch_records(connection, reference)
         except (
             OSError,
             sqlite3.Error,
@@ -1564,6 +1570,58 @@ class PersonalContextRepository:
             ValueError,
         ):
             raise ProfileLockedError("canonical_dispatch_unverifiable") from None
+
+    def _assert_dispatch_records(
+        self,
+        connection: sqlite3.Connection,
+        reference: PersonalContextDispatchReference,
+    ) -> None:
+        """Authenticate current selected heads without reopening admitted readers."""
+        if reference.records is None:
+            raise ProfileLockedError("canonical_dispatch_records_unavailable")
+        for expected in reference.records:
+            row = connection.execute(
+                "SELECT encrypted_objects.* FROM object_heads "
+                "JOIN encrypted_objects USING (object_type, object_id, version_id) "
+                "WHERE object_type = 'record' AND object_id = ?",
+                (expected.record_id,),
+            ).fetchone()
+            if row is None or row["version_id"] != expected.version_id:
+                raise ProfileLockedError("canonical_dispatch_record_stale")
+            record = ProfileRecord.model_validate_json(self._decrypt_row(row))
+            if (
+                record.profile_id != reference.owner.profile_id
+                or record.record_id != expected.record_id
+                or record.version_id != expected.version_id
+                or record.scope_id != expected.scope_id
+                or record.expires_at != expected.expires_at
+                or record.state is not RecordState.ACTIVE
+                or record.payload is None
+                or record.controls.agent_visibility is not AgentVisibility.AGENT_VISIBLE
+            ):
+                raise ProfileLockedError("canonical_dispatch_record_ineligible")
+
+    @staticmethod
+    def _assert_dispatch_freshness(reference: PersonalContextDispatchReference) -> None:
+        """Check selected expiry after SQL/worker settlement, immediately before yield."""
+        if reference.records is None:
+            return
+        deadline = min(
+            (
+                record.expires_at
+                for record in reference.records
+                if record.expires_at is not None
+            ),
+            default=None,
+        )
+        if deadline is None:
+            return
+        try:
+            expired = deadline <= datetime.now(UTC)
+        except (OSError, TypeError, ValueError, OverflowError):
+            raise ProfileLockedError("canonical_dispatch_clock_unavailable") from None
+        if expired:
+            raise ProfileLockedError("canonical_dispatch_record_expired")
 
     def _assert_dispatch_policy(
         self,

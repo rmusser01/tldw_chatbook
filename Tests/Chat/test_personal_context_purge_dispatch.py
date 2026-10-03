@@ -263,13 +263,19 @@ def test_actual_bridge_propagates_snapshot_identity_to_agent_attempt(
         assert snapshot.serialized_block in gateway.messages_seen[0][0]["content"]
 
 
-def test_actual_bridge_refuses_snapshot_after_policy_disablement(
-    tmp_path, canonical, snapshot
+@pytest.mark.parametrize("restriction", ["disable", "private"])
+def test_actual_bridge_refuses_snapshot_after_restriction(
+    tmp_path, canonical, snapshot, restriction
 ):
-    repository, service, _registry, _protector, _record = canonical
+    repository, service, _registry, _protector, record = canonical
     gateway = _ChunkGateway([["unused"]])
     bridge, _db, store, session, assistant_id = _bridge_with_gateway(tmp_path, gateway)
-    service.set_runtime_enabled(False)
+    if restriction == "disable":
+        service.set_runtime_enabled(False)
+    else:
+        from Tests.Agents.test_personal_context_dispatch_records import make_private
+
+        make_private(service, record)
 
     outcome = _run(
         bridge,

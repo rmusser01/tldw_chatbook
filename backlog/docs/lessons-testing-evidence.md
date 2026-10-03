@@ -1,5 +1,24 @@
 # Lessons: what counts as evidence a change works
 
+## Captured context needs selected-record authority and a final clock check
+
+**TASK-33000.33, 2026-10-03.** Original automatic sends reached the provider
+after selected records became private, inactive, missing, corrupt or expired.
+A head-only privacy edit left the manifest version unchanged, so a manifest
+revision is not selected-record authority. Capture record/version/scope/expiry
+only where whole records actually enter JSON; different record IDs can share
+a version string, and overridden or overbudget records are not selected.
+Authenticate those exact current heads under the existing read admission.
+
+Both original wrappers also yielded after identity verification advanced the
+clock to expiry. Check current UTC after SQL/worker settlement on the actual
+continuation before yield, not only in the verifier. Expiry fixtures must use
+working-context records and the original service's UTC millisecond clock;
+invalid preference expiry and timestamp precision failures are setup errors,
+not RED evidence. A zero-budget authorized snapshot can retain its reference
+with an empty record selection; do not turn a mistaken test expectation into
+a rendering or ownership change.
+
 ## Preparation time is not a dispatch admission signal
 
 **TASK-33000.32, 2026-10-03.** The frozen ten-module policy regression passed

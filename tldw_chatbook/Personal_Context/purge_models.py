@@ -10,12 +10,14 @@ import hashlib
 import os
 import re
 from dataclasses import asdict, dataclass, field, fields
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from tldw_profile_core.canonical import canonical_json_bytes
 
 from .runtime_policy import GLOBAL_POLICY_ID
+
+_MAX_DISPATCH_RECORDS = 256
 
 
 def _control_text(value: str, *, maximum: int = 512) -> None:
@@ -87,12 +89,37 @@ class PersonalContextDispatchPolicy:
 
 
 @dataclass(frozen=True, slots=True)
+class PersonalContextDispatchRecord:
+    """Content-free identity and retention bound of one serialized record."""
+
+    record_id: str = field(repr=False)
+    version_id: str = field(repr=False)
+    scope_id: str = field(repr=False)
+    expires_at: datetime | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        for value in (self.record_id, self.version_id, self.scope_id):
+            _control_text(value)
+        expires = self.expires_at
+        if expires is not None and (
+            type(expires) is not datetime
+            or expires.tzinfo is None
+            or expires.utcoffset() != timedelta(0)
+            or expires.microsecond % 1000
+        ):
+            raise ValueError("personal_context_dispatch_expiry_invalid")
+
+
+@dataclass(frozen=True, slots=True)
 class PersonalContextDispatchReference:
     """Captured snapshot identity to verify, never a grant of send authority."""
 
     owner: PersonalContextOwner
     generation: int
     policy: PersonalContextDispatchPolicy | None = field(default=None, repr=False)
+    records: tuple[PersonalContextDispatchRecord, ...] | None = field(
+        default=None, repr=False
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.owner, PersonalContextOwner):
@@ -103,6 +130,24 @@ class PersonalContextDispatchReference:
             and type(self.policy) is not PersonalContextDispatchPolicy
         ):
             raise TypeError("personal_context_dispatch_policy_invalid")
+        if self.records is not None:
+            if (
+                type(self.records) is not tuple
+                or len(self.records) > _MAX_DISPATCH_RECORDS
+                or self.policy is None
+            ):
+                raise ValueError("personal_context_dispatch_records_invalid")
+            selected_scopes = {scope_id for scope_id, _ in self.policy.revisions[1:]}
+            identities = set()
+            for record in self.records:
+                if type(record) is not PersonalContextDispatchRecord:
+                    raise TypeError("personal_context_dispatch_record_invalid")
+                if (
+                    record.record_id in identities
+                    or record.scope_id not in selected_scopes
+                ):
+                    raise ValueError("personal_context_dispatch_records_invalid")
+                identities.add(record.record_id)
 
 
 def canonical_profile_key_reference(owner: PersonalContextOwner) -> str:

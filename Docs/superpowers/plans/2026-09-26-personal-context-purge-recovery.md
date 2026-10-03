@@ -743,6 +743,26 @@ actual send-boundary gate is captured record privacy/expiry freshness; separate
 HTTP fallback admission and the recorded recovery/ACK/Settings/peer/native
 rollout gates remain mandatory. Do not revive the unsupported .31 ingress.
 
+TASK-33000.33 qualifies automatic selected-record freshness against immutable
+BASE `2ec045354701e5bdf224485ccfd625e305be4276`. Original serializer captures
+exact record/version/scope/expiry only on actual whole-record selection; current
+heads, encrypted typed eligibility and final sync/async expiry are rechecked
+under original admission. Unselected edits/expiry do not invalidate the block.
+Frozen eleven-module run194 passed1177.14s, one inherited SyntaxWarning; separate
+reviewer controls2 passed33.41s,196 unique cases across two passing runs.
+Main changedexec59/61=96.72%; eight touched Python files compile/AST/format clean,
+Ruff8/11 and runtimeBandit13/13 current/BASE, tests0/0 B101-excluded, new0/errors0.
+Runtime review no blocker; both final test gaps resolved, reviewers closed.
+Source/task commit and postcommit custody closeout pending; parent stays open.
+
+Original adaptive interview coordinator/configured-provider probe separately
+proved provider contact after its captured record became USER_ONLY (one actual
+negative failed, unchanged explicit-consent positive passed). This is not fixed
+by automatic record authority and must not be gated on automatic enablement.
+Separate HTTP fallback, recovery, cleanup-before-ACK, F9 Settings, actual peer
+and native rollout remain required; .31 remains unsupported/To Do, Sync v0.
+No complete purge/parity/erasure/platform/global-leak or full-suite guarantee.
+
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
 - Modify: `tldw_chatbook/app.py`, `tldw_chatbook/Sync_Interop/local_first_sync_service.py` (composition and ordinary runtime fence checks only).
