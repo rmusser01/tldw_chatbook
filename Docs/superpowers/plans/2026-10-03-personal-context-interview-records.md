@@ -52,12 +52,12 @@ PersonalContextDispatchReference(
 **Goal:** Verify and commit this unit without substituting it for full parent completion.
 **Success Criteria:** Named direct consumers pass on frozen bytes; exact BASE-relative static/security introduces no findings; review/coverage precise; normal local source and tracking commits, official task readback. Parent remains In Progress.
 **Tests:** New interview-record modules plus existing `test_interview_coordinator.py`, `test_purge_interview_dispatch.py`, actual launch tests located by source search, automatic `test_personal_context_dispatch_records.py`, `test_dispatch_record_fence.py`, `test_dispatch_record_boundary_controls.py`, `test_dispatch_policy_fence.py`, `test_context_service.py`, and relevant service scope tests. Use targeted tests only, not an unapproved full suite.
-**Status:** In Progress
+**Status:** Complete
 
 - [x] Frozen split qualification252unique cases:130passing unchanged cases from other main modules,81affected cases408.68s,34authority cases from boundary41pass127.19s,7final reviewed supplemental cases53.62s. Thirty current input hashes match; runtime unchanged between runs. This is not one252pass run. Original native guards/deadlines retained; no GC/filter/foreign-close workaround or numerical FD/global-leak claim.
 - [x] Ten Python files AST/compile/scoped format clean; BASE-relative Ruff16/19, runtimeBandit17/17, tests2/2 B101 assertion exclusion only, new0/errors0. Fresh passing-run changed executable coverage56/58=96.55%, not whole-file/project coverage. Defensive missing scope and typed scope identity mismatch raises remain unexercised in these passing coverage sets.
 - [x] Independent runtime/test review and verified repairs; changed-line coverage and residual limitations stated precisely. No platform/full-file/full-project/global-leak/peer proof inferred. Pascal's supplemental ordering assertion gap is closed by a delegated actual-record model_dump spy, verified read-only; all reviewers closed.
-- [ ] Update focused/parent plan, lessons, ignored ledger and official tasks; normal scoped commits, exact postcommit custody and task/status readback. No push/PR/merge, hook bypass, GC/prune or unrelated edits.
+- [x] Update focused/parent plan, lessons, ignored ledger and official tasks; normal scoped source commit and tracking closeout, exact postcommit custody and task/status readback. No push/PR/merge, hook bypass, GC/prune or unrelated edits.
 
 Command template:
 ```sh
@@ -87,3 +87,14 @@ supersedes the earlier seven-case bytes. Refreshed ten-file static report
 `/private/tmp/chatbook34-static-reviewed.json` and split custody validate current
 30 inputs/252 unique cases, runtime unchanged and passing changedexec56/58.
 Normal source/tracking commits and official closeout readback remain pending.
+
+Source `acf5e5661b369ac344a768e75af223bb73e636f4` committed the thirteen scoped
+files normally. Postcommit30-input custody still matches252 unique cases;
+ten-file refreshed static report equals reviewed precommit output exactly.
+Official child is Done/all5ACs; parent stays In Progress/AC1-6open7checked.
+Focused and parent plans/task records are the tracking-only closeout scope;
+ignored ledger stays untracked. All required sessions and reviewers settled.
+Inherited nonblocking Git GC warnings retained, no housekeeping. Next required
+gate is genuine per-physical llama HTTP fallback freshness/admission, then
+receive-only recovery, cleanup-before-ACK, F9 Settings, real-peer/native rollout.
+No full parent/goal completion or broader guarantee is implied.

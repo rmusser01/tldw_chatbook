@@ -765,6 +765,33 @@ Separate HTTP fallback, recovery, cleanup-before-ACK, F9 Settings, actual peer
 and native rollout remain required; .31 remains unsupported/To Do, Sync v0.
 No complete purge/parity/erasure/platform/global-leak or full-suite guarantee.
 
+TASK-33000.34 closes that original adaptive interview stale-record gate against
+BASE `844643770aac6df28f647cf6b656afd8d13cf677`. Original coordinator pins exact
+selected scope/version/binding and record/version/scope/expiry to the original
+draft owner/generation. Configured provider rejects incomplete or mismatched
+source authority before serialization/contact; same original canonical read
+authenticates current scope/binding/typed selected records, with final expiry
+and existing SQL-free dispatch lifetime. Explicit consent remains independent
+of automatic enablement; automatic device-only semantics are unchanged.
+Corrected genuine BASE RED10failed/3positivepassed140.33s; qualified252unique
+cases across preserved split runs, not one252pass run. Final reviewed7cases
+53.62s; current30-input custody verified. Five runtime bytes unchanged between
+runs; passing changedexec56/58=96.55%, two defensive scope refusal branches
+unexercised. Ten-file compile/AST/scopedformat clean; Ruff16/19,
+runtimeBandit17/17, tests2/2 B101assertion-only, new0/errors0. Independent
+plan/runtime/test reviews complete; test ordering/held/source-selection gaps
+repaired and verified. Source `acf5e5661b369ac344a768e75af223bb73e636f4` committed
+normally; postcommit custody/static equality confirmed. Child Done/all5ACs;
+parent stays In Progress and Stages2/3 In Progress, Stage4 Not Started.
+Preserve bulk preparation and native SQLite readiness/lifecycle setup failures;
+later isolated passing cases are not proof those availability incidents fixed.
+No native guard/deadline/backend relaxation or numerical FD/global-leak claim.
+Next genuine gate: per-physical llama HTTP fallback freshness/admission under
+the original AgentService/gateway. Existing outer lease protects cooperating
+purge drain; fresh trace admission alone does not prove canonical fallback
+freshness. Do not infer a postpurge escape or manufacture unsupported .31
+ingress. Recovery/ACK/F9/actual-peer/native rollout and full parity remain open.
+
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
 - Modify: `tldw_chatbook/app.py`, `tldw_chatbook/Sync_Interop/local_first_sync_service.py` (composition and ordinary runtime fence checks only).
