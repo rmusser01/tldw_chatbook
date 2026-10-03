@@ -56,13 +56,14 @@ evidence and normal local source/closeout commits.
 **Success Criteria:** Review findings reproduced/fixed; no new touched-scope
 findings. Source hashes remain those qualified. Parent stays incomplete.
 **Tests:** Targeted pytest only; venv Ruff/Bandit, compile/AST/formats/whitespace.
-**Status:** In Progress. One scoped independent code reviewer completed/closed;
+**Status:** Complete. Normal nine-file source commit `827bb1ef0c`. One scoped
+independent code reviewer completed/closed;
 schema gap and a concurrent formatter-restoration import error were identified
 and reproduced. Both fixed; no second clean-review claim. Unrelated formatter
 changes were removed; new ranges are formatted, old formatting is retained.
 Candidate static has no new findings against BASE (Ruff 9/10, runtime Bandit
 15/15, test Bandit 0/0), no scanner errors. Final frozen regression/security
-evidence pending; targeted snapshot/context/lifecycle/owner run started.
+evidence follows; targeted snapshot/context/lifecycle/owner run completed.
 
 Frozen final: 116 targeted passes in 240.32s, exit 0, no pytest warnings.
 This includes 26 new identity cases, context builder, all existing shared/exclusive
@@ -72,9 +73,11 @@ are only 43%/45% and are not full-suite coverage. Five source hashes and exact
 baseline-relative report are in
 `/private/tmp/chatbook-snapshot-dispatch-static-frozen.json`, unchanged from the
 reviewed candidate. Ruff 9/10, runtime Bandit 15/15, tests 0/0, no new findings or
-scanner errors; compile/AST and formatting checks pass. Source commit pending.
+scanner errors; compile/AST and formatting checks pass. Source commit complete,
+tracking closeout separate. New wrapper statement coverage 100%, canonical
+identity helper 89.5%; no complete branch/repository coverage claim.
 
-- [ ] Review, qualify, update task/plan and commit explicit scope normally.
+- [x] Review, qualify, update task/plan and commit explicit scope normally.
 
 No actual root/retry/child/Console/interview send uses this boundary yet. Pure
 builder fixtures may remain unbound; later actual send boundaries must refuse
