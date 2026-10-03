@@ -637,6 +637,27 @@ integration, policy freshness, their transport closure, control-only recovery/
 ACK, Settings, genuine HTTP peer and native custody/rollout gates remain open.
 Stage 2 and Stage 3 stay In Progress; ordinary ongoing Sync stays v0.
 
+TASK-33000.25 source `71056c66dc99aefabf84891a7fd6e683fd02fa08` now qualifies
+actual AgentService root/retry/child attempts and production Console agent
+composition. Captured typed references travel beside blocks; original retained
+child identity cannot be overwritten by standalone retention or a new parent.
+Genuine canonical shared admission spans SDK invocation, parsing and physical
+stream/HTTP/generic worker/response-close settlement. No SQL/exclusive guard
+spans I/O, and admission releases before tools/nested dispatch. A scoped review
+found concurrent generator-close failure recorded as complete; direct/tools
+real-owner RED/GREEN proves worker-unwind retry through actual finalization.
+Frozen affected qualification: 772 passed/553.71s; touched executable coverage
+238/264 (90.2%), thirteen Python hashes match final static evidence. No new
+Ruff/Bandit findings; compile/AST/range formatting and whitespace clean.
+The inherited invalid-escape warning remains. Descriptor sentinel growth234
+is attributed, not suppressed: shared726 scope shows growth152, principally
+retained disposable AgentRuns/Workspace DBs; unchanged BASE repeats growth18
+in three representative tests, unreclaimed by GC. Active TASK-33000.26 owns
+immediate explicit fixture/finite-worker retirement before the next egress unit.
+Direct non-agent Console/prebuilt request admission and physical cancellation,
+current policy freshness, control-only recovery/cleanup-before-ACK, Settings,
+concrete native custody and actual HTTP peer/rollout proof remain open.
+
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
 - Modify: `tldw_chatbook/app.py`, `tldw_chatbook/Sync_Interop/local_first_sync_service.py` (composition and ordinary runtime fence checks only).

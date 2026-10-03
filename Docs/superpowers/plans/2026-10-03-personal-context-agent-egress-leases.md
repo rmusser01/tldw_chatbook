@@ -107,7 +107,7 @@ SQL/exclusive across network, or shared-to-exclusive upgrade during tool work.
 **Goal:** Independent review and frozen scoped regression/static evidence.
 **Success Criteria:** All unit ACs verified; parent gaps remain honestly open.
 **Tests:** Project venv targeted pytest, Ruff/Bandit/compile/AST/range format.
-**Status:** In Progress
+**Status:** Complete
 
 - [x] One independent scoped code review; reproduce and fix genuine findings.
 - [x] Run affected agent personal-context, retry, fleet retention/continuation and
@@ -118,7 +118,7 @@ SQL/exclusive across network, or shared-to-exclusive upgrade during tool work.
   purge integration; no full repository sweep.
 - [x] Run baseline-relative Ruff/Bandit (B101 excluded only tests), compile/AST,
   format only new or changed ranges in inherited large files, whitespace checks.
-- [ ] Record exact tested hashes/evidence, update parent/unit tasks/ledger and
+- [x] Record exact tested hashes/evidence, update parent/unit tasks/ledger and
   make normal scoped local source/closeout commits. No push/PR/merge.
 
 Commands use the existing Chatbook venv and PYTHONPATH including
@@ -176,3 +176,9 @@ fleet continuation and Console bridge/usage tests. The unchanged BASE repeats
 reclaimed by finalGC. Provider voice/watchdog/exchange scopes show zero growth.
 TASK-33000.26 owns immediate explicit fixture/finite-worker retirement follow-up;
 this checkpoint does not claim that descriptor cleanup or parent parity is done.
+
+Normal source commit: `71056c66dc99aefabf84891a7fd6e683fd02fa08` (exact15files,
+including this plan and task). TASK-33000.25 is Done/allfiveACs; the parent stays
+In Progress. Tracking closeout changes only this plan, parent plan and two task
+records; TASK-33000.26 remains active and is not folded into the source commit.
+No push, PR, merge, full-suite or native-custody qualification is claimed.
