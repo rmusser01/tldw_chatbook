@@ -718,7 +718,8 @@ ACK, canonical F9 Settings, actual HTTP peer and native custody/rollout evidence
 remain required. Parent Stages2/3 stay In Progress, Stage4 Not Started; ordinary
 ongoing Sync stays v0. No full parity/purge/erasure/platform guarantee.
 
-TASK-33000.32 narrow implementation qualified before commit: capture exact local
+TASK-33000.32 Done/all4ACs officially verified; source commit
+`c88f22a99dce43bd4c11ebdc6ac42eeb3394ba72`. Capture exact local
 global/scope policy and selected workspace binding revisions in the original
 dispatch reference, authenticate current pointers/heads/envelopes and selected
 Scope under the existing read admission, and close SQL before provider work.
@@ -734,6 +735,13 @@ tests0/0 B101-excluded, new0/errors0, changedexec68/73 (93.15%). Independent
 runtime and final test-only reviews found no narrow blockers. These numbers do
 not qualify record privacy/expiry, separate HTTP fallback, recovery/ACK/UI/peer,
 native rollout, whole-project coverage or global leak freedom. Parent stays open.
+
+Postcommit14-file qualification custody and ten touched-Python static report
+match final tested bytes; ordinary local source and tracking commits only,
+no hook bypass/push/PR/merge. No required test/reviewer remains running. Next
+actual send-boundary gate is captured record privacy/expiry freshness; separate
+HTTP fallback admission and the recorded recovery/ACK/Settings/peer/native
+rollout gates remain mandatory. Do not revive the unsupported .31 ingress.
 
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
