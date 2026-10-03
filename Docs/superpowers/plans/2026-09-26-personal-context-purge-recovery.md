@@ -652,11 +652,36 @@ Ruff/Bandit findings; compile/AST/range formatting and whitespace clean.
 The inherited invalid-escape warning remains. Descriptor sentinel growth234
 is attributed, not suppressed: shared726 scope shows growth152, principally
 retained disposable AgentRuns/Workspace DBs; unchanged BASE repeats growth18
-in three representative tests, unreclaimed by GC. Active TASK-33000.26 owns
-immediate explicit fixture/finite-worker retirement before the next egress unit.
+in three representative tests, unreclaimed by GC. TASK-33000.26 qualifies that
+explicit fixture/finite-worker retirement in the checkpoint below.
 Direct non-agent Console/prebuilt request admission and physical cancellation,
 current policy freshness, control-only recovery/cleanup-before-ACK, Settings,
 concrete native custody and actual HTTP peer/rollout proof remain open.
+
+TASK-33000.26 source `0dad722a5fda850f2a5525c464388a17e2f666e1` closes the actual
+finite Console ledger create/snapshot and personal-context preview handle gaps
+through existing owning APIs. Preview workers remain retained across waiter
+cancellation. Explicit test owners observe original constructors and exact
+cross-turn fleet threads, join before safe creator retirement, preserve native
+borrowers/foreign/failed-join owners, and report all cleanup failures. Review
+reproduced both cleanup short-circuit and callback-return/native-retirement
+races; genuine controls now cover them and Workspace preservation. Additional
+caller/Notes fixtures and native observers close/capture at actual boundaries.
+Frozen current qualification:852 passed/654.29s, no native teardown errors,
+22 Python hashes unchanged and matching final/pre/post-commit static reports.
+Default descriptor sentinel unchanged:14 -> 20,growth6 versus234; no warning
+filter, forced foreign close or GC workaround. Changed controller executable
+coverage4/4 (100%), not repository coverage. Fourteen-file Ruff236/236,
+runtimeBandit16/16 and testBandit0/0 (B101 tests only),new0/errors0; compile/AST,
+new-file/changed-range formatting and whitespace clean. Review cleared/closed;
+child Done/all four ACs checked. No push/PR/merge or full-parity claim.
+Immediate TASK-33000.27 addresses a distinct genuine baseline defect: cancelling
+a held accepted-before-provider ledger callback attempts invalid durable
+terminal settlement, and Stop misses that accepted active owner. It is not fixed
+by native retirement. Direct non-agent/prebuilt dispatch, policy freshness,
+control-only Removed/Locked recovery, cleanup-before-ACK, canonical F9 Settings,
+actual HTTP peer and native custody/rollout evidence remain required. Parent
+Stages2/3 stay In Progress, Stage4 Not Started; ordinary ongoing Sync stays v0.
 
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).

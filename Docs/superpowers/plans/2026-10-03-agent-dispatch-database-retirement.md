@@ -116,7 +116,7 @@ joined fixture resources retire without truncating persisted usage/transcripts.
 **Success Criteria:** Zero newly owned native handles after joined teardown;
 no FD sentinel warning, no new static/security findings, normal local commits.
 **Tests:** Same affected772 scope plus new ownership cases, not full repository.
-**Status:** In Progress
+**Status:** Complete
 
 - [x] One scoped independent review of native ownership and changed test setup.
 - [x] Run the previous exact affected qualification, plus new lifetime tests,
@@ -125,7 +125,7 @@ no FD sentinel warning, no new static/security findings, normal local commits.
   descriptors are not equivalent to unclosed native DB handles.
 - [x] Project-venv Ruff/Bandit against frozen BASE, compile/AST, new-file or
   changed-range formatting only, whitespace and exact tested-file hashes.
-- [ ] Update task/plan/parent evidence, normal narrow local commit and tracking
+- [x] Update task/plan/parent evidence, normal narrow local commit and tracking
   closeout. Direct non-agent Console purge leases, current policy freshness,
   control recovery/ACK/Settings/native/HTTP-peer gates remain open.
 
@@ -233,3 +233,12 @@ unchanged and no warning/filter/GC workaround. The additional cancel-all and
 lineage modules both grow0. Controller changed executable coverage4/4 (100%),
 not repository coverage. The untouched invalid-escape warning remains.
 AC1-3 are qualified; normal source commit and tracking closeout remain pending.
+
+Normal source commit `0dad722a5fda850f2a5525c464388a17e2f666e1` contains exactly
+18 scoped files, including the related read-only TASK27 investigation record.
+Post-commit static report is byte-identical to qualified/pre-commit evidence;
+all 22 qualified Python hashes still match. TASK26 is Done/all four ACs checked.
+Parent plan/task and local progress record are updated for tracking closeout.
+No push/PR/merge; inherited shared Git GC diagnostics remain untouched.
+TASK27 cancellation and all remaining direct-provider/policy/control/ACK/Settings/
+native/actual-peer parity gates remain open. Ordinary ongoing Sync stays v0.
