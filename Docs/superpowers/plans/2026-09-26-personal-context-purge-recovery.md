@@ -152,8 +152,9 @@ retain that contract without an unnecessary runtime change.
 checks, followed by normal local commits.
 **Success Criteria:** No new touched-scope findings; parent gates remain honest.
 **Tests:** Targeted pytest, Ruff, Bandit, format, compile and whitespace.
-**Status:** In Progress (qualification complete: 402 selected tests passed;
-normal scoped source commit and tracking closeout remain).
+**Status:** Complete (source `7d7f9bf9b77070d288b95f9dcac90be022d23423`;
+four qualified Python hashes/static checks identical before and after commit;
+child Done/all four criteria checked).
 
 Final candidate: five owner/source/verifier modules 206 passed in 924.29s;
 four Sync/link callers 196 passed in 298.01s. Both exit 0, no pytest warnings,
@@ -166,6 +167,9 @@ formatting remains unchanged; whitespace passes. Artifacts:
 `-final-owners-coverage.json`, `-static-qualification.json`, `-precommit.json`.
 Earlier 60/196 caller runs preceded the shared-verifier fix and are diagnostic,
 not final qualification. Exact runtime bytes are frozen for the scoped commit.
+Selected owner-run statement coverage: inventory 96%, journal 90%, Sync 54%,
+not repository coverage. Separate TASK-33000.21 composition work is uncommitted
+and excluded from this checkpoint. Shared Git housekeeping remains untouched.
 
 Cleanup composition/runtime retirement, dispatch leases, recovery/ACK/Settings
 and actual-peer qualification remain required. This unit is not rollout proof.
