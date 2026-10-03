@@ -7,6 +7,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from Tests.fixtures.console_durable_resources import owned_console_databases  # noqa: F401
 
 from Tests.Chat.console_close_helpers import close_controller_session
 from tldw_chatbook.Chat.attachment_core import PendingAttachment
