@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+from Tests.fixtures.agent_dispatch_resources import owned_agent_databases  # noqa: F401
+
 from Tests.Agents.test_personal_context_purge_dispatch import (
     canonical as _canonical,
     installation as _installation,

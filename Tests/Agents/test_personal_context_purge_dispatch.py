@@ -13,6 +13,7 @@ import pytest
 
 from Tests.Agents.conftest import join_fleet_children, pin_agent_settings
 from Tests.Agents.test_agent_service import fence
+from Tests.fixtures.agent_dispatch_resources import owned_agent_databases  # noqa: F401
 from Tests.Personal_Context.conftest import record_factory as _record_factory
 from Tests.Personal_Context.test_purge_bootstrap import commit_barrier
 from Tests.Personal_Context.test_purge_canonical_admission import (
@@ -35,6 +36,7 @@ from tldw_chatbook.Agents.fleet_coordinator import FleetCoordinator
 from tldw_chatbook.Agents.tool_catalog import BuiltinToolProvider, ToolCatalogRegistry
 from tldw_chatbook.Chat.Chat_Deps import ChatRateLimitError
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from tldw_chatbook.DB.base_db import operation_owned_connection
 from tldw_chatbook.Personal_Context.context_service import (
     ProfileContextRequest,
     ProfileContextService,
@@ -98,12 +100,13 @@ def agent(tmp_path, call, repository=None, **overrides):
 
 
 def run(service, cfg, message="question"):
-    return service.run_turn(
-        conversation_id="purge-dispatch",
-        messages=[{"role": "user", "content": message}],
-        config=cfg,
-        api_endpoint="llama_cpp",
-    )[1]
+    with operation_owned_connection(service.db):
+        return service.run_turn(
+            conversation_id="purge-dispatch",
+            messages=[{"role": "user", "content": message}],
+            config=cfg,
+            api_endpoint="llama_cpp",
+        )[1]
 
 
 def test_unbound_nonempty_context_never_reaches_actual_provider(tmp_path, snapshot):

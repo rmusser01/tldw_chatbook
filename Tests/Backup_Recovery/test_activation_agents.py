@@ -468,9 +468,15 @@ registry=workspace_file_roots._registry_factory()
 caller_connections=[bridge_db._thread_local.conn, registry.db._thread_local.conn]
 worker_connections=[]
 outcomes=[]
+original_reply=bridge.run_reply
+def observed_reply(**kwargs):
+    try:
+        return original_reply(**kwargs)
+    finally:
+        worker_connections.extend([bridge_db._thread_local.conn, registry.db._thread_local.conn])
+bridge.run_reply=observed_reply
 def reply():
     outcomes.append(run_bridge(bridge,chat_store,session,aid))
-    worker_connections.extend([bridge_db._thread_local.conn, registry.db._thread_local.conn])
 thread=threading.Thread(target=worker_guard(bridge)(reply))
 thread.start()
 thread.join(20)

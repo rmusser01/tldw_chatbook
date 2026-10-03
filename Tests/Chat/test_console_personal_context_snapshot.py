@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 import tldw_chatbook.Chat.console_agent_bridge as bridge_module
+from Tests.fixtures.agent_dispatch_resources import owned_agent_databases  # noqa: F401
 from tldw_chatbook.Agents.agent_service import AgentService, _count_model_messages
 from tldw_chatbook.Agents.canvas_tool_provider import (
     CANVAS_RUNTIME_GUIDANCE,

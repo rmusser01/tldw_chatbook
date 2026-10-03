@@ -20893,7 +20893,7 @@ class ConsoleChatController:
         except Exception:  # noqa: BLE001 - uncertain budget fails closed
             return _empty_profile_context_snapshot()
         try:
-            return await asyncio.to_thread(
+            return await self._run_maintenance_agent_call(
                 build_preview,
                 session_id=session.id,
                 workspace_id=session.workspace_id,
@@ -25276,15 +25276,18 @@ class ConsoleChatController:
             ledger = getattr(runs_db, "automatic_work", None)
             try:
                 if ledger is not None:
+                    from tldw_chatbook.DB.base_db import run_owned_db_call
+
                     if work_origin is WorkOrigin.MANUAL:
-                        work_chain_id = await asyncio.to_thread(
+                        work_chain_id = await run_owned_db_call(
+                            runs_db,
                             ledger.create_chain,
                             self._agent_conversation_id(owner_id),
                             root_submission_id=uuid4().hex,
                         )
                     elif work_chain_id is not None:
-                        snapshot = await asyncio.to_thread(
-                            ledger.snapshot, work_chain_id
+                        snapshot = await run_owned_db_call(
+                            runs_db, ledger.snapshot, work_chain_id
                         )
                         if snapshot.conversation_id != self._agent_conversation_id(
                             owner_id

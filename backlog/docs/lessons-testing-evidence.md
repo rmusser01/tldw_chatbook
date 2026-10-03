@@ -1,5 +1,39 @@
 # Lessons: what counts as evidence a change works
 
+## A finite callback can create a later worker's borrowed handle
+
+**TASK-33000.26, 2026-10-03.** Agent dispatch qualification passed 772 cases but
+retained 234 descriptors. An immutable baseline repeated disposable database
+growth, and a real persisted Console probe left one `asyncio_0` AgentRuns handle
+after creator-thread close. The later agent worker already used the correct
+ownership guard: it preserved the handle opened by the earlier unowned ledger
+callback. Real chain-create success/failure, fleet-wake snapshot and cancelled
+waiter tests reproduced missing native closure. Route that finite callback
+through the existing owning boundary; do not revoke the later worker's borrower
+or use garbage collection as retirement evidence. Hold cancellation until the
+actual callback returns, then require positive native closure.
+
+A held-child/test-body-exception control also caught premature creator close
+after a second turn reset `AgentService._fleet_threads`. The last turn's map is
+not an inventory of surviving owned workers. Test teardown retains exact actual
+thread references across original turn calls and joins them before native close;
+it refuses foreign handles and preserves preexisting borrowed caches.
+Independent review then reproduced two cleanup short-circuits: an earlier
+foreign-owner refusal skipped a later safe native close, and an earlier join
+timeout skipped a later service. Attempt remaining owned joins and safe closes,
+retain owners associated with failed joins, and report all cleanup failures.
+
+Expanded qualification then found the actual Context preview's unowned
+Workspace executor handle and a legacy test root's unowned chain-create handle.
+The preview reuses the existing retained agent worker boundary; the legacy
+helper's owning guard encloses chain creation as well as the reply. Capture
+native handles inside the original callback, not after that owning guard has
+already cleared its cache. Review also held native close open after a cancelled
+preview's callback returned: failure-path creator cleanup could start first.
+Callback-return events do not prove owning-guard retirement. Await the exact
+retained worker or a positively observed post-close signal even when an earlier
+test assertion fails.
+
 ## Executable QA documentation can retain removed production imports
 
 **TASK-32882, 2026-09-21.** A native MCP launch stopped before app startup because

@@ -19,6 +19,7 @@ from Tests.Chat.test_console_fleet_wake import (
     _survivor,
     _terminal_subagent_run,
 )
+from Tests.fixtures.agent_dispatch_resources import owned_agent_databases  # noqa: F401
 
 
 @pytest.mark.asyncio
@@ -29,22 +30,31 @@ async def test_accepted_manual_turns_establish_distinct_chains_for_both_paths(
     controller, store, db = _controller(
         tmp_path, [["first"], ["second"]], enabled=agent_enabled
     )
-    first = await controller.submit_draft("first request")
-    second = await controller.submit_draft("second request")
-    assert first.accepted and second.accepted
-    with db.connection() as conn:
-        rows = conn.execute(
-            "SELECT id FROM automatic_work_chains ORDER BY created_at"
-        ).fetchall()
-    assert len(rows) == 2
-    assert rows[0]["id"] != rows[1]["id"]
-    for row in rows:
-        assert db.automatic_work.snapshot(row["id"]).used["generation"] == 0
-    if agent_enabled:
-        assert {
-            run["work_chain_id"] for run in db.list_runs(store.ensure_session().persisted_conversation_id or store.ensure_session().id)
-        } == {row["id"] for row in rows}
-    db.close()
+    try:
+        first = await controller.submit_draft("first request")
+        second = await controller.submit_draft("second request")
+        assert first.accepted and second.accepted
+        with db.connection() as conn:
+            rows = conn.execute(
+                "SELECT id FROM automatic_work_chains ORDER BY created_at"
+            ).fetchall()
+        assert len(rows) == 2
+        assert rows[0]["id"] != rows[1]["id"]
+        for row in rows:
+            assert db.automatic_work.snapshot(row["id"]).used["generation"] == 0
+        if agent_enabled:
+            assert {
+                run["work_chain_id"]
+                for run in db.list_runs(
+                    store.ensure_session().persisted_conversation_id
+                    or store.ensure_session().id
+                )
+            } == {row["id"] for row in rows}
+    finally:
+        await controller.shutdown()
+        db.close()
+        controller.store.persistence.db.close()
+        assert controller.store.persistence.db.registered_connection_count() == 0
 
 
 @pytest.mark.asyncio
@@ -84,7 +94,10 @@ async def test_failed_chain_write_prevents_dispatch_and_clears_stream_ownership(
         assert controller._active_assistant_message_ids == {}
         assert controller.run_state_for(store.ensure_session().id).is_send_allowed
     finally:
+        await controller.shutdown()
         db.close()
+        controller.store.persistence.db.close()
+        assert controller.store.persistence.db.registered_connection_count() == 0
 
 
 @pytest.mark.asyncio
@@ -128,7 +141,10 @@ async def test_chain_creation_waits_for_sqlite_without_blocking_console(
         if not send.done():
             send.cancel()
         await asyncio.gather(send, return_exceptions=True)
+        await controller.shutdown()
         db.close()
+        controller.store.persistence.db.close()
+        assert controller.store.persistence.db.registered_connection_count() == 0
 
 
 @pytest.mark.asyncio

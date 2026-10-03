@@ -37,6 +37,7 @@ from Tests.Chat.test_console_chat_controller import (
     RecordingStreamingGateway,
     _arm_session,
 )
+from Tests.fixtures.agent_dispatch_resources import owned_agent_databases  # noqa: F401
 from Tests.Personal_Context.test_purge_bootstrap import commit_barrier
 from tldw_chatbook.Agents.agent_models import RUN_DONE, RUN_ERROR, RunOutcome
 from tldw_chatbook.Chat import console_agent_bridge as bridge_module
