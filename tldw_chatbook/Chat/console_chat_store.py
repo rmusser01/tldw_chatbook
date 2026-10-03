@@ -32,6 +32,7 @@ from typing import (
 from uuid import uuid4
 
 from loguru import logger
+from tldw_chatbook.DB.base_db import run_owned_db_call
 
 # None is an explicit plain choice; omission alone permits workspace inheritance.
 UNSPECIFIED_ASSISTANT = object()
@@ -664,6 +665,7 @@ class ConsoleRoleplayProjectionPersistencePlan:
     message_writes: tuple[_RoleplayMessageProjectionWrite, ...]
     fork_transition_token: str | None = None
     context_write: _RoleplayContextWrite | None = None
+    database_owner: Any = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -6774,6 +6776,7 @@ class ConsoleChatStore:
             system_prompt_write=None,
             message_writes=(),
             context_write=context_write,
+            database_owner=self._original_persistence_database(self.persistence),
         )
         result = await self.persist_roleplay_projection_plan_serialized(plan)
         if result is None:
@@ -9038,14 +9041,17 @@ class ConsoleChatStore:
                 else:
                     written.discard(generation)
                     snapshot = snapshot_from_session_settings(current.settings)
+                    source = self.persistence
                     writer = getattr(
-                        self.persistence,
+                        source,
                         "update_conversation_generation_settings",
                         None,
                     )
+                    database = self._original_persistence_database(source)
                     try:
                         result = (
-                            await asyncio.to_thread(
+                            await run_owned_db_call(
+                                database,
                                 writer,
                                 conversation_id=drain.persisted_conversation_id,
                                 snapshot=snapshot,
@@ -9148,14 +9154,25 @@ class ConsoleChatStore:
                 else:
                     written.discard(context)
                     overrides = current.context_policy_overrides
+                    source = self.persistence
                     writer = getattr(
-                        self.persistence,
+                        source,
                         "update_conversation_context_policy",
                         None,
                     )
+                    database = self._original_persistence_database(source)
+                    if (
+                        database is not None
+                        and getattr(
+                            getattr(source, "context_repository", None), "db", None
+                        )
+                        is not database
+                    ):
+                        database = None
                     try:
                         result = (
-                            await asyncio.to_thread(
+                            await run_owned_db_call(
+                                database,
                                 writer,
                                 conversation_id=drain.persisted_conversation_id,
                                 overrides=overrides,
@@ -12621,12 +12638,11 @@ class ConsoleChatStore:
                 session_id=session.id,
                 generation=session.identity_revision,
                 persisted_conversation_id=session.persisted_conversation_id,
-                conversation_binding_revision=(
-                    session.conversation_binding_revision
-                ),
+                conversation_binding_revision=(session.conversation_binding_revision),
                 system_prompt_write=None,
                 message_writes=(),
                 context_write=context_write,
+                database_owner=self._original_persistence_database(self.persistence),
             )
         else:
             plan = replace(plan, context_write=context_write)
@@ -13156,6 +13172,7 @@ class ConsoleChatStore:
             conversation_binding_revision=session.conversation_binding_revision,
             system_prompt_write=system_prompt_write,
             message_writes=tuple(message_writes),
+            database_owner=self._original_persistence_database(self.persistence),
         )
 
     def _snapshot_roleplay_system_prompt_write(
@@ -13302,6 +13319,13 @@ class ConsoleChatStore:
             == plan.conversation_binding_revision
         )
 
+    @staticmethod
+    def _original_persistence_database(source: Any) -> Any:
+        """Capture only the known source that supplies original Notes writers."""
+        from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+
+        return source.db if type(source) is ChatPersistenceService else None
+
     async def persist_roleplay_projection_plan_serialized(
         self,
         plan: ConsoleRoleplayProjectionPersistencePlan,
@@ -13324,7 +13348,8 @@ class ConsoleChatStore:
                     return None
                 rebased = self.rebase_roleplay_projection_plan_sync(plan)
                 persistence_task = asyncio.create_task(
-                    asyncio.to_thread(
+                    run_owned_db_call(
+                        rebased.database_owner,
                         ConsoleChatStore.persist_roleplay_projection_plan,
                         rebased,
                     )
