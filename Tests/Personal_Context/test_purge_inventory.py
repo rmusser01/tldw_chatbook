@@ -26,7 +26,17 @@ from tldw_chatbook.Personal_Context.lifecycle import (
     PersonalContextLifecycle,
     PersonalContextLifecycleBusy,
 )
+from tldw_chatbook.Personal_Context.link_key_custody import (
+    InMemoryPersonalContextLinkKeyCustodian,
+    link_key_custodian_id,
+    link_key_reference,
+)
+from tldw_chatbook.Personal_Context.link_service import PersonalContextLinkService
 from tldw_chatbook.Personal_Context.purge_journal import PurgeJournalError
+from tldw_chatbook.Personal_Context.purge_models import (
+    PersonalContextPurgeCustodyTarget,
+    purge_binding_digest,
+)
 from tldw_chatbook.Personal_Context.repository import PersonalContextRepository
 
 canonical = _canonical
@@ -80,6 +90,378 @@ def _stored(case):
         ),
         binding=case[5].binding,
     )
+
+
+def _history(case, binding=None, *, kinds=("link_integrity", "link_storage")):
+    registry = case[2]
+    binding = case[5].binding if binding is None else binding
+    custodian = InMemoryPersonalContextLinkKeyCustodian()
+    targets = tuple(
+        PersonalContextPurgeCustodyTarget(
+            kind,
+            binding.owner,
+            binding=binding,
+            key_reference=link_key_reference(
+                kind, **PersonalContextLinkService._key_binding(asdict(binding))
+            ),
+            key_protector_id=link_key_custodian_id(custodian),
+        )
+        for kind in kinds
+    )
+    with registry.lifecycle.mutation(binding.owner):
+        for target in targets:
+            registry.state_repository._record_personal_context_link_custody(target)
+    return targets
+
+
+def test_inventory_preserves_authenticated_exact_link_origins(canonical):
+    case = _case(canonical)
+    targets = _history(case)
+    _begin(case)
+    value = _complete(case)
+    assert tuple(t for t in value.custody_targets if t.binding) == targets
+
+
+@pytest.mark.parametrize("mutable_link", [True, False])
+def test_inventory_uses_retained_history_without_another_purge_receipt(
+    canonical, mutable_link
+):
+    case = _case(canonical)
+    retained = replace(
+        case[5].binding, server_profile_id="retained", device_id="old-device"
+    )
+    current_targets = _history(case)
+    retained_targets = _history(case, retained)
+    if mutable_link:
+        _link(case[2], retained)
+    _begin(case)
+    value = _complete(case)
+    assert {t for t in value.custody_targets if t.binding} == set(
+        current_targets + retained_targets
+    )
+
+
+@pytest.mark.parametrize("alias", ["scope", "storage"])
+def test_inventory_refuses_foreign_history_after_mutable_sources_are_gone(
+    canonical, alias
+):
+    case = _case(canonical)
+    binding = case[5].binding
+    foreign_owner = replace(binding.owner, profile_id="foreign-profile")
+    foreign = replace(
+        binding,
+        owner=foreign_owner,
+        profile_id=foreign_owner.profile_id,
+        device_id="other-device" if alias == "scope" else binding.device_id,
+        authenticated_principal_id=(
+            binding.authenticated_principal_id
+            if alias == "scope"
+            else "other-principal"
+        ),
+    )
+    _history(case, foreign)
+    _begin(case)
+    with pytest.raises(PurgeJournalError):
+        _complete(case)
+    assert not _stored(case).inventory_complete and not canonical[3].is_empty
+
+
+def test_inventory_authenticates_foreign_history_before_owner_filtering(
+    canonical, monkeypatch
+):
+    case = _case(canonical)
+    foreign_owner = replace(case[3], profile_id="foreign-profile")
+    foreign = replace(
+        case[5].binding,
+        owner=foreign_owner,
+        profile_id=foreign_owner.profile_id,
+        server_profile_id="unrelated",
+    )
+    _history(case, foreign)
+    _begin(case)
+    original = case[2].receipt_protector.open_link_custody
+
+    def damaged(sealed, *, binding):
+        if binding == foreign:
+            raise PurgeJournalError()
+        return original(sealed, binding=binding)
+
+    monkeypatch.setattr(case[2].receipt_protector, "open_link_custody", damaged)
+    with pytest.raises(PurgeJournalError):
+        _complete(case)
+    assert not _stored(case).inventory_complete
+
+
+def test_inventory_control_commit_refuses_omitted_history(canonical):
+    case = _case(canonical)
+    retained = replace(case[5].binding, server_profile_id="retained")
+    _history(case, retained)
+    _begin(case)
+    incomplete = _stored(case)
+    candidate = replace(
+        incomplete,
+        inventory_complete=True,
+        custody_targets=(
+            PersonalContextPurgeCustodyTarget("canonical", case[3]),
+            *(
+                PersonalContextPurgeCustodyTarget(
+                    kind, case[3], binding=case[5].binding
+                )
+                for kind in ("link_integrity", "link_storage")
+            ),
+        ),
+    )
+    with pytest.raises(PurgeJournalError), case[2].lifecycle.mutation(case[3]):
+        case[2].state_repository.complete_personal_context_purge_inventory(
+            receipt=case[5], sealed_journal=case[2].receipt_protector.seal(candidate)
+        )
+    assert not _stored(case).inventory_complete
+
+
+def test_phase_update_cannot_replace_legacy_link_custody_descriptor(canonical):
+    case = _case(canonical)
+    _begin(case)
+    value = _complete(case)
+    custodian = InMemoryPersonalContextLinkKeyCustodian()
+    updated = replace(
+        value,
+        phase="canonical_removed",
+        custody_targets=tuple(
+            replace(
+                target,
+                key_reference=link_key_reference(
+                    target.owner_kind,
+                    **PersonalContextLinkService._key_binding(asdict(target.binding)),
+                ),
+                key_protector_id=link_key_custodian_id(custodian),
+                custody_reference="",
+            )
+            if target.binding is not None
+            else target
+            for target in value.custody_targets
+        ),
+    )
+    with pytest.raises(PurgeJournalError), case[2].lifecycle.mutation(case[3]):
+        case[2].state_repository.advance_personal_context_purge(
+            receipt=case[5],
+            expected_phase="received",
+            phase="canonical_removed",
+            sealed_journal=case[2].receipt_protector.seal(updated),
+        )
+    assert _stored(case) == value
+
+
+def test_inventory_partial_history_does_not_guess_storage_custody(canonical):
+    case = _case(canonical)
+    integrity = _history(case, kinds=("link_integrity",))[0]
+    _begin(case)
+    value = _complete(case)
+    links = [target for target in value.custody_targets if target.binding]
+    assert links[0] == integrity
+    assert links[1].owner_kind == "link_storage"
+    assert links[1].key_reference is None and links[1].key_protector_id is None
+
+
+def test_inventory_preserves_noncolliding_foreign_history(canonical):
+    case = _case(canonical)
+    binding = case[5].binding
+    foreign_owner = replace(binding.owner, profile_id="foreign-profile")
+    foreign = replace(
+        binding,
+        owner=foreign_owner,
+        profile_id=foreign_owner.profile_id,
+        authenticated_principal_id="other-principal",
+        device_id="other-device",
+    )
+    origins = _history(case, foreign)
+    _begin(case)
+    assert _complete(case).inventory_complete
+    assert case[2].state_repository.list_personal_context_link_custody() == origins
+
+
+def test_source_authentication_never_spans_inventory_sql(canonical, monkeypatch):
+    from contextlib import contextmanager
+
+    case = _case(canonical)
+    _history(case)
+    _begin(case)
+    state = case[2].state_repository
+    active = []
+
+    def wrap(method):
+        @contextmanager
+        def tracked(*args, **kwargs):
+            with method(*args, **kwargs) as conn:
+                active.append(conn)
+                try:
+                    yield conn
+                finally:
+                    active.pop()
+
+        return tracked
+
+    original = case[2].receipt_protector.open_link_custody
+    calls = []
+
+    def observed(*args, **kwargs):
+        assert not active
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    for name in ("_purge_discovery_transaction", "_purge_control_transaction"):
+        monkeypatch.setattr(state, name, wrap(getattr(state, name)))
+    monkeypatch.setattr(case[2].receipt_protector, "open_link_custody", observed)
+    assert _complete(case).inventory_complete and calls
+
+
+@pytest.mark.parametrize(
+    "history_kind",
+    ["retained", "foreign_alias", "foreign_storage", "same_binding", "corrupt_foreign"],
+)
+@pytest.mark.parametrize("boundary", ["canonical", "interview"])
+def test_legacy_complete_proof_cannot_hide_history_from_canonical_cleanup(
+    canonical, history_kind, boundary
+):
+    from tldw_chatbook.Personal_Context.service import PersonalContextService
+
+    case = _case(canonical)
+    binding = case[5].binding
+    if history_kind == "retained":
+        historical = replace(binding, server_profile_id="retained")
+    elif history_kind == "same_binding":
+        historical = binding
+    else:
+        owner = replace(binding.owner, profile_id="foreign-profile")
+        historical = replace(binding, owner=owner, profile_id=owner.profile_id)
+        if history_kind == "foreign_storage":
+            historical = replace(
+                historical, authenticated_principal_id="other-principal"
+            )
+        elif history_kind == "corrupt_foreign":
+            historical = replace(historical, server_profile_id="unrelated")
+    _history(case, historical)
+    if boundary == "interview":
+        case[0].save(
+            "session-1", {"answer": "secret"}, expires_at=NOW + timedelta(days=1)
+        )
+    _begin(case)
+    recovery = PersonalContextService.for_server_purge(
+        owner=case[3], lifecycle=case[2].lifecycle, journal_verifier=case[4]
+    )
+    with case[2].lifecycle.mutation(case[3]):
+        candidate = replace(
+            _stored(case),
+            inventory_complete=True,
+            custody_targets=(
+                recovery._repository.canonical_purge_custody_target(case[5]),
+                *_recovery(case).purge_custody_targets(
+                    owner=case[3],
+                    generation=binding.linked_generation,
+                ),
+                *(
+                    PersonalContextPurgeCustodyTarget(kind, case[3], binding=binding)
+                    for kind in ("link_integrity", "link_storage")
+                ),
+            ),
+        )
+        # Reproduce the authenticated complete proof the preceding consumer
+        # could publish while ignoring the already durable source history.
+        with sqlite3.connect(case[2].state_repository.db_path) as connection:
+            connection.execute(
+                "UPDATE personal_context_purge_journals SET inventory_complete = 1, sealed_journal = ?",
+                (case[2].receipt_protector.seal(candidate),),
+            )
+            if history_kind == "corrupt_foreign":
+                guard = connection.execute(
+                    "SELECT sql FROM sqlite_master WHERE name = 'link_custody_guard_update'"
+                ).fetchone()[0]
+                connection.execute("DROP TRIGGER link_custody_guard_update")
+                connection.execute(
+                    "UPDATE personal_context_link_custody SET sealed_custody = X'00'"
+                )
+                connection.execute(guard)
+    with pytest.raises(PurgeJournalError):
+        if boundary == "canonical":
+            recovery.apply_confirmed_server_purge(case[5])
+        else:
+            _recovery(case).fence_server_purge(journal=candidate)
+    if boundary == "interview":
+        with sqlite3.connect(case[0]._path) as connection:
+            assert connection.execute(
+                "SELECT session_id FROM interview_drafts"
+            ).fetchall() == [("session-1",)]
+        assert not case[1].is_empty
+    with sqlite3.connect(canonical[0].db_path) as connection:
+        assert connection.execute("SELECT destroyed FROM profile_meta").fetchone() == (
+            0,
+        )
+        assert connection.execute(
+            "SELECT 1 FROM object_heads WHERE object_id = ?", (canonical[4].record_id,)
+        ).fetchone()
+
+
+@pytest.mark.parametrize("boundary", ["inventory", "sync_cleanup"])
+def test_owner_transaction_rechecks_history_after_authentication(
+    canonical, monkeypatch, tmp_path, boundary
+):
+    from contextlib import contextmanager
+
+    case = _case(canonical)
+    _history(case)
+    owner = replace(
+        case[3],
+        canonical_db_path=str(tmp_path / "other-profile.db"),
+        profile_id="foreign-profile",
+    )
+    binding = replace(
+        case[5].binding,
+        owner=owner,
+        profile_id=owner.profile_id,
+        server_profile_id="unrelated-server",
+    )
+    custodian = InMemoryPersonalContextLinkKeyCustodian()
+    origin = PersonalContextPurgeCustodyTarget(
+        "link_integrity",
+        owner,
+        binding=binding,
+        key_reference=link_key_reference(
+            "link_integrity", **PersonalContextLinkService._key_binding(asdict(binding))
+        ),
+        key_protector_id=link_key_custodian_id(custodian),
+    )
+    sealed = case[2].receipt_protector.seal_link_custody(origin, create=True)
+    _begin(case)
+    if boundary == "sync_cleanup":
+        _complete(case)
+    state = case[2].state_repository
+    original = state._purge_control_transaction
+
+    @contextmanager
+    def changed():
+        with sqlite3.connect(state.db_path) as connection:
+            connection.execute(
+                "INSERT INTO personal_context_link_custody VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    purge_binding_digest(binding),
+                    origin.owner_kind,
+                    owner.canonical_db_path,
+                    owner.profile_id,
+                    json.dumps(asdict(binding), sort_keys=True, separators=(",", ":")),
+                    sealed,
+                ),
+            )
+        with original() as connection:
+            yield connection
+
+    monkeypatch.setattr(state, "_purge_control_transaction", changed)
+    with pytest.raises(PurgeJournalError):
+        if boundary == "inventory":
+            _complete(case)
+        else:
+            state.remove_personal_context_sync_content(
+                receipt=case[5], lifecycle=case[2].lifecycle, journal_verifier=case[4]
+            )
+    assert _stored(case).phase == "received" and not canonical[3].is_empty
 
 
 def test_complete_inventory_preserves_content_and_keys(canonical):

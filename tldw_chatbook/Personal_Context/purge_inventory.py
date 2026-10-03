@@ -49,6 +49,11 @@ def complete_purge_inventory(
         bindings = lifecycle.state_repository.resolve_personal_context_purge_bindings(
             receipt=receipt, lifecycle=lifecycle, journal_verifier=verifier
         )
+        history = {
+            (target.binding, target.owner_kind): target
+            for target in lifecycle.state_repository.list_personal_context_link_custody()
+            if target.owner == receipt.binding.owner
+        }
         targets = (
             (canonical.canonical_purge_custody_target(receipt),)
             + interviews.purge_custody_targets(
@@ -56,8 +61,11 @@ def complete_purge_inventory(
                 generation=receipt.binding.linked_generation,
             )
             + tuple(
-                PersonalContextPurgeCustodyTarget(
-                    owner_kind=kind, owner=binding.owner, binding=binding
+                history.get(
+                    (binding, kind),
+                    PersonalContextPurgeCustodyTarget(
+                        owner_kind=kind, owner=binding.owner, binding=binding
+                    ),
                 )
                 for binding in bindings
                 for kind in ("link_integrity", "link_storage")

@@ -123,6 +123,53 @@ Ordinary custody/runtime publication checkpoint TASK-33000.12 is qualified from 
 **Tests:** Transaction rollback/migration, generation jumps, retained-state isolation, missing/tampered receipt key, key-deletion failure and stale owner writes.
 **Status:** In Progress
 
+### Historical Inventory Consumption Unit: TASK-33000.20
+
+**BASE:** `1b7979c694`. **ADR required:** No new ADR; implement accepted
+ADR-190 through the existing Sync owner and inventory. Preserve exact source
+descriptors and all retained bindings; unknown/native stores remain unproved.
+
+**Stage 20.1: Reproduce Missing Coverage**
+**Goal:** Show exact-source omission, retained history loss and foreign aliases.
+**Success Criteria:** Real-owner failures identify the source-to-inventory gap.
+**Tests:** `Tests/Personal_Context/test_purge_inventory.py`.
+**Status:** Complete (seven intended failures in 55.69s).
+
+**Stage 20.2: Consume Authenticated History**
+**Goal:** Authenticate outside SQL, recheck the source snapshot inside owner
+transactions, preserve exact descriptors and close foreign shared aliases.
+**Success Criteria:** All historical owner bindings are covered before cleanup;
+phase transitions cannot rebind sealed custody.
+**Tests:** Inventory, source history and retained/destructive Sync boundaries.
+**Status:** Complete (initial seven regressions pass in 49.92s; two additional
+canonical RED cases reproduce the common-proof gap in 13.45s, and four
+proof/snapshot GREEN cases pass in 33.37s). The existing derived-reference phase
+guard already prevents descriptor substitution; corrected validated controls
+retain that contract without an unnecessary runtime change.
+
+**Stage 20.3: Qualify Checkpoint**
+**Goal:** Focused regressions, one independent review and scoped static/security
+checks, followed by normal local commits.
+**Success Criteria:** No new touched-scope findings; parent gates remain honest.
+**Tests:** Targeted pytest, Ruff, Bandit, format, compile and whitespace.
+**Status:** In Progress (qualification complete: 402 selected tests passed;
+normal scoped source commit and tracking closeout remain).
+
+Final candidate: five owner/source/verifier modules 206 passed in 924.29s;
+four Sync/link callers 196 passed in 298.01s. Both exit 0, no pytest warnings,
+no full suite. One independent review/one P1 reproduced and fixed in the common
+verifier; no second clean review. Four touched Python files compile; Ruff 3/3,
+runtime Bandit 4/4 and test Bandit 0/0 current/BASE introduce no findings/errors.
+B101 excluded only tests. Inventory/journal/tests format clean; inherited Sync
+formatting remains unchanged; whitespace passes. Artifacts:
+`/private/tmp/chatbook-history-inventory-final-{owners,sync}.log`,
+`-final-owners-coverage.json`, `-static-qualification.json`, `-precommit.json`.
+Earlier 60/196 caller runs preceded the shared-verifier fix and are diagnostic,
+not final qualification. Exact runtime bytes are frozen for the scoped commit.
+
+Cleanup composition/runtime retirement, dispatch leases, recovery/ACK/Settings
+and actual-peer qualification remain required. This unit is not rollout proof.
+
 ### Historical Link Custody Unit: TASK-33000.19
 
 **BASE:** `40d66a7e18`. Record content-free ordinary integrity/storage custody in the existing fixed Sync registry before activation, using independently addressed receipt material and a separate source format/AAD. Preserve history across mutable link changes. Native origins remain explicitly unbound; legacy links are not retrospectively adopted. Inventory consumption and owner cleanup composition are not included in this checkpoint.

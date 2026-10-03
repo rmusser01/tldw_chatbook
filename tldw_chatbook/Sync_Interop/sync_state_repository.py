@@ -8,7 +8,7 @@ import sqlite3
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping
@@ -752,21 +752,30 @@ class SyncStateRepository(BaseDB):
         source proof; it is not inferred from the mutable latest-link row.
         """
 
+        return self._link_custody_snapshot()[1]
+
+    @staticmethod
+    def _link_custody_rows(conn: sqlite3.Connection) -> tuple[dict[str, Any], ...]:
+        if conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 10:
+            return ()
+        return tuple(
+            dict(row)
+            for row in conn.execute(
+                "SELECT * FROM personal_context_link_custody ORDER BY binding_id, owner_kind"
+            )
+        )
+
+    def _link_custody_snapshot(
+        self,
+    ) -> tuple[
+        tuple[dict[str, Any], ...], tuple[PersonalContextPurgeCustodyTarget, ...]
+    ]:
+        """Close the source reader before authenticating every historical origin."""
         custody = self._require_purge_custody()
         with self._purge_discovery_transaction(
             existing_only=True, expected_identity=None
         ) as conn:
-            if (
-                conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
-                == 10
-            ):
-                return ()
-            rows = [
-                dict(row)
-                for row in conn.execute(
-                    "SELECT * FROM personal_context_link_custody ORDER BY binding_id, owner_kind"
-                )
-            ]
+            rows = self._link_custody_rows(conn)
         targets = []
         for row in rows:
             try:
@@ -793,7 +802,43 @@ class SyncStateRepository(BaseDB):
                 RecursionError,
             ):
                 raise PurgeJournalError() from None
-        return tuple(targets)
+        return rows, tuple(targets)
+
+    @staticmethod
+    def _require_purge_history_coverage(
+        journal: PersonalContextPurgeJournal,
+        history: tuple[PersonalContextPurgeCustodyTarget, ...],
+        bindings: set[PersonalContextPurgeBinding],
+        *,
+        require_targets: bool,
+    ) -> None:
+        """History proves exact targets and closes foreign non-profile aliases."""
+        owner = journal.receipt.binding.owner
+        for source in history:
+            binding = source.binding
+            if binding is None:
+                raise PurgeJournalError()
+            if source.owner == owner:
+                if binding not in bindings or (
+                    require_targets
+                    and not any(
+                        replace(source, deleted=target.deleted) == target
+                        for target in journal.custody_targets
+                    )
+                ):
+                    raise PurgeJournalError()
+                continue
+            for retained in bindings:
+                if (
+                    binding.server_profile_id == retained.server_profile_id
+                    and binding.dataset_id == retained.dataset_id
+                    and (
+                        binding.authenticated_principal_id
+                        == retained.authenticated_principal_id
+                        or binding.device_id == retained.device_id
+                    )
+                ):
+                    raise PurgeJournalError()
 
     def _record_personal_context_link_custody(
         self, target: PersonalContextPurgeCustodyTarget
@@ -1128,6 +1173,7 @@ class SyncStateRepository(BaseDB):
     ) -> None:
         custody = self._require_purge_custody()
         next_journal = custody.open(sealed_journal, binding=receipt.binding)
+        history_rows, history = self._link_custody_snapshot()
         rows, _fences = self._purge_snapshot()
         item = rows.get(purge_binding_digest(receipt.binding))
         if item is None:
@@ -1177,6 +1223,8 @@ class SyncStateRepository(BaseDB):
         with self._purge_control_transaction() as conn:
             self._require_snapshot_unchanged(conn, previous["binding_id"], previous)
             self._require_owner_fence(conn, receipt)
+            if self._link_custody_rows(conn) != history_rows:
+                raise PurgeJournalError()
             owner = receipt.binding.owner
             owner_rows = {
                 key: raw
@@ -1232,6 +1280,9 @@ class SyncStateRepository(BaseDB):
                 for target in next_journal.custody_targets
                 if target.binding is not None
             }
+            self._require_purge_history_coverage(
+                next_journal, history, authenticated_bindings, require_targets=True
+            )
             if not required_bindings <= authenticated_bindings:
                 raise PurgeJournalError()
             authenticated_scopes = {_purge_bound_scope(receipt.binding)} | {
@@ -1299,6 +1350,7 @@ class SyncStateRepository(BaseDB):
                 require_inventory=not inventory_only,
             )
             rows, _fences = self._purge_snapshot(existing_only=True)
+            history_rows, history = self._link_custody_snapshot()
             previous, authenticated = rows[purge_binding_digest(receipt.binding)]
             if authenticated != journal:
                 raise PurgeJournalError()
@@ -1312,6 +1364,8 @@ class SyncStateRepository(BaseDB):
             with transaction as conn:
                 self._require_snapshot_unchanged(conn, previous["binding_id"], previous)
                 self._require_owner_fence(conn, receipt)
+                if self._link_custody_rows(conn) != history_rows:
+                    raise PurgeJournalError()
                 owner = receipt.binding.owner
                 owner_rows = {
                     key: raw
@@ -1336,17 +1390,28 @@ class SyncStateRepository(BaseDB):
                     # Only sealed control records prove retained custody identity.
                     # Raw link/envelope metadata below can refuse coverage, not
                     # manufacture targets for an unproved binding.
-                    bindings = {
-                        known.receipt.binding
-                        for _raw, known in rows.values()
-                        if known.receipt.binding.owner == owner
-                    } | {
-                        target.binding
-                        for _raw, known in rows.values()
-                        if known.receipt.binding.owner == owner
-                        for target in known.custody_targets
-                        if target.binding is not None
-                    }
+                    bindings = (
+                        {
+                            known.receipt.binding
+                            for _raw, known in rows.values()
+                            if known.receipt.binding.owner == owner
+                        }
+                        | {
+                            target.binding
+                            for _raw, known in rows.values()
+                            if known.receipt.binding.owner == owner
+                            for target in known.custody_targets
+                            if target.binding is not None
+                        }
+                        | {
+                            target.binding
+                            for target in history
+                            if target.owner == owner and target.binding is not None
+                        }
+                    )
+                self._require_purge_history_coverage(
+                    journal, history, bindings, require_targets=not inventory_only
+                )
                 for row in conn.execute(
                     "SELECT * FROM personal_context_link_state WHERE profile_id = ?",
                     (owner.profile_id,),
@@ -1360,11 +1425,16 @@ class SyncStateRepository(BaseDB):
                         (owner.canonical_db_path, owner.profile_id),
                     )
                 }
-                if scopes != {_purge_bound_scope(binding) for binding in bindings}:
+                authenticated_scopes = {
+                    _purge_bound_scope(binding) for binding in bindings
+                }
+                if not scopes <= authenticated_scopes or (
+                    not inventory_only and scopes != authenticated_scopes
+                ):
                     raise PurgeJournalError()
                 # Routed owner copies outside the inventoried peers must not be
                 # silently omitted just because their old link row is gone.
-                known_scopes = {scope[2:5] for scope in scopes}
+                known_scopes = {scope[2:5] for scope in authenticated_scopes}
                 # Surviving owner provenance can outlive its link/outbox row.
                 # It closes uncovered scopes, never derives a binding/key target.
                 for sql in (

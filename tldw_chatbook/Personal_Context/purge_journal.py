@@ -346,6 +346,14 @@ class PurgeJournalVerifier:
                 }
                 if matched.inventory_complete and not retained <= inventoried:
                     raise PurgeJournalError()
+                if matched.inventory_complete:
+                    state = self._lifecycle.state_repository
+                    state._require_purge_history_coverage(
+                        matched,
+                        state.list_personal_context_link_custody(),
+                        inventoried,
+                        require_targets=True,
+                    )
                 return matched
             except (
                 ProfileLockedError,
