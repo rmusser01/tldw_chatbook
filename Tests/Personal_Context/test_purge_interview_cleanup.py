@@ -595,7 +595,7 @@ def test_control_commit_failure_is_retryable_without_losing_key_inventory(
     monkeypatch.setattr(
         recovery,
         "_connect",
-        lambda: FaultConnection(original(), state, failure=failure),
+        lambda **kwargs: FaultConnection(original(**kwargs), state, failure=failure),
     )
     with pytest.raises((ProfileLockedError, sqlite3.OperationalError)):
         recovery.fence_server_purge(journal=committed)

@@ -445,7 +445,7 @@ class InterviewDraftRepository:
     @contextmanager
     def _purge_transaction(
         self, journal: PersonalContextPurgeJournal
-    ) -> Iterator[sqlite3.Connection]:
+    ) -> Iterator[sqlite3.Connection | None]:
         if (
             not self._purge_recovery_only
             or not isinstance(journal, PersonalContextPurgeJournal)
@@ -473,11 +473,24 @@ class InterviewDraftRepository:
                         session_id=target.session_id,
                         purge=True,
                     )
-            with closing(self._connect()) as connection:
+            try:
+                self._path.lstat()
+            except FileNotFoundError:
+                if any(t.owner_kind == "interview" for t in journal.custody_targets):
+                    raise PurgeJournalError() from None
+                for suffix in ("-wal", "-shm", "-journal"):
+                    try:
+                        self._path.with_name(self._path.name + suffix).lstat()
+                    except FileNotFoundError:
+                        continue
+                    raise PurgeJournalError() from None
+                yield None
+                return
+            with closing(self._connect(must_exist=True)) as connection:
                 self._set_full_durability(connection)
                 connection.execute("BEGIN IMMEDIATE")
                 try:
-                    self._ensure_schema(connection, migrate=False)
+                    self._check_schema(connection)
                     rows = connection.execute(
                         "SELECT * FROM interview_drafts"
                     ).fetchall()
@@ -498,6 +511,16 @@ class InterviewDraftRepository:
                             )
                         ):
                             raise PurgeJournalError()
+                        if row["session_id"] in targets and (
+                            row["owner_db_path"],
+                            row["owner_profile_id"],
+                            row["owner_generation"],
+                        ) != (
+                            self._owner.canonical_db_path,
+                            self._owner.profile_id,
+                            journal.receipt.binding.linked_generation,
+                        ):
+                            raise PurgeJournalError()
                         if (row["owner_db_path"], row["owner_profile_id"]) == (
                             self._owner.canonical_db_path,
                             self._owner.profile_id,
@@ -511,11 +534,25 @@ class InterviewDraftRepository:
                                 != (target.key_reference, target.key_protector_id)
                             ):
                                 raise PurgeJournalError()
+                    fence = connection.execute(
+                        "SELECT owner_db_path, owner_profile_id, source_generation, "
+                        "target_generation, journal_identity FROM interview_draft_purge_fence "
+                        "WHERE singleton = 1"
+                    ).fetchone()
+                    if fence is not None and tuple(fence) != self._purge_identity(
+                        journal
+                    ):
+                        raise PurgeJournalError()
                     yield connection
                     connection.commit()
                 except BaseException:
                     connection.rollback()
                     raise
+
+    def preflight_server_purge(self, *, journal: PersonalContextPurgeJournal) -> None:
+        """Check the selected existing store without content-key loads or repair."""
+        with self._purge_transaction(journal):
+            pass
 
     def purge_custody_targets(
         self, *, owner: PersonalContextOwner, generation: int | None = None
@@ -594,6 +631,8 @@ class InterviewDraftRepository:
 
     def fence_server_purge(self, *, journal: PersonalContextPurgeJournal) -> None:
         with self._purge_transaction(journal) as connection:
+            if connection is None:
+                return
             expected = self._purge_identity(journal)
             row = connection.execute(
                 "SELECT owner_db_path, owner_profile_id, source_generation, "
@@ -619,66 +658,21 @@ class InterviewDraftRepository:
     def _destroy_server_purge_drafts(
         self, *, journal: PersonalContextPurgeJournal
     ) -> None:
+        expected = self._purge_identity(journal)
+        inventoried = {
+            target.session_id
+            for target in journal.custody_targets
+            if target.owner_kind == "interview" and target.owner == self._owner
+        }
         with self._purge_transaction(journal) as connection:
-            expected = self._purge_identity(journal)
-            fence = connection.execute(
-                "SELECT owner_db_path, owner_profile_id, source_generation, "
-                "target_generation, journal_identity FROM interview_draft_purge_fence "
-                "WHERE singleton = 1"
-            ).fetchone()
-            if fence is None or tuple(fence) != expected:
-                raise PurgeJournalError()
-            rows = connection.execute(
-                "SELECT session_id, owner_db_path, owner_profile_id, owner_generation "
-                "FROM interview_drafts ORDER BY session_id"
-            ).fetchall()
-            if any(
-                any(
-                    row[name] is None
-                    for name in (
-                        "owner_db_path",
-                        "owner_profile_id",
-                        "owner_generation",
-                    )
-                )
-                for row in rows
-            ):
-                raise PurgeJournalError()
-            if any(
-                row["owner_db_path"] == expected[0]
-                and row["owner_profile_id"] == expected[1]
-                and row["owner_generation"] != expected[2]
-                for row in rows
-            ):
-                raise PurgeJournalError()
-            owned = tuple(
-                row["session_id"]
-                for row in rows
-                if (
-                    row["owner_db_path"],
-                    row["owner_profile_id"],
-                    row["owner_generation"],
-                )
-                == expected[:3]
-            )
-            inventoried = {
-                target.session_id
-                for target in journal.custody_targets
-                if target.owner_kind == "interview" and target.owner == self._owner
-            }
-            if any(
-                row["session_id"] in inventoried
-                and (
-                    row["owner_db_path"],
-                    row["owner_profile_id"],
-                    row["owner_generation"],
-                )
-                != expected[:3]
-                for row in rows
-            ):
-                raise PurgeJournalError()
-            if not set(owned) <= inventoried:
-                raise PurgeJournalError()
+            if connection is not None:
+                fence = connection.execute(
+                    "SELECT owner_db_path, owner_profile_id, source_generation, "
+                    "target_generation, journal_identity FROM interview_draft_purge_fence "
+                    "WHERE singleton = 1"
+                ).fetchone()
+                if fence is None or tuple(fence) != expected:
+                    raise PurgeJournalError()
         for session_id in sorted(inventoried):
             target = next(
                 target
@@ -693,6 +687,8 @@ class InterviewDraftRepository:
             )
             self._protector.delete(target.key_reference)
             with self._purge_transaction(journal) as connection:
+                if connection is None:
+                    raise PurgeJournalError()
                 connection.execute(
                     "DELETE FROM interview_drafts WHERE session_id = ? AND "
                     "owner_db_path = ? AND owner_profile_id = ? AND owner_generation = ?",

@@ -123,6 +123,54 @@ Ordinary custody/runtime publication checkpoint TASK-33000.12 is qualified from 
 **Tests:** Transaction rollback/migration, generation jumps, retained-state isolation, missing/tampered receipt key, key-deletion failure and stale owner writes.
 **Status:** In Progress
 
+### Local Owner Composition Unit: TASK-33000.21
+
+**BASE:** `7aa713af45577ff3a11a52bcc2a195956d654612`.
+**ADR required:** No new ADR; direct accepted ADR-190 implementation through
+existing owner/verifier/lifecycle/custody APIs. The planned purge service module
+starts with a synchronous local cleanup boundary, not network/ACK composition.
+
+**Stage 21.1: Prove Composition Requirements**
+**Goal:** Real temporary canonical/draft/Sync/custody/runtime owners expose the
+missing composition and cache-retirement contract.
+**Success Criteria:** Intended RED failures precede runtime code/root fixes.
+**Tests:** `Tests/Personal_Context/test_purge_owner_composition.py`.
+**Status:** Complete (missing-module RED in 8.03s; retained key-cache RED in
+17.21s; actual authenticated bound identity fixes the latter).
+
+**Stage 21.2: Execute Existing Owners**
+**Goal:** Preflight all custody before erasure; retire explicitly owned caches;
+checkpoint owner success and exact key confirmations under lifecycle admission.
+**Success Criteria:** Interrupted phases converge without key recreation or
+unrelated losses; unknown/native custody remains unproved; terminal recovery
+uses control-only proof.
+**Tests:** Real-owner phases, failed/lost key checkpoints, native/legacy refusal,
+unrelated keys/runtime and SQL-free serialized custody.
+**Status:** Complete. Eight initial GREEN in 101.01s; seven controls in 78.47s.
+Independent review's draft preflight/no-create and retained/ambiguous-cache gaps
+were reproduced with real owners (two RED cases each), then fixed at shared
+owner boundaries. Draft/passphrase GREEN: four in 52.34s; cache/terminal GREEN:
+three in 44.69s; six further recovery/isolation controls in 99.71s.
+
+**Stage 21.3: Qualify Local Boundary**
+**Goal:** One independent review, targeted regression/security/static checks and
+normal local scoped commits.
+**Success Criteria:** No new touched-scope findings; parent remains incomplete.
+**Tests:** Selected owner/inventory/Sync callers, Ruff, Bandit, compile/format.
+**Status:** In Progress (verification complete, scoped commits pending). One
+independent review completed and closed; one fix pass, no second clean-review
+claim. Four Python files compile/parse/format; Ruff 3/3, runtime Bandit 5/5 and
+test Bandit 4/4 current/BASE (B101 tests only), no new findings/errors. Final
+132 targeted passes: 27 composition in 416.24s, 105 draft-owner/custody/ordinary
+draft regressions in 571.98s; both exit 0, no pytest warnings. The existing fault
+opener double now forwards the already-supported `must_exist` flag; four fault
+cases passed in 37.21s with original assertions retained. New cleanup function
+coverage is 88%, not repository coverage; no full sweep.
+
+Production app/control wiring, dispatch leases, recovery/ACK/Settings and actual
+peer evidence remain required. This boundary cannot send ACK or perform Sync;
+it is not a production native-route or complete purge/parity claim.
+
 ### Historical Inventory Consumption Unit: TASK-33000.20
 
 **BASE:** `1b7979c694`. **ADR required:** No new ADR; implement accepted
