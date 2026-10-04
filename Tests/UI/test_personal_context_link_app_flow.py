@@ -509,10 +509,11 @@ def test_lazy_runtime_repairs_exact_v7_complete_marker_before_enabling_sync(
         ),
     )
     with sqlite3.connect(profile_db) as connection:
-        # Simulate actual v7, not v9 tables with only a downgraded schema marker.
+        # Simulate actual v7, not current tables with a downgraded schema marker.
         for name in _canonical_purge_triggers():
             connection.execute(f"DROP TRIGGER {name}")
         connection.execute("DROP TABLE canonical_purge_fence")
+        connection.execute("DROP TABLE canonical_key_custody")
         connection.execute(
             "INSERT INTO first_link_freeze VALUES (1, ?, ?, ?, ?, ?, ?)",
             (

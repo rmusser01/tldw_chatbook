@@ -56,20 +56,29 @@ def build_server_parity_state_repositories(
     data_dir: str | Path,
     client_id: str,
     local_notifications_db: ClientNotificationsDB,
+    sync_state_repository: SyncStateRepository | None = None,
 ) -> ServerParityStateRepositories:
     selected_data_dir = lexical_path(data_dir)
     verify_trusted_directory(
         selected_data_dir,
         allow_shared_sticky=False,
     )
+    expected_sync_path = selected_data_dir / SYNC_STATE_DB_FILENAME
+    if sync_state_repository is not None and (
+        not isinstance(sync_state_repository, SyncStateRepository)
+        or not sync_state_repository.is_durable
+        or lexical_path(sync_state_repository.db_path) != expected_sync_path
+    ):
+        raise ValueError("sync_state_owner_invalid")
     return ServerParityStateRepositories(
         local_notifications_db=local_notifications_db,
         event_state_repository=EventStateRepository(
             selected_data_dir / EVENT_STATE_DB_FILENAME,
             client_id,
         ),
-        sync_state_repository=SyncStateRepository(
-            selected_data_dir / SYNC_STATE_DB_FILENAME,
-            client_id,
+        sync_state_repository=(
+            sync_state_repository
+            if sync_state_repository is not None
+            else SyncStateRepository(expected_sync_path, client_id)
         ),
     )

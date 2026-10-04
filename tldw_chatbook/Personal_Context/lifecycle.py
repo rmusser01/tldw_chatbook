@@ -301,13 +301,14 @@ class PersonalContextLifecycle:
                     raise cancellation
 
     def committed_records(
-        self, owner: PersonalContextOwner
+        self, owner: PersonalContextOwner, *, installation_only: bool = False
     ) -> tuple[PersonalContextPurgeJournalRecord, ...]:
         """Authenticate existing path-first discovery, never creating a registry.
 
         SQL and atomic fence verification stay in the SyncState owner. Pin the
         private registry across discovery to detect namespace replacement. No
-        reader transaction spans key custody I/O.
+        reader transaction spans key custody I/O. Installation-only callers also
+        refuse authenticated records outside this fixed canonical path.
         """
 
         self._lock_path(owner)
@@ -315,12 +316,16 @@ class PersonalContextLifecycle:
         with guard.readers_lock:
             shared = _holder() in guard.readers
         if shared:
-            return self._committed_records_under_guard(owner)
+            return self._committed_records_under_guard(
+                owner, installation_only=installation_only
+            )
         with self.mutation(owner):
-            return self._committed_records_under_guard(owner)
+            return self._committed_records_under_guard(
+                owner, installation_only=installation_only
+            )
 
     def _committed_records_under_guard(
-        self, owner: PersonalContextOwner
+        self, owner: PersonalContextOwner, *, installation_only: bool = False
     ) -> tuple[PersonalContextPurgeJournalRecord, ...]:
         """Read existing control state under an already-held cooperating OS lock."""
         try:
@@ -335,6 +340,7 @@ class PersonalContextLifecycle:
                     owner=owner,
                     existing_only=True,
                     expected_identity=pinned_identity,
+                    installation_only=installation_only,
                 )
                 if _identity(pinned_identity) != _identity(
                     os.stat(path, follow_symlinks=False)

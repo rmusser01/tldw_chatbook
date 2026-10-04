@@ -45,6 +45,58 @@ def test_server_parity_state_builder_requires_existing_local_notifications_db(tm
         )
 
 
+def test_server_parity_state_builder_reuses_original_durable_sync_owner(tmp_path):
+    local_notifications = ClientNotificationsDB(":memory:")
+    state = SyncStateRepository(tmp_path / "tldw_chatbook_sync_state.db")
+    try:
+        bundle = build_server_parity_state_repositories(
+            data_dir=tmp_path,
+            client_id="test-client",
+            local_notifications_db=local_notifications,
+            sync_state_repository=state,
+        )
+        try:
+            assert bundle.sync_state_repository is state
+            assert bundle.local_notifications_db is local_notifications
+        finally:
+            bundle.close()
+    finally:
+        state.close()
+        local_notifications.close()
+
+
+@pytest.mark.parametrize("source", ["memory", "foreign", "non_owner"])
+def test_server_parity_state_builder_refuses_invalid_injected_sync_before_io(
+    tmp_path, source
+):
+    local_notifications = ClientNotificationsDB(":memory:")
+    state = (
+        object()
+        if source == "non_owner"
+        else SyncStateRepository(
+            ":memory:" if source == "memory" else tmp_path / "foreign.db"
+        )
+    )
+    try:
+        with (
+            patch(
+                "tldw_chatbook.runtime_policy.server_parity_state.EventStateRepository",
+                side_effect=AssertionError("invalid owner reached event construction"),
+            ),
+            pytest.raises(ValueError, match="sync_state_owner_invalid"),
+        ):
+            build_server_parity_state_repositories(
+                data_dir=tmp_path,
+                client_id="test-client",
+                local_notifications_db=local_notifications,
+                sync_state_repository=state,
+            )
+    finally:
+        if isinstance(state, SyncStateRepository):
+            state.close()
+        local_notifications.close()
+
+
 def test_server_parity_state_builder_requires_existing_data_directory(tmp_path: Path):
     local_notifications = ClientNotificationsDB(":memory:")
     missing = tmp_path / "missing"

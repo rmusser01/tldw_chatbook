@@ -882,6 +882,22 @@ implied; Stages2/3 remain In Progress and4 Not Started, Syncv0/.31 unchanged.
 Next app composition has its own reviewed plan TASK-33000.38 and remains
 planning-only until this dependency closes.
 
+TASK-33000.38 has now executed that reviewed plan on dependency tracking BASE
+`0f5651d629de646dd5063c84b9fc1444389e82b6`. Installation-first discovery shares
+the original protected durable state before real Sync constructors; a separate
+keyless control factory checks authenticated receipt/live-custody binding and
+original source currentness. Foreign/corrupt discovery additionally vetoes the
+ordinary getter, including cached and explicit-retry paths. Complete unmounted
+constructor tests observe actual ordering and creator-native retirement, with
+credential/content/client attempts ledgered. Runtime and focused test reviews
+Approved after reproduced repairs. Four named frozen targeted runs qualify 342
+unique cases (47/81/81/133), no errors/failures/skips/warnings; all 71 input hashes
+match before/after/current. Passing-only changed executable coverage156/173
+(90.2%); 17 uncovered lines are enumerated in the child plan. Nine-file static
+checks introduce no BASE-relative Ruff/Bandit findings; changed format and
+whitespace clean. Normal commits and child closeout remain pending.
+Canonical F9 actions, actual-peer/native custody and rollout gates remain open.
+
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
 - Modify: `tldw_chatbook/app.py`, `tldw_chatbook/Sync_Interop/local_first_sync_service.py` (composition and ordinary runtime fence checks only).

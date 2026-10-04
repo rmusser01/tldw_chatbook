@@ -1012,11 +1012,13 @@ class SyncStateRepository(BaseDB):
         owner: PersonalContextOwner,
         existing_only: bool = False,
         expected_identity: os.stat_result | None = None,
+        installation_only: bool = False,
     ) -> tuple[PersonalContextPurgeJournalRecord, ...]:
         """Discover all profiles/bindings at the installation, never selected peer.
 
         Validate the whole control index before filtering so corrupt index paths
         cannot hide an old receipt. Custody I/O runs after retiring SQL readers.
+        Installation-only discovery additionally refuses valid foreign paths.
         """
 
         if not isinstance(owner, PersonalContextOwner):
@@ -1024,6 +1026,11 @@ class SyncStateRepository(BaseDB):
         rows, _fences = self._purge_snapshot(
             existing_only=existing_only, expected_identity=expected_identity
         )
+        if installation_only and any(
+            journal.receipt.binding.owner.canonical_db_path != owner.canonical_db_path
+            for _row, journal in rows.values()
+        ):
+            raise PurgeJournalError()
         return tuple(
             PersonalContextPurgeJournalRecord(
                 journal.receipt.binding, row["sealed_journal"]
