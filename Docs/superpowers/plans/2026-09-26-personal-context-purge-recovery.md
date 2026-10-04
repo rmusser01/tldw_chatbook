@@ -895,7 +895,12 @@ unique cases (47/81/81/133), no errors/failures/skips/warnings; all 71 input has
 match before/after/current. Passing-only changed executable coverage156/173
 (90.2%); 17 uncovered lines are enumerated in the child plan. Nine-file static
 checks introduce no BASE-relative Ruff/Bandit findings; changed format and
-whitespace clean. Normal commits and child closeout remain pending.
+whitespace clean. Normal 13-file source commit
+`d8d06e712aca9f8be55229f04fe552b8f3e84805` is verified with unchanged post-source
+input custody/static and BASE-to-HEAD whitespace. Tracking-only child Done/all
+five criteria and parent-open readbacks accompany the closeout; no runtime/test
+changes there. The next unit is canonical F9 Check/Finish integration and finite
+worker visit/server/account guards, not ordinary runtime restoration.
 Canonical F9 actions, actual-peer/native custody and rollout gates remain open.
 
 **Files:**

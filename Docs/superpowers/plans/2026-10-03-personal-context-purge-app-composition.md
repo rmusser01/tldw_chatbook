@@ -208,7 +208,7 @@ inputs; no new BASE-relative static/security findings; normal local commits.
 **Tests**: New app module; existing parity, fenced bootstrap/registry and relevant
 first-link app tests. Add targeted coordinator controls only if its contract is
 affected. No full repository sweep without explicit opt-in.
-**Status**: In Progress
+**Status**: Complete
 
 - [x] Independent runtime and focused test reviews; verify findings before one
       repair pass and narrow re-review, preserving earlier failed evidence.
@@ -270,10 +270,17 @@ Static `/private/tmp/chatbook38-static-final.json`: nine files compile/parse and
 changed-range/new-file format clean; Ruff489/497 inherited, runtime Bandit32/32,
 tests0/0 with assertion-only B101 exclusion; new0/errors0. BASE-relative whitespace
 clean. No hashed source/test/config/driver edits after the final freeze.
-Normal source and tracking commits/current-custody readbacks remain pending.
-- [ ] Normal source commit with task/plan evidence, followed by tracking-only
+Normal source commit `d8d06e712aca9f8be55229f04fe552b8f3e84805` contains the
+13 explicitly staged source/test/plan/task files. Post-source input manifest is
+byte-identical to precommit and qualifying evidence; static post-source report
+equals final/precommit, and BASE-to-HEAD whitespace is clean. No runtime/test
+edits in the tracking-only closeout. Child Done/all five criteria and parent
+In Progress/open-gate readbacks accompany it; exact tracking SHA is recorded in
+the ignored execution ledger after commit. Inherited shared Git gc/unreachable
+object warnings were left untouched; no housekeeping or hook bypass.
+- [x] Normal source commit with task/plan evidence, followed by tracking-only
       task completion and parent-open readbacks. Keep accepted historical plan.
-- [ ] Record exact source/tracking SHAs and post-commit input custody; no push,
+- [x] Record exact source/tracking SHAs and post-commit input custody; no push,
       PR, merge, GC or deletion of foreign plans/worktrees.
 
 ## Remaining Gates
