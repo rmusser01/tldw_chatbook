@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import os
 from contextlib import ExitStack, contextmanager
@@ -42,8 +43,10 @@ def _bootstrap_attention_safe_blockers(blockers: tuple[str, ...]) -> bool:
     )
 
 if TYPE_CHECKING:
+    from ..Personal_Context.purge_journal import PurgeJournalVerifier
     from ..Personal_Context.purge_models import (
         PersonalContextPurgeBinding,
+        PersonalContextPurgeJournal,
         PersonalContextPurgeReceipt,
     )
     from ..tldw_api import ClientChangesPayload, SyncV2Envelope, TLDWAPIClient
@@ -1137,10 +1140,10 @@ class ServerSyncService:
 
         return await self._pull_v2_envelopes(**kwargs)
 
-    def _capture_purge_context(
+    def _capture_purge_peer(
         self, binding: PersonalContextPurgeBinding
     ) -> tuple[Any, ...]:
-        """Bind one request to observed authentication and the exact stored link.
+        """Capture current authentication without treating a link row as proof.
 
         Static clients and missing runtime observations are not peer/account proof.
         Runtime revision catches a selection switch even when it switches back.
@@ -1183,6 +1186,24 @@ class ServerSyncService:
             or (client.token if bearer else client.bearer_token) is not None
         ):
             raise ValueError("personal_context_purge_peer_mismatch")
+        identity = (
+            context.active_server_id,
+            context.base_url,
+            context.auth_method,
+            context.credential_source,
+            hashlib.sha256((context.auth_token or "").encode("utf-8")).hexdigest(),
+            tuple(sorted(context.server_headers.items())),
+        )
+        if snapshot() != (state, revision):
+            raise ValueError("personal_context_purge_context_changed")
+        return client, state, revision, identity
+
+    def _capture_purge_context(
+        self, binding: PersonalContextPurgeBinding
+    ) -> tuple[Any, ...]:
+        """Require the original exact live link for ordinary control transport."""
+
+        peer = self._capture_purge_peer(binding)
         link = self.state_repository.get_personal_context_link_state(
             server_profile_id=binding.server_profile_id,
             authenticated_principal_id=binding.authenticated_principal_id,
@@ -1207,17 +1228,9 @@ class ServerSyncService:
             or any(link.get(name) != value for name, value in expected.items())
         ):
             raise ValueError("personal_context_purge_link_mismatch")
-        identity = (
-            context.active_server_id,
-            context.base_url,
-            context.auth_method,
-            context.credential_source,
-            hashlib.sha256((context.auth_token or "").encode("utf-8")).hexdigest(),
-            tuple(sorted(context.server_headers.items())),
-        )
-        if snapshot() != (state, revision):
+        if self.client_provider.runtime_context.snapshot() != peer[1:3]:
             raise ValueError("personal_context_purge_context_changed")
-        return client, state, revision, identity, link
+        return (*peer, link)
 
     @_sync_call
     async def _pull_v2_personal_context_purge(
@@ -1282,15 +1295,157 @@ class ServerSyncService:
         recovery coordinator supplies proof of every owner's completed cleanup.
         """
 
+        self._enforce("sync.v2.push.server")
+        binding = receipt.binding
+        captured = self._capture_purge_context(binding)
+        response = await self._send_personal_context_purge_ack(
+            client=captured[0], receipt=receipt, applied_at=applied_at
+        )
+        self._enforce("sync.v2.push.server")
+        if self._capture_purge_context(binding) != captured:
+            raise ValueError("personal_context_purge_context_changed")
+        return response
+
+    def _require_purge_ack_sources(
+        self, journal_verifier: PurgeJournalVerifier, sources: tuple[Any, ...]
+    ) -> None:
+        """Never replace the captured service or independently protected proof."""
+
+        current = (
+            self.state_repository,
+            journal_verifier._lifecycle,
+            journal_verifier._lifecycle.state_repository,
+            journal_verifier._protector,
+        )
+        if (
+            any(
+                now is not original
+                for now, original in zip(current, sources[:4], strict=True)
+            )
+            or current[2]._require_purge_custody() is not sources[4]
+        ):
+            raise ValueError("personal_context_purge_context_changed")
+
+    async def _committed_purge_ack_journal(
+        self,
+        receipt: PersonalContextPurgeReceipt,
+        journal_verifier: PurgeJournalVerifier,
+        sources: tuple[Any, ...],
+    ) -> PersonalContextPurgeJournal:
+        """Settle original creator-owned proof reads through repeated cancellation."""
+
+        def verify() -> PersonalContextPurgeJournal:
+            self._require_purge_ack_sources(journal_verifier, sources)
+            return journal_verifier.require_committed(
+                receipt, allowed_phases=("keys_removed", "acknowledged")
+            )
+
+        work = asyncio.get_running_loop().run_in_executor(
+            None, contextvars.copy_context().run, verify
+        )
+        cancellation = None
+        while not work.done():
+            try:
+                await asyncio.shield(work)
+            except asyncio.CancelledError as error:
+                cancellation = cancellation or error
+            except Exception:  # noqa: BLE001 - settled failure propagates below
+                break
+        if cancellation is not None:
+            work.exception()
+            raise cancellation
+        return work.result()
+
+    @_sync_call
+    async def acknowledge_committed_personal_context_purge(
+        self,
+        *,
+        receipt: PersonalContextPurgeReceipt,
+        journal_verifier: PurgeJournalVerifier,
+    ) -> dict[str, Any]:
+        """ACK exact complete cleanup proof without a mutable link or content key.
+
+        The coordinator owns local acknowledged-phase publication. This method
+        authenticates the existing journal before sending and after settlement;
+        it does not refetch a barrier, recreate state or advance any cursor.
+        """
+
+        from ..Personal_Context.lifecycle import PersonalContextLifecycle
+        from ..Personal_Context.purge_journal import (
+            PurgeJournalError,
+            PurgeJournalVerifier,
+            PurgeReceiptProtector,
+        )
+        from ..Personal_Context.purge_models import PersonalContextPurgeReceipt
+        from .sync_state_repository import SyncStateRepository
+
+        if (
+            not isinstance(receipt, PersonalContextPurgeReceipt)
+            or not isinstance(journal_verifier, PurgeJournalVerifier)
+            or not isinstance(journal_verifier._lifecycle, PersonalContextLifecycle)
+            or not isinstance(journal_verifier._protector, PurgeReceiptProtector)
+            or not isinstance(self.state_repository, SyncStateRepository)
+            or not isinstance(
+                journal_verifier._lifecycle.state_repository, SyncStateRepository
+            )
+            or not self.state_repository.is_durable
+            or self.state_repository.db_path
+            != journal_verifier._lifecycle.state_repository.db_path
+        ):
+            raise PurgeJournalError()
+        custodian = (
+            journal_verifier._lifecycle.state_repository._require_purge_custody()
+        )
+        if journal_verifier._protector is not custodian:
+            raise PurgeJournalError()
+        sources = (
+            self.state_repository,
+            journal_verifier._lifecycle,
+            journal_verifier._lifecycle.state_repository,
+            journal_verifier._protector,
+            custodian,
+        )
+        self._enforce("sync.v2.push.server")
+        peer = self._capture_purge_peer(receipt.binding)
+
+        def require_current() -> None:
+            self._enforce("sync.v2.push.server")
+            self._require_purge_ack_sources(journal_verifier, sources)
+            if self._capture_purge_peer(receipt.binding) != peer:
+                raise ValueError("personal_context_purge_context_changed")
+
+        journal = await self._committed_purge_ack_journal(
+            receipt, journal_verifier, sources
+        )
+        require_current()
+        response = await self._send_personal_context_purge_ack(
+            client=peer[0], receipt=receipt, applied_at=journal.applied_at
+        )
+        require_current()
+        confirmed = await self._committed_purge_ack_journal(
+            receipt, journal_verifier, sources
+        )
+        require_current()
+        if confirmed.applied_at != journal.applied_at:
+            raise PurgeJournalError()
+        return response
+
+    async def _send_personal_context_purge_ack(
+        self,
+        *,
+        client: TLDWAPIClient,
+        receipt: PersonalContextPurgeReceipt,
+        applied_at: str,
+    ) -> dict[str, Any]:
+        """Reuse adapter-one ACK wire and exact echo checks, without admission."""
+
         from ..tldw_api import (
             SyncDeviceAcknowledgmentsRequest,
             SyncDeviceAcknowledgmentsResponse,
             SyncDeviceDomainAckRequest,
         )
 
-        self._enforce("sync.v2.push.server")
         binding = receipt.binding
-        captured = self._capture_purge_context(binding)
         ack = SyncDeviceDomainAckRequest(
             domain="personal_context.purge",
             through_server_sequence=receipt.server_cursor,
@@ -1303,10 +1458,7 @@ class ServerSyncService:
             device_id=binding.device_id,
             domain_acks=[ack],
         )
-        response = await captured[0].acknowledge_sync_v2_device_state(request)
-        self._enforce("sync.v2.push.server")
-        if self._capture_purge_context(binding) != captured:
-            raise ValueError("personal_context_purge_context_changed")
+        response = await client.acknowledge_sync_v2_device_state(request)
         confirmed = SyncDeviceAcknowledgmentsResponse.model_validate(
             self._dump(response)
         )

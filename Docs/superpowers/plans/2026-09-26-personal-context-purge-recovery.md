@@ -824,6 +824,34 @@ Parent Stages2/3 stay In Progress,4 Not Started; .31 unsupported/To Do, Syncv0.
 Next required gate is authenticated control-only recovery composition and
 cleanup-before-ACK, followed by actual F9 worker/action and peer/native rollout.
 
+TASK-33000.36 qualifies the explicit post-cleanup ACK transport from the original
+committed journal rather than deleted mutable links. Genuine lifecycle/receipt
+protector/fixed-registry custodian admission and captured source identities are
+required before worker proof reads and after each await. Original exact cursor,
+adapter1, idempotency key and journal applied_at use the existing wire/echo checks;
+no content-key access, refetch, bootstrap, ordinary Sync, mutable-link recreation
+or local acknowledged-phase publication. Creator-owned native verification
+settles repeated cancellation; no SQL/exclusive purge guard spans HTTP.
+Original cleanup-to-raw-ACK missing-link RED is retained separately from feature
+absence and synthetic unsupported-construction/source-binding conformance RED.
+The latter six negatives reproduced a construction gap missed in the initial
+runtime review, then the narrow typed/custodian repair and actual positives
+passed. Whole-plan/runtime/test repair scopes are independently approved.
+Final49fresh644.27s,144transport25.34s,27originalowners290.59s and163proof47.16s
+qualify383 unique cases across four runs, all38 input hashes frozen/current,
+no pytest warnings/errors/failures/skips. Passing-only changed executable
+coverage67/69=97.1%; mid-sync peer-capture revision failure and defensive
+post-proof applied_at mismatch raises are uncovered, not exercised claims.
+Ruff13/13 inherited, runtime Bandit0/0, tests0/0 B101assertion-only, new0/errors0,
+AST/compile/touched-format/whitespace clean. Erdos final evidence/custody Approved
+with no actionable discrepancies; normal commits/readback pending in the child
+plan. Earlier43/144 partial reports and
+interrupted15-owner exit1/tmpstash setup failure remain unqualified for closeout.
+This is not production recovery composition or complete purge/parity: parent
+Stages2/3 In Progress,4 Not Started; coordinator/ACK-phase persistence, F9,
+actual peer and concrete native custody/rollout gates remain required. Syncv0,
+.31 unsupported/To Do, no full suite/global leak/hidden-hop/native adoption claim.
+
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
 - Modify: `tldw_chatbook/app.py`, `tldw_chatbook/Sync_Interop/local_first_sync_service.py` (composition and ordinary runtime fence checks only).
