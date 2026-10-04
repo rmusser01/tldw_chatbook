@@ -4491,75 +4491,82 @@ class ConsoleProviderGateway:
         if before_adapter is None:
             raise TraceCallPersistenceError()
         admission = await before_adapter()
+        from tldw_chatbook.Personal_Context.repository import physical_dispatch
+
         try:
             with _automatic_generation(prepared, call_signals):
-                _check_automatic_dispatch()
-                stream_context = self._enter_provider_adapter(
-                    admission,
-                    client.stream,
-                    "POST",
-                    request_url,
-                    json=payload,
-                    headers=headers,
-                )
-                stream_exit = contextlib.AsyncExitStack()
-                try:
-                    response = await stream_exit.enter_async_context(stream_context)
-                    response.stream = _CleanupOwnedAsyncByteStream(response.stream)
-                    response.raise_for_status()
-                    async for line in response.aiter_lines():
-                        _check_automatic_dispatch()
-                        if call_signals is not None and line.startswith("data:"):
-                            try:
-                                usage_payload = json.loads(line[5:].strip())
-                            except (ValueError, TypeError):
-                                pass
-                            else:
-                                if isinstance(usage_payload, Mapping):
-                                    _maybe_record_usage(usage_payload, call_signals)
-                        if (
-                            thinking_stream_disposition == "displayable"
-                            or local_structured_thinking
-                        ) and line.startswith("data:"):
-                            try:
-                                structured_payload = json.loads(line[5:].strip())
-                            except (ValueError, TypeError):
-                                structured_payload = None
-                            if isinstance(structured_payload, Mapping):
-                                event = _structured_local_thinking(
-                                    structured_payload,
-                                    provider=provider,
-                                    model=model,
-                                    protocol=protocol,
-                                )
-                                if event is not None:
-                                    received_content = True
-                                    think_splitter = None
-                                    yield event
-                        chunk = self._content_from_sse_line(line)
-                        if chunk:
-                            received_content = True
-                            split = think_splitter.feed(chunk) if think_splitter else None
-                            if split is None:
-                                emitted_content = True
-                                yield chunk
-                                continue
-                            if split.thinking:
-                                yield _local_thinking_delta(
-                                    split.thinking,
-                                    provider=provider,
-                                    model=model,
-                                    protocol=protocol,
-                                )
-                            if split.content:
-                                emitted_content = True
-                                yield split.content
-                finally:
-                    from tldw_chatbook.Chat.stream_stall_watchdog import (
-                        await_stream_cleanup,
+                async with physical_dispatch():
+                    _check_automatic_dispatch()
+                    stream_context = self._enter_provider_adapter(
+                        admission,
+                        client.stream,
+                        "POST",
+                        request_url,
+                        json=payload,
+                        headers=headers,
                     )
+                    stream_exit = contextlib.AsyncExitStack()
+                    try:
+                        response = await stream_exit.enter_async_context(stream_context)
+                        response.stream = _CleanupOwnedAsyncByteStream(response.stream)
+                        response.raise_for_status()
+                        async for line in response.aiter_lines():
+                            _check_automatic_dispatch()
+                            if call_signals is not None and line.startswith("data:"):
+                                try:
+                                    usage_payload = json.loads(line[5:].strip())
+                                except (ValueError, TypeError):
+                                    pass
+                                else:
+                                    if isinstance(usage_payload, Mapping):
+                                        _maybe_record_usage(usage_payload, call_signals)
+                            if (
+                                thinking_stream_disposition == "displayable"
+                                or local_structured_thinking
+                            ) and line.startswith("data:"):
+                                try:
+                                    structured_payload = json.loads(line[5:].strip())
+                                except (ValueError, TypeError):
+                                    structured_payload = None
+                                if isinstance(structured_payload, Mapping):
+                                    event = _structured_local_thinking(
+                                        structured_payload,
+                                        provider=provider,
+                                        model=model,
+                                        protocol=protocol,
+                                    )
+                                    if event is not None:
+                                        received_content = True
+                                        think_splitter = None
+                                        yield event
+                            chunk = self._content_from_sse_line(line)
+                            if chunk:
+                                received_content = True
+                                split = (
+                                    think_splitter.feed(chunk)
+                                    if think_splitter
+                                    else None
+                                )
+                                if split is None:
+                                    emitted_content = True
+                                    yield chunk
+                                    continue
+                                if split.thinking:
+                                    yield _local_thinking_delta(
+                                        split.thinking,
+                                        provider=provider,
+                                        model=model,
+                                        protocol=protocol,
+                                    )
+                                if split.content:
+                                    emitted_content = True
+                                    yield split.content
+                    finally:
+                        from tldw_chatbook.Chat.stream_stall_watchdog import (
+                            await_stream_cleanup,
+                        )
 
-                    await await_stream_cleanup(stream_exit.aclose())
+                        await await_stream_cleanup(stream_exit.aclose())
         except httpx.HTTPError as exc:
             if emitted_content:
                 raise
@@ -4801,28 +4808,22 @@ class ConsoleProviderGateway:
                     admission = await before_adapter()
                 if admission is None:
                     raise TraceCallPersistenceError()
+                from tldw_chatbook.Personal_Context.repository import physical_dispatch
+
                 request_call = (
-                    self._post_without_high_level_http_log if sensitive_request else client.post
-                )
-                request_kwargs = (
-                    {"json_payload": payload, "headers": headers}
+                    self._post_without_high_level_http_log
                     if sensitive_request
-                    else {"json": payload, "headers": headers}
+                    else self._post_with_owned_cleanup
                 )
+                request_kwargs = {"json_payload": payload, "headers": headers}
                 if request_timeout is not None:
                     request_kwargs["timeout"] = request_timeout
-                if sensitive_request:
+                async with physical_dispatch():
+                    _check_automatic_dispatch()
                     response = await self._enter_provider_adapter(
                         admission,
                         request_call,
                         client,
-                        request_url,
-                        **request_kwargs,
-                    )
-                else:
-                    response = await self._enter_provider_adapter(
-                        admission,
-                        request_call,
                         request_url,
                         **request_kwargs,
                     )
@@ -4866,6 +4867,31 @@ class ConsoleProviderGateway:
         finally:
             if call_signals is not None:
                 call_signals.close_usage_call()
+
+    @staticmethod
+    @_provider_recovery.unqualified
+    async def _post_with_owned_cleanup(
+        client: httpx.AsyncClient,
+        url: str,
+        *,
+        json_payload: Mapping[str, Any],
+        headers: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> httpx.Response:
+        """Preserve client middleware while owning completion EOF cleanup."""
+        timeout_kwargs = {"timeout": timeout} if timeout is not None else {}
+        request = client.build_request(
+            "POST", url, json=json_payload, headers=headers, **timeout_kwargs
+        )
+        response = await client.send(request, stream=True)
+        response.stream = _CleanupOwnedAsyncByteStream(response.stream)
+        try:
+            await response.aread()
+        finally:
+            from tldw_chatbook.Chat.stream_stall_watchdog import await_stream_cleanup
+
+            await await_stream_cleanup(response.aclose())
+        return response
 
     @staticmethod
     @_provider_recovery.unqualified

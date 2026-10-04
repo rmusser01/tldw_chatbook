@@ -12,9 +12,14 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
-from contextlib import asynccontextmanager, closing, contextmanager
+from contextlib import (
+    AbstractContextManager,
+    asynccontextmanager,
+    closing,
+    contextmanager,
+)
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
@@ -217,6 +222,73 @@ class AgentAuthorityFence:
     scope_policy_version: str | None
     binding_version: str | None
     binding_required: bool
+
+
+@dataclass(slots=True, repr=False)
+class _SyncDispatchOwner:
+    repository: PersonalContextRepository
+    reference: PersonalContextDispatchReference
+    initial: AbstractContextManager[None] | None
+    pid: int = field(default_factory=os.getpid)
+    live: threading.Event = field(default_factory=threading.Event)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def assert_active(self) -> None:
+        if self.pid != os.getpid() or not self.live.is_set():
+            raise ProfileLockedError("canonical_dispatch_inactive")
+        if self.reference.records is None:
+            raise ProfileLockedError("canonical_dispatch_owner_invalid")
+
+    def close_initial(self) -> None:
+        with self.lock:
+            initial, self.initial = self.initial, None
+            if initial is not None:
+                try:
+                    initial.__exit__(None, None, None)
+                except BaseException:
+                    self.live.clear()
+                    raise
+
+
+_CURRENT_SYNC_DISPATCH: ContextVar[_SyncDispatchOwner | None] = ContextVar(
+    "personal_context_sync_dispatch", default=None
+)
+
+
+async def _settle_dispatch_worker(operation: Callable[..., Any], *args: Any) -> None:
+    work = asyncio.get_running_loop().run_in_executor(
+        None, contextvars.copy_context().run, operation, *args
+    )
+    cancellation = None
+    while not work.done():
+        try:
+            await asyncio.shield(work)
+        except asyncio.CancelledError as error:
+            cancellation = cancellation or error
+        except Exception:  # noqa: BLE001 - propagate settled failures below, preserving cancellation
+            break
+    if cancellation is not None:
+        # Native retirement/creator-owned SQL must settle before cancellation.
+        work.exception()
+        raise cancellation
+    work.result()
+
+
+@asynccontextmanager
+async def physical_dispatch() -> AsyncIterator[None]:
+    """Hand verified preparation ownership to fresh physical-request admission."""
+    owner = _CURRENT_SYNC_DISPATCH.get()
+    if owner is None:
+        yield
+        return
+    if type(owner) is not _SyncDispatchOwner:
+        raise ProfileLockedError("canonical_dispatch_owner_invalid")
+    owner.assert_active()
+    await _settle_dispatch_worker(owner.close_initial)
+    owner.assert_active()
+    async with owner.repository.dispatch(owner.reference):
+        owner.assert_active()
+        yield
 
 
 @contextmanager
@@ -1468,12 +1540,23 @@ class PersonalContextRepository:
     ) -> Iterator[None]:
         """Authenticate a captured owner before retaining its sync send lifetime."""
         self._validate_dispatch_reference(reference)
-        with self._lifecycle.dispatch_sync(
+        initial = self._lifecycle.dispatch_sync(
             reference.owner, generation=reference.generation
-        ):
+        )
+        initial.__enter__()
+        owner = _SyncDispatchOwner(self, reference, initial)
+        token = None
+        try:
             self._assert_dispatch_identity(reference)
             self._assert_dispatch_freshness(reference)
+            owner.live.set()
+            token = _CURRENT_SYNC_DISPATCH.set(owner)
             yield
+        finally:
+            owner.live.clear()
+            if token is not None:
+                _CURRENT_SYNC_DISPATCH.reset(token)
+            owner.close_initial()
 
     @asynccontextmanager
     async def dispatch(
@@ -1484,25 +1567,7 @@ class PersonalContextRepository:
         async with self._lifecycle.dispatch(
             reference.owner, generation=reference.generation
         ):
-            work = asyncio.get_running_loop().run_in_executor(
-                None,
-                contextvars.copy_context().run,
-                self._assert_dispatch_identity,
-                reference,
-            )
-            cancellation = None
-            while not work.done():
-                try:
-                    await asyncio.shield(work)
-                except asyncio.CancelledError as error:
-                    cancellation = cancellation or error
-                except ProfileLockedError:
-                    break
-            if cancellation is not None:
-                # Consume a settled failure without replacing caller cancellation.
-                work.exception()
-                raise cancellation
-            work.result()
+            await _settle_dispatch_worker(self._assert_dispatch_identity, reference)
             # Verification can settle before a delayed async continuation resumes.
             self._assert_dispatch_freshness(reference)
             yield

@@ -16677,3 +16677,34 @@ Do not hold SQL across keyring I/O or lifecycle admission across network awaits.
 secret-store backends remain separate from ordinary admission so proof-checked purge
 deletion can still run. These checks do not establish memory zeroization or full purge
 inventory/composition/ACK parity.
+
+## Physical request freshness and underlying close need their own evidence
+
+**TASK-33000.35, 2026-10-03.** The original AgentService/adapter/gateway made
+its second actual llama HTTP request at/after captured selected-record expiry:
+two original negatives failed and the before-expiry control passed. Trace
+admission alone was not fresh canonical admission. Hand original preparation
+ownership to a fresh canonical lease per explicit physical request; release it
+only after actual response close and before fallback can acquire again. Keep
+exact source identity and check automatic revocation after awaited admission.
+
+Ordinary HTTPX completion also marked its response closed before underlying EOF
+cleanup finished. Three real consumer cancellations interrupted native close in
+both first and fallback completion negatives. Attach the existing owned stream
+before consuming the body and await owned cleanup; preserve auth, cookies,
+hooks and redirects rather than replacing client middleware. A wrapper held
+after the original identity read had already closed SQL did not prove live SQL
+cancellation: the replacement Agent control holds the original creator's actual
+BEGIN transaction, settles repeated cancellation and requires native closure on
+that creator before lease release. Aggregate concurrent counts similarly do not
+prove source isolation; correlate each original reference with its invocation.
+
+The old 0.2s transport-close test then expired before fresh admission/HTTP.
+Phase observation established that cause; its real timeout now arms at actual
+body entry, with separate fresh-admission timeout coverage. Production deadlines
+and native guards are unchanged. Green bodies plus teardown errors are not a
+passing run: observe shutdown callback completion/failure and retire only owned
+creator handles. Final qualification is31+102+75=208 unique cases across three
+frozen passing runs, not one208pass run. A prior27pass+1snapshot setup failure
+has an unavailable historical swallowed cause; later passes do not establish a
+global native-availability or leak fix. Preserve failures and current input hashes.

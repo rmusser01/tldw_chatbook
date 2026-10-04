@@ -792,6 +792,35 @@ purge drain; fresh trace admission alone does not prove canonical fallback
 freshness. Do not infer a postpurge escape or manufacture unsupported .31
 ingress. Recovery/ACK/F9/actual-peer/native rollout and full parity remain open.
 
+TASK-33000.35 qualifies the original AgentService -> adapter -> gateway actual
+llama HTTP freshness boundary against BASE `83231983b7d76db6c2b41ccc76e18158af844b9c`.
+The accepted per-request contract is preserved: original sync preparation
+ownership hands off once to a fresh canonical async lease per explicit physical
+stream/completion attempt, retained through actual response close and released
+before fallback. Original references are not resampled; dead/foreign/unknown
+copied context refuses. Identity work settles off-loop on its SQL creator and
+the final automatic-work check follows awaited admission. Ordinary completion
+now attaches existing owned cleanup before body consumption, preserving client
+auth/cookies/hooks/redirects; sensitive logging behavior is unchanged.
+Original expiry RED2failed1positivepassed30.71s and ordinary first/fallback EOF
+cancellation RED2failed20.50s are preserved. Frozen fresh31passed245.30s,
+consumers102passed629.78s and gateway75passed13.54s qualify208 unique scoped
+cases across three runs, not one run; current35-input hashes match all reports.
+Passing-only changedexec111/125=88.8%: repository65/65, gateway46/60; fourteen
+reindented legacy usage/thinking lines remain uncovered. Five-file static
+Ruff62/63, runtimeBandit17/17, tests0/0 B101assertion-only, new0/errors0, AST/
+compile/scopedformat/whitespace clean. Whole-plan and scoped runtime reviews
+approved; four test-review gaps were repaired and ten controls passed before
+final frozen qualification. Volta final evidence/custody Approved with no
+actionable discrepancy; all reviewers closed. Normal source commit remains pending.
+Preserve24passed+2teardownerrors,27passed+1snapshot setup error (historical
+swallowed cause unavailable) and interrupted exit130 as unqualified artifacts.
+No production deadline/native guard relaxed; no global availability/leak,
+hidden SDK/internal HTTP-hop, full-suite, actual-peer or full-parity claim.
+Parent Stages2/3 stay In Progress,4 Not Started; .31 unsupported/To Do, Syncv0.
+Next required gate is authenticated control-only recovery composition and
+cleanup-before-ACK, followed by actual F9 worker/action and peer/native rollout.
+
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
 - Modify: `tldw_chatbook/app.py`, `tldw_chatbook/Sync_Interop/local_first_sync_service.py` (composition and ordinary runtime fence checks only).

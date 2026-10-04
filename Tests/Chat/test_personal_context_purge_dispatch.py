@@ -369,9 +369,23 @@ def test_actual_llama_http_response_closes_before_agent_lease_releases(
 ):
     repository, _service, registry, _protector, _record = canonical
     closing, release, closed, stop = (threading.Event() for _ in range(4))
+    deadlines = []
+    saved_timeout = asyncio.timeout
+
+    def physical_timeout(delay):
+        deadline = saved_timeout(None if delay == 0.2 else delay)
+        if delay == 0.2:
+            deadlines.append(deadline)
+        return deadline
+
+    if cut in {"timeout", "completion"}:
+        monkeypatch.setattr(asyncio, "timeout", physical_timeout)
 
     class Body(httpx.AsyncByteStream):
         async def __aiter__(self):
+            if cut in {"timeout", "completion"}:
+                assert len(deadlines) == 1
+                deadlines[0].reschedule(asyncio.get_running_loop().time() + 0.2)
             stop.set()
             yield b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n'
             if cut == "timeout":
@@ -443,6 +457,7 @@ def test_actual_llama_http_response_closes_before_agent_lease_releases(
             if cut in {"timeout", "completion"}:
                 with pytest.raises(TimeoutError):
                     work.result(timeout=5)
+                assert deadlines[0].expired()
             else:
                 assert work.result(timeout=5)["choices"]
             assert closed.wait(4)
