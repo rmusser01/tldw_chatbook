@@ -903,6 +903,32 @@ changes there. The next unit is canonical F9 Check/Finish integration and finite
 worker visit/server/account guards, not ordinary runtime restoration.
 Canonical F9 actions, actual-peer/native custody and rollout gates remain open.
 
+TASK-33000.39 now qualifies the local canonical F9 Check/Finish unit on BASE
+`34284d056231f6372b3b636502992b6529daa27d`. Journal-first bounded recovery controls
+precede profile early returns and suppress stale content/mutations. Existing
+independent link integrity is required for pre-journal Check; pending/terminal
+receipt recovery does not need deleted content keys. Finite app-owned workers
+retain original peer/app-source vetoes throughout native and HTTP boundaries,
+suppress stale publication and retire exact cancelled/covered/remounted visits.
+Independent source/test review Approved after five reproduced repairs; narrow
+test-only review Approved the actual HTTP boundary observation correction.
+Five fresh named groups419 unique passes (54/47/81/93/144), no failures/errors/
+skips/warnings, one prior-visual deselection; all163 frozen inputs match current
+bytes after normal thirteen-file source commit
+`bad18cbc5744bc05642954df5205b13959493ddc`. Eleven static source/test hashes match;
+new Ruff/Bandit findings0, changed executable coverage340/366=92.9%,26 explicit
+gaps in the child plan/task. Earlier failed/interrupted/warning reports retained.
+Child Done/all5 officially confirmed; this parent checkpoint is metadata only.
+Stages2/3 remain In Progress and4 Not Started, parent criteria1-6 open,7 checked.
+Concrete native custody, real authenticated HTTP peer, old-process stop/upgrade,
+retained canaries and honest rollout remain mandatory; .31 unsupported/ToDo and
+ordinary Syncv0 unchanged. The clean recorded server reference is local/unpushed,
+not server dev. Its existing unit harness replaces activation and HTTP helper
+replaces auth; neither is actual-peer proof. Reuse isolated AuthNZ/database
+fixtures and original signed purge/relay/pull/ACK owners for the next gate.
+No native live F9/OS keyring/Windows, physical erasure, global/fullsuite/full
+parity, push/PR/merge or manual Git housekeeping claim.
+
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
 - Modify: `tldw_chatbook/app.py`, `tldw_chatbook/Sync_Interop/local_first_sync_service.py` (composition and ordinary runtime fence checks only).
@@ -930,8 +956,8 @@ Canonical F9 actions, actual-peer/native custody and rollout gates remain open.
 - [ ] Run RED: `python -m pytest -o addopts='' -p pytest_asyncio.plugin Tests/Personal_Context/test_purge_service.py -q`. Expected: fail on absent coordinator.
 - [ ] Implement bounded control pull (at most four pages per explicit action; empty `has_more=True` or no progress is `retry_required`). Validate before journal admission. Acquire exclusive owner admission before journal/fence creation; resume phases idempotently, including independent draft cleanup. Repeat key cleanup after interrupted phase commits; persist `keys_removed` only after all owners succeed, release the exclusive guard, then send the exact ACK. Mismatched ACK contents are not success. Terminal fences stay closed.
 - [ ] Compose recovery without ordinary runtime loading, active continuity proof, first-link repair, or `sync_once`. Startup discovers and authenticates pending/terminal local entries by installation path before profile/agent/dispatcher admission; no network. Update actual repeated `AgentService` calls, retries, child configs, Console gateway/prebuilt snapshots AND adaptive interview direct `_call` to enforce dispatch leases, not just snapshot building or cache invalidation. Invalidate bound caches without deleting unrelated Notes/Chat history.
-- [ ] Write mounted tests `test_ready_removed_locked_states_expose_control_action`, `test_removed_without_journal_reports_missing_integrity_key_without_ack`, `test_pending_purge_disables_start_fresh_and_link`, `test_server_switch_drops_stale_completion`, and `test_unmounted_panel_drops_stale_completion`. Drive actual buttons/worker completion, not source-string assertions. Distinguish post-journal Finish from unsupported pre-journal Removed recovery.
-- [ ] Implement token-backed Settings actions before Locked/Removed early returns. Show "Check server deletion" only with an exact link and an available existing integrity key (or approved unlock); show "Finish server deletion" for authenticated pending recovery. Pre-journal Removed shows bounded attention-required status, no ACK and no automatic key recreation. Run HTTP/keyring work in existing workers, capture visit/server/principal identity, suppress stale callbacks; cancellation cannot undo a durable fence.
+- [x] Write mounted tests `test_ready_removed_locked_states_expose_control_action`, `test_removed_without_journal_reports_missing_integrity_key_without_ack`, `test_pending_purge_disables_start_fresh_and_link`, `test_server_switch_drops_stale_completion`, and `test_unmounted_panel_drops_stale_completion`. Drive actual buttons/worker completion, not source-string assertions. Distinguish post-journal Finish from unsupported pre-journal Removed recovery.
+- [x] Implement token-backed Settings actions before Locked/Removed early returns. Show "Check server deletion" only with an exact link and an available existing integrity key (or approved unlock); show "Finish server deletion" for authenticated pending recovery. Pre-journal Removed shows bounded attention-required status, no ACK and no automatic key recreation. Run HTTP/keyring work in existing workers, capture visit/server/principal identity, suppress stale callbacks; cancellation cannot undo a durable fence.
 - [ ] Run GREEN: RED command plus `python -m pytest -o addopts='' -p pytest_asyncio.plugin Tests/Personal_Context/test_purge_interview_dispatch.py Tests/Agents/test_personal_context_purge_dispatch.py Tests/Chat/test_personal_context_purge_dispatch.py Tests/UI/test_personal_context_purge_app_flow.py Tests/UI/test_settings_personal_context.py -q`. Expected: selected coordinator/dispatch/UI tests pass, including the actual post-journal action after profile-key deletion.
 - [ ] Review and commit explicit scope: `feat(personal-context): recover purge through Settings before ack (TASK-33000)`; update plan/Backlog evidence.
 
