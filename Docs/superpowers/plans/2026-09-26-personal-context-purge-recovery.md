@@ -844,8 +844,11 @@ coverage67/69=97.1%; mid-sync peer-capture revision failure and defensive
 post-proof applied_at mismatch raises are uncovered, not exercised claims.
 Ruff13/13 inherited, runtime Bandit0/0, tests0/0 B101assertion-only, new0/errors0,
 AST/compile/touched-format/whitespace clean. Erdos final evidence/custody Approved
-with no actionable discrepancies; normal commits/readback pending in the child
-plan. Earlier43/144 partial reports and
+with no actionable discrepancies; normal six-file source commit
+`a0719048f810ad5b9f99f159bea64ea761839c9c`, postcommit38-input custody/static
+equality and BASE..HEAD whitespace verified. Official child Done/all5AC and
+parent In Progress/AC1-6open7checked readbacks accompany the tracking closeout.
+Earlier43/144 partial reports and
 interrupted15-owner exit1/tmpstash setup failure remain unqualified for closeout.
 This is not production recovery composition or complete purge/parity: parent
 Stages2/3 In Progress,4 Not Started; coordinator/ACK-phase persistence, F9,

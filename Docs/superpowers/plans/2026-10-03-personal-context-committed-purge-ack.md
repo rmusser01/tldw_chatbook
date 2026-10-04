@@ -136,12 +136,12 @@ commit/Done claim.
 **Goal:** Qualify this transport unit without implying completed recovery composition or parity.
 **Success Criteria:** Frozen current inputs, terminal scoped reports, BASE-relative static/security/changed coverage and independent final evidence review; normal commits and official readbacks.
 **Tests:** New module; full existing `Tests/Sync_Interop/test_personal_context_purge_transport.py`; direct original `Tests/Personal_Context/test_purge_owner_composition.py`; selected journal/verifier/registry/cold import controls according to touched dependency risk, no full suite.
-**Status:** In Progress
+**Status:** Complete
 
 - [x] Frozen named qualification:49fresh644.27s,144legacytransport25.34s,27owners290.59s,163proof47.16s, all terminal passing with no pytest warnings/errors/failures/skips.383 unique cases across FOUR runs, not one run. All38 common current input hashes match before/after every run and final custody report. Failed fixture/native/setup/interrupted reports remain failed/unqualified, never silently promoted by later passes.
 - [x] Compile/AST/touched-range format/whitespace, immutable BASE Ruff/Bandit comparison (test B101 assertion exclusion only), changed executable coverage and uncovered lines. Final static matches repair evidence exactly: Ruff13/13, runtime Bandit0/0, tests0/0, new0/errors0. Passing-only fresh/transport coverage67/69changed executable lines97.1%; uncovered peer revision change during synchronous capture and defensive post-proof applied_at mismatch raises are explicit, not exercised claims.
 - [x] Erdos final independent evidence/custody Approved: all383 unique cases across four reports and all38 current before/after input hashes reconcile; static/coverage/uncovered lines and RED/failed-report classification agree. Reviewer closed. No hidden SDK/real peer/global leak/native-platform/full-suite claim.
-- [ ] Normal source/tracking commits and child Done/parent-open readback, task/parent plan/ignored ledger update. Parent coordinator/ACK-phase checkpoint/F9/actualpeer/native rollout stays mandatory; Syncv0.
+- [x] Normal six-file source commit `a0719048f810ad5b9f99f159bea64ea761839c9c`; postcommit38-input custody/383-case evidence and scoped static exactly match qualification, BASE..HEAD whitespace clean. Official child Done/all5AC and parent In Progress/AC1-6open7checked readbacks confirmed. This tracking-only closeout records the final state; source/tests stay frozen, no push/PR/merge/hook bypass. Parent coordinator/ACK-phase checkpoint/F9/actualpeer/native rollout stays mandatory; Syncv0.
 
 Frozen helper `/private/tmp/chatbook36_qualify.py` captures the common union of
 runtime, direct test/fixture/owner/native/client/config/helper inputs before and
@@ -162,8 +162,11 @@ Original owners27passed290.59s and proof163passed47.16s, no pytest warnings/setu
 errors/skips, matching the same38-input freeze. Final custody report confirms
 383 unique case IDs across the four runs and all current inputs equal their
 terminal reports. Erdos independent evidence/custody Approved with no actionable
-discrepancies; reviewer closed. Normal source/tracking commits and official
-child Done/parent-open readbacks remain before closeout.
+discrepancies; reviewer closed. Normal source commit and postcommit custody,
+static equality and whitespace verified. Child Done/all5AC and parent-open
+readbacks confirmed; this tracking-only closeout makes no additional runtime,
+peer, platform, full-suite or overall parity claim. Inherited nonfatal Git gc.log
+and unreachable-object warnings remain untouched, no GC/prune/cleanup.
 
 Command template:
 ```sh
