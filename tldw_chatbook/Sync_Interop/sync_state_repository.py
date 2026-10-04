@@ -6,7 +6,7 @@ import hashlib
 import json
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
@@ -1073,9 +1073,20 @@ class SyncStateRepository(BaseDB):
         )
 
     def begin_personal_context_purge(
-        self, receipt: PersonalContextPurgeReceipt, *, sealed_journal: bytes
+        self,
+        receipt: PersonalContextPurgeReceipt,
+        *,
+        sealed_journal: bytes,
+        admission_guard: Callable[[], None] | None = None,
     ) -> None:
-        """Atomically admit a protected received decision and exact owner fence."""
+        """Atomically admit a protected received decision and exact owner fence.
+
+        An optional pure guard may veto after custody/write acquisition. It must
+        not acquire lifecycle admission, resolve custody/credentials or use SQL.
+        """
+
+        if admission_guard is not None and not callable(admission_guard):
+            raise PurgeJournalError()
 
         custody = self._require_purge_custody()
         incoming = custody.open(sealed_journal, binding=receipt.binding)
@@ -1091,6 +1102,8 @@ class SyncStateRepository(BaseDB):
         if previous is not None and previous[1].receipt != receipt:
             raise PurgeJournalError()
         with self._purge_control_transaction() as conn:
+            if admission_guard is not None:
+                admission_guard()
             self._require_snapshot_unchanged(
                 conn, binding_id, None if previous is None else previous[0]
             )
@@ -1134,6 +1147,8 @@ class SyncStateRepository(BaseDB):
                         _purge_scope_prefix(server, principal),
                     ),
                 )
+            if admission_guard is not None:
+                admission_guard()
 
     def complete_personal_context_purge_inventory(
         self, *, receipt: PersonalContextPurgeReceipt, sealed_journal: bytes
@@ -1153,6 +1168,7 @@ class SyncStateRepository(BaseDB):
         expected_phase: str,
         phase: str,
         sealed_journal: bytes,
+        admission_guard: Callable[[], None] | None = None,
     ) -> None:
         self._update_purge_journal(
             receipt,
@@ -1160,6 +1176,7 @@ class SyncStateRepository(BaseDB):
             expected_phase=expected_phase,
             phase=phase,
             complete_inventory=False,
+            admission_guard=admission_guard,
         )
 
     def _update_purge_journal(
@@ -1170,7 +1187,10 @@ class SyncStateRepository(BaseDB):
         expected_phase: str,
         phase: str,
         complete_inventory: bool,
+        admission_guard: Callable[[], None] | None = None,
     ) -> None:
+        if admission_guard is not None and not callable(admission_guard):
+            raise PurgeJournalError()
         custody = self._require_purge_custody()
         next_journal = custody.open(sealed_journal, binding=receipt.binding)
         history_rows, history = self._link_custody_snapshot()
@@ -1221,6 +1241,8 @@ class SyncStateRepository(BaseDB):
             ):
                 raise PurgeJournalError()
         with self._purge_control_transaction() as conn:
+            if admission_guard is not None:
+                admission_guard()
             self._require_snapshot_unchanged(conn, previous["binding_id"], previous)
             self._require_owner_fence(conn, receipt)
             if self._link_custody_rows(conn) != history_rows:
@@ -1315,6 +1337,8 @@ class SyncStateRepository(BaseDB):
                     previous["binding_id"],
                 ),
             )
+            if admission_guard is not None:
+                admission_guard()
 
     @contextmanager
     def _server_purge_transaction(

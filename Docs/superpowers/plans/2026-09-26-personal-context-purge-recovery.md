@@ -855,6 +855,30 @@ Stages2/3 In Progress,4 Not Started; coordinator/ACK-phase persistence, F9,
 actual peer and concrete native custody/rollout gates remain required. Syncv0,
 .31 unsupported/To Do, no full suite/global leak/hidden-hop/native adoption claim.
 
+TASK-33000.37 composes the receive-only coordinator around the original cleanup
+and committed ACK owners, including local-only authenticated status discovery
+and original FULL acknowledged-phase publication. Exact original collaborator
+identities and peer selection are rechecked around every await and destructive
+boundary; finite native work settles repeated cancellation. A genuine
+selection-revision race after receipt sealing/opening/native write acquisition
+was reproduced and repaired with an optional pure original-state write veto,
+without resolving credentials/custody/other SQL under that write transaction.
+Whole-plan, amendment, runtime and focused test repair reviews are approved.
+Final selected 44/49/27/144/163/84 cases qualify 511 unique tests across six runs,
+not one invocation. Common 47 input hashes match before/after/current, with a
+separate 48th scoped-driver hash for transport/proof/state; their earlier
+unimported-module coverage warnings remain unqualified diagnostic reports.
+Passing-only changed executable coverage 186/199 (93.5%); thirteen uncovered
+lines are enumerated in the child plan, not blanket exercised claims. Static
+Ruff3/5 inherited, runtime Bandit4/4, tests0/0 assertion-only B101 exclusion,
+new0/errors0; compile/AST/touched-format/whitespace clean. Tesla final evidence/
+custody review Approved with no discrepancies; source/tracking closeout is
+pending at this checkpoint. No production app
+factory, canonical F9 action, native custody or actual-peer rollout proof is
+implied; Stages2/3 remain In Progress and4 Not Started, Syncv0/.31 unchanged.
+Next app composition has its own reviewed plan TASK-33000.38 and remains
+planning-only until this dependency closes.
+
 **Files:**
 - Create: `tldw_chatbook/Personal_Context/purge_service.py` (receive/recovery orchestration).
 - Modify: `tldw_chatbook/app.py`, `tldw_chatbook/Sync_Interop/local_first_sync_service.py` (composition and ordinary runtime fence checks only).
