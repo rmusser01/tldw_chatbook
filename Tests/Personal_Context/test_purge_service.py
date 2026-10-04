@@ -674,19 +674,9 @@ async def test_coordinator_only_source_changes_stop_next_boundary(
     before = _content_snapshot(composition)
     completed = []
     if interval == "ack":
-        saved_ack = transport[0].acknowledge_committed_personal_context_purge
-
-        async def acknowledge(**options):
-            result = await saved_ack(**options)
-            completed.append(True)
-            return result
-
-        monkeypatch.setattr(
-            transport[0], "acknowledge_committed_personal_context_purge", acknowledge
-        )
-
         def response(request):
             _change_coordinator_source(change, composition)
+            completed.append(True)
             return httpx.Response(200, json=ack._ack_response(request))
 
         transport[3].reply = response

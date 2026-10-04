@@ -24,6 +24,7 @@ from tldw_chatbook.tldw_api import (
     PersonalContextPurgePullResponse,
     TLDWAPIError,
 )
+from tldw_chatbook.runtime_policy.server_context import ServerContextError
 
 from .interview_draft_repository import InterviewDraftRepository
 from .key_protector import (
@@ -80,6 +81,9 @@ class PersonalContextPurgeService:
         journal_verifier: PurgeJournalVerifier,
         receipt_protector: PurgeReceiptProtector,
         binding: PersonalContextPurgeBinding,
+        peer: tuple | None = None,
+        peer_sources: tuple | None = None,
+        require_current: Callable[[], None] | None = None,
     ) -> None:
         if (
             not isinstance(canonical, PersonalContextService)
@@ -126,6 +130,13 @@ class PersonalContextPurgeService:
         self._verifier = journal_verifier
         self._protector = receipt_protector
         self._binding = binding
+        self._peer = peer
+        self._require_current = require_current
+        self._peer_sources = (
+            peer_sources
+            if peer_sources is not None
+            else (server_service._purge_peer_sources() if peer is not None else None)
+        )
         self._sources = self._source_objects()
         self._owned_sources = (
             repository,
@@ -147,9 +158,14 @@ class PersonalContextPurgeService:
             self._verifier,
             self._protector,
             self._binding,
+            self._peer,
+            self._peer_sources,
+            self._require_current,
         )
 
     def _require_sources(self) -> None:
+        if self._require_current is not None:
+            self._require_current()
         if any(
             current is not original
             for current, original in zip(
@@ -178,10 +194,22 @@ class PersonalContextPurgeService:
 
     def _require_peer(self, peer: tuple, *, live_link: bool = False) -> None:
         self._require_sources()
-        if self._server._capture_purge_peer(self._binding) != peer:
+        if self._server._capture_purge_peer(self._binding, expected_peer=peer) != peer:
             raise PurgeJournalError()
         if live_link:
-            self._server._capture_purge_context(self._binding)
+            self._server._capture_purge_context(self._binding, expected_peer=peer)
+        self._require_revision(peer)
+
+    def _action_peer(self) -> tuple:
+        """Retain factory authentication; direct callers capture their own action."""
+        peer = self._peer or self._server._capture_purge_peer(self._binding)
+        self._require_peer(peer)
+        return peer
+
+    async def _check_peer(self, peer: tuple, *, live_link: bool = False) -> None:
+        """Resolve original authentication off-loop, then apply a pure veto."""
+        await self._local(lambda: self._require_peer(peer, live_link=live_link))
+        self._require_revision(peer)
 
     async def _local[Result](self, operation: Callable[[], Result]) -> Result:
         def invoke() -> Result:
@@ -260,7 +288,37 @@ class PersonalContextPurgeService:
         """Authenticate existing installation fences without network or erasure."""
         try:
             return self._status(self._discover())
-        except (ProfileLockedError, OSError, sqlite3.Error, ValueError) as error:
+        except (
+            ProfileLockedError,
+            ServerContextError,
+            OSError,
+            sqlite3.Error,
+            ValueError,
+        ) as error:
+            return self._failure(error)
+
+    def check_local_integrity(self) -> PersonalContextPurgeResult:
+        """Offer Check only after existing exact link integrity custody loads.
+
+        Pending and terminal receipt proof stays independent of old content keys.
+        Call from a finite worker; no HTTP, key creation or bootstrap occurs.
+        """
+
+        try:
+            journal = self._discover()
+            if journal is not None:
+                return self._status(journal)
+            peer = self._action_peer()
+            self._integrity_adapter(peer)
+            self._require_peer(peer, live_link=True)
+            return PersonalContextPurgeResult("no_barrier")
+        except (
+            ProfileLockedError,
+            ServerContextError,
+            OSError,
+            sqlite3.Error,
+            ValueError,
+        ) as error:
             return self._failure(error)
 
     def _integrity_adapter(self, peer: tuple) -> PersonalContextSyncAdapter:
@@ -319,6 +377,8 @@ class PersonalContextPurgeService:
         runtime_context = self._owned_sources[3]
         if runtime_context.snapshot() != peer[1:3]:
             raise PurgeJournalError()
+        if self._peer_sources is not None:
+            self._server._require_purge_peer_sources(peer, self._peer_sources)
 
     def _cleanup(
         self, receipt: PersonalContextPurgeReceipt, peer: tuple
@@ -359,15 +419,18 @@ class PersonalContextPurgeService:
         if journal.phase == "acknowledged":
             return self._status(journal)
         cleaned = await self._local(lambda: self._cleanup(journal.receipt, peer))
-        self._require_peer(peer)
+        await self._check_peer(peer)
         if cleaned.phase == "acknowledged":
             return self._status(cleaned)
         await self._server.acknowledge_committed_personal_context_purge(
-            receipt=journal.receipt, journal_verifier=self._verifier
+            receipt=journal.receipt,
+            journal_verifier=self._verifier,
+            expected_peer=peer,
+            require_current=lambda: self._require_revision(peer),
         )
-        self._require_peer(peer)
+        await self._check_peer(peer)
         await self._local(lambda: self._publish_ack(journal.receipt, peer))
-        self._require_peer(peer)
+        await self._check_peer(peer)
         return PersonalContextPurgeResult(
             "acknowledged", journal.receipt.purge_generation
         )
@@ -378,10 +441,12 @@ class PersonalContextPurgeService:
             journal = await self._local(self._discover)
             if journal is None or journal.phase == "acknowledged":
                 return self._status(journal)
-            peer = self._server._capture_purge_peer(self._binding)
+            peer = await self._local(self._action_peer)
+            self._require_revision(peer)
             return await self._resume(journal, peer)
         except (
             ProfileLockedError,
+            ServerContextError,
             OSError,
             sqlite3.Error,
             ValueError,
@@ -395,19 +460,23 @@ class PersonalContextPurgeService:
             journal = await self._local(self._discover)
             if journal is not None and journal.phase == "acknowledged":
                 return self._status(journal)
-            peer = self._server._capture_purge_peer(self._binding)
+            peer = await self._local(self._action_peer)
+            self._require_revision(peer)
             if journal is not None:
                 return await self._resume(journal, peer)
             await self._local(lambda: self._integrity_adapter(peer))
-            self._require_peer(peer, live_link=True)
+            await self._check_peer(peer, live_link=True)
             cursor = None
             seen = set()
             barrier = None
             for _page in range(4):
                 raw = await self._server._pull_v2_personal_context_purge(
-                    binding=self._binding, cursor=cursor
+                    binding=self._binding,
+                    cursor=cursor,
+                    expected_peer=peer,
+                    require_current=lambda: self._require_revision(peer),
                 )
-                self._require_peer(peer, live_link=True)
+                await self._check_peer(peer, live_link=True)
                 page = PersonalContextPurgePullResponse.model_validate(raw)
                 for envelope in page.envelopes:
                     if barrier is not None and envelope != barrier:
@@ -419,7 +488,7 @@ class PersonalContextPurgeService:
                     journal = await self._local(
                         lambda envelope=barrier: self._admit(envelope, peer)
                     )
-                    self._require_peer(peer)
+                    await self._check_peer(peer)
                     return await self._resume(journal, peer)
                 if (
                     not page.envelopes
@@ -435,6 +504,7 @@ class PersonalContextPurgeService:
             )
         except (
             ProfileLockedError,
+            ServerContextError,
             OSError,
             sqlite3.Error,
             ValueError,

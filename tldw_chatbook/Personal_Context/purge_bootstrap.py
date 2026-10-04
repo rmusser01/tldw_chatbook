@@ -210,6 +210,7 @@ def compose_purge_service(
         )
     )
     peer = server_service._capture_purge_peer(binding)
+    peer_sources = server_service._purge_peer_sources()
     if journal is None and server_service._capture_purge_context(binding)[:4] != peer:
         raise PurgeJournalError()
     require_current()
@@ -243,6 +244,9 @@ def compose_purge_service(
         journal_verifier=verifier,
         receipt_protector=registry.receipt_protector,
         binding=binding,
+        peer=peer,
+        peer_sources=peer_sources,
+        require_current=require_current,
     )
     require_current()
     final_peer = (
@@ -253,4 +257,5 @@ def compose_purge_service(
     require_current()
     if final_peer != peer:
         raise PurgeJournalError()
+    server_service._require_purge_peer_sources(peer, peer_sources)
     return service

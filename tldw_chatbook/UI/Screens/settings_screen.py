@@ -21218,6 +21218,9 @@ class SettingsScreen(BaseAppScreen):
                 link_launcher=getattr(
                     self.app_instance, "launch_personal_context_link", None
                 ),
+                purge_launcher=getattr(
+                    self.app_instance, "launch_personal_context_purge", None
+                ),
                 id="personal-context-settings-panel",
             )
         elif category is SettingsCategoryId.PROVIDERS_MODELS:
@@ -30949,7 +30952,7 @@ class SettingsScreen(BaseAppScreen):
         except QueryError:
             return
         action = getattr(panel, f"action_{action_name}", None)
-        if callable(action):
+        if panel.profile_actions_available and callable(action):
             action()
 
     def action_settings_personal_context_edit(self) -> None:

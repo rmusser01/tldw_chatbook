@@ -101,6 +101,17 @@ class _ExplodingProfileService:
         raise RuntimeError("private-value-that-must-never-render")
 
 
+class _ProfileProjectionHost(ConsolidatedCSSApp):
+    """View fixture only; injected snapshots are not app admission authority."""
+
+    def __init__(self, service) -> None:
+        super().__init__()
+        self.service = service
+
+    def compose(self):
+        yield PersonalContextSettingsPanel(self.service)
+
+
 class _ConflictProfileService(_ProfileServiceStub):
     def update_record(self, *_args, **_kwargs):
         raise ProfileConflictError("private-conflict-detail")
@@ -833,16 +844,12 @@ async def test_my_profile_named_states_are_safe_and_actionable(
     state: ProfileOperationalState, label: str, expected_action: str | None
 ) -> None:
     snapshot = PersonalContextSettingsSnapshot(status=_status(state))
-    app = _build_test_app()
-    app._personal_context_service = _ProfileServiceStub(snapshot)
-    host = DestinationHarness(app, "settings")
+    host = _ProfileProjectionHost(_ProfileServiceStub(snapshot))
 
     async with host.run_test(size=(100, 30)) as pilot:
-        await _settle_settings(pilot)
-        await _click_settings_category(pilot, "personal-context")
-        screen = _active_destination_screen(host)
         await host.workers.wait_for_complete()
         await pilot.pause()
+        screen = host.screen
 
         assert str(screen.query_one("#personal-context-status").renderable) == label
         if expected_action is not None:
@@ -855,16 +862,12 @@ async def test_my_profile_named_states_are_safe_and_actionable(
 
 @pytest.mark.asyncio
 async def test_profile_load_error_is_content_free() -> None:
-    app = _build_test_app()
-    app._personal_context_service = _ExplodingProfileService()
-    host = DestinationHarness(app, "settings")
+    host = _ProfileProjectionHost(_ExplodingProfileService())
 
     async with host.run_test(size=(100, 30)) as pilot:
-        await _settle_settings(pilot)
-        await _click_settings_category(pilot, "personal-context")
-        screen = _active_destination_screen(host)
         await host.workers.wait_for_complete()
         await pilot.pause()
+        screen = host.screen
 
         assert str(screen.query_one("#personal-context-status").renderable) == "Error"
         assert "private-value-that-must-never-render" not in _visible_text(screen)
@@ -1581,15 +1584,12 @@ async def test_local_removal_is_confirmed_and_only_start_fresh_recreates_storage
     tmp_path,
 ) -> None:
     service = _real_service(tmp_path, with_record=True)
-    app = _build_test_app()
-    app._personal_context_service = service
-    host = DestinationHarness(app, "settings")
+    host = _ProfileProjectionHost(service)
 
     async with host.run_test(size=(120, 35)) as pilot:
-        await _settle_settings(pilot)
-        await _click_settings_category(pilot, "personal-context")
-        screen = _active_destination_screen(host)
         await host.workers.wait_for_complete()
+        await pilot.pause()
+        screen = host.screen
         panel = screen.query_one(
             "#personal-context-settings-panel", PersonalContextSettingsPanel
         )
@@ -1602,6 +1602,11 @@ async def test_local_removal_is_confirmed_and_only_start_fresh_recreates_storage
         await host.workers.wait_for_complete()
         await pilot.pause()
         assert service.status().state is ProfileOperationalState.REMOVED
+        deadline = monotonic() + 15
+        while not screen.query("#personal-context-start-fresh"):
+            assert monotonic() < deadline
+            await host.workers.wait_for_complete()
+            await pilot.pause(0.02)
         assert screen.query("#personal-context-start-fresh")
         assert not screen.query("#personal-context-delete-everywhere")
 
@@ -1611,6 +1616,11 @@ async def test_local_removal_is_confirmed_and_only_start_fresh_recreates_storage
         await pilot.click("#confirm-button")
         await host.workers.wait_for_complete()
         await pilot.pause()
+        deadline = monotonic() + 15
+        while service.status().state is not ProfileOperationalState.DISABLED:
+            assert monotonic() < deadline
+            await host.workers.wait_for_complete()
+            await pilot.pause(0.02)
         assert service.status().state is ProfileOperationalState.DISABLED
 
 
@@ -1675,16 +1685,12 @@ async def test_removed_state_can_finish_secure_removal_without_starting_fresh() 
     service = _ProfileServiceStub(
         PersonalContextSettingsSnapshot(status=_status(ProfileOperationalState.REMOVED))
     )
-    app = _build_test_app()
-    app._personal_context_service = service
-    host = DestinationHarness(app, "settings")
+    host = _ProfileProjectionHost(service)
 
     async with host.run_test(size=(100, 30)) as pilot:
-        await _settle_settings(pilot)
-        await _click_settings_category(pilot, "personal-context")
         await host.workers.wait_for_complete()
         await pilot.pause()
-        screen = _active_destination_screen(host)
+        screen = host.screen
 
         assert "retry deletion of the old encryption keys" in _visible_text(screen)
         assert screen.query("#personal-context-finish-removal")

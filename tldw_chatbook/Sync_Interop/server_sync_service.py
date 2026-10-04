@@ -6,6 +6,7 @@ import asyncio
 import contextvars
 import hashlib
 import os
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from functools import partial, wraps
@@ -1141,7 +1142,10 @@ class ServerSyncService:
         return await self._pull_v2_envelopes(**kwargs)
 
     def _capture_purge_peer(
-        self, binding: PersonalContextPurgeBinding
+        self,
+        binding: PersonalContextPurgeBinding,
+        *,
+        expected_peer: tuple | None = None,
     ) -> tuple[Any, ...]:
         """Capture current authentication without treating a link row as proof.
 
@@ -1178,14 +1182,6 @@ class ServerSyncService:
             or principal != binding.authenticated_principal_id
         ):
             raise ValueError("personal_context_purge_account_mismatch")
-        client = self._require_client()
-        bearer = context.auth_method in {"bearer", "custom_token"}
-        if (
-            client.base_url != context.base_url.rstrip("/")
-            or (client.bearer_token if bearer else client.token) != context.auth_token
-            or (client.token if bearer else client.bearer_token) is not None
-        ):
-            raise ValueError("personal_context_purge_peer_mismatch")
         identity = (
             context.active_server_id,
             context.base_url,
@@ -1194,16 +1190,104 @@ class ServerSyncService:
             hashlib.sha256((context.auth_token or "").encode("utf-8")).hexdigest(),
             tuple(sorted(context.server_headers.items())),
         )
+        if expected_peer is not None and (
+            (state, revision) != expected_peer[1:3] or identity != expected_peer[3]
+        ):
+            raise ValueError("personal_context_purge_context_changed")
+        # Revalidation must not rebuild/invalidate an already-used async client
+        # from this native worker. Cold creation is safe before its first await.
+        client = (
+            expected_peer[0]
+            if expected_peer is not None
+            else getattr(provider, "_cached_client", None) or self._require_client()
+        )
+        bearer = context.auth_method in {"bearer", "custom_token"}
+        if (
+            client.base_url != context.base_url.rstrip("/")
+            or (client.bearer_token if bearer else client.token) != context.auth_token
+            or (client.token if bearer else client.bearer_token) is not None
+        ):
+            raise ValueError("personal_context_purge_peer_mismatch")
         if snapshot() != (state, revision):
             raise ValueError("personal_context_purge_context_changed")
         return client, state, revision, identity
 
+    def _purge_peer_sources(self) -> tuple[Any, ...]:
+        """Capture pure identity/generation vetoes, never resolve native custody."""
+
+        provider = self.client_provider
+        credentials = getattr(provider, "_credential_store", None)
+        return (
+            provider,
+            getattr(provider, "runtime_context", None),
+            self.state_repository,
+            credentials,
+            getattr(credentials, "_read_generation", None),
+            getattr(provider, "_cached_client", None),
+            getattr(provider, "_cached_client_key", None),
+        )
+
+    def _require_purge_peer_sources(self, peer: tuple, sources: tuple) -> None:
+        """Pure post-await veto; cached observations cannot grant peer authority."""
+
+        now = self._purge_peer_sources()
+        if (
+            any(now[index] is not sources[index] for index in (0, 1, 2, 3, 5))
+            or now[4] != sources[4]
+            or now[6] != sources[6]
+            or sources[1].snapshot() != peer[1:3]
+            or (sources[5] is not None and sources[5] is not peer[0])
+        ):
+            raise ValueError("personal_context_purge_context_changed")
+
+    async def _purge_local[Result](self, operation: Callable[[], Result]) -> Result:
+        """Settle finite original-owner work before propagating cancellation."""
+
+        originals = self._purge_peer_sources()[:3]
+
+        def invoke() -> Result:
+            if any(
+                now is not before
+                for now, before in zip(
+                    self._purge_peer_sources()[:3], originals, strict=True
+                )
+            ):
+                raise ValueError("personal_context_purge_context_changed")
+            return operation()
+
+        work = asyncio.get_running_loop().run_in_executor(
+            None, contextvars.copy_context().run, invoke
+        )
+        cancellation = None
+        while not work.done():
+            try:
+                await asyncio.shield(work)
+            except asyncio.CancelledError as error:
+                cancellation = cancellation or error
+            except Exception:  # noqa: BLE001 - settled original failure propagates below
+                break
+        if cancellation is not None:
+            work.exception()
+            raise cancellation
+        result = work.result()
+        if any(
+            now is not before
+            for now, before in zip(
+                self._purge_peer_sources()[:3], originals, strict=True
+            )
+        ):
+            raise ValueError("personal_context_purge_context_changed")
+        return result
+
     def _capture_purge_context(
-        self, binding: PersonalContextPurgeBinding
+        self,
+        binding: PersonalContextPurgeBinding,
+        *,
+        expected_peer: tuple | None = None,
     ) -> tuple[Any, ...]:
         """Require the original exact live link for ordinary control transport."""
 
-        peer = self._capture_purge_peer(binding)
+        peer = self._capture_purge_peer(binding, expected_peer=expected_peer)
         link = self.state_repository.get_personal_context_link_state(
             server_profile_id=binding.server_profile_id,
             authenticated_principal_id=binding.authenticated_principal_id,
@@ -1234,14 +1318,34 @@ class ServerSyncService:
 
     @_sync_call
     async def _pull_v2_personal_context_purge(
-        self, *, binding: PersonalContextPurgeBinding, cursor: str | None = None
+        self,
+        *,
+        binding: PersonalContextPurgeBinding,
+        cursor: str | None = None,
+        expected_peer: tuple | None = None,
+        require_current: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Receive purge controls only; never update ordinary cursors or content."""
 
         from ..tldw_api import PersonalContextPurgePullResponse, SyncV2PullRequest
 
         self._enforce("sync.v2.restore.pull.server")
-        captured = self._capture_purge_context(binding)
+        if require_current is not None:
+            require_current()
+
+        def capture() -> tuple[tuple, tuple]:
+            captured = self._capture_purge_context(binding, expected_peer=expected_peer)
+            return captured, self._purge_peer_sources()
+
+        captured, sources = await self._purge_local(capture)
+
+        def require_pure() -> None:
+            self._enforce("sync.v2.restore.pull.server")
+            if require_current is not None:
+                require_current()
+            self._require_purge_peer_sources(captured[:4], sources)
+
+        require_pure()
         request = SyncV2PullRequest(
             dataset_id=binding.dataset_id,
             device_id=binding.device_id,
@@ -1250,8 +1354,12 @@ class ServerSyncService:
             page_size=100,
         )
         response = await captured[0].pull_sync_v2_personal_context_purge(request)
-        self._enforce("sync.v2.restore.pull.server")
-        if self._capture_purge_context(binding) != captured:
+        require_pure()
+        current = await self._purge_local(
+            lambda: self._capture_purge_context(binding, expected_peer=captured[:4])
+        )
+        require_pure()
+        if current != captured:
             raise ValueError("personal_context_purge_context_changed")
         page = PersonalContextPurgePullResponse.model_validate(self._dump(response))
         if page.dataset_id != binding.dataset_id:
@@ -1340,21 +1448,7 @@ class ServerSyncService:
                 receipt, allowed_phases=("keys_removed", "acknowledged")
             )
 
-        work = asyncio.get_running_loop().run_in_executor(
-            None, contextvars.copy_context().run, verify
-        )
-        cancellation = None
-        while not work.done():
-            try:
-                await asyncio.shield(work)
-            except asyncio.CancelledError as error:
-                cancellation = cancellation or error
-            except Exception:  # noqa: BLE001 - settled failure propagates below
-                break
-        if cancellation is not None:
-            work.exception()
-            raise cancellation
-        return work.result()
+        return await self._purge_local(verify)
 
     @_sync_call
     async def acknowledge_committed_personal_context_purge(
@@ -1362,6 +1456,8 @@ class ServerSyncService:
         *,
         receipt: PersonalContextPurgeReceipt,
         journal_verifier: PurgeJournalVerifier,
+        expected_peer: tuple | None = None,
+        require_current: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """ACK exact complete cleanup proof without a mutable link or content key.
 
@@ -1406,26 +1502,49 @@ class ServerSyncService:
             custodian,
         )
         self._enforce("sync.v2.push.server")
-        peer = self._capture_purge_peer(receipt.binding)
+        if require_current is not None:
+            require_current()
 
-        def require_current() -> None:
+        def capture() -> tuple[tuple, tuple]:
+            peer = self._capture_purge_peer(
+                receipt.binding, expected_peer=expected_peer
+            )
+            return peer, self._purge_peer_sources()
+
+        peer, peer_sources = await self._purge_local(capture)
+
+        def require_pure() -> None:
+            self._enforce("sync.v2.push.server")
+            if require_current is not None:
+                require_current()
+            self._require_purge_ack_sources(journal_verifier, sources)
+            self._require_purge_peer_sources(peer, peer_sources)
+
+        require_pure()
+
+        def validate_current() -> None:
             self._enforce("sync.v2.push.server")
             self._require_purge_ack_sources(journal_verifier, sources)
-            if self._capture_purge_peer(receipt.binding) != peer:
+            if self._capture_purge_peer(receipt.binding, expected_peer=peer) != peer:
                 raise ValueError("personal_context_purge_context_changed")
+
+        async def validate_peer() -> None:
+            require_pure()
+            await self._purge_local(validate_current)
+            require_pure()
 
         journal = await self._committed_purge_ack_journal(
             receipt, journal_verifier, sources
         )
-        require_current()
+        await validate_peer()
         response = await self._send_personal_context_purge_ack(
             client=peer[0], receipt=receipt, applied_at=journal.applied_at
         )
-        require_current()
+        await validate_peer()
         confirmed = await self._committed_purge_ack_journal(
             receipt, journal_verifier, sources
         )
-        require_current()
+        await validate_peer()
         if confirmed.applied_at != journal.applied_at:
             raise PurgeJournalError()
         return response
