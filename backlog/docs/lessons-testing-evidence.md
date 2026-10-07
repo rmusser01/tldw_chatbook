@@ -16717,3 +16717,24 @@ universally, masking the server's actual contract: manifest/scope/proposal upser
 record upsert+tombstone, purge tombstone. Match fixtures to the independently read
 server contract and remove each required operation in negative controls. Passing
 mocked capability tests alone does not establish interoperability.
+
+## Random Fixture Credentials Must Satisfy Real Policy (TASK-33000.40)
+
+A random hexadecimal password suffix intermittently contained a forbidden
+three-character sequence or repetition, causing real registration HTTP400 before
+the purge test ran. Separate those random characters rather than weakening the
+server's validation. Record only the content-free registration error code in
+assertions; a setup failure is not a privacy result.
+
+## Partial Link Fixtures Must Capture Both Custody Origins (TASK-33000.40)
+
+Real HTTP diagnostics10/12 reached purge but refused ACK because fixture setup
+staged integrity custody and skipped the original storage-key admission step.
+The inventory correctly retained an unproved storage target. Reuse the original
+custody operation for both keys before completion; never write guessed custody
+descriptors or weaken cleanup guards. Partial setup is not full convergence.
+
+Expanded original imports also touched reference files despite private HOME and
+cwd. Pin each existing import-time data-path control before app import; unrelated
+MediaWiki file logging has its own disable flag. Compare ignored file metadata
+after teardown as well as Git status, and preserve failed isolation evidence.

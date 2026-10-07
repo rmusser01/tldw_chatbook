@@ -966,7 +966,34 @@ parity, push/PR/merge or manual Git housekeeping claim.
 **Goal:** Prove the actual server/client control contract and retained-content cleanup, and document the limited milestone.
 **Success Criteria:** Real authenticated HTTP transport succeeds against the recorded server commit; privacy/isolation tests pass; ongoing sync is still documented/gated as v0; residual coverage is stated.
 **Tests:** Server-generated barrier/ACK over HTTP, archived/activation-loss paths, retained encrypted canaries, mounted Settings at narrow/normal widths, focused regressions and security checks.
-**Status:** Not Started
+**Status:** In Progress
+
+TASK-33000.40 qualifies the bounded authenticated HTTP checkpoint: actual14 has
+13 passing tests in 133.49s (three HTTP cases and ten harness controls), no skips
+or teardown errors, against original server `d47a545c4be1d282cab3d0fcb9f64380ace0d0d0`
+and Chatbook `311de5b6b95e65da596df8e31f0c871301e73819`. Original AuthNZ startup,
+peer provenance, private expanded imports, reference tracked/ignored isolation,
+and owned process/database/container teardown pass. The real normal, archived
+v0/no-activation, and duplicate/lost-ACK paths assert cleanup before exact durable
+adapter-1 purge ACK, no key/profile recreation and unchanged seeded ordinary
+cursors. Approved TASK-33000.43's independent account-auth probe is committed
+as `55c4c3c06c` and closed at `311de5b6b9`; 42 focused tests and four original
+provider-guard controls pass. Actual non-admin authentication now succeeds,
+without granting diagnostic privileges or bypassing cached provider guards.
+Separately approved TASK-33000.41/.42 restore existing v0 readiness and null-only
+bootstrap compatibility, not ongoing sync. This is partial genuine link/custody
+setup, not full/failed convergence or prior-v1 activation-loss. Five focused
+modules pass 231 cases with three named absent-peer skips in 470.20s; the final
+identity assertion in that skipped case is qualified by actual14 and the fresh
+final harness run (10 passed, three named skips, 2.00s), not by those skips.
+Scoped Ruff/format/compile/Bandit introduce no findings; independent reviews
+closed the bounded harness findings. Final test/host SHA256 values:
+`1471404cd0f7810f1cfebea24178c5948efb1839188129723522d00385cd24ac` and
+`40ed303ca138fa54d897bd93b2b5abda41b38b2980f02d67e145c36ace1a66f0`.
+Logs: `/private/tmp/chatbook-purge-interop-real-14.log` and
+`/private/tmp/chatbook-purge-interop-focused-02.log`.
+Native custody, old-process upgrade, retained canaries and whole-branch rollout
+remain open; no ordinary-sync-v1, full parity, push/PR/merge qualification.
 
 **Files:**
 - Create: `Tests/Sync_Interop/test_personal_context_purge_interop.py` (actual peer test, opt-in external dependency).
@@ -978,7 +1005,7 @@ parity, push/PR/merge or manual Git housekeeping claim.
 **Interfaces:** Consumes the production coordinator/action and wire models from Stages 1-3; produces reproducible verification evidence, not a new runtime feature.
 
 - [ ] Write `test_server_generated_purge_cleanup_ack_round_trip`, `test_archived_dataset_and_activation_loss_deliver_only_purge`, and `test_duplicate_delivery_and_lost_ack_do_not_recreate_profile`. Use the real `TLDWAPIClient` HTTP serializer/deserializer against an isolated test server at `d47a545c4b`, seeded through server owners and its signed-purge contract. Do not fabricate home-authority metadata or stub the ACK response. Reuse existing server AuthNZ/database fixtures; do not hand-roll production databases or edit server files. A disposable fixture process may have provider calls mocked; the purge/pull/ACK owners are real.
-- [ ] Run the peer RED/diagnostic command: `python -m pytest -o addopts='' -p pytest_asyncio.plugin Tests/Sync_Interop/test_personal_context_purge_interop.py -q`. Configure fixture URL/credentials/expected revision through environment. Without a real peer, report a named skip and leave Stage 4/rollout acceptance outstanding; a skipped interoperability suite never satisfies the gate. With the peer, failures identify the real wire boundary.
+- [x] Run the peer RED/diagnostic command: `python -m pytest -o addopts='' -p pytest_asyncio.plugin Tests/Sync_Interop/test_personal_context_purge_interop.py -q`. Configure fixture URL/credentials/expected revision through environment. Without a real peer, report a named skip and leave Stage 4/rollout acceptance outstanding; a skipped interoperability suite never satisfies the gate. With the peer, failures identify the real wire boundary.
 - [ ] Write and run `test_baseline_sync_writer_is_blocked_by_migrated_fence` using read-only baseline `c4225b5` code in an isolated subprocess against task-owned migrated databases. Test reopening and an already-open owner, without altering the dirty checkout. Pair database-trigger proof with a documented stop/upgrade requirement for old processes; do not imply a schema bump can disable their cached keys or provider sends.
 - [ ] Add unique canaries for record/proposal/Undo/quarantine/interview/outbox/head/conflict/retry/link artifacts. Scan owned DB/WAL/log/recovery artifacts before/after purge; assert no plaintext persistence, no readable retained copies after every independent old key is gone, and unchanged other-account/Notes/Chat/draft sentinels. Verify FULL commit ordering with process termination/fault injection; do not label it a physical power-cut test. Enumerate external-backup/provider/platform/coherent-rollback exclusions.
 - [ ] Run GREEN against the configured peer, then all new tests and focused existing Personal Context/Sync/UI/private-path tests from earlier stages. Run lint on touched scope with available project tooling, `git diff --check`, and `python -m bandit -r tldw_chatbook/Personal_Context tldw_chatbook/Sync_Interop -f json -o /private/tmp/bandit_chatbook_purge.json`; also scan individually touched client/app/panel/Agents/Chat/Utils Python modules in a second scoped report. Fix new findings; distinguish pre-existing findings. Do not run a whole-repository test/lint sweep without asking.
