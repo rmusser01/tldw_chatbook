@@ -992,6 +992,9 @@ closed the bounded harness findings. Final test/host SHA256 values:
 `40ed303ca138fa54d897bd93b2b5abda41b38b2980f02d67e145c36ace1a66f0`.
 Logs: `/private/tmp/chatbook-purge-interop-real-14.log` and
 `/private/tmp/chatbook-purge-interop-focused-02.log`.
+TASK-33000.40's three bounded stages are complete and committed normally as
+`593de72e21956b9e46e9a8c1ef34e2da3c9d899e`. Its owned completed implementation
+plan is removed; this historical parent plan and Stage 4 remain open.
 Native custody, old-process upgrade, retained canaries and whole-branch rollout
 remain open; no ordinary-sync-v1, full parity, push/PR/merge qualification.
 

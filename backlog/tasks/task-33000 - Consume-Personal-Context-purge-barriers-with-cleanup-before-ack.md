@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - codex
 created_date: 2026-09-26 14:11
-updated_date: 2026-10-07 04:12
+updated_date: 2026-10-07 04:13
 labels:
 - personal-context
 - sync
@@ -135,6 +135,7 @@ TASK-33000.39 qualified local F9 recovery unit now Done/all5: normal13-file sour
 TASK33000.42 Done with human-approved shared v0 null-only schema fix:code3de95f6fbd/taskfcaa3b65e8,151focused tests87.12s, independentreview no issues,0newbaseline-relative Ruff/format/Banditfindings. TASK33000.40 stillInProgress/unqualified:correctedfixture scope/password errors and4reproducedindependentreviewassertiongaps (RED4failed2passed;GREEN10passed3namedskips). Latestreal09 sixoraclecontrols pass butsetupnon-admin discoveryauthority_denied/unknown andexpandedreferenceisolationlock2errors83.96s. OriginalhealthrouterrequiresSYSTEM_LOGS; boundedauthdiscoveryproposal TASK33000.43ToDo awaits directhumanapproval, no .43 code edits. RestoredchildStage1/AC1 open; originalpeer/DB/container settled andtrackedserverunchanged, newignoredsystem_opslock preserved. ParentStage4InProgress; ordinarysyncv0,.31unsupported,native/old-process/canary/wholebranch gates remainopen. Noactualpurge/ACKprivacysuccessclaimed, no push/PR/merge.
 ['TASK33000.43 Done: independent existing-account auth probe55c4c3c06c/closeout311de5b6b9;42focused+4productionguardnegativespass, no newstatic/securityfindings orreviewissues. Productioncached-invalid/unreachable re-probe limitation unchanged/separategap. TASK33000.40 actual14 qualifies bounded originalauthenticatedHTTPcheckpoint13passed133.49s (3physicalcases+10harnesscontrols),serverd47/Chatbook311de5b6b9;no skips/teardownerrors, originalchild1passed3inheritedwarnings125.34s. Actualcleanup-beforeexactadapter1purgeACK,archivedv0/noactivation,duplicate/lostACKdurablereplay/no recreationandseededordinarycursorpreservationpass. Scopepartialgenuinebootstrap/custodyfixture,NOTfull/failedconvergence/prior-v1activation-loss/nativekeyring/retainedcanary/oldprocess. .40AC1/2/3checked,AC4focusedregressions/localcommitsstillrunning. ParentStage4InProgress and broaderACs unchanged; no fullparity/native/UI/rolloutacceptance.']
 ['.40 focusedqualification02 settledexit0:231passed3namedabsent-peer skips470.20s; finalidentityassertion inthat skippedHTTPcase is separatelyqualified byactual14(13pass133.49s) andfrozenfinalcontrols(10pass3skips2.00s), notskips. No combinedoverlappingtotalclaim. FinalscopeRuff/format/compile/Banditclean; independentreview findingsclosed. Normalcheckpointcommitpending; parentStage4InProgress,broadACs unchanged/nativeoldprocessretainedcanaryUIrolloutstillopen. Finalcheckpointinputhashes+commands/results in childtask and historicalparentplan.']
+['Bounded childTASK33000.40 Done:normalcheckpointcommit593de72e21956b9e46e9a8c1ef34e2da3c9d899e;allfourchildACsqualifiedwithrecordedactual14+focused/finalcontrols. Removedonlyownedcompleted2026-10-06interopplan; historicalparentplanretained/Stage4InProgress. .43Done55c4c3c06c/311de5b6b9. Parent broaderACs/nativekeyring/oldprocessupgrade/retainedcanary/liveUI/prior-v1activationloss/fullconvergence/fullparity/rolloutremainopen. No serveredits/push/PR/merge. Allownedrunner/agentresources settled. Closeoutevidencecommitnext.']
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
