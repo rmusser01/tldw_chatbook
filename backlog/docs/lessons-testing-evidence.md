@@ -16708,3 +16708,12 @@ creator handles. Final qualification is31+102+75=208 unique cases across three
 frozen passing runs, not one208pass run. A prior27pass+1snapshot setup failure
 has an unavailable historical swallowed cause; later passes do not establish a
 global native-availability or leak fix. Preserve failures and current input hashes.
+
+## Capability Fixtures Must Preserve Domain Semantics (TASK-33000.41)
+
+The real HTTP purge checkpoint rejected bootstrap because Chatbook required both
+operations on every Personal Context domain. Unit fixtures advertised both
+universally, masking the server's actual contract: manifest/scope/proposal upsert,
+record upsert+tombstone, purge tombstone. Match fixtures to the independently read
+server contract and remove each required operation in negative controls. Passing
+mocked capability tests alone does not establish interoperability.

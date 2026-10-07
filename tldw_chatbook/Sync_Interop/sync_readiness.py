@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Mapping
+from typing import TYPE_CHECKING, Any
 
 from tldw_profile_core import SERIALIZED_SCHEMA_VERSION
 
@@ -19,6 +20,13 @@ PERSONAL_CONTEXT_SYNC_DOMAINS: tuple[str, ...] = (
     "personal_context.proposal",
     "personal_context.purge",
 )
+_PERSONAL_CONTEXT_REQUIRED_OPERATIONS = {
+    "personal_context.manifest": {"upsert"},
+    "personal_context.scope": {"upsert"},
+    "personal_context.record": {"upsert", "tombstone"},
+    "personal_context.proposal": {"upsert"},
+    "personal_context.purge": {"tombstone"},
+}
 _PERSONAL_CONTEXT_SERVER_BLOCKERS = frozenset(
     {
         "personal_context_profile_key_unavailable",
@@ -93,7 +101,7 @@ def personal_context_sync_readiness(
     )
     for domain in PERSONAL_CONTEXT_SYNC_DOMAINS:
         operations = set(capabilities.operations.get(domain, ()))
-        if not {"upsert", "tombstone"}.issubset(operations):
+        if not _PERSONAL_CONTEXT_REQUIRED_OPERATIONS[domain].issubset(operations):
             blockers.append(f"personal_context_operations_incompatible:{domain}")
         if 1 not in capabilities.supported_adapter_versions.get(domain, ()):
             blockers.append(f"personal_context_adapter_unsupported:{domain}")
