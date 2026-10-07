@@ -658,6 +658,9 @@ class SyncPersonalContextBootstrapResponse(BaseModel):
     integrity_key_id: str = Field(..., min_length=1, max_length=256)
     key_record_id: str = Field(..., min_length=1, max_length=512)
     wrapped_key_blob: str = Field(..., min_length=1, max_length=16_384)
+    # v0 permits null placeholders, not populated v1 receipts or proofs.
+    activation: None = None
+    personal_context_exchange: None = None
 
     model_config = ConfigDict(extra="forbid")
 
