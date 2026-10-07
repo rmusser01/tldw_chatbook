@@ -995,8 +995,28 @@ Logs: `/private/tmp/chatbook-purge-interop-real-14.log` and
 TASK-33000.40's three bounded stages are complete and committed normally as
 `593de72e21956b9e46e9a8c1ef34e2da3c9d899e`. Its owned completed implementation
 plan is removed; this historical parent plan and Stage 4 remain open.
-Native custody, old-process upgrade, retained canaries and whole-branch rollout
-remain open; no ordinary-sync-v1, full parity, push/PR/merge qualification.
+Native custody, operational old-process stop/upgrade, retained canaries and
+whole-branch rollout remain open; no ordinary-sync-v1, full parity, push/PR/merge
+qualification.
+
+Stage 4 reuses the existing Stage 2 baseline-writer proof rather than adding a
+duplicate test. At Chatbook `052c40608bfd028ffe071b1e7f86c638e8ae2dd1`, the full
+`test_personal_context_purge_state.py` module passes 52 tests in 24.44s, without
+skips or warnings (`/private/tmp/chatbook-purge-baseline-20261006-01.log`). Its
+subprocess loads the original Sync owner at `36024a5289ab4e126a67d80194b24447e0da8694`;
+that file and plan baseline `c4225b5d38896adb99e992efebeaa206090cdcce` have the
+identical Git blob `7295e980bcb84dfc06e97981ad03fed9aefd2ce2`. The old owner creates
+schema 9, then both its reopened and already-open connection reject writes with
+the exact SQLite fence error after current admission migrates to schema 11.
+The Notes sentinel survives. This is baseline owner code with current imported
+dependencies, not an entire old application binary. The supplemental existing
+schema-8 canonical-owner control passes separately (1 test, 7.63s).
+Independent review finds no blocker for this bounded Sync gate. It does not
+qualify an already-active transaction, every historical writer, completed
+cleanup, or retained canaries. As required by accepted ADR-190, stop/upgrade old
+processes before rollout: SQLite guards cannot revoke their cached keys,
+in-memory content, or unfenced provider sends. No runtime or test changes were
+needed for this qualification.
 
 **Files:**
 - Create: `Tests/Sync_Interop/test_personal_context_purge_interop.py` (actual peer test, opt-in external dependency).
@@ -1009,7 +1029,7 @@ remain open; no ordinary-sync-v1, full parity, push/PR/merge qualification.
 
 - [ ] Write `test_server_generated_purge_cleanup_ack_round_trip`, `test_archived_dataset_and_activation_loss_deliver_only_purge`, and `test_duplicate_delivery_and_lost_ack_do_not_recreate_profile`. Use the real `TLDWAPIClient` HTTP serializer/deserializer against an isolated test server at `d47a545c4b`, seeded through server owners and its signed-purge contract. Do not fabricate home-authority metadata or stub the ACK response. Reuse existing server AuthNZ/database fixtures; do not hand-roll production databases or edit server files. A disposable fixture process may have provider calls mocked; the purge/pull/ACK owners are real.
 - [x] Run the peer RED/diagnostic command: `python -m pytest -o addopts='' -p pytest_asyncio.plugin Tests/Sync_Interop/test_personal_context_purge_interop.py -q`. Configure fixture URL/credentials/expected revision through environment. Without a real peer, report a named skip and leave Stage 4/rollout acceptance outstanding; a skipped interoperability suite never satisfies the gate. With the peer, failures identify the real wire boundary.
-- [ ] Write and run `test_baseline_sync_writer_is_blocked_by_migrated_fence` using read-only baseline `c4225b5` code in an isolated subprocess against task-owned migrated databases. Test reopening and an already-open owner, without altering the dirty checkout. Pair database-trigger proof with a documented stop/upgrade requirement for old processes; do not imply a schema bump can disable their cached keys or provider sends.
+- [x] Reuse and run the existing equivalent `test_actual_baseline_reopen_and_already_open_connection_are_guarded` rather than add `test_baseline_sync_writer_is_blocked_by_migrated_fence`. The read-only Sync baseline has identical source to `c4225b5`; its isolated subprocess tests reopening and an already-open idle connection against task-owned migrated databases without altering the dirty checkout. Pair this bounded database-trigger proof with ADR-190's stop/upgrade requirement; no schema-bump, cached-key, provider-send or whole-old-binary guarantee.
 - [ ] Add unique canaries for record/proposal/Undo/quarantine/interview/outbox/head/conflict/retry/link artifacts. Scan owned DB/WAL/log/recovery artifacts before/after purge; assert no plaintext persistence, no readable retained copies after every independent old key is gone, and unchanged other-account/Notes/Chat/draft sentinels. Verify FULL commit ordering with process termination/fault injection; do not label it a physical power-cut test. Enumerate external-backup/provider/platform/coherent-rollback exclusions.
 - [ ] Run GREEN against the configured peer, then all new tests and focused existing Personal Context/Sync/UI/private-path tests from earlier stages. Run lint on touched scope with available project tooling, `git diff --check`, and `python -m bandit -r tldw_chatbook/Personal_Context tldw_chatbook/Sync_Interop -f json -o /private/tmp/bandit_chatbook_purge.json`; also scan individually touched client/app/panel/Agents/Chat/Utils Python modules in a second scoped report. Fix new findings; distinguish pre-existing findings. Do not run a whole-repository test/lint sweep without asking.
 - [ ] Mount the actual F9 Settings action at normal and narrow terminal widths; record screenshots/action evidence and status after forced cleanup/ACK failure and retry. Do not describe unit tests as native/live UI verification or claim production keyring/platform coverage from in-memory tests.
