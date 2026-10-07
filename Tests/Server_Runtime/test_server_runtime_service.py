@@ -12,6 +12,10 @@ class FakeServerRuntimeClient:
     def __init__(self):
         self.calls = []
 
+    async def get_current_user_profile(self):
+        self.calls.append(("get_current_user_profile",))
+        return {"private_profile": "private-profile-sentinel"}
+
     async def get_server_health(self):
         self.calls.append(("get_server_health",))
         return {"status": "ok", "auth_mode": "multi_user"}
@@ -119,6 +123,22 @@ def test_server_runtime_service_module_does_not_reference_legacy_config_client_b
 
 
 @pytest.mark.asyncio
+async def test_authentication_probe_uses_account_endpoint_and_discards_profile():
+    client = FakeServerRuntimeClient()
+    provider = FakeProvider(client)
+    policy = Mock()
+    policy.require_allowed.side_effect = AssertionError("stale auth policy")
+    service = ServerRuntimeService.from_server_context_provider(
+        provider, policy_enforcer=policy
+    )
+
+    assert await service.probe_authentication() == {}
+    assert client.calls == [("get_current_user_profile",)]
+    assert provider.calls == 1
+    policy.require_allowed.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_server_runtime_service_can_use_context_provider_client():
     fake_client = FakeServerRuntimeClient()
     provider = FakeProvider(fake_client)
@@ -188,6 +208,7 @@ async def test_server_runtime_service_direct_client_takes_precedence_over_provid
     assert client.calls == [("get_server_health",)]
 
 
+@pytest.mark.bootstrap_profile
 def test_server_runtime_service_from_config_delegates_through_provider_seam():
     service = ServerRuntimeService.from_config(
         {"tldw_api": {"base_url": "https://example.com", "api_key": "test-key"}}
@@ -204,6 +225,7 @@ def test_server_runtime_service_from_config_delegates_through_provider_seam():
     assert service.client_provider.build_client() is client
 
 
+@pytest.mark.bootstrap_profile
 def test_server_runtime_service_from_app_config_delegates_through_provider_seam():
     service = ServerRuntimeService.from_app_config(
         {"tldw_api": {"base_url": "https://example.com", "api_key": "test-key"}}
