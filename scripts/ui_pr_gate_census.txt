@@ -4240,3 +4240,4 @@ Tests/UI/test_library_file_notes_workspace.py::test_database_source_return_resto
 Tests/UI/test_library_file_notes_workspace.py::test_database_source_return_completes_hidden_note_load[editor]
 Tests/UI/test_library_file_notes_workspace.py::test_database_source_return_completes_hidden_note_load[items]
 Tests/UI/test_library_file_notes_workspace.py::test_database_source_return_completes_hidden_note_load[files]
+Tests/UI/test_library_note_editor_feedback_is_honest.py
