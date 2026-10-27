@@ -4242,3 +4242,5 @@ Tests/UI/test_library_file_notes_workspace.py::test_database_source_return_compl
 Tests/UI/test_library_file_notes_workspace.py::test_database_source_return_completes_hidden_note_load[files]
 Tests/UI/test_library_note_editor_feedback_is_honest.py
 Tests/UI/test_library_notes_focus_capture_and_export_outcomes.py
+Tests/UI/test_library_notes_select_mode_counts_and_bulk.py
+Tests/UI/test_library_notes_select_mode_counts_and_bulk_extended.py
