@@ -897,15 +897,17 @@ def chat_with_openai(
                             if isinstance(raw_line, bytes)
                             else str(raw_line)
                         )
-                        if line and line.strip():
-                            if '"usage"' in line:
-                                usage_candidate = _openai_stream_line_usage(line)
-                                if usage_candidate is not None:
-                                    openai_stream_final_usage = usage_candidate
-                            # Pass through OpenAI's SSE lines directly.
-                            # Ensure they end with \n\n if not already.
-                            # OpenAI's SSE usually includes double newlines.
-                            yield line if line.endswith("\n") else line + "\n"
+                        if not line.startswith("data:"):
+                            # Yield empty on SSE comments/control lines so
+                            # consumer Stop stays responsive on heartbeats.
+                            yield ""
+                            continue
+                        if '"usage"' in line:
+                            usage_candidate = _openai_stream_line_usage(line)
+                            if usage_candidate is not None:
+                                openai_stream_final_usage = usage_candidate
+                        # Pass through OpenAI's SSE lines directly.
+                        yield line if line.endswith("\n") else line + "\n"
                     if openai_stream_final_usage:
                         _session_ledger().record_provider_payload(
                             openai_stream_final_usage,
