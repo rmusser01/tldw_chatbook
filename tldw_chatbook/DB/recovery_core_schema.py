@@ -1352,13 +1352,25 @@ CHACHANOTES_V90_SCHEMAS = tuple(
     tuple(sorted(schema + CHACHANOTES_V90_ADDITIONS, key=_installed_schema_order))
     for schema in CHACHANOTES_V89_SCHEMAS
 )
-CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V90_SCHEMAS[1]
+CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL = (
+    "UPDATE db_schema_version SET version=90 WHERE schema_name='rag_char_chat_schema' AND version=89",
+)
+
+
+# ADR-244: install consolidation receipts after the native v90 index.
+from .mobile_import_authority import CHAT_MIGRATION
+
+CHACHANOTES_V91_SCHEMAS = tuple(
+    tuple(sorted(catalog + CHAT_MIGRATION, key=_installed_schema_order))
+    for catalog in CHACHANOTES_V90_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V91_SCHEMAS[1]
 CORE_SCHEMAS = tuple(
-    (owner, 90, CHACHANOTES_V90_SCHEMAS[0])
+    (owner, 91, CHACHANOTES_V91_SCHEMAS[0])
     if owner == "db.chachanotes.primary"
     else (owner, version, sql)
     for owner, version, sql in CORE_SCHEMAS
 )
-CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL = (
-    "UPDATE db_schema_version SET version=90 WHERE schema_name='rag_char_chat_schema' AND version=89",
+CHACHANOTES_MOBILE_V90_TO_V91_SQL = CHAT_MIGRATION + (
+    "UPDATE db_schema_version SET version=91 WHERE schema_name='rag_char_chat_schema' AND version=90",
 )

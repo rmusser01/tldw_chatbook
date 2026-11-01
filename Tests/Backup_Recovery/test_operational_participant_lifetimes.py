@@ -6,16 +6,17 @@ import time
 
 import pytest
 
-from tldw_chatbook.Backup_Recovery import bootstrap, storage_admission as storage
-from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
-from tldw_chatbook.Notifications.client_notifications_db import ClientNotificationsDB
-from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
-from tldw_chatbook.Research_Interop.local_research_service import LocalResearchService
-from tldw_chatbook.Writing_Interop.local_writing_service import LocalWritingService
-
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Backup_Recovery.test_admission import launch, line, release
 from Tests.Backup_Recovery.test_participant_lifetimes import local_root, opened
+from tldw_chatbook.Backup_Recovery import bootstrap
+from tldw_chatbook.Backup_Recovery import storage_admission as storage
+from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+from tldw_chatbook.Notifications.client_notifications_db import ClientNotificationsDB
+from tldw_chatbook.Research_Interop.local_research_service import LocalResearchService
+from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
+from tldw_chatbook.Writing_Interop.local_writing_service import LocalWritingService
 
 # Kernel stores: one held connection per thread (ADR-353).
 CACHED = (WorkspaceDB, AgentRunsDB, ClientNotificationsDB)
@@ -30,7 +31,10 @@ SERVICES = (LocalResearchService, LocalWritingService)
 def test_failed_source_close_retains_live_handle_and_native_exclusion(
     tmp_path, monkeypatch, owner_type, local_root, launch, opened
 ):
-    owner = opened(owner_type(tmp_path / "store.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "store.sqlite")
+    )
     connection = owner._held_connection()
     real_close = connection.close
 
@@ -57,7 +61,10 @@ def test_failed_source_close_retains_live_handle_and_native_exclusion(
 
 @pytest.mark.parametrize("owner_type", CACHED)
 def test_cached_getter_refuses_late_borrower(tmp_path, opened, owner_type):
-    owner = opened(owner_type(tmp_path / "store.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "store.sqlite")
+    )
     pause = storage._begin_local_pause()
     try:
         with pytest.raises(bootstrap.RecoveryRequired, match="storage_locally_paused"):
@@ -69,7 +76,10 @@ def test_cached_getter_refuses_late_borrower(tmp_path, opened, owner_type):
 
 @pytest.mark.parametrize("owner_type", CACHED)
 def test_source_close_cannot_revoke_managed_work(tmp_path, opened, owner_type):
-    owner = opened(owner_type(tmp_path / "store.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "store.sqlite")
+    )
     try:
         with owner.transaction() as connection:
             connection.execute("CREATE TABLE phase5_result(value)")
@@ -88,7 +98,10 @@ def test_source_close_cannot_revoke_managed_work(tmp_path, opened, owner_type):
 def test_installed_scope_finishes_after_participant_pause(tmp_path, opened, owner_type):
     from tldw_chatbook.Backup_Recovery.participants import repository_participant
 
-    owner = opened(owner_type(tmp_path / "store.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "store.sqlite")
+    )
     try:
         participant = repository_participant(owner)
         scope = managed_scope(owner)
@@ -109,7 +122,10 @@ def test_installed_scope_finishes_after_participant_pause(tmp_path, opened, owne
 def test_fresh_raw_getter_refuses_participant_gate(tmp_path, opened, owner_type):
     from tldw_chatbook.Backup_Recovery.participants import repository_participant
 
-    owner = opened(owner_type(tmp_path / "store.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "store.sqlite")
+    )
     try:
         participant = repository_participant(owner)
         participant.close_admission()
@@ -144,7 +160,10 @@ def test_setup_exception_positively_closes_allocated_native(
     import importlib
     from tldw_chatbook.DB.base_db import BaseDB
 
-    owner = opened(owner_type(tmp_path / "store.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "store.sqlite")
+    )
     connections = []
     if owner_type in CACHED + (ScheduledTasksDB,):
         target, name = BaseDB, "_get_connection"
@@ -185,7 +204,10 @@ def test_setup_exception_positively_closes_allocated_native(
 def test_live_ping_failure_keeps_native_borrower(
     tmp_path, opened, monkeypatch, owner_type
 ):
-    owner = opened(owner_type(tmp_path / "store.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "store.sqlite")
+    )
     conn = owner._held_connection()
     execute = conn.execute
     owner._thread_local.conn_last_used = 0
@@ -209,7 +231,10 @@ def test_live_ping_failure_keeps_native_borrower(
 def test_explicit_raw_close_allows_source_reopen_without_idle_probe(
     tmp_path, opened, owner_type
 ):
-    owner = opened(owner_type(tmp_path / "store.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "store.sqlite")
+    )
     try:
         first = owner._held_connection()
         first.close()
@@ -224,7 +249,10 @@ def test_explicit_raw_close_allows_source_reopen_without_idle_probe(
 def test_fresh_scope_native_close_success_failure_and_raw_escape(
     tmp_path, monkeypatch, owner_type, local_root, launch, opened
 ):
-    owner = opened(owner_type(tmp_path / "store.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "store.sqlite")
+    )
     getter = raw_getter(owner)
     child = None
     try:
@@ -306,7 +334,10 @@ def test_participant_pause_during_raw_allocation_refuses_return(
     from tldw_chatbook.DB.base_db import BaseDB
     from tldw_chatbook.Backup_Recovery.participants import repository_participant
 
-    owner = opened(owner_type(tmp_path / "store.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "store.sqlite")
+    )
     warm_schema(owner)
     participant = repository_participant(owner)
     allocated, statements = [], []
@@ -359,7 +390,10 @@ def test_source_thread_retires_after_managed_work_and_raw_borrowers(
     import threading
     from tldw_chatbook.Backup_Recovery.participants import core_closing
 
-    owner = opened(owner_type(tmp_path / "store.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "store.sqlite")
+    )
     owner.close()
     ready, finish_work, close_source = (
         threading.Event(),
@@ -435,8 +469,14 @@ def test_separate_instance_nested_admission_and_association(
         register_core_connection,
     )
 
-    first = opened(owner_type(tmp_path / "same.sqlite"))
-    second = opened(owner_type(tmp_path / "same.sqlite"))
+    first = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "same.sqlite")
+    )
+    second = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "same.sqlite")
+    )
     raw = opened(raw_getter(first)())
     pause = None
     try:
@@ -478,7 +518,10 @@ def test_operation_exit_failed_native_close_retains_live_handle(
 ):
     from tldw_chatbook.Backup_Recovery.participants import repository_participant
 
-    owner = opened(owner_type(tmp_path / "store.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "store.sqlite")
+    )
     connection = None
     try:
         with pytest.raises(sqlite3.OperationalError, match="injected close failure"):
@@ -670,7 +713,10 @@ def test_previous_raw_allocation_rechecks_participant_before_return(
     from tldw_chatbook.DB.base_db import BaseDB
     from tldw_chatbook.Backup_Recovery.participants import repository_participant
 
-    owner = opened(owner_type(tmp_path / "previous.sqlite", "phase5-race"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "previous.sqlite", "phase5-race")
+    )
     warm_schema(owner)
     owner.close()
     participant = repository_participant(owner)
@@ -748,7 +794,7 @@ def test_scheduled_schema_migrations_finish_in_original_admitted_scope(
 def test_agent_fresh_read_owns_scope_and_closes_only_fresh_handle(
     tmp_path, opened, monkeypatch
 ):
-    owner = opened(AgentRunsDB(tmp_path / "agents.sqlite"))
+    owner = opened(owned_agent_runs_db(tmp_path / "agents.sqlite"))
     held = owner._held_connection()
     original = owner._get_connection
     fresh = []
@@ -785,7 +831,10 @@ def test_pending_operation_remains_visible_until_refused_on_worker(
     import queue
     import threading
 
-    owner = opened(owner_type(tmp_path / "pending.sqlite"))
+    owner = opened(
+        (owned_agent_runs_db if owner_type is AgentRunsDB else owner_type)
+        (tmp_path / "pending.sqlite")
+    )
     owner.close()
     entered, proceed = threading.Event(), threading.Event()
     result = queue.Queue()
