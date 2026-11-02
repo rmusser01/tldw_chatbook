@@ -27313,3 +27313,14 @@ original test went RED with its exact CI message, 2 of 2 runs each, and GREEN
 - When a CI-only race will not reproduce locally, stretch its window rather
   than looping more. Delay whatever lands late, and hold the gesture until
   the state the race needs.
+
+### Trace recovery needs one real gateway continuation check
+
+During PR3345 dev integration, the native missing-request tests replaced the
+whole response stream and passed Retry, while the saved-workspace phone case
+(epoch102) rebuilt its request and immediately paused again at the real gateway.
+The controller had passed its pre-reservation failure marker as an owned gateway
+boundary. Epoch109's actual gateway/controlled-adapter continuation passed after
+exact marker consumption; stale/unknown marker controls still refused. Keep a
+real gateway continuation case when testing recovery across that boundary: a
+stream double cannot establish reservation ownership or provider entry.
