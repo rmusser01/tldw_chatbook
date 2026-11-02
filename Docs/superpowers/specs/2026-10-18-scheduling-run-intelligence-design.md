@@ -166,7 +166,14 @@ available precisely to narrow this.
 For `recurring_question` dispatches that failed with
 `failure_reason.code == "execution_error"` (the provider/transient class) —
 **not** `timed_out` (a 300 s policy bound; retrying it 3× would quadruple worst-case
-wall time), `advance_error`, or `bookkeeping_error` (never executed):
+wall time), `advance_error`, or `bookkeeping_error` (never executed).
+Required-mode in-band generation failures (`generation_required_unavailable`,
+amended 2026-11-02 per final review) are that same provider-transient class
+and ladder identically — the answer service never raises for provider outages
+(a 503/auth/rate-limit failure returns a FAILED `LibraryRagAnswer`), so a
+raising-only eligibility left the ladder and the exhaustion-only incident seam
+unreachable for their target class; optional-mode evidence-only completions
+never ladder (an honest success).
 
 - Offsets `+5 / +15 / +30` minutes, global default
   `[scheduling] automation_retry_offsets_minutes = [5, 15, 30]`; empty list

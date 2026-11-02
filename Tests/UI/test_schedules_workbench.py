@@ -46,6 +46,7 @@ from tldw_chatbook.UI.Screens.scheduling.conflicts_tab import ConflictsTab
 from tldw_chatbook.UI.Screens.scheduling.definition_detail import (
     DefinitionDetail,
     _definition_owner_label,
+    _run_state_ladder_label,
 )
 from tldw_chatbook.Scheduling.services import (
     scheduling_service as scheduling_service_module,
@@ -55,6 +56,7 @@ from tldw_chatbook.UI.Screens.scheduling.forms.reminder_form import ReminderForm
 from tldw_chatbook.UI.Screens.scheduling.results_tab import ResultsHostScreen, ResultsTab
 from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import (
     NEXT_RUN_REFRESH_SECONDS,
+    RUN_STATE_DETAIL_KEYS,
     SCHEDULER_LIVENESS_REFRESH_SECONDS,
     SchedulesWorkbench,
     _row_subtitle,
@@ -7584,3 +7586,97 @@ async def test_queue_definition_pane_repaints_after_a_successful_in_pane_edit(tm
             )
     finally:
         db.close()
+
+
+# --- Run-state rider, final review 2026-11-02 --------------------------------
+
+
+@pytest.mark.bootstrap_profile
+def test_run_state_ladder_label_branches_on_failure_reason() -> None:
+    """Fix 3 (final review 2026-11-02): any `retry_exhausted=1` row used to
+    render "Exhausted after N attempt(s)" -- mislabeling `retry_abandoned`
+    stand-downs (which never exhausted the ladder) and rendering the
+    nonsensical "Exhausted after 0 attempts" for ladder-disabled terminal
+    failures. The label branches on the run's `failure_reason.code`."""
+    # retry_abandoned stand-down: never an exhaustion.
+    assert (
+        _run_state_ladder_label(
+            {
+                "retry_exhausted": 1,
+                "attempt_count": 1,
+                "failure_reason": {
+                    "code": "retry_abandoned",
+                    "why": "definition no longer armable locally",
+                },
+            }
+        )
+        == "Abandoned — no longer armable locally"
+    )
+    # Ladder disabled (or ineligible code): terminal with zero attempts.
+    assert (
+        _run_state_ladder_label(
+            {"retry_exhausted": 1, "attempt_count": 0, "failure_reason": None}
+        )
+        == "Not retried"
+    )
+    assert (
+        _run_state_ladder_label(
+            {
+                "retry_exhausted": 1,
+                "attempt_count": 0,
+                "failure_reason": {"code": "execution_error"},
+            }
+        )
+        == "Not retried"
+    )
+    # Genuine exhaustion keeps the attempt-counted label (singular/plural).
+    assert (
+        _run_state_ladder_label(
+            {
+                "retry_exhausted": 1,
+                "attempt_count": 2,
+                "failure_reason": {"code": "execution_error"},
+            }
+        )
+        == "Exhausted after 2 attempts"
+    )
+    assert (
+        _run_state_ladder_label(
+            {
+                "retry_exhausted": 1,
+                "attempt_count": 1,
+                "failure_reason": {"code": "generation_required_unavailable"},
+            }
+        )
+        == "Exhausted after 1 attempt"
+    )
+    # Non-exhausted shapes are unchanged.
+    assert (
+        _run_state_ladder_label(
+            {
+                "retry_exhausted": 0,
+                "attempt_count": 1,
+                "next_retry_at": "2026-11-02T12:34:56+00:00",
+            }
+        )
+        == "Attempt 1 — retry at 2026-11-02 12:34"
+    )
+    assert _run_state_ladder_label(None) == "No runs"
+    assert _run_state_ladder_label({"attempt_count": 0}) == "Not retrying"
+
+
+@pytest.mark.bootstrap_profile
+def test_run_state_detail_keys_pin_dotted_to_underscored_vocabulary() -> None:
+    """Fix 6 (final review 2026-11-02): the workbench rider's `run_state`
+    dict speaks underscored names while `RunStateService`/`RESERVED_KEYS`
+    speak dotted keys -- two vocabularies for one store. The mapping lives
+    in ONE constant (`RUN_STATE_DETAIL_KEYS`, which `_read_counts` builds
+    from), and this pin fails the day a dotted reserved key is renamed or
+    the pair drifts, instead of the pane silently reading `None`."""
+    from tldw_chatbook.Scheduling.automation_run_state import RESERVED_KEYS
+
+    assert set(RUN_STATE_DETAIL_KEYS.values()) <= RESERVED_KEYS
+    assert all(
+        underscore == dotted.replace(".", "_")
+        for underscore, dotted in RUN_STATE_DETAIL_KEYS.items()
+    )

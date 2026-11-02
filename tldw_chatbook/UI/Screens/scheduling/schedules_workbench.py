@@ -146,6 +146,21 @@ SCHEDULER_LIVENESS_REFRESH_SECONDS = 5.0
 #: hidden, not to render unbounded rows.
 AUTOMATIONS_LOAD_MAX_ROWS = 500
 
+#: TASK-38576 (ADR-238): the reserved run-state keys the definition-detail
+#: pane reads, as {underscored UI name: dotted run-state key}. The pane's
+#: `run_state` dict speaks underscored while `RunStateService`/
+#: `RESERVED_KEYS` speak dotted -- two vocabularies for one store -- so
+#: the mapping lives HERE as one constant (not a hand-maintained literal
+#: inside `_read_counts`) and is pinned against `RESERVED_KEYS` by test
+#: (final review 2026-11-02): rename a dotted key in
+#: `automation_run_state.py` and the pin fails instead of the pane
+#: silently reading `None`.
+RUN_STATE_DETAIL_KEYS = {
+    "watermark_last_success": "watermark.last_success",
+    "monitor_enabled": "monitor.enabled",
+    "monitor_digest_at": "monitor.digest_at",
+}
+
 #: 31713 AC#3: honest Run-now copy for a server too old to support the
 #: control-plane run endpoint at all -- same wording family as
 #: `SyncEngine._pull_results`'s "This server does not provide the results
@@ -4037,13 +4052,15 @@ class SchedulesWorkbench(BaseAppScreen):
             from tldw_chatbook.Scheduling.automation_run_state import RunStateService
 
             state = RunStateService(service.db)
+            # Built from `RUN_STATE_DETAIL_KEYS` (final review 2026-11-02)
+            # so the dotted->underscored vocabulary pair has exactly one
+            # hand-maintained home -- the module constant the pin test
+            # checks against `RESERVED_KEYS`.
             run_state = {
-                "watermark_last_success": state.get(
-                    definition_id, "watermark.last_success"
-                ),
-                "monitor_enabled": bool(state.get(definition_id, "monitor.enabled")),
-                "monitor_digest_at": state.get(definition_id, "monitor.digest_at"),
+                name: state.get(definition_id, dotted)
+                for name, dotted in RUN_STATE_DETAIL_KEYS.items()
             }
+            run_state["monitor_enabled"] = bool(run_state["monitor_enabled"])
             return run_count, (runs[0] if runs else None), unread_count, run_state
 
         try:

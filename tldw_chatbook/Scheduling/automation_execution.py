@@ -524,9 +524,13 @@ async def _monitor_skip(app: Any, definition_id: Any, results: tuple) -> bool:
     retrieved results -- never a second retrieval. ``True`` means the
     digest matches the stored ``monitor.digest`` and generation must not
     run; a changed digest is stored (digest + ``monitor.digest_at``)
-    BEFORE the caller proceeds, so a crash between storing and completing
-    self-heals on the next fire (a stored digest is what the next fire
-    compares against).
+    BEFORE the caller proceeds. In the store-then-crash window that
+    ordering converges state -- the next fire compares against the stored
+    digest -- but it does NOT self-heal the report: the next fire SKIPS
+    content whose change was never successfully reported, and that
+    unanswered change is not re-reported until the digest changes again
+    (final-review correction of the earlier "self-heals" claim,
+    2026-11-02).
 
     Fail-open by contract: monitor state is an optimization, never a
     correctness dependency -- any error (unreachable DB, corrupt stored

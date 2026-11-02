@@ -583,11 +583,29 @@ def _run_state_labels(
 
 
 def _run_state_ladder_label(last_run: dict[str, Any] | None) -> str:
-    """'Retry ladder' row value: the latest run's ladder columns."""
+    """'Retry ladder' row value: the latest run's ladder columns.
+
+    Exhausted rows branch on the run's `failure_reason.code` (final review
+    2026-11-02): a `retry_abandoned` stand-down never exhausted the ladder,
+    and a terminal failure with `attempt_count == 0` (ladder disabled, or
+    an ineligible code) never retried -- rendering both as "Exhausted
+    after N attempt(s)" mislabeled them (including the nonsensical
+    "Exhausted after 0 attempts").
+    """
     if not last_run:
         return _RUN_STATE_NO_RUNS
     attempt = int(last_run.get("attempt_count") or 0)
     if last_run.get("retry_exhausted"):
+        failure_reason = last_run.get("failure_reason")
+        code = (
+            failure_reason.get("code")
+            if isinstance(failure_reason, dict)
+            else None
+        )
+        if code == "retry_abandoned":
+            return "Abandoned — no longer armable locally"
+        if attempt == 0:
+            return "Not retried"
         return f"Exhausted after {attempt} attempt{'s' if attempt != 1 else ''}"
     retry_at = last_run.get("next_retry_at")
     if retry_at:

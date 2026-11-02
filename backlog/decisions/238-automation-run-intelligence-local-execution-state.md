@@ -1,6 +1,9 @@
 # ADR-238: Automation run intelligence is local execution state
 
-Status: Proposed
+Status: Accepted 2026-11-02 (owner-approved design; amended the same day per
+final review — decision 4's retry-ladder eligibility now names both
+provider-transient failure shapes, and incident closure is any genuine
+success)
 Date: 2026-10-18
 Extends: [ADR-018](018-local-server-hybrid-scheduled-tasks.md) (sync stream),
 [ADR-077](077-server-offloaded-scheduled-agent-tasks.md) (execution ownership)
@@ -35,15 +38,21 @@ Spec: [2026-10-18-scheduling-run-intelligence-design.md](../../Docs/superpowers/
      ⇒ the run records as `skipped`/`no_change`, spends zero model calls, and is
      silent under the existing `on_skip` gate. Fail-open: any digest error runs
      normally.
-   - **Retry ladder**: only `execution_error` failures (provider/transient) ladder
-     at +5/+15/+30 min; `timed_out` never ladders (a 300 s policy bound must not
-     be quadrupled). Retries UPDATE the existing run row and spawn through the
-     executor seam — never through `_dispatch` (the run-slot UNIQUE makes
-     re-insert a silent no-op). Occurrence timing (`next_run_at`) is never
-     rewritten. A retry re-checks ownership and armability at fire time.
+   - **Retry ladder**: only `execution_error` (raising executor exceptions) AND
+     `generation_required_unavailable` (required-mode in-band generation
+     failures — the provider-transient class; the answer service never raises
+     for provider outages) ladder at +5/+15/+30 min; `timed_out` never ladders
+     (a 300 s policy bound must not be quadrupled). Optional-mode evidence-only
+     completions never ladder (an honest success). Retries UPDATE the existing
+     run row and spawn through the executor seam — never through `_dispatch`
+     (the run-slot UNIQUE makes re-insert a silent no-op). Occurrence timing
+     (`next_run_at`) is never rewritten. A retry re-checks ownership and
+     armability at fire time.
    - **The automation incident seam is created here**: `record_task_failure` with
      `task_id="automation:<definition_id>"` opens an incident only when the ladder
-     exhausts; a successful retry closes via `record_task_success`. Failure
+     exhausts; any genuine success — a successful retry, a fresh successful
+     dispatch, or a monitor skip — closes via `record_task_success` (a degraded
+     completion keeps its incident for grouping). Failure
      notifications are suppressed while a retry is pending (notifications and
      incidents are two seams; both are gated).
 5. **Accepted limitation — the monitor digest blind spot.** The digest sees

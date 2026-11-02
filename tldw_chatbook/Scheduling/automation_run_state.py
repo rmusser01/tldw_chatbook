@@ -21,6 +21,7 @@ decision 1). This module is the single service surface over the
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -71,6 +72,20 @@ class RunStateService:
         which raises ``ValueError`` (a caller-sized value crossed a
         documented limit; that is programmer error, not a runtime fault).
         """
+        try:
+            # Pre-serialize here (final review 2026-11-02): `json.dumps`
+            # itself raises ValueError("Circular reference detected") for a
+            # self-referential value, and that is a runtime fault to
+            # swallow like any other unserializable value -- without this
+            # pre-pass it escaped the fail-soft contract through the
+            # bound's `ValueError` re-raise below.
+            json.dumps(value)
+        except Exception as exc:  # noqa: BLE001 -- fail-soft by design
+            logger.warning(
+                "Run-state write failed for definition {} key {}: {}",
+                definition_id, key, exc,
+            )
+            return
         try:
             self._db.set_automation_run_state(definition_id, key, value)
         except ValueError:

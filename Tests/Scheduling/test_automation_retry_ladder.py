@@ -14,11 +14,19 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from types import MappingProxyType
 from typing import Any
 
 import pytest
 
 from tldw_chatbook.config import _sanitize_automation_retry_offsets
+from tldw_chatbook.Library.library_rag_answer_service import (
+    ANSWER_STATUS_FAILED,
+    LibraryRagAnswer,
+)
+from tldw_chatbook.Library.library_rag_service import LibraryRagSearchOutcome
+from tldw_chatbook.Library.library_rag_state import LibraryRagResultRow
+from tldw_chatbook.Scheduling import automation_execution
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
 from tldw_chatbook.Scheduling.scheduler.handlers.automation_handler import (
     AutomationDefinitionHandler,
@@ -52,6 +60,14 @@ def _outcome_ok() -> _FakeOutcome:
 
 async def _ok_executor(app, definition_row) -> _FakeOutcome:
     return _outcome_ok()
+
+
+async def _skip_executor(app, definition_row) -> _FakeOutcome:
+    return _FakeOutcome(
+        outcome="none",
+        title="No change since the last run",
+        skip_reason="no_change",
+    )
 
 
 async def _raising_executor(app, definition_row) -> _FakeOutcome:
@@ -96,7 +112,9 @@ def _make_handler(
     return db, handler, recorder
 
 
-def _seed_configured_definition(db: ScheduledTasksDB, owner_id: str = "local") -> dict:
+def _seed_configured_definition(
+    db: ScheduledTasksDB, owner_id: str = "local", config: dict | None = None
+) -> dict:
     """A local-owner, lifecycle=configured recurring_question row (armable)."""
     definition_id = db.create_automation_definition(
         owner_id=owner_id,
@@ -104,7 +122,7 @@ def _seed_configured_definition(db: ScheduledTasksDB, owner_id: str = "local") -
         name="Daily Q",
         schedule={"kind": "interval", "every_seconds": 3600},
         input={"question": "What happened today?"},
-        config={},
+        config=config or {},
         finding_policy={},
         notification_policy={},
         next_run_at=NEXT_RUN_ISO,
@@ -362,3 +380,214 @@ def test_offsets_sanitizer():
     assert _sanitize_automation_retry_offsets([True, 5]) == (5.0,)
     # inf would make `now + timedelta(minutes=inf)` raise; it is dropped
     assert _sanitize_automation_retry_offsets([float("inf")]) == ()
+
+
+# --- Final review (2026-11-02): the in-band provider-transient class --------
+
+
+def _rag_row() -> LibraryRagResultRow:
+    """One healthy retrieval row (real `LibraryRagResultRow` shape)."""
+    return LibraryRagResultRow(
+        result_id="r1",
+        title="Title r1",
+        snippet="snippet",
+        score=0.9,
+        source_id="src-1",
+        chunk_id="chunk-1",
+        citations=(),
+        provenance=MappingProxyType({"source_type": "media"}),
+    )
+
+
+async def _provider_503_search(app, request):
+    """Retrieval succeeds (local Library infrastructure is not under test)."""
+    return LibraryRagSearchOutcome(status="ready", results=(_rag_row(),))
+
+
+async def _provider_503_answer(**kwargs):
+    """The answer service's OWN provider-outage shape: an in-band FAILED
+    `LibraryRagAnswer` -- `generate_library_rag_answer` never raises for a
+    503/auth/rate-limit (mirrors `test_automation_execution.py`'s row-6
+    parametrization of the answer service's failure statuses)."""
+    return LibraryRagAnswer(
+        status=ANSWER_STATUS_FAILED,
+        text="",
+        error="503 Service Unavailable",
+    )
+
+
+def _make_real_executor_handler(
+    tmp_path, monkeypatch, offsets: tuple[float, ...] = (5.0, 15.0, 30.0)
+) -> tuple[ScheduledTasksDB, AutomationDefinitionHandler, _DispatchRecorder]:
+    """Handler wired to the REAL executor (the default registry -- no
+    `executors=` injection), with only the two Library seams monkeypatched
+    in `automation_execution`, so the run flows through the real
+    `execute_recurring_question` classification. The answer fake is the
+    in-band provider-failure shape, never a raise."""
+    monkeypatch.setattr(automation_execution, "get_cli_setting", lambda *a, **k: None)
+    monkeypatch.setattr(
+        automation_execution,
+        "resolve_library_rag_answer_provider",
+        lambda: ("anthropic", "claude-haiku-4-5"),
+    )
+    monkeypatch.setattr(
+        automation_execution, "run_library_rag_search", _provider_503_search
+    )
+    monkeypatch.setattr(
+        automation_execution, "generate_library_rag_answer", _provider_503_answer
+    )
+    db = ScheduledTasksDB(str(tmp_path / "s.db"), client_id="t")
+    recorder = _DispatchRecorder()
+    handler = AutomationDefinitionHandler(
+        db=db,
+        app_getter=lambda: None,
+        dispatch_service=recorder,
+        on_queue_changed=lambda: None,
+        handler_timeout_seconds=5,
+        retry_offsets=offsets,
+    )
+    return db, handler, recorder
+
+
+@pytest.mark.asyncio
+async def test_in_band_required_generation_failure_rearms_silently(
+    tmp_path, monkeypatch
+):
+    """The ladder's target class is IN BAND (ADR-238 amendment): a
+    required-mode run whose provider call failed with a FAILED answer --
+    classified `generation_required_unavailable` -- must rearm through the
+    shared ladder classifier exactly like a raising executor, or the ladder
+    and the exhaustion-only incident seam are unreachable for real provider
+    outages."""
+    db, handler, recorder = _make_real_executor_handler(
+        tmp_path, monkeypatch, offsets=(5.0, 15.0)
+    )
+    definition = _seed_configured_definition(
+        db, config={"generation_mode": "required"}
+    )
+
+    await handler.handle(definition)
+    await _drain(handler)
+
+    run = db.list_automation_runs("local", definition_id=definition["id"])[0]
+    assert run["status"] == "queued"  # rearmed, NOT completed/degraded
+    assert run["attempt_count"] == 1
+    assert run["next_retry_at"] is not None
+    assert recorder.notifications == []  # suppressed while a retry is pending
+    assert db.list_task_incidents(f"automation:{definition['id']}") == []
+
+
+@pytest.mark.asyncio
+async def test_in_band_failure_retry_advances_amplitude_then_exhaustions(
+    tmp_path, monkeypatch
+):
+    """A retry that fails in-band again advances `attempt_count` exactly
+    like the raising path (second rung), and repeated in-band failures
+    exhaust: terminal `failed` + the incident opens + exactly one failure
+    notification."""
+    db, handler, recorder = _make_real_executor_handler(
+        tmp_path, monkeypatch, offsets=(5.0, 15.0)
+    )
+    definition = _seed_configured_definition(
+        db, config={"generation_mode": "required"}
+    )
+
+    await handler.handle(definition)  # attempt 1: rearmed
+    await _drain(handler)
+
+    # Fire the armed retry: it fails in-band again and climbs a rung.
+    run = db.list_automation_runs("local", definition_id=definition["id"])[0]
+    db.update_automation_run(
+        run["id"], next_retry_at=_utcnow() - timedelta(minutes=1)
+    )
+    await handler.run_retry(db.list_due_automation_retries(_utcnow())[0])
+    run = db.list_automation_runs("local", definition_id=definition["id"])[0]
+    assert run["status"] == "queued" and run["attempt_count"] == 2
+    assert recorder.notifications == []
+
+    # Third failure: the 2-offset ladder is exhausted -> terminal + incident
+    # + one notification.
+    db.update_automation_run(
+        run["id"], next_retry_at=_utcnow() - timedelta(minutes=1)
+    )
+    await handler.run_retry(db.list_due_automation_retries(_utcnow())[0])
+    run = db.list_automation_runs("local", definition_id=definition["id"])[0]
+    assert run["status"] == "failed" and run["retry_exhausted"] == 1
+    assert run["failure_reason"]["code"] == "generation_required_unavailable"
+    assert len(recorder.notifications) == 1
+    assert recorder.notifications[0] == (definition["id"], "automation_run_failed")
+    incidents = db.list_task_incidents(f"automation:{definition['id']}")
+    assert len(incidents) == 1
+    assert incidents[0]["task_id"] == f"automation:{definition['id']}"
+
+
+@pytest.mark.asyncio
+async def test_optional_mode_failed_answer_is_honest_success_never_ladders(
+    tmp_path, monkeypatch
+):
+    """Optional-mode evidence-only completions stay on the completed path:
+    a run that answers evidence-only (the provider failed but evidence was
+    found) is an honest success and never ladders."""
+    db, handler, recorder = _make_real_executor_handler(tmp_path, monkeypatch)
+    definition = _seed_configured_definition(
+        db, config={"generation_mode": "optional"}
+    )
+
+    await handler.handle(definition)
+    await _drain(handler)
+
+    run = db.list_automation_runs("local", definition_id=definition["id"])[0]
+    assert run["status"] == "completed"
+    assert run["outcome"] == "finding"  # evidence_only answer_mode, kept
+    assert run["attempt_count"] == 0
+    assert run["next_retry_at"] is None
+    assert db.list_due_automation_retries(_utcnow()) == []
+
+
+# --- Final review (2026-11-02): fresh success/skip closes open incidents ----
+
+
+@pytest.mark.asyncio
+async def test_fresh_success_closes_open_incident(tmp_path):
+    """A fresh (non-retry) successful dispatch must close a prior open
+    incident too -- otherwise exhaustion-gated `should_notify` suppression
+    becomes lifetime-scoped (a later outage of the same signature never
+    re-alerts)."""
+    db, handler, recorder = _make_handler(tmp_path, executor=_ok_executor)
+    definition = _seed_configured_definition(db)
+    db.record_task_failure(  # open incident from an earlier occurrence
+        f"automation:{definition['id']}",
+        "automation_definition",
+        "sig",
+        _utcnow(),
+    )
+
+    await handler.handle(definition)
+    await _drain(handler)
+
+    incidents = db.list_task_incidents(f"automation:{definition['id']}")
+    assert len(incidents) == 1
+    assert incidents[0]["status"] == "closed"
+
+
+@pytest.mark.asyncio
+async def test_fresh_skip_closes_open_incident(tmp_path):
+    """A fresh monitor-mode skip is a successful occurrence (ADR-238 B3) and
+    closes a prior open incident, matching the retry door's skip branch."""
+    db, handler, recorder = _make_handler(tmp_path, executor=_skip_executor)
+    definition = _seed_configured_definition(db)
+    db.record_task_failure(
+        f"automation:{definition['id']}",
+        "automation_definition",
+        "sig",
+        _utcnow(),
+    )
+
+    await handler.handle(definition)
+    await _drain(handler)
+
+    run = db.list_automation_runs("local", definition_id=definition["id"])[0]
+    assert run["status"] == "skipped"
+    incidents = db.list_task_incidents(f"automation:{definition['id']}")
+    assert len(incidents) == 1
+    assert incidents[0]["status"] == "closed"

@@ -7,8 +7,10 @@ retrieval digest the monitor gate compares.
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import pytest
+from loguru import logger
 
 from tldw_chatbook.Scheduling.automation_run_state import (
     RESERVED_KEYS,
@@ -47,6 +49,26 @@ def test_service_roundtrip_reserved_and_bound(tmp_path):
     with pytest.raises(Exception):
         svc.set("d1", "big", "x" * (8 * 1024 + 1))
     svc.set("d1", "soft-fail", object())  # unserializable: logs, does not raise
+
+
+def test_set_circular_value_fails_soft_not_contract_raise(tmp_path):
+    """Final-review fix (2026-11-02): `json.dumps` raises ValueError("Circular
+    reference detected") for a self-referential value -- a runtime fault to
+    swallow like any other unserializable value, NOT the documented 8 KiB
+    bound contract, so `set` must log it and never let it escape the
+    fail-soft contract."""
+    db = ScheduledTasksDB(str(tmp_path / "s.db"), client_id="t")
+    svc = RunStateService(db)
+    circular: list[Any] = []
+    circular.append(circular)
+    logged: list[str] = []
+    sink = logger.add(logged.append, level="WARNING")
+    try:
+        svc.set("d1", "loop", circular)  # must log + return, not raise
+    finally:
+        logger.remove(sink)
+    assert any("loop" in entry for entry in logged)
+    assert svc.get("d1", "loop") is None
 
 
 # -- supporting coverage for the same ACs -------------------------------

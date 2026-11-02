@@ -64,15 +64,49 @@ _NOTIFICATION_GATE_BY_STATUS = {
     "skipped": ("on_skip", False, "information"),
 }
 
-#: Failure-reason codes eligible for the retry ladder (ADR-238 B4): the
-#: provider/transient class ONLY. `retrieval_failed`-coded runs never get
-#: here at all (Task 3's containment lands them as `completed`/`degraded`
-#: in-band outcomes -- retrieval is local Library infrastructure, not the
-#: provider-transient class), and `execution_timeout` / `advance_error` /
-#: `bookkeeping_error` are deliberately excluded: a 300 s policy timeout
-#: retried 3x would quadruple worst-case wall time, and the latter two
-#: never executed (or failed after executing) so a re-run is not warranted.
-_ELIGIBLE_RETRY_CODES = frozenset({"execution_error"})
+#: Failure-reason codes eligible for the retry ladder (ADR-238 B4,
+#: amended 2026-11-02): the provider/transient class ONLY, in both of the
+#: shapes the executor can produce it. `execution_error` is the RAISING
+#: path (an executor exception); `generation_required_unavailable` is the
+#: IN-BAND path -- a required-mode run whose
+#: `generate_library_rag_answer` call returned a FAILED answer (503,
+#: auth, rate-limit), which the executor classifies as a degraded
+#: completed-mapping outcome. The answer service never raises for provider
+#: outages, so without this entry the ladder and the exhaustion-only
+#: incident seam are unreachable for their target class.
+#: `retrieval_failed`-coded runs never ladder (retrieval is local Library
+#: infrastructure, not the provider-transient class), and
+#: `execution_timeout` / `advance_error` / `bookkeeping_error` are
+#: deliberately excluded: a 300 s policy timeout retried 3x would
+#: quadruple worst-case wall time, and the latter two never executed (or
+#: failed after executing) so a re-run is not warranted.
+_ELIGIBLE_RETRY_CODES = frozenset(
+    {"execution_error", "generation_required_unavailable"}
+)
+
+#: The one in-band code that reroutes from the completed mapping to the
+#: ladder classifier (see `_ELIGIBLE_RETRY_CODES`): required-mode
+#: generation failures. Optional-mode non-ready answers never carry it --
+#: an optional run that answers evidence-only is an honest success.
+_IN_BAND_LADDER_CODE = "generation_required_unavailable"
+
+
+def _is_ladderable_in_band_failure(outcome: Any) -> bool:
+    """Whether a completed-mapping candidate is a required-mode in-band
+    provider failure that must ladder instead of completing.
+
+    True only for the exact degraded shape `_classify` builds for a
+    required-mode run whose answer came back FAILED: `outcome == "degraded"`
+    with `failure_reason.code == _IN_BAND_LADDER_CODE`. Every other
+    degraded completion (retrieval, scope, optional-mode) stays on the
+    completed path.
+    """
+    failure_reason = getattr(outcome, "failure_reason", None)
+    return (
+        getattr(outcome, "outcome", None) == "degraded"
+        and isinstance(failure_reason, dict)
+        and failure_reason.get("code") == _IN_BAND_LADDER_CODE
+    )
 
 
 def _parse_next_run_at(value: Any) -> datetime | None:
@@ -573,9 +607,40 @@ class AutomationDefinitionHandler:
             # there with it.
             if getattr(outcome, "skip_reason", None) == "no_change":
                 await self._record_skip(run_id, task)
+                # A fresh skip closes a prior open incident exactly like the
+                # retry door's skip branch (final review 2026-11-02): a
+                # skip IS a successful occurrence, and without this the
+                # exhaustion-gated `should_notify` suppression becomes
+                # lifetime-scoped -- a later outage of the same signature
+                # would never re-alert.
+                await self._record_incident_success(definition_id)
+                return
+
+            # In-band ladder rerouting (ADR-238 amendment, final review
+            # 2026-11-02): a required-mode run whose generation failed
+            # IN BAND (`generation_required_unavailable`) is the
+            # provider-transient class -- the answer service never raises
+            # for provider outages -- so it goes through the shared ladder
+            # classifier (same eligibility, attempt math, incident, and
+            # notification suppression as the raising path), never through
+            # the completed mapping. A fresh dispatch's row carries
+            # attempt_count=0, so this failure is attempt 1.
+            if _is_ladderable_in_band_failure(outcome):
+                await self._apply_execution_failure(
+                    run_id,
+                    task,
+                    failure_reason=dict(outcome.failure_reason),
+                    prior_attempts=0,
+                )
                 return
 
             await self._record_completion(run_id, task, owner_id, outcome)
+            if outcome.outcome != "degraded":
+                # A fresh success closes a prior open incident exactly like
+                # the retry door (final review 2026-11-02): only a genuine
+                # success closes -- a degraded completion keeps its incident
+                # for grouping (briefing-precedent ruling).
+                await self._record_incident_success(definition_id)
         except Exception as exc:  # noqa: BLE001 - must never escape the spawned task
             logger.exception(
                 f"Automation run {run_id} for definition {definition_id!r} "
@@ -680,6 +745,13 @@ class AutomationDefinitionHandler:
                 self.db.get_automation_definition, definition_id
             )
             if not _armable_local(definition):
+                # Stand-down logging parity with the no-executor branch
+                # below (final review 2026-11-02): an abandoned retry is a
+                # ladder-visible event either way.
+                logger.warning(
+                    f"Abandoning retry {run_id!r}: definition "
+                    f"{definition_id!r} is no longer armable locally."
+                )
                 await asyncio.to_thread(
                     self.db.update_automation_run,
                     run_id,
@@ -761,6 +833,20 @@ class AutomationDefinitionHandler:
                 if getattr(outcome, "skip_reason", None) == "no_change":
                     await self._record_skip(run_id, definition, next_retry_at=None)
                     await self._record_incident_success(definition_id)
+                    return
+                # In-band ladder rerouting (ADR-238 amendment, final review
+                # 2026-11-02) -- the retry's own twin of `_run`'s reroute: a
+                # retry that fails in-band with the same code advances
+                # `attempt_count` and re-arms/exhausts exactly like the
+                # raising path, because the shared classifier receives the
+                # same `prior_attempts` (the run row's `attempt_count`).
+                if _is_ladderable_in_band_failure(outcome):
+                    await self._apply_execution_failure(
+                        run_id,
+                        definition,
+                        failure_reason=dict(outcome.failure_reason),
+                        prior_attempts=int(run_row.get("attempt_count") or 0),
+                    )
                     return
                 owner_id = run_row.get("owner_id") or "local"
                 await self._record_completion(
