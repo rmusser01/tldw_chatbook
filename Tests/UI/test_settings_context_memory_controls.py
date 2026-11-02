@@ -108,6 +108,55 @@ async def test_thinking_visibility_label_is_fully_painted_at_100_columns(
         assert "Show model thinking (On)" in painted
 
 
+@pytest.mark.asyncio
+@private_profile_test
+async def test_console_behavior_renders_per_model_thresholds_note_with_map(
+    request,
+) -> None:
+    """TASK-38575: the live Settings preview shows the note only with a map."""
+    app = _build_test_app()
+    app.app_config = {
+        "console": {
+            "compaction_model_thresholds": {
+                "gpt-5.2": {"trigger_ratio": 0.9, "target_ratio": 0.6}
+            }
+        }
+    }
+    host = _StyledDestinationHarness(app, "settings")
+
+    async with host.run_test(size=(100, 30)) as pilot:
+        await pilot.app.workers.wait_for_complete()
+        screen = _active_destination_screen(host)
+        screen._select_category(SettingsCategoryId.CONSOLE_BEHAVIOR.value)
+        await pilot.pause()
+
+        note = screen.query_one(
+            "#settings-console-context-model-thresholds-note", Static
+        )
+        assert str(note.renderable) == COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_console_behavior_renders_no_per_model_thresholds_note_without_map(
+    request,
+) -> None:
+    """TASK-38575: no threshold map in config, no note row in the preview."""
+    app = _build_test_app()
+    app.app_config = {"console": {}}
+    host = _StyledDestinationHarness(app, "settings")
+
+    async with host.run_test(size=(100, 30)) as pilot:
+        await pilot.app.workers.wait_for_complete()
+        screen = _active_destination_screen(host)
+        screen._select_category(SettingsCategoryId.CONSOLE_BEHAVIOR.value)
+        await pilot.pause()
+
+        assert (
+            len(screen.query("#settings-console-context-model-thresholds-note")) == 0
+        )
+
+
 @pytest.mark.parametrize(
     ("console_config", "expected"),
     [

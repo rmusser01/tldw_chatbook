@@ -319,6 +319,7 @@ from tldw_chatbook.Backup_Recovery.rag_definition_participant import (
 )
 from .settings_rag_definition_actions import QueuedDefinitionAction
 from .settings_context_memory import (
+    COMPACTION_MODEL_THRESHOLDS_NOTE_COPY,
     CONTEXT_MEMORY_CONFIG_KEYS,
     SUMMARY_PROMPT_ID,
     format_ratio_percent,
@@ -20090,6 +20091,18 @@ class SettingsScreen(BaseAppScreen):
                     id="settings-console-context-target-percent",
                     classes="settings-compact-input",
                     placeholder="55",
+                )
+            # TASK-38575 (ADR-237): this preview merges without a model id, so
+            # say when per-model thresholds may shift the send-path ratios.
+            if (
+                load_context_memory_values(
+                    self._console_settings()
+                ).model_thresholds_note
+            ):
+                yield Static(
+                    COMPACTION_MODEL_THRESHOLDS_NOTE_COPY,
+                    id="settings-console-context-model-thresholds-note",
+                    classes="settings-detail-row",
                 )
             with Horizontal(classes="settings-input-row"):
                 yield Static("Summary response max", classes="settings-input-label")

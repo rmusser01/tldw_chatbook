@@ -587,6 +587,78 @@ def test_cost_chip_notes_per_model_thresholds_only_when_mapped() -> None:
 
 
 @pytest.mark.asyncio
+async def test_full_modal_renders_per_model_thresholds_note_with_map() -> None:
+    """TASK-38575: the live quick-settings context view shows the note.
+
+    The constructor rebuilds its context state through
+    ``_context_state_with_draft_overrides``, so a mounted note also proves the
+    note survives that draft-override pass-through.
+    """
+    console_map = {
+        "compaction_model_thresholds": {
+            "model-a": {"trigger_ratio": 0.9, "target_ratio": 0.6}
+        }
+    }
+    app = _ContextHarness()
+    async with app.run_test(size=(120, 42)):
+        modal = ConsoleSettingsModal(
+            settings=_settings(),
+            app_config={"api_settings": {"llama_cpp": {}}, "console": console_map},
+            providers_models={"llama_cpp": ["model-a"]},
+            context_estimate=ConsoleSettingsContextEstimate(
+                42_000, 100_000, "42,000 / 100,000 tokens"
+            ),
+            context_state=_state(console_config=console_map),
+            can_save=True,
+            focus_context=True,
+        )
+        assert modal._context_state.model_thresholds_note == (
+            COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+        ), "constructor draft-override rebuild dropped the note"
+        await app.push_screen(modal, callback=app.capture)
+        note = app.screen.query_one("#console-context-model-thresholds-note", Static)
+        assert str(note.renderable) == COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+
+        # Draft-edit rebuilds re-derive the note from the modal's own config
+        # even when the incoming state carried none.
+        quiet = ConsoleSettingsModal(
+            settings=_settings(),
+            app_config={"api_settings": {"llama_cpp": {}}, "console": console_map},
+            providers_models={"llama_cpp": ["model-a"]},
+            context_estimate=ConsoleSettingsContextEstimate(
+                42_000, 100_000, "42,000 / 100,000 tokens"
+            ),
+            context_state=_state(),
+            can_save=True,
+            focus_context=True,
+        )
+        rebuilt = quiet._context_state_with_overrides(ConsoleContextPolicyOverrides())
+        assert rebuilt.model_thresholds_note == COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+
+
+@pytest.mark.asyncio
+async def test_full_modal_renders_no_per_model_thresholds_note_without_map() -> None:
+    """TASK-38575: no threshold map, no note row in the context view."""
+    app = _ContextHarness()
+    async with app.run_test(size=(120, 42)):
+        await app.push_screen(
+            ConsoleSettingsModal(
+                settings=_settings(),
+                app_config={"api_settings": {"llama_cpp": {}}},
+                providers_models={"llama_cpp": ["model-a"]},
+                context_estimate=ConsoleSettingsContextEstimate(
+                    42_000, 100_000, "42,000 / 100,000 tokens"
+                ),
+                context_state=_state(),
+                can_save=True,
+                focus_context=True,
+            ),
+            callback=app.capture,
+        )
+        assert len(app.screen.query("#console-context-model-thresholds-note")) == 0
+
+
+@pytest.mark.asyncio
 async def test_thinking_history_default_write_is_bounded_and_live_for_new_chats(
     monkeypatch,
 ) -> None:

@@ -566,6 +566,25 @@ class ConsoleContextSpendController:
         )
         return remember(estimate)
 
+    def _model_thresholds_console_config(self) -> Mapping[str, object] | None:
+        """The live ``[console]`` mapping, for the per-model-thresholds note.
+
+        TASK-38575 (ADR-237): display-only input feeding the context snapshot's
+        honesty note, read the same fresh-config way the settings modal is
+        opened with; a missing screen seam or read failure just hides the note.
+        """
+        reader = getattr(self._screen, "_provider_readiness_app_config", None)
+        if not callable(reader):
+            return None
+        try:
+            app_config = reader()
+        except Exception:  # noqa: BLE001 - a paused/pausing config read hides a note
+            return None
+        console = (
+            app_config.get("console") if isinstance(app_config, Mapping) else None
+        )
+        return console if isinstance(console, Mapping) else None
+
     def _active_console_context_control_state(
         self,
         *,
@@ -584,6 +603,7 @@ class ConsoleContextSpendController:
                 overrides=ConsoleContextPolicyOverrides(),
                 global_overrides=None,
                 active_memory=None,
+                console_config=self._model_thresholds_console_config(),
             )
         return self._console_context_control_state_for_session(
             session_id,
@@ -659,6 +679,7 @@ class ConsoleContextSpendController:
             provider_input_cap_tokens=caps[0] if caps is not None else None,
             provider_output_cap_tokens=caps[1] if caps is not None else None,
             forecast_unavailable_reason=unavailable,
+            console_config=self._model_thresholds_console_config(),
         )
         trigger = state.compaction_trigger_tokens
         if (
