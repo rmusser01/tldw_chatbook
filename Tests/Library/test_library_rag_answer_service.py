@@ -48,10 +48,14 @@ from tldw_chatbook.Library.library_rag_answer_service import (
     LIBRARY_RAG_ANSWER_SYSTEM_PROMPT,
     LIBRARY_RAG_NO_EVIDENCE_TEXT,
     _is_abstention,
+    build_library_rag_answer_prompt,
     generate_library_rag_answer,
     library_rag_answer_provider_gate,
     library_rag_answer_provider_ready,
     resolve_library_rag_answer_provider,
+)
+from tldw_chatbook.UI.Views.RAGSearch.search_handoff import (
+    build_library_rag_evidence_bundle,
 )
 
 pytestmark = pytest.mark.unit
@@ -373,6 +377,60 @@ async def test_an_empty_coverage_note_adds_no_coverage_claim():
 
     user = chat.calls[0]["messages_payload"][0]["content"]
     assert "Retrieval coverage" not in user
+
+
+# --- TASK-38577: prior-context continuity block (ADR-238 B2) ---------------
+#
+# The scheduler's continuity injection renders a definition's earlier
+# reported outputs as a labeled block BEFORE the evidence fence -- the app's
+# own statement about history, like the coverage note, never inside the
+# untrusted-data fences. These call the shipping prompt builder over the
+# shipping bundle builder directly (same no-parallel-universe rule as every
+# other test here).
+
+
+def _prompt(query: str = QUERY, *, prior_context: str | None = None) -> str:
+    """The real prompt for one row, with or without prior context."""
+    return build_library_rag_answer_prompt(
+        build_library_rag_evidence_bundle([_row()], query=query),
+        query=query,
+        coverage_note="",
+        prior_context=prior_context,
+    )
+
+
+def test_prior_context_renders_labeled_block_outside_fences():
+    prompt = _prompt(prior_context="- 2026-10-16: three new notes indexed")
+    assert "Earlier runs — already reported" in prompt
+    assert "Avoid repeating what was already reported" in prompt
+    assert "- 2026-10-16: three new notes indexed" in prompt
+    assert prompt.index("Earlier runs") < prompt.index("EVIDENCE")  # before the evidence fence
+    # Not inside it: the shipping formatter fences evidence with the
+    # `UNTRUSTED EVIDENCE` markers (no angle-bracket tags exist in this
+    # prompt), and the block must not have grown a second fence.
+    assert prompt.count("UNTRUSTED EVIDENCE BEGIN") == 1
+
+
+def test_no_prior_context_is_byte_identical():
+    assert _prompt(prior_context=None) == _prompt()
+
+
+async def test_generate_passes_prior_context_through_to_the_user_message():
+    chat = _FakeChat()
+
+    await generate_library_rag_answer(
+        query=QUERY,
+        results=[_row()],
+        coverage_note="",
+        prior_context="- 2026-10-16: three new notes indexed",
+        provider="openai",
+        model=None,
+        chat=chat,
+    )
+
+    user = chat.calls[0]["messages_payload"][0]["content"]
+    assert "Earlier runs — already reported" in user
+    assert "- 2026-10-16: three new notes indexed" in user
 
 
 # --- Contract 4: provider failure is recorded, never raised -------------

@@ -8,6 +8,12 @@ the pair of results into an `ExecutionOutcome` mirroring the server's
 `synthesized`/`evidence_only`/`none`). No new retrieval or generation
 machinery lives here.
 
+Continuity (TASK-38577, ADR-238): a run that reaches generation first
+injects `build_continuity_block`'s bounded history of the definition's own
+earlier outputs (plus scratch run-state) as the answer service's
+`prior_context` -- read-only, best-effort, and `None` on a first run, so
+the request is byte-identical to a stateless one until history exists.
+
 This module is imported lazily, inside the spawned run coroutine (Task 4's
 `AutomationDefinitionHandler`), never at that handler module's top level --
 the two Library seams it imports are heavier than the boot-census ratchet
@@ -31,10 +37,14 @@ is exactly the invented claim the score-kind machinery exists to prevent.
 
 from __future__ import annotations
 
+import asyncio
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from loguru import logger
 
 from ..config import coerce_int_setting, get_cli_setting
 from .recurring_question_scope import library_source_types, normalize_recurring_question_scope
@@ -51,6 +61,10 @@ from ..Library.library_rag_service import (
     run_library_rag_search,
 )
 from ..Library.library_rag_state import LIBRARY_RAG_MATCH_STRONG_THRESHOLD
+from .automation_run_state import RunStateService
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from .db.scheduled_tasks_db import ScheduledTasksDB
 
 #: Every summary this module writes is bounded to this length (server parity).
 RESULT_SUMMARY_MAX_CHARS = 1000
@@ -68,6 +82,15 @@ _HIGH_CONFIDENCE_PRESET = "high_confidence_only"
 
 _VALID_GENERATION_MODES = {"disabled", "optional", "required"}
 _RETRIEVAL_DEGRADED_STATUSES = frozenset({"blocked", "failed"})
+
+#: `build_continuity_block` bounds (ADR-238 B2): the last K results for the
+#: definition, each entry truncated, the whole block capped -- continuity is
+#: a bounded nudge toward "what changed", never a second evidence corpus.
+_CONTINUITY_RESULT_COUNT = 3
+_CONTINUITY_ENTRY_MAX_CHARS = 2_000
+_CONTINUITY_FALLBACK_MAX_CHARS = 400
+_CONTINUITY_SCRATCH_MAX_CHARS = 500
+_CONTINUITY_BLOCK_MAX_CHARS = 6_000
 
 
 @dataclass(frozen=True)
@@ -371,6 +394,79 @@ def _classify(
     )
 
 
+def build_continuity_block(db: ScheduledTasksDB, definition_id: str) -> str | None:
+    """Bounded continuity block (ADR-238): last 3 results + scratch state.
+
+    Read-only over rows that already exist -- the definition's newest
+    ``automation_results`` (across owner scopes: a definition's history is
+    its history whichever side executed it, ADR-238's conscious read-only
+    exception to "never syncs") followed by its scratch run-state keys, each
+    rendered as one ``- `` line. An ``evidence_only`` result carries no
+    answer text, so it falls back to ``title + compact source_refs`` -- the
+    block never contains an empty-string entry. Never touches the stored
+    ``scope_snapshot``/``rag_request_snapshot``.
+
+    Args:
+        db: The scheduler DB the results and run state live in.
+        definition_id: The definition whose history to render.
+
+    Returns:
+        The joined block capped at ``_CONTINUITY_BLOCK_MAX_CHARS``, or
+        ``None`` when there is no history and no scratch (first run) -- the
+        caller passes ``None`` on and the request stays byte-identical.
+        Best-effort by contract: any failure logs and returns ``None``.
+    """
+    try:
+        if not definition_id:
+            # A blank id would list the newest results across EVERY
+            # definition -- another definition's history injected into this
+            # run's prompt. No id means no history.
+            return None
+        # owner_id=None is deliberate: continuity reads across owner scopes,
+        # server-mirrored rows included, read-only (and the parameter has no
+        # default -- None must be passed explicitly).
+        results = db.list_automation_results(
+            None, definition_id=definition_id, limit=_CONTINUITY_RESULT_COUNT
+        )
+        entries: list[str] = []
+        for row in results:
+            text = (row.get("answer") or row.get("summary") or "").strip()
+            if not text:  # evidence_only: title + compact source_refs, never empty
+                refs = row.get("source_refs") or ""
+                text = f"{row.get('title') or '(untitled)'} — {refs}"[
+                    :_CONTINUITY_FALLBACK_MAX_CHARS
+                ]
+            entries.append(f"- {text[:_CONTINUITY_ENTRY_MAX_CHARS]}")
+        scratch = RunStateService(db).scratch(definition_id)
+        for key, value in sorted(scratch.items()):
+            entries.append(
+                f"- note[{key}]: {json.dumps(value)[:_CONTINUITY_SCRATCH_MAX_CHARS]}"
+            )
+        if not entries:
+            return None
+        return "\n".join(entries)[:_CONTINUITY_BLOCK_MAX_CHARS]
+    except Exception:  # noqa: BLE001 — continuity is best-effort
+        logger.warning("Continuity block build failed for {}", definition_id)
+        return None
+
+
+async def _prior_context_for(app: Any, definition_id: Any) -> str | None:
+    """The run's continuity block, or ``None`` (first run / no reachable DB).
+
+    The DB read runs through ``asyncio.to_thread`` -- the scheduler loop's
+    convention for DB access from async contexts. The DB is reached off the
+    app instance the way every other service is (``run_library_rag_search``
+    reads ``library_rag_search_service``; the handler is wired with
+    ``scheduling_service.db``, ``app_feature_glue.py``). No app-carried DB
+    or no definition id means no history to inject: ``None``, byte-identical
+    to before this task.
+    """
+    db = getattr(getattr(app, "scheduling_service", None), "db", None)
+    if db is None or not definition_id:
+        return None
+    return await asyncio.to_thread(build_continuity_block, db, definition_id)
+
+
 async def execute_recurring_question(
     search_service: Any, definition_row: dict
 ) -> ExecutionOutcome:
@@ -470,6 +566,7 @@ async def execute_recurring_question(
             query=question,
             results=results,
             coverage_note="",
+            prior_context=await _prior_context_for(app, row.get("id")),
             provider=target["provider"],
             model=target["model"],
             chat=None,
