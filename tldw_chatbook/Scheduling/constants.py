@@ -25,6 +25,12 @@ MISSED_FIRE_GRACE_SECONDS = 60.0
 #: <=0 disables the bound.
 HANDLER_TIMEOUT_SECONDS = 300.0
 
+#: Default automation retry-ladder offsets, minutes (ADR-238 B4,
+#: TASK-38579): an eligible ``execution_error`` failure re-runs at +5/+15/+30
+#: minutes. The sanitized ``[scheduling] automation_retry_offsets_minutes``
+#: config feeds this; an empty tuple disables the ladder.
+DEFAULT_RETRY_OFFSETS_MINUTES: tuple[float, ...] = (5.0, 15.0, 30.0)
+
 
 def coerce_positive_float(
     value: Any, fallback: float, *, allow_zero: bool = False

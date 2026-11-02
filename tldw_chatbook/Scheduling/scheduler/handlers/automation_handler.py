@@ -11,13 +11,18 @@ this module never grows a second handler class for it).
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Sequence
 
 from loguru import logger
 
 from tldw_chatbook.Scheduling.automation_run_state import RunStateService
-from tldw_chatbook.Scheduling.constants import HANDLER_TIMEOUT_SECONDS, coerce_positive_float
+from tldw_chatbook.Scheduling.constants import (
+    DEFAULT_RETRY_OFFSETS_MINUTES,
+    HANDLER_TIMEOUT_SECONDS,
+    coerce_positive_float,
+)
 from tldw_chatbook.Scheduling.schedule_compute import compute_next_run_at, schedule_slot_for
 from tldw_chatbook.Scheduling.slot_keys import canonical_hash
 
@@ -59,6 +64,16 @@ _NOTIFICATION_GATE_BY_STATUS = {
     "skipped": ("on_skip", False, "information"),
 }
 
+#: Failure-reason codes eligible for the retry ladder (ADR-238 B4): the
+#: provider/transient class ONLY. `retrieval_failed`-coded runs never get
+#: here at all (Task 3's containment lands them as `completed`/`degraded`
+#: in-band outcomes -- retrieval is local Library infrastructure, not the
+#: provider-transient class), and `execution_timeout` / `advance_error` /
+#: `bookkeeping_error` are deliberately excluded: a 300 s policy timeout
+#: retried 3x would quadruple worst-case wall time, and the latter two
+#: never executed (or failed after executing) so a re-run is not warranted.
+_ELIGIBLE_RETRY_CODES = frozenset({"execution_error"})
+
 
 def _parse_next_run_at(value: Any) -> datetime | None:
     """Parse a definition row's `next_run_at` into an aware UTC datetime.
@@ -76,6 +91,42 @@ def _parse_next_run_at(value: Any) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed
+
+
+def _armable_local(definition: Any) -> bool:
+    """Whether one definition row would still arm for local dispatch.
+
+    Re-checks at retry fire time exactly what
+    `ScheduledTasksDB.list_armable_automation_definitions` filters by when
+    the queue snapshot was taken: `recurring_question` family,
+    `lifecycle=configured`, a real `next_run_at`, no dormant transfer, and
+    not a server-scoped owner (ADR-077 -- a definition transferred to the
+    server between the failure and the due retry is no longer this side's
+    to re-run; `_still_armable` precedent). Lazy imports keep this module's
+    top level free of the DB/queue seams, same discipline as
+    `_execute_recurring_question`.
+    """
+    if not isinstance(definition, dict):
+        return False
+    from tldw_chatbook.Scheduling.db.scheduled_tasks_db import DORMANT_TRANSFER_STATES
+    from tldw_chatbook.Scheduling.scheduler.queue import is_server_scoped_owner
+
+    return (
+        definition.get("family") == "recurring_question"
+        and definition.get("lifecycle") == "configured"
+        and bool(definition.get("next_run_at"))
+        and definition.get("transfer_state") not in DORMANT_TRANSFER_STATES
+        and not is_server_scoped_owner(definition.get("owner_id"))
+    )
+
+
+def _failure_signature(failure_reason: Any) -> str:
+    """A stable pre-normalization string for one failure-reason dict."""
+    if not isinstance(failure_reason, dict):
+        return "no-error-text"
+    code = failure_reason.get("code") or "unknown"
+    error_type = failure_reason.get("error_type")
+    return f"{code}: {error_type}" if error_type else str(code)
 
 
 async def _execute_recurring_question(
@@ -131,6 +182,7 @@ class AutomationDefinitionHandler:
         handler_timeout_seconds: float | None = None,
         executors: dict[str, Executor] | None = None,
         on_queue_changed: Callable[[], None] | None = None,
+        retry_offsets: Sequence[float] | None = None,
     ) -> None:
         """Initialize the handler.
 
@@ -164,12 +216,26 @@ class AutomationDefinitionHandler:
                 until that reload, and an every-15-min definition would
                 run every 30 (Finding D). `None` (the default) makes it a
                 no-op.
+            retry_offsets: Retry-ladder offsets in minutes (ADR-238 B4):
+                an eligible ``execution_error`` failure re-runs the SAME
+                run row at ``now + offsets[attempt - 1]``. Wired from the
+                sanitized ``[scheduling] automation_retry_offsets_minutes``
+                config; `None` (the default) uses
+                `DEFAULT_RETRY_OFFSETS_MINUTES`, and an empty sequence
+                disables the ladder (every eligible failure is terminal).
         """
         self.db = db
         self.rag_search_service_getter = rag_search_service_getter
         self.notify = notify
         self.dispatch_service = dispatch_service
         self.on_queue_changed = on_queue_changed
+        #: Ladder offsets, minutes -- see the `retry_offsets` ctor arg.
+        #: Empty tuple disables the ladder.
+        self.retry_offsets: tuple[float, ...] = (
+            tuple(retry_offsets)
+            if retry_offsets is not None
+            else DEFAULT_RETRY_OFFSETS_MINUTES
+        )
         self.handler_timeout_seconds = coerce_positive_float(
             handler_timeout_seconds
             if handler_timeout_seconds is not None
@@ -451,16 +517,9 @@ class AutomationDefinitionHandler:
         broken thing.
         """
         try:
-            getter = self.rag_search_service_getter
-            search_service = getter() if getter is not None else None
             timeout = self.handler_timeout_seconds
             try:
-                if timeout is not None and timeout > 0:
-                    outcome: "ExecutionOutcome" = await asyncio.wait_for(
-                        executor(search_service, task), timeout=timeout
-                    )
-                else:
-                    outcome = await executor(search_service, task)
+                outcome: "ExecutionOutcome" = await self._execute(executor, task)
             except asyncio.TimeoutError:
                 await asyncio.to_thread(
                     self.db.update_automation_run,
@@ -490,110 +549,33 @@ class AutomationDefinitionHandler:
                     f"Automation run {run_id} for definition "
                     f"{definition_id!r} failed: {type(exc).__name__}"
                 )
-                await asyncio.to_thread(
-                    self.db.update_automation_run,
+                # Ladder classification (ADR-238 B4): a fresh dispatch's row
+                # carries attempt_count=0, so this failure is attempt 1. An
+                # eligible failure re-arms the SAME row silently; exhaustion
+                # (or an ineligible code, or a disabled ladder) terminalizes,
+                # opens the incident, and notifies once.
+                await self._apply_execution_failure(
                     run_id,
-                    status="failed",
-                    outcome="degraded",
-                    ended_at=datetime.now(timezone.utc),
+                    task,
                     failure_reason={
                         "code": "execution_error",
                         "error_type": type(exc).__name__,
                     },
-                )
-                self._notify(
-                    task,
-                    run_id=run_id,
-                    status="failed",
-                    outcome_value="degraded",
-                    message=(
-                        f"{task.get('name') or 'Automation'} failed: "
-                        f"{type(exc).__name__}."
-                    ),
+                    prior_attempts=0,
                 )
                 return
 
             # Monitor-mode skip mapping (TASK-38578, ADR-238 B3) -- BEFORE
             # the completed mapping: a skip is its own terminal status, not
-            # a completed run. `getattr`, not attribute access: executors
-            # are injectable fakes by design, and a fake predating the
-            # `skip_reason` field has no such attribute. The watermark
-            # stamp is the spec's assignment (B3): a skip IS a successful
-            # occurrence -- the monitor confirmed nothing changed.
+            # a completed run. `_record_skip` carries the mapping (and the
+            # B3 watermark stamp: a skip IS a successful occurrence); the
+            # `getattr` tolerance for fakes predating `skip_reason` lives
+            # there with it.
             if getattr(outcome, "skip_reason", None) == "no_change":
-                await asyncio.to_thread(
-                    self.db.update_automation_run,
-                    run_id,
-                    status="skipped",
-                    outcome="no_change",
-                    run_summary={"skipped": "no_change"},
-                    ended_at=datetime.now(timezone.utc),
-                )
-                await asyncio.to_thread(
-                    RunStateService(self.db).watermark_success,
-                    definition_id,
-                    datetime.now(timezone.utc).isoformat(),
-                )
-                self._notify(
-                    task,
-                    run_id=run_id,
-                    status="skipped",
-                    outcome_value="no_change",
-                    message=(
-                        f"{task.get('name') or 'Automation'} skipped: "
-                        f"no change since the last run."
-                    ),
-                )
+                await self._record_skip(run_id, task)
                 return
 
-            await asyncio.to_thread(
-                self.db.update_automation_run,
-                run_id,
-                status="completed",
-                outcome=outcome.outcome,
-                run_summary={"title": outcome.title, "summary": outcome.summary},
-                evidence_summary=outcome.evidence_summary,
-                failure_reason=outcome.failure_reason,
-                ended_at=datetime.now(timezone.utc),
-            )
-            if outcome.outcome == "finding":
-                dedupe_key = canonical_hash(
-                    {
-                        "definition_id": definition_id,
-                        "run_id": run_id,
-                        "kind": "finding",
-                    }
-                )
-                await asyncio.to_thread(
-                    self.db.create_automation_result,
-                    owner_id,
-                    definition_id,
-                    run_id,
-                    "finding",
-                    outcome.title,
-                    outcome.summary,
-                    dedupe_key,
-                    answer=outcome.answer,
-                    answer_mode=outcome.answer_mode,
-                    confidence=outcome.confidence,
-                    source_refs=outcome.source_refs,
-                )
-            if outcome.outcome == "degraded":
-                code = (
-                    outcome.failure_reason.get("code")
-                    if isinstance(outcome.failure_reason, dict)
-                    else None
-                )
-                message = f"Run degraded: {code}." if code else "Run degraded."
-            else:
-                message = outcome.summary or outcome.title or "Completed."
-            self._notify(
-                task,
-                run_id=run_id,
-                status="completed",
-                outcome_value=outcome.outcome,
-                message=message,
-            )
+            await self._record_completion(run_id, task, owner_id, outcome)
         except Exception as exc:  # noqa: BLE001 - must never escape the spawned task
             logger.exception(
                 f"Automation run {run_id} for definition {definition_id!r} "
@@ -625,6 +607,416 @@ class AutomationDefinitionHandler:
             )
         finally:
             self._claimed.discard(definition_id)
+
+    @contextmanager
+    def _claim(self, definition_id: str):
+        """Hold the overlap claim for the wrapped span (release on exit).
+
+        The add/finally-discard pair `_run`'s own `finally` performs; the
+        context-manager form exists for `run_retry`, whose body is awaited
+        by the caller rather than spawned through `_dispatch`.
+        """
+        self._claimed.add(definition_id)
+        try:
+            yield
+        finally:
+            self._claimed.discard(definition_id)
+
+    async def _execute(self, executor: Executor, task: dict[str, Any]) -> Any:
+        """Run one executor call under the handler timeout, resolving the search service.
+
+        The timeout-wrapped executor call `_run` used to inline (task-18939
+        semantics: the bound wraps only the executor call; `<=0` disables
+        it), extracted so `run_retry` runs the SAME executor seam (ADR-238
+        B4) without going through `_dispatch` -- whose run-slot UNIQUE
+        would dedupe a retry's re-insert into a silent no-op. The search
+        service is resolved fresh per call through
+        `rag_search_service_getter` (the executor takes the service, not
+        the app). Raises `asyncio.TimeoutError` or the executor's own
+        exception for the caller to classify.
+        """
+        getter = self.rag_search_service_getter
+        search_service = getter() if getter is not None else None
+        timeout = self.handler_timeout_seconds
+        if timeout is not None and timeout > 0:
+            return await asyncio.wait_for(
+                executor(search_service, task), timeout=timeout
+            )
+        return await executor(search_service, task)
+
+    async def run_retry(self, run_row: dict[str, Any]) -> None:
+        """Fire one due ladder retry: UPDATE the run row, never `_dispatch`.
+
+        Called by the scheduler loop's per-tick due-retry scan
+        (`SchedulerLoop._dispatch_due_retries`) for each row
+        `list_due_automation_retries` returns. The retry re-checks
+        ownership/armability at fire time (a definition may have
+        transferred to the server since the failure -- the `_still_armable`
+        precedent), holds the same overlap claim as a scheduled dispatch,
+        and executes through the same executor seam WITHOUT re-inserting a
+        run row: the run-slot UNIQUE would dedupe a fresh insert to a
+        silent no-op, so the existing row is UPDATEd in place. A claim
+        collision (a manual run-now in flight) consumes nothing -- no
+        attempt, no overlap-`skipped` row -- and the next tick re-finds
+        the still-due row. Nothing here may raise (the loop spawns this
+        coroutine as a bare task, `_run`'s containment rule).
+
+        Args:
+            run_row: The due run row, shaped like `list_automation_runs`
+                rows (`id`, `definition_id`, `owner_id`, `attempt_count`).
+        """
+        run_id = run_row.get("id")
+        definition_id = run_row.get("definition_id")
+        if not run_id or not definition_id:
+            return
+        if definition_id in self._claimed:
+            logger.info(
+                f"Skipping due retry for automation definition "
+                f"{definition_id!r}: a run is already in flight for it."
+            )
+            return
+        try:
+            definition = await asyncio.to_thread(
+                self.db.get_automation_definition, definition_id
+            )
+            if not _armable_local(definition):
+                await asyncio.to_thread(
+                    self.db.update_automation_run,
+                    run_id,
+                    status="failed",
+                    outcome="degraded",
+                    ended_at=datetime.now(timezone.utc),
+                    retry_exhausted=1,
+                    next_retry_at=None,
+                    failure_reason={
+                        "code": "retry_abandoned",
+                        "why": "definition no longer armable locally",
+                    },
+                )
+                return
+            assert definition is not None  # _armable_local narrows the type
+            executor = self.executors.get(definition.get("family"))
+            if executor is None:
+                logger.warning(
+                    f"Abandoning retry {run_id!r}: no executor registered "
+                    f"for automation family {definition.get('family')!r}."
+                )
+                await asyncio.to_thread(
+                    self.db.update_automation_run,
+                    run_id,
+                    status="failed",
+                    outcome="degraded",
+                    ended_at=datetime.now(timezone.utc),
+                    retry_exhausted=1,
+                    next_retry_at=None,
+                    failure_reason={
+                        "code": "retry_abandoned",
+                        "why": "no executor registered for family",
+                    },
+                )
+                return
+            with self._claim(definition_id):
+                try:
+                    outcome = await self._execute(executor, definition)
+                except asyncio.TimeoutError:
+                    # `timed_out` never ladders (ADR-238 B4): terminal for
+                    # this run, same mapping as a fresh dispatch's timeout.
+                    timeout = self.handler_timeout_seconds
+                    await asyncio.to_thread(
+                        self.db.update_automation_run,
+                        run_id,
+                        status="timed_out",
+                        outcome="degraded",
+                        ended_at=datetime.now(timezone.utc),
+                        failure_reason={"code": "execution_timeout"},
+                        retry_exhausted=1,
+                        next_retry_at=None,
+                    )
+                    self._notify(
+                        definition,
+                        run_id=run_id,
+                        status="timed_out",
+                        outcome_value="degraded",
+                        message=(
+                            f"{definition.get('name') or 'Automation'} "
+                            f"timed out after {timeout}s."
+                        ),
+                    )
+                    return
+                except Exception as exc:  # noqa: BLE001 - contained below
+                    logger.warning(
+                        f"Automation retry {run_id} for definition "
+                        f"{definition_id!r} failed: {type(exc).__name__}"
+                    )
+                    await self._apply_execution_failure(
+                        run_id,
+                        definition,
+                        failure_reason={
+                            "code": "execution_error",
+                            "error_type": type(exc).__name__,
+                        },
+                        prior_attempts=int(run_row.get("attempt_count") or 0),
+                    )
+                    return
+                if getattr(outcome, "skip_reason", None) == "no_change":
+                    await self._record_skip(run_id, definition, next_retry_at=None)
+                    await self._record_incident_success(definition_id)
+                    return
+                owner_id = run_row.get("owner_id") or "local"
+                await self._record_completion(
+                    run_id, definition, owner_id, outcome, next_retry_at=None
+                )
+                if outcome.outcome != "degraded":
+                    # A recovered retry resolves any open incident from an
+                    # earlier occurrence. A `degraded` completion does NOT
+                    # (briefing-precedent ruling: only a genuine success
+                    # closes -- a partial failure keeps its incident for
+                    # grouping).
+                    await self._record_incident_success(definition_id)
+        except Exception as exc:  # noqa: BLE001 - never escape a bare task
+            logger.exception(
+                f"Automation retry {run_id} for definition {definition_id!r} "
+                f"bookkeeping failed: {type(exc).__name__}"
+            )
+            try:
+                await asyncio.to_thread(
+                    self.db.update_automation_run,
+                    run_id,
+                    status="failed",
+                    outcome="degraded",
+                    ended_at=datetime.now(timezone.utc),
+                    failure_reason={
+                        "code": "bookkeeping_error",
+                        "error_type": type(exc).__name__,
+                    },
+                    retry_exhausted=1,
+                    next_retry_at=None,
+                )
+            except Exception:  # noqa: BLE001 - the DB may be the broken thing
+                pass
+
+    async def _apply_execution_failure(
+        self,
+        run_id: str,
+        task: dict[str, Any],
+        *,
+        failure_reason: dict[str, Any],
+        prior_attempts: int,
+    ) -> None:
+        """Classify one failed execution against the retry ladder.
+
+        Shared by `_run` (fresh dispatch, `prior_attempts=0`) and `run_retry`
+        (`prior_attempts` = the run row's `attempt_count`). An ELIGIBLE
+        failure (`failure_reason.code` in `_ELIGIBLE_RETRY_CODES`) with
+        offsets configured and attempts remaining UPDATEs the same row back
+        to `queued` with the next `next_retry_at` -- suppressing both the
+        failure notification and the incident while a retry is pending
+        (AC#1). Otherwise the failure is terminal: `failed` + `retry_
+        exhausted=1`, the incident opens via `record_task_failure` with
+        `task_id="automation:<definition_id>"` (briefing convention,
+        ADR-238 B4), and the (single) failure notification fires -- gated
+        by the incident's `should_notify` so a grouped recurrence of an
+        already-open signature does not re-alert.
+        """
+        definition_id = task.get("id")
+        offsets = self.retry_offsets
+        code = (
+            failure_reason.get("code") if isinstance(failure_reason, dict) else None
+        )
+        attempt = int(prior_attempts) + 1
+        now = datetime.now(timezone.utc)
+        if code in _ELIGIBLE_RETRY_CODES and offsets and attempt <= len(offsets):
+            await asyncio.to_thread(
+                self.db.update_automation_run,
+                run_id,
+                status="queued",
+                attempt_count=attempt,
+                next_retry_at=now + timedelta(minutes=offsets[attempt - 1]),
+            )
+            logger.info(
+                f"Automation run {run_id} for definition {definition_id!r} "
+                f"failed ({code}); retry {attempt} of {len(offsets)} armed "
+                f"for +{offsets[attempt - 1]} minutes"
+            )
+            return
+        await asyncio.to_thread(
+            self.db.update_automation_run,
+            run_id,
+            status="failed",
+            outcome="degraded",
+            ended_at=now,
+            failure_reason=failure_reason,
+            retry_exhausted=1,
+            next_retry_at=None,
+        )
+        if isinstance(failure_reason, dict):
+            detail = failure_reason.get("error_type") or code or "error"
+        else:
+            detail = "error"
+        should_notify = await self._record_incident_failure(
+            definition_id, failure_reason, now
+        )
+        if should_notify:
+            self._notify(
+                task,
+                run_id=run_id,
+                status="failed",
+                outcome_value="degraded",
+                message=(
+                    f"{task.get('name') or 'Automation'} failed after "
+                    f"{attempt} attempt(s): {detail}."
+                ),
+            )
+
+    async def _record_incident_failure(
+        self, definition_id: Any, failure_reason: dict[str, Any], now: datetime
+    ) -> bool:
+        """Open/bump the automation's incident; return whether to notify.
+
+        Mirrors `BriefingJobHandler._should_notify_failure`'s call shape
+        exactly (TASK-26027 seam): a NEW (task_id, signature) opens an
+        `alerting` incident and returns True; a repeat of an open incident
+        bumps its count and returns False. Fail-open: an incident-store
+        failure still notifies (the alert must not be lost with the
+        ledger).
+        """
+        try:
+            from tldw_chatbook.Scheduling.task_incidents import (
+                normalize_error_signature,
+            )
+
+            _incident_id, should_notify = await asyncio.to_thread(
+                self.db.record_task_failure,
+                f"automation:{definition_id}",
+                "automation_definition",
+                normalize_error_signature(_failure_signature(failure_reason)),
+                now,
+            )
+            return bool(should_notify)
+        except Exception:  # noqa: BLE001 - incident failure never blocks alerting
+            logger.opt(exception=True).debug("automation incident record failed")
+            return True
+
+    async def _record_incident_success(self, definition_id: Any) -> None:
+        """Close every open incident for this definition on a recovered run.
+
+        Fail-soft (`BriefingJobHandler._close_incident` discipline): a
+        failure here must never break the success path it follows.
+        """
+        try:
+            await asyncio.to_thread(
+                self.db.record_task_success,
+                f"automation:{definition_id}",
+                datetime.now(timezone.utc),
+            )
+        except Exception:  # noqa: BLE001 - never blocks the success path
+            logger.opt(exception=True).debug("automation incident close failed")
+
+    async def _record_skip(
+        self, run_id: str, task: dict[str, Any], **ladder_columns: Any
+    ) -> None:
+        """Record a monitor-mode skip (TASK-38578, ADR-238 B3 mapping).
+
+        `getattr` tolerance lives at the call sites: executors are
+        injectable fakes by design, and a fake predating the `skip_reason`
+        field has no such attribute. The watermark stamp is the spec's
+        assignment (B3): a skip IS a successful occurrence -- the monitor
+        confirmed nothing changed. `ladder_columns` (retry-path callers
+        pass `next_retry_at=None`) merge into the run-row UPDATE so a
+        retried row's pending-retry marker is cleared on the skip.
+        """
+        definition_id = task.get("id")
+        await asyncio.to_thread(
+            self.db.update_automation_run,
+            run_id,
+            status="skipped",
+            outcome="no_change",
+            run_summary={"skipped": "no_change"},
+            ended_at=datetime.now(timezone.utc),
+            **ladder_columns,
+        )
+        await asyncio.to_thread(
+            RunStateService(self.db).watermark_success,
+            definition_id,
+            datetime.now(timezone.utc).isoformat(),
+        )
+        self._notify(
+            task,
+            run_id=run_id,
+            status="skipped",
+            outcome_value="no_change",
+            message=(
+                f"{task.get('name') or 'Automation'} skipped: "
+                f"no change since the last run."
+            ),
+        )
+
+    async def _record_completion(
+        self,
+        run_id: str,
+        task: dict[str, Any],
+        owner_id: str,
+        outcome: Any,
+        **ladder_columns: Any,
+    ) -> None:
+        """Record a completed outcome (status write, finding result, notify).
+
+        The completed mapping `_run` inlined before the ladder, shared with
+        `run_retry` so a retry's finding lands exactly like a fresh one's
+        (the retry IS the occurrence's completion -- dropping its result
+        would burn the occurrence the ladder exists to save). See
+        `_record_skip` for `ladder_columns`.
+        """
+        definition_id = task.get("id")
+        await asyncio.to_thread(
+            self.db.update_automation_run,
+            run_id,
+            status="completed",
+            outcome=outcome.outcome,
+            run_summary={"title": outcome.title, "summary": outcome.summary},
+            evidence_summary=outcome.evidence_summary,
+            failure_reason=outcome.failure_reason,
+            ended_at=datetime.now(timezone.utc),
+            **ladder_columns,
+        )
+        if outcome.outcome == "finding":
+            dedupe_key = canonical_hash(
+                {
+                    "definition_id": definition_id,
+                    "run_id": run_id,
+                    "kind": "finding",
+                }
+            )
+            await asyncio.to_thread(
+                self.db.create_automation_result,
+                owner_id,
+                definition_id,
+                run_id,
+                "finding",
+                outcome.title,
+                outcome.summary,
+                dedupe_key,
+                answer=outcome.answer,
+                answer_mode=outcome.answer_mode,
+                confidence=outcome.confidence,
+                source_refs=outcome.source_refs,
+            )
+        if outcome.outcome == "degraded":
+            code = (
+                outcome.failure_reason.get("code")
+                if isinstance(outcome.failure_reason, dict)
+                else None
+            )
+            message = f"Run degraded: {code}." if code else "Run degraded."
+        else:
+            message = outcome.summary or outcome.title or "Completed."
+        self._notify(
+            task,
+            run_id=run_id,
+            status="completed",
+            outcome_value=outcome.outcome,
+            message=message,
+        )
 
     def _notify_queue_changed(self) -> None:
         """Invoke `on_queue_changed`, tolerating a broken callback.
