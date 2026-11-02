@@ -27,6 +27,7 @@ from tldw_chatbook.Chat import provider_setup_persistence as provider_persistenc
 from tldw_chatbook.config import ConfigMutationResult
 from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 from tldw_chatbook.UI.Screens.settings_context_memory import (
+    COMPACTION_MODEL_THRESHOLDS_NOTE_COPY,
     load_context_memory_values,
     load_show_model_thinking,
     load_thinking_history_policy_default,
@@ -382,6 +383,32 @@ def test_context_memory_defaults_and_saved_overrides_share_policy_contract() -> 
     assert saved.conversation_budget_tokens == 64000
     assert saved.compaction_mode == "automatic"
     assert saved.compaction_carry_forward_mode == "memory_with_latest_exchange"
+
+
+def test_context_memory_preview_notes_per_model_thresholds_only_when_mapped() -> None:
+    """TASK-38575: the preview's honesty note rides the map's presence only."""
+    with_map = load_context_memory_values(
+        {
+            "compaction_model_thresholds": {
+                "gpt-5.2": {"trigger_ratio": 0.9, "target_ratio": 0.6}
+            }
+        }
+    )
+    assert with_map.model_thresholds_note == COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+    assert (
+        "model_thresholds_note" not in with_map.to_mapping()
+    ), "the note must never stage as a form value"
+    assert load_context_memory_values({}).model_thresholds_note == ""
+    assert (
+        load_context_memory_values(
+            {
+                "compaction_model_thresholds": {
+                    "bad-model": {"trigger_ratio": 0.3, "target_ratio": 0.5}
+                }
+            }
+        ).model_thresholds_note
+        == ""
+    ), "an all-invalid map parses empty, so no note"
 
 
 @pytest.mark.parametrize(

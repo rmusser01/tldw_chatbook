@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Mapping
 from dataclasses import replace
 
 import pytest
@@ -31,6 +32,7 @@ from tldw_chatbook.Chat.console_context_repository import (
     MemoryCoverageKind,
     MemoryOriginKind,
 )
+from tldw_chatbook.Chat.console_cost_tracker import ConsoleCostState
 from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
     ConsoleSettingsContextEstimate,
@@ -42,7 +44,9 @@ from tldw_chatbook.Chat.console_settings_apply import (
 )
 from tldw_chatbook.Chat.console_settings_defaults import build_console_default_intent
 from tldw_chatbook.Widgets.Console.console_context_controls import (
+    COMPACTION_MODEL_THRESHOLDS_NOTE_COPY,
     build_console_context_control_state,
+    build_console_context_cost_state,
 )
 from tldw_chatbook.Widgets.Console.console_model_popover import (
     CURRENT_MARK,
@@ -91,6 +95,7 @@ def _state(
     effective_memory: EffectiveMemoryResult | None = None,
     thinking_policy: str = "auto",
     effective_thinking_policy: str | None = None,
+    console_config: Mapping[str, object] | None = None,
 ):
     return build_console_context_control_state(
         settings=_settings(),
@@ -103,6 +108,7 @@ def _state(
         conversation_tokens=32_000,
         request_overhead_tokens=10_000,
         safety_margin_tokens=2_000,
+        console_config=console_config,
         effective_memory=(
             effective_memory
             if effective_memory is not None
@@ -542,6 +548,42 @@ def test_thinking_history_required_copy_is_derived_from_effective_policy() -> No
     assert state.thinking_history.effective_label == "Required"
     assert state.thinking_history.required_reason is not None
     assert "provider continuation" in state.thinking_history.required_reason.lower()
+
+
+def test_cost_chip_notes_per_model_thresholds_only_when_mapped() -> None:
+    """TASK-38575: the note renders with the map present, never without it."""
+    cost = ConsoleCostState(
+        label="$0.00", compact_label="$0.00", tooltip="", alert=False, cold=False
+    )
+    active = _state(
+        console_config={
+            "compaction_model_thresholds": {
+                "model-a": {"trigger_ratio": 0.9, "target_ratio": 0.6}
+            }
+        }
+    )
+    assert active.model_thresholds_note == COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+    assert (
+        COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+        in build_console_context_cost_state(active, cost).tooltip
+    )
+
+    for quiet in (
+        _state(),
+        _state(console_config={"compaction_model_thresholds": {}}),
+        _state(
+            console_config={
+                "compaction_model_thresholds": {
+                    "bad-model": {"trigger_ratio": 0.3, "target_ratio": 0.5}
+                }
+            }
+        ),
+    ):
+        assert quiet.model_thresholds_note == ""
+        assert (
+            COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+            not in build_console_context_cost_state(quiet, cost).tooltip
+        )
 
 
 @pytest.mark.asyncio

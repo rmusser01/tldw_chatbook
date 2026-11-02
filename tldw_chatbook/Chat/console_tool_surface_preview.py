@@ -420,6 +420,9 @@ def context_overflow_alert(
     )
 
 
+from tldw_chatbook.Chat.console_context_policy import parse_compaction_model_thresholds
+
+
 def assess_request_capacity_only(
     self,
     *,
@@ -453,6 +456,14 @@ def assess_request_capacity_only(
         global_overrides = self.read_controller__global_context_policy_overrides()()
     except Exception:
         global_overrides = None
+    # TASK-38575 (ADR-237): the per-model ratio layer is a standalone read at
+    # the send-path resolve sites; it never rides the nine-key override
+    # reader. Parse failures drop entries individually.
+    try:
+        raw_model_thresholds = self.read_controller__compaction_model_thresholds()
+    except Exception:
+        raw_model_thresholds = None
+    model_thresholds = parse_compaction_model_thresholds(raw_model_thresholds)
     resolved = self.read_global_resolve_context_policy()(
         capacity=self.read_global_ConsoleContextCapacity()(
             model_context_window_tokens=capacity.context_window_tokens,
@@ -467,6 +478,11 @@ def assess_request_capacity_only(
         ),
         global_overrides=global_overrides,
         conversation_overrides=owner.context_policy_overrides,
+        model_keys=(
+            resolution.model,
+            f"{resolution.provider}/{resolution.model}",
+        ),
+        model_thresholds=model_thresholds or None,
     )
     decision = self.read_global_decide_compaction()(
         resolved,

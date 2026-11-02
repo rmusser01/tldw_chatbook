@@ -4830,6 +4830,11 @@ class ConsoleChatController:
             ),
             read_controller__blocked_visible_copy=lambda: self._blocked_visible_copy,
             read_controller__compaction_admission=lambda: self._compaction_admission,
+            # TASK-38575 (ADR-237): standalone per-model threshold map read;
+            # deliberately NOT part of the nine-key policy reader.
+            read_controller__compaction_model_thresholds=lambda: get_cli_setting(
+                "console", "compaction_model_thresholds", None
+            ),
             read_controller__compaction_service=lambda: self._compaction_service,
             read_controller__context_accounting_by_session=lambda: (
                 self._context_accounting_by_session

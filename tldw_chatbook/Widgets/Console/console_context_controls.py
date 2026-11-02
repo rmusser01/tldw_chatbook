@@ -7,7 +7,7 @@ store/controller while making the quick and full settings surfaces agree.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
@@ -31,6 +31,7 @@ from tldw_chatbook.Chat.console_context_policy import (
     ResolvedConsoleContextPolicy,
     application_context_policy_defaults,
     merge_context_policy,
+    parse_compaction_model_thresholds,
     resolve_context_policy,
 )
 from tldw_chatbook.Chat.console_context_repository import (
@@ -61,6 +62,11 @@ from tldw_chatbook.Provider_Contract.thinking_blocks import (
 #: TASK-33621.4 AC#3: the header badge and the Context chip's lead, once the
 #: chat is over its Ask trigger (Inspect's Run line spells it out in full).
 COMPACTION_PAUSE_FORECAST_COPY = "Next send pauses to compact"
+
+#: TASK-38575 (ADR-237): one-line honesty note for preview surfaces that
+#: merge without a model id, shown only while the global per-model
+#: threshold map is non-empty.
+COMPACTION_MODEL_THRESHOLDS_NOTE_COPY = "Per-model thresholds may apply on send."
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +201,10 @@ class ConsoleContextControlState:
     forecast_units: int = 0
     forecast_unavailable_reason: str = ""
     forecast_high_context: bool = False
+    #: TASK-38575 (ADR-237): the per-model-thresholds honesty note, non-empty
+    #: only while the global threshold map is non-empty (this surface merges
+    #: without a model id, so displayed ratios may differ from send actuals).
+    model_thresholds_note: str = ""
 
     @property
     def compaction_pause_forecast(self) -> CompactionPauseForecast | None:
@@ -503,6 +513,7 @@ def build_console_context_control_state(
     forecast_tokens: int | None = None,
     forecast_units: int = 0,
     forecast_unavailable_reason: str = "",
+    console_config: Mapping[str, object] | None = None,
 ) -> ConsoleContextControlState:
     """Build a UI snapshot from the current estimate and owned policy values.
 
@@ -510,6 +521,9 @@ def build_console_context_control_state(
     breakdown, so callers may provide exact conversation/overhead counts from
     a prepared request.  Until then, the honest fallback marks overhead as
     unknown and uses the displayed request estimate for conversation usage.
+
+    ``console_config`` (TASK-38575) only gates the per-model-thresholds
+    honesty note; the snapshot itself still merges without a model id.
     """
     local_overrides = overrides or ConsoleContextPolicyOverrides()
     inherited = merge_context_policy(global_overrides=global_overrides)
@@ -571,6 +585,16 @@ def build_console_context_control_state(
         )
     if typed_memory is None:
         typed_memory = EffectiveMemoryResult(EffectiveMemoryKind.RAW)
+    # TASK-38575: the note never changes the merged policy; it only says the
+    # displayed ratios may differ from what the send path resolves.
+    model_thresholds_note = (
+        COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+        if isinstance(console_config, Mapping)
+        and parse_compaction_model_thresholds(
+            console_config.get("compaction_model_thresholds")
+        )
+        else ""
+    )
     return ConsoleContextControlState(
         request_tokens=used,
         conversation_tokens=conversation_used,
@@ -601,6 +625,7 @@ def build_console_context_control_state(
         forecast_tokens=forecast_tokens,
         forecast_units=forecast_units,
         forecast_unavailable_reason=forecast_unavailable_reason,
+        model_thresholds_note=model_thresholds_note,
     )
 
 
@@ -669,6 +694,13 @@ def build_console_context_cost_state(
         compaction_line = (
             f"Compaction: asks at {format_context_tokens(trigger)} conversation tokens."
         )
+    # TASK-38575 (ADR-237): say when per-model thresholds can shift the
+    # send-path ratios this preview cannot know (mode off applies none).
+    if (
+        context.model_thresholds_note
+        and compaction_mode is not ContextCompactionMode.OFF
+    ):
+        compaction_line += f" {context.model_thresholds_note}"
     current_label = cost.compact_label
     for suffix in (" ⚠", " ○", " ●"):
         if current_label.endswith(suffix):

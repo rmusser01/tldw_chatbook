@@ -4053,6 +4053,7 @@ _FREEFORM_CONFIG_PREFIXES: tuple[tuple[str, ...], ...] = (
     # as unknown (Qodo #13, PR #2301)
     ("console", "reasoning_history_overrides"),
     ("console", "reasoning_native_tool_overrides"),
+    ("console", "compaction_model_thresholds"),
     ("api_settings",),  # provider configs incl. user-added custom providers
     ("providers",),  # provider display sections + model lists
     ("model_capabilities", "models"),  # arbitrary model names

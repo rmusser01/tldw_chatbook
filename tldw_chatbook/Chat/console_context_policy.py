@@ -7,10 +7,12 @@ global defaults and sparse conversation overrides are persisted.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields
 from enum import Enum
 from typing import Any, Mapping
+
+from loguru import logger
 
 
 DEFAULT_COMPACTION_TRIGGER_RATIO = 0.80
@@ -165,6 +167,14 @@ class ConsoleContextPolicyOverrides:
 
 
 @dataclass(frozen=True)
+class ModelCompactionThreshold:
+    """Per-model trigger/target override (ADR-237; global-scope only)."""
+
+    trigger_ratio: float
+    target_ratio: float
+
+
+@dataclass(frozen=True)
 class ConsoleContextCapacity:
     """Request-time model/provider capacity facts; never persisted as policy."""
 
@@ -241,6 +251,43 @@ def context_policy_overrides_from_console_config(
     )
 
 
+def parse_compaction_model_thresholds(
+    raw: Mapping[str, object] | None,
+) -> dict[str, ModelCompactionThreshold]:
+    """Parse ``[console] compaction_model_thresholds`` with per-entry isolation.
+
+    An invalid entry is dropped with a warning; it must never raise through the
+    shared policy parse (whose failure fallback drops ALL global overrides).
+    """
+    if not isinstance(raw, Mapping):
+        return {}
+    parsed: dict[str, ModelCompactionThreshold] = {}
+    for raw_key, raw_value in raw.items():
+        key = str(raw_key).strip().casefold()
+        entry = raw_value if isinstance(raw_value, Mapping) else {}
+        try:
+            trigger = _optional_float(entry, "trigger_ratio")
+            target = _optional_float(entry, "target_ratio")
+            if trigger is None or target is None:
+                raise ContextPolicyError(
+                    "entry requires numeric trigger_ratio and target_ratio"
+                )
+            _validate_ratio("trigger_ratio", trigger)
+            _validate_ratio("target_ratio", target)
+            _validate_hysteresis(trigger, target)
+        except ContextPolicyError as exc:
+            logger.warning(
+                "Dropping invalid compaction_model_thresholds entry {}: {}",
+                raw_key,
+                exc,
+            )
+            continue
+        parsed[key] = ModelCompactionThreshold(
+            trigger_ratio=trigger, target_ratio=target
+        )
+    return parsed
+
+
 #: TASK-33620.15.1 -- the last global-overrides read: (installed config
 #: dict, reader, parser, parsed overrides).
 _LAST_GLOBAL_OVERRIDES: tuple[Any, Any, Any, Any] | None = None
@@ -307,8 +354,13 @@ def merge_context_policy(
     application_defaults: ConsoleContextPolicyDefaults | None = None,
     global_overrides: ConsoleContextPolicyOverrides | None = None,
     conversation_overrides: ConsoleContextPolicyOverrides | None = None,
+    model_ratio_layer: ModelCompactionThreshold | None = None,
 ) -> ConsoleContextPolicyDefaults:
-    """Resolve field-by-field precedence: conversation > global > app."""
+    """Resolve field-by-field precedence: conversation > global > app.
+
+    The optional ``model_ratio_layer`` (ADR-237) sits between global and app
+    and adjusts only ``trigger_ratio``/``target_ratio``.
+    """
     base = application_defaults or application_context_policy_defaults()
     global_policy = global_overrides or ConsoleContextPolicyOverrides()
     conversation = conversation_overrides or ConsoleContextPolicyOverrides()
@@ -320,6 +372,8 @@ def merge_context_policy(
         global_value = getattr(global_policy, name)
         if global_value is not None:
             return global_value
+        if model_ratio_layer is not None and name in ("trigger_ratio", "target_ratio"):
+            return getattr(model_ratio_layer, name)
         return getattr(base, name)
 
     return ConsoleContextPolicyDefaults(
@@ -341,12 +395,22 @@ def resolve_context_policy(
     application_defaults: ConsoleContextPolicyDefaults | None = None,
     global_overrides: ConsoleContextPolicyOverrides | None = None,
     conversation_overrides: ConsoleContextPolicyOverrides | None = None,
+    model_keys: Sequence[str] | None = None,
+    model_thresholds: Mapping[str, ModelCompactionThreshold] | None = None,
 ) -> ResolvedConsoleContextPolicy:
     """Resolve policy and capacity without rewriting stored custom intent."""
+    model_ratio_layer = None
+    if model_keys and model_thresholds:
+        for key in model_keys:
+            entry = model_thresholds.get(str(key).strip().casefold())
+            if entry is not None:
+                model_ratio_layer = entry
+                break
     policy = merge_context_policy(
         application_defaults=application_defaults,
         global_overrides=global_overrides,
         conversation_overrides=conversation_overrides,
+        model_ratio_layer=model_ratio_layer,
     )
     errors: list[str] = []
     warnings: list[str] = []

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ...Chat.console_context_policy import (
@@ -18,6 +18,7 @@ from ...Chat.console_context_policy import (
     application_context_policy_defaults,
     context_policy_overrides_from_console_config,
     merge_context_policy,
+    parse_compaction_model_thresholds,
 )
 from ...model_capabilities import ModelCapabilities
 from ...config import coerce_bool_setting
@@ -29,6 +30,11 @@ from ...Utils.token_counter import resolve_context_window
 
 
 SUMMARY_PROMPT_ID = "console.rewind_summarize"
+
+#: TASK-38575 (ADR-237): one-line honesty note for the Settings Context &
+#: memory preview, shown only while the global per-model threshold map is
+#: non-empty (this preview merges without a model id).
+COMPACTION_MODEL_THRESHOLDS_NOTE_COPY = "Per-model thresholds may apply on send."
 
 CONTEXT_MEMORY_CONFIG_KEYS = (
     "conversation_budget_mode",
@@ -91,6 +97,10 @@ class SettingsContextMemoryValues:
     compaction_summary_max_tokens: int
     compaction_failure_behavior: str
     compaction_carry_forward_mode: str
+    #: TASK-38575 (ADR-237): the per-model-thresholds honesty note, non-empty
+    #: only while the global threshold map is non-empty; deliberately not a
+    #: ``CONTEXT_MEMORY_CONFIG_KEYS`` member (it never stages form values).
+    model_thresholds_note: str = ""
 
     def to_mapping(self) -> dict[str, object]:
         return {key: getattr(self, key) for key in CONTEXT_MEMORY_CONFIG_KEYS}
@@ -144,7 +154,18 @@ def load_context_memory_values(
         )
     except ContextPolicyError:
         policy = application_context_policy_defaults()
-    return _values_from_policy(policy)
+    values = _values_from_policy(policy)
+    # TASK-38575: the preview merges without a model id, so say when the
+    # send path may resolve different ratios from the per-model map.
+    source = console_config if isinstance(console_config, Mapping) else {}
+    model_thresholds_note = (
+        COMPACTION_MODEL_THRESHOLDS_NOTE_COPY
+        if parse_compaction_model_thresholds(
+            source.get("compaction_model_thresholds")
+        )
+        else ""
+    )
+    return replace(values, model_thresholds_note=model_thresholds_note)
 
 
 def normalize_context_memory_values(
