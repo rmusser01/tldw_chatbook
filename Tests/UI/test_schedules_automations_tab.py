@@ -1603,6 +1603,101 @@ async def test_definition_detail_says_so_when_the_history_read_failed():
 
 
 @pytest.mark.asyncio
+async def test_run_state_group_paints_local_run_state():
+    """TASK-38576 (ADR-238) workbench rider: the read-only Run state
+    group paints the pre-fetched reserved keys plus the latest run's
+    ladder columns -- plain labels, no editors, no affordances."""
+    async with _BareDefinitionDetailApp().run_test() as pilot:
+        detail = pilot.app.query_one(DefinitionDetail)
+        detail.query_one(
+            "#scheduling-automation-detail-group-run-state"
+        ).collapsed = False
+        detail.set_definition(
+            _frequency_definition(),
+            last_run={
+                "attempt_count": 1,
+                "next_retry_at": "2026-10-18T09:05:00+00:00",
+                "retry_exhausted": 0,
+            },
+            run_state={
+                "watermark_last_success": "2026-10-18T09:00:00+00:00",
+                "monitor_enabled": True,
+                "monitor_digest_at": "2026-10-18T09:00:00+00:00",
+            },
+        )
+        await pilot.pause()
+
+        assert (
+            _detail_text(detail, "scheduling-automation-detail-run-state-watermark")
+            == "2026-10-18 09:00"
+        )
+        assert (
+            _detail_text(detail, "scheduling-automation-detail-run-state-monitor")
+            == "On"
+        )
+        assert (
+            _detail_text(detail, "scheduling-automation-detail-run-state-digest")
+            == "2026-10-18 09:00"
+        )
+        assert (
+            _detail_text(detail, "scheduling-automation-detail-run-state-ladder")
+            == "Attempt 1 — retry at 2026-10-18 09:05"
+        )
+        # Read-only rider: no row carries an editor affordance.
+        for row in (
+            detail._run_state_watermark_row,
+            detail._run_state_monitor_row,
+            detail._run_state_digest_row,
+            detail._run_state_ladder_row,
+        ):
+            assert row is not None
+            assert row.affordance is False and row.can_focus is False
+
+
+@pytest.mark.asyncio
+async def test_run_state_group_honest_placeholders():
+    """Same rows with NO state and NO runs: honest placeholders, never a
+    fabricated reading -- and a server-executed definition says it has no
+    local run state at all (ADR-238: run state never syncs)."""
+    async with _BareDefinitionDetailApp().run_test() as pilot:
+        detail = pilot.app.query_one(DefinitionDetail)
+        detail.query_one(
+            "#scheduling-automation-detail-group-run-state"
+        ).collapsed = False
+        detail.set_definition(_frequency_definition())
+        await pilot.pause()
+
+        assert (
+            _detail_text(detail, "scheduling-automation-detail-run-state-watermark")
+            == "Never"
+        )
+        assert (
+            _detail_text(detail, "scheduling-automation-detail-run-state-monitor")
+            == "Off"
+        )
+        assert (
+            _detail_text(detail, "scheduling-automation-detail-run-state-digest")
+            == "Not set"
+        )
+        assert (
+            _detail_text(detail, "scheduling-automation-detail-run-state-ladder")
+            == "No runs"
+        )
+
+        detail.set_definition(
+            _frequency_definition(id="def-srv", owner_id="server:server-1")
+        )
+        await pilot.pause()
+        for row_id in ("watermark", "monitor", "digest", "ladder"):
+            assert (
+                _detail_text(
+                    detail, f"scheduling-automation-detail-run-state-{row_id}"
+                )
+                == "None — runs execute on the server"
+            ), row_id
+
+
+@pytest.mark.asyncio
 async def test_a_failed_count_read_paints_the_error_not_zeros():
     """Same as above, driven through `SchedulesWorkbench`'s own read path
     (the `except` branch of `_fetch_definition_detail_counts`, reached via

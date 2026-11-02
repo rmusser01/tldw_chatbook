@@ -4004,17 +4004,23 @@ class SchedulesWorkbench(BaseAppScreen):
         service: "SchedulingService",
         definition: dict[str, Any],
         definition_id: str,
-    ) -> tuple[int, dict[str, Any] | None, int, bool]:
-        """Off-thread run_count/last_run/unread_count read for one
-        definition, for `_load_queue_definition_detail` (redesign PR-2,
-        Task 2) -- owner-scoped (final review F11), with the
+    ) -> tuple[int, dict[str, Any] | None, int, dict[str, Any] | None, bool]:
+        """Off-thread run_count/last_run/unread_count/run_state read for
+        one definition, for `_load_queue_definition_detail` (redesign
+        PR-2, Task 2) -- owner-scoped (final review F11), with the
         never-paint-0-off-a-failed-read guard (F14). It used to be shared
         with the Automations tab's own detail pane; task 5 retired that
         second caller, and this stays a separate method because the
         `asyncio.to_thread` read is the part worth naming.
+
+        TASK-38576: also reads the reserved run-state keys (ADR-238)
+        riding the same off-thread hop, for the detail pane's read-only
+        Run state group.
         """
 
-        def _read_counts() -> tuple[int, dict[str, Any] | None, int]:
+        def _read_counts() -> tuple[
+            int, dict[str, Any] | None, int, dict[str, Any] | None
+        ]:
             # Both run reads are owner-scoped (final review F11): they sit
             # in one group on screen, and `convert_row_to_server_mirror`'s
             # "converted" path rewrites `owner_id` while keeping the local
@@ -4026,11 +4032,25 @@ class SchedulesWorkbench(BaseAppScreen):
             unread_count = service.db.count_unread_results(
                 owner_id=None, definition_id=definition_id
             )
-            return run_count, (runs[0] if runs else None), unread_count
+            # TASK-38576: function-level import keeps the module out of
+            # the boot census' eager set (ADR-097 discipline).
+            from tldw_chatbook.Scheduling.automation_run_state import RunStateService
+
+            state = RunStateService(service.db)
+            run_state = {
+                "watermark_last_success": state.get(
+                    definition_id, "watermark.last_success"
+                ),
+                "monitor_enabled": bool(state.get(definition_id, "monitor.enabled")),
+                "monitor_digest_at": state.get(definition_id, "monitor.digest_at"),
+            }
+            return run_count, (runs[0] if runs else None), unread_count, run_state
 
         try:
-            run_count, last_run, unread_count = await asyncio.to_thread(_read_counts)
-            return run_count, last_run, unread_count, False
+            run_count, last_run, unread_count, run_state = await asyncio.to_thread(
+                _read_counts
+            )
+            return run_count, last_run, unread_count, run_state, False
         except Exception:  # noqa: BLE001
             logger.exception(
                 "Failed to load automation detail counts (definition_id={})",
@@ -4039,7 +4059,7 @@ class SchedulesWorkbench(BaseAppScreen):
             # Never paint 0/Never run off a read that blew up (F14): the
             # pane says the read failed, matching how `_load_automation_
             # history` reports its own read failure.
-            return 0, None, 0, True
+            return 0, None, 0, None, True
 
     def _request_queue_definition_detail(
         self, row_id: str, definition: dict[str, Any]
@@ -4087,6 +4107,7 @@ class SchedulesWorkbench(BaseAppScreen):
             run_count,
             last_run,
             unread_count,
+            run_state,
             history_error,
         ) = await self._fetch_definition_detail_counts(
             service, definition, definition_id
@@ -4112,6 +4133,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 history_error=history_error,
                 known_timezones=known_timezones,
                 runs_on_options=runs_on_options,
+                run_state=run_state,
             )
             # PR-3 task 4: `reason` comes from `SchedulingService.
             # transfer_lock_reason` (never re-derived in the widget), fed

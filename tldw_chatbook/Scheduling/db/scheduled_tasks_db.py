@@ -63,7 +63,7 @@ IN_FLIGHT_TRANSFER_STATES = ("to_server_pending", *DORMANT_TRANSFER_STATES)
 class ScheduledTasksDB(BaseDB):
     """Database operations for scheduled tasks and reminders."""
 
-    _CURRENT_SCHEMA_VERSION = 7
+    _CURRENT_SCHEMA_VERSION = 8
 
     #: Defensive cap on `list_armable_automation_definitions` -- mirrors the
     #: Automations tab's `AUTOMATIONS_LOAD_MAX_ROWS` cap-500 precedent
@@ -166,6 +166,12 @@ class ScheduledTasksDB(BaseDB):
 
     _RUNS_RETAINED_PER_DEFINITION = 200
 
+    #: Serialized-value bound for ``automation_run_state`` writes (ADR-238):
+    #: run state is a bounded notepad, not a blob store. 8 KiB of JSON
+    #: covers hermes-parity usage (cursors, digests, short notes) while
+    #: keeping any single row far below the sync/backup byte budgets.
+    _RUN_STATE_MAX_SERIALIZED_BYTES = 8 * 1024
+
     _AUTOMATION_RUN_COLUMNS = {
         "server_id",
         "status",
@@ -180,6 +186,12 @@ class ScheduledTasksDB(BaseDB):
         "updated_at",
         "started_at",
         "ended_at",
+        # v8 retry-ladder columns (TASK-38576, ADR-238): every run-row
+        # write gates through this set, so the ladder's UPDATE path
+        # (`update_automation_run`) is admitted here, not per-call.
+        "attempt_count",
+        "next_retry_at",
+        "retry_exhausted",
     }
     _AUTOMATION_RUN_JSON_FIELDS = {
         "scope_snapshot",
@@ -336,6 +348,9 @@ class ScheduledTasksDB(BaseDB):
         from tldw_chatbook.Scheduling.db.migrations.v6_to_v7 import (
             migrate as migrate_v6_to_v7,
         )
+        from tldw_chatbook.Scheduling.db.migrations.v7_to_v8 import (
+            migrate as migrate_v7_to_v8,
+        )
 
         with core_operation(self):
             migrate_v0_to_v1(self)
@@ -345,6 +360,7 @@ class ScheduledTasksDB(BaseDB):
             migrate_v4_to_v5(self)
             migrate_v5_to_v6(self)
             migrate_v6_to_v7(self)
+            migrate_v7_to_v8(self)
 
     def _schema_is_current(self) -> bool:
         """Return True when the recorded version proves the chain already ran.
@@ -2532,6 +2548,129 @@ class ScheduledTasksDB(BaseDB):
                 (json.dumps({"code": "interrupted"}), now_iso, now_iso, cutoff),
             )
             return cursor.rowcount
+
+    def list_due_automation_retries(self, now: datetime) -> list[dict[str, Any]]:
+        """Return queued, un-exhausted retry runs whose ``next_retry_at`` is due.
+
+        The dispatch loop's per-tick due-retry scan (ADR-238 B4): rows
+        with a ladder-pending retry (``next_retry_at`` set, still
+        ``queued``, not exhausted) whose retry time has passed, oldest
+        first. Only ladder writes ever set ``next_retry_at`` (through
+        ``_to_utc_iso``, uniform UTC ``+00:00`` strings), so the lexical
+        comparison is exact.
+
+        Args:
+            now: The current instant; retries at or before it are due.
+
+        Returns:
+            Run-row dicts (same shape as ``list_automation_runs``),
+            ordered by ``next_retry_at`` ascending.
+        """
+        now_iso = self._to_utc_iso(now)
+        with closing(self._get_connection()) as conn:
+            cursor = conn.execute(
+                "SELECT * FROM automation_runs "
+                "WHERE next_retry_at IS NOT NULL AND next_retry_at <= ? "
+                "AND status = 'queued' AND retry_exhausted = 0 "
+                "ORDER BY next_retry_at",
+                (now_iso,),
+            )
+            return self._rows_to_dicts(
+                cursor.fetchall(), json_fields=self._AUTOMATION_RUN_JSON_FIELDS
+            )
+
+    # ------------------------------------------------------------------
+    # Automation run state (schema v8, ADR-238: local-only, never syncs)
+    # ------------------------------------------------------------------
+
+    def get_automation_run_state(self, definition_id: str, key: str) -> Any:
+        """Return the JSON-decoded run-state value, or ``None`` when absent.
+
+        A corrupt (non-JSON) stored value logs and reads as ``None`` --
+        run state is an optimization, never a correctness dependency
+        (ADR-238), and a damaged row must not take a run down with it.
+        """
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT value FROM automation_run_state "
+                "WHERE definition_id = ? AND key = ?",
+                (definition_id, key),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            return json.loads(row[0])
+        except (TypeError, ValueError):
+            logger.warning(
+                "Corrupt run-state value for definition {} key {}; "
+                "reading as absent",
+                definition_id, key,
+            )
+            return None
+
+    def set_automation_run_state(
+        self, definition_id: str, key: str, value: Any
+    ) -> None:
+        """Upsert one run-state value as JSON, auto-stamping ``updated_at``.
+
+        Args:
+            definition_id: The definition the state belongs to.
+            key: State key (namespaced reserved keys or open scratch keys).
+            value: Any JSON-serializable value.
+
+        Raises:
+            TypeError: If ``value`` is not JSON-serializable.
+            ValueError: If the serialized value exceeds
+                ``_RUN_STATE_MAX_SERIALIZED_BYTES`` (8 KiB).
+        """
+        serialized = json.dumps(value)
+        if len(serialized.encode("utf-8")) > self._RUN_STATE_MAX_SERIALIZED_BYTES:
+            raise ValueError(
+                f"Run-state value for definition {definition_id!r} key {key!r} "
+                f"serializes to {len(serialized.encode('utf-8'))} bytes, over the "
+                f"{self._RUN_STATE_MAX_SERIALIZED_BYTES}-byte bound (ADR-238)"
+            )
+        now_iso = self._to_utc_iso(datetime.now(timezone.utc))
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO automation_run_state "
+                "(definition_id, key, value, updated_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (definition_id, key) DO UPDATE SET "
+                "value = excluded.value, updated_at = excluded.updated_at",
+                (definition_id, key, serialized, now_iso),
+            )
+
+    def delete_automation_run_state(self, definition_id: str, key: str) -> None:
+        """Delete one run-state entry; deleting an absent entry is a no-op."""
+        with self.transaction() as conn:
+            conn.execute(
+                "DELETE FROM automation_run_state "
+                "WHERE definition_id = ? AND key = ?",
+                (definition_id, key),
+            )
+
+    def list_automation_run_state(self, definition_id: str) -> dict[str, Any]:
+        """Return every run-state entry for a definition as ``{key: value}``.
+
+        Corrupt entries are logged and skipped, not raised (same fail-soft
+        read rule as ``get_automation_run_state``).
+        """
+        with closing(self._get_connection()) as conn:
+            rows = conn.execute(
+                "SELECT key, value FROM automation_run_state "
+                "WHERE definition_id = ?",
+                (definition_id,),
+            ).fetchall()
+        state: dict[str, Any] = {}
+        for row in rows:
+            try:
+                state[row[0]] = json.loads(row[1])
+            except (TypeError, ValueError):
+                logger.warning(
+                    "Corrupt run-state value for definition {} key {}; skipped",
+                    definition_id, row[0],
+                )
+        return state
 
     # ------------------------------------------------------------------
     # Automation results

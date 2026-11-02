@@ -44,8 +44,9 @@ def test_get_schema_version(db: ScheduledTasksDB) -> None:
     # Full chain: v0..v3 as before; v4 = automation runs/results
     # (schedules-handoff §4, dev); v5 = scheduled_task_runs ledger
     # (task-26026); v6 = task_incidents (task-26027);
-    # v7 = automation_results server_id unique index (schedules-handoff PR-6 task 1).
-    assert db.get_schema_version() == 7
+    # v7 = automation_results server_id unique index (schedules-handoff PR-6 task 1);
+    # v8 = automation run state + retry-ladder columns (TASK-38576, ADR-238).
+    assert db.get_schema_version() == 8
 
 
 def test_create_and_get_reminder_task(db: ScheduledTasksDB) -> None:

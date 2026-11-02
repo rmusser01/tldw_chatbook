@@ -49,9 +49,10 @@ def test_migration_v0_to_v1(tmp_path):
     # Full chain: v0..v3 as before; v4 = automation runs/results
     # (schedules-handoff §4, dev); v5 = scheduled_task_runs ledger
     # (task-26026); v6 = task_incidents (task-26027);
-    # v7 = automation_results server_id unique index (schedules-handoff PR-6 task 1).
+    # v7 = automation_results server_id unique index (schedules-handoff PR-6 task 1);
+    # v8 = automation run state + retry-ladder columns (TASK-38576, ADR-238).
     db = ScheduledTasksDB(tmp_path / "test.db")
-    assert db.get_schema_version() == 7
+    assert db.get_schema_version() == 8
 
 
 def test_migration_v0_to_v1_directly(tmp_path):
@@ -71,13 +72,10 @@ def test_migration_v0_to_v1_directly(tmp_path):
 
 def test_migration_v0_to_v1_to_v0_rollback(tmp_path):
     db = ScheduledTasksDB(tmp_path / "test.db")
-    # Full chain: v0..v3 as before; v4 = automation runs/results
-    # (schedules-handoff §4, dev); v5 = scheduled_task_runs ledger
-    # (task-26026); v6 = task_incidents (task-26027);
-    # v7 = automation_results server_id unique index (schedules-handoff PR-6 task 1).
+    # Full chain through v8 (see test_migration_v0_to_v1's list).
     # A floor, not an equality: this pin must not switch the body off
     # when the current schema version advances (task-19866).
-    assert db.get_schema_version() >= 7
+    assert db.get_schema_version() >= 8
 
     v0_to_v1.rollback(db)
 
@@ -98,7 +96,7 @@ def test_v4_creates_runs_and_results_tables(tmp_path):
             )
         }
     assert {"automation_runs", "automation_results"} <= tables
-    assert db.get_schema_version() == 7
+    assert db.get_schema_version() == 8
 
 
 def test_v4_adds_definition_and_reminder_columns(tmp_path):
@@ -125,7 +123,7 @@ def test_v4_preserves_existing_rows_and_is_idempotent(tmp_path):
     migrate(db)  # second application must be a no-op
     row = db.get_reminder_task(task_id)
     assert row is not None and row["title"] == "keep me"
-    assert db.get_schema_version() == 7
+    assert db.get_schema_version() == 8
 
 
 def test_v4_migrate_then_rollback_round_trips_to_v3(tmp_path):
@@ -194,7 +192,7 @@ def test_v7_creates_results_server_id_unique_index(tmp_path):
             )
         }
     assert "idx_automation_results_owner_server_id" in indexes
-    assert db.get_schema_version() == 7
+    assert db.get_schema_version() == 8
 
 
 def test_v7_unique_index_rejects_duplicate_server_id(tmp_path):
@@ -418,7 +416,7 @@ def test_warm_reopen_skips_migration_module_imports(tmp_path):
     )
     # Trailing on purpose (task-19866): the census above is the subject;
     # a current-version pin must not be able to switch it off.
-    assert db2.get_schema_version() == 7
+    assert db2.get_schema_version() == 8
 
 
 def test_v5_migrate_then_rollback_round_trips_to_v4(tmp_path):
@@ -484,11 +482,115 @@ class _FailingStampConnection:
         return getattr(self._conn, name)
 
 
+# -- v8: automation run state + retry-ladder columns (TASK-38576, ADR-238) --
+
+
+def test_fresh_db_schema_floor_is_v8(tmp_path):
+    """A fresh DB (the full chain through v7_to_v8) must carry the
+    run-state table and the three ladder columns. A floor, not an
+    equality: same pin style as `test_migration_v0_to_v1_to_v0_rollback`
+    (task-19866) -- the next schema bump must not switch this off."""
+    db = ScheduledTasksDB(tmp_path / "s.db")
+    assert db.get_schema_version() >= 8
+    # Sibling tests' probe idiom: a raw cursor through `db._get_connection()`.
+    with closing(db._get_connection()) as conn:
+        cur = conn.execute(
+            "SELECT key FROM automation_run_state "
+            "WHERE definition_id='x' AND key='k'"
+        )
+        assert cur.fetchall() == []  # table exists and is queryable
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(automation_runs)")}
+    assert {"attempt_count", "next_retry_at", "retry_exhausted"} <= cols
+
+
+def test_v8_direct_migration_from_v7_seeds_defaults_and_preserves_rows(tmp_path):
+    """A real v7 database migrates forward through the bare
+    `_MigrationCapableDB` protocol (the `_DirectMigrationDB` shape
+    `test_migration_v0_to_v1_directly` uses): existing run rows keep
+    their data and read back with the ladder defaults."""
+    from tldw_chatbook.Scheduling.db.migrations.v7_to_v8 import migrate, rollback
+
+    db = ScheduledTasksDB(str(tmp_path / "s.db"), client_id="t")
+    # Roll the v8 step back off first -- same seeding idiom the v6->v7
+    # dedupe tests use -- so `create_automation_run` writes a genuine
+    # pre-v8 row.
+    rollback(db)
+    assert db.get_schema_version() == 7
+    run_id = db.create_automation_run("local", "d1", 1, "schedule")
+    assert run_id is not None
+
+    direct = _DirectMigrationDB(tmp_path / "s.db")
+    migrate(direct)
+    assert direct.get_schema_version() == 8
+
+    rows = db.list_automation_runs("local", "d1")
+    assert [row["id"] for row in rows] == [run_id]
+    assert rows[0]["attempt_count"] == 0
+    assert rows[0]["next_retry_at"] is None
+    assert rows[0]["retry_exhausted"] == 0
+    # Second application must be a no-op (idempotent by structural probe).
+    migrate(direct)
+    assert direct.get_schema_version() == 8
+
+
+def test_v8_migrate_then_rollback_round_trips_to_v7(tmp_path):
+    from tldw_chatbook.Scheduling.db.migrations.v7_to_v8 import migrate, rollback
+
+    db = ScheduledTasksDB(str(tmp_path / "s.db"), client_id="t")
+    run_id = db.create_automation_run("local", "d1", 1, "schedule")
+    migrate(db)  # already applied by construction; idempotent no-op
+
+    rollback(db)
+
+    with closing(db._get_connection()) as conn:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(automation_runs)")}
+        tables = _table_names(conn)
+        indexes = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' "
+                "AND tbl_name='automation_runs'"
+            )
+        }
+    assert {"attempt_count", "next_retry_at", "retry_exhausted"}.isdisjoint(cols)
+    assert "automation_run_state" not in tables
+    # The v4 runs indexes must survive the rollback (they predate v8).
+    assert {
+        "idx_automation_runs_owner_definition_created",
+        "idx_automation_runs_owner_status",
+    } <= indexes
+    # The run row survived the column removal.
+    assert [row["id"] for row in db.list_automation_runs("local", "d1")] == [run_id]
+    # Trailing on purpose (task-19866).
+    assert db.get_schema_version() == 7
+
+
+def test_recovery_adapter_validates_a_v8_database(tmp_path):
+    """The captured `(8, ddl)` layout must match what the migration chain
+    actually lays down, byte for byte -- a drifted capture rejects every
+    v8 backup candidate as `unsupported_schema`."""
+    from tldw_chatbook.Scheduling.recovery import (
+        _SCHEDULED_TASKS_SCHEMA,
+        recovery_adapters,
+    )
+
+    adapter = next(
+        a for a in recovery_adapters() if getattr(a, "owner_id", None) == "db.scheduled_tasks"
+    )
+    assert 8 in adapter.versions
+    assert [version for version, _ in _SCHEDULED_TASKS_SCHEMA] == [7, 8]
+
+    db_path = tmp_path / "s.db"
+    ScheduledTasksDB(str(db_path), client_id="t")
+    assert adapter.validate(db_path) == ()
+
+
 @pytest.mark.parametrize(
     "module_name, table, stays_at",
     [
-        ("v4_to_v5", "scheduled_task_runs", 7),
-        ("v5_to_v6", "task_incidents", 7),
+        ("v4_to_v5", "scheduled_task_runs", 8),
+        ("v5_to_v6", "task_incidents", 8),
+        ("v7_to_v8", "automation_run_state", 8),
     ],
 )
 def test_a_rollback_whose_version_stamp_fails_drops_nothing(
