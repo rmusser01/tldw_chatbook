@@ -1,6 +1,5 @@
 # Tests/Chat/test_console_context_policy_model_thresholds.py
 """TASK-38575: per-model threshold layer — isolation, ordering, key forms."""
-import pytest
 
 from tldw_chatbook.Chat.console_context_policy import (
     ConsoleContextCapacity,
@@ -67,3 +66,31 @@ def test_provider_slash_model_key_form_matches():
 def test_no_model_keys_skips_layer():
     resolved = resolve_context_policy(capacity=_capacity())
     assert resolved.policy.trigger_ratio == 0.80  # app default
+
+
+def test_cross_layer_ratio_mix_degrades_to_layerless_resolution():
+    # A valid partial global trigger-only override plus a valid per-model
+    # entry can merge into a pair that violates the 0.15 hysteresis gap
+    # (here 0.75/0.65). The layer is subordinate, so resolution must drop
+    # it with a warning instead of raising through the send path.
+    resolved = resolve_context_policy(
+        capacity=_capacity(),
+        global_overrides=ConsoleContextPolicyOverrides(trigger_ratio=0.75),
+        model_keys=("gpt-5.2",),
+        model_thresholds={"gpt-5.2": ModelCompactionThreshold(0.90, 0.65)},
+    )
+    assert resolved.policy.trigger_ratio == 0.75  # global intent preserved
+    assert resolved.policy.target_ratio == 0.55  # layer dropped, app default
+
+
+def test_cross_layer_ratio_mix_that_validates_keeps_layer():
+    # The degrade path must fire only on an invalid merged pair: when the
+    # cross-layer mix validates, the per-model layer still applies.
+    resolved = resolve_context_policy(
+        capacity=_capacity(),
+        global_overrides=ConsoleContextPolicyOverrides(trigger_ratio=0.80),
+        model_keys=("gpt-5.2",),
+        model_thresholds={"gpt-5.2": ModelCompactionThreshold(0.90, 0.60)},
+    )
+    assert resolved.policy.trigger_ratio == 0.80  # global still wins
+    assert resolved.policy.target_ratio == 0.60  # layer target applied

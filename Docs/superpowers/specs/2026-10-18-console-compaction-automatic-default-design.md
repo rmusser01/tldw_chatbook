@@ -112,7 +112,10 @@ because compaction is lossy; tiny-window models want earlier ones).
 - `config.py` — template default `"automatic"`; `compaction_model_thresholds`
   template entry + `_FREEFORM_CONFIG_PREFIXES` registration; schema version 2 +
   `_CONFIG_MIGRATIONS[2]` entry.
-- `Chat/console_chat_controller.py` — register the new key in the policy keys tuple.
+- `Chat/console_chat_controller.py` — thread a standalone
+  `read_controller__compaction_model_thresholds` accessor (a plain
+  `get_cli_setting` read) into the compaction service deps. The nine-key
+  override reader and its controller keys tuple are untouched, per Decision 3.
 - `UI/Screens/settings_context_memory.py`, `Widgets/Console/console_context_controls.py`
   — the divergence note from Decision 4.
 - No changes to `Chat/console_context_compaction.py` service behavior.

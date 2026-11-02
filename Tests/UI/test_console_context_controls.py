@@ -43,6 +43,9 @@ from tldw_chatbook.Chat.console_settings_apply import (
     ConsoleSettingsCommittedSubmission,
 )
 from tldw_chatbook.Chat.console_settings_defaults import build_console_default_intent
+from tldw_chatbook.UI.Screens.settings_context_memory import (
+    COMPACTION_MODEL_THRESHOLDS_NOTE_COPY as SETTINGS_NOTE_COPY,
+)
 from tldw_chatbook.Widgets.Console.console_context_controls import (
     COMPACTION_MODEL_THRESHOLDS_NOTE_COPY,
     build_console_context_control_state,
@@ -656,6 +659,15 @@ async def test_full_modal_renders_no_per_model_thresholds_note_without_map() -> 
             callback=app.capture,
         )
         assert len(app.screen.query("#console-context-model-thresholds-note")) == 0
+
+
+def test_model_thresholds_note_copy_is_identical_on_both_surfaces() -> None:
+    """TASK-38575: the note string is deliberately duplicated across the
+    Console controls and the Settings Context & memory surface (no clean
+    import direction exists between the two widgets). This pins the two
+    constants together so they cannot drift silently.
+    """
+    assert COMPACTION_MODEL_THRESHOLDS_NOTE_COPY == SETTINGS_NOTE_COPY
 
 
 @pytest.mark.asyncio

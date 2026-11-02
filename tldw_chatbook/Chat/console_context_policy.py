@@ -398,20 +398,46 @@ def resolve_context_policy(
     model_keys: Sequence[str] | None = None,
     model_thresholds: Mapping[str, ModelCompactionThreshold] | None = None,
 ) -> ResolvedConsoleContextPolicy:
-    """Resolve policy and capacity without rewriting stored custom intent."""
-    model_ratio_layer = None
+    """Resolve policy and capacity without rewriting stored custom intent.
+
+    The per-model ratio layer is subordinate to conversation/global intent
+    (ADR-237): if merging the selected layer produces an invalid hysteresis
+    pair (each input was valid on its own, but the cross-layer mix is not),
+    resolution retries once without the layer, logging a warning, so the
+    layer alone can never fail the resolution.
+    """
+    model_ratio_layer: ModelCompactionThreshold | None = None
+    matched_model_key: str | None = None
     if model_keys and model_thresholds:
         for key in model_keys:
             entry = model_thresholds.get(str(key).strip().casefold())
             if entry is not None:
                 model_ratio_layer = entry
+                matched_model_key = str(key)
                 break
-    policy = merge_context_policy(
-        application_defaults=application_defaults,
-        global_overrides=global_overrides,
-        conversation_overrides=conversation_overrides,
-        model_ratio_layer=model_ratio_layer,
-    )
+    try:
+        policy = merge_context_policy(
+            application_defaults=application_defaults,
+            global_overrides=global_overrides,
+            conversation_overrides=conversation_overrides,
+            model_ratio_layer=model_ratio_layer,
+        )
+    except ContextPolicyError as exc:
+        if model_ratio_layer is None:
+            raise
+        logger.warning(
+            "Compaction thresholds configured for model '{}' clash with "
+            "conversation/global ratio intent ({}); resolving without the "
+            "per-model layer.",
+            matched_model_key,
+            exc,
+        )
+        policy = merge_context_policy(
+            application_defaults=application_defaults,
+            global_overrides=global_overrides,
+            conversation_overrides=conversation_overrides,
+            model_ratio_layer=None,
+        )
     errors: list[str] = []
     warnings: list[str] = []
 
