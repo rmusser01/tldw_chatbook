@@ -14,6 +14,16 @@ earlier outputs (plus scratch run-state) as the answer service's
 `prior_context` -- read-only, best-effort, and `None` on a first run, so
 the request is byte-identical to a stateless one until history exists.
 
+Monitor mode (TASK-38578, ADR-238 B3): when the definition's reserved
+`monitor.enabled` run state is set, the monitor gate sits between the
+retrieval and the generation call -- one retrieval, whose results are
+either skipped (unchanged digest: a `skip_reason="no_change"` outcome,
+zero model calls, and never the continuity build's thread hop) or
+answered normally after the new digest is stored. The gate fails open:
+any error reading/comparing/storing the state logs and runs normally,
+and a retrieval seam that raises outright degrades through the normal
+`retrieval_failed` vocabulary instead of crashing the run.
+
 This module is imported lazily, inside the spawned run coroutine (Task 4's
 `AutomationDefinitionHandler`), never at that handler module's top level --
 the two Library seams it imports are heavier than the boot-census ratchet
@@ -41,6 +51,7 @@ import asyncio
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -57,11 +68,12 @@ from ..Library.library_rag_answer_service import (
 )
 from ..Library.library_rag_score_kinds import library_rag_similarity_input
 from ..Library.library_rag_service import (
+    LibraryRagSearchOutcome,
     LibraryRagSearchRequest,
     run_library_rag_search,
 )
 from ..Library.library_rag_state import LIBRARY_RAG_MATCH_STRONG_THRESHOLD
-from .automation_run_state import RunStateService
+from .automation_run_state import RunStateService, digest_retrieval_results
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .db.scheduled_tasks_db import ScheduledTasksDB
@@ -97,7 +109,7 @@ _CONTINUITY_BLOCK_MAX_CHARS = 6_000
 class ExecutionOutcome:
     """One `recurring_question` run's result, in the server's vocabulary."""
 
-    outcome: str  # finding | no_match | degraded
+    outcome: str  # finding | no_match | degraded | none (monitor skip)
     title: str
     summary: str
     answer: Any | None
@@ -106,6 +118,11 @@ class ExecutionOutcome:
     source_refs: list[dict]
     evidence_summary: dict  # {result_count, answer_present, retrieval_status, generation_status}
     failure_reason: dict | None
+    #: Monitor-gate skip signal (TASK-38578, ADR-238 B3) -- the ONLY value
+    #: today is ``"no_change"`` (evidence digest unchanged since the last
+    #: fire). ``None`` on every classifier-built outcome; the handler maps
+    #: a set value to ``status="skipped"`` / run ``outcome="no_change"``.
+    skip_reason: str | None = None
 
 
 def _bounded(text: str | None) -> str:
@@ -467,6 +484,80 @@ async def _prior_context_for(app: Any, definition_id: Any) -> str | None:
     return await asyncio.to_thread(build_continuity_block, db, definition_id)
 
 
+def _utcnow_iso() -> str:
+    """UTC now as an ISO-8601 timestamp (the run-state stamp shape)."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _monitor_skip_outcome(result_count: int, retrieval_status: str) -> ExecutionOutcome:
+    """The monitor gate's skip outcome (TASK-38578, ADR-238 B3).
+
+    ``outcome="none"`` -- not a finding, not a no-match, not degraded:
+    the evidence is unchanged since the last fire. No answer and no
+    ``source_refs``: the handler records no result row for a skip, so
+    there is nothing downstream to feed (and a skip must never enter the
+    definition's continuity history as a prior output).
+    """
+    return ExecutionOutcome(
+        outcome="none",
+        title="No change since the last run",
+        summary="",
+        answer=None,
+        answer_mode="none",
+        confidence={},
+        source_refs=[],
+        evidence_summary=_evidence_summary(
+            result_count=result_count,
+            answer_present=False,
+            retrieval_status=retrieval_status,
+            generation_status="skipped_monitor",
+        ),
+        failure_reason=None,
+        skip_reason="no_change",
+    )
+
+
+async def _monitor_skip(app: Any, definition_id: Any, results: tuple) -> bool:
+    """Monitor gate (TASK-38578, ADR-238 B3): should this run skip?
+
+    Sits between the retrieval and the generation call, digesting the SAME
+    retrieved results -- never a second retrieval. ``True`` means the
+    digest matches the stored ``monitor.digest`` and generation must not
+    run; a changed digest is stored (digest + ``monitor.digest_at``)
+    BEFORE the caller proceeds, so a crash between storing and completing
+    self-heals on the next fire (a stored digest is what the next fire
+    compares against).
+
+    Fail-open by contract: monitor state is an optimization, never a
+    correctness dependency -- any error (unreachable DB, corrupt stored
+    state) logs and returns ``False`` so the run proceeds normally. All
+    DB access runs through ``asyncio.to_thread`` (the scheduler loop's
+    convention); run state is keyed by definition id without owner
+    scoping (ADR-238 decision 1 -- local execution state).
+    """
+    db = getattr(getattr(app, "scheduling_service", None), "db", None)
+    if db is None or not definition_id:
+        return False
+
+    def _gate() -> bool:
+        state = RunStateService(db)
+        if not state.get(definition_id, "monitor.enabled"):
+            return False
+        digest = digest_retrieval_results(results)
+        if state.get(definition_id, "monitor.digest") == digest:
+            return True
+        now = _utcnow_iso()
+        state.set_reserved(definition_id, "monitor.digest", digest)
+        state.set_reserved(definition_id, "monitor.digest_at", now)
+        return False
+
+    try:
+        return await asyncio.to_thread(_gate)
+    except Exception:  # noqa: BLE001 — the monitor fails open, always
+        logger.warning("Monitor gate failed open for definition {}", definition_id)
+        return False
+
+
 async def execute_recurring_question(
     search_service: Any, definition_row: dict
 ) -> ExecutionOutcome:
@@ -476,10 +567,15 @@ async def execute_recurring_question(
     Composes `run_library_rag_search` and `generate_library_rag_answer`,
     both hardened not to raise for their own internal failures -- but this
     function does not itself add a blanket try/except around that
-    composition. Containment for anything that still escapes (this
-    function's own bug, an unhardened seam change) is the caller's job:
-    `AutomationDefinitionHandler._run`'s spawned-task wrapper is the actual
-    "never raises" boundary for a scheduled run.
+    composition. The one narrow exception is the retrieval call: a seam
+    that raises outright (an unhardened path, a seam change) is mapped to
+    the seam's own `failed` status vocabulary right here, per the monitor
+    fail-open rule (ADR-238 B3) -- a retrieval failure must land as a
+    normal degraded run, never as a monitor skip and never as an escape.
+    Containment for anything else that still escapes (this function's own
+    bug) is the caller's job: `AutomationDefinitionHandler._run`'s
+    spawned-task wrapper is the actual "never raises" boundary for a
+    scheduled run.
 
     Args:
         search_service: The app's Library RAG search service, or `None`
@@ -537,17 +633,27 @@ async def execute_recurring_question(
 
     top_k, high_confidence_only = _resolve_finding_policy(row.get("finding_policy"))
 
-    retrieval_outcome = await run_library_rag_search(
-        # `run_library_rag_search` reads the service off an app-shaped object.
-        SimpleNamespace(library_rag_search_service=search_service),
-        LibraryRagSearchRequest(
-            query=question,
-            source_types=source_types,
-            mode="rag",
-            top_k=top_k,
-            include_citations=True,
-        ),
-    )
+    try:
+        retrieval_outcome = await run_library_rag_search(
+            # `run_library_rag_search` reads the service off an app-shaped object.
+            SimpleNamespace(library_rag_search_service=search_service),
+            LibraryRagSearchRequest(
+                query=question,
+                source_types=source_types,
+                mode="rag",
+                top_k=top_k,
+                include_citations=True,
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001 — degrade, never escape (see
+        # docstring: the monitor fail-open rule requires the normal
+        # `retrieval_failed` vocabulary, not a crash and not a skip)
+        logger.warning(
+            "Library retrieval raised for definition {}: {}",
+            row.get("id"),
+            type(exc).__name__,
+        )
+        retrieval_outcome = LibraryRagSearchOutcome(status="failed")
     results = retrieval_outcome.results
     if high_confidence_only:
         results = _filter_high_confidence(results)
@@ -558,6 +664,12 @@ async def execute_recurring_question(
         and results
         and generation_mode != "disabled"
     ):
+        # Monitor gate (TASK-38578, ADR-238 B3) -- FIRST in the generation
+        # branch, before the continuity build: a skip pays neither the
+        # block's thread hop nor the generation call, and reuses exactly
+        # the retrieval results above (single retrieval). Fail-open inside.
+        if await _monitor_skip(app, row.get("id"), results):
+            return _monitor_skip_outcome(len(results), retrieval_outcome.status)
         target = resolve_execution_target(row)
         # target["max_tokens"] is resolved for future executors (agent_task)
         # but not passed here: `generate_library_rag_answer` computes its own

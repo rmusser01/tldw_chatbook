@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from loguru import logger
 
+from tldw_chatbook.Scheduling.automation_run_state import RunStateService
 from tldw_chatbook.Scheduling.constants import HANDLER_TIMEOUT_SECONDS, coerce_positive_float
 from tldw_chatbook.Scheduling.schedule_compute import compute_next_run_at, schedule_slot_for
 from tldw_chatbook.Scheduling.slot_keys import canonical_hash
@@ -508,6 +509,39 @@ class AutomationDefinitionHandler:
                     message=(
                         f"{task.get('name') or 'Automation'} failed: "
                         f"{type(exc).__name__}."
+                    ),
+                )
+                return
+
+            # Monitor-mode skip mapping (TASK-38578, ADR-238 B3) -- BEFORE
+            # the completed mapping: a skip is its own terminal status, not
+            # a completed run. `getattr`, not attribute access: executors
+            # are injectable fakes by design, and a fake predating the
+            # `skip_reason` field has no such attribute. The watermark
+            # stamp is the spec's assignment (B3): a skip IS a successful
+            # occurrence -- the monitor confirmed nothing changed.
+            if getattr(outcome, "skip_reason", None) == "no_change":
+                await asyncio.to_thread(
+                    self.db.update_automation_run,
+                    run_id,
+                    status="skipped",
+                    outcome="no_change",
+                    run_summary={"skipped": "no_change"},
+                    ended_at=datetime.now(timezone.utc),
+                )
+                await asyncio.to_thread(
+                    RunStateService(self.db).watermark_success,
+                    definition_id,
+                    datetime.now(timezone.utc).isoformat(),
+                )
+                self._notify(
+                    task,
+                    run_id=run_id,
+                    status="skipped",
+                    outcome_value="no_change",
+                    message=(
+                        f"{task.get('name') or 'Automation'} skipped: "
+                        f"no change since the last run."
                     ),
                 )
                 return
