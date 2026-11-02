@@ -1,7 +1,7 @@
 
 # Configuration for tldw-chatbook TUI App
 # Located at: ~/.config/tldw_cli/config.toml
-config_schema_version = 3  # TASK-26040: config schema version; migrated forward on load
+config_schema_version = 4  # TASK-26040: config schema version; migrated forward on load
 [general]
 default_tab = "chat"  # "chat", "character", "logs", "media", "search", "ingest", "stats"
 focus_mode = false  # Start the Console chrome-free (no nav bar / workbench header; one-line status bar kept)
@@ -53,7 +53,7 @@ project_instructions_nested_max_bytes = 32768
 # not a persisted policy value.
 conversation_budget_mode = "automatic"  # automatic, custom
 # conversation_budget_tokens = 32000     # required only when mode = custom
-compaction_mode = "ask"                  # ask, automatic, off
+compaction_mode = "automatic"                  # ask, automatic, off
 compaction_representation = "text_summary"  # text_summary, visual_transcript, hybrid
 compaction_trigger_ratio = 0.80
 compaction_target_ratio = 0.55

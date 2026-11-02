@@ -363,7 +363,7 @@ async def test_thinking_visibility_overlapping_failure_matches_restart_value(
 def test_context_memory_defaults_and_saved_overrides_share_policy_contract() -> None:
     defaults = load_context_memory_values({})
     assert defaults.conversation_budget_mode == "automatic"
-    assert defaults.compaction_mode == "ask"
+    assert defaults.compaction_mode == "automatic"
     assert defaults.compaction_trigger_ratio == 0.80
     assert defaults.compaction_target_ratio == 0.55
 
@@ -564,13 +564,15 @@ async def test_console_memory_controls_mount_stage_and_fit_narrow_settings(
                 == expected
             )
         trigger.value = "85"
-        mode.value = "automatic"
+        # Pin a non-default choice: staging the (new) default "automatic"
+        # produces no sparse-override diff against the inherited value.
+        mode.value = "ask"
         representation.value = "hybrid"
         await pilot.pause()
 
         draft = screen._settings_drafts[SettingsCategoryId.CONSOLE_BEHAVIOR]
         assert draft.values["compaction_trigger_ratio"] == 0.85
-        assert draft.values["compaction_mode"] == "automatic"
+        assert draft.values["compaction_mode"] == "ask"
         assert draft.values["compaction_representation"] == "hybrid"
         safety = screen.query_one("#settings-console-context-safety-copy", Static)
         assert "extra model call" in _static_text(safety)
@@ -651,7 +653,7 @@ async def test_console_memory_save_routes_normalized_values_to_console_section(
             ).value = "64000"
             screen.query_one(
                 "#settings-console-context-compaction-mode", Select
-            ).value = "automatic"
+            ).value = "ask"
             screen.query_one(
                 "#settings-console-context-compaction-representation", Select
             ).value = "visual_transcript"
@@ -662,7 +664,7 @@ async def test_console_memory_save_routes_normalized_values_to_console_section(
     console_values, chat_defaults, _fallback = captured[0]
     assert console_values["conversation_budget_mode"] == "custom"
     assert console_values["conversation_budget_tokens"] == 64000
-    assert console_values["compaction_mode"] == "automatic"
+    assert console_values["compaction_mode"] == "ask"
     assert console_values["compaction_representation"] == "visual_transcript"
     assert chat_defaults == {}
 

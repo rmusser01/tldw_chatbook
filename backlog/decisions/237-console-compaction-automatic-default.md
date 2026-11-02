@@ -1,6 +1,6 @@
 # ADR-237: Console compaction defaults to automatic — amending ADR-052
 
-Status: Proposed
+Status: Accepted
 Date: 2026-10-18
 Amends: [ADR-052](052-console-conversation-memory-and-compaction-policy.md) — its clause
 "**Ask** is the default and offers a decision before a cost-bearing summary call"

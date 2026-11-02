@@ -188,7 +188,7 @@ def test_load_settings_exposes_console_defaults(tmp_path, monkeypatch):
     assert settings["console"]["stack_collapsed_rail_labels"] is False
     assert settings["console"]["rail_layout_scope"] == "global"
     assert settings["console"]["conversation_budget_mode"] == "automatic"
-    assert settings["console"]["compaction_mode"] == "ask"
+    assert settings["console"]["compaction_mode"] == "automatic"
 
 
 @pytest.mark.parametrize(
@@ -450,7 +450,7 @@ def test_config_template_exposes_conversation_memory_defaults():
 
     assert console["conversation_budget_mode"] == "automatic"
     assert "conversation_budget_tokens" not in console
-    assert console["compaction_mode"] == "ask"
+    assert console["compaction_mode"] == "automatic"
     assert console["compaction_trigger_ratio"] == 0.80
     assert console["compaction_target_ratio"] == 0.55
     assert console["compaction_summary_max_tokens"] == 1024

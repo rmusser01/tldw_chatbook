@@ -56,7 +56,7 @@ class ConsoleContextPolicyDefaults:
 
     budget_mode: ContextBudgetMode = ContextBudgetMode.AUTOMATIC
     custom_budget_tokens: int | None = None
-    compaction_mode: ContextCompactionMode = ContextCompactionMode.ASK
+    compaction_mode: ContextCompactionMode = ContextCompactionMode.AUTOMATIC
     compaction_representation: ContextCompactionRepresentation = (
         ContextCompactionRepresentation.TEXT_SUMMARY
     )
