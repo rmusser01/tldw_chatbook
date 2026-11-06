@@ -199,7 +199,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 #: message pump) is installed when the app object is created, not at import
 #: (the app-import row had no room: dev reads 687 of 688 there). Measured
 #: 1042 on Windows, 1041 on Linux CI; limit = measured, as the row above.
-MAX_TLDW_MODULES_AT_UI_READY = 1042
+# PR3345 retains the pre-integration ready-module limit.
+MAX_TLDW_MODULES_AT_UI_READY = 1031
 
 #: Modules a thread other than the UI loop imports during boot, so whether
 #: they are resident at ``_ui_ready`` depends on thread timing. They count on
