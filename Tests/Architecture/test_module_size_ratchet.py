@@ -868,6 +868,8 @@ _BUDGETS: dict[str, int] = {
     # checked after the rebuild, and moves into the rebuilt panes do not count.
     # 2026-11-07, review r12s-rev3 (owner waiver): +38, a focus that was in
     # the old panes keeps the landing; new detail-pane focus counts as a move.
+    # Upstream Settings measurement history: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # Historical upstream waiver (not the active ceiling): 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver)
     # 2026-11-06, TASK-1378.1: Network moved to its registered panel
     # (UI/Settings_Modules/category_panels.py); 2026-11-12 rebase onto dev
     # 4b90eb860b (round 13; dev 35,911): exact measurement 35,769.
@@ -948,7 +950,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-23, PR #3517's port onto dev b31e3e9241 (round 24; owner decision
     # 2026-10-04, expand limits): dev measures 2,404, plus this branch's
     # +10, exact: 2,414.
-    "tldw_chatbook/UI/Settings_Modules/providers_models_card.py": 2414,
+    "tldw_chatbook/UI/Settings_Modules/providers_models_card.py": 2411,
     # settings_field_rows.py: the review of #3057 lowers it from 729 to 722
     # (two constants it had copied are imported; one number spelling, C6).
     # The capture fix wave (2026-10-12): Temperature's placeholder and
@@ -1424,7 +1426,8 @@ _BUDGETS: dict[str, int] = {
     # own +40; same owner decision: expand limits, don't contort code).
     # 2026-11-30, TASK-41049 (same waiver; rebased onto dev 6b2d71de7a): 9913 ->
     # 9925 (+12). The workspace answers the backup check from its live editor.
-    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 9925,
+    # Active integration retains the stricter existing feature ceiling.
+    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 9674,
     # 2026-11-02: +3 shared store-error import (TASK-36949.5).
     # TASK-38714 re-review, 2026-11-05: 9429 -> 9436 (+7). A failed
     # connection build closes the connection it opened instead of leaking it.
@@ -1984,10 +1987,10 @@ _BUDGETS: dict[str, int] = {
     # One-row Session Git buttons truncate instead of wrapping at width 0.
     # TASK-38755, 2026-11-05 (same waiver): 4265 -> 4278 (+13). Fixed-region
     # lines refit on their own Resize when a child scrollbar narrows them.
-    "tldw_chatbook/Widgets/Library/library_file_notes_git_panel.py": 4278,
+    "tldw_chatbook/Widgets/Library/library_file_notes_git_panel.py": 4265,
     # 2026-11-29, TASK-41049 review r1 (owner rule 2026-10-04: raise by the
     # change's own lines): the inspector answers for its Advanced payload: +8.
-    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4182,
+    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4174,
     "tldw_chatbook/Dreams/track_service.py": 4061,
     # 2026-11-12, restack onto dev e0186fa10a (owner size waiver): dev's
     # 4,030 plus TASK-40132's +5 (the plugin registry owner), measured.
