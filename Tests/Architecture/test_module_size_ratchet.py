@@ -257,7 +257,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-14, TASK-40716 (owner rule: exact measurement, dated note):
     # 2207 -> 2216 (+9) -- quit logs every app-owned shutdown failure it
     # does not raise, so a Console shutdown error is never dropped.
-    "tldw_chatbook/app_lifecycle.py": 2216,
+    # Shared Console startup extraction and dev shutdown logging together.
+    "tldw_chatbook/app_lifecycle.py": 2165,
     # TASK-33011: TldwCli's screen navigation moved verbatim out of app.py
     # (NavigationMixin); governed there, so governed here.
     # TASK-34000.27 (2026-10-09): 1110 -> 1195 (+85), owner decision
@@ -1035,7 +1036,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-23, PR #3517's port onto dev b31e3e9241 (round 24; owner decision
     # 2026-10-04, expand limits): dev measures 6,194, plus this branch's
     # +1, exact: 6,195.
-    "tldw_chatbook/Widgets/Console/console_settings_modal.py": 6195,  # 2026-11-06: +3, a schemeless loopback draft endpoint restores (TASK-39042 review C1, owner waiver)
+    "tldw_chatbook/Widgets/Console/console_settings_modal.py": 6180,  # 2026-11-06: +3, a schemeless loopback draft endpoint restores (TASK-39042 review C1, owner waiver)
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-41630, 2026-11-18 (owner rule: a fix raises the row by its own
     # lines): 7010 -> 7012, the rail gets the Console's MCP off reason.
@@ -1108,7 +1109,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-10-31 PR3294 review repair: exact 1690 lines under user size waiver.
     # 2026-11-06, TASK-38964 (owner waiver): 1690 -> 1691, the route check
     # imports Provider_Contract's rule.
-    "tldw_chatbook/UI/Wizards/first_run_provider_step.py": 1691,
+    "tldw_chatbook/UI/Wizards/first_run_provider_step.py": 1690,
     # owner decision 2026-10-04 (expand limits): TASK-34100.14 +60 -- the
     # download's cancel switch, its live status line and the cancelled
     # outcome are wired on the step (its @on handlers must stay on the
@@ -1427,7 +1428,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-41049 (same waiver; rebased onto dev 6b2d71de7a): 9913 ->
     # 9925 (+12). The workspace answers the backup check from its live editor.
     # Active integration retains the stricter existing feature ceiling.
-    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 9674,
+    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 9612,
     # 2026-11-02: +3 shared store-error import (TASK-36949.5).
     # TASK-38714 re-review, 2026-11-05: 9429 -> 9436 (+7). A failed
     # connection build closes the connection it opened instead of leaking it.
@@ -1940,7 +1941,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-21, PR #3423: 5317 -> 5322 (+5). TASK-34000.29 N-14's list-mode
     # refocus yields to TASK-41128's armed list entry. Owner decision: expand
     # limits, don't contort code.
-    "tldw_chatbook/Widgets/Library/library_notes_canvas.py": 5322,
+    "tldw_chatbook/Widgets/Library/library_notes_canvas.py": 4738,
     "tldw_chatbook/Web_Scraping/WebSearch_APIs.py": 4611,
     # 2026-11-03 TASK-36945.3: +9, [rag.service] constants read when used.
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
