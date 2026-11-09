@@ -1347,6 +1347,8 @@ MINIMUM_FILES = 2200
 
 # PR3345 approved upstream retirement retains 2095 survivors plus five incoming cases.
 MINIMUM_FILES = 2100
+# Retain the seven incoming dev entries after the exact 2,100-entry prefix.
+MINIMUM_FILES = 2107
 
 
 MINIMUM_FILES = 2038
