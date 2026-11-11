@@ -2539,50 +2539,30 @@ class ConsoleTraceService:
         deferred_refusals: list[Callable[[], None]] | None = None,
         retry: bool = False,
     ) -> tuple[SurfaceDeltaAdmission, object]:
-        """Plan an append, no-op, or one-item bounded surface replacement.
+        """Plan an append, no-op, or bounded one-item surface replacement.
 
-        A verified completed tool turn may instead replace its bounded suffix
-        with the saved assistant revision and append the next saved user.
+        A verified completed tool turn can replace its bounded suffix with
+        the saved assistant revision and append the next saved user. Resolve
+        prior references in the caller's transaction without copying a
+        transcript into the admission or call row.
 
-        The comparison resolves prior references inside the caller transaction;
-        no transcript-sized value is copied into the admission or call row.
-
-        Args:
-            cursor: Cursor for the caller-owned transaction.
-            owner_id: Trace owner whose durable references may be resolved.
-            segment_id: Segment containing the current surface.
-            route_identity: Frozen route identity for the provider call.
-            preparation_identity: Identity of the prepared provider request.
-            provenance: Descriptors aligned with the complete provider surface.
-            values: Provider values aligned with message and continuation
-                descriptors.
-            completed_tool_turn: Optional witness for a bounded completed
-                project/tool turn replacement; all evidence is revalidated.
-            current_turn_id: Saved user message that owns the incoming call.
-            current_policy_id: Frozen disclosure policy for the incoming call.
-            reserved_call: Existing live reservation when rebuilding an owned
-                retry, or None for an initial preparation.
-            known_credentials: Transient runtime secrets used only to compare
-                original provider artifacts with their filtered durable values.
-                They are never stored in the admission or trace ledger.
-            action_user_index: For the call of Edit & resend, Regenerate,
-                Continue or Retry, its turn's user row: the call re-records its
-                turn from there (ADR-337 amendment 2026-11-26). None otherwise.
-            after_action: For the send after such a call's run, the run's
-                evidence (``AfterActionCall``); its rows may be replaced.
-            deferred_refusals: For a send the caller may plan again as a
-                re-recorded turn (ADR-337 amendment 2026-11-30), and for that
-                plan: the refusal's record is kept here, and the caller writes
-                one such record when no plan succeeds.
-            retry: The action is a Retry, which removes only its own turn's
-                rows, in one link (ADR-337 amendment 2026-11-29).
+        Provenance descriptors and provider values align across messages and
+        continuations. The prepared route/request identities bind the call.
+        Optional completed-tool and retry witnesses are revalidated. The
+        current saved user and disclosure policy bind the incoming call.
+        Transient credentials are used only for filtered comparison and
+        never stored in the admission or ledger.
+        Edit and resend, Regenerate, Continue and Retry recapture from the
+        user row. Retry removes only its own turn's rows in one link
+        (ADR-337 amendment 2026-11-29). A following send may replace those
+        rows only with its own checked AfterActionCall evidence.
+        A caller that may re-record a send can keep deferred_refusals
+        and emit one refusal record if no plan succeeds.
 
         Returns:
-            The admitted surface delta and its verification boundary.
-
+            The admitted delta and verification boundary.
         Raises:
-            ValueError: If provenance is misaligned or the surface change is
-                outside the supported append or bounded-replacement shapes.
+            ValueError: If provenance or the requested change is unsupported.
         """
 
         descriptors = tuple(provenance.messages_payload) + tuple(

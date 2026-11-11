@@ -201,7 +201,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-43106 (owner rule: raise by the change's own lines): 5,729
     # -> 5,740 (+11), search_themes opens the stable palette, beside
     # action_command_palette.
-    "tldw_chatbook/app.py": 5740,
+    # The mobile startup rebase retains TASK-43106 and pins the combined source.
+    "tldw_chatbook/app.py": 5716,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
@@ -241,7 +242,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):
     # the local MCP control service gets a storage provider (+1), which
     # reports the DBs unavailable before the bundle is published (+1).
-    "tldw_chatbook/app_service_wiring.py": 3704,
+    "tldw_chatbook/app_service_wiring.py": 3693,
     # TASK-33011: TldwCli's lifecycle, shutdown and quit flow moved verbatim
     # out of app.py (LifecycleMixin); governed there, so governed here.
     # TASK-33621.13: 2,140 -> 2,134 (keep-alive dead-pump handling moved
