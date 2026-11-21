@@ -1406,6 +1406,12 @@ ADMISSION_4_TARGETS = (
     # here rather than the UI census, whose newest entries had no CI timings yet.
     "Tests/UI/test_console_right_rail.py",
     "Tests/UI/test_console_rail_reconciliation.py",
+    # TASK-33621.6 / TASK-33621.70 (2026-11-21): trace-blocked recovery after a
+    # provider 429 on a mounted ChatScreen, on no PR lane before (its Retry
+    # capture node sat red on dev from #3346, 2026-11-02, to this fix). 11
+    # tests, about 2.3 min serially at load ~50: over the UI census's 30 s
+    # per-entry bar, so here.
+    "Tests/UI/test_console_trace_recovery_after_provider_error.py",
     # TASK-41645/41646/41647 and TASK-41320: workflow controls under an
     # unproven return, the driver closing never-launched preparations, and
     # "applied" reporting (14 tests, 6.6 min serially at load 31-44).
