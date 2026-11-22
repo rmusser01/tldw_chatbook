@@ -1588,6 +1588,13 @@ MINIMUM_FILES = 3117
 MINIMUM_FILES = 3118
 
 
+MINIMUM_FILES = 3004
+# 2026-11-30: re-counted after rebasing onto dev 6b2d71de7a. The floor is the measured entry count.
+MINIMUM_FILES = 3043
+# 2026-11-30: re-counted after rebasing onto dev 9fe143e023. The floor is the measured entry count.
+MINIMUM_FILES = 3042
+# 2026-11-30: re-counted after rebasing onto dev afc574736d. The floor is the measured entry count.
+MINIMUM_FILES = 3123
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
