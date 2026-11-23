@@ -1589,6 +1589,7 @@ MINIMUM_FILES = 3043
 MINIMUM_FILES = 3042
 # 2026-11-30: re-counted after rebasing onto dev afc574736d. The floor is the measured entry count.
 MINIMUM_FILES = 3106
+MINIMUM_FILES = 3107
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
