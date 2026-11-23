@@ -570,7 +570,9 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.5.3.2.2 +31
     # (code review I1, 2026-11-28): the phone's refused-drafts extension of
     # that predicate and its row rule; 22,350 + 31 = 22,381, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22381,
+    # 2026-12-08, TASK-33620.1.10 (PR #3739 rebased onto dev 4308b60ca6):
+    # a raw command anchors past unsaved System rows -> 22,408.
+    "tldw_chatbook/Chat/console_chat_store.py": 22408,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
