@@ -536,7 +536,9 @@ _BUDGETS: dict[str, int] = {
     # 22,309 (+19), exact. A Retry response's start keeps its own press's
     # attempt, and a temporary chat's owner takes the repository's rotation
     # guards (review A-I1, A-m2).
-    "tldw_chatbook/Chat/console_chat_store.py": 22309,
+    # 2026-11-23, TASK-33620.1.10 (owner rule: raise by the change's own lines):
+    # +14, a raw command anchors past unsaved System rows.
+    "tldw_chatbook/Chat/console_chat_store.py": 22323,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
