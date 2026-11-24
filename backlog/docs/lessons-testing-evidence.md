@@ -27129,3 +27129,33 @@ original test went RED with its exact CI message, 2 of 2 runs each, and GREEN
 - When a CI-only race will not reproduce locally, stretch its window rather
   than looping more. Delay whatever lands late, and hold the gesture until
   the state the race needs.
+
+## A private pytest fixture needs an admitted native parent (TASK-41177, 2026-11-24)
+
+**Incident.** Normal pytest stopped before collection with
+`recovery_scope_uncertain`: the sandbox account could not open the Windows drive
+root through the native path verifier. Normal-user execution exposed a second
+failure, shared-writable ancestors in the default temporary location. A fresh
+native-verified subtree under the user home, with process-local TEMP/TMP/TMPDIR
+and pytest basetemp, passed the same ownership tests with normal conftest and
+real-profile guards. No existing profile, recovery marker or ACL was changed.
+
+**What to do.** Diagnose the actual failing native admission before modifying
+recovery policy or bypassing conftest. Use `tools/run_guarded_pytest.py` for
+explicit targeted runs on this Windows host; its private parent is checked
+before creating disposable test state and its cleanup checks the exact boundary.
+
+## Reconstruct measurement claims from their retained primitives (TASK-41177, 2026-11-24)
+
+**Incident.** The controlled-WAV captures contained correct source tails and
+separated transfers, but independent review copied the truncated negative
+control's matcher frames into a Natural row and the offline grader still passed
+its cached summary. Moving both absolute packet clocks also preserved a positive
+gap while detaching the evidence from the playback lifetime. Removing schema-2
+fixture metadata silently selected historical rules.
+
+**What to do.** Recompute edges from matcher frame fields, relate absolute clocks
+to launch/grant/Stop, and enforce the declared receipt schema before aggregating.
+Keep a deliberate early-exit control and mutate numerical receipts without
+replaying hardware. A valid recording and a grader resistant to false passes
+are separate pieces of evidence.
