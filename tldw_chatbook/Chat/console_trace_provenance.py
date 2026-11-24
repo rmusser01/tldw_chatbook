@@ -23,6 +23,10 @@ from tldw_chatbook.Provider_Contract.provider_continuation import (
 )
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_prepared_request import (
+        PreparedConsoleRequest,
+        PreparedProviderRequest,
+    )
     from tldw_chatbook.Chat.console_semantic_revision import (
         SemanticRevisionCoordinator,
     )
@@ -749,6 +753,56 @@ def carries_redispatch(
         type(item) is RequestRouteTraceProvenance and getattr(item, mark)
         for item in metadata
     )
+
+
+def validate_request_trace_binding(
+    request: PreparedConsoleRequest | PreparedProviderRequest,
+    *,
+    route: ConsoleRequestRoute | None,
+    route_actor_id: str | None,
+    route_chain_id: str | None,
+    capture_mode: ConsoleTraceCaptureMode,
+) -> None:
+    """Fail closed unless preparation provenance matches this dispatch."""
+
+    if type(capture_mode) is not ConsoleTraceCaptureMode:
+        raise TypeError("capture_mode must be ConsoleTraceCaptureMode")
+    provenance = request.provenance
+    if capture_mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
+        if provenance is not None:
+            raise TraceProvenanceAlignmentError(
+                "Capture Off cannot dispatch a capture-on prepared request"
+            )
+        return
+    if provenance is None:
+        raise TraceProvenanceAlignmentError(
+            "Capture On requires prepared request provenance"
+        )
+    route_descriptor = (
+        request_route_provenance(
+            route,
+            actor_id=route_actor_id,
+            chain_id=route_chain_id,
+        )
+        if route is not None
+        else None
+    )
+    route_descriptors = tuple(
+        item
+        for item in provenance.metadata
+        if type(item) is RequestRouteTraceProvenance
+    )
+    if (
+        route_descriptor is None
+        or len(route_descriptors) != 1
+        # A child's turn is checked by the adapter; an action is checked by
+        # the trace runtime that plans it (TASK-42560).
+        or replace(route_descriptors[0], parent_revision_id=None, action=None)
+        != route_descriptor
+    ):
+        raise TraceProvenanceAlignmentError(
+            "capture-on request route provenance is missing or mismatched"
+        )
 
 
 def stream_fallback_route_provenance(
