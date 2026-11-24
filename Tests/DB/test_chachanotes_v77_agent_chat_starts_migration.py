@@ -421,7 +421,9 @@ def _seed_native76_machine_owner(db, acceptance):
 def _legacy_native76(path, *, dictionary=False, subscriptions=False):
     """Replay the previously shipped feature SQL over its actual v75 chain."""
     if subscriptions:
-        _v2_subscriptions(path)
+        from Tests.DB.historical_subscriptions import historical_database
+
+        historical_database(path, source_index=False)
     with chachanotes_db_at_version(path, 75) as db:
         db.get_connection().executescript(_FROZEN_NATIVE76_MIGRATION)
         db.get_connection().execute(
