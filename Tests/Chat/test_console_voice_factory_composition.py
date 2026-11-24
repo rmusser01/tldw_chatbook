@@ -24,6 +24,7 @@ from tldw_chatbook.Chat.console_voice_trace_promotion import (
 from Tests.Chat.test_console_voice_promotion import _post_dispatch_call
 from Tests.Chat.test_console_voice_capture import _eligible
 from Tests.private_profile import private_profile_test
+from tldw_chatbook.TTS.audio_output_ownership import AudioOutputOwnership
 
 
 def _factory(monkeypatch, store, owner, gateway):
@@ -78,7 +79,7 @@ def _factory(monkeypatch, store, owner, gateway):
         _console_dictation_state="idle",
     )
     return create_console_speculative_voice_session(
-        app_instance=SimpleNamespace(),
+        app_instance=SimpleNamespace(audio_output=AudioOutputOwnership()),
         view=view,
         promotion_owner=owner,
         dispatch_supervisor=VoiceDispatchSupervisor(),
