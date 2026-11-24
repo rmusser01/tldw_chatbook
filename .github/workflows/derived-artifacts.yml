@@ -100,7 +100,7 @@ concurrency:
 permissions:
   contents: read
 
-# ADR-360: opt-in single runner labels; clearing either variable restores hosted
+# ADR-367: opt-in single runner labels; clearing either variable restores hosted
 # capacity. Forks stay hosted; only same-repository PRs use CI_TEST_RUNNER.
 jobs:
   preflight:
@@ -292,8 +292,7 @@ jobs:
     # TASK-42521: the light tier now also runs the PR's own changed test files.
     # TASK-43230: every PR into dev runs here and never the full lanes, unless
     # it carries `ci:full`.
-    # TASK-33621.93: allow both trace suites to finish when selected together.
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

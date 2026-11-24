@@ -135,6 +135,7 @@ commit, with the owner's explicit sign-off recorded in the PR.
 | 2026-11-27 | screen pre-import payload (first-send warm-up) | `MAX_FIRST_SEND_WARMUP_ADDED_MODULES` | 224 → 203 (lowered) | TASK-40608, on rebasing its branch onto dev c0a999302f. Not a raise. TASK-33620.15.57 (ADR-198, 2026-11-06 amendment) had since made the warm-up's closing re-freeze book everything it imported as runtime growth, which must stay under the compaction floor of 50,000 objects (`test_the_warm_ups_end_freezes_its_modules_below_the_compaction_floor`). dev's own list books 31,654; with the whole 2026-11-21 project-chat block it booked 53,988. Twenty-one entries left the block: the plugin services (eleven entries: `Plugins`, its nine service modules and `Plugins.host_references`), trace capture (four `Chat.console_trace_*` and two `Chat.console_voice_trace_*` modules), `Skills_Interop.skill_script_runner`, the profile tool provider and `anyio`/`sniffio`, chosen because they cost the most objects per second of import. 84 of the 105 entries remain. The first project message imports them itself (about 0.2 s there, measured alone); the two slow imports stay listed (`Personal_Context.recovery` 0.57 s, `Tools.remote_binding_status` 0.13 s; each imported alone, which is not the measurement of the 2026-11-21 row, where the personal-context service took 110 ms inside a send that had most of its imports loaded). The warm-up now books about 44,300 objects (44,271, 44,322 and 44,305 in three measurements) and the census reads 203, pinned exactly. | Not a raise: lowered under the tightening convention on the branch's own rebase; no owner sign-off needed. |
 | 2026-11-05 | screen pre-import payload | `MAX_PASS_ADDED_LOC` | 427,830 (unchanged) | TASK-34000.29 / TASK-34000.40 / TASK-34000.82 (polish-1b, built on polish-1a, whose signed +1,188 merged as PR #3259): the Notes editor feedback and focus-return rules (Task 6, +123 LOC); select mode's one count, Space and the Actions… bulk Move/keyword seams (Task 7, +526); Recently deleted's exact total, pager and paged reload (Task 8a, +240); one Ctrl+S rule across the six Library editors with its footer chip (Task 9, +406); Escape leaving a running import and F1 reading the painted footer (Task 10, +52); Delete forever behind a confirm, with the purge's refusals, liveness-filtered semantic search and the Trash settling rules (Task 8b, +199); the final review's fix wave (the Sync v2 send-time existence check, one mutation release, the fenced-`x` focus owe, +27); and the re-review's residuals (a Restore refused under an import says "Restore waits…" and keeps its row, +2). Each step was measured with same-session paired arms against its own task base (the per-commit `#:` lines in `Tests/Performance/test_screen_preimport_payload_budget.py` carry each base sha). The counted code sits in modules the Library route already pre-imports: `UI/Screens/library_screen.py`, `Widgets/Library/library_notes_canvas.py`, the Notes state/constant modules, and `UI/Library_Modules/library_media_controller.py` (and, before the rebase, `Widgets/Library/library_note_folder_dialog.py`). `UI/Library_Modules/library_notes_controller.py`, where much of polish-1b's Notes code lives, is imported lazily inside `library_screen.py` and is outside the walk, so its growth is not in this number (it is held by its own size row). There is no new module and no module-level import; RAG modules import lazily inside the purge worker. Before the rebase, the stack measured +1,575 LOC over polish-1a's head (425,831 → 427,406 on dev `38623632e9`). Re-measured after the rebase onto dev `29592ecc9b` (polish-1a merged): same-session paired arms, an `origin/dev` `29592ecc9b` export vs head: dev 557 modules / 426,512 LOC → head 557 / 428,054 (+1,542), then 428,061 (+1,549) after the PR #3423 review fixes, whose +7 is m-6's read-only Ctrl+S refusal in `UI/Screens/library_screen.py`; library route 132,480 → 134,022, then 134,029, under `MAX_SINGLE_ROUTE_ADDED_LOC` (135,111). The +1,542 is the same +1,575 less `Widgets/Library/library_note_folder_dialog.py`'s +33: dev `ab43a0303b` made the Library screen's import of that module lazy, so it left the pre-import walk; every changed module's line delta is otherwise identical before and after the rebase. `MAX_PASS_ADDED_MODULES` 558 is unchanged (557 on both arms). ui-ready reads 1037 of 1037 (1036 at the review-fix re-measure), first-send 93 of 94 and boot import 687 of 688 on BOTH arms, and none of them moves. Nothing was moved out of the pre-imported modules to fit (owner rule "expand limits, don't contort code"); the paydown stays with TASK-33276. Re-measured 2026-11-06 after the second rebase, onto dev `2684e5453f`, with the PR #3423 re-review fix (Notes controller only, outside the walk): same-session paired arms, a `git archive 2684e5453f` export vs head: dev 556 modules / 426,388 LOC → head 556 / 427,937 (+1,549, the same delta as on dev `29592ecc9b`); library route 132,530 → 134,079 of 135,111; modules 556 of 558, first-send 93 of 94 and boot import 687 of 688 on both arms, and ui-ready 1037-1038 of 1038 on both arms across two paired runs (the documented ±1 wobble). Re-measured 2026-11-19 after the eighth rebase, onto dev `a6df4d8d48` (which keeps the PR #3361 constant 427,830 while dev itself now measures 423,403: TASK-36952.3 moved the Media bodies out of `UI/Screens/library_screen.py` into the lazily imported `UI/Library_Modules/library_media_controller.py`, off the walk), with polish-1b's Task 9 lines in those bodies ported to the controller: same-session paired arms, a `git archive a6df4d8d48` export vs head: 558 / 423,403 → 558 / 424,932, +1,529 (rebase 7's +1,548 less the 19 ported lines, which left the walk with the bodies), which fits under dev's own constant 427,830 (2,898 LOC to spare), so the constant is not changed: the approval permits polish-1b's +1,549 over dev, and lowering dev's constant to dev's measured size + 1,549 (424,952) would take away headroom other open PRs may already use; library route 127,195 → 128,724 of 135,111. | Owner, verbatim (2026-11-06, via the controller's question in the Claude Code session): Question: "Startup budget (ADR-097): PR #3423 (polish-1b) adds +1,549 lines over dev to the code loaded at startup, measured against dev 29592ecc9b (426,512 → 428,061). The Library screen's startup imports then sit at 134,022 against their 135,111 cap, leaving about 1,100 lines. As with polish-1a, the limit would follow dev's own growth whenever I rebase, while the PR's own +1,549 stays fixed. Approve?" Owner answer: "Approve +1,549 (Rec.)". The approval covers the PR's +1,549 LOC over dev; the constant is dev's measured size + 1,549 at each rebase, raised only when that exceeds dev's own constant (rebase 8, 2026-11-19: it does not). |
 | 2026-11-07 | PR3345 warm UI-ready source residency | `MAX_TLDW_MODULES_AT_UI_READY` | 1031 → 1032 | Actual boot epoch726 measured1032 and named existing `DB.character_conversation_search`; its navigation/importing files are identical to passing688. This records the observed source count, without attributing its timing or changing character navigation, FTS or native custody. Actual latency epoch725 passed13 checks. | Owner explicitly withdrew source-count ceilings as blockers in the PR3345 repair chat on2026-11-07. This scoped application preserves all timing, worker, buffer, absent-family, ownership and safety checks. |
+| 2026-11-23 | PR3345 first-send source residency | `MAX_FIRST_SEND_WARMUP_ADDED_MODULES` | 90 → 93 | Original current-source census1150 measured93 /68,228LOC. Exactly three intentional feature warm-up entries account for the delta: `Chat.console_saved_sessions`, `DB.mobile_consolidation_receipts`, `Agents.scratch_admission`. The same original test passes anti-vacuity, hooks residency, no served-relay import and no new heavy-family import before its count-only refusal. Pin equals the measurement, with no headroom. | Owner explicitly withdrew source-count ceilings as blockers in the PR3345 repair chat; this applies that waiver to module residency while retaining every timing, case/job, worker/buffer, permission, native ownership and durability bound. |
 
 Row added retroactively on 2026-08-31 (TASK-25813), found while taking the
 ratchet baseline for the 2026-08-30 holistic review. **The decision was the
@@ -289,3 +290,55 @@ remain. Actual latency epoch725 passed13 checks. No runtime deadline, case/job
 cap, worker/buffer bound, permission, native ownership, FTS policy or durability
 rule changes. Existing diagnostic snapshots remain historical; no snapshot
 regeneration is claimed for this Test-constant-only exception.
+
+
+### PR3345 first-send source-count exception (2026-11-23)
+
+The existing owner source-count waiver also covers the three intentional feature
+warm-up entries measured at93 by current-source epoch1150. This extends the
+earlier UI-ready-only application above; it does not change a timing or resource
+allowance. The original90-count refusal and official force=false writer failure
+remain retained evidence. All functional census assertions, heavy-family and
+served-relay exclusions, genuine cold/warm behavior, original latency checks and
+the shared15-minute Perf cap remain. The official writer may refresh only this
+source snapshot without force at the exact93 pin. Runtime qualification and all
+seven current Perf steps are still required.
+
+
+### PR3345 source-size count exceptions after b31e integration (2026-11-23)
+
+The owner explicitly withdrew source ceilings in the PR3345 repair chat. The
+original current-source contracts run remains mixed:516passed and11 source-count
+failures,527cases, no skips/errors,113.777s under the original1200-second cap.
+Apply that waiver only to these exact measurements, without spare headroom:
+
+| Source metric | Old pin | Measured pin |
+| --- | ---: | ---: |
+| `Backup_Recovery/storage_admission.py` LOC | 4000 | 4111 |
+| `Chat/chat_persistence_service.py` LOC | 4239 | 4242 |
+| `Chat/console_agent_bridge.py` LOC | 10023 | 10074 |
+| `Chat/console_chat_controller.py` LOC | 28501 | 28519 |
+| `Chat/console_trace_repository.py` LOC (effective later row) | 4040 | 4131 |
+| `Chat/console_trace_service.py` LOC | 6494 | 6631 |
+| `app.py` LOC | 5687 | 5688 |
+| `UI/Screens/chat_screen.py` LOC | 24544 | 24546 |
+| `UI/Library_Modules/library_artifacts_controller.py` LOC (appended row) | 1057 | 1059 |
+| `UI/Library_Modules/library_prompts_controller.py` LOC | 5065 | 5066 |
+| `LibraryScreen.__init__` lambda count | 397 | 398 |
+
+This is a source-count exception, including the one source callback count. All
+existing test function and assertion ASTs remain identical; all other effective
+metrics and native runtime, case/job, worker, buffer and permission bounds stay
+unchanged. No production edit, new skip, behavioral assertion waiver, native
+ownership or durability change is authorized by this table. The ten LOC values
+come from the failed run's exact input bytes; the lambda count comes from its
+actual assertion. Earlier lower/duplicate historical entries are not silently
+rewritten: only each effective failing row is aligned. The original failure and
+source preimages remain retained. Re-running the affected contracts after this
+Test-only correction is required; previously passed runtime evidence remains
+source-bound rather than renamed as a new run.
+
+
+### Current dev3b5962 source measurements (2026-11-23)
+
+The existing PR3345 source-count waiver also covers the final current-dev measurements. Console controller LOC is 28523 (previous recorded pin 28519; incoming declined-notice handling adds four lines). The Library initializer has 355 lambdas: native host protocols remove 43 callbacks from the prior 398 while the required feature Prompts landing callback remains. Pins use these exact measurements without spare room. The earlier measurements remain historical evidence; executable code and behavioral assertions are unchanged. No runtime, case, job, worker, buffer or permission bound increases.

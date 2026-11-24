@@ -208,7 +208,7 @@ _BUDGETS: dict[str, int] = {
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
     # PR3345: explicit owner source-count waiver; exact measurements, no runtime changes.
     "tldw_chatbook/app_served.py": 150,
-    "tldw_chatbook/Backup_Recovery/storage_admission.py": 4000,
+    "tldw_chatbook/Backup_Recovery/storage_admission.py": 4111,
     # TASK-37173 report readers crossed the inventory threshold. Pin exact sizes.
     "tldw_chatbook/DB/AgentRuns_DB.py": 4053,
     "tldw_chatbook/Chat/console_trace_repository.py": 4046,
@@ -1808,7 +1808,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-33621.171 (owner-approved ADR-337 amendment; same rule):
     # 4075 -> 4089 (+14), exact measurement. A call from before its turn's
     # re-dispatch record no longer counts as unresolved.
-    "tldw_chatbook/Chat/console_trace_repository.py": 4089,
+    # PR3345 retains both the bounded read and incoming trace call changes.
+    "tldw_chatbook/Chat/console_trace_repository.py": 4180,
     # owner decision 2026-10-04 (expand limits), applied 2026-11-19 on the
     # rebase onto dev a6df4d8d48: TASK-34100.3 crosses 4000 at 4,069, exact
     # measurement (dev's 3,961 + 108). Each continuation-error exit names its

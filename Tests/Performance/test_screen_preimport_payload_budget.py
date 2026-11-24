@@ -260,6 +260,7 @@ MAX_SINGLE_ROUTE_ADDED_LOC = 135_111
 #: about 1,500 to 2,300 more lines. Counted right at ``_ui_ready`` with no
 #: settle, one tree read 80 and 93 in two runs, so that count is not
 #: comparable from one run to the next.
+#: Before TASK-40608 reached dev, PR3345 measured 93 on its integration base.
 #: 2026-11-21 (TASK-40608): raised 90 -> 224 by owner decision ("Warm up after
 #: UI ready", answered in the TASK-40608 work session that day; ADR-097
 #: exception ledger). A first message in a project chat with local tools
