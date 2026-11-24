@@ -161,10 +161,15 @@ def test_actual_worker_transaction_drains_after_commit_and_native_close(
         assert entered.wait(3)
         pause = storage._begin_local_pause()
         assert not pause.drain(time.monotonic() + 0.03)
-        # The coordinator cannot use or close the worker's busy handle.
         if held:
+            # EventState permits cross-thread idle close. It must refuse a new
+            # borrower and leave the active transaction available to its owner.
+            with pytest.raises(bootstrap.RecoveryRequired, match="storage_locally_paused"):
+                with repository.connection():
+                    pytest.fail("the paused coordinator obtained a repository handle")
             repository.close()
         else:
+            # SyncState's file-backed transaction stays thread-affine.
             with pytest.raises(sqlite3.ProgrammingError, match="same thread"):
                 connections[0].execute("SELECT 1")
         finish.set()
