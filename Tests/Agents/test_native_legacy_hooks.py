@@ -4,6 +4,7 @@ import asyncio
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -32,6 +33,51 @@ def wait_until(predicate, seconds=5):
     while not predicate():
         assert time.monotonic() < deadline, "hook did not reach its actual boundary"
         time.sleep(0.005)
+
+
+@pytest.fixture(autouse=True)
+def every_native_source_check_runs_admitted():
+    """Every native source check runs where an admission backs it (TASK-33620.1.18.1).
+
+    ``_EventSource.check()`` compares the event's captured sources with what
+    the current execution has admitted. An execution is (pid, thread, asyncio
+    task), and one that holds no admission of its own gets a fresh unadmitted
+    observation instead. That observation never matches a capture taken under
+    the Console's agent admission, so on origin/dev every run hook failed with
+    "native hook source changed" before launch: the launch check ran inside
+    ``asyncio.run``'s new task, and the notification check on the notify
+    worker. Tests that fire from an unadmitted thread compare two fresh
+    observations and passed anyway. A check therefore has to run either in the
+    execution that captured the sources, or inside an admission its own
+    execution holds.
+    """
+    from tldw_chatbook.Agents import legacy_hook_ownership as ownership
+    from tldw_chatbook.Agents.activation import _guard
+    from tldw_chatbook.Backup_Recovery.admission_runtime import execution_identity
+
+    source = ownership._EventSource
+    init, check = source.__init__, source.check
+    stray = []
+
+    def capture(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        self._captured_in = execution_identity()
+
+    def checked(self):
+        here = execution_identity()
+        state = _guard.context.get()
+        if (state is None or state.identity != here) and here != getattr(
+            self, "_captured_in", None
+        ):
+            stray.append(threading.current_thread().name)
+        return check(self)
+
+    # Its own patch context: the test's monkeypatch keeps its teardown order.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(source, "__init__", capture)
+        patch.setattr(source, "check", checked)
+        yield
+    assert not stray, f"native hook source checked outside its admission: {stray}"
 
 
 @pytest.fixture
@@ -713,3 +759,172 @@ async def test_prompt_hook_runs_while_the_submit_task_holds_its_agent_admission(
         assert outcome.blocked
     else:
         assert outcome.context == "native hook context"
+
+
+# TASK-33620.1.18.1: in the real Console every run hook fires from a thread
+# that holds the agent run's admission, and that admission names the run's
+# storage (its run-log directory among it), not just a bare observation. On
+# origin/dev the launch check then compared a fresh unadmitted observation
+# with that capture, so no hook launched. These tests fire from that shape.
+
+
+@contextmanager
+def console_agent_admission(root):
+    """Enter the real admission seam the way a Console agent run does."""
+    from tldw_chatbook.Agents.activation import captured_sources, execution
+
+    run_log = root / "console-run-log"
+    run_log.mkdir(exist_ok=True)
+    with execution(sources=captured_sources(None) + (("agents.history", run_log),)):
+        yield
+
+
+def marker_script(marker, then=""):
+    return f"import pathlib, sys; pathlib.Path({str(marker)!r}).touch(); {then}"
+
+
+def guarded_calculator(h):
+    from tldw_chatbook.Agents.agent_models import ToolCall
+
+    review = h.engine.wrap_review(lambda calls, run_id: {}, session_id=h.session.id)
+    return review([ToolCall(call_id="c1", name="calculator", args={})], "run-1")
+
+
+def test_pretooluse_allow_guard_launches_under_the_console_agent_admission(
+    native_hooks,
+):
+    h = native_hooks
+    marker = h.tmp_path / "guard-ran"
+    h.configure(marker_script(marker, "sys.exit(0)"))
+    with console_agent_admission(h.tmp_path):
+        outcome = h.engine.fire(
+            "PreToolUse",
+            session_id=h.session.id,
+            data={"tool_name": "calculator", "tool_args": {}},
+            cwd=str(h.tmp_path),
+        )
+        verdicts = guarded_calculator(h)
+    assert marker.exists(), "the guard never launched"
+    assert not outcome.blocked, outcome.reason
+    assert verdicts == {}
+
+
+def test_pretooluse_deny_guard_refuses_with_its_own_reason_under_the_console_agent_admission(
+    native_hooks,
+):
+    h = native_hooks
+    marker = h.tmp_path / "guard-ran"
+    h.configure(marker_script(marker, "sys.stderr.write('guard says no'); sys.exit(2)"))
+    with console_agent_admission(h.tmp_path):
+        outcome = h.engine.fire(
+            "PreToolUse",
+            session_id=h.session.id,
+            data={"tool_name": "calculator", "tool_args": {}},
+            cwd=str(h.tmp_path),
+        )
+        verdicts = guarded_calculator(h)
+    assert marker.exists(), "the guard never launched"
+    # The refusal is the guard's own, not "hook raised; failing closed".
+    assert outcome.blocked and outcome.reason == "guard says no"
+    assert verdicts == {"c1": "hook: guard says no"}
+
+
+async def test_prompt_hook_injects_its_stdout_under_the_console_agent_admission(
+    native_hooks,
+):
+    h = native_hooks
+    marker = h.tmp_path / "prompt-hook-ran"
+    h.configure(
+        marker_script(marker, "print('native hook context')"), event="UserPromptSubmit"
+    )
+    with console_agent_admission(h.tmp_path):
+        outcome = await h.engine.fire_async(
+            "UserPromptSubmit", session_id=h.session.id, data={"prompt": "hi"}
+        )
+    assert marker.exists(), "the prompt hook never launched"
+    assert not outcome.blocked
+    assert outcome.context == "native hook context"
+
+
+@pytest.mark.parametrize("event", ["Stop", "PostToolUse"])
+def test_notification_hooks_launch_under_the_console_agent_admission(
+    native_hooks, event
+):
+    h = native_hooks
+    marker = h.tmp_path / "notification-hook-ran"
+    h.configure(marker_script(marker), event=event)
+    omitted = []
+    done = h.engine._notification_done
+
+    def observed(future):
+        if not future.cancelled() and future.exception() is not None:
+            omitted.append(repr(future.exception()))
+        done(future)
+
+    h.engine._notification_done = observed
+    with console_agent_admission(h.tmp_path):
+        if event == "Stop":
+            h.engine.notify(
+                "Stop",
+                session_id=h.session.id,
+                data={"status": "completed"},
+                cwd=str(h.tmp_path),
+            )
+        else:
+            # The dep the agent run calls after a dispatched tool call.
+            h.engine.post_tool_dep(session_id=h.session.id)(
+                "calculator", "c1", {}, "2", True, "run-1"
+            )
+    h.engine._notify_worker.submit(lambda: None).result(10)
+    wait_until(lambda: not h.runtime.execution_capacity.snapshot().executions)
+    assert omitted == [], "the notification was dropped before launch"
+    assert marker.exists(), "the notification hook never launched"
+
+
+def test_source_change_between_fire_and_launch_still_fails_closed(
+    native_hooks, monkeypatch
+):
+    """The launch still rechecks the event's sources just before the spawn.
+
+    The workspace registry is rebound after the target is admitted and before
+    its process starts, which changes what the agent admission observes (a
+    real ``db.workspaces`` source). The launch-time check must refuse it.
+    """
+    from tldw_chatbook.Agents import run_hooks
+    from tldw_chatbook.Tools import workspace_file_roots
+
+    h = native_hooks
+    marker = h.tmp_path / "guard-ran"
+    h.configure(marker_script(marker))
+    data = {"tool_name": "calculator", "tool_args": {}}
+    with console_agent_admission(h.tmp_path):
+        # Precondition: unchanged sources launch (otherwise a refusal below
+        # proves nothing about the change).
+        assert not h.engine.fire(
+            "PreToolUse", session_id=h.session.id, data=data, cwd=str(h.tmp_path)
+        ).blocked
+        assert marker.exists()
+        marker.unlink()
+
+        moved = SimpleNamespace(
+            db=SimpleNamespace(db_path=h.tmp_path / "moved_workspaces.db")
+        )
+        validate = run_hooks.validate_existing_absolute_directory
+
+        def rebind_then_validate(path):
+            # Runs inside the launch, after the target's own admission check.
+            monkeypatch.setattr(
+                workspace_file_roots, "_default_registry_instance", moved
+            )
+            return validate(path)
+
+        monkeypatch.setattr(
+            run_hooks, "validate_existing_absolute_directory", rebind_then_validate
+        )
+        outcome = h.engine.fire(
+            "PreToolUse", session_id=h.session.id, data=data, cwd=str(h.tmp_path)
+        )
+    assert not marker.exists(), "a changed source launched the guard"
+    assert outcome.blocked
+    assert outcome.reason == "hook raised; failing closed"
+    wait_until(lambda: not h.runtime.execution_capacity.snapshot().executions)
