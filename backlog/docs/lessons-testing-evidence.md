@@ -88,6 +88,31 @@ A related trap: when a guarded action may also be a no-op (here, a reveal whose 
 
 **What to do.** Before calling an empty Inspector read a regression, check `#console-right-rail`'s `display`, and open the rail first (`_open_console_inspector` in `Tests/UI/test_console_internals_decomposition.py`). To stage state the Inspector reads, first wait until startup work is empty on two polls in a row (`_wait_for_console_quiet` in `Tests/UI/console_rail_section_helpers.py`). Stage through the seam the product uses, not an app attribute it has stopped reading. Then re-project, and wait on the asserted state itself rather than a fixed pause.
 
+## An identity-bound admission check refused every run hook in the real app for two weeks while 34 native-hook tests passed: none fired from the real admission (TASK-33620.1.18.1, 2026-11-25)
+
+**Incident.** From PR #3480 (89ba88b61d, merged 2026-11-11), no `[[hooks.hook]]` run hook launched in the real Console.
+- PreToolUse calls were refused with "hook: hook raised; failing closed".
+- UserPromptSubmit hooks failed open without running.
+- Stop and PostToolUse were dropped.
+
+A live round on 2026-11-25 found it, and a temporary traceback probe named the guard: `RuntimeError("native hook source changed")` from `_EventSource.check()`. That check compares an event's captured sources with what the *current execution* has admitted, and an execution is (pid, thread, asyncio task). The launch coroutine runs in `asyncio.run`'s new task, and the notify worker never entered the admission. Each therefore got a fresh unadmitted observation instead. A real Console fire is captured under the agent run's admission, which also names the run's storage (agent runs DB, chat DB, MCP permissions, run-log directory), so the two never matched.
+
+All 34 tests in `Tests/Agents/test_native_legacy_hooks.py` used the real engine, the real native custody and real subprocesses, and stayed green throughout:
+- they fired from unadmitted threads;
+- the one test that admitted (TASK-42173's) admitted `captured_sources(None)`, the bare observation itself.
+
+Either way the check compared two identical fresh observations, so it could not fail. Firing the same tests inside an admission with one extra run-log source reproduced the live failure exactly. An autouse spy then showed 27 of the file's tests making the stray check.
+
+**What to do.** When a guard compares against state bound to the current thread or task (admissions, leases, ContextVars keyed by `execution_identity()`), fire at least one test from the *real caller's* context. That context must carry what the real caller's admission carries, not an empty or bare one that makes the guard compare a value with itself. Two quick checks:
+- Ask what would make the guard return a different answer, and make sure some test sets that up.
+- Pin the invariant directly: for example, a spy that fails when the check runs in an execution that neither captured the sources nor holds its own admission. That catches the whole class of bug even where the two sides happen to be equal.
+
+The same live round found two more defects within its first send. The code downstream of the refusal had never run live, so its defects were waiting there too:
+- the hook context row's id `hook:<id>` crashed the app with Textual's BadIdentifier;
+- trace capture then refused the turn the injected context ended (`trace_turn_unavailable`).
+
+When a fix re-opens a path a guard kept shut, drive that path live to its end before calling the fix done.
+
 ## Under the light tier, a red shared with dev still fails your PR: it inherits the reds of every test file it edits and of every file that imports one (TASK-33621.197, 2026-11-24)
 
 **Incident.** The merge queue evicted PR #3708 (TASK-33621.21) on its second failure of the required check (run 45362116936). Apart from one size-ratchet row, all 13 reds failed on dev 9fa2bf1b1d alone under the same test ids. The light tier (TASK-42521, 2026-11-23) runs a dev PR's changed test files whole, plus every test file that imports one of them. #3708 edited `test_console_voice_input.py` and `test_console_dictation_firstrun.py`, which no PR lane had ever run. It also edited `test_console_voice_capture.py`, and `test_console_voice_factory_composition.py` imports one helper from it, so that file's 8 reds came along. Those reds dated from 2026-09-10 (a `retain()` stub that went stale) and 2026-11-01 (tests pressing again before the preparation lock freed). The PR's own "branch vs dev by test id" comparison had listed the factory reds as shared and not counted them against it.
