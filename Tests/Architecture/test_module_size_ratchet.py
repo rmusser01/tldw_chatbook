@@ -369,6 +369,7 @@ _BUDGETS: dict[str, int] = {
     # (+6), exact measurement. Regenerate and Edit & resend take the
     # original-attempt previews before streaming and put them back after an
     # undo; Edit & resend records "message edited" in a finally.
+    # 2026-11-25: re-measured after rebasing onto dev 2959b48314 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28777 -> 28780.
     "tldw_chatbook/Chat/console_chat_controller.py": 28881,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
