@@ -483,7 +483,7 @@ async def test_durable_acceptance_emits_stop_after_failed_audit(monkeypatch, rec
     original = store.persist_message_if_needed
 
     def unavailable_audit(message_id):
-        if message_id.startswith("hook:"):
+        if message_id.startswith("hook-"):
             raise OSError("audit publication temporarily unavailable")
         return original(message_id)
 
@@ -630,3 +630,49 @@ async def test_v2_bridge_uses_pinned_owner_and_holds_model_and_normal_completion
         await future
         await engine.close()
         db.close()
+
+
+@pytest.mark.asyncio
+async def test_durable_prompt_hook_context_row_builds_its_transcript_widgets():
+    """TASK-33620.1.18.1.4: the hook context row must be renderable.
+
+    The durable acceptance path recorded a UserPromptSubmit hook's stdout as a
+    SYSTEM row with id ``hook:<preparation id>``. The transcript derives its
+    row, header and action ids from the message id, and ``:`` is not a valid
+    Textual identifier, so the first real context injection crashed the app
+    with BadIdentifier (live, 2026-11-25). It went unseen while no run hook
+    could launch in the real Console (TASK-33620.1.18.1).
+    """
+    from tldw_chatbook.Chat.console_roleplay_identity import (
+        ConsolePresentationContext,
+        resolve_console_message_presentation,
+    )
+    from tldw_chatbook.Chat.message_metadata import MESSAGE_ORIGIN_HOOK
+    from tldw_chatbook.Widgets.Console.console_transcript import (
+        ConsoleMarkdownMessage,
+        ConsoleMessageHeader,
+        ConsoleTranscriptMessage,
+    )
+
+    hooks = Hooks(context="injected hook context")
+    store = ConsoleChatStore(persistence=FakePersistence())
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=RecordingStreamingGateway(),
+        ensure_run_hooks=lambda: hooks,
+    )
+    result = await controller.submit_draft("hello")
+    assert result.accepted
+    rows = [
+        message
+        for message in store.messages_for_session(result.session_id)
+        if getattr(message.metadata, "origin", None) == MESSAGE_ORIGIN_HOOK
+    ]
+    assert [row.content for row in rows] == ["injected hook context"]
+    row = rows[0]
+    presentation = resolve_console_message_presentation(
+        row, ConsolePresentationContext()
+    )
+    ConsoleTranscriptMessage(row)
+    ConsoleMarkdownMessage(row)
+    ConsoleMessageHeader(row, presentation, "idle", markdown=False)

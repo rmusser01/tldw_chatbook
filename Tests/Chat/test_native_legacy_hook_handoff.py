@@ -56,7 +56,7 @@ async def test_original_failed_publication_retains_hook_until_retry_or_shutdown(
     fail = True
 
     def held_publication(message_id):
-        if str(message_id).startswith("hook:"):
+        if str(message_id).startswith("hook-"):
             calls.append(message_id)
             assert runtime.execution_capacity.snapshot().tool_workers == 1
             assert opaque_busy(runtime)

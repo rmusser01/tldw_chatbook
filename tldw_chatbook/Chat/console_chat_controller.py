@@ -12747,7 +12747,10 @@ class ConsoleChatController:
             if continuation.hook_context:
                 # Keep publication idempotent even when persistence fails after
                 # inserting the live row and this postcommit effect is retried.
-                audit_id = f"hook:{preparation_id}"
+                # The transcript derives widget ids from message ids, so this
+                # id must be a valid Textual identifier: "hook:" crashed the
+                # app on the first real injection (TASK-33620.1.18.1.4).
+                audit_id = f"hook-{preparation_id}"
                 try:
                     self.store.get_message(audit_id)
                 except KeyError:
