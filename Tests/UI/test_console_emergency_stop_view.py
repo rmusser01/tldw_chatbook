@@ -160,3 +160,43 @@ async def test_a_write_after_a_data_folder_move_lands_where_the_readers_read(
     assert emergency_stop.current_emergency_stop().reason == "after the move"
     assert not old.exists(), "the write went to the pinned arrival path"
     assert screen._console_emergency_stop_path == new
+
+
+async def test_clearing_the_stop_resumes_the_automatic_turns_it_held(
+    tmp_path: Path,
+) -> None:
+    """TASK-33620.1.1: the Console's held-to-clear transition resumes them.
+
+    Queued prompts the stop paused drain again and a waiting wake is retried;
+    setting the stop, or a view that stays clear, resumes nothing.
+    """
+    resumed: list[str] = []
+
+    class _Queue:
+        async def resume_after_emergency_stop(self):
+            resumed.append("queue")
+
+    class _Wake:
+        def retry_soon(self):
+            resumed.append("wake")
+
+    screen = _Screen()
+    screen._console_chat_controller = SimpleNamespace(
+        prompt_queue_coordinator=_Queue(), fleet_wake=_Wake()
+    )
+    path = tmp_path / "stop.json"
+
+    emergency_stop_hold.note_state(screen, path, EmergencyStopState(active=False))
+    emergency_stop_hold.note_state(screen, path, EmergencyStopState(active=True))
+    await asyncio.sleep(0)
+    assert resumed == [], "setting the stop resumed held work"
+
+    emergency_stop_hold.note_state(screen, path, EmergencyStopState(active=False))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert resumed == ["queue", "wake"]
+
+    emergency_stop_hold.note_state(screen, path, EmergencyStopState(active=False))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert resumed == ["queue", "wake"], "a view that stayed clear resumed again"
