@@ -758,6 +758,13 @@
     },
     {
       "call_count": 1,
+      "diagnostic_digest": "0f5993e01d539a1161db",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_prompt_queue_coordinator.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
+      "call_count": 1,
       "diagnostic_digest": "44e83a46424fe119c422",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_provider_composition.py",
@@ -918,8 +925,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 10,
-      "diagnostic_digest": "142dd141a0db9f9c5936",
+      "call_count": 11,
+      "diagnostic_digest": "99b3abc3ce9173932ce6",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_workflow_runs.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
@@ -3249,8 +3256,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 2,
-      "diagnostic_digest": "431614dedfbf3ca6c5be",
+      "call_count": 3,
+      "diagnostic_digest": "8276b34cda2bf85deae3",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Console_Modules/emergency_stop_hold.py",
       "reason": "remaining Chatbook production diagnostic owner"
