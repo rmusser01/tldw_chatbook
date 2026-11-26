@@ -735,15 +735,16 @@ class SchedulerLoop:
         """
         # ADR-097 boot ratchet: deferred off the boot path (loads on first use).
         from tldw_chatbook.emergency_stop import (
-            default_emergency_stop_path,
             is_emergency_stopped,
+            resolved_emergency_stop_path,
         )
 
         # Config can refuse this lookup when native backup intent arrives
         # before local scheduler settlement. An unknown stop state holds
         # dispatch just like an unreadable sentinel; the next tick retries.
+        # The one cached path every reader and writer shares.
         path = getattr(self, "_emergency_stop_path", None) or (
-            default_emergency_stop_path()
+            resolved_emergency_stop_path()
         )
         return is_emergency_stopped(path)
 

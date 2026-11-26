@@ -28,6 +28,7 @@ from tldw_chatbook.emergency_stop import (
     set_emergency_stop,
 )
 from tldw_chatbook.UI.Console_Modules import emergency_stop_hold as stop
+from tldw_chatbook import emergency_stop as stop_file
 from tldw_chatbook.UI.Console_Modules.command_handoff import run_console_command
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
@@ -75,7 +76,8 @@ async def test_completed_command_consumes_only_its_capture(
     path = tmp_path / "stop.json"
     if not active:
         set_emergency_stop(path, reason="previous hold")
-    monkeypatch.setattr(stop, "default_emergency_stop_path", lambda: path)
+    # The hold module resolves through the stop module (one shared path).
+    monkeypatch.setattr(stop_file, "default_emergency_stop_path", lambda: path)
     entered, release = _hold_write(monkeypatch, active)
     draft = "/emergency-stop freeze" if active else "/emergency-stop clear"
     async with _console(tmp_path) as (app, console):
@@ -123,7 +125,8 @@ async def test_competing_command_and_chip_mutations_are_refused(
     path = tmp_path / "stop.json"
     if not first_active:
         set_emergency_stop(path, reason="previous hold")
-    monkeypatch.setattr(stop, "default_emergency_stop_path", lambda: path)
+    # The hold module resolves through the stop module (one shared path).
+    monkeypatch.setattr(stop_file, "default_emergency_stop_path", lambda: path)
     entered, release = _hold_write(monkeypatch, first_active)
     first = "/emergency-stop freeze" if first_active else "/emergency-stop clear"
     second = "/emergency-stop clear" if first_active else "/emergency-stop freeze"
@@ -159,6 +162,8 @@ async def test_repeated_cancel_retains_physical_write_across_screen_instances(
     tmp_path, monkeypatch
 ):
     path = tmp_path / "stop.json"
+    # The writer writes where every reader reads: the stop module's path.
+    monkeypatch.setattr(stop_file, "default_emergency_stop_path", lambda: path)
     set_emergency_stop(path, reason="previous hold")
     entered, release = _hold_write(monkeypatch, False)
     first, second = _Screen(), _Screen()
@@ -201,6 +206,8 @@ async def test_rejected_executor_submission_cannot_write_and_allows_retry(
     tmp_path, monkeypatch, enqueue
 ):
     path = tmp_path / "stop.json"
+    # The writer writes where every reader reads: the stop module's path.
+    monkeypatch.setattr(stop_file, "default_emergency_stop_path", lambda: path)
     screen = _Screen()
     screen._console_emergency_stop_path = path
     loop = asyncio.get_running_loop()

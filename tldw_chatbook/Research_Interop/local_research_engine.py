@@ -493,7 +493,7 @@ class LocalResearchEngine:
         state = await asyncio.to_thread(emergency_stop.current_emergency_stop)
         if not state.active:
             return
-        unreadable = state.reason == emergency_stop.STATE_UNAVAILABLE_REASON
+        unreadable = state.unavailable
         logger.info(
             "research: run {} held by the emergency stop before {} (unreadable={})",
             run_id,

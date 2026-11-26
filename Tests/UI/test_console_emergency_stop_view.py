@@ -122,8 +122,41 @@ def test_an_unknown_stop_path_is_not_resolved_on_the_ui_loop(
         resolved.append(tmp_path / "emergency_stop.json")
         return resolved[-1]
 
-    monkeypatch.setattr(emergency_stop_hold, "default_emergency_stop_path", resolve)
+    # The hold module resolves through the stop module (one shared path).
+    from tldw_chatbook import emergency_stop
+
+    monkeypatch.setattr(emergency_stop, "default_emergency_stop_path", resolve)
     screen = _Screen()
 
     assert emergency_stop_hold.received_send_held(screen) is True
     assert resolved == [], "the stop path was resolved on the UI loop"
+
+
+async def test_a_write_after_a_data_folder_move_lands_where_the_readers_read(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """TASK-33620.1.12: the Console writer and every reader share one path.
+
+    The screen pinned the stop's path at arrival. After a config change moves
+    the data folder, the readers resolve the new location; a write to the
+    pinned path would set a stop no reader sees.
+    """
+    from tldw_chatbook import config, emergency_stop
+
+    old, new = tmp_path / "old.json", tmp_path / "new.json"
+    current = {"path": old}
+    monkeypatch.setattr(
+        emergency_stop, "default_emergency_stop_path", lambda: current["path"]
+    )
+    screen = _Screen()
+    screen._console_emergency_stop_path = old  # pinned at arrival
+    current["path"] = new
+    monkeypatch.setattr(config, "_CONFIG_GENERATION", config._CONFIG_GENERATION + 1)
+
+    assert await emergency_stop_hold._write_off_loop(
+        screen, EmergencyStopState(active=True, reason="after the move")
+    )
+
+    assert emergency_stop.current_emergency_stop().reason == "after the move"
+    assert not old.exists(), "the write went to the pinned arrival path"
+    assert screen._console_emergency_stop_path == new

@@ -30,10 +30,16 @@ EMERGENCY_STOP_CLEAR_COMMAND = "/emergency-stop clear"
 
 @dataclass(frozen=True, slots=True)
 class EmergencyStopState:
-    """Whether new work is halted, and why."""
+    """Whether new work is halted, and why.
+
+    ``unavailable`` marks the fail-safe's own state (``stop_state_unavailable``):
+    the stop's state could not be read at all. It is never read from the file,
+    so no reason a user types can impersonate it (TASK-33620.1.1).
+    """
 
     active: bool
     reason: str = ""
+    unavailable: bool = False
 
     def visible_copy(self) -> str:
         """User-facing copy naming the stop and how to clear it (AC#5)."""
@@ -90,7 +96,9 @@ def stop_state_unavailable() -> EmergencyStopState:
     it is marked ``emergency_stop_unavailable``): a silent hold once let a
     test pass for the wrong reason.
     """
-    return EmergencyStopState(active=True, reason=STATE_UNAVAILABLE_REASON)
+    return EmergencyStopState(
+        active=True, reason=STATE_UNAVAILABLE_REASON, unavailable=True
+    )
 
 
 #: TASK-33620.1.12: the copy for work held because the stop's state could not
@@ -116,7 +124,7 @@ def held_copy(state: EmergencyStopState) -> str:
         all, else the state's visible copy (an unreadable or corrupt file
         keeps it: clearing rewrites that file).
     """
-    if state.reason == STATE_UNAVAILABLE_REASON:
+    if state.unavailable:
         return STATE_UNAVAILABLE_COPY
     return state.visible_copy()
 
@@ -124,31 +132,51 @@ def held_copy(state: EmergencyStopState) -> str:
 #: TASK-33620.1.12: the resolved stop path and the inputs it was resolved
 #: under. Resolving runs the guarded user-data-dir handshake (about 1 ms, and
 #: the config lock), and every agent tool call, hook action and research step
-#: now reads the stop. The path is reused while the resolver, the config's
-#: identity (its generation and effective path) and HOME are unchanged: a
-#: config change that moves the data folder resolves again, or a stop set at
-#: the new location would be missed. A failed resolution is never kept.
+#: now reads the stop. The path is reused while the resolver, the config cache
+#: object and the file it came from (by identity: an external edit re-read
+#: replaces the cache without bumping the generation, TASK-26038), the config's
+#: identity (its generation and effective path) and HOME are unchanged -- the
+#: inputs ``config.get_user_data_dir``'s own memo keys on. A config change that
+#: moves the data folder resolves again, or a stop set at the new location
+#: would be missed. A failed resolution is never kept.
 _RESOLVED_PATH: tuple[tuple, Path] | None = None
 
 
-def _resolved_stop_path() -> Path:
+def _path_inputs() -> tuple:
+    from tldw_chatbook import config
+
+    return (
+        default_emergency_stop_path,
+        config._CONFIG_CACHE,
+        config._CONFIG_CACHE_SOURCE,
+        config.current_config_identity(),
+        os.environ.get("HOME"),
+    )
+
+
+def _same_inputs(left: tuple, right: tuple) -> bool:
+    # The resolver and the config cache by identity, the rest by value.
+    return left[0] is right[0] and left[1] is right[1] and left[2:] == right[2:]
+
+
+def resolved_emergency_stop_path() -> Path:
     """The stop's path, resolved once per set of inputs (see ``_RESOLVED_PATH``).
+
+    Every reader and writer of the stop resolves through here, so they all use
+    one file even after a move the inputs cannot see (a path posture change).
 
     Raises:
         Exception: Whatever the resolution raises; nothing is cached then.
     """
     global _RESOLVED_PATH
-    resolver = default_emergency_stop_path
     try:
-        from tldw_chatbook.config import current_config_identity
-
-        key = (resolver, current_config_identity(), os.environ.get("HOME"))
+        key = _path_inputs()
     except Exception:  # noqa: BLE001 -- no key: resolve without caching
-        return resolver()
+        return default_emergency_stop_path()
     cached = _RESOLVED_PATH
-    if cached is not None and cached[0] == key:
+    if cached is not None and _same_inputs(cached[0], key):
         return cached[1]
-    path = resolver()
+    path = key[0]()
     _RESOLVED_PATH = (key, path)
     return path
 
@@ -161,7 +189,7 @@ def current_emergency_stop() -> EmergencyStopState:
     does.
     """
     try:
-        path = _resolved_stop_path()
+        path = resolved_emergency_stop_path()
     except Exception:  # noqa: BLE001 -- doubt holds (AC#4)
         return stop_state_unavailable()
     return read_emergency_stop(path)
