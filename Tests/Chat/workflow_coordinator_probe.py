@@ -21,6 +21,7 @@ real_profile_guard.install()
 
 routes = {
     "dispatch": "test_console_workflow_dispatch",
+    "emergency-stop": "test_console_emergency_stop_workflow",
     "planning-pending": "test_console_workflow_dispatch",
     "hook-retained": "test_console_runtime_shutdown",
     "scheduling": "test_console_workflow_scheduling",

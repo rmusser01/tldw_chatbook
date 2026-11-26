@@ -50,6 +50,7 @@ _VIEW_REASONS = frozenset(
         "Displayed planning provider or model changed. Reopen setup.",
         "This review changed. Review the refreshed revision.",
         "stale_workflow_decision",
+        "emergency_stop_held",
         "workflow_snapshot_superseded",
         "remaining_requires_clean_checkpoint",
         "Recovery required · uncertain_execution",
@@ -150,6 +151,9 @@ def workflow_view_error(context: str, error: BaseException) -> str:
     reason = _error_metadata(error)
     cause = _error_metadata(error.__cause__) if error.__cause__ is not None else "none"
     logger.warning("Workflow {} unavailable: {} (cause: {})", operation, reason, cause)
+    if error.args == ("emergency_stop_held",):
+        # TASK-33620.1.1: the stop's own copy names it and how to clear it.
+        return f"{operation} unavailable · {getattr(error, 'copy', '')}"
     if error.args == ("workflow_resources_still_live",):
         return f"{operation} unavailable · Work or cleanup is still active. Wait, then refresh."
     if error.args == ("workflow_return_unproven",):
