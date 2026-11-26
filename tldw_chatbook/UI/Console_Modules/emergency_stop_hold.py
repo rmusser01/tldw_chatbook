@@ -39,8 +39,8 @@ from loguru import logger
 from tldw_chatbook.emergency_stop import (
     EmergencyStopState,
     clear_emergency_stop,
-    default_emergency_stop_path,
     read_emergency_stop,
+    resolved_emergency_stop_path,
     set_emergency_stop,
 )
 
@@ -99,7 +99,7 @@ def _view_serial(screen: Any) -> int:
 
 
 def _read_default_stop() -> tuple[Path, EmergencyStopState]:
-    path = default_emergency_stop_path()
+    path = resolved_emergency_stop_path()
     return path, read_emergency_stop(path)
 
 
@@ -230,11 +230,12 @@ async def _write_off_loop(screen: Any, state: EmergencyStopState) -> bool:
             severity="warning",
         )
         return False
-    known = getattr(screen, "_console_emergency_stop_path", None)
     _note_newer_view(screen)  # An arrival read already in flight is older.
 
     def write() -> tuple[Path, EmergencyStopState, Exception | None]:
-        path = known if known is not None else default_emergency_stop_path()
+        # The one cached path every reader shares, not the path pinned at
+        # arrival: after a data-folder move the readers follow the new one.
+        path = resolved_emergency_stop_path()
         try:
             if state.active:
                 set_emergency_stop(path, reason=state.reason)

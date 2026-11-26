@@ -6945,14 +6945,12 @@ class ConsoleChatController:
         # first (AC#1), reporting plainly with the clear hint (AC#5) and
         # fail-safe to stopped on an unreadable state (AC#4). This gates new
         # sends; the agent loop holds a running run's tool calls (33620.1.12).
-        from tldw_chatbook.emergency_stop import (
-            default_emergency_stop_path,
-            emergency_stop_state,
-        )
+        from tldw_chatbook.emergency_stop import current_emergency_stop, held_copy
 
-        estop = emergency_stop_state(default_emergency_stop_path())
+        # The one cached path every reader and writer shares (TASK-33620.1.12).
+        estop = current_emergency_stop()
         if estop.active:
-            return estop.visible_copy()
+            return held_copy(estop)
         interrupted = self.store.interrupted_provider_continuation_message(session_id)
         if interrupted is not None and not self.provider_continuation_owner_is_live(
             interrupted.id
@@ -8865,19 +8863,27 @@ class ConsoleChatController:
             raise
 
     def _release_send_cancelled_before_acceptance(
-        self, session_id: str, echoed_user, preparation
+        self, session_id: str, echoed_user, preparation, origin
     ) -> None:
         """Release a send cancelled in an await before its acceptance.
 
         TASK-33620.1.12: the legacy prompt-hook await's release, for the
         awaits before it (the stop re-read, the hook-v2 prompt input). An
         echo left ``complete`` enters the next send's provider context, and a
-        run state left mid-send refuses the tab's next send.
+        run state left mid-send refuses the tab's next send. A wake's or goal
+        iteration's run state belongs to ``submit_draft``'s own handler ("Automatic
+        follow-up paused. Results are saved.", or FAILED), which writes it only
+        while the run is still active, so it is left to that handler.
         """
         if echoed_user is not None:
             self._mark_transient_echo_blocked(echoed_user.id)
         if preparation is not None:
             self._abandon_preparation(preparation.preparation_id)
+        if origin in (
+            ConsoleSubmissionOrigin.AGENT_WAKE,
+            ConsoleSubmissionOrigin.GOAL_ITERATION,
+        ):
+            return
         self._set_run_state(
             ConsoleRunState(
                 ConsoleRunStatus.STOPPED, "Send cancelled before acceptance."
@@ -11238,7 +11244,7 @@ class ConsoleChatController:
                 held = await emergency_stop_turn_refusal()
             except BaseException:
                 self._release_send_cancelled_before_acceptance(
-                    session.id, echoed_user, preparation
+                    session.id, echoed_user, preparation, origin
                 )
                 raise
             if held:
@@ -11265,7 +11271,7 @@ class ConsoleChatController:
             return self._block(session.id, "Required hook input failed.")
         except BaseException:
             self._release_send_cancelled_before_acceptance(
-                session.id, echoed_user, preparation
+                session.id, echoed_user, preparation, origin
             )
             raise
         # This await remains before acceptance. A refusal or cancellation must

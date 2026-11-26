@@ -864,7 +864,7 @@ def _emergency_stop_hold() -> tuple[str, bool] | None:
         return None
     return (
         emergency_stop.held_copy(state),
-        state.reason == emergency_stop.STATE_UNAVAILABLE_REASON,
+        state.unavailable,
     )
 
 

@@ -197,6 +197,18 @@ def test_an_unlocatable_stop_denies_without_offering_clear(tmp_path, monkeypatch
     assert outcome.reason == emergency_stop.STATE_UNAVAILABLE_COPY
 
 
+def test_a_typed_reason_like_the_fail_safe_logs_an_ordinary_hold(tmp_path, logs):
+    set_emergency_stop(_stop_path(), reason=emergency_stop.STATE_UNAVAILABLE_REASON)
+    marker = tmp_path / "ran"
+    engine = _engine(tmp_path, "PreToolUse", marker)
+
+    outcome = engine.fire("PreToolUse", session_id="s", data=TOOL)
+
+    assert outcome.blocked is True and "/emergency-stop clear" in outcome.reason
+    held = [line for line in logs if "held by the emergency stop" in line]
+    assert len(held) == 1 and "unreadable=False" in held[0]
+
+
 def test_run_hooks_run_again_once_the_stop_is_cleared(tmp_path):
     set_emergency_stop(_stop_path(), reason="brief")
     clear_emergency_stop(_stop_path())
