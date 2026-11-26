@@ -189,6 +189,8 @@ class ConsolePromptQueueCoordinator:
         self._shutting_down = False
         self._maintenance_paused = False
         self._maintenance_suspended: dict[str, int] = {}
+        #: TASK-33620.1.1: sessions whose chain the emergency stop paused.
+        self._emergency_stop_paused: set[str] = set()
         self._continuation_keys: set[tuple[str, str]] = set()
         self._stop_parents = {}
         self._machine_entries = {}
@@ -215,6 +217,35 @@ class ConsolePromptQueueCoordinator:
             QueueMutationStatus.INVALID, self.registry.snapshot(session_id),
             detail="Console generation is paused for backup maintenance.",
         )
+
+    async def resume_after_emergency_stop(self) -> None:
+        """Drain again every chain the emergency stop paused (TASK-33620.1.1).
+
+        Only a chain still paused for the stop resumes; one the user resumed,
+        paused again or emptied meanwhile is left alone. A stop that holds
+        again pauses it again before its next claim.
+        """
+        sessions = tuple(self._emergency_stop_paused | set(self._chains))
+        self._emergency_stop_paused.clear()
+        held = [
+            session_id
+            for session_id in sessions
+            if (snapshot := self.registry.snapshot(session_id)).mode
+            is PromptQueueMode.PAUSED
+            and snapshot.pause_reason is PromptQueuePauseReason.EMERGENCY_STOP
+        ]
+        results = await asyncio.gather(
+            *(self.resume_and_drain(session_id) for session_id in held),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                from loguru import logger
+
+                logger.warning(
+                    "queue resume after the emergency stop failed (error_type={})",
+                    type(result).__name__,
+                )
 
     async def resume_after_maintenance(
         self, session_id: str, revision: int
@@ -1782,6 +1813,7 @@ class ConsolePromptQueueCoordinator:
         """Claim and submit FIFO entries until the chain empties or pauses."""
 
         chain = self._chains[session_id]
+        stop_checked: int | None = None
         while not self._shutting_down:
             snapshot = self.registry.snapshot(session_id)
             if snapshot.mode is PromptQueueMode.PAUSE_AFTER_TURN:
@@ -1822,6 +1854,26 @@ class ConsolePromptQueueCoordinator:
                 )
                 self._finish_visible_terminal(session_id, status)
                 return
+            # TASK-33620.1.1: during the emergency stop the chain pauses before
+            # its next claim, so nothing is claimed, failed or dropped; it
+            # drains again after Clear (``resume_after_emergency_stop``). The
+            # read is an await, so the checks above run again after it.
+            if stop_checked != snapshot.revision:
+                if await self._emergency_stop_holds():
+                    current = self.registry.snapshot(session_id)
+                    paused = self.registry.pause(
+                        session_id,
+                        reason=PromptQueuePauseReason.EMERGENCY_STOP,
+                        expected_revision=current.revision,
+                    )
+                    if not paused.applied:
+                        self._pause_after_exception(session_id)
+                        return
+                    self._emergency_stop_paused.add(session_id)
+                    self._finish_visible_terminal(session_id, status)
+                    return
+                stop_checked = snapshot.revision
+                continue
 
             claim_result = self.registry.claim_next(
                 session_id,
@@ -1896,11 +1948,18 @@ class ConsolePromptQueueCoordinator:
                     chain.continuation_started = None
                     if session_id not in self._dispatch_recoveries:
                         continue
+                # A stop that landed after the check above: the controller
+                # refused the turn before acceptance. Back to the head, held.
+                held = await self._emergency_stop_holds()
                 self._return_claim(
                     session_id,
                     claim.prompt.entry_id,
-                    PromptQueuePauseReason.DISPATCH_REFUSED,
+                    PromptQueuePauseReason.EMERGENCY_STOP
+                    if held
+                    else PromptQueuePauseReason.DISPATCH_REFUSED,
                 )
+                if held:
+                    self._emergency_stop_paused.add(session_id)
                 return
             self._retire_machine_entry(claim.prompt.entry_id)
             if status not in self._SUCCESS:
@@ -1912,6 +1971,13 @@ class ConsolePromptQueueCoordinator:
                 self._pause_or_finish(session_id, reason, status)
                 return
             await self._stop_then_enqueue(session_id)
+
+    @staticmethod
+    async def _emergency_stop_holds() -> bool:
+        """Whether the emergency stop holds the next claim (read off the loop)."""
+        from .console_automatic_submission import emergency_stop_turn_refusal
+
+        return await emergency_stop_turn_refusal() is not None
 
     def _return_claim(
         self, session_id: str, entry_id: str, reason: PromptQueuePauseReason

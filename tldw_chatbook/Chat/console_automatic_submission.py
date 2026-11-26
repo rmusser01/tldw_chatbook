@@ -329,6 +329,25 @@ async def emergency_stop_turn_refusal() -> str | None:
     return emergency_stop.held_copy(state) if state.active else None
 
 
+async def resume_after_emergency_stop(controller) -> None:
+    """Continue the automatic turns the emergency stop held, once it is clear.
+
+    TASK-33620.1.1, run by the Console when its view of the stop turns from
+    held to clear. Queued prompts the stop paused drain again; a waiting wake
+    is retried at once (it fires if it is still due). Goals and workflows the
+    stop paused resume the way any paused one does.
+
+    Args:
+        controller: The Console chat controller.
+    """
+    coordinator = getattr(controller, "prompt_queue_coordinator", None)
+    if coordinator is not None:
+        await coordinator.resume_after_emergency_stop()
+    wake = getattr(controller, "fleet_wake", None)
+    if wake is not None:
+        wake.retry_soon()
+
+
 async def submission_hook_input(
     controller, draft, origin, provider_messages=()
 ) -> list[dict[str, Any]]:
