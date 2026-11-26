@@ -87,6 +87,49 @@ def note_state(
     if changed and screen.is_mounted:
         # Header, strip, Send and the empty transcript all re-read the copy.
         screen._sync_console_control_bar()
+    if changed and not copy:
+        _resume_held_work(screen)
+
+
+#: TASK-33620.1.1: resumes in flight, kept until they finish.
+_RESUMES: set[asyncio.Task] = set()
+
+
+def _resume_held_work(screen: Any) -> None:
+    """The stop was cleared: the automatic turns it held continue.
+
+    TASK-33620.1.1. Queued prompts it paused drain again and a waiting wake is
+    retried (``console_automatic_submission.resume_after_emergency_stop``),
+    whoever cleared the stop: this Console's command or strip, or another
+    instance whose clear a read here observed.
+    """
+    controller = getattr(screen, "_console_chat_controller", None)
+    if controller is None:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    from tldw_chatbook.Chat.console_automatic_submission import (
+        resume_after_emergency_stop,
+    )
+
+    task = loop.create_task(resume_after_emergency_stop(controller))
+    _RESUMES.add(task)
+    task.add_done_callback(_resume_finished)
+
+
+def _resume_finished(task: asyncio.Task) -> None:
+    _RESUMES.discard(task)
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is not None:
+        # The type only: an error's message may name a path or a prompt.
+        logger.warning(
+            "resume after the emergency stop failed (error_type={})",
+            type(error).__name__,
+        )
 
 
 def _note_newer_view(screen: Any) -> None:
