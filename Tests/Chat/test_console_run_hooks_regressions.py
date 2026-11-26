@@ -14,6 +14,7 @@ from Tests.Chat.test_console_chat_controller import (
     ConsoleChatStore,
     FakePersistence,
     RecordingStreamingGateway,
+    _patch_capability,
     _pending_image,
 )
 from tldw_chatbook.Chat.console_chat_models import ConsoleRunState, ConsoleRunStatus
@@ -164,9 +165,9 @@ def test_stop_is_per_accepted_turn_even_while_queue_owns_notifications():
 
 @pytest.mark.asyncio
 async def test_hook_refusal_preserves_pending_attachment(monkeypatch):
-    monkeypatch.setattr(
-        "tldw_chatbook.Chat.console_chat_controller.is_vision_capable", lambda *_: True
-    )
+    # 3e618d7119 moved the send's vision gate into console_configuration_capture;
+    # patching only the controller's binding left the gate refusing the image.
+    _patch_capability(monkeypatch, "is_vision_capable", lambda *_: True)
     hooks = Hooks(blocked=True)
     store = ConsoleChatStore()
     session = store.ensure_session()
