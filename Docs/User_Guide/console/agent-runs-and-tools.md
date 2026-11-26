@@ -948,6 +948,13 @@ restrictions, never permissions.
   budget) as context for the turn — disclosed in the transcript as its own
   System row marked as hook-origin, never silently merged into your
   message.
+  **While [Capture is On](semantic-trace-capture.md) the context is not
+  sent.** The hook still runs and can still block the send, but its stdout
+  stays out of the provider request, and the hook-origin row reads "Hook
+  context not sent: Capture is On. Turn Capture Off to send hook context."
+  Your send goes through as usual. With Capture Off the context is injected
+  as described above. (Trace capture cannot yet record a turn that carries
+  hook context; that support is planned.)
   After consent succeeds, execution failures for this event **fail open**:
   a broken hook logs a warning and the send proceeds. Missing or changed consent
   is a separate refusal and always keeps the Send blocked. If the hook

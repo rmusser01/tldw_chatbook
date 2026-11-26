@@ -459,6 +459,11 @@ from tldw_chatbook.Agents.builtin_tool_gate import (
 #: task-31385: environment override for ``[console] interrupt_bell``
 #: (environment -> config.toml -> default, like every other setting).
 INTERRUPT_BELL_ENV_VAR = "TLDW_CONSOLE_INTERRUPT_BELL"
+# Shown in the hook row in place of a UserPromptSubmit hook's context while
+# Capture is On; the context is not sent (owner ruling 2026-11-26).
+HOOK_CONTEXT_WITHHELD_NOTICE = (
+    "Hook context not sent: Capture is On. Turn Capture Off to send hook context."
+)
 
 
 def _bool_or_none(value: object) -> bool | None:
@@ -11291,7 +11296,11 @@ class ConsoleChatController:
                     queue_entry_id=queue_entry_id,
                 )
             hook_context = outcome.context if outcome is not None else ""
-        if hook_context:
+        if hook_context and capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON:
+            # Trace capture cannot yet own a turn carrying the hook's provider-only
+            # row (TASK-33620.1.18.1.6/.9): withhold it, and say so in its row.
+            hook_context = HOOK_CONTEXT_WITHHELD_NOTICE
+        elif hook_context:
             # Freeze the model-visible half before either acceptance path seals
             # its request. The SYSTEM audit row is excluded from future history.
             provider_messages = [
