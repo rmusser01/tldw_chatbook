@@ -10900,6 +10900,15 @@ class ConsoleChatController:
         ):
             from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
 
+            # TASK-33620.1.1: a wake or goal iteration is durably accepted
+            # here, before the pre-provider re-read below, so its stop check
+            # is here: refused now it is a preflight refusal its coordinator
+            # retries (a wake) or pauses (a goal). Refused after acceptance, a
+            # goal went to recovery and a wake was settled as delivered.
+            from .console_automatic_submission import emergency_stop_turn_refusal
+
+            if held := await emergency_stop_turn_refusal():
+                return self._block(session.id, held)
             try:
                 accepted = await coordinator.accept(wake_authorization, session.id)
             except (SQLiteError, OSError, AutomaticWorkRefused):
@@ -11237,7 +11246,16 @@ class ConsoleChatController:
             ]
         # TASK-33620.1.12: a stop that lands after the Console's send gate
         # refuses the turn here, before any UserPromptSubmit hook runs.
-        if origin is ConsoleSubmissionOrigin.MANUAL:
+        # TASK-33620.1.1: every origin not yet accepted (manual, queued, an
+        # agent's chat start) -- the point each passes before its acceptance
+        # and the provider, so it holds them in the window after their own
+        # earlier check. A wake or goal iteration was checked before its
+        # durable acceptance above.
+        held = None
+        if origin not in (
+            ConsoleSubmissionOrigin.AGENT_WAKE,
+            ConsoleSubmissionOrigin.GOAL_ITERATION,
+        ):
             from .console_automatic_submission import emergency_stop_turn_refusal
 
             try:
@@ -11247,12 +11265,12 @@ class ConsoleChatController:
                     session.id, echoed_user, preparation, origin
                 )
                 raise
-            if held:
-                if echoed_user is not None:
-                    self._mark_transient_echo_blocked(echoed_user.id)
-                if preparation is not None:
-                    self._abandon_preparation(preparation.preparation_id)
-                return self._block(session.id, held)
+        if held:
+            if echoed_user is not None:
+                self._mark_transient_echo_blocked(echoed_user.id)
+            if preparation is not None:
+                self._abandon_preparation(preparation.preparation_id)
+            return self._block(session.id, held)
         hook_owner = getattr(self, "_hooks_v2_submissions", {}).get(
             asyncio.current_task()
         )

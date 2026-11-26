@@ -73,6 +73,9 @@ class PromptQueuePauseReason(str, Enum):
     STOPPED = "stopped"
     CONTEXT_CHANGED = "context_changed"
     DISPATCH_REFUSED = "dispatch_refused"
+    #: TASK-33620.1.1: the emergency stop holds the queue; it drains again
+    #: after the stop is cleared.
+    EMERGENCY_STOP = "emergency_stop"
 
 
 class PromptQueueReservation(str, Enum):

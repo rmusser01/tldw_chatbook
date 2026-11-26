@@ -44,6 +44,9 @@ if TYPE_CHECKING:
 
 
 _KEY = object()
+#: TASK-33620.1.1: a goal paused because the emergency stop held its next
+#: iteration -- the reason a held iteration's checkpoint already records.
+GOAL_EMERGENCY_STOP_PAUSE = "iteration_emergency_stop"
 
 
 class GoalIterationAuthorization:
@@ -946,6 +949,15 @@ class ConsoleGoalCoordinator:
             )
         if self._active is not None:
             return GoalIterationResult(goal_id, 0, None, None, None, "goal_active")
+        # TASK-33620.1.1: during the emergency stop no iteration starts and
+        # none is prepared or charged; ``_continue`` pauses the goal with the
+        # stop's reason, and it resumes like any paused goal after Clear.
+        from .console_automatic_submission import emergency_stop_turn_refusal
+
+        if await emergency_stop_turn_refusal():
+            return GoalIterationResult(
+                goal_id, 0, None, None, None, GOAL_EMERGENCY_STOP_PAUSE
+            )
         if not await self.controller.fleet_wake.wait_for_recovery():
             return GoalIterationResult(
                 goal_id, 0, None, None, None, "history_unavailable"
@@ -1080,6 +1092,13 @@ class ConsoleGoalCoordinator:
                 if authorization.accepted
                 else RunTerminationReason.PREFLIGHT_REFUSED
             )
+            # A stop that landed after the check above: the controller refused
+            # the iteration before its acceptance. Pause with the stop's reason.
+            if (
+                reason == RunTerminationReason.PREFLIGHT_REFUSED
+                and await emergency_stop_turn_refusal()
+            ):
+                reason_code = GOAL_EMERGENCY_STOP_PAUSE
         except AutomaticWorkRefused as exc:
             reason = exc.termination_reason
             reason_code = exc.reason

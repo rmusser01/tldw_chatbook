@@ -1,0 +1,327 @@
+"""TASK-33620.1.1: during an emergency stop no automatic turn reaches a model.
+
+Owner ruling, 2026-11-25: "during a stop no automatic origin starts a model
+call: queued sends stay queued, wake turns wait, goal and workflow runs pause
+with the stop reason and resume after Clear."
+
+Each origin is checked twice: with the stop active when the origin's own
+check runs, and with the stop landing after that check, where only the
+controller's pre-provider re-read is left to refuse the turn. Clearing goes
+through ``console_automatic_submission.resume_after_emergency_stop``, the step
+the Console's held-to-clear transition runs.
+
+The stop is the per-test file from Tests/conftest.py's redirect.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from Tests.Chat.test_console_prompt_queue_coordinator import (
+    SequencedGateway,
+    _arm_controller,
+    _queue,
+)
+from Tests.Chat.test_goal_conversation_provisioning import stores as _stores_fixture
+from tldw_chatbook import emergency_stop
+from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleMessageRole,
+    ConsoleRunState,
+    ConsoleRunStatus,
+    ConsoleSubmissionOrigin,
+)
+from tldw_chatbook.Chat.console_prompt_queue import PromptQueueMode
+
+pytestmark = [
+    pytest.mark.bootstrap_profile,
+    pytest.mark.usefixtures("shut_down_console_controllers"),
+]
+
+stores = _stores_fixture
+
+HELD = "Emergency stop is active"
+
+
+def _set_stop(reason: str = "automatic turns held") -> None:
+    emergency_stop.set_emergency_stop(
+        emergency_stop.default_emergency_stop_path(), reason=reason
+    )
+
+
+def _clear_stop() -> None:
+    emergency_stop.clear_emergency_stop(emergency_stop.default_emergency_stop_path())
+
+
+async def resume_after_emergency_stop(controller) -> None:
+    """The step the Console's held-to-clear transition runs."""
+    from tldw_chatbook.Chat import console_automatic_submission
+
+    await console_automatic_submission.resume_after_emergency_stop(controller)
+
+
+def _user_texts(store, session_id, status="complete"):
+    return [
+        row.content
+        for row in store.messages_for_session(session_id)
+        if row.role is ConsoleMessageRole.USER and row.status == status
+    ]
+
+
+def _release_all(gateway) -> None:
+    for event in gateway.release:
+        event.set()
+
+
+# --- QUEUED: entries stay queued, then drain after Clear ----------------------
+
+
+class _StopOnSecondResolve(SequencedGateway):
+    """The stop lands while the queued turn validates: after the drain's check."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.resolves = 0
+
+    async def resolve_for_send(self, selection):
+        self.resolves += 1
+        if self.resolves == 2:
+            _set_stop("landed after the queue's check")
+        return await super().resolve_for_send(selection)
+
+
+@pytest.mark.parametrize("when", ["before_the_drain", "after_the_drain_check"])
+async def test_queued_prompts_stay_queued_during_a_stop_and_drain_after_clear(when):
+    gateway = SequencedGateway() if when == "before_the_drain" else _StopOnSecondResolve()
+    controller, store, session_id = _arm_controller(gateway)
+    chain = asyncio.create_task(
+        controller.run_prompt_chain("one", session_id=session_id)
+    )
+    try:
+        await asyncio.wait_for(gateway.started[0].wait(), 5)
+        await _queue(controller, session_id, "two")
+        await _queue(controller, session_id, "three")
+        if when == "before_the_drain":
+            _set_stop()
+        gateway.release[0].set()
+        await asyncio.wait_for(chain, 5)
+
+        assert gateway.user_turns == ["one"], "a queued prompt reached the provider"
+        snapshot = controller.prompt_queue_registry.snapshot(session_id)
+        assert snapshot.waiting_count == 2 and snapshot.claimed_count == 0
+        assert snapshot.mode is PromptQueueMode.PAUSED
+        assert snapshot.pause_reason.value == "emergency_stop"
+        assert _user_texts(store, session_id) == ["one"]
+
+        _clear_stop()
+        if when == "after_the_drain_check":
+            # The refused turn released its own echo, which changed the
+            # conversation's context epoch: after Clear the queue asks for the
+            # usual context review before it continues (nothing sent, nothing
+            # lost). Adopting the new epoch here could also adopt a real edit.
+            await asyncio.wait_for(resume_after_emergency_stop(controller), 5)
+            snapshot = controller.prompt_queue_registry.snapshot(session_id)
+            assert gateway.user_turns == ["one"]
+            assert snapshot.waiting_count == 2 and snapshot.claimed_count == 0
+            assert snapshot.pause_reason.value == "context_changed"
+            return
+        resumed = asyncio.create_task(resume_after_emergency_stop(controller))
+        await asyncio.wait_for(gateway.started[1].wait(), 5)
+        gateway.release[1].set()
+        await asyncio.wait_for(gateway.started[2].wait(), 5)
+        gateway.release[2].set()
+        await asyncio.wait_for(resumed, 5)
+
+        assert gateway.user_turns == ["one", "two", "three"]
+        assert controller.prompt_queue_registry.snapshot(session_id).total_count == 0
+        assert _user_texts(store, session_id) == ["one", "two", "three"]
+    finally:
+        _release_all(gateway)
+        await asyncio.gather(chain, return_exceptions=True)
+
+
+async def test_resuming_a_queue_while_the_stop_still_holds_pauses_it_again():
+    gateway = SequencedGateway()
+    controller, _store, session_id = _arm_controller(gateway)
+    chain = asyncio.create_task(
+        controller.run_prompt_chain("one", session_id=session_id)
+    )
+    try:
+        await asyncio.wait_for(gateway.started[0].wait(), 5)
+        await _queue(controller, session_id, "two")
+        _set_stop()
+        gateway.release[0].set()
+        await asyncio.wait_for(chain, 5)
+
+        # Not cleared: the stop still holds.
+        await asyncio.wait_for(resume_after_emergency_stop(controller), 5)
+        await asyncio.wait_for(
+            controller.prompt_queue_coordinator.resume_and_drain(session_id), 5
+        )
+
+        assert gateway.user_turns == ["one"]
+        snapshot = controller.prompt_queue_registry.snapshot(session_id)
+        assert snapshot.waiting_count == 1
+        assert snapshot.pause_reason.value == "emergency_stop"
+    finally:
+        _release_all(gateway)
+        await asyncio.gather(chain, return_exceptions=True)
+
+
+# --- Buddy and mobile sends (manual sends through submit_draft) --------------
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"preserve_composer": True}, {"origin": ConsoleSubmissionOrigin.MANUAL}],
+    ids=["buddy", "mobile"],
+)
+async def test_a_buddy_or_mobile_send_is_refused_during_a_stop(kwargs):
+    gateway = SequencedGateway()
+    controller, store, session_id = _arm_controller(gateway)
+    _set_stop()
+
+    result = await asyncio.wait_for(
+        controller.submit_draft("hello", session_id=session_id, **kwargs), 5
+    )
+
+    assert result.accepted is False and result.visible_copy.startswith(HELD)
+    assert gateway.user_turns == []
+    assert _user_texts(store, session_id) == []
+
+
+# --- A cancel before acceptance: who owns the run state ----------------------
+
+
+@pytest.mark.parametrize(
+    ("origin", "writes"),
+    [
+        (ConsoleSubmissionOrigin.MANUAL, True),
+        (ConsoleSubmissionOrigin.QUEUED, True),
+        (ConsoleSubmissionOrigin.AGENT_CHAT_START, True),
+        (ConsoleSubmissionOrigin.AGENT_WAKE, False),
+        (ConsoleSubmissionOrigin.GOAL_ITERATION, False),
+    ],
+)
+def test_a_cancelled_send_writes_its_run_state_unless_its_handler_owns_it(
+    origin, writes
+):
+    """A wake's or goal iteration's run state is written by ``submit_draft``'s
+    own handler ("Automatic follow-up paused. Results are saved."), and only
+    while the run is still active: writing STOPPED first hid that copy."""
+    controller, _store, session_id = _arm_controller(SequencedGateway())
+    validating = ConsoleRunState(ConsoleRunStatus.VALIDATING, "Validating provider.")
+    controller._set_run_state(validating, session_id=session_id)
+
+    controller._release_send_cancelled_before_acceptance(
+        session_id, None, None, origin
+    )
+
+    state = controller.run_state_for(session_id)
+    if writes:
+        assert state.status is ConsoleRunStatus.STOPPED
+        assert state.visible_copy == "Send cancelled before acceptance."
+    else:
+        assert state == validating
+
+
+# --- GOAL_ITERATION: the goal pauses, consuming nothing ----------------------
+
+
+def _goal_provider(calls_seen):
+    from Tests.Chat.test_console_goal_scheduling import progress
+
+    def provider(**kwargs):
+        calls_seen.append(1)
+        return progress(len(calls_seen))
+
+    return provider
+
+
+def _goal_attempts(runs, goal_id):
+    with runs.connection() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM goal_iterations WHERE goal_id=?", (goal_id,)
+        ).fetchone()[0]
+
+
+@pytest.mark.parametrize("when", ["before_the_goal_check", "after_the_goal_check"])
+async def test_a_goal_iteration_due_during_a_stop_pauses_its_goal(
+    stores, monkeypatch, when
+):
+    from Tests.Chat.test_console_goal_dispatch import build_goal_rig
+
+    runs = stores[0]
+    seen: list[int] = []
+    goal, _, _, _controller, co, gateway, calls = build_goal_rig(
+        stores, monkeypatch, _goal_provider(seen)
+    )
+    try:
+        before = co.service.get(goal.id)
+        if when == "before_the_goal_check":
+            _set_stop()
+        else:
+            prepare = co.ledger.prepare_goal_iteration
+
+            def prepare_then_stop(*args, **kwargs):
+                attempt = prepare(*args, **kwargs)
+                _set_stop("landed after the goal's check")
+                return attempt
+
+            monkeypatch.setattr(co.ledger, "prepare_goal_iteration", prepare_then_stop)
+
+        saved = await co.start(goal.id)
+
+        assert calls == [], "a goal iteration reached the provider during the stop"
+        assert saved.status == "paused"
+        assert saved.pause_reason == "iteration_emergency_stop"
+        assert saved.iteration_count == before.iteration_count
+        assert saved.accounting.used == before.accounting.used, "an iteration was charged"
+        if when == "before_the_goal_check":
+            assert _goal_attempts(runs, goal.id) == 0, "an attempt was prepared"
+
+        # After Clear the goal resumes the way a paused goal resumes.
+        _clear_stop()
+        if when == "after_the_goal_check":
+            monkeypatch.setattr(co.ledger, "prepare_goal_iteration", prepare)
+        resumed = co.service.resume(goal.id, expected_revision=saved.revision)
+        assert resumed.status != "paused"
+        after = await co.start(goal.id)
+        assert len(calls) >= 1, "the resumed goal never ran"
+        assert after.iteration_count >= before.iteration_count + 1
+    finally:
+        await gateway.aclose()
+
+
+async def test_a_goal_iteration_cancelled_before_acceptance_keeps_its_own_copy(
+    stores, monkeypatch
+):
+    """The automatic handler's "Automatic follow-up paused" copy still shows."""
+    from Tests.Chat.test_console_goal_dispatch import build_goal_rig
+
+    seen: list[int] = []
+    goal, _, _, controller, co, gateway, _calls = build_goal_rig(
+        stores, monkeypatch, _goal_provider(seen)
+    )
+    copies: list[str] = []
+    original = controller._set_run_state
+
+    def record(state, **kwargs):
+        copies.append(state.visible_copy)
+        return original(state, **kwargs)
+
+    async def cancelled(*_args, **_kwargs):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(controller, "_set_run_state", record)
+    monkeypatch.setattr(controller, "_submission_hook_input", cancelled)
+    try:
+        await co.dispatch_once(goal.id)
+    except asyncio.CancelledError:
+        pass
+    finally:
+        await gateway.aclose()
+
+    assert "Send cancelled before acceptance." not in copies
+    assert "Automatic follow-up paused. Results are saved." in copies
