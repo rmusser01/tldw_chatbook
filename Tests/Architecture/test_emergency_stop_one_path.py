@@ -15,12 +15,20 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[2] / "tldw_chatbook"
 OWNER = PACKAGE / "emergency_stop.py"
+#: Sites that must resolve fresh, and why.
+FRESH = {
+    # Its guarded config read is refused while a native backup intent is
+    # pending, and that refusal holds dispatch
+    # (Tests/Backup_Recovery/test_scheduler_native_pause_intent.py); the cached
+    # path would skip it. TASK-33620.1.22 tracks the reader/writer agreement.
+    PACKAGE / "Scheduling" / "scheduler" / "loop.py",
+}
 
 
 def _callers() -> list[str]:
     found = []
     for path in sorted(PACKAGE.rglob("*.py")):
-        if path == OWNER:
+        if path == OWNER or path in FRESH:
             continue
         text = path.read_text(encoding="utf-8")
         if "default_emergency_stop_path" not in text:
