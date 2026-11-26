@@ -735,16 +735,19 @@ class SchedulerLoop:
         """
         # ADR-097 boot ratchet: deferred off the boot path (loads on first use).
         from tldw_chatbook.emergency_stop import (
+            default_emergency_stop_path,
             is_emergency_stopped,
-            resolved_emergency_stop_path,
         )
 
         # Config can refuse this lookup when native backup intent arrives
         # before local scheduler settlement. An unknown stop state holds
         # dispatch just like an unreadable sentinel; the next tick retries.
-        # The one cached path every reader and writer shares.
+        # Resolved fresh, not through the stop module's cached path
+        # (TASK-33620.1.1): this guarded config read is refused while a native
+        # backup intent is pending, and that refusal is what holds dispatch
+        # (Tests/Backup_Recovery/test_scheduler_native_pause_intent.py).
         path = getattr(self, "_emergency_stop_path", None) or (
-            resolved_emergency_stop_path()
+            default_emergency_stop_path()
         )
         return is_emergency_stopped(path)
 

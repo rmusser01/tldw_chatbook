@@ -220,14 +220,15 @@ def test_a_moved_data_folder_is_resolved_again(tmp_path, monkeypatch, change):
     assert resolved == [old, new]
 
 
-@pytest.mark.parametrize("reader", ["send_gate", "scheduler"])
+@pytest.mark.parametrize("reader", ["send_gate"])
 def test_every_reader_reads_the_file_the_cached_readers_read(
     tmp_path, monkeypatch, reader
 ):
     """A move the cache cannot see (a path posture change, say) must not split
     the readers: each one resolves through the same cached path, so a stop
-    written there holds everywhere. Before, the send gate and the scheduler
-    resolved fresh and read the new location while the rest read the old."""
+    written there holds everywhere. Before, the send gate resolved fresh and
+    read the new location while the rest read the old. (The scheduler resolves
+    fresh on purpose: see Tests/Architecture/test_emergency_stop_one_path.py.)"""
     from tldw_chatbook import emergency_stop
 
     old, new = tmp_path / "old.json", tmp_path / "new.json"
@@ -255,11 +256,6 @@ def test_every_reader_reads_the_file_the_cached_readers_read(
         )
         copy = controller.send_refusal_copy(session.id)
         assert copy is not None and "(one)" in copy
-    else:
-        from tldw_chatbook.Scheduling.scheduler.loop import SchedulerLoop
-
-        loop = SchedulerLoop.__new__(SchedulerLoop)
-        assert loop._read_emergency_stop() is True
     assert not new.exists()
 
 
