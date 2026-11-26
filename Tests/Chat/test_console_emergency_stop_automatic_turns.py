@@ -325,3 +325,62 @@ async def test_a_goal_iteration_cancelled_before_acceptance_keeps_its_own_copy(
 
     assert "Send cancelled before acceptance." not in copies
     assert "Automatic follow-up paused. Results are saved." in copies
+
+
+# --- Fail-safe: a stop that cannot be read holds automatic work too ----------
+
+
+@pytest.mark.emergency_stop_unavailable
+async def test_a_stop_that_cannot_be_located_holds_automatic_work(monkeypatch):
+    """Unreadable holds; a stop whose state cannot be read at all says so."""
+    from tldw_chatbook.Chat.console_automatic_submission import (
+        EmergencyStopHeld,
+        refuse_during_emergency_stop,
+    )
+
+    def refuse():
+        raise PermissionError("data dir refused")
+
+    gateway = SequencedGateway()
+    controller, _store, session_id = _arm_controller(gateway)
+    chain = asyncio.create_task(
+        controller.run_prompt_chain("one", session_id=session_id)
+    )
+    try:
+        await asyncio.wait_for(gateway.started[0].wait(), 5)
+        await _queue(controller, session_id, "two")
+        monkeypatch.setattr(emergency_stop, "default_emergency_stop_path", refuse)
+        gateway.release[0].set()
+        await asyncio.wait_for(chain, 5)
+
+        assert gateway.user_turns == ["one"]
+        snapshot = controller.prompt_queue_registry.snapshot(session_id)
+        assert snapshot.waiting_count == 1
+        assert snapshot.pause_reason.value == "emergency_stop"
+        with pytest.raises(EmergencyStopHeld) as held:
+            await refuse_during_emergency_stop()
+        assert held.value.copy == emergency_stop.STATE_UNAVAILABLE_COPY
+    finally:
+        _release_all(gateway)
+        await asyncio.gather(chain, return_exceptions=True)
+
+
+async def test_a_corrupt_stop_file_pauses_a_goal(stores, monkeypatch):
+    from Tests.Chat.test_console_goal_dispatch import build_goal_rig
+
+    seen: list[int] = []
+    goal, _, _, _controller, co, gateway, calls = build_goal_rig(
+        stores, monkeypatch, _goal_provider(seen)
+    )
+    try:
+        path = emergency_stop.default_emergency_stop_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{ not json", encoding="utf-8")
+
+        saved = await co.start(goal.id)
+
+        assert calls == []
+        assert saved.status == "paused"
+        assert saved.pause_reason == "iteration_emergency_stop"
+    finally:
+        await gateway.aclose()
