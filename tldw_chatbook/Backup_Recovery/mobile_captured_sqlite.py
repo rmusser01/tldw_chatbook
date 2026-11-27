@@ -25,7 +25,7 @@ from .storage_admission import MaintenanceSession, _CaptureFileDescriptors, _loc
 
 # These are selectors within an authenticated native declaration, never grants.
 _FAMILIES = (
-    ("chat", "db.chachanotes.primary", "chat.db", (81, 82, 83, 84, 85, 86, 87, 88, 89), 90),
+    ("chat", "db.chachanotes.primary", "chat.db", tuple(range(81, 91)), 91),
     ("workspaces", "db.workspaces", "workspaces.db", (8, 9, 10), 11),
     ("runs", "db.agent_runs", "runs.db", (24, 25), 33),
 )

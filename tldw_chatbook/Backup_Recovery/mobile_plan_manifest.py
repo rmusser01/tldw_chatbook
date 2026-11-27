@@ -52,7 +52,7 @@ def _legacy_mixin_catalog(reads, family, table):
     if type(reads) is not _CapturedSQLite:
         raise ValueError("mobile_plan_native_snapshot_required")
     reads.check()
-    return any(("legacy", "chat", version) in reads.versions for version in (86, 87))
+    return any(("legacy", "chat", version) in reads.versions for version in range(86, 91))
 
 
 def _disposition(family, table, columns, canonical, *, reads=None):

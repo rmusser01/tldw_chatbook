@@ -579,8 +579,7 @@ def _plan_content_settings(reads):
         }:
             raise ValueError("invalid_conversation_settings")
         values = dict(row)
-        if ("legacy", "chat", 85) not in reads.versions:
-            values["archived_at"] = None
+        values.setdefault("archived_at", None)
         for column, domain in (
             ("id", "conversation"),
             ("root_id", "conversation"),
