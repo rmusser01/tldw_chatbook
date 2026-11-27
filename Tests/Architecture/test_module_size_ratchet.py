@@ -443,7 +443,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-33621.209 review round 2 (growth only): 29041 -> 29046
     # (+5), exact measurement. Every exit of a Retry response's press marks its
     # start gate refused, so a late agent worker cannot send.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29046,
+    # PR #3345: measured combined source on dev 67b6e77.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28686,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1789,7 +1790,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-01, TASK-33621.215 review round 1 (same rule, growth only):
     # 7181 -> 7190 (+9), exact measurement. Binding hands the kept image rows'
     # bound values to the rewritten-tail recheck.
-    "tldw_chatbook/Chat/console_trace_service.py": 7190,
+    # PR #3345 retains its tighter trace-service cap after the rebase.
+    "tldw_chatbook/Chat/console_trace_service.py": 7015,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and
