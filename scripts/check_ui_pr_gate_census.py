@@ -1595,6 +1595,11 @@ MINIMUM_FILES = 3134
 # recovery reason file (about 34 s at load 40), listed after dev 6d60c2b7b1's
 # entries. The floor is the measured entry count.
 MINIMUM_FILES = 3137
+# recovery reason file as its six nodes (the four widget nodes about 34 s
+# together at load 40; the two mounted Console widths about 67 s together at
+# load 50). Listed after dev
+# 6d60c2b7b1's entries. The floor is the measured entry count.
+MINIMUM_FILES = 3142
 
 
 def read_census(path: Path) -> list[str]:
