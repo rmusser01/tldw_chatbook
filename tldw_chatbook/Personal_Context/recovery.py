@@ -42,7 +42,7 @@ from tldw_chatbook.Backup_Recovery.models import (
     discovery_context,
     storage_logical_id,
 )
-from tldw_chatbook.DB.recovery_operations import _SQLiteDeclaration
+from tldw_chatbook.DB.recovery_sqlite import _SQLiteDeclaration
 
 OWNER = "personal_context.repository"
 LEAF = "tldw_chatbook_personal_context.db"
