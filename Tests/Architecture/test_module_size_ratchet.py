@@ -1438,6 +1438,9 @@ _BUDGETS: dict[str, int] = {
     # the admitted request's re-dispatch mark.
     # 2026-12-07, PR #3919 (agent runtime ownership): 10177 -> 10189.
     # 2026-12-08, PR #3854 / TASK-33620.1.18.1.9 (hook context trace component): 10189 -> 10196.
+    # owner decision 2026-10-04 (expand limits): TASK-34100.3.1 +45 (AC#4:
+    # resume places a NULL-anchored run in its own turn, and empty blocks
+    # still claim their reply), 10,177 -> 10,222, exact measurement.
     "tldw_chatbook/Chat/console_agent_bridge.py": 10196,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.

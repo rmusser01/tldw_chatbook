@@ -1822,13 +1822,24 @@ def inject_resume_agent_markers(
       an unrelated assistant reply.
     - **Anchor id is ``None``** -- a legacy (pre-Phase-C) run, a sub-agent
       run, or one whose terminal path never got to record the id (crash /
-      never-persisted reply). Falls back to the prior ordinal placement:
-      the Nth null-anchored block is matched to the Nth ASSISTANT message
-      in ``messages`` that isn't already claimed by an id-anchored block,
-      oldest first. A null block left over with no unclaimed assistant
-      message to pair with is appended at the end of the transcript
-      instead of being silently dropped, preserving the pre-Task-3
-      leftover behavior for this fallback path.
+      never-persisted reply, or a send paused on the trace card and then
+      answered by another run). It is placed in its own turn
+      (TASK-34100.3.1 AC#4): after the reply of the latest id-anchored run
+      listed before it, on the oldest assistant message not yet claimed
+      before the reply of the next id-anchored run listed after it, else on
+      that next run's reply (the run that answered the same turn). With no
+      id-anchored run at all this is the prior ordinal placement: the Nth
+      null-anchored run is matched to the Nth ASSISTANT message, oldest
+      first. A null block left over with no assistant message to pair with
+      is appended at the end of the transcript instead of being silently
+      dropped, preserving the pre-Task-3 leftover behavior for this
+      fallback path.
+
+    Every block takes part in placement, an empty one too: an id-anchored
+    run with nothing to show still claims the reply it produced, and a
+    null-anchored one still holds its ordinal slot. Dropping empty blocks
+    first left those replies unclaimed, so a blocked attempt's error row was
+    drawn on turn 1's or turn 2's reply after a relaunch.
 
     Idempotent: a block whose marker texts are already present as TOOL
     messages anywhere in ``messages`` is skipped, so calling this twice (or
@@ -1847,8 +1858,7 @@ def inject_resume_agent_markers(
         A new list with marker blocks interleaved; ``messages`` itself is
         not mutated.
     """
-    non_empty = [(anchor, block) for anchor, block in anchored_blocks if block]
-    if not non_empty:
+    if not any(block for _anchor, block in anchored_blocks):
         return list(messages)
 
     existing_tool_contents = {
@@ -1865,32 +1875,67 @@ def inject_resume_agent_markers(
         for index, message in enumerate(messages)
         if message.persisted_message_id
     }
-
-    matched: dict[int, list[list[ConsoleChatMessage]]] = {}
-    transcript_start_blocks: list[list[ConsoleChatMessage]] = []
-    null_blocks: list[list[ConsoleChatMessage]] = []
-    used_indexes: set[int] = set()
-    for anchor_id, block in non_empty:
-        if anchor_id == TRANSCRIPT_START_MARKER_ANCHOR:
-            transcript_start_blocks.append(block)
-            continue
-        if anchor_id is None:
-            null_blocks.append(block)
-            continue
-        index = by_persisted.get(anchor_id)
-        if index is None:
-            continue  # off-path: this run's reply lives on another branch
-        matched.setdefault(index, []).append(block)
-        used_indexes.add(index)
-
-    unclaimed_assistant_indexes = [
+    assistant_indexes = [
         index
         for index, message in enumerate(messages)
-        if message.role is ConsoleMessageRole.ASSISTANT and index not in used_indexes
+        if message.role is ConsoleMessageRole.ASSISTANT
     ]
-    for index, block in zip(unclaimed_assistant_indexes, null_blocks):
-        matched.setdefault(index, []).append(block)
-    leftover_blocks = null_blocks[len(unclaimed_assistant_indexes) :]
+
+    # Per block, in list order: the message index it is drawn after; None
+    # when it is dropped (off-path), drawn at the start, or left over.
+    targets: list[int | None] = [None] * len(anchored_blocks)
+    anchored: list[int | None] = [None] * len(anchored_blocks)
+    for position, (anchor_id, _block) in enumerate(anchored_blocks):
+        if anchor_id is not None and anchor_id != TRANSCRIPT_START_MARKER_ANCHOR:
+            # Off-path (the run's reply lives on another branch): no index.
+            anchored[position] = targets[position] = by_persisted.get(anchor_id)
+    claimed = {index for index in anchored if index is not None}
+    leftover_positions: list[int] = []
+    for position, (anchor_id, _block) in enumerate(anchored_blocks):
+        if anchor_id is not None:
+            continue
+        lower = max(
+            (index for index in anchored[:position] if index is not None),
+            default=-1,
+        )
+        upper = next(
+            (
+                index
+                for index in anchored[position + 1 :]
+                if index is not None and index > lower
+            ),
+            None,
+        )
+        target = next(
+            (
+                index
+                for index in assistant_indexes
+                if index > lower
+                and (upper is None or index < upper)
+                and index not in claimed
+            ),
+            upper,
+        )
+        if target is None:
+            leftover_positions.append(position)
+            continue
+        targets[position] = target
+        claimed.add(target)
+
+    matched: dict[int, list[list[ConsoleChatMessage]]] = {}
+    for (_anchor_id, block), target in zip(anchored_blocks, targets):
+        if block and target is not None:
+            matched.setdefault(target, []).append(block)
+    transcript_start_blocks = [
+        block
+        for anchor_id, block in anchored_blocks
+        if block and anchor_id == TRANSCRIPT_START_MARKER_ANCHOR
+    ]
+    leftover_blocks = [
+        anchored_blocks[position][1]
+        for position in leftover_positions
+        if anchored_blocks[position][1]
+    ]
 
     result: list[ConsoleChatMessage] = []
     for block in transcript_start_blocks:
