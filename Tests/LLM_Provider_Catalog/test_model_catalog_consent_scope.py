@@ -1,0 +1,108 @@
+"""TASK-34100.10 AC#7: the model-list question is asked only about real keys.
+
+Right after Skip, with nothing configured, chatbook asked "Check model lists
+online?" and claimed it would use "your configured API keys" for a fixed list
+of seven providers. The question now names only the providers the startup
+pass would reach with a key (``startup_refresh_scope``) and is not shown when
+there are none; then nothing is checked and the held env-key notice shows.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from textual.app import App
+from textual.widgets import Static
+
+from tldw_chatbook.app import TldwCli
+from tldw_chatbook.LLM_Provider_Catalog.local_llm_provider_catalog_service import (
+    StartupRefreshScope,
+)
+from tldw_chatbook.UI.Screens.model_catalog_consent import (
+    ModelCatalogConsentModal,
+    consent_copy,
+)
+
+
+def test_the_copy_names_only_the_keyed_providers() -> None:
+    copy = consent_copy(StartupRefreshScope(keyed=("OpenAI", "Anthropic")))
+
+    assert "OpenAI, Anthropic" in copy
+    for absent in ("MistralAI", "Moonshot", "OpenRouter", "QwenCloud", "ZAI"):
+        assert absent not in copy, copy
+    assert "using your API keys" in copy
+
+
+def test_the_copy_says_when_a_public_list_is_checked_without_a_key() -> None:
+    copy = consent_copy(StartupRefreshScope(keyed=("OpenAI",), public=("OpenRouter",)))
+
+    assert "OpenRouter's public model list is checked too" in copy
+    assert "no key is sent" in copy
+
+
+class _ConsentHost(App):
+    def __init__(self, modal) -> None:
+        super().__init__()
+        self._modal = modal
+
+    def on_mount(self) -> None:
+        self.push_screen(self._modal)
+
+
+@pytest.mark.asyncio
+async def test_the_modal_renders_the_scope_copy() -> None:
+    modal = ModelCatalogConsentModal(StartupRefreshScope(keyed=("OpenAI",)))
+    async with _ConsentHost(modal).run_test() as pilot:
+        await pilot.pause()
+        shown = str(modal.query_one("#model-catalog-consent-copy", Static).render())
+
+    assert "OpenAI" in shown
+    assert "Anthropic" not in shown
+
+
+class _PushHost:
+    """Minimal self for the unbound consent push."""
+
+    is_headless = False
+
+    def __init__(self, scope: StartupRefreshScope) -> None:
+        self.local_llm_provider_catalog_service = SimpleNamespace(
+            startup_refresh_scope=lambda **_kwargs: scope
+        )
+        self.push_screen = MagicMock()
+        self._show_pending_env_key_notice = MagicMock()
+        self._handle_model_catalog_consent = MagicMock()
+        self._startup_model_catalog_consent_required = True
+        self._startup_model_catalog_refresh_scheduled = True
+
+
+@pytest.fixture(autouse=True)
+def _settings(monkeypatch) -> None:
+    """The stub service ignores the parsed settings; keep the read offline."""
+    monkeypatch.setattr("tldw_chatbook.config.load_settings", lambda: {})
+
+
+def test_no_keyed_provider_means_no_question_and_the_held_notice_shows() -> None:
+    host = _PushHost(StartupRefreshScope(public=("OpenRouter",)))
+
+    TldwCli._push_model_catalog_consent_modal(host)
+
+    host.push_screen.assert_not_called()
+    assert host._startup_model_catalog_consent_required is False
+    host._show_pending_env_key_notice.assert_called_once_with()
+
+
+def test_a_keyed_provider_is_asked_about_by_name() -> None:
+    scope = StartupRefreshScope(keyed=("OpenAI",), public=("OpenRouter",))
+    host = _PushHost(scope)
+
+    TldwCli._push_model_catalog_consent_modal(host)
+
+    host.push_screen.assert_called_once()
+    modal, callback = host.push_screen.call_args.args
+    assert isinstance(modal, ModelCatalogConsentModal)
+    assert modal.scope == scope
+    assert callback is host._handle_model_catalog_consent
+    host._show_pending_env_key_notice.assert_not_called()
