@@ -803,8 +803,10 @@ async def test_f1_closing_over_an_unfocused_import_keeps_focus_in_library(
             # The progress region is also F1's landing below, so the wait
             # holds until the import canvas has no rebuild or follow-up left
             # to land it again: a late restore would otherwise pass the F1
-            # check for it. Only that canvas: the note work pane keeps a
-            # default follow-up queued for a recompose that never comes here.
+            # check for it. Only that canvas: the note work pane always holds
+            # the last sync's default restore, which only the next Notes sync
+            # hands to the import canvas, and none arrives while the write is
+            # held.
             def import_settled() -> bool:
                 canvases = list(screen.query(LibraryNoteImportCanvas))
                 return bool(canvases) and not any(
@@ -826,6 +828,16 @@ async def test_f1_closing_over_an_unfocused_import_keeps_focus_in_library(
 
             await _clear_focus(screen, pilot)
             await _f1_shortcuts(host, screen, pilot)
+            # F1's close swaps the screen stack and only posts ScreenResume, so
+            # the landing runs later. ``on_screen_resume`` clears the suspended
+            # flag and lands focus in one synchronous call, so a cleared flag
+            # means the landing has run (rebase 26 review, Minor 1). Not an
+            # ``_until`` on the focus id: that would accept a later landing.
+            await _until(
+                pilot,
+                lambda: not screen._library_screen_suspended,
+                "the Library to resume after F1's close",
+            )
             # Review R0 M-7: the progress region, never Cancel import.
             assert getattr(screen.focused, "id", None) == "note-import-body", (
                 f"F1's close landed {getattr(screen.focused, 'id', None)!r}"

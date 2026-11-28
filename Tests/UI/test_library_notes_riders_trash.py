@@ -229,16 +229,17 @@ async def _until_painted(pilot, app, fragment: str) -> str:
     raise AssertionError(f"{fragment!r} never painted:\n{_painted(app)}")
 
 
-async def _until_scrolled_into(pilot, listing, control, *, deadline: float = 10.0) -> None:
+async def _until_scrolled_into(pilot, listing, control, *, seconds: float = 10.0) -> None:
     """Pump until ``control`` sits inside ``listing``'s region, or fail.
 
-    A focus scrolls its control in on a later refresh, after the layout
-    moves it. A paint wait does not cover that: under load (PR #3423 rebase
-    26, a census run at load ~24) the pager text was already painted while
-    Next still sat one row below the list.
+    A focus scrolls its control in through Textual's deferred, animated
+    ``scroll_to_center``, so the region converges over the animation and a
+    paint wait can return mid-way: under load (PR #3423 rebase 26, a census
+    run at load ~24) the pager text was already painted while Next still sat
+    one row below the list.
     """
     loop = asyncio.get_running_loop()
-    end = loop.time() + deadline
+    end = loop.time() + seconds
     while not listing.region.contains_region(control.region):
         if loop.time() > end:
             raise AssertionError(
@@ -848,7 +849,9 @@ async def test_a_trash_page_taller_than_its_pane_scrolls_to_the_focused_row() ->
         await _until_painted(pilot, app, "Deleted 20")
         listing = app.query_one("#library-notes-trash-list")
         await _until_scrolled_into(pilot, listing, last)
-        # The pager is the list's last row: the next Tab stop scrolls it in.
+        # The pager is the list's last row, so it is reachable too. At this
+        # size centring "Deleted 20" already scrolls the list to its end, so
+        # this half does not pin Next's own scroll (rebase 26 review, Minor 2).
         following = app.query_one("#library-notes-trash-next", Button)
         following.focus()
         await _until_painted(pilot, app, "1–20 of 37 · Page 1 of 2")

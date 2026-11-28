@@ -300,10 +300,15 @@ async def test_actions_move_moves_every_selected_note_and_names_the_count(
         # is on the painted labels too (PR #3423 rebase 26: a census run at
         # load ~36 read the frame before, with no chooser on screen).
         choices = ("Move to folder…", "Add keyword…", "Remove keyword…")
+
+        def chooser_painted() -> bool:
+            text = painted(host)
+            return all(label in text for label in choices)
+
         await until(
             pilot,
             lambda: bool(screen.query("#library-notes-select-action-move"))
-            and all(label in painted(host) for label in choices),
+            and chooser_painted(),
             lambda: f"the Actions chooser: {painted(host)}",
         )
         await click_settled(
