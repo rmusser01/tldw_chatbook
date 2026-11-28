@@ -192,7 +192,10 @@ chat_defaults.stream_stall_timeout_seconds in config.toml."
 When OpenRouter, Groq, Mistral, Moonshot or Z.ai answers but chatbook cannot
 read the reply, the row reads "Provider error from OpenRouter: the app could
 not read the reply." with no status, and the run does not send it again on
-its own: the same request would get the same reply.
+its own: the same request would get the same reply. A fallback provider you
+configured is still tried. A reply that was cut off before it finished is
+different: the run sends it again, as it does when a provider is briefly
+unavailable.
 
 ### Collapsed rail labels
 
