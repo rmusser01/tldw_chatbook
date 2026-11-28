@@ -117,14 +117,14 @@ async def _subscribe(service: MobileChatService, sink: list[Any]) -> None:
         sink.append(event)
 
 
-async def _wait_for(predicate, timeout: float, what: str) -> None:
+async def _wait_for(predicate, seconds: float, what: str) -> None:
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
+    deadline = loop.time() + seconds
     while loop.time() < deadline:
         if predicate():
             return
         await asyncio.sleep(0.1)
-    raise AssertionError(f"timed out after {timeout}s waiting for {what}")
+    raise AssertionError(f"timed out after {seconds}s waiting for {what}")
 
 
 async def _send_until_terminal(
