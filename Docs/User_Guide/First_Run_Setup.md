@@ -511,8 +511,11 @@ Nothing is written to `[transcription]` unless you chose something in this run.
 On a re-run, even after a restart, the step starts from what config.toml
 saved: a saved Parakeet model has its language and precision preselected and
 reads "Already your default: …", a configured transcribe.cpp GGUF says so, and
-picking a different model warns that installing or activating it will replace
-your default.
+picking a different model or precision warns that installing or activating it
+will replace your default. On a first run the step names the dictation engine
+your new config.toml already uses (picked for this computer: parakeet-mlx or
+lightning-whisper-mlx on a Mac that has them, otherwise faster-whisper), since
+installing Parakeet here replaces it.
 
 The Appearance step lists themes by name with their tone ("Default dark",
 "Nord · dark"), offers **Startup animation: Off / Short (2 s) / Full**,
@@ -665,10 +668,12 @@ same when it cannot record that setup is finished; exiting then means setup
 opens again the next time chatbook starts.
 
 Skipping or exiting a first-run setup lands on Console, with its **Get
-started** card, and later launches open Console too. **Skip setup** also
-records the Summary's default answer to the online model-list question (off),
-so skipping never raises "Check model lists online?" afterwards; turn the
-check on any time in Settings.
+started** card. After **Skip setup**, later launches open Console too. **Exit
+setup** leaves setup unfinished, so when it saved where you were, the next
+launch opens Home and asks "Continue setup?". **Skip setup** also records the
+Summary's default answer to the online model-list question (off), so skipping
+never raises "Check model lists online?" afterwards; turn the check on any
+time in Settings.
 
 Choosing **OmniVoice** shows a local panel instead of the endpoint fields: it
 tells you if the `omnivoice_tts` engine is missing, installs the 1.1 GB model
