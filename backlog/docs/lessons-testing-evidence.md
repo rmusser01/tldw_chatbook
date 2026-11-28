@@ -55,6 +55,18 @@ gh run view <run-id> --json jobs --jq '.jobs[].steps[] | select(.conclusion=="sk
 
 **What to do.** When the code a strict xfail tracks changes, run the node with `--runxfail` and read which assertion fails. XFAIL in the summary does not say it is the tracked one: `raises=AssertionError` also accepts a helper's internal check and every stale pin inside the node. This is the second incident of the trap in "`xfail(strict=True, raises=AssertionError)` accepts a broken precondition as the expected failure" (TASK-33621.13, 2026-09-30). That entry's remedy would have turned both failures here red: raise a dedicated exception only at the tracked assertion, and mark `raises=` with it.
 
+## A URL prefix check passed a mutation that probed the wrong port (TASK-34100.5.3.2.2, 2026-11-28)
+
+**Incident.** The mobile-provider tests checked that a phone send's llama.cpp probe went to the profile's server with `url.startswith("http://127.0.0.1:9")`. Mutating the fix (dropping the controller's `provider_config`) sent the probe to the gateway's built-in `DEFAULT_LLAMACPP_BASE_URL`, `http://127.0.0.1:9099`, which also starts with `:9`. So all three cases stayed green while the phone ignored the profile's configured endpoint. A sibling test that compared `{url.split("/v1/")[0]}` to an exact origin caught the same mutation.
+
+**What to do.** Assert a URL's origin by equality, or parse it; never use a string prefix, because a port prefix matches every longer port. Mutate the line the assertion is meant to pin and watch the test go red before you trust it.
+
+## A parallel agent overwrote a scratchpad test runner, and the run went to its worktree (TASK-34100.5.3.2.2, 2026-11-28)
+
+**Incident.** In a workflow that ran several implementer agents at once, an isolated pytest runner was written to the session scratchpad as `pt.sh`. Minutes later another group's agent wrote its own `pt.sh` there, which `cd`s into `wiz-g02-entry-exit`. The next run printed "file or directory not found" and "no tests ran", because it had run in the other group's worktree. Nothing was written there. But a test path that existed in both trees would have "passed" against the other branch's code.
+
+**What to do.** Keep runners and their outputs in a directory only your group uses (for example `homes/<gid>-tests/`), with group-prefixed names. Have the runner check that `pwd` is your worktree before it starts pytest. When a result matters, check that the run's `ACTUAL_PROJECT_ROOT` log line names your worktree.
+
 ## Ubuntu 24.04's Python 3.12.3 warns about `?1` placeholders that 3.12.4+ and 3.14 accept (TASK-42581, 2026-11-26)
 
 **Incident.** Round 27's Linux check (ubuntu:24.04, Python 3.12.3) logged about 468 `DeprecationWarning: Binding 1 ('?1') is a named parameter ... Starting with Python 3.14 an sqlite3.ProgrammingError will be raised`. TASK-42581 was filed as a 3.14 failure on the warning's own word. Measured: `SELECT ?1, ?1` bound to `(1,)` under `-W error::DeprecationWarning` warns on 3.12.3, but is accepted on 3.12.11, 3.13.13 and 3.14.7. CPython gh-117995 (3.12.4) stopped treating `?NNN` as named. Only `:name`, `@name` or `$name` bound to a sequence raises on 3.14. The new red test could not go red locally: it was red only in the 3.12.3 container.
