@@ -1920,6 +1920,7 @@ class ConsolePromptQueueCoordinator:
             authorization = QueueGenerationAuthorization(
                 self, session_id, _key=_AUTHORIZATION_KEY
             )
+            held_rollback = None
             try:
                 queued_result = await self._submit_queued(
                     claim.prompt,
@@ -1932,6 +1933,11 @@ class ConsolePromptQueueCoordinator:
                 raise
             finally:
                 chain.current_entry_id = None
+                # TASK-33620.1.21: a held echo's rollback belongs to this claim.
+                held_rollback, chain.held_rollback_epoch = (
+                    chain.held_rollback_epoch,
+                    None,
+                )
             accepted = chain.accepted_live_turn
             chain.accepted_live_turn = False
             status = self._terminal_status(session_id, queued_result)
@@ -1966,18 +1972,22 @@ class ConsolePromptQueueCoordinator:
                         continue
                 # A stop that landed after the check above: the controller
                 # refused the turn before acceptance. Back to the head, held.
-                held = await self._emergency_stop_holds()
-                rollback, chain.held_rollback_epoch = chain.held_rollback_epoch, None
+                # Its handed-over echo rollback proves the stop refused it
+                # (TASK-33620.1.21); otherwise read the stop.
+                stop_refused = (
+                    held_rollback is not None or await self._emergency_stop_holds()
+                )
                 self._return_claim(
                     session_id,
                     claim.prompt.entry_id,
                     PromptQueuePauseReason.EMERGENCY_STOP
-                    if held
+                    if stop_refused
                     else PromptQueuePauseReason.DISPATCH_REFUSED,
                 )
-                if held:
+                if stop_refused:
                     self._emergency_stop_paused.add(session_id)
-                    self._adopt_held_rollback(session_id, rollback)
+                    self._adopt_held_rollback(session_id, held_rollback)
+                    await self._resume_if_stop_cleared(session_id)
                 return
             self._retire_machine_entry(claim.prompt.entry_id)
             if status not in self._SUCCESS:
@@ -1989,6 +1999,23 @@ class ConsolePromptQueueCoordinator:
                 self._pause_or_finish(session_id, reason, status)
                 return
             await self._stop_then_enqueue(session_id)
+
+    async def _resume_if_stop_cleared(self, session_id: str) -> None:
+        """Drain a chain the stop refused if the stop has cleared since.
+
+        A Clear that lands while the claim is still out (the controller has
+        refused it, the queue has not yet paused) runs before this chain is
+        paused for the stop, so it cannot resume it; this does.
+        """
+        if await self._emergency_stop_holds():
+            return
+        self._emergency_stop_paused.discard(session_id)
+        snapshot = self.registry.snapshot(session_id)
+        if (
+            snapshot.mode is PromptQueueMode.PAUSED
+            and snapshot.pause_reason is PromptQueuePauseReason.EMERGENCY_STOP
+        ):
+            await self.resume_and_drain(session_id)
 
     def _adopt_held_rollback(self, session_id, rollback) -> None:
         """Adopt exactly the refused echo's epoch change (TASK-33620.1.21).

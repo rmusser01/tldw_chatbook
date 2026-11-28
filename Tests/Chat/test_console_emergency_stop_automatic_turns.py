@@ -104,7 +104,9 @@ class _StopOnSecondResolve(SequencedGateway):
 async def test_queued_prompts_stay_queued_during_a_stop_and_drain_after_clear(
     when, second
 ):
-    gateway = SequencedGateway() if when == "before_the_drain" else _StopOnSecondResolve()
+    gateway = (
+        SequencedGateway() if when == "before_the_drain" else _StopOnSecondResolve()
+    )
     controller, store, session_id = _arm_controller(gateway)
     chain = asyncio.create_task(
         controller.run_prompt_chain("one", session_id=session_id)
@@ -195,6 +197,131 @@ async def test_an_edit_while_the_queue_is_held_still_asks_for_review_after_clear
         await asyncio.gather(chain, return_exceptions=True)
 
 
+async def test_a_clear_during_the_post_refusal_read_still_drains_by_itself(
+    monkeypatch,
+):
+    """The controller's refusal proves the stop refused the turn. A Clear that
+    lands while the queue reads the stop after that refusal must not turn it
+    into an ordinary refusal needing a manual Resume and review."""
+    gateway = _StopOnSecondResolve()
+    controller, store, session_id = _arm_controller(gateway)
+    coordinator = controller.prompt_queue_coordinator
+    reads: list[int] = []
+    holds = coordinator._emergency_stop_holds
+
+    async def clear_during_the_post_refusal_read():
+        reads.append(1)
+        if len(reads) == 2:  # the read after the controller refused "two"
+            _clear_stop()
+        return await holds()
+
+    monkeypatch.setattr(
+        coordinator, "_emergency_stop_holds", clear_during_the_post_refusal_read
+    )
+    chain = asyncio.create_task(
+        controller.run_prompt_chain("one", session_id=session_id)
+    )
+    try:
+        await asyncio.wait_for(gateway.started[0].wait(), 5)
+        await _queue(controller, session_id, "two")
+        gateway.release[0].set()
+
+        await asyncio.wait_for(gateway.started[1].wait(), 5)
+        gateway.release[1].set()
+        for _ in range(500):
+            if controller.prompt_queue_registry.snapshot(session_id).total_count == 0:
+                break
+            await asyncio.sleep(0.01)
+
+        assert gateway.user_turns == ["one", "two"]
+        assert _user_texts(store, session_id) == ["one", "two"]
+        assert _user_texts(store, session_id, "failed") == []
+    finally:
+        _release_all(gateway)
+        await asyncio.gather(chain, return_exceptions=True)
+
+
+async def test_a_rollback_acknowledged_for_one_claim_does_not_carry_to_the_next(
+    monkeypatch,
+):
+    """A held echo's rollback belongs to the one claim it was acknowledged for.
+
+    The only way one drain reaches a later claim after a refused one is a
+    refused machine follow-up, which the drain retires and moves past
+    (``continue``); the next entry's ordinary refusal must not read as the
+    stop's. (A resume starts a new chain, so nothing else carries over.)"""
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
+
+    gateway = SequencedGateway()
+    controller, _store, session_id = _arm_controller(gateway)
+    coordinator = controller.prompt_queue_coordinator
+    attempts: list[str] = []
+
+    async def submit(prompt, *, session_id, entry_id, authorization):
+        attempts.append(entry_id)
+        if len(attempts) == 1:
+            # The first entry stands in for a machine follow-up refused by the
+            # stop after its claim: its echo rollback is acknowledged.
+            coordinator._machine_entries[entry_id] = (None,) * 7
+            before = coordinator.registry.snapshot(session_id).expected_context_epoch
+            coordinator.acknowledge_held_rollback(session_id, entry_id, before, before)
+        return ConsoleSubmitResult(False, False, "Provider is not ready.")
+
+    monkeypatch.setattr(coordinator, "_submit_queued", submit)
+    chain = asyncio.create_task(
+        controller.run_prompt_chain("one", session_id=session_id)
+    )
+    try:
+        await asyncio.wait_for(gateway.started[0].wait(), 5)
+        await _queue(controller, session_id, "two")
+        await _queue(controller, session_id, "three")
+        gateway.release[0].set()
+        await asyncio.wait_for(chain, 5)
+
+        assert len(attempts) == 2, attempts
+        snapshot = controller.prompt_queue_registry.snapshot(session_id)
+        assert snapshot.waiting_count == 1
+        assert snapshot.pause_reason.value == "dispatch_refused", (
+            "a stale rollback made an ordinary refusal read as the stop's"
+        )
+    finally:
+        _release_all(gateway)
+        await asyncio.gather(chain, return_exceptions=True)
+
+
+def test_a_held_queued_echo_stays_while_a_commit_owns_its_preparation(monkeypatch):
+    """``_abandon_preparation`` declines while a durable commit owns the
+    preparation (``cancel_preparation`` returns None). Then the echo belongs to
+    that commit: it is not removed, and the queue gets no rollback to adopt
+    (the console_native_commit precedent)."""
+    from types import SimpleNamespace
+
+    controller, store, session_id = _arm_controller(SequencedGateway())
+    echo = store.append_message(
+        session_id, role=ConsoleMessageRole.USER, content="two", persist=False
+    )
+    preparation = SimpleNamespace(
+        preparation_id="prep-1", transient_user_message_id=echo.id
+    )
+    monkeypatch.setattr(controller, "_abandon_preparation", lambda _id: None)
+    monkeypatch.setattr(controller, "_preparation_by_id", lambda _id: preparation)
+    acknowledged: list[tuple] = []
+    monkeypatch.setattr(
+        controller.prompt_queue_coordinator,
+        "acknowledge_held_rollback",
+        lambda *args: acknowledged.append(args),
+    )
+
+    controller._release_queued_echo_held_by_stop(
+        session_id, echo, preparation, "entry-1", "Chat 1", None
+    )
+
+    assert store.get_message(echo.id).content == "two", (
+        "the committing echo was removed"
+    )
+    assert acknowledged == []
+
+
 async def test_resuming_a_queue_while_the_stop_still_holds_pauses_it_again():
     gateway = SequencedGateway()
     controller, _store, session_id = _arm_controller(gateway)
@@ -268,9 +395,7 @@ def test_a_cancelled_send_writes_its_run_state_unless_its_handler_owns_it(
     validating = ConsoleRunState(ConsoleRunStatus.VALIDATING, "Validating provider.")
     controller._set_run_state(validating, session_id=session_id)
 
-    controller._release_send_cancelled_before_acceptance(
-        session_id, None, None, origin
-    )
+    controller._release_send_cancelled_before_acceptance(session_id, None, None, origin)
 
     state = controller.run_state_for(session_id)
     if writes:
@@ -331,7 +456,9 @@ async def test_a_goal_iteration_due_during_a_stop_pauses_its_goal(
         assert saved.status == "paused"
         assert saved.pause_reason == "iteration_emergency_stop"
         assert saved.iteration_count == before.iteration_count
-        assert saved.accounting.used == before.accounting.used, "an iteration was charged"
+        assert saved.accounting.used == before.accounting.used, (
+            "an iteration was charged"
+        )
         if when == "before_the_goal_check":
             assert _goal_attempts(runs, goal.id) == 0, "an attempt was prepared"
 
@@ -450,7 +577,9 @@ def _record_compaction(controller, monkeypatch) -> list[bool]:
         passes.append(micro)
         return True, "Compacted."
 
-    monkeypatch.setattr(controller._compaction_preflight, "compact_context_now", compact)
+    monkeypatch.setattr(
+        controller._compaction_preflight, "compact_context_now", compact
+    )
     return passes
 
 
