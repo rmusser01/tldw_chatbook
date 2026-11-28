@@ -168,10 +168,18 @@ def _refuse_first_trace_reservation(monkeypatch):
     return calls
 
 
-async def test_send_without_capture_after_a_trace_pause_injects_the_context(
+async def test_send_without_capture_after_a_trace_pause_keeps_the_context_withheld(
     tmp_path, monkeypatch
 ):
-    """The mode the send dispatches with decides, not the mode it started with."""
+    """A turn whose hook ran under Capture On keeps its context withheld throughout.
+
+    Send without capture after a trace pause dispatches with capture off, but
+    the notice row already says the context was not sent and the checkpoint
+    already says the turn is reconstructable. Re-adding the context then made
+    both false: a later Retry rebuilt the turn without it (2026-11-28 review).
+    """
+    import json as _json
+
     calls = _refuse_first_trace_reservation(monkeypatch)
     async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
         hooks = ContextHooks()
@@ -179,17 +187,32 @@ async def test_send_without_capture_after_a_trace_pause_injects_the_context(
         paused = await app.controller.submit_draft("Hello", session_id=app.session.id)
         assert calls and not app.http_payloads, "the trace pause did not happen"
         assert paused.preparation_id
+        seen = []
+        stream = app.gateway.stream_chat
+
+        def observed(*args, **kwargs):
+            row = (
+                app.db.get_connection()
+                .execute(
+                    "SELECT reconstructability_json FROM console_dispatch_checkpoints"
+                )
+                .fetchone()
+            )
+            seen.append(_json.loads(row["reconstructability_json"]))
+            return stream(*args, **kwargs)
+
+        monkeypatch.setattr(app.gateway, "stream_chat", observed)
 
         resumed = await app.controller.send_without_capture(paused.preparation_id)
 
         assert resumed.accepted, resumed.visible_copy
         assert app.controller.run_state.status.value == "completed"
         assert len(hooks.fired) == 1, "the hook must not run twice"
-        sent = _sent(app.http_payloads[-1])
-        assert sent.index(HOOK_CONTEXT) == sent.index("Hello") + 1
-        # The notice row was published before the pause and cannot be edited
-        # while the dispatch is pending; its wording stays true.
+        assert app.http_payloads, "Send without capture never reached the provider"
+        assert all(HOOK_CONTEXT not in str(payload) for payload in app.http_payloads)
         assert _hook_rows(app) == [NOTICE]
+        assert seen, "no dispatch checkpoint was observed"
+        assert seen[-1]["evidence_reconstructable"] is True
 
 
 @pytest.mark.parametrize("capture_enabled", [True, False], ids=["withheld", "sent"])

@@ -372,7 +372,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-25: re-measured after rebasing onto dev 2959b48314 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28777 -> 28780.
     # 2026-11-26: re-measured after rebasing onto dev 5dcba48401 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28780 -> 28789.
     # 2026-11-28: re-measured after rebasing onto dev 2df861ec7d (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28881 -> 28923.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28923,
+    # 2026-11-28: re-measured to the exact line count after the withheld hook context re-add was reversed (TASK-33620.1.18.1.6; owner rule: exact): 28923 -> 28899.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28899,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +

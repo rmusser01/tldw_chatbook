@@ -460,8 +460,8 @@ from tldw_chatbook.Agents.builtin_tool_gate import (
 #: (environment -> config.toml -> default, like every other setting).
 INTERRUPT_BELL_ENV_VAR = "TLDW_CONSOLE_INTERRUPT_BELL"
 # Shown in the hook row in place of a UserPromptSubmit hook's context while
-# Capture is On; the context is not sent (owner ruling 2026-11-26). Worded to
-# stay true if the send then dispatches without capture and sends it after all.
+# Capture is On; the context is not sent for that turn, even if it then goes
+# out with Send without capture (owner ruling 2026-11-26; TASK-33620.1.18.1.6).
 HOOK_CONTEXT_WITHHELD_NOTICE = (
     "Hook context not sent while Capture is On. Turn Capture Off to send hook context."
 )
@@ -3007,9 +3007,6 @@ class _DurablePostcommitContinuation:
     #: persisted any citation provenance from `a26cdafd8` onward.
     terminal_citation_finalizer: TerminalCitationFinalizer | None = None
     hook_context: str = field(default="", repr=False)
-    #: The context the Capture On gate kept out of the request; a dispatch that
-    #: runs Capture Off after all (Send without capture) still sends it.
-    withheld_hook_context: str = field(default="", repr=False)
     hook_handoff: Any | None = field(default=None, repr=False, compare=False)
     hook_continuation: bool = False
     machine_followup: bool = False
@@ -11250,7 +11247,8 @@ class ConsoleChatController:
             raise
         # This await remains before acceptance. A refusal or cancellation must
         # release the exact optimistic echo and preparation, preserving custody.
-        hook_context = withheld_hook_context = ""
+        hook_context = ""
+        hook_context_withheld = False
         if origin is ConsoleSubmissionOrigin.MANUAL:
             try:
                 outcome = await self._legacy_submission_hook_input(
@@ -11303,8 +11301,9 @@ class ConsoleChatController:
         if hook_context and capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON:
             # Trace capture cannot yet own a turn carrying the hook's provider-only
             # row (TASK-33620.1.18.1.6/.9): withhold it, and say so in its row.
-            # A send that later dispatches Capture Off sends it after all.
-            withheld_hook_context, hook_context = hook_context, HOOK_CONTEXT_WITHHELD_NOTICE
+            # The whole turn keeps it withheld, including Send without capture
+            # after a trace pause: the row stays true and recovery stays exact.
+            hook_context, hook_context_withheld = HOOK_CONTEXT_WITHHELD_NOTICE, True
         elif hook_context:
             # Freeze the model-visible half before either acceptance path seals
             # its request. The SYSTEM audit row is excluded from future history.
@@ -11389,7 +11388,7 @@ class ConsoleChatController:
                 committed_context_epoch=committed_context_epoch,
                 custody_acceptance_hook=custody_acceptance_hook,
                 hook_context=hook_context,
-                withheld_hook_context=withheld_hook_context,
+                hook_context_withheld=hook_context_withheld,
                 chat_start_authorization=chat_start_authorization,
                 **({
                     "_require_mixin_current": require_mixin_current,
@@ -12561,7 +12560,7 @@ class ConsoleChatController:
         committed_context_epoch: int,
         custody_acceptance_hook: Callable[[], None] | None,
         hook_context: str = "",
-        withheld_hook_context: str = "",
+        hook_context_withheld: bool = False,
         _require_mixin_current: Callable[[], None] | None = None,
         _mixin_observation_revision: int | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
@@ -12569,7 +12568,7 @@ class ConsoleChatController:
         """Commit one durable owner, then enter its idempotent effect chain."""
         from .console_native_commit import _controller_accept_durable_turn
 
-        return await _controller_accept_durable_turn(self, session=session, preparation=preparation, preparation_outcome=preparation_outcome, prepared_continuation=prepared_continuation, echoed_user=echoed_user, staged_title=staged_title, staged_attachments=staged_attachments, resolution=resolution, provider_messages=provider_messages, trace_source_messages=trace_source_messages, prefill=prefill, prefill_from_one_shot=prefill_from_one_shot, one_shot_prefill_revision=one_shot_prefill_revision, skill_bindings=skill_bindings, skill_bundle_block=skill_bundle_block, citation_repair_contract=citation_repair_contract, terminal_citation_finalizer=terminal_citation_finalizer, turn_context=turn_context, origin=origin, queue_entry_id=queue_entry_id, committed_context_epoch=committed_context_epoch, custody_acceptance_hook=custody_acceptance_hook, hook_context=hook_context, withheld_hook_context=withheld_hook_context, chat_start_authorization=chat_start_authorization, _require_mixin_current=_require_mixin_current, _mixin_observation_revision=_mixin_observation_revision)
+        return await _controller_accept_durable_turn(self, session=session, preparation=preparation, preparation_outcome=preparation_outcome, prepared_continuation=prepared_continuation, echoed_user=echoed_user, staged_title=staged_title, staged_attachments=staged_attachments, resolution=resolution, provider_messages=provider_messages, trace_source_messages=trace_source_messages, prefill=prefill, prefill_from_one_shot=prefill_from_one_shot, one_shot_prefill_revision=one_shot_prefill_revision, skill_bindings=skill_bindings, skill_bundle_block=skill_bundle_block, citation_repair_contract=citation_repair_contract, terminal_citation_finalizer=terminal_citation_finalizer, turn_context=turn_context, origin=origin, queue_entry_id=queue_entry_id, committed_context_epoch=committed_context_epoch, custody_acceptance_hook=custody_acceptance_hook, hook_context=hook_context, hook_context_withheld=hook_context_withheld, chat_start_authorization=chat_start_authorization, _require_mixin_current=_require_mixin_current, _mixin_observation_revision=_mixin_observation_revision)
 
     def _postcommit_stopped_by_close(
         self,
@@ -12654,13 +12653,6 @@ class ConsoleChatController:
         commit = continuation.commit
         fingerprint = continuation.fingerprint
         session_id = continuation.session_id
-        # The mode this resume dispatches with decides the withheld hook context:
-        # Send without capture sends it, as any Capture Off send does.
-        sends_withheld_context = bool(
-            continuation.withheld_hook_context
-            and (capture_mode_override or continuation.trace_capture_mode)
-            is not ConsoleTraceCaptureMode.CAPTURE_ON
-        )
         from .console_pre_provider_stop import AcceptedStopAuthority
 
         stop_authority = AcceptedStopAuthority(self, session_id)
@@ -12780,11 +12772,7 @@ class ConsoleChatController:
                     self.store.append_message(
                         session_id,
                         role=ConsoleMessageRole.SYSTEM,
-                        content=(
-                            continuation.withheld_hook_context
-                            if sends_withheld_context
-                            else continuation.hook_context
-                        ),
+                        content=continuation.hook_context,
                         metadata=MessageMetadata(origin=MESSAGE_ORIGIN_HOOK),
                         message_id=audit_id,
                     )
@@ -13209,18 +13197,6 @@ class ConsoleChatController:
                 # The trace-call handler below pauses with the transcript card;
                 # nothing was reserved, so its Cancel can end the send.
                 raise TraceCallPersistenceError(reservation_status="not_established")
-            provider_messages = continuation.provider_messages
-            if sends_withheld_context:
-                provider_messages = [
-                    *provider_messages,
-                    {
-                        "role": ConsoleMessageRole.USER.value,
-                        "content": continuation.withheld_hook_context,
-                    },
-                ]
-                # A row already published says the context was withheld while
-                # Capture was On, which stays true; it cannot be edited here,
-                # because branches are frozen while the dispatch is pending.
             bind_trace_owner = getattr(
                 self.provider_gateway, "_bind_trace_preparation", None
             )
@@ -13240,7 +13216,7 @@ class ConsoleChatController:
                 lambda: self._stream_assistant_response(
                     route=ConsoleRequestRoute.FRESH,
                     resolution=continuation.resolution,
-                    provider_messages=provider_messages,
+                    provider_messages=continuation.provider_messages,
                     assistant_message_id=assistant.id,
                     prefill=continuation.prefill,
                     prefill_from_one_shot=continuation.prefill_from_one_shot,
