@@ -52,5 +52,6 @@ I deleted the six dead rows, following the coordinator's ruling: delete rather t
 - **AC#2, against dev cf788f548e (run.sh, `-n 4`).** I ran the same file set at head and at base: `Tests/Local_Ingestion/test_ingest_import_weight.py`, `Tests/RAG/simplified`, four `Tests/RAG` files, `Tests/RAG_Search`, two Library rag files and `Tests/test_config_hot_reload.py`.
   - Head: 914 passed and 194 failed, plus 2 errors.
   - Base: 913 passed and 194 failed, plus 2 errors.
-  - The failing ids are identical, mostly `RecoveryRequired: raw_source_selection_changed`. The one extra pass at head is the new guard.
+  - The failing ids are identical; about 188 of the 196 stop on `RecoveryRequired: raw_source_selection_changed`. The one extra pass at head is the new guard.
+  - Unmasked A/B: with `@private_profile_test` temporarily on 49 of them (`test_rag_service_basic.py`, store errors, search signature, scope filtering, fusion knobs), 46 passed and 3 failed on each side, with the same ids. Sync tests that call `asyncio.run` also needed a thread wrapper. The other 147 were not unmasked.
 - **Files:** `tldw_chatbook/RAG_Search/simplified/rag_service.py`, `Tests/Architecture/test_module_size_ratchet.py`, `Tests/Local_Ingestion/test_ingest_import_weight.py`.
