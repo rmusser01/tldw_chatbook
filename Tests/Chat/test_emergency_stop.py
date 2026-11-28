@@ -107,6 +107,37 @@ def test_an_undecodable_file_logs_its_error_type_not_its_bytes(tmp_path: Path):
     assert "PRIVATE-REASON" not in lines[0] and "\\xff" not in lines[0]
 
 
+def test_an_unreadable_stop_file_warns_once_per_change(tmp_path: Path):
+    """The held view re-reads the stop every few seconds; an unreadable or
+    corrupt file warns when its failure starts or changes, not on every read."""
+    from loguru import logger
+
+    path = tmp_path / "estop.json"
+    lines: list[str] = []
+    sink = logger.add(lambda message: lines.append(str(message)), level="WARNING")
+    try:
+        path.write_text("{ not json")
+        for _ in range(3):
+            assert read_emergency_stop(path).active is True
+        assert len(lines) == 1 and "corrupt" in lines[0]
+
+        path.unlink()
+        path.mkdir()  # unreadable now: a different failure
+        for _ in range(3):
+            assert read_emergency_stop(path).active is True
+        assert len(lines) == 2 and "read failed" in lines[1]
+
+        path.rmdir()
+        set_emergency_stop(path, reason="fine")
+        assert read_emergency_stop(path).reason == "fine"  # a good read resets
+        path.unlink()
+        path.mkdir()  # the same failure as before, after a good read
+        read_emergency_stop(path)
+        assert len(lines) == 3 and "read failed" in lines[2]
+    finally:
+        logger.remove(sink)
+
+
 def test_an_unavailable_stop_does_not_offer_clear():
     """Clearing writes to the same unreachable folder, so it is not offered."""
     from tldw_chatbook import emergency_stop

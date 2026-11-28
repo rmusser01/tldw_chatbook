@@ -297,3 +297,42 @@ async def test_the_held_poll_reads_only_while_held_and_stops_on_unmount(
     settled = len(reads)
     await asyncio.sleep(0.15)
     assert len(reads) == settled, "the stop was polled after unmount"
+
+
+async def test_the_held_poll_survives_a_failed_read_and_keeps_polling(
+    monkeypatch,
+) -> None:
+    """An exception from a poll step is logged (its type only, once while it
+    repeats) and the poll goes on: it still notices a stop cleared elsewhere."""
+    from loguru import logger
+
+    from tldw_chatbook import emergency_stop
+
+    monkeypatch.setattr(emergency_stop_hold, "HELD_POLL_SECONDS", 0.02)
+    path = emergency_stop.default_emergency_stop_path()
+    set_emergency_stop(path, reason="held here")
+    screen = _Screen()
+    resumed = _resume_spies(screen)
+    original = emergency_stop_hold.refresh
+    calls: list[int] = []
+
+    async def failing_once(target):
+        calls.append(1)
+        if len(calls) <= 3:
+            raise RuntimeError("private detail /Users/someone/data")
+        return await original(target)
+
+    monkeypatch.setattr(emergency_stop_hold, "refresh", failing_once)
+    lines: list[str] = []
+    sink = logger.add(lambda message: lines.append(str(message)), level="DEBUG")
+    try:
+        emergency_stop_hold.note_state(screen, path, read_emergency_stop(path))
+        assert await _until(lambda: len(calls) >= 4), "the poll died"
+        emergency_stop.clear_emergency_stop(path)
+        assert await _until(lambda: resumed == ["queue", "wake"]), resumed
+    finally:
+        logger.remove(sink)
+
+    failed = [line for line in lines if "emergency-stop poll" in line]
+    assert len(failed) == 1 and "RuntimeError" in failed[0]
+    assert "private detail" not in failed[0]

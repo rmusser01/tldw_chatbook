@@ -123,11 +123,23 @@ async def _poll_while_held(screen: Any) -> None:
     Each read is ``refresh``'s worker-thread read; a clear it sees runs the
     same held-to-clear transition as this Console's own Clear.
     """
+    failure = None
     while True:
         await asyncio.sleep(HELD_POLL_SECONDS)
         if not screen.is_mounted or not held(screen):
             return
-        await refresh(screen)
+        try:
+            await refresh(screen)
+        except Exception as exc:  # noqa: BLE001 -- one failed step never ends the poll
+            if type(exc).__name__ != failure:
+                failure = type(exc).__name__
+                # The type only: an error's message may name a path.
+                logger.warning(
+                    "emergency-stop poll step failed (error_type={}); still polling",
+                    failure,
+                )
+        else:
+            failure = None
 
 
 #: TASK-33620.1.1: resumes in flight, kept until they finish.
