@@ -270,7 +270,6 @@ def test_every_rag_service_setting_has_a_reader() -> None:
     the setting.
     """
     import ast
-    import re
 
     package = REPO_ROOT / "tldw_chatbook"
     service = package / "RAG_Search" / "simplified" / "rag_service.py"
@@ -281,9 +280,26 @@ def test_every_rag_service_setting_has_a_reader() -> None:
         and any(getattr(t, "id", None) == "_RAG_SERVICE_CONSTANTS" for t in node.targets)
     )
     names = {key.value for key in table.keys}
-    source = "\n".join(p.read_text(encoding="utf-8") for p in package.rglob("*.py"))
-    read = set(re.findall(r"_rag_const\(\s*[\"']([A-Z0-9_]+)[\"']", source))
-    read |= set(re.findall(r"\brag_service\.([A-Z0-9_]+)\b", source))
+    # AST, not a regex over the text: a comment or docstring naming a setting
+    # is not a read.
+    read: set[str] = set()
+    for path in package.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "_rag_const"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
+                read.add(node.args[0].value)
+            elif isinstance(node, ast.Attribute):
+                base = node.value
+                if (isinstance(base, ast.Name) and base.id == "rag_service") or (
+                    isinstance(base, ast.Attribute) and base.attr == "rag_service"
+                ):
+                    read.add(node.attr)
     assert names and not names - read, (
         f"[rag.service] settings nothing reads: {sorted(names - read)}. Read each "
         "where it tunes the code, or delete its row and any docs that mention it."

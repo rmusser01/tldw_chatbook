@@ -38,16 +38,13 @@ reaches beyond the region's own DOM stays on the screen; screen-side
 ``query_one`` into a region's ids crosses the compound-widget boundary
 transparently), these all stay on ``ChatScreen`` and keep working unmodified:
 
-- ``_sync_native_console_transcript`` (124 lines) — the transcript's render
-  pump. Every DOM write it makes is region-local, but its body also reads
-  and MUTATES three other clusters' state (``_console_original_attempt_
-  previews`` — owned by ``ConsoleMessageController`` since task 1;
-  ``_console_image_preparing`` — the image-generation cluster;
-  ``_console_citation_counts`` — the citation cluster), dispatches the
-  ``console-image-prep`` worker, and calls ``_sync_console_transcript_
-  guidance`` (which reaches ``#console-setup-modal``, outside this region).
-  A region that mutated three sibling clusters' mutable state through
-  accessor callables would be a controller wearing a region's clothes.
+- ``_project_native_console_transcript`` — the projection itself. Its
+  cross-cluster state (``_console_original_attempt_previews``,
+  ``_console_image_preparing``, ``_console_citation_counts``) and its
+  ``console-image-prep`` worker stay with the screen, as does
+  ``_sync_console_transcript_guidance``. Only the entry point moved:
+  ``sync_console_transcript`` below (TASK-38725), which ``ChatScreen`` binds as
+  ``_sync_native_console_transcript``.
 - ``_native_console_transcript_fingerprint`` — pure, no DOM, sole caller is
   the method above.
 - ``_start_console_transcript_sync_timer`` / ``_stop_...`` — named for the

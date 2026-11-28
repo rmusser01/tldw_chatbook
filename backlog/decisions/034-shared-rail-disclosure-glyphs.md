@@ -84,9 +84,9 @@ Reconsider if a third category of shared glyph appears.
 
 ## Amendment (2026-11-28, TASK-38728) — the glyphs are defined in `Utils/Utils.py`
 
-The owner ruled on 2026-11-28:
+The owner was asked on 2026-11-28 whether this ADR may be amended to move the two constants, and chose the option "Amend ADR-034 (Recommended)":
 
-> ADR-034 is amended. The owner chose "Amend ADR-034": move `GLYPH_EXPANDED` and `GLYPH_COLLAPSED` to a kernel-level module (under `Utils/`) that both `Widgets/destination_rail.py` and `Chat/console_glyphs.py` import.
+> Move GLYPH_EXPANDED and GLYPH_COLLAPSED to a kernel-level module (under Utils/) that both files import. ADR-034 keeps one definition, its identity assertion, and no Chat import in destination_rail. The layer allowlist row goes, and Chat stops loading Textual through the glyphs.
 
 **Why.** The layer map that the 2026-10-25 architecture review introduced (`Docs/Architecture/layer-map.md`, TASK-36942.3) ranks `Chat/` as domain and `Widgets/` as presentation. That makes this ADR's `Chat/console_glyphs.py` → `Widgets/destination_rail.py` import an upward import, frozen as a row in `Tests/Architecture/layer_direction_allowlist.tsv`, not "the healthy direction" the first Consequence calls it. It also made every importer of `console_glyphs` load Textual: importing `Chat/console_environment_state.py` loaded 135 `textual` modules for two string constants.
 
@@ -101,4 +101,4 @@ The owner ruled on 2026-11-28:
 - The identity assertion stays, and now also covers the new home: `console_glyphs.GLYPH_EXPANDED is destination_rail.GLYPH_EXPANDED is Utils.GLYPH_EXPANDED` (`Tests/UI/test_destination_rail.py`).
 - `destination_rail` still has no Chat import.
 
-The rejected "neutral third module" alternative objected to adding a module for two constants. This amendment adds none, because it uses an existing one. `Tests/Architecture/test_layer_direction.py::test_console_environment_state_imports_without_textual` pins the result.
+The rejected "neutral third module" alternative had two objections. It added a module for two constants; this amendment adds none, because it uses an existing one. And it left `destination_rail` not owning the constants it alone renders; by the owner's ruling it no longer owns them, and it is also not the only renderer (`console_inspector_section.py`, `console_workspace_context.py` and `UI/Evals/library_rail.py` render them too). `Tests/Architecture/test_layer_direction.py::test_console_environment_state_imports_without_textual` pins the result.
