@@ -3,7 +3,7 @@ id: TASK-26837
 title: >-
   Provider setup can report a successful connection test yet write no
   api_settings block
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-08-31 20:05'
@@ -23,9 +23,9 @@ During the 2026-08-30 Console review a first-run setup completed for a local pro
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Completing the provider step for a local provider writes an api_settings entry that can reach that provider
-- [ ] #2 A successful connection test cannot be followed by a summary reporting the same provider as unconfigured
-- [ ] #3 The conditions under which provider commit is skipped are covered by a test
+- [x] #1 Completing the provider step for a local provider writes an api_settings entry that can reach that provider
+- [x] #2 A successful connection test cannot be followed by a summary reporting the same provider as unconfigured
+- [x] #3 The conditions under which provider commit is skipped are covered by a test
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -51,3 +51,19 @@ Renumbered to 26837 (next free after sweeping all refs; max was 26836).
 This is the fourth such collision for this review's tasks in two days -- the
 backlog CLI mints against the local checkout only, so a branch that sits open
 across other merges will keep losing the race.
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Closed by TASK-34100.7 AC#1 (group g01, 2026-11-28, branch `fix/task-34100.7-model-skip-keeps-key`).
+
+**Root cause (the commit path, examined).** The Provider step only stages the connection in memory. The first write happened in `ModelStep.commit`, whose skip-safe branch returned `(True, "")` with nothing saved when no model was chosen. A passed connection test followed by Next on Model therefore wrote no `api_settings` block. The Summary then read the template's `chat_defaults` provider and blamed the user ('✗ Provider — no credentials or saved endpoint').
+
+**Fix.** That branch now saves the staged connection on its own: a credential-only `ProviderSetupMutation` (endpoint, credential, `provider_setup.confirmed`; no `chat_defaults` and no model key), behind a confirm. The details are in TASK-34100.7's notes.
+
+**Evidence.**
+- AC#1/#2: `Tests/Wizards/test_first_run_model_skip_keeps_key.py::test_a_skip_after_a_passed_test_saves_the_server_and_names_the_model` runs a passed Test connection, a skip, `api_settings.llama_cpp.api_url` set to the tested endpoint, `chat_defaults` unchanged, and a Summary reading "✓ Provider — llama.cpp (connection saved)". It is red on base 2df861ec7d.
+- Live against a real llama-server on 127.0.0.1:8182: Test connection passed ("✓ Connected — llama.cpp returned 2 models"), the skip saved `api_url = http://127.0.0.1:8182`, and the Summary showed the provider as saved (`setup-wizard-ux-qa/evidence/g01v6-repick-llama/03`, `10`, `12`).
+- AC#3: `test_the_model_commit_writes_nothing_the_connection_or_both` pins each condition on real config. Nothing is staged: nothing is written. A connection and no model: the connection alone. A connection and a model: the connection and the default. It is red on base.
+- One state still writes nothing, on purpose: leaving setup after Provider and before Model (finish later, Esc, quit). The finish-later message says the connection "is staged only in this wizard and has not been saved", and the checkpoint never keeps secrets.
+<!-- SECTION:NOTES:END -->

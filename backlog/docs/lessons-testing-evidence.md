@@ -169,6 +169,18 @@ It was not a one-off shape. Of the 76 PRs merged into dev under that policy (202
 
 **What to do.** Before writing "hang", read the last ten lines of the run's event or progress file and compare them with a passing run's: a failure followed by silence is a different defect from a slow step, and it points at the code between the last two events. And treat a module's test pin as a way to select a rule on the platform that has it, not as a way to try the rule elsewhere: grep the feature's platform conditions (`os.name`, `sys.platform`, capability helpers) first, because the proofs written beside it assume them.
 
+## A CAS precondition captured before your own write refuses your next write (TASK-34100.2.5, 2026-11-28)
+
+**Incident.** In first-run setup, pick model A, go to the Summary, go Back and pick B: B was refused with "Connection settings changed" and A stayed the default. A spy on `ExpectedProviderSetupState._matches_snapshot` showed why. B's write was bound to the precondition captured when the models were listed, before A was saved: model state `(None, 'openai', 'gpt-5.6-terra')` and the template endpoint, against config `('model-a', 'llama_cpp', 'model-a')` and the typed endpoint. The wizard's own first write read as a change made in another window. Voice and Protect's writes in between changed none of the observed fields.
+
+**What to do.** After each write, keep the postcondition the write produced (project the exact mutation onto its snapshot), keyed by the same identity, and check a later write whose precondition is older than that against it. Keep a negative control that an outside change after your write still refuses, and prove it can fail: with the baseline override mutated to drop the check, `test_an_outside_change_after_the_wizards_save_still_refuses_the_repick` went red.
+
+## A long button label passed every headless test and was cut off at 80x24 (TASK-34100.7, 2026-11-28)
+
+**Incident.** The Model skip confirm's tests (160x52, real stylesheet) all passed. The first live capture at 80x24 showed the Skip button as "Skip — keep the key, no default mod": `ConfirmationDialog`'s 60-column frame leaves about 54 columns for both buttons, and a `Horizontal` clips rather than wraps.
+
+**What to do.** For a dialog with a long label, assert the label's painted text (`_compositor.render_strips()`) at 80x24 with the app stylesheet loaded, and check that it fails without the fix (`test_the_skip_label_is_painted_whole_at_80x24` failed against the bundle without the new rule).
+
 ## A red that dev shares in an earlier step skips the step your PR breaks (TASK-42659, 2026-11-27)
 
 **Incident.** PR #3781 (TASK-42517) classified a 31st voice-promotion locator in b40d12adb3 and left the perf gate's pins at 30. Its own Perf Guard run (45733242633) was red, but at "Run boot budget ratchets": 689 app modules against a limit of 688, the same assertion dev b534feabd3 already failed (run 45726512388). The job stops at its first failing step, so "Run Console tab-publication and voice gates" never ran on the PR that broke it. PR #3785 fixed the boot budget in the same stack, and the first dev run after the merges (45755430693, dev 6e41919880) went red one step later, at `assert 31 == 30`. That red was still on dev cf788f548e on 2026-11-28. While it stood, the keystroke census, the storage-unit ratchet and the compact-setup gates did not run on dev or on any pull request that inherited the pin. Before the fix (#3799), they ran only on #3345 and #3771, which each repaired the pin on their own branch, with two different splits of the gate's 1,000 rows (50/36 and 38/37). Dev stayed red.
