@@ -9,7 +9,7 @@ PR 3804 (TASK-38716, TASK-42413) measured the PR Fast Lane and the recovered sui
 | # | Lane | Where it stands | Recommended | Needs |
 | --- | --- | --- | --- | --- |
 | 1 | `PR Fast Lane (admission-sensitive 4)`, TASK-42779 | One real cap hit (PR 3345's branch). On today's list the slowest of 99 runner draws needs 38.6 of 35 minutes (1 of the 99 modelled jobs over; about 3 in 100 by a fitted tail). Median 27.7, was 24.9 until 2026-11-27 | **Chosen 2026-11-28, applied here:** move `Tests/Chat/test_workflow_planning_native.py` (315 s, 20% of the lane) into Console P0 `admission-sensitive 2`: slowest 31.2, 3.8 under, median 22.5 | No runner, no limit. PR 3345 already makes this exact move |
-| 2 | Console P0 `admission-sensitive`, TASK-42533 AC #1 | 72 jobs on the split list: median 24.4, slowest 29.7, 5.3 under. AC #1 asks 8. Its "34.2 max" was a job on the unsplit list | Move three wrapped-collaborator files (235 s) to another Console P0 profile: slowest 24.8, 10.2 under. Lane 4's move now fills `admission-sensitive 2`, so the destination is `restore` or a job of its own | No runner, no limit (a job of its own: +1 runner) |
+| 2 | Console P0 `admission-sensitive`, TASK-42652 | TASK-42533, which split it, is Done: its AC #1 covers the first 10 PR runs after the split (slowest 8.2 under). All 72 jobs on the split list: median 24.4, slowest 29.7, 5.3 under. Its "34.2 max" was a job on the unsplit list | Nothing here: TASK-42652 balances the two profiles | None |
 | 3 | Managed plugin qualification, macOS, TASK-41519 | Median 25.0, p90 28.7, max 29.6 of 30. 2 real cap hits of 57, both PR 3345. Not a required check | Cap 30 to 40 | A limit. No runner |
 | 4 | `PR Fast Lane (admission-sensitive 3)`, `(2)`, `(1)` | Slowest 32.2, 30.3, 28.3 of 35 (2.8, 4.7, 6.7 under). No cap hit in any | Nothing now. The next file goes to a lane with room | None |
 | 5 | UI Fast Lane shards 4 and 20 (TASK-39144) | 2 real cap hits in 3,641 jobs. Shard 4 runs median 16.1, max 19.4 of 20. A replay of five full runs carries 16.2 and 16.1 pytest minutes on shards 4 and 20 at their slowest, against a median of 11.9 | `scripts/ui_lane_shard_replay.py --rebalance 13.0`: 14 swaps, every shard at 12.9 or less (the census header's target for 5 minutes under the cap) | No runner, no limit; a 58-line census change and a full CI run. PR 3345 also edits the census |
@@ -80,7 +80,9 @@ Options (82 jobs of branches other than PR 3345; adding its 17 jobs moves the me
 - The split is the only option that meets the 8-minute margin for lane 4. Cost: one more runner per PR (dev's tip counts 36 concurrent test runners, 37 with perf-guard; PR 3804's new job, the owner's pick of 2026-11-28, makes it 37 and 38; this one would make it 38 and 39, against the account ceiling of 40 in ADR-103), about 1.5 more runner-minutes a run, a verdict step in the aggregate and the `Tests/CI` job pins, and a full CI run to prove it.
 - xdist was not measured: no Linux host here, and the lane notes pin a serial file order (TASK-32873's bootstrap-profile rule). TASK-42628's four workers are for `Tests/CI` only.
 
-## Console P0 `admission-sensitive` (TASK-42533 AC #1)
+## Console P0 `admission-sensitive` (TASK-42652)
+
+TASK-42533 split this profile and is Done (PR 3810, 2026-11-28): its AC #1 covers the first 10 PR runs after the split, and their slowest ended 8.2 minutes under the cap. An earlier version of this note read the criterion over every later run and called it unmet; that was a misreading. The figures below are the wider window's, kept for TASK-42652, which balances the two profiles.
 
 Over 99 jobs since 11-26 (72 on the split list): median 23.4, p90 26.2, slowest modelled 29.6 (5.4 under); observed on the list 24.4 / 26.3 / 29.7. The profile's `test_console_failed_call_retry_ownership.py` (589 s, 210 tests) is 43% of it; TASK-42525 put it last in the head (round 26, 2026-11-24 to 25), expecting the head to reach 24 to 27 of 35. The profile it was split from, `admission-sensitive 2`, has room.
 
@@ -91,7 +93,7 @@ Over 99 jobs since 11-26 (72 on the split list): median 23.4, p90 26.2, slowest 
 | three wrapped-collaborator files (235 s) to another profile | 0 | 19.6 | 22.0 | 24.8 | 10.2 | 0 |
 | the retry file (589 s) in a job of its own | +1 | 14.0 and 10.8 | 15.6 and 12.0 | 17.6 and 13.5 | 17.4 and 21.5 | 0 |
 
-Destinations, from the same method: `admission-sensitive 2` takes 235 s to 24.8 (10.2 under), 315 s (lane 4's file) to 26.3 (8.7 under), **both to 31.0 (4.0 under)**. It can hold one of the two moves at the 8-minute margin, not both: lane 4's move was chosen on 2026-11-28 and is applied, so this task's three files now need `restore` or a job of their own. `restore` is a job-level estimate (about 24 with 235 s, 10 under): its four files are pinned as the restore selectors plus the traced actions file. The rule that a sandboxed target may not follow a bootstrap-profile one holds in every destination.
+Destinations for work moved out of this profile, from the same method: `admission-sensitive 2` takes 235 s to 24.8 (10.2 under), 315 s (lane 4's file) to 26.3 (8.7 under), **both to 31.0 (4.0 under)**. It can hold one of the two at an 8-minute margin, not both, and lane 4's move was chosen on 2026-11-28 and is applied, so TASK-42652 has to count that file. `restore` is a job-level estimate (about 24 with 235 s, 10 under): its four files are pinned as the restore selectors plus the traced actions file. The rule that a sandboxed target may not follow a bootstrap-profile one holds in every destination.
 
 ## Other lanes
 
