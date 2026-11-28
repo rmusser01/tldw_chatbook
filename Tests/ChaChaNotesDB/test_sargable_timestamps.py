@@ -66,6 +66,7 @@ ISOFFSET_TS = "2026-10-01T09:30:00.350+00:00"
 CANONICAL_TS = "2026-10-01T09:30:00.350Z"
 
 V78 = 78  # schema version this branch shipped before ADR-224's migration
+V79 = 79  # the version ADR-224's migration stamps
 
 
 @contextmanager
@@ -310,6 +311,18 @@ def reopen_migrated(facts: dict[str, Any]) -> CharactersRAGDB:
     return CharactersRAGDB(str(facts["path"]), client_id="audit")
 
 
+@contextmanager
+def reopen_at_v79(facts: dict[str, Any]) -> Iterator[CharactersRAGDB]:
+    """Open the seeded v78 fixture running ONLY the v78->v79 step.
+
+    Pins of the resulting schema (its version, triggers, indexes) belong
+    here, not on ``reopen_migrated``: later migrations own the head state
+    and rewrite it (v84->v85 redefined ``conversations_sync_update``).
+    """
+    with chachanotes_db_at_version(facts["path"], V79, client_id="audit") as db:
+        yield db
+
+
 # ---------------------------------------------------------------------------
 # 15b/15c -- the v78 -> v79 normalization migration on mixed-format data
 # ---------------------------------------------------------------------------
@@ -359,25 +372,17 @@ class TestV78ToV79Migration:
         assert stored["future-space"] == "2027-01-01T00:00:00.000Z"
         assert all(v is None or CANONICAL_RE.match(v) for v in stored.values()), stored
 
-    def test_schema_version_is_80_after_migration(self, tmp_path: Path) -> None:
+    def test_migration_stamps_version_79(self, tmp_path: Path) -> None:
         facts = seed_mixed_v78_db(tmp_path)
-        db = reopen_migrated(facts)
-        try:
-            assert (
-                db._get_db_version(db.get_connection())
-                == CharactersRAGDB._CURRENT_SCHEMA_VERSION
-                == 80
-            )
-        finally:
-            db.close_connection()
+        with reopen_at_v79(facts) as db:
+            assert db._get_db_version(db.get_connection()) == V79
 
-    def test_fresh_install_reaches_80_with_the_new_indexes(
-        self, tmp_path: Path
-    ) -> None:
-        db = CharactersRAGDB(":memory:", "fresh-80")
-        try:
+    def test_fresh_chain_to_79_creates_the_new_indexes(self, tmp_path: Path) -> None:
+        with chachanotes_db_at_version(
+            tmp_path / "fresh-79.db", V79, client_id="fresh-79"
+        ) as db:
             conn = db.get_connection()
-            assert db._get_db_version(conn) == 80
+            assert db._get_db_version(conn) == V79
             names = {
                 row[0]
                 for row in conn.execute(
@@ -391,8 +396,6 @@ class TestV78ToV79Migration:
             }
             assert "idx_conv_char_lm" in names
             assert "idx_character_cards_visible_name" in names
-        finally:
-            db.close_connection()
 
     def test_conversation_ordering_golden_preserved(self, tmp_path: Path) -> None:
         facts = seed_mixed_v78_db(tmp_path)
@@ -455,8 +458,7 @@ class TestV78ToV79Migration:
 
     def test_migration_is_idempotent(self, tmp_path: Path) -> None:
         facts = seed_mixed_v78_db(tmp_path)
-        db = reopen_migrated(facts)
-        try:
+        with reopen_at_v79(facts) as db:
             conn = db.get_connection()
             # Sorted-line equivalence, not literal dump equality: DROP +
             # CREATE of the sync trigger legitimately REORDERS sqlite_master
@@ -472,21 +474,27 @@ class TestV78ToV79Migration:
                 conn.execute(statement)
             conn.commit()
             after = sorted("\n".join(conn.iterdump()).splitlines())
-        finally:
-            db.close_connection()
         assert before == after
 
     def test_migration_persists_across_reopen(self, tmp_path: Path) -> None:
         facts = seed_mixed_v78_db(tmp_path)
-        db = reopen_migrated(facts)
-        db.close_connection()
-        db = CharactersRAGDB(str(facts["path"]), client_id="audit")
-        try:
-            assert db._get_db_version(db.get_connection()) == 80
-            rows = db.get_conversations_for_character(1, limit=10)
-            assert [row["id"] for row in rows] == facts["conv_golden"]
-        finally:
-            db.close_connection()
+        with reopen_at_v79(facts):
+            pass
+        # Read the closed file raw: reopening through CharactersRAGDB would
+        # rerun a step that never committed and hide the loss.
+        with sqlite3.connect(str(facts["path"])) as raw:
+            version = raw.execute(
+                "SELECT version FROM db_schema_version WHERE schema_name = ?",
+                (CharactersRAGDB._SCHEMA_NAME,),
+            ).fetchone()[0]
+            values = [
+                row[0]
+                for row in raw.execute(
+                    "SELECT CAST(last_modified AS TEXT) FROM conversations"
+                )
+            ]
+        assert version == V79
+        assert values and all(CANONICAL_RE.match(v) for v in values), values
 
     def test_migration_emits_no_spurious_sync_events(self, tmp_path: Path) -> None:
         """A storage-format change is not a content change: the
