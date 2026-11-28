@@ -1171,7 +1171,11 @@ _BUDGETS: dict[str, int] = {
     # Model skip's credential-only save, its confirm and Review-to-Model
     # route, and TASK-34100.2.5's re-pick baseline live in the container's
     # provider commit (copy and Summary rows are in first_run_model_skip.py).
-    "tldw_chatbook/UI/Wizards/FirstRunSetupWizard.py": 3225,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.7 review r1 +21 --
+    # the skip's save armed on the write guard, a Claude sign-in with nothing
+    # to write, the checkpoint rule and the skip confirm's own cancel focus;
+    # 3,225 -> 3,246, exact.
+    "tldw_chatbook/UI/Wizards/FirstRunSetupWizard.py": 3246,
     # TASK-34100.1: the step modules the split left at 1,000 lines or more
     # are pinned at their exact size, so the split cannot regrow a god module
     # a step at a time: Provider, Speech, Voice (moved out by TASK-33921) and
