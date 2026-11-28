@@ -14,16 +14,16 @@ from textual.widgets import Button, Select, Static
 from tldw_chatbook.Agents.goal_models import RecoveryResolution
 
 
-
 #: Pause reasons said in plain language; any other renders its code with
 #: underscores as spaces. TASK-33620.1.1 (owner decision 2026-11-26, WAIT FOR
 #: RESUME): a goal the emergency stop paused stays paused after Clear.
 PAUSE_REASON_LABELS = {
     "iteration_emergency_stop": (
-        "Paused by the emergency stop. It stays paused after the stop is "
-        "cleared; choose Resume to continue."
+        "Paused by the emergency stop. After the stop is cleared, choose "
+        "Resume to continue."
     ),
 }
+
 
 class ConsoleGoalStatus(ModalScreen[None]):
     BINDINGS = (("escape", "close", "Close"),)
