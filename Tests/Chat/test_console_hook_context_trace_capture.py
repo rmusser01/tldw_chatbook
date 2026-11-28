@@ -23,7 +23,9 @@ from tldw_chatbook.Chat.message_metadata import MESSAGE_ORIGIN_HOOK
 pytestmark = pytest.mark.bootstrap_profile
 
 HOOK_CONTEXT = "HOOK_CONTEXT_42: the user's lucky number is 7."
-NOTICE = "Hook context not sent: Capture is On. Turn Capture Off to send hook context."
+NOTICE = (
+    "Hook context not sent while Capture is On. Turn Capture Off to send hook context."
+)
 
 
 class ContextHooks:
@@ -147,3 +149,114 @@ async def test_a_blocking_prompt_hook_still_blocks_under_capture(tmp_path, monke
         assert result.visible_copy == "Blocked by hook: policy"
         assert hooks.fired == [("UserPromptSubmit", "Hello")]
         assert not app.http_payloads, "a blocked send reached the provider"
+
+
+def _refuse_first_trace_reservation(monkeypatch):
+    """Make the first Capture-On reservation fail, as a real trace pause does."""
+    from tldw_chatbook.Chat.console_trace_runtime import ConsoleTraceBoundaryFactory
+
+    original = ConsoleTraceBoundaryFactory.__call__
+    calls = []
+
+    def refuse_once(self, *args, **kwargs):
+        calls.append(None)
+        if len(calls) == 1:
+            raise ValueError("trace_provenance_unavailable")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ConsoleTraceBoundaryFactory, "__call__", refuse_once)
+    return calls
+
+
+async def test_send_without_capture_after_a_trace_pause_injects_the_context(
+    tmp_path, monkeypatch
+):
+    """The mode the send dispatches with decides, not the mode it started with."""
+    calls = _refuse_first_trace_reservation(monkeypatch)
+    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+        hooks = ContextHooks()
+        app.controller._ensure_run_hooks = hooks
+        paused = await app.controller.submit_draft("Hello", session_id=app.session.id)
+        assert calls and not app.http_payloads, "the trace pause did not happen"
+        assert paused.preparation_id
+
+        resumed = await app.controller.send_without_capture(paused.preparation_id)
+
+        assert resumed.accepted, resumed.visible_copy
+        assert app.controller.run_state.status.value == "completed"
+        assert len(hooks.fired) == 1, "the hook must not run twice"
+        sent = _sent(app.http_payloads[-1])
+        assert sent.index(HOOK_CONTEXT) == sent.index("Hello") + 1
+        # The notice row was published before the pause and cannot be edited
+        # while the dispatch is pending; its wording stays true.
+        assert _hook_rows(app) == [NOTICE]
+
+
+@pytest.mark.parametrize("capture_enabled", [True, False], ids=["withheld", "sent"])
+async def test_checkpoint_reconstructability_follows_the_injected_context(
+    tmp_path, monkeypatch, capture_enabled
+):
+    import json as _json
+
+    async with _project_console(
+        tmp_path, monkeypatch, source_name="NOTES.md", capture_enabled=capture_enabled
+    ) as app:
+        app.controller._ensure_run_hooks = ContextHooks()
+        seen = []
+        stream = app.gateway.stream_chat
+
+        def observed(*args, **kwargs):
+            row = (
+                app.db.get_connection()
+                .execute(
+                    "SELECT reconstructability_json FROM console_dispatch_checkpoints"
+                )
+                .fetchone()
+            )
+            seen.append(_json.loads(row["reconstructability_json"]))
+            return stream(*args, **kwargs)
+
+        monkeypatch.setattr(app.gateway, "stream_chat", observed)
+        result = await app.controller.submit_draft("Hello", session_id=app.session.id)
+
+        assert result.accepted
+        assert app.controller.run_state.status.value == "completed"
+        assert seen, "no dispatch checkpoint was observed"
+        # Only context that actually rides the request makes it unreconstructable.
+        assert seen[0]["evidence_reconstructable"] is capture_enabled
+
+
+async def test_the_dispatching_mode_wins_over_a_capture_flip_during_the_hook(
+    tmp_path, monkeypatch
+):
+    """Capture turned Off while the hook runs: this send still dispatches On."""
+    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+        controller = app.controller
+
+        class FlippingHooks(ContextHooks):
+            async def fire_async(self, event, **kwargs):
+                controller.set_next_trace_privacy(
+                    app.session.id,
+                    capture_enabled=False,
+                    pii_redaction_enabled=False,
+                    expected_policy_revision=controller.capture_policy_snapshot(
+                        app.session.id
+                    ).policy_revision,
+                )
+                return await super().fire_async(event, **kwargs)
+
+        controller._ensure_run_hooks = FlippingHooks()
+        result = await controller.submit_draft("Hello", session_id=app.session.id)
+
+        assert result.accepted
+        assert controller.run_state.status.value == "completed", app.reservation_errors
+        assert all(HOOK_CONTEXT not in str(payload) for payload in app.http_payloads)
+        assert _hook_rows(app) == [NOTICE]
+        user = next(
+            message
+            for message in app.store.messages_for_session(app.session.id)
+            if message.content == "Hello"
+        )
+        assert ConsoleTraceNativeReader(app.db).read_calls(user.persisted_message_id), (
+            "the send did not dispatch with Capture On"
+        )

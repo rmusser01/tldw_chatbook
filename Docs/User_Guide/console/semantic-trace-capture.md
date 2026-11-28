@@ -30,9 +30,12 @@ Console Behavior**, or press **c** in a live Trace to choose **Next send**,
 **This conversation**, or **Global default**. Capture Off affects future calls
 and does not delete existing trace history.
 
-While Capture is On, a `UserPromptSubmit` run hook's injected context is not
-sent. The hook still runs, and its row in the transcript says the context was
-not sent (see [Run hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points)).
+While Capture is On, a new send does not send a `UserPromptSubmit` run hook's
+injected context. The hook still runs, and its row in the transcript says the
+context was not sent. Actions that send with capture off, including **Send
+without capture**, include it. See
+[Run hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points)
+for which message actions do.
 
 A temporary chat records no traces. Its sends go to the provider with Capture
 Off and never stop to ask, and the status strip shows **Temporary · not saved ·
