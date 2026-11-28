@@ -95,11 +95,15 @@ from typing import Any
 
 from textual.app import ComposeResult
 from textual.containers import Vertical
+from textual.css.query import QueryError
 from textual.widget import Widget
 
 from ...Utils.ui_responsiveness import heap_freeze_epoch, heap_refreezer
 from ...Widgets.Console import ConsoleTranscript
-from ...Widgets.Console.console_background_effect import active_console_transcript
+from ...Widgets.Console.console_background_effect import (
+    ConsoleTranscriptSurface,
+    active_console_transcript,
+)
 from .frame import frame_console_region
 
 
@@ -284,6 +288,38 @@ async def prepare_change_review_projection(
     if torn_down(screen) or not await projection.prepare():
         return False
     return not torn_down(screen)
+
+
+async def sync_console_transcript(
+    screen: Any, *, force: bool = False
+) -> bool | None:
+    """Project a prepared view. False means live work or teardown deferred it."""
+    from tldw_chatbook.UI.Screens.chat_screen import (
+        ChatScreen, _console_screen_is_torn_down,
+    )
+
+    if not await prepare_change_review_projection(screen, _console_screen_is_torn_down):
+        return False
+    try:
+        surface = screen.query_one(
+            "#console-transcript-surface", ConsoleTranscriptSurface
+        )
+    except QueryError:
+        surface = None
+    if isinstance(surface, ConsoleTranscriptSurface):
+        return await surface.project(screen, force=force)
+    else:
+        transcript = active_console_transcript(screen)
+        acknowledge = await ChatScreen._project_native_console_transcript(
+            screen, transcript, force=force
+        )
+        if transcript is not None:
+            if acknowledge is not None:
+                acknowledge()
+            screen._sync_console_transcript_guidance()
+            screen._last_native_transcript_session_id = (
+                screen._ensure_console_chat_store().active_session_id
+            )
 
 
 @dataclass(frozen=True)

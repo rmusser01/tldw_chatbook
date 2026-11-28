@@ -182,6 +182,7 @@ from ..Console_Modules.transcript import (
     note_console_conversation_painted,
     request_console_heap_refreeze,
     request_transcript_sync as _request_transcript_sync,
+    sync_console_transcript,
 )
 from ..Console_Modules import console_spend_projection as spend
 from ..Console_Modules import inspector_data
@@ -574,7 +575,6 @@ from ...Widgets.Console import (
 from ...Widgets.Console.console_background_effect import (
     acknowledge_console_transcript,
     active_console_transcript,
-    sync_console_transcript,
 )
 from ...Widgets.Console.console_selection_menu import (
     guard_transcript_action,

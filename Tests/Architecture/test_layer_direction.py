@@ -326,8 +326,11 @@ def test_chachanotes_db_imports_no_chat_module() -> None:
     )
 
 
-def _widgets_screen_imports_at_module_level() -> list[str]:
-    """Module-level imports in Widgets/** that target UI/Screens (TASK-36944.8)."""
+def _widgets_screen_imports() -> list[str]:
+    """Imports in Widgets/** that target UI/Screens, at module or function level.
+
+    TASK-36944.8 covered module level; TASK-38725 added function level.
+    """
     found: list[str] = []
     screens = f"{PACKAGE}.UI.Screens"
     for path in sorted((REPO_ROOT / PACKAGE / "Widgets").rglob("*.py")):
@@ -335,7 +338,7 @@ def _widgets_screen_imports_at_module_level() -> list[str]:
         module = ".".join(rel.with_suffix("").parts)
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node, kind in _imports(tree):
-            if kind != "top" or isinstance(node, ast.Call):
+            if kind == "typing" or isinstance(node, ast.Call):
                 continue
             if isinstance(node, ast.Import):
                 targets = [alias.name for alias in node.names]
@@ -353,16 +356,18 @@ def _widgets_screen_imports_at_module_level() -> list[str]:
     return found
 
 
-def test_widgets_import_nothing_from_ui_screens_at_module_level() -> None:
-    """Scope: runtime module-level imports only.
+def test_widgets_import_nothing_from_ui_screens() -> None:
+    """Scope: module-level and function-level imports (TASK-36944.8, TASK-38725).
 
-    ``if TYPE_CHECKING:`` imports, function-local imports and
-    ``importlib.import_module`` calls are out of scope (TASK-36944.8 AC#1).
+    ``if TYPE_CHECKING:`` imports never run and are out of scope, as are
+    ``importlib.import_module`` calls. A function-level import still couples
+    the widget to a screen at call time, so it counts.
     """
-    offenders = _widgets_screen_imports_at_module_level()
+    offenders = _widgets_screen_imports()
     assert not offenders, (
-        "Widgets must not import tldw_chatbook.UI.Screens at module level; move the "
-        "shared state/helpers to a non-Screens package:\n  " + "\n  ".join(offenders)
+        "Widgets must not import tldw_chatbook.UI.Screens, at module or function "
+        "level; move the shared state/helpers to a non-Screens package, or have the "
+        "screen pass them in:\n  " + "\n  ".join(offenders)
     )
 
 

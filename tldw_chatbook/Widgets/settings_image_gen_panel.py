@@ -50,7 +50,7 @@ from typing import Any
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, Collapsible, Input, Select, Static
+from textual.widgets import Button, Checkbox, Collapsible, Input, Select, Static
 
 from tldw_chatbook.Media_Creation.generation_templates import (
     BUILTIN_TEMPLATES,
@@ -394,8 +394,6 @@ class ImageGenSettingsPanel(Vertical):
 
 
 def _draft_values_for_save(panel, values) -> ImageGenDraftValues:
-    from tldw_chatbook.UI.Screens import settings_screen as _owner
-
     backend_fields: dict[str, dict[str, str]] = {}
     cleared_fields: dict[str, list[str]] = {}
     for key, value in values.items():
@@ -413,13 +411,11 @@ def _draft_values_for_save(panel, values) -> ImageGenDraftValues:
     # never staged unless the user actually toggles it).
     enabled_backends = [
         backend_id
-        for backend_id in _owner.IMAGE_GEN_BACKEND_IDS
-        if panel.query_one(
-            f"#settings-imagegen-enabled-{backend_id}", _owner.Checkbox
-        ).value
+        for backend_id in BACKEND_IDS
+        if panel.query_one(f"#settings-imagegen-enabled-{backend_id}", Checkbox).value
     ]
     default_backend_widget_value = panel.query_one(
-        "#settings-imagegen-default_backend", _owner.Select
+        "#settings-imagegen-default_backend", Select
     ).value
     default_backend = (
         default_backend_widget_value
@@ -427,10 +423,10 @@ def _draft_values_for_save(panel, values) -> ImageGenDraftValues:
         else None
     )
     context_llm_enabled = bool(
-        panel.query_one("#settings-imagegen-context_llm_enabled", _owner.Checkbox).value
+        panel.query_one("#settings-imagegen-context_llm_enabled", Checkbox).value
     )
 
-    return _owner.ImageGenDraftValues(
+    return ImageGenDraftValues(
         default_backend=default_backend,
         enabled_backends=enabled_backends,
         default_batch=values.get("default_batch"),

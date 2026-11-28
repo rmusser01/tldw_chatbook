@@ -662,39 +662,6 @@ def active_console_transcript(owner: DOMNode) -> ConsoleTranscript | None:
         return None
 
 
-async def sync_console_transcript(
-    screen: ChatScreen, *, force: bool = False
-) -> bool | None:
-    """Project a prepared view. False means live work or teardown deferred it."""
-    from tldw_chatbook.UI.Console_Modules.transcript import prepare_change_review_projection
-    from tldw_chatbook.UI.Screens.chat_screen import (
-        ChatScreen, _console_screen_is_torn_down,
-    )
-
-    if not await prepare_change_review_projection(screen, _console_screen_is_torn_down):
-        return False
-    try:
-        surface = screen.query_one(
-            "#console-transcript-surface", ConsoleTranscriptSurface
-        )
-    except QueryError:
-        surface = None
-    if isinstance(surface, ConsoleTranscriptSurface):
-        return await surface.project(screen, force=force)
-    else:
-        transcript = active_console_transcript(screen)
-        acknowledge = await ChatScreen._project_native_console_transcript(
-            screen, transcript, force=force
-        )
-        if transcript is not None:
-            if acknowledge is not None:
-                acknowledge()
-            screen._sync_console_transcript_guidance()
-            screen._last_native_transcript_session_id = (
-                screen._ensure_console_chat_store().active_session_id
-            )
-
-
 def acknowledge_console_transcript(
     screen: ChatScreen,
     transcript: ConsoleTranscript,
