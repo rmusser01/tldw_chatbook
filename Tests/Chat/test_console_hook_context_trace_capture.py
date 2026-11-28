@@ -215,6 +215,51 @@ async def test_send_without_capture_after_a_trace_pause_keeps_the_context_withhe
         assert seen[-1]["evidence_reconstructable"] is True
 
 
+async def test_send_without_capture_at_a_temporary_chat_stop_sends_the_context(
+    tmp_path, monkeypatch
+):
+    """A temporary chat's capture stop comes before the hook, so nothing was withheld.
+
+    Send without capture there runs the hook with capture off, which sends its
+    context and shows it in the hook row, as the User Guide says.
+    """
+    from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+
+    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+        hooks = ContextHooks()
+        app.controller._ensure_run_hooks = hooks
+        temporary = app.store.create_session(
+            ephemeral=True,
+            settings=ConsoleSessionSettings(provider="llama_cpp", model="qwen3.7-27b"),
+        )
+        app.controller.set_next_trace_privacy(
+            temporary.id,
+            capture_enabled=True,
+            pii_redaction_enabled=False,
+            expected_policy_revision=app.controller.capture_policy_snapshot(
+                temporary.id
+            ).policy_revision,
+        )
+        paused = await app.controller.submit_draft("Hello", session_id=temporary.id)
+        preparation = app.store.preparation_for_session(temporary.id)
+        assert not paused.accepted and preparation is not None
+        assert hooks.fired == [], "the stop comes before the hook"
+
+        resumed = await app.controller.send_without_capture(preparation.preparation_id)
+
+        assert resumed.accepted, resumed.visible_copy
+        assert app.controller.run_state.status.value == "completed"
+        assert len(hooks.fired) == 1
+        sent = _sent(app.http_payloads[-1])
+        assert sent.index(HOOK_CONTEXT) == sent.index("Hello") + 1
+        rows = [
+            message.content
+            for message in app.store.messages_for_session(temporary.id)
+            if getattr(message.metadata, "origin", None) == MESSAGE_ORIGIN_HOOK
+        ]
+        assert rows == [HOOK_CONTEXT]
+
+
 @pytest.mark.parametrize("capture_enabled", [True, False], ids=["withheld", "sent"])
 async def test_checkpoint_reconstructability_follows_the_injected_context(
     tmp_path, monkeypatch, capture_enabled

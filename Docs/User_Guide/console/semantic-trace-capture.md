@@ -33,8 +33,10 @@ and does not delete existing trace history.
 While Capture is On, a new send does not send a `UserPromptSubmit` run hook's
 injected context. The hook still runs, and its row in the transcript says the
 context was not sent. That holds for the whole turn: **Send without capture**
-after a trace pause does not send it either. Some message actions that always
-send with capture off include it; see
+after a trace capture error does not send it either. A temporary chat's "Trace
+capture needs a saved chat" stop comes before the hook runs, so **Send without
+capture** there sends the context. Some message actions that always send with
+capture off include it too; see
 [Run hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points).
 
 A temporary chat records no traces. Its sends go to the provider with Capture
