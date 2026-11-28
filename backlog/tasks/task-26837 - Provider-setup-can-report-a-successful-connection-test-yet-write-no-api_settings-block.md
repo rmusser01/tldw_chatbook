@@ -3,8 +3,9 @@ id: TASK-26837
 title: >-
   Provider setup can report a successful connection test yet write no
   api_settings block
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-08-31 20:05'
 labels:
   - console
@@ -26,6 +27,15 @@ During the 2026-08-30 Console review a first-run setup completed for a local pro
 - [ ] #2 A successful connection test cannot be followed by a summary reporting the same provider as unconfigured
 - [ ] #3 The conditions under which provider commit is skipped are covered by a test
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Closed by TASK-34100.7 AC#1's credential-only save (group g01, 2026-11-28). The commit path was examined: the Provider step only stages, and the Model step's no-model commit returned skip-safe with nothing written, so a passed connection test could end with no `api_settings` block.
+1. RED: a mounted test drives a local provider (llama.cpp) through a passed Test connection, skips Model and asserts an `api_settings` entry with the tested endpoint, and a Summary that names the provider as saved.
+2. Fix: the shared credential-only save (see TASK-34100.7's plan).
+3. AC#3: one test pins each condition of the Model commit: no staged provider writes nothing; a staged provider with no model writes the connection only; a staged provider with a model writes the connection and the default.
+<!-- SECTION:PLAN:END -->
 
 ## Renumbering
 
