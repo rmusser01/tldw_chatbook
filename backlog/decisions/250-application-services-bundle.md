@@ -1,6 +1,6 @@
 # ADR-250: Application services bundle
 
-Status: Accepted
+Status: Accepted (amended 2026-11-28: section 2 rule 3, the MCP server's SubscriptionsDB; TASK-41046)
 Date: 2026-10-27
 Accepted: 2026-10-27 by the owner, with yes to Q1 to Q5 (see "Owner rulings").
 Related tasks: [TASK-36947.1](<../tasks/task-36947.1 - Record-the-application-services-bundle-decision-as-an-ADR-ADR-036-follow-up.md>) (this record), [TASK-36947.2](<../tasks/task-36947.2 - Application-services-are-built-once-into-a-typed-bundle.md>) (implements it), TASK-36947.3 to TASK-36947.6 (first consumers), [TASK-36947.7](<../tasks/task-36947.7 - The-MCP-server-mobile-service-and-RAG-backfill-open-profile-databases-through-the-shared-factory.md>) (the other roots, Q5)
@@ -233,7 +233,7 @@ The resolver named there is `_LazyWatchlistsDBResolver` (`MCP/local_server_tools
 
 What this changes:
 - **Rule 3 has a named exception.** A database that a second root starts opening still moves into `storage` when that root migrates, except the MCP server's read-only `SubscriptionsDB`. That one is not a `ProfileStorage` field, and no opener constructs it.
-- **Who opens it.** `_LazyWatchlistsDBResolver` opens it on first use with `SubscriptionsDB(get_subscriptions_db_path(), read_only=True)`. The standalone server's provider (`build_server_local_provider`) and the in-app Hub's provider handle (`HubLocalProviderHandle`, built by `build_hub_local_provider`) each hold their own resolver.
+- **Who opens it.** `_LazyWatchlistsDBResolver` opens it on first use with `SubscriptionsDB(get_subscriptions_db_path(), read_only=True)`. The standalone server's provider (`build_server_local_provider`) and each of the in-app Hub's provider handles hold their own resolver. A Hub handle is a `HubLocalProviderHandle`; `_build_hub_local_provider_handle` builds it for both `build_hub_local_provider` and `build_hub_local_inspection_provider`.
 - **Section 6 is unchanged.** The `open_profile_storage` signature, the openers and the MCP row stay as written. The TUI's own `subscriptions_db` stays in the `watchlists` slice under rule 3, as before.
 - **No code change.** The code already follows this rule.
 
