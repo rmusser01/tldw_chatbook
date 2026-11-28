@@ -53,30 +53,55 @@ class EmergencyStopState:
         )
 
 
+#: TASK-33620.1.1: the read failure last warned about, as (path, kind, error
+#: type). A held Console view re-reads the stop every few seconds, so the same
+#: failure warns once, until it changes or a read succeeds.
+_LAST_READ_WARNING: tuple[str, str, str] | None = None
+
+
+def _first_read_failure(path: Path, kind: str, error: BaseException) -> bool:
+    """Whether this read failure differs from the one last warned about."""
+    global _LAST_READ_WARNING
+    key = (str(path), kind, type(error).__name__)
+    if key == _LAST_READ_WARNING:
+        return False
+    _LAST_READ_WARNING = key
+    return True
+
+
+def _read_succeeded() -> None:
+    global _LAST_READ_WARNING
+    _LAST_READ_WARNING = None
+
+
 def read_emergency_stop(path: Path) -> EmergencyStopState:
     """Read the sentinel. FAIL-SAFE: any read/parse error => STOPPED (AC#4)."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError:
+        _read_succeeded()
         return EmergencyStopState(active=False)
     # TASK-33620.1.12: a file that is not UTF-8 is unreadable too; it used to
     # raise out of the send gate and the Console's still_held check.
     # The error type only: a UnicodeDecodeError's repr carries the file's
     # bytes, which hold the reason the user typed.
     except (OSError, UnicodeDecodeError) as exc:
-        logger.warning(
-            f"emergency-stop read failed ({type(exc).__name__}); failing SAFE to stopped"
-        )
+        if _first_read_failure(path, "unreadable", exc):
+            logger.warning(
+                f"emergency-stop read failed ({type(exc).__name__}); failing SAFE to stopped"
+            )
         return EmergencyStopState(active=True, reason="stop state unreadable")
     try:
         raw = json.loads(text)
         if not isinstance(raw, dict):
             raise ValueError("not an object")
     except ValueError as exc:
-        logger.warning(
-            f"emergency-stop file corrupt ({exc!r}); failing SAFE to stopped"
-        )
+        if _first_read_failure(path, "corrupt", exc):
+            logger.warning(
+                f"emergency-stop file corrupt ({exc!r}); failing SAFE to stopped"
+            )
         return EmergencyStopState(active=True, reason="stop state corrupt")
+    _read_succeeded()
     return EmergencyStopState(
         active=bool(raw.get("active", False)),
         reason=str(raw.get("reason", "") or ""),
