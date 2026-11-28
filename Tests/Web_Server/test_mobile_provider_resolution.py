@@ -633,6 +633,39 @@ def test_profile_config_snapshot_is_fenced(monkeypatch: pytest.MonkeyPatch) -> N
     assert mobile_service.profile_config_snapshot() == {}
 
 
+@pytest.mark.parametrize("how", ["in_place", "atomic_replace"])
+def test_profile_config_snapshot_reloads_only_when_the_file_changed(
+    monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Review round r2 (g05v6-r2-F1): an unchanged file is served from the
+    warm cache, and only a changed one is rebuilt.
+
+    The companion reads this snapshot from four gateway sites per send, on
+    the event-loop thread, and a forced rebuild costs ~121 ms cold. So two
+    reads of an unchanged file are the SAME mapping object (no rebuild),
+    and a read after another process wrote the file is a NEW object with
+    the new value. Object identity, not a call counter: wrapping
+    ``config._load_settings_uncached`` breaks its ``_config_participants
+    .guarded`` decorator. Before this test, forcing a rebuild on every
+    read (``changed = True``) kept every test in this file green.
+    """
+    _set_profile({"chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL}})
+    first = mobile_service.profile_config_snapshot()
+    second = mobile_service.profile_config_snapshot()
+    assert first["chat_defaults"]["model"] == _PROFILE_MODEL
+    assert second is first, "an unchanged config file was rebuilt"
+
+    _busy_process_config_readers(monkeypatch)
+    _write_profile_as_another_process(
+        lambda data: data["chat_defaults"].update(model="claude-opus-4-5"),
+        how=how,
+    )
+    after = mobile_service.profile_config_snapshot()
+    assert after is not first, "a changed config file was served from the cache"
+    assert after["chat_defaults"]["model"] == "claude-opus-4-5"
+    assert mobile_service.profile_config_snapshot() is after
+
+
 async def test_the_production_gateway_reads_the_engines_config_reader() -> None:
     """serve.py's gateway and the engine resolve one config: the gateway's
     reader IS ``profile_config_snapshot``, not a private copy of it."""
