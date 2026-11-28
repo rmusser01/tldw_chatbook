@@ -187,3 +187,47 @@ async def test_a_pause_the_stop_cannot_apply_backs_off_and_warns_per_change():
     warned = [line for line in lines if "emergency stop did not apply" in line]
     assert len(warned) == 3, warned
     assert "PermissionError" in warned[0] and "ValueError" in warned[1]
+
+
+async def test_the_driver_resets_a_stale_backoff_once_the_stop_is_clear(monkeypatch):
+    """The driver's stop check: while the stop holds it pauses; once clear it
+    resets the pause backoff, so a later stop starts again from the first
+    delay and warns again (TASK-33620.1.1)."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat import console_workflow_runs
+    from tldw_chatbook.Chat.console_workflow_runs import (
+        ConsoleWorkflowCoordinator,
+        _WorkflowRun,
+    )
+
+    holds = [True, False]
+
+    async def stop_holds():
+        return holds.pop(0)
+
+    monkeypatch.setattr(console_workflow_runs, "_emergency_stop_holds", stop_holds)
+    paused: list[object] = []
+
+    async def pause(run):
+        paused.append(run)
+
+    coordinator = ConsoleWorkflowCoordinator.__new__(ConsoleWorkflowCoordinator)
+    coordinator._pause_for_emergency_stop = pause
+    coordinator.service = SimpleNamespace()
+    run = _WorkflowRun("workflow-1", "session-1", None, None)
+    run.emergency_pause_delay = 8.0
+    run.emergency_pause_failure = "PermissionError"
+
+    assert await coordinator._hold_for_emergency_stop(run) is True
+    assert paused == [run]
+    assert (run.emergency_pause_delay, run.emergency_pause_failure) == (
+        8.0,
+        "PermissionError",
+    )
+
+    assert await coordinator._hold_for_emergency_stop(run) is False
+    assert paused == [run], "a clear stop paused the workflow"
+    assert (run.emergency_pause_delay, run.emergency_pause_failure) == (0.0, None), (
+        "the backoff was not reset once the stop cleared"
+    )
