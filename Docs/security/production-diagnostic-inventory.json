@@ -3263,8 +3263,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 3,
-      "diagnostic_digest": "8276b34cda2bf85deae3",
+      "call_count": 4,
+      "diagnostic_digest": "8dff24abc1a8ca4f5f18",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Console_Modules/emergency_stop_hold.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5350,7 +5350,7 @@
     },
     {
       "call_count": 2,
-      "diagnostic_digest": "bfd83f95f4c3b80dabf5",
+      "diagnostic_digest": "b6864002e373e34c6d5c",
       "owner": "TASK-494",
       "path": "tldw_chatbook/emergency_stop.py",
       "reason": "remaining Chatbook production diagnostic owner"
