@@ -62,13 +62,6 @@ HOLDS_NO_CLIENT = {
     "server_runtime_scope_service.py",
 }
 
-# Dead ``getattr(client, name, None)`` probes for a method TLDWAPIClient never
-# had, by service path. Only that probe shape in that file is excused: a direct
-# call (an AttributeError at runtime) still fails.
-ABSENT_PROBES = {
-    "Research_Interop/server_research_search_service.py": {"run_research_websearch"},
-}
-
 # Builtins that may take the client without calling a method on it.
 INTROSPECTION = {"getattr", "hasattr", "callable", "isinstance"}
 
@@ -305,7 +298,6 @@ class ClientScan:
         return (len(self.names), len(self.attrs), len(self.returners)) != before
 
     def _uses(self) -> set[str]:
-        absent = ABSENT_PROBES.get(self.rel_path, set())
         used: set[str] = set()
         for node in ast.walk(self.tree):
             if isinstance(node, ast.Attribute) and self.is_client(node.value):
@@ -317,8 +309,7 @@ class ClientScan:
                 and len(node.args) >= 2
                 and self.is_client(node.args[0])
             ):
-                names = self._method_names(node.args[1], self._enclosing(node, _SCOPES))
-                used |= names - absent if len(node.args) == 3 else names
+                used |= self._method_names(node.args[1], self._enclosing(node, _SCOPES))
         return used
 
     def _followed(self, node: ast.AST) -> bool:
@@ -503,8 +494,6 @@ def test_exemption_tables_name_real_services() -> None:
     assert SERVICE_FILES, "no server_*_service.py modules found"
     assert set(EXEMPT) <= {p.name for p in SERVICE_FILES}
     assert HOLDS_NO_CLIENT <= set(EXEMPT)
-    paths = {p.relative_to(PACKAGE_DIR).as_posix() for p in SERVICE_FILES}
-    assert set(ABSENT_PROBES) <= paths
 
 
 @pytest.mark.parametrize("path", CLIENT_SERVICES, ids=lambda p: p.name)
