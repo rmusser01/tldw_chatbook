@@ -618,6 +618,10 @@ class _WorkflowRun:
     preparation_returns: list = field(default_factory=list)
     waves: list = field(default_factory=list)
     accounting_error: object = None
+    #: TASK-33620.1.1: the emergency-stop pause's next retry delay and the
+    #: failure it last warned about (0.0 / None while nothing is failing).
+    emergency_pause_delay: float = 0.0
+    emergency_pause_failure: str | None = None
 
 
 @dataclass(eq=False)
@@ -2198,6 +2202,7 @@ class ConsoleWorkflowCoordinator:
                     if await _emergency_stop_holds():
                         await self._pause_for_emergency_stop(run)
                         continue
+                    self._reset_emergency_pause(run)
                     await self._accounting(run, "resume")
                     wave = await run_workflow_wave(
                         run.phase, selected, _retain_waits=True
@@ -2298,15 +2303,20 @@ class ConsoleWorkflowCoordinator:
         if cancellation is not None:
             raise cancellation
 
+    #: TASK-33620.1.1: a stop pause that cannot apply is retried after this
+    #: delay, doubling up to the cap.
+    EMERGENCY_PAUSE_FIRST_DELAY = 1.0
+    EMERGENCY_PAUSE_MAX_DELAY = 30.0
+
     async def _pause_for_emergency_stop(self, run):
         """Pause a running workflow before its next wave (TASK-33620.1.1).
 
         The ordinary Pause, recorded with the reason ``emergency_stop``: work
         already committed returns, nothing new launches. A control already in
-        flight (the user's own Pause or Stop) decides instead.
+        flight (the user's own Pause or Stop) decides instead; a pause that
+        cannot apply is retried with a capped backoff, warning once when the
+        failure starts or changes.
         """
-        import asyncio
-
         from loguru import logger
 
         snapshot = await self.service.call(self.service.get, run.workflow_id)
@@ -2318,15 +2328,37 @@ class ConsoleWorkflowCoordinator:
                 reason=EMERGENCY_STOP_PAUSE_REASON,
             )
         except Exception as error:  # noqa: BLE001 -- the control in flight decides
-            logger.warning(
-                "workflow pause for the emergency stop did not apply (error_type={})",
-                type(error).__name__,
-            )
-        if run.control is None and run.wake is not None:
-            try:
-                await asyncio.wait_for(run.wake.wait(), 1)
-            except TimeoutError:
-                pass
+            failure = type(error).__name__
+            if failure != run.emergency_pause_failure:
+                logger.warning(
+                    "workflow pause for the emergency stop did not apply "
+                    "(error_type={}); retrying with backoff",
+                    failure,
+                )
+                run.emergency_pause_failure = failure
+            delay = run.emergency_pause_delay or self.EMERGENCY_PAUSE_FIRST_DELAY
+            run.emergency_pause_delay = min(delay * 2, self.EMERGENCY_PAUSE_MAX_DELAY)
+            await self._wait_for_control(run, delay)
+            return
+        self._reset_emergency_pause(run)
+
+    @staticmethod
+    def _reset_emergency_pause(run):
+        run.emergency_pause_delay = 0.0
+        run.emergency_pause_failure = None
+
+    @staticmethod
+    async def _wait_for_control(run, delay):
+        """Wait up to ``delay`` seconds, or until a control wakes the driver."""
+        import asyncio
+
+        if run.wake is None:
+            await asyncio.sleep(delay)
+            return
+        try:
+            await asyncio.wait_for(run.wake.wait(), delay)
+        except TimeoutError:
+            pass
 
     def _release(self, run, binding, publication):
         _execution_release_source(self, binding)

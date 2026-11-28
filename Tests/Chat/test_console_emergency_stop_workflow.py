@@ -130,3 +130,60 @@ def test_a_workflow_starts_no_new_work_during_a_stop_and_resumes_after_clear(
         script=Path(__file__).with_name("workflow_coordinator_probe.py").read_text(),
         timeout=60,
     )
+
+
+async def test_a_pause_the_stop_cannot_apply_backs_off_and_warns_per_change():
+    """A workflow pause that cannot apply (a control already in flight, a
+    revision that moved) is retried with a capped backoff, and warns once
+    when the failure starts or changes -- not once a second (TASK-33620.1.1)."""
+    from types import SimpleNamespace
+
+    from loguru import logger
+
+    from tldw_chatbook.Chat.console_workflow_runs import (
+        ConsoleWorkflowCoordinator,
+        _WorkflowRun,
+    )
+
+    outcomes = [PermissionError("pending")] * 7 + [ValueError("revision_conflict")]
+    outcomes += [None, PermissionError("pending")]
+    run = _WorkflowRun("workflow-1", "session-1", None, None)
+
+    async def call(operation, *args):
+        return operation(*args)
+
+    async def control(workflow_id, revision, action, *, reason):
+        assert (action, reason) == ("pause", "emergency_stop")
+        outcome = outcomes.pop(0)
+        if outcome is not None:
+            raise outcome
+        run.control = action
+
+    delays: list[float] = []
+
+    async def wait(_run, delay):
+        delays.append(delay)
+
+    coordinator = ConsoleWorkflowCoordinator.__new__(ConsoleWorkflowCoordinator)
+    coordinator.service = SimpleNamespace(
+        call=call, get=lambda _id: SimpleNamespace(control_revision=1)
+    )
+    coordinator._control = control
+    coordinator._wait_for_control = wait
+    lines: list[str] = []
+    sink = logger.add(lambda message: lines.append(str(message)), level="WARNING")
+    try:
+        for _ in range(8):
+            await coordinator._pause_for_emergency_stop(run)
+        assert delays == [1, 2, 4, 8, 16, 30, 30, 30]
+        await coordinator._pause_for_emergency_stop(run)  # applies
+        assert run.control == "pause"
+        run.control = None
+        await coordinator._pause_for_emergency_stop(run)  # fails again
+    finally:
+        logger.remove(sink)
+
+    assert delays == [1, 2, 4, 8, 16, 30, 30, 30, 1], "the backoff did not reset"
+    warned = [line for line in lines if "emergency stop did not apply" in line]
+    assert len(warned) == 3, warned
+    assert "PermissionError" in warned[0] and "ValueError" in warned[1]
