@@ -1,0 +1,84 @@
+# THROWAWAY MEASUREMENT - never merge. Requested by the owner on 2026-11-28.
+#
+# Question: how much faster is one UI Fast Lane shard on 4 pytest-xdist workers
+# than serially, and do the same tests pass? Shard 2 of 42: a typical one
+# (median 12.3 min and no failure in the runs of 2026-11-27 and 28).
+#
+# Hosted runners differ in speed by about 1.6x, so each job runs BOTH ways on its
+# own runner, and the two jobs use opposite orders so that a warm second run
+# cannot bias the comparison. Same install line and pytest flags as ui-fast-lane;
+# the parallel run adds `-n 4 --dist loadfile` (a file's tests stay together).
+# Runs only on pushes to this branch; nothing else triggers on it.
+name: Trial - UI shard on xdist workers
+
+on:
+  push:
+    branches: [trial/ui-xdist-shard]
+
+permissions:
+  contents: read
+
+jobs:
+  ui-shard:
+    name: UI shard 2 (${{ matrix.order }})
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [serial-first, workers-first]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      # ui-fast-lane's install line, plus pytest-xdist for the parallel run.
+      - name: Install fast-lane dependencies
+        run: python -m pip install -e . pytest pytest-asyncio pytest-timeout packaging aiohttp-jinja2 pytest-xdist
+
+      - name: Describe the runner and list the shard
+        run: |
+          echo "CPUs: $(nproc)"
+          free -g
+          python -c "import pytest, xdist; print('pytest', pytest.__version__, 'xdist', xdist.__version__)"
+          # Shard 2 of 42 (job-index 1), dealt as ui-fast-lane deals it.
+          python scripts/check_ui_pr_gate_census.py --shard 1 42 > "$RUNNER_TEMP/ui-shard.txt"
+          echo "entries: $(wc -l < "$RUNNER_TEMP/ui-shard.txt")"
+          cat "$RUNNER_TEMP/ui-shard.txt"
+          {
+            echo "Runner CPUs: $(nproc). Order in this job: ${{ matrix.order }}."
+            echo
+            echo "| run | wall seconds | pytest exit | pytest summary |"
+            echo "| --- | --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat > "$RUNNER_TEMP/run-shard.sh" <<'EOF'
+          #!/usr/bin/env bash
+          # usage: run-shard.sh serial|workers
+          mode="$1"
+          mapfile -t SHARD < "$RUNNER_TEMP/ui-shard.txt"
+          test "${#SHARD[@]}" -gt 0 || exit 2
+          extra=()
+          if [ "$mode" = workers ]; then extra=(-n 4 --dist loadfile); fi
+          start=$(date +%s)
+          pytest "${SHARD[@]}" "${extra[@]}" \
+            --timeout=180 \
+            --durations=0 --durations-min=0 \
+            --tb=short 2>&1 | tee "$RUNNER_TEMP/$mode.log"
+          code=${PIPESTATUS[0]}
+          seconds=$(( $(date +%s) - start ))
+          summary=$(grep -E '(passed|failed|error).* in [0-9.]+s' "$RUNNER_TEMP/$mode.log" | tail -1)
+          echo "| $mode | $seconds | $code | ${summary//=/} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "TRIAL-RESULT mode=$mode seconds=$seconds exit=$code :: $summary"
+          exit "$code"
+          EOF
+
+      - name: First run
+        run: bash "$RUNNER_TEMP/run-shard.sh" ${{ matrix.order == 'serial-first' && 'serial' || 'workers' }}
+
+      - name: Second run
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/run-shard.sh" ${{ matrix.order == 'serial-first' && 'workers' || 'serial' }}
