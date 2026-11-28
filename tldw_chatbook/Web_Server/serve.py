@@ -714,12 +714,12 @@ def _build_production_mobile_provider_gateway() -> Any:
 
     Production mirror of ``ConsoleRuntime.ensure_provider_gateway``
     (``Chat/console_runtime.py``): the gateway resolves providers through
-    a ``config_provider`` callable over the guarded ``load_settings``
-    path — the same settings source ``create_server`` already trusts via
-    ``get_cli_setting`` — fenced exactly like ``console_runtime``
-    ``_provider_config_for_app``: a load that raises (e.g. the ADR-126
-    ``RecoveryRequired`` fence) yields an empty mapping, so a fenced or
-    unreadable config degrades to a clean provider error surfaced as
+    ``mobile_service.profile_config_snapshot`` — the guarded
+    ``load_settings`` path, fenced like ``console_runtime``
+    ``_provider_config_for_app``, and the same reader the mobile engine
+    takes its sessions' provider/model defaults from (TASK-34100.5.3.2.2),
+    so a phone send is resolved and sent against one config. A fenced or
+    unreadable config degrades to a clean refusal surfaced as
     ``run_failed`` instead of crashing the send path. The trace boundary
     factory is omitted on purpose: the mobile surface owns no trace
     database, and the gateway's normalized-writes gate fails closed
@@ -727,18 +727,10 @@ def _build_production_mobile_provider_gateway() -> Any:
     """
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
     from tldw_chatbook.Chat.console_capture_policy import runtime_capture_policy
-
-    def _config_provider() -> Mapping[str, object]:
-        try:
-            from tldw_chatbook.config import load_settings
-
-            fresh = load_settings()
-        except Exception:  # noqa: BLE001 - fence mirror of _provider_config_for_app
-            return {}
-        return fresh if isinstance(fresh, Mapping) and fresh else {}
+    from .mobile_service import profile_config_snapshot
 
     return ConsoleProviderGateway(
-        config_provider=_config_provider,
+        config_provider=profile_config_snapshot,
         normalized_writes_enabled=lambda: (
             runtime_capture_policy().normalized_writes_enabled
         ),
