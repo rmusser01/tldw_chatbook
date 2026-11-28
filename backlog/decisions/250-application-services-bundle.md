@@ -225,9 +225,11 @@ The owner answered yes to all five questions on 2026-10-27.
 
 Section 2 rule 3 and section 6 disagreed about the MCP server's read-only `SubscriptionsDB`. Rule 3 moved it into `storage` when the MCP root migrated. Section 6 pins an `open_profile_storage` signature with no subscriptions path. TASK-36947.7 migrated the root under section 6 and left the database where it was, which raised the question.
 
-The owner's ruling of 2026-11-28, as recorded for this task:
+The owner was asked on 2026-11-28 which rule wins, and chose the option "Amend rule 3 (Recommended)":
 
-> The owner chose "Amend rule 3". ADR-250 §2 rule 3 is amended so the MCP server's read-only `SubscriptionsDB` is a named exception. It stays with the server's own resolver (`_LazyWatchlistsDBResolver`, `MCP/local_server_tools.py`), which the in-app Hub shares. §6's `open_profile_storage` signature is unchanged.
+> Docs only. ADR-250 records SubscriptionsDB as a named exception that stays with the MCP server's resolver. The code already works this way, and moving it would also touch the Hub.
+
+The resolver named there is `_LazyWatchlistsDBResolver` (`MCP/local_server_tools.py`). Section 6's `open_profile_storage` signature stays as written.
 
 What this changes:
 - **Rule 3 has a named exception.** A database that a second root starts opening still moves into `storage` when that root migrates, except the MCP server's read-only `SubscriptionsDB`. That one is not a `ProfileStorage` field, and no opener constructs it.
