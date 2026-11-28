@@ -949,18 +949,14 @@ class SetupWizardProvider(Provider):
     def handle_setup_wizard_action(self, action_id: str) -> None:
         try:
             if action_id == "run_setup_wizard":
-                from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
-                    FirstRunSetupWizard,
+                from tldw_chatbook.UI.Wizards.setup_entry import (
+                    ORIGIN_PALETTE,
+                    open_setup_wizard,
                 )
 
-                self.app.push_screen(
-                    FirstRunSetupWizard(self.app, rerun=True),
-                    # TASK-31813: a re-run's cancellation must return to
-                    # Settings, not route to the Console.
-                    lambda result: self.app._handle_first_run_wizard_result(
-                        result, cancel_to_console=False
-                    ),
-                )
+                # TASK-34100.10: the one guarded entry. A re-run's cancel stays
+                # put (TASK-31813); a second request says setup is open.
+                open_setup_wizard(self.app, origin=ORIGIN_PALETTE)
         except Exception as e:
             self.app.notify(f"Failed to open setup wizard: {e}", severity="error")
 
