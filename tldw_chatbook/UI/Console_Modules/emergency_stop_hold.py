@@ -36,6 +36,7 @@ from typing import Any
 
 from loguru import logger
 
+from tldw_chatbook import emergency_stop
 from tldw_chatbook.emergency_stop import (
     EmergencyStopState,
     clear_emergency_stop,
@@ -49,13 +50,6 @@ CLEAR_ARGUMENTS = frozenset({"clear", "off", "resume"})
 
 #: What every Console surface says while the stop holds new work.
 HELD_COPY = EmergencyStopState(active=True).visible_copy()
-
-#: A raw command refused while the stop's state cannot be read (review
-#: 2026-11-23): unknown is not "off", and a re-read is under way.
-CHECKING_COPY = (
-    "Checking the emergency stop before running this command; try again in a "
-    "moment. Run /emergency-stop clear if it is on."
-)
 
 #: TASK-33620.1.12: tool calls, hook actions and /research are held too.
 ACTIVATED_NOTICE = (
@@ -185,23 +179,41 @@ def raw_cli_refusal(screen: Any) -> str:
     reads it too, so a stop set elsewhere holds.
 
     Review 2026-11-23: an unknown view is not "off". Until the arrival read
-    lands, or for the whole session when it failed, the path is resolved here
-    (one guarded config read per raw command, recorded once it succeeds). When
-    even that fails the command is refused with ``CHECKING_COPY`` and the
-    arrival read is asked for again, off the UI loop.
+    lands, or for the whole session when it failed, the shared fail-safe
+    reader decides (``emergency_stop.current_emergency_stop``, TASK-33620.1.12:
+    a cached resolved path, then the file), and the arrival read is asked for
+    again so the view learns the path. A stop that cannot be read at all
+    holds with the shared ``STATE_UNAVAILABLE_COPY`` (clearing would write to
+    the same unreachable folder, so it is not offered).
     """
     if held(screen):
         return screen._console_emergency_stop_copy if still_held(screen) else ""
     path = getattr(screen, "_console_emergency_stop_path", None)
     if path is None:
-        try:
-            path = default_emergency_stop_path()
-        except Exception:  # noqa: BLE001 -- unknown holds; ask again off the loop
-            _reread(screen)
-            return CHECKING_COPY
+        state = emergency_stop.current_emergency_stop()  # Fail-safe: doubt holds.
+        _reread(screen)
+        if not state.active:
+            return ""
+        if state.reason == emergency_stop.STATE_UNAVAILABLE_REASON:
+            return emergency_stop.held_copy(state)
+        _show_unresolved_hold(screen)
+        return HELD_COPY
     state = read_emergency_stop(path)  # Never raises: an unreadable file holds.
-    note_state(screen, path, state, announce=True)
+    note_state(screen, path, state)
     return (screen._console_emergency_stop_copy or HELD_COPY) if state.active else ""
+
+
+def _show_unresolved_hold(screen: Any) -> None:
+    """Show an active stop the shared reader found before the view knows its path.
+
+    The view serial is left alone, so the arrival read (in flight, or asked
+    for again) still lands and records the path and state.
+    """
+    if screen._console_emergency_stop_copy == HELD_COPY:
+        return
+    screen._console_emergency_stop_copy = HELD_COPY
+    if screen.is_mounted:
+        screen._sync_console_control_bar()
 
 
 def _reread(screen: Any) -> None:

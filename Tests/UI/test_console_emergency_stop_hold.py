@@ -645,6 +645,19 @@ async def test_a_raw_command_before_the_arrival_read_lands_is_held(
         return arrival()
 
     monkeypatch.setattr(emergency_stop_hold, "_read_default_stop", slow_arrival)
+    # The raw check asks the one shared fail-safe reader (TASK-33620.1.12's
+    # `current_emergency_stop`, a cached resolved path), not a resolution of
+    # its own (2026-11-28 rebase onto PR #3786).
+    from tldw_chatbook import emergency_stop
+
+    shared_reads = []
+    shared = emergency_stop.current_emergency_stop
+
+    def counted():
+        shared_reads.append(1)
+        return shared()
+
+    monkeypatch.setattr(emergency_stop, "current_emergency_stop", counted)
     app, _gateway = _console_app(tmp_path)
     try:
         async with app.run_test(size=(160, 45), notifications=True) as pilot:
@@ -655,6 +668,7 @@ async def test_a_raw_command_before_the_arrival_read_lands_is_held(
                 "a raw command could run before the arrival read landed",
                 refusal,
             )
+            assert shared_reads, "the raw check resolved the stop on its own"
             assert await _until(pilot, lambda: "Held" in _header_status(chat))
     finally:
         gate.set()
@@ -662,13 +676,17 @@ async def test_a_raw_command_before_the_arrival_read_lands_is_held(
 
 
 @pytest.mark.asyncio
+@pytest.mark.emergency_stop_unavailable
 async def test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread(
     tmp_path, monkeypatch, persisted_stop: Path
 ) -> None:
     """Review 2026-11-23 (blocking 1): a failed arrival read left the view
     unknown for the whole session, and every raw command ran. Now a raw
-    command is refused while the stop cannot be read, and the refusal asks
-    for a re-read, which records the stop once it can."""
+    command is refused while the stop cannot be read, with the shared
+    unavailable copy (TASK-33620.1.12: clearing would write to the same
+    unreachable folder, so it is not offered), and the refusal asks for a
+    re-read, which records the stop once it can."""
+    from tldw_chatbook import emergency_stop
     from tldw_chatbook.UI.Console_Modules import emergency_stop_hold
 
     broken = [True]
@@ -681,7 +699,9 @@ async def test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread(
             raise OSError("data folder unavailable")
         return real_path()
 
+    # Both readers fail: the Console's arrival read and the shared reader.
     monkeypatch.setattr(emergency_stop_hold, "default_emergency_stop_path", stop_path)
+    monkeypatch.setattr(emergency_stop, "default_emergency_stop_path", stop_path)
     app, _gateway = _console_app(tmp_path)
     async with app.run_test(size=(160, 45), notifications=True) as pilot:
         chat = await _reach_console(app, pilot, "explore_home")
@@ -690,7 +710,7 @@ async def test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread(
         assert getattr(chat, "_console_emergency_stop_path", None) is None
         refusal = chat._raw_cli._emergency_stop_refusal()
         assert refusal, "a raw command ran while the stop could not be read"
-        assert "emergency stop" in refusal.lower(), refusal
+        assert refusal == emergency_stop.STATE_UNAVAILABLE_COPY, refusal
         broken[0] = False  # The folder is back; the re-read the refusal asked for lands.
         assert await _until(
             pilot,
