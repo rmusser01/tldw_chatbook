@@ -555,7 +555,7 @@ async def test_a_goal_paused_by_the_emergency_stop_says_so_and_waits_for_resume(
     stores, monkeypatch
 ):
     """Owner decision 2026-11-26 (WAIT FOR RESUME): a goal the stop paused stays
-    paused after Clear, labelled "paused by the emergency stop"; the user
+    paused after Clear, and its view says so and to choose Resume; the user
     resumes it, as a workflow is resumed (TASK-33620.1.1)."""
     from Tests.Chat.test_console_goal_scheduling import progress
     from tldw_chatbook import emergency_stop
@@ -577,8 +577,13 @@ async def test_a_goal_paused_by_the_emergency_stop_says_so_and_waits_for_resume(
                     break
                 await pilot.pause(0.02)
             await pilot.pause()
-            reason = str(app.screen.query_one("#goal-reason").render()).lower()
-            assert "paused by the emergency stop" in reason, reason
+            reason = " ".join(
+                str(app.screen.query_one("#goal-reason").render()).split()
+            )
+            assert (
+                "Paused by the emergency stop. After the stop is cleared, "
+                "choose Resume to continue." in reason
+            ), reason
             assert app.screen.query_one("#goal-resume").display
             await asyncio.sleep(0.3)
 
