@@ -1,5 +1,5 @@
 # tldw_chatbook.* modules resident after `import tldw_chatbook.app`.
-# 685 modules. Written ONLY by scripts/update_boot_budget_snapshots.py (ADR-097).
+# 686 modules. Written ONLY by scripts/update_boot_budget_snapshots.py (ADR-097).
 tldw_chatbook
 tldw_chatbook.ACP_Interop
 tldw_chatbook.ACP_Interop.runtime_process
@@ -36,6 +36,7 @@ tldw_chatbook.Backup_Recovery.chat_source_participants
 tldw_chatbook.Backup_Recovery.config_participants
 tldw_chatbook.Backup_Recovery.control_records
 tldw_chatbook.Backup_Recovery.dictionary_file_participants
+tldw_chatbook.Backup_Recovery.effective_roots
 tldw_chatbook.Backup_Recovery.generation_witnesses
 tldw_chatbook.Backup_Recovery.isolated_restore
 tldw_chatbook.Backup_Recovery.journal

@@ -413,9 +413,7 @@ def _draft_values_for_save(panel, values) -> VideoGenDraftValues:
         retention_widget_value if isinstance(retention_widget_value, str) else None
     )
     confirm_cost_estimate = bool(
-        panel.query_one(
-            "#settings-videogen-confirm_cost_estimate", Checkbox
-        ).value
+        panel.query_one("#settings-videogen-confirm_cost_estimate", Checkbox).value
     )
     # bool-kind backend fields (e.g. minimax allow_uploads) read live too.
     for backend_id in BACKEND_IDS:

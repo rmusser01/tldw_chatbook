@@ -277,18 +277,26 @@ def test_every_rag_service_setting_has_a_reader() -> None:
         node.value
         for node in ast.parse(service.read_text(encoding="utf-8")).body
         if isinstance(node, ast.Assign)
-        and any(getattr(t, "id", None) == "_RAG_SERVICE_CONSTANTS" for t in node.targets)
+        and any(
+            getattr(t, "id", None) == "_RAG_SERVICE_CONSTANTS" for t in node.targets
+        )
     )
     names = {key.value for key in table.keys}
     # AST, not a regex over the text: a comment or docstring naming a setting
     # is not a read.
     read: set[str] = set()
     for path in package.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        text = path.read_text(encoding="utf-8")
+        if "_rag_const" not in text and "rag_service" not in text:
+            continue  # parsing all 3,000+ files takes about 10 s
+        for node in ast.walk(ast.parse(text)):
             if (
                 isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id == "_rag_const"
+                and "_rag_const"
+                in (
+                    getattr(node.func, "id", None),
+                    getattr(node.func, "attr", None),
+                )
                 and node.args
                 and isinstance(node.args[0], ast.Constant)
                 and isinstance(node.args[0].value, str)

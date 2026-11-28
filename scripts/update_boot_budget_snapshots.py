@@ -52,6 +52,10 @@ def _isolate_config() -> None:
     real HOME writes to the live config (a recorded incident -- see
     'verification probes need config isolation').
     """
+    # Resolved for every temp dir below: macOS's /var temp path is a symlink, and
+    # an unresolved profile root boots one module short of the guards (pytest
+    # resolves its basetemp).
+    tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
     scratch = Path(tempfile.mkdtemp(prefix="tldw_budget_snapshots_"))
     for name in ("home", "data", "config"):
         (scratch / name).mkdir()

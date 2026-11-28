@@ -287,12 +287,11 @@ async def prepare_change_review_projection(
     return not torn_down(screen)
 
 
-async def sync_console_transcript(
-    screen: Any, *, force: bool = False
-) -> bool | None:
+async def sync_console_transcript(screen: Any, *, force: bool = False) -> bool | None:
     """Project a prepared view. False means live work or teardown deferred it."""
     from tldw_chatbook.UI.Screens.chat_screen import (
-        ChatScreen, _console_screen_is_torn_down,
+        ChatScreen,
+        _console_screen_is_torn_down,
     )
 
     if not await prepare_change_review_projection(screen, _console_screen_is_torn_down):
