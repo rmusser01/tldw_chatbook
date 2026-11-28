@@ -3879,6 +3879,15 @@ class ConsoleCompactionPreflight:
             ),
         )
         try:
+            # TASK-33620.1.1: read the stop again right before the summary call,
+            # after the provider, auxiliary and hook awaits above: a stop that
+            # landed during them still holds it.
+            from tldw_chatbook.Chat.console_automatic_submission import (
+                emergency_stop_turn_refusal,
+            )
+
+            if held := await emergency_stop_turn_refusal():
+                return provider_messages, blocked(held)
             transaction = await service.compact(
                 admission=admission,
                 branch_commit=branch_commit,

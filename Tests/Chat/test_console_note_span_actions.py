@@ -637,3 +637,25 @@ async def test_capture_note_dispatch_refuses_a_temporary_chat_before_any_worker(
     assert handled is True
     assert spawned == []
     assert notices == [(EPHEMERAL_BLOCKED_ACTIONS["capture-note"], "warning")]
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_note_summary_is_refused_during_the_emergency_stop(tmp_path, request):
+    """TASK-33620.1.1: summarize-to-note is a model call, refused like a send."""
+    from tldw_chatbook import emergency_stop
+
+    controller, store, session, gateway, _db = _note_controller(tmp_path)
+    rows = _seed_rows(store, session.id)
+    stop = emergency_stop.default_emergency_stop_path()
+    emergency_stop.set_emergency_stop(stop, reason="summaries held")
+
+    held = await controller.summarize_span_as_note(rows[3].id)
+
+    assert isinstance(held, ConsoleSubmitResult) and held.accepted is False
+    assert "(summaries held)" in held.visible_copy
+    assert gateway.calls == 0, "the note summary reached the model during the stop"
+
+    emergency_stop.clear_emergency_stop(stop)
+    draft = await controller.summarize_span_as_note(rows[3].id)
+    assert isinstance(draft, ConsoleNoteDraft) and gateway.calls == 1
