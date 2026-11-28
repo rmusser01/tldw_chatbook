@@ -420,10 +420,10 @@ class SpeechSetupStep(SetupStep):
     def _prefill_status_text(self) -> str:
         """AC#5's "re-run prefills" clause: show what is already persisted.
 
-        Reads ``self.wizard.app_instance.app_config`` directly -- the same
-        in-memory, already-loaded dict other steps read synchronously in
-        compose_step() (e.g. RagStep._embedding_model_ids()) -- so this
-        needs no worker. ``installed_active``/``acted_this_run`` make the
+        Reads the config file's ``[transcription]`` through ``_prefill()``
+        (``wizard_config_sections``; ``load_settings()`` drops that table,
+        TASK-34100.10 AC#11), a cached read, so this needs no worker.
+        ``installed_active``/``acted_this_run`` make the
         copy state-aware (review NEW-2): the "installing or activating"
         promise is only shown when one of those is still a real action.
         """

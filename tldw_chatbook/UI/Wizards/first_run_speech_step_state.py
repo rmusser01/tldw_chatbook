@@ -399,7 +399,12 @@ def speech_prefill_status(
     if not prefill.provider_id:
         return ""
     if prefill.provider_id == _ROUTING_POLICY.parakeet_provider_id:
-        saved = f"{prefill.model_id} ({prefill.language})"
+        # Review r1 (F4): name the saved precision, or a precision-only change
+        # ("de, F32" -> "de, INT8") reads as no change at all.
+        detail = ", ".join(
+            part for part in (prefill.language, prefill.precision.upper()) if part
+        )
+        saved = f"{prefill.model_id} ({detail})"
         if not selection_differs:
             return f"Already your default: {saved}."
         if acted_this_run:
@@ -407,7 +412,9 @@ def speech_prefill_status(
                 f"{selected_label} will become your default when you continue "
                 f"(currently: {saved})."
             )
-        if installed_active:
+        if installed_active or not runtime_installed:
+            # Review r1 (g02-r1-07): without the runtime Install is disabled,
+            # so, as in the branch below, promise no install (NEW-2).
             return f"Your default is {saved}."
         return (
             f"Your default is {saved} — installing or activating "
