@@ -329,7 +329,11 @@ _BUDGETS: dict[str, int] = {
     # ChaChaNotes FTS backfill skips a profile with no database instead of
     # creating one in an uncancellable boot worker.
     # TASK-36947.6: the FTS backfill reads services.storage, no lazy getter (-8).
-    "tldw_chatbook/app_feature_glue.py": 745,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.10 +12 -- the
+    # model-list consent asks only about providers with a key and, with none,
+    # releases the held env-key notice instead (its copy and scope read live
+    # in UI/Screens/model_catalog_consent.py).
+    "tldw_chatbook/app_feature_glue.py": 757,
     # TASK-35190: the rebaser's endpoint choice moved to
     # console_settings_apply.rebased_endpoint: 29,182 -> 29,150.
     # Rebased onto dev 0fef489ece, whose TASK-35444 Console refresh deferral is +1: 29,151.
@@ -1236,7 +1240,11 @@ _BUDGETS: dict[str, int] = {
     # ruling on the branch) are inside this figure.
     # 2026-11-19, TASK-34100.13 rebase onto dev a6df4d8d48: 1,713 -> 1,712,
     # the exact measurement (the unused Vertical import was dropped).
-    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1712,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.10 +5 -- a re-run
+    # reads the saved [transcription] from the file (load_settings drops it)
+    # and warns when the picked model would replace the saved default (the
+    # copy lives in first_run_speech_step_state.speech_prefill_status).
+    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1717,
     # TASK-34100.8: Voice 1,070 -> 1,014 -- its OmniVoice half moved to
     # first_run_voice_omnivoice.py and its Advanced fields to
     # first_run_voice_pickers.compose_voice_advanced while the step gained
