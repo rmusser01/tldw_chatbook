@@ -29,10 +29,15 @@ from Tests.Chat.test_console_dispatch_recovery import (
     _acceptance,
     _database,
     _insert,
+    _NoReplayGateway,
     _reconcile,
     _reconstructability,
+    _restored_store,
     _start,
 )
+from Tests.private_profile import private_profile_test
+from Tests.UI.test_console_dictation import _mounted_console, _ready_host
+from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
     DISPATCH_RECOVERY_BUSY_COPY,
     ConsoleDispatchRecoveryRegion,
@@ -163,3 +168,71 @@ async def test_a_press_while_an_action_is_in_flight_says_why(tmp_path) -> None:
         assert intents == []
         assert retry.disabled
         assert str(warning.render()) == DISPATCH_RECOVERY_BUSY_COPY
+
+
+
+def _visible_rows(screen, widget) -> int:
+    """How many of ``widget``'s rows the compositor actually paints."""
+    try:
+        geometry = screen.find_widget(widget)
+    except Exception:  # noqa: BLE001 -- not in the compositor map: not painted
+        return 0
+    return geometry.region.intersection(geometry.clip).height
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("width", [80, 120])
+@private_profile_test
+async def test_the_reason_never_pushes_the_buttons_out_of_view(
+    tmp_path, width, request
+) -> None:
+    """At 80 columns a reason on a row of its own left neither button on
+    screen (the panel's max-height is 8, live ``g04v6-oai/10``): Discard, the
+    one working action, was below the fold. Mounted on the real Console
+    screen, so the panel has its real stylesheet and ``ds-panel`` chrome."""
+    truth = replace(_reconstructability(), evidence_reconstructable=False)
+    db, conversation_id, repository = _database(tmp_path / "restored.sqlite")
+    _start(
+        repository,
+        _insert(db, repository, _acceptance(conversation_id, state_truth=truth)),
+    )
+    store, session_id = _restored_store(db, conversation_id)
+    gateway = _NoReplayGateway(db)
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=gateway,
+        provider="llama_cpp",
+        model="test-model",
+        agent_runtime_enabled=False,
+    )
+    _app, host = _ready_host()
+    try:
+        async with host.run_test(size=(width, 24)) as pilot:
+            console = await _mounted_console(host, pilot)
+            runtime = console._console_runtime()
+            runtime.set_chat_store(store)
+            runtime.set_provider_gateway(gateway)
+            runtime.set_chat_controller(controller)
+            runtime.attach_view(console)
+            console._sync_console_composer_action_state(can_save_chatbook=False)
+            await pilot.pause()
+            region = console.query_one(
+                "#console-dispatch-recovery", ConsoleDispatchRecoveryRegion
+            )
+            assert region.display is True
+            retry = region.query_one(
+                "#console-dispatch-recovery-retry_anyway", Button
+            )
+            discard = region.query_one("#console-dispatch-recovery-discard", Button)
+            reason = region.query_one("#console-dispatch-recovery-reason", Static)
+            assert retry.disabled and not discard.disabled
+            assert str(reason.render()) == f"Retry anyway {UNRECONSTRUCTABLE_TAIL}"
+
+            painted = {
+                "discard": _visible_rows(host.screen, discard),
+                "retry anyway": _visible_rows(host.screen, retry),
+                "reason": _visible_rows(host.screen, reason),
+            }
+            assert all(rows >= 1 for rows in painted.values()), painted
+    finally:
+        db.close_connection()

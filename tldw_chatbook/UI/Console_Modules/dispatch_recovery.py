@@ -152,12 +152,6 @@ class ConsoleDispatchRecoveryRegion(Widget):
             id="console-dispatch-recovery-warning",
             markup=False,
         )
-        if presentation.reason:
-            yield Static(
-                presentation.reason,
-                id="console-dispatch-recovery-reason",
-                markup=False,
-            )
         buttons: list[Button] = []
         for action in presentation.actions:
             button = Button(
@@ -167,7 +161,20 @@ class ConsoleDispatchRecoveryRegion(Widget):
             )
             button.tooltip = action.disabled_reason or action.label
             buttons.append(button)
-        yield Horizontal(*buttons, id="console-dispatch-recovery-actions")
+        # Beside the buttons, not on a row of its own: at 80 columns a row
+        # more pushed both buttons below the panel's fold (max-height 8).
+        reason = (
+            [
+                Static(
+                    presentation.reason,
+                    id="console-dispatch-recovery-reason",
+                    markup=False,
+                )
+            ]
+            if presentation.reason
+            else []
+        )
+        yield Horizontal(*buttons, *reason, id="console-dispatch-recovery-actions")
 
     def sync_recovery(
         self,
