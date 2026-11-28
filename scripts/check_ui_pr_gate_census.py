@@ -1600,6 +1600,12 @@ MINIMUM_FILES = 3137
 # load 50). Listed after dev
 # 6d60c2b7b1's entries. The floor is the measured entry count.
 MINIMUM_FILES = 3142
+# 2026-11-28, TASK-34100.3.1 review r1: the reason file's mounted width test is
+# now four nodes (the delivery-unknown panel at 80 and 120 columns, the
+# accepted and not-sent panels at 80; 55 s together at load 22-34, ten serial
+# repeats green), replacing its two, plus one bare-App node (warning-line
+# restore). The floor is the measured entry count.
+MINIMUM_FILES = 3145
 
 
 def read_census(path: Path) -> list[str]:

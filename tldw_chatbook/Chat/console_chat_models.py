@@ -480,10 +480,13 @@ CONSOLE_DISPATCH_NOT_HELD_REASON = (
     "discarded now. Restart Chatbook, then try again."
 )
 #: TASK-34100.3.1 AC#7: the same reason on the delivery-unknown panel names
-#: the action it disables, which is labelled Retry anyway there.
+#: the action it disables, which is labelled Retry anyway there. The warning
+#: line above holds the duplicate-request warning, so this shares the
+#: buttons' row and must fit in the 38 cells it leaves at 80 columns (review
+#: r1: the long form wrapped to three lines there and only "Retry anyway is
+#: unavailable because" was painted).
 CONSOLE_DISPATCH_RETRY_ANYWAY_UNRECONSTRUCTABLE_REASON = (
-    "Retry anyway is unavailable because one-shot prefill or transient evidence "
-    "cannot be reconstructed exactly."
+    "Retry anyway: can't resend exactly."
 )
 CONSOLE_DISPATCH_IN_FLIGHT_REASON = "Recovery action is already in progress."
 CONSOLE_DISPATCH_DUPLICATE_WARNING = (

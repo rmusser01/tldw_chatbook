@@ -148,7 +148,7 @@ class ConsoleDispatchRecoveryRegion(Widget):
             markup=False,
         )
         yield Static(
-            presentation.warning,
+            self._warning_line(),
             id="console-dispatch-recovery-warning",
             markup=False,
         )
@@ -161,8 +161,10 @@ class ConsoleDispatchRecoveryRegion(Widget):
             )
             button.tooltip = action.disabled_reason or action.label
             buttons.append(button)
-        # Beside the buttons, not on a row of its own: at 80 columns a row
-        # more pushed both buttons below the panel's fold (max-height 8).
+        # Never on a row of its own: at 80 columns a row more pushed both
+        # buttons below the panel's fold (max-height 8). With no warning, the
+        # reason takes the warning line (see ``_warning_line``); beside a
+        # warning, it shares the buttons' row, so its copy must fit there.
         reason = (
             [
                 Static(
@@ -171,7 +173,7 @@ class ConsoleDispatchRecoveryRegion(Widget):
                     markup=False,
                 )
             ]
-            if presentation.reason
+            if presentation.reason and presentation.warning
             else []
         )
         yield Horizontal(*buttons, *reason, id="console-dispatch-recovery-actions")
@@ -210,6 +212,15 @@ class ConsoleDispatchRecoveryRegion(Widget):
             self.refresh(recompose=True, layout=True)
         return True
 
+    def _warning_line(self) -> str:
+        """The warning line's idle text: the warning, else the reason.
+
+        TASK-34100.3.1 AC#7 (review r1): a panel with no warning of its own
+        (an accepted or not-sent turn) says why on that line, which it would
+        otherwise leave blank.
+        """
+        return self._presentation.warning or self._presentation.reason
+
     def _show_pending(self, action_id: str | None) -> None:
         """Acknowledge a pressed action at once, until its outcome arrives.
 
@@ -224,7 +235,7 @@ class ConsoleDispatchRecoveryRegion(Widget):
                     f"#console-dispatch-recovery-{action.action_id}", Button
                 ).disabled = action_id is not None or not action.enabled
             self.query_one("#console-dispatch-recovery-warning", Static).update(
-                self._presentation.warning
+                self._warning_line()
                 if action_id is None
                 else "Discarding…"
                 if action_id == "discard"
