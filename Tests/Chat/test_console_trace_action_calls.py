@@ -2149,3 +2149,245 @@ async def test_an_actions_committed_rewrite_is_read_back_after_a_post_commit_fai
         _assert_traced_as_sent(app)
         await _send(app, "One more?")
         _assert_traced_as_sent(app)
+
+
+# A trace card's Retry (TASK-33621.6; ADR-337 amendment 2026-11-28). The first
+# call fails (HTTP 429, or a llama.cpp stream and its resend both refused), the
+# agent's in-place retry reserves nothing, and the card's Retry answers in a
+# later run of the turn. Only provider HTTP and that reservation are faked.
+
+_TOOL_REPLY = (
+    "```tool_call\n"
+    + json.dumps({"name": "calculator", "arguments": {"expression": "6*7"}})
+    + "\n```"
+)
+#: (provider answers, refused reservations, card Retries, then)
+_RETRIES = {
+    "one_card": ([429, 200], (2,), 1, None),
+    "two_cards": ([429, 429, 200], (2, 4), 2, None),
+    "tools": ([429, _TOOL_REPLY, 200], (2,), 1, None),
+    "failing_retry": ([429, 429, 429, 429, 200], (2,), 1, None),
+    "then_continue": ([429, 200], (2,), 1, "continue"),
+    "then_edit": ([429, 200], (2,), 1, "edit"),
+    "then_regenerate": ([429, 200], (2,), 1, "regenerate"),
+}
+_SHAPES = ("agents_md", "mixins", "agents_md+mixins")
+
+
+@asynccontextmanager
+async def _retry_console(tmp_path, monkeypatch, shape, **kwargs):
+    from Tests.Chat.test_console_prompt_mixin_retry import select
+
+    async with _project_console(
+        tmp_path,
+        monkeypatch,
+        source_name="AGENTS.md" if "agents_md" in shape else "NOTES.md",
+        **kwargs,
+    ) as app:
+        if "mixins" in shape:
+            select(app, monkeypatch, session_id=app.session.id)
+        yield app
+
+
+async def _retry_the_card(app, times):
+    for _ in range(times):
+        card = app.controller.trace_call_recovery_preparation()
+        assert card is not None, app.controller.run_state
+        await app.controller.retry_library_preparation(card.preparation_id)
+    app.reservation_errors.clear()
+
+
+def _fails(app, monkeypatch, nth):
+    from Tests.UI.test_console_trace_recovery_after_provider_error import (
+        fail_the_retry_reservation,
+    )
+
+    fail_the_retry_reservation(app, monkeypatch, "refused", nth)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "turn"), [("agents_md", 1), ("agents_md", 2), ("mixins", 1)]
+)
+@pytest.mark.parametrize("retried", list(_RETRIES))
+async def test_a_recovered_retry_keeps_the_next_messages_captured(
+    tmp_path, monkeypatch, retried, shape, turn
+):
+    """The Retry's run reuses the rows the failed first call appended: the
+    mix-in row, and the project-instruction rows of a chat with AGENTS.md and
+    no mix-in, where every later captured message was refused
+    (``completed_tool_turn_lineage``)."""
+    from Tests.UI.test_console_provider_error_copy import answer_http
+
+    answers, refused, cards, then = _RETRIES[retried]
+    async with _retry_console(tmp_path, monkeypatch, shape, hosted=True) as app:
+        posts = []
+        answer_http(monkeypatch, [200] * (turn - 1) + answers, posts)
+        _fails(app, monkeypatch, tuple(nth + turn - 1 for nth in refused))
+        if turn == 2:
+            await _send(app, "Zero")
+        await _send(app, "Hello")
+        await _retry_the_card(app, cards)
+        assert app.controller.run_state.status.value == (
+            "failed" if retried == "failing_retry" else "completed"
+        )
+        if then is not None:
+            await _act(app, then)
+            assert app.controller.run_state.status.value == "completed"
+        for text in ("And now?", "And then?"):
+            sent = len(posts)
+            await _send(app, text)
+            assert app.reservation_errors == []
+            assert app.controller.run_state.status.value == "completed"
+            assert len(posts) == sent + 1
+            assert _calls(app)[-1][1] == "complete"
+
+
+async def _recovered_turn(app, monkeypatch, *, resend=False):
+    """A turn a card's Retry answered; returns its failed calls, oldest first.
+
+    Hosted: two cards, so run 1's and run 2's first calls failed. llama.cpp
+    (``resend``): run 1's stream and its non-streaming resend both failed.
+    """
+    from Tests.UI.test_console_provider_error_copy import answer_http
+
+    if resend:
+        _fails(app, monkeypatch, (3,))
+    else:
+        answer_http(monkeypatch, [429, 429, 200], [])
+        _fails(app, monkeypatch, (2, 4))
+    await _send(app, "Hello")
+    await _retry_the_card(app, 1 if resend else 2)
+    assert app.controller.run_state.status.value == "completed"
+    with app.db.transaction() as cursor:
+        failed = [
+            row[0]
+            for row in cursor.execute(
+                "SELECT call_id FROM console_trace_calls WHERE state='error' "
+                "ORDER BY rowid"
+            ).fetchall()
+        ]
+    assert len(failed) == 2, _calls(app)
+    return failed
+
+
+def _llama_stream_and_resend_refused():
+    from Tests.Chat.test_console_project_instruction_traces import _llama_failure
+
+    return dict(
+        response_mode="stream", first_failure=_llama_failure("http503"), failures=2
+    )
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("shape", _SHAPES[:2])
+async def test_a_retry_after_a_refused_llamacpp_resend_keeps_the_next_message(
+    tmp_path, monkeypatch, shape
+):
+    async with _retry_console(
+        tmp_path, monkeypatch, shape, **_llama_stream_and_resend_refused()
+    ) as app:
+        await _recovered_turn(app, monkeypatch, resend=True)
+        await _send(app, "And now?")
+        assert app.reservation_errors == []
+        assert app.controller.run_state.status.value == "completed"
+
+
+_ANSWERED = "state='complete', outcome='complete', response_started_at=settled_at"
+#: Forged earlier calls of the recovered turn: which failed call, and its state.
+_FORGED = {
+    "first_left_open": (
+        0,
+        "state='reserved', outcome=NULL, dispatch_started_at=NULL, "
+        "response_started_at=NULL, settled_at=NULL",
+    ),
+    "first_delivery_unknown": (0, "state='dispatch_unknown', outcome=NULL"),
+    "first_answered": (0, _ANSWERED),
+    "middle_run_answered": (1, _ANSWERED),
+    "resend_answered": (1, _ANSWERED),
+}
+
+
+def _forge(app, call_id, state):
+    with app.db.transaction() as cursor:
+        for guard in ("lifecycle", "terminal", "immutable", "set_once"):
+            cursor.execute(f"DROP TRIGGER console_trace_calls_{guard}_guard")
+        cursor.execute(
+            f"UPDATE console_trace_calls SET {state} WHERE call_id=?", (call_id,)
+        )
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("forged", "shape"),
+    [
+        (forged, shape)
+        for forged in _FORGED
+        for shape in (_SHAPES[:2] if forged.startswith("first") else _SHAPES)
+    ],
+)
+async def test_a_recovered_retry_is_refused_unless_every_earlier_call_failed(
+    tmp_path, monkeypatch, forged, shape
+):
+    """Negative controls: one earlier sent call of the turn did not end in
+    error (it keeps its call boundary, so only the state refuses it). The
+    recovered answer is then not proved and the next message is refused."""
+    index, state = _FORGED[forged]
+    resend = forged == "resend_answered"
+    async with _retry_console(
+        tmp_path,
+        monkeypatch,
+        shape,
+        **(_llama_stream_and_resend_refused() if resend else {"hosted": True}),
+    ) as app:
+        failed = await _recovered_turn(app, monkeypatch, resend=resend)
+        _forge(app, failed[index], state)
+        await _send(app, "And now?")
+        assert app.reservation_errors == ["completed_tool_turn_lineage"]
+        assert app.controller.run_state.status.value == "blocked"
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("shape", _SHAPES[:2])
+async def test_a_recovered_retry_passes_over_a_never_sent_call(
+    tmp_path, monkeypatch, shape
+):
+    """A call settled not dispatched before it bound any row reached no
+    provider (forged here: the middle run's call), so it is not evidence
+    against the turn."""
+    async with _retry_console(tmp_path, monkeypatch, shape, hosted=True) as app:
+        failed = await _recovered_turn(app, monkeypatch)
+        _forge(
+            app,
+            failed[1],
+            "state='not_dispatched', outcome=NULL, surface_node_id=NULL, request_header_id=NULL, "
+            "dispatch_started_at=NULL, response_started_at=NULL",
+        )
+        await _send(app, "And now?")
+        assert app.reservation_errors == []
+        assert app.controller.run_state.status.value == "completed"
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("shape", ["mixins", "agents_md+mixins"])
+async def test_a_capture_off_regenerate_after_a_traced_one_refuses_the_next_message(
+    tmp_path, monkeypatch, shape
+):
+    """A traced Regenerate's call is the first call of a later run of its turn
+    and binds no attempt, so ``redispatches_bound_call`` takes it for a Retry's
+    re-dispatch. The reply a Capture Off Regenerate then wrote is not that
+    run's: the send after an action's run refuses it (ADR-337 amendment
+    2026-11-26, point 5), and with that rule off the lineage rule does
+    (``completed_tool_turn_lineage``, measured 2026-11-28)."""
+    async with _retry_console(tmp_path, monkeypatch, shape, hosted=True) as app:
+        from Tests.UI.test_console_provider_error_copy import answer_http
+
+        answer_http(monkeypatch, [200], [])
+        await _send(app, "Hello")
+        assert (await _act(app, "regenerate")).accepted
+        _one_time_capture(app, False)
+        assert (await _act(app, "regenerate")).accepted
+        assert [call[:2] for call in _calls(app)] == [("agent_first", "complete")] * 2
+        await _send(app, "And now?")
+        assert app.reservation_errors == ["unsupported_surface_change"]
+        assert app.controller.run_state.status.value == "blocked"

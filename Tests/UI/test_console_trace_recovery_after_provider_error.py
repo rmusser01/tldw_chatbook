@@ -54,8 +54,10 @@ pytestmark = pytest.mark.bootstrap_profile
 DRAFT = "Name one color"
 
 
-def fail_the_retry_reservation(h, monkeypatch, kind: str) -> list[object]:
-    """Make the second trace reservation (the agent's retry) fail as ``kind``."""
+def fail_the_retry_reservation(
+    h, monkeypatch, kind: str, nth: tuple[int, ...] = (2,)
+) -> list[object]:
+    """Make the ``nth`` trace reservations (the agent's retry) fail as ``kind``."""
     gateway = h.controller.provider_gateway
     factory = gateway._trace_call_boundary_factory
     routes: list[object] = []
@@ -71,7 +73,7 @@ def fail_the_retry_reservation(h, monkeypatch, kind: str) -> list[object]:
 
     def flaky(request, resolution, route):
         routes.append(route)
-        if len(routes) != 2:
+        if len(routes) not in nth:
             return factory(request, resolution, route)
         if kind == "unknown":
             raise sqlite3.OperationalError("database is locked")

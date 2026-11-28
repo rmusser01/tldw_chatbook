@@ -497,8 +497,14 @@ def redispatches_bound_call(
     It is deliberately agnostic about the bound call's state: a later run
     after a COMPLETE first call (a re-dispatch of a still-unsettled
     checkpoint) is the same attempt sent again, not another attempt's send.
-    Another attempt's traced run is bound to that attempt, which the last
-    condition refuses.
+    Another attempt's manual send is bound to that attempt, which the last
+    condition refuses. It does not refuse a traced Regenerate or Continue:
+    that action's first call binds no attempt, so this is True for it too
+    (TASK-33621.181). Callers must not take True alone as proof of a Retry.
+    The bind returns early for an action's call (its turn's dispatch
+    checkpoint is gone), and the send after one is refused by the action-run
+    rule (``after_action_call``) before the reader's answer counts, and by
+    the lineage rule without it (the action's rows replace the turn's).
     """
     return (
         cursor.execute(

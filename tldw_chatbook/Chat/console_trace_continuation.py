@@ -1459,9 +1459,9 @@ def validate_completed_tool_turn(
         raise ValueError("completed_tool_turn_lineage")
     redispatched = (
         _redispatched_head_call(
-            self, cursor, rows, origin, origin_head, origin_event_sequence
+            self.repository, cursor, rows, origin, origin_head, origin_event_sequence
         )
-        if restoring_source
+        if restoring_source or project_transition
         else None
     )
     if tuple(row[0] for row in rows) != tuple(
@@ -1554,37 +1554,46 @@ def validate_completed_tool_turn(
 
 
 def _redispatched_head_call(
-    self, cursor, rows, origin, origin_head, origin_event_sequence
+    repository, cursor, rows, origin, origin_head, origin_event_sequence
 ):
-    """The earlier failed first call whose turn row a Retry reused (TASK-33621.6).
+    """The earlier failed first call whose rows a Retry reused (TASK-33621.6).
 
-    The trace card's Retry answers in a second run of the same turn, and
-    that run reuses the turn's own surface row, appended under the first
-    call of the earlier run. The caller lets rows appended under the
-    returned call name the earlier run: the turn's own row and, inside a
-    project transition's prefix, the project-instruction rows appended with
-    it (both still need that call's route and sequence 0). It is returned
-    only when the run is an earlier first-call run of the same turn whose
-    every call ended in error with a boundary before the origin's. An error
-    call may have started a response (a stream cut mid-way); that is
-    harmless here, because the reply that answered the turn still has to
-    pass its own proof.
+    The trace card's Retry answers in a later run of the same turn. That run
+    reuses the rows the turn's first call appended: the turn's own row (its
+    prompt mix-ins), its project-instruction rows, or both. The caller lets
+    rows appended under the returned call name the earlier run; they still
+    need that call's route and sequence 0 (ADR-337 amendment 2026-11-28).
+
+    The call is returned only when it is the first call of another run and
+    every sent call of the turn in this segment before the origin's ended in
+    error: the earlier run's own calls, its llama.cpp resend (which has its
+    own run id), and the runs of the cards in between. A never-sent call
+    (``NEVER_SENT_CALL``) reached no provider and is passed over. An error
+    call may have started a response (a stream cut mid-way); that is harmless
+    here, because the reply that answered the turn still has to pass its own
+    proof.
     """
     head = next((row for row in rows if row[0] == origin_head.sequence), None)
     if head is None or head[4] == origin.run_id or head[7] != 0:
         return None
-    calls = cursor.execute(
-        """SELECT c.state, (SELECT MAX(e.sequence) FROM console_trace_events e
-                                WHERE e.call_id = c.call_id
-                                  AND e.event_type = 'call_boundary')
-                 FROM console_trace_calls c
-                WHERE c.owner_id = ? AND c.segment_id = ? AND c.turn_id = ?
-                  AND c.run_id = ?""",
-        (origin.owner_id, origin.segment_id, origin.turn_id, head[4]),
-    ).fetchall()
-    if not calls or any(
-        state != "error" or sequence is None or sequence >= origin_event_sequence
-        for state, sequence in calls
+    earlier = [
+        call
+        for call in cursor.execute(
+            """SELECT c.call_id, c.state, (
+                          SELECT MAX(e.sequence) FROM console_trace_events e
+                           WHERE e.call_id = c.call_id
+                             AND e.event_type = 'call_boundary')
+                     FROM console_trace_calls c
+                    WHERE c.owner_id = ? AND c.segment_id = ? AND c.turn_id = ?
+                      AND NOT ("""
+            + repository.NEVER_SENT_CALL
+            + ")",
+            (origin.owner_id, origin.segment_id, origin.turn_id),
+        ).fetchall()
+        if call[2] is None or call[2] < origin_event_sequence
+    ]
+    if head[10] not in {call[0] for call in earlier} or any(
+        state != "error" or sequence is None for _, state, sequence in earlier
     ):
         return None
     return head[10]

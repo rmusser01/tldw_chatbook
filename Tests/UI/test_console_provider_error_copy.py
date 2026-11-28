@@ -37,8 +37,10 @@ MEANINGS = {
 }
 
 
-def answer_http(monkeypatch, statuses: list[int], posts: list[str]) -> None:
+def answer_http(monkeypatch, statuses: list[int | str], posts: list[str]) -> None:
     """Answer the n-th provider POST with ``statuses[n]`` (the last one repeats).
+
+    A string is the text of a 200 reply; the status 200 replies ``HTTP_REPLY``.
 
     Patching ``HTTPAdapter.send`` replaces only the socket exchange: the
     provider adapter still builds, sends and classifies the request.
@@ -49,7 +51,8 @@ def answer_http(monkeypatch, statuses: list[int], posts: list[str]) -> None:
 
     def send(self, request, **_kwargs):
         posts.append(request.url)
-        status = statuses[min(len(posts), len(statuses)) - 1]
+        answer = statuses[min(len(posts), len(statuses)) - 1]
+        status, reply = (200, answer) if isinstance(answer, str) else (answer, HTTP_REPLY)
         response = requests.Response()
         response.status_code = status
         # This socket-edge replacement makes exactly one physical request.
@@ -58,7 +61,7 @@ def answer_http(monkeypatch, statuses: list[int], posts: list[str]) -> None:
         response.reason = "fixture"
         response.headers["Content-Type"] = "application/json"
         body = (
-            {"choices": [{"message": {"role": "assistant", "content": HTTP_REPLY}}]}
+            {"choices": [{"message": {"role": "assistant", "content": reply}}]}
             if status == 200
             else {"error": {"message": f"fixture status {status}", "type": "x"}}
         )
