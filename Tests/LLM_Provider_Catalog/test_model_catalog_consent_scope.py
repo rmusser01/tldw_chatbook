@@ -9,13 +9,13 @@ there are none; then nothing is checked and the held env-key notice shows.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from textual.app import App
 from textual.widgets import Static
 
+from Tests.LLM_Provider_Catalog.test_model_auto_refresh import _service
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.LLM_Provider_Catalog.local_llm_provider_catalog_service import (
     StartupRefreshScope,
@@ -23,6 +23,7 @@ from tldw_chatbook.LLM_Provider_Catalog.local_llm_provider_catalog_service impor
 from tldw_chatbook.UI.Screens.model_catalog_consent import (
     ModelCatalogConsentModal,
     consent_copy,
+    consent_scope,
 )
 
 
@@ -63,14 +64,18 @@ async def test_the_modal_renders_the_scope_copy() -> None:
 
 
 class _PushHost:
-    """Minimal self for the unbound consent push."""
+    """Minimal self for the unbound consent push, over the REAL catalog service.
+
+    Review r1 (TEV-g02-01): the push used to be tested against a stub
+    ``startup_refresh_scope``, the very seam that decides whether to ask;
+    ``consent_scope`` swallows errors into an empty scope (ask nothing), so a
+    broken real call would silently never ask and every test stayed green.
+    """
 
     is_headless = False
 
-    def __init__(self, scope: StartupRefreshScope) -> None:
-        self.local_llm_provider_catalog_service = SimpleNamespace(
-            startup_refresh_scope=lambda **_kwargs: scope
-        )
+    def __init__(self, environ: dict[str, str]) -> None:
+        self.local_llm_provider_catalog_service = _service({}, [], environ=environ)
         self.push_screen = MagicMock()
         self._show_pending_env_key_notice = MagicMock()
         self._handle_model_catalog_consent = MagicMock()
@@ -80,23 +85,41 @@ class _PushHost:
 
 @pytest.fixture(autouse=True)
 def _settings(monkeypatch) -> None:
-    """The stub service ignores the parsed settings; keep the read offline."""
+    """Default ``[model_catalog]`` settings; keep the read off the real profile."""
     monkeypatch.setattr("tldw_chatbook.config.load_settings", lambda: {})
 
 
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        (
+            {"OPENAI_API_KEY": "sk-test"},
+            StartupRefreshScope(keyed=("OpenAI",), public=("OpenRouter",)),
+        ),
+        ({}, StartupRefreshScope(public=("OpenRouter",))),
+    ],
+)
+def test_consent_scope_reads_the_real_service(environ, expected) -> None:
+    """The app-side read, end to end over the real service and key gates."""
+    assert consent_scope(_PushHost(environ)) == expected
+
+
 def test_no_keyed_provider_means_no_question_and_the_held_notice_shows() -> None:
-    host = _PushHost(StartupRefreshScope(public=("OpenRouter",)))
+    host = _PushHost({})
 
     TldwCli._push_model_catalog_consent_modal(host)
 
     host.push_screen.assert_not_called()
     assert host._startup_model_catalog_consent_required is False
+    # Review r1 (TEV-g02-02): released, so a later schedule this session
+    # (setup adds a key) can still ask instead of returning early.
+    assert host._startup_model_catalog_refresh_scheduled is False
     host._show_pending_env_key_notice.assert_called_once_with()
 
 
 def test_a_keyed_provider_is_asked_about_by_name() -> None:
     scope = StartupRefreshScope(keyed=("OpenAI",), public=("OpenRouter",))
-    host = _PushHost(scope)
+    host = _PushHost({"OPENAI_API_KEY": "sk-test"})
 
     TldwCli._push_model_catalog_consent_modal(host)
 
