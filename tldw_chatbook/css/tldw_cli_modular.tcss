@@ -16307,6 +16307,11 @@ SmartContentTree Tree > .selected-node {
 .setup-provider .setup-title,
 .setup-provider .setup-subtitle { margin-bottom: $ds-space-0; }
 
+ConfirmationDialog.setup-skip-model-confirm .confirmation-scroll {
+    width: $ds-size-76;
+    max-width: $ds-percent-96;
+}
+
 .setup-step-error {
     color: $text;
     background: $error 25%;

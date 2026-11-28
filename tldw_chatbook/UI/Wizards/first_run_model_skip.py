@@ -36,6 +36,8 @@ class SkipConfirmation:
     confirm_label: str
     cancel_label: str
     on_cancel: Callable[[], None] | None = None
+    #: Widens the dialog so the Skip label fits at 80x24 (_wizards.tcss).
+    classes: str = "setup-skip-model-confirm"
 
 
 def _staged_draft(wizard: Any) -> wizard_state.FirstRunProviderDraft | None:

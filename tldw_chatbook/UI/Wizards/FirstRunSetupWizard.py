@@ -2098,6 +2098,7 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
                         confirm_label=ask.confirm_label,
                         cancel_label=ask.cancel_label,
                         on_cancel=ask.on_cancel,
+                        classes=ask.classes,
                     )
                     return
                 prompt = step.confirm_before_advance()
@@ -2121,6 +2122,7 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
         confirm_label: str = "Continue anyway",
         cancel_label: str = "Keep editing",
         on_cancel: Callable[[], None] | None = None,
+        classes: str = "",
     ) -> None:
         """Ask before committing a step that reports itself broken, or (Model
         with no model, TASK-34100.7) before a skip; the cancel is focused."""
@@ -2130,7 +2132,7 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
             message=prompt,
             confirm_label=confirm_label,
             cancel_label=cancel_label,
-            classes="setup-advance-confirm",
+            classes=classes,
         )
 
         def _resolve(confirmed: bool | None) -> None:

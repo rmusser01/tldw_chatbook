@@ -347,3 +347,20 @@ async def test_the_model_commit_writes_nothing_the_connection_or_both():
     assert await container.commit_staged_provider_setup("model-a")
     assert _defaults() == ("llama_cpp", "model-a")
     assert container.provider_setup_committed is True
+
+
+@pytest.mark.asyncio
+async def test_the_skip_label_is_painted_whole_at_80x24(monkeypatch):
+    """Live 80x24 capture (g01v6-skip-openai/08): the 60-column dialog cut the
+    Skip label to '... no default mod'. The real stylesheet widens it."""
+    wizard = _wizard(monkeypatch)
+    app = WizardHost(wizard)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _to_model_with_a_local_server(pilot, wizard)
+        dialog = await _ask_and_wait(pilot, app, wizard)
+        await pilot.pause()
+        painted = "\n".join(
+            strip.text for strip in dialog._compositor.render_strips()
+        )
+        assert "Skip — keep the address, no default model" in painted, painted
+        assert "Choose a model" in painted

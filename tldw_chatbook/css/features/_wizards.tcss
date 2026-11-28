@@ -1047,6 +1047,12 @@ SmartContentTree Tree > .selected-node {
 .setup-subtitle { color: $text-muted; margin-bottom: $ds-space-1; }
 .setup-provider .setup-title,
 .setup-provider .setup-subtitle { margin-bottom: $ds-space-0; }
+/* TASK-34100.7 AC#1: the Model skip confirm's long Skip label ('Skip — keep
+   the key, no default model') was cut off in the 60-column dialog at 80x24. */
+ConfirmationDialog.setup-skip-model-confirm .confirmation-scroll {
+    width: $ds-size-76;
+    max-width: $ds-percent-96;
+}
 /* TASK-34100.6: >= 4.5:1 (test_theme_contrast.py) */
 .setup-step-error {
     color: $text;

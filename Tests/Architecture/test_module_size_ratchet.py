@@ -1167,11 +1167,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-10-31 user size waiver: preserve provider warning via shared tracker.
     # 2026-11-23, TASK-34100.13 port (round 24): -17, the draft restore drops the
     # Notes step, embedding model and card gallery; 3,107 -> 3,090, exact.
-    # owner decision 2026-10-04 (expand limits): TASK-34100.7 +133 -- the
+    # owner decision 2026-10-04 (expand limits): TASK-34100.7 +135 -- the
     # Model skip's credential-only save, its confirm and Review-to-Model
     # route, and TASK-34100.2.5's re-pick baseline live in the container's
     # provider commit (copy and Summary rows are in first_run_model_skip.py).
-    "tldw_chatbook/UI/Wizards/FirstRunSetupWizard.py": 3223,
+    "tldw_chatbook/UI/Wizards/FirstRunSetupWizard.py": 3225,
     # TASK-34100.1: the step modules the split left at 1,000 lines or more
     # are pinned at their exact size, so the split cannot regrow a god module
     # a step at a time: Provider, Speech, Voice (moved out by TASK-33921) and
