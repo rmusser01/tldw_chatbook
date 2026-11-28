@@ -422,8 +422,10 @@ async def test_a_recovered_retry_keeps_regenerate_and_the_next_turn_captured(
                 "SELECT replaces_attempt_id IS NOT NULL, expected_item_count "
                 "FROM console_prompt_mixin_attempts ORDER BY rowid"
             ).fetchall()
-        # The next turn was captured: its call is the third, complete.
-        assert states == ["error", "complete", "complete"], states
+        # The next turn was captured: its call is the last, complete. Since
+        # TASK-42560 (ADR-337 amendment 2026-11-26) a captured Regenerate is
+        # traced too, so it adds a complete call before the next turn's.
+        assert states == ["error"] + ["complete"] * (3 if regenerate else 2), states
         assert sum(row[0] for row in attempts) == int(regenerate)
         assert {row[1] for row in attempts} == {int(mixin)}, attempts
 
