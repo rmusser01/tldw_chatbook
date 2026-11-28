@@ -1376,6 +1376,7 @@ _BUDGETS: dict[str, int] = {
     # alternate that keeps the child's target (+9), 7752 -> 7761.
     # 2026-11-29, TASK-41040: the late progress reader moves to
     # fleet_message_tools.py, shared with the preview: -10 (7,761 -> 7,751).
+    # 2026-11-28: re-measured after rebasing onto dev cf788f548e (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 7761 -> 7754.
     "tldw_chatbook/Agents/agent_service.py": 7751,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
