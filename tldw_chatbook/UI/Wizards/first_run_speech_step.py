@@ -190,12 +190,10 @@ class SpeechSetupStep(SetupStep):
         # first_run_speech_step_state.should_persist_speech_config.
         self._acted_this_run = False
         app_config = getattr(self.wizard.app_instance, "app_config", {}) or {}
-        transcription = (
-            app_config.get("transcription", {})
-            if isinstance(app_config, Mapping)
-            else {}
-        )
-        prefill = speech_state.read_speech_prefill(app_config)
+        # TASK-34100.10 AC#11: load_settings() drops [transcription] (a known
+        # drop), so after a restart only the file's own table holds it.
+        transcription = wizard_state_sections(self.wizard)
+        prefill = self._prefill()
         if prefill.provider_id == speech_state.routing_policy().parakeet_provider_id:
             selected = speech_state.resolve_speech_selection(
                 selected_language=prefill.language,
@@ -410,8 +408,10 @@ class SpeechSetupStep(SetupStep):
         return button_id[len(id_prefix) :]
 
     def _prefill(self) -> Any:
-        app_config = getattr(self.wizard.app_instance, "app_config", {}) or {}
-        return speech_state.read_speech_prefill(app_config)
+        """The saved ``[transcription]`` defaults (the file's, not the projection's)."""
+        return speech_state.read_speech_prefill(
+            {speech_state.TRANSCRIPTION_SECTION: wizard_state_sections(self.wizard)}
+        )
 
     def _installed_active(self) -> bool:
         item = self._installed_item
@@ -427,12 +427,17 @@ class SpeechSetupStep(SetupStep):
         copy state-aware (review NEW-2): the "installing or activating"
         promise is only shown when one of those is still a real action.
         """
+        prefill, selection = self._prefill(), self._selection()
         return speech_state.speech_prefill_status(
-            self._prefill(),
+            prefill,
             installed_active=self._installed_active(),
             acted_this_run=self._acted_this_run,
             runtime_installed=self._runtime_installed(),
             selected_label=self._model_label(),
+            # TASK-34100.10 AC#11: picking another model warns before it replaces.
+            selection_differs=(selection.model_id, selection.language)
+            != (prefill.model_id, prefill.language)
+            or prefill.precision not in ("", selection.precision),
         )
 
     def _use_as_default_offer(self) -> bool:

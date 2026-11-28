@@ -350,6 +350,7 @@ def speech_prefill_status(
     acted_this_run: bool = False,
     runtime_installed: bool = True,
     selected_label: str = "Parakeet v2",
+    selection_differs: bool = False,
 ) -> str:
     """Human copy describing what is currently persisted, or "" for nothing.
 
@@ -385,6 +386,9 @@ def speech_prefill_status(
             composed, so the sentence must not direct the user to a button
             that is not on screen (final-review residual of NEW-2).
         selected_label: Human label for the exact model/precision selection.
+        selection_differs: Whether that selection differs from a saved
+            Parakeet default, so installing or activating it would replace
+            the default (TASK-34100.10 AC#11).
 
     Returns:
         Empty when nothing is persisted at all; otherwise a sentence
@@ -395,7 +399,20 @@ def speech_prefill_status(
     if not prefill.provider_id:
         return ""
     if prefill.provider_id == _ROUTING_POLICY.parakeet_provider_id:
-        return f"Already your default: {prefill.model_id} ({prefill.language})."
+        saved = f"{prefill.model_id} ({prefill.language})"
+        if not selection_differs:
+            return f"Already your default: {saved}."
+        if acted_this_run:
+            return (
+                f"{selected_label} will become your default when you continue "
+                f"(currently: {saved})."
+            )
+        if installed_active:
+            return f"Your default is {saved}."
+        return (
+            f"Your default is {saved} — installing or activating "
+            f"{selected_label} here will replace it."
+        )
     if acted_this_run:
         return (
             f"{selected_label} will become your default when you continue "

@@ -110,7 +110,6 @@ PRE_EXISTING_DROPS: dict[str, str] = {
     "model_capabilities": "UI/Screens/settings_context_memory.py:305",
     "provider_setup": "Chat/provider_setup_persistence.py:1131",
     "tldw_api": "config.py:1532",
-    "transcription": "UI/Wizards/first_run_speech_step.py:179",
     # Helper-parameter read reached by call-site propagation (fix round 1):
     # the Settings screen builds its Canvas policy from app_config
     # (UI/Screens/settings_screen.py:6393 -> build_canvas_config_policy),
