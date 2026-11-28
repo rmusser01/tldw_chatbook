@@ -46,6 +46,12 @@ from typing import Optional
 import unicodedata
 from loguru import logger
 
+#: Disclosure glyphs for expandable rows and rail sections, defined once here
+#: (ADR-034, amended 2026-11-28): the Widgets rail that draws them and the
+#: Chat glyph vocabulary both import them from this Textual-free kernel module.
+GLYPH_EXPANDED = "▾"
+GLYPH_COLLAPSED = "▸"
+
 #
 #######################################################################################################################
 #

@@ -385,3 +385,23 @@ def test_change_review_provider_imports_without_textual() -> None:
         capture_output=True, text=True, env=dict(os.environ), timeout=120,
     )
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+def test_console_environment_state_imports_without_textual() -> None:
+    """TASK-38728: Console environment state is Chat code and must not load Textual.
+
+    It used to, through ``Chat/console_glyphs.py`` importing the disclosure
+    glyphs from ``Widgets/destination_rail.py`` (ADR-034, amended 2026-11-28).
+    """
+    probe = (
+        "import sys\n"
+        "import tldw_chatbook.Chat.console_environment_state\n"
+        "loaded = [m for m in sys.modules if m == 'textual' or m.startswith('textual.')]\n"
+        "assert not loaded, f'{len(loaded)} textual modules were imported'\n"
+    )
+    # Inherit os.environ: the scratch HOME/XDG/TLDW_CONFIG_PATH must reach the child.
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True, text=True, env=dict(os.environ), timeout=120,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
