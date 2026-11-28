@@ -119,3 +119,61 @@ async def test_the_scope_is_exactly_what_a_forced_refresh_fetches(
     )
 
     assert sorted(scope.keyed + scope.public) == sorted(fetched)
+
+
+def _every_auto_refresh_key_environ() -> dict[str, str]:
+    """A key for every cloud list and every auto-refresh engine preset."""
+    from tldw_chatbook.provider_registry import ENGINE_RECORDS
+
+    environ = {
+        "OPENAI_API_KEY": "sk",
+        "ANTHROPIC_API_KEY": "sk",
+        "MISTRAL_API_KEY": "sk",
+        "MOONSHOT_API_KEY": "sk",
+        "DASHSCOPE_API_KEY": "sk",
+        "ZAI_API_KEY": "sk",
+    }
+    for record in ENGINE_RECORDS:
+        if record.auto_refresh and record.api_key_env_var:
+            environ[record.api_key_env_var] = "sk"
+    return environ
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "environ",
+    [{}, {"DASHSCOPE_API_KEY": "sk"}, _every_auto_refresh_key_environ()],
+    ids=["no-keys", "qwencloud-only", "every-key"],
+)
+async def test_the_scope_matches_a_forced_refresh_over_the_app_default_list(
+    tmp_path, environ
+) -> None:
+    """Review r1 (TEV-g02-07): parity over ``AUTO_REFRESH_PROVIDER_LIST_KEYS``.
+
+    Both calls take the app's own default list (QwenCloud and the engine
+    presets with ``auto_refresh``), not the hand-picked six above.
+    """
+    from tldw_chatbook.LLM_Provider_Catalog.model_catalog_settings import (
+        AUTO_REFRESH_PROVIDER_LIST_KEYS,
+    )
+
+    fetched: list[str] = []
+    service = _service(
+        {},
+        [],
+        environ=environ,
+        discovery_client=_recording_client(fetched),
+        catalog_loader=lambda: {k: ["saved-1"] for k in AUTO_REFRESH_PROVIDER_LIST_KEYS},
+    )
+    settings = ModelCatalogSettings()
+
+    scope = service.startup_refresh_scope(catalog_settings=settings)
+    await service.refresh_stale_configured_providers(
+        catalog_settings=settings,
+        disk_store=ModelCatalogDiskStore(tmp_path / "cache.json"),
+        force=True,
+    )
+
+    assert sorted(scope.keyed + scope.public) == sorted(fetched)
+    if environ:
+        assert "QwenCloud" in scope.keyed, scope
