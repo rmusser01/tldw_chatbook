@@ -397,7 +397,11 @@ async def _run_received_intent_bound(runtime, record, source):
         selection=intent.selection,
         **({} if prepared_skills is None else {"_prepared_skills": prepared_skills}),
     )
-    configuration = replace(configuration, prompt_mixins=mixins)
+    configuration = replace(
+        configuration,
+        prompt_mixins=mixins,
+        prompt_mixins_revision=preferences.revision,
+    )
     require_received_source(runtime, record, source)
     configuration = replace(
         configuration, recovery_user_origin=intent.recovery_user_origin
@@ -803,7 +807,12 @@ async def _run_custodied_turn(
             )
 
     def mark_durable_acceptance() -> None:
-        publish_received_acceptance(self, record, controller)
+        publish_received_acceptance(
+            self,
+            record,
+            controller,
+            publish_layout=origin is native_host.ConsoleSubmissionOrigin.MANUAL,
+        )
 
     async def submit() -> native_host.Any:
         require_received()
@@ -1039,7 +1048,29 @@ def require_received_custody_current(self, record, controller) -> None:
 
 
 
-def publish_received_acceptance(self, record, controller) -> None:
+def _publish_accepted_layout(record, controller) -> None:
+    """Publish the mix-in layout an accepted manual send captured (ADR-286).
+
+    Every manual route carries the preference revision it captured on the
+    request's configuration, so the accepted-usage facts are the same on all
+    of them (TASK-42655).
+    """
+    configuration = getattr(record.request, "configuration", None)
+    revision = getattr(configuration, "prompt_mixins_revision", None)
+    if revision is not None:
+        controller.prompt_mixin_service().publish_accepted_usage(
+            record.session_id, configuration.prompt_mixins, observed_revision=revision
+        )
+
+
+def publish_received_acceptance(
+    self, record, controller, *, publish_layout: bool = True
+) -> None:
+    """Note one accepted turn: commit its draft, publish its layout, project it.
+
+    ``publish_layout`` is False for a queued drain, whose layout was published
+    when the queue admitted it.
+    """
     record.inputs.durable_accepted = True
     intent = record.received_intent
     request = record.request
@@ -1069,12 +1100,8 @@ def publish_received_acceptance(self, record, controller) -> None:
             ):
                 return
             committed = store.commit_session_input_draft(captured)
-            if (intent is not None and request is not None
-                    and captured.prompt_mixin_preferences is not None):
-                controller.prompt_mixin_service().publish_accepted_usage(
-                    record.session_id, request.configuration.prompt_mixins,
-                    observed_revision=captured.prompt_mixin_preferences.revision,
-                )
+            if publish_layout:
+                _publish_accepted_layout(record, controller)
             if committed or pressed is not None:
                 self._project_received_input(record, draft_committed=committed)
         except Exception as error:  # noqa: BLE001 - presentation cannot retract an already accepted domain outcome.
@@ -1082,6 +1109,8 @@ def publish_received_acceptance(self, record, controller) -> None:
                 "Received input projection failed (exception_type={})",
                 type(error).__name__,
             )
+    elif publish_layout:
+        _publish_accepted_layout(record, controller)
 
 
 def resolve_received_provider(controller, selection):

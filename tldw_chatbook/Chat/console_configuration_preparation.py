@@ -2375,8 +2375,9 @@ def seal_pending_queue_capture(controller, session, configuration):
     ):
         raise RuntimeError("Original queued skill capture changed; send again.")
     # Only the witness's own original passes: the captured snapshot, or the copy
-    # `stamp_queue_user_origin` put in its place for the queue. An equal copy
-    # made anywhere else is refused (TASK-41649).
+    # `adopt_configuration_copy` put in its place (the UI capture's mix-ins, the
+    # queue's user origin). An equal copy made anywhere else is refused
+    # (TASK-41649).
     if deferred is not None and (
         not configuration.skill_capture_pending or witness[-4] is not configuration
     ):

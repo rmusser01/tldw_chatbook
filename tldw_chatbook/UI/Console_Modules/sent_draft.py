@@ -33,6 +33,7 @@ census.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
@@ -80,6 +81,49 @@ def chat_label(store: Any, session_id: str) -> str:
     )
     label = sanitize_character_display_label(title, max_characters=_LABEL_CHARACTERS)
     return escape_markup(label or "Untitled")
+
+
+async def keep_refused_text(screen: Any, text: str, result: Any) -> None:
+    """Keep the text of a refused dispatch that no composer draft holds.
+
+    Selection feedback is written in its own box and dispatched with no draft,
+    so a refusal's "draft kept" named nothing and the text was lost
+    (TASK-42655). It goes into the chat's empty composer; a composer that
+    holds a draft is left alone and the text goes to the Draft Shelf. When the
+    shelf refuses it, it is added to the chat's own draft.
+
+    Args:
+        screen: The Console ``ChatScreen``.
+        text: The dispatched text.
+        result: The dispatch result; an accepted one keeps nothing.
+    """
+    if getattr(result, "accepted", True):
+        return
+    store = screen._ensure_console_chat_store()
+    session_id = result.session_id or store.active_session_id
+    visible = screen._console_visible_draft_session_id == session_id
+    composer = screen._console_composer_or_none() if visible else None
+    if composer is not None and not composer.draft_text().strip():
+        composer.load_draft(text)
+        store.set_session_draft(session_id, text)
+        return
+    try:
+        pending = screen.app_instance.prompt_scope_service.create_prompt_draft(
+            content=text
+        )
+        if inspect.isawaitable(pending):
+            await pending
+    except Exception:  # noqa: BLE001 - a full or missing shelf keeps the text too.
+        if composer is not None:
+            composer.insert_text_as_paste(f"\n\n{text}")
+            text = composer.draft_text()
+        else:
+            text = f"{store.session_draft(session_id)}\n\n{text}"
+        store.set_session_draft(session_id, text)
+        notice = "Not sent. Your feedback was added to this chat's draft."
+    else:
+        notice = "Not sent. Your feedback is on the Draft Shelf (in Prompts)."
+    screen.app_instance.notify(notice, severity="warning")
 
 
 def as_typed(stash: ConsoleDraftStash | None) -> ConsoleDraftStash | None:

@@ -3358,7 +3358,7 @@ def build_console_controllers(
         show_feedback_comment=(
             lambda action, quote: _show_console_feedback_comment(screen, action, quote)
         ),
-        dispatch_prompt=lambda text: screen._prompt_queue.dispatch(text),
+        dispatch_prompt=lambda text: _dispatch_selection_feedback(screen, text),
         marshal_to_ui=(
             lambda callback, *args: screen.app.call_from_thread(callback, *args)
         ),
@@ -3643,6 +3643,13 @@ def open_code_review_reports(screen: Any) -> None:
     screen.app.push_screen(ConsoleCodeReviewModal(service=service, review_id=review_id))
 
 
+async def _dispatch_selection_feedback(screen: Any, text: str) -> None:
+    """Dispatch review feedback; text a refusal did not send is kept (TASK-42655)."""
+    from .sent_draft import keep_refused_text
+
+    await keep_refused_text(screen, text, await screen._prompt_queue.dispatch(text))
+
+
 async def _capture_console_configuration_async(
     screen: Any, session_id: str, expected_controller: Any = None
 ) -> Any:
@@ -3664,9 +3671,7 @@ async def _capture_console_configuration_async(
     provider = session_controller._build_console_turn_execution_context
     # ADR-286 decision 5: freeze the chat's mix-in selection before preparing.
     # submit_draft and queue_prompt capture it only for a turn that brings no
-    # configuration, and this route always brings one, so a send the received
-    # route declined (say, before the emergency-stop arrival read landed) went
-    # out without its mix-ins (TASK-42655).
+    # configuration, and this route always brings one (TASK-42655).
     mixin_service = controller.prompt_mixin_service()
     mixin_revision = mixin_service.preferences(session_id).revision
     context = await controller.capture_turn_configuration_snapshot(
@@ -3702,7 +3707,9 @@ async def _capture_console_configuration_async(
         adopt_configuration_copy,
     )
 
-    return adopt_configuration_copy(context, prompt_mixins=mixins)
+    return adopt_configuration_copy(
+        context, prompt_mixins=mixins, prompt_mixins_revision=mixin_revision
+    )
 
 
 async def _prepare_console_turn_to_runtime(

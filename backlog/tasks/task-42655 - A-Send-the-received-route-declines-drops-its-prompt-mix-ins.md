@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-28 20:18
-updated_date: 2026-11-28 20:18
+updated_date: 2026-11-28 23:25
 labels:
 - follow-up
 - console
@@ -22,7 +22,7 @@ dependencies: []
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Found on 2026-11-28 while chasing two intermittent failures in `Tests/UI/test_console_trace_recovery_after_provider_error.py` for PR #3717 (TASK-33621.6). The bug is on dev 2df861ec7d.
+Found on 2026-11-28 while chasing two intermittent failures in `Tests/UI/test_console_trace_recovery_after_provider_error.py` for PR #3717 (TASK-33621.6). The bug is on dev 9ab5622f3d.
 
 A Console Send has two routes. The received-intent route captures the chat's prompt mix-ins. The ordinary dispatch route builds its turn configuration in the UI, and that configuration carried no mix-in snapshot. `submit_draft` and `queue_prompt` capture mix-ins only for a turn that brings no configuration, so a send that took the ordinary route went out without its selected mix-ins. A prompt queued by the Console's own queue was dropped the same way. ADR-286 decision 5 requires a manual send to freeze its selection at admission, and a queue entry at enqueue.
 
@@ -35,6 +35,8 @@ The ordinary route is taken whenever the received route declines. One trigger is
 - [x] #2 UI-queued prompts carry the mix-ins captured at enqueue
 - [x] #3 A test forces the ordinary route and is red without the fix
 - [x] #4 A mix-in capture failure on the ordinary route shows readable copy, not a raw code
+- [x] #5 A refused dispatch that has no composer draft (selection feedback) keeps its text, and "draft kept" is true (added 2026-11-28, review finding B3)
+- [x] #6 The ordinary and Console-queue routes publish the same accepted mix-in layout as the received route, or ADR-286 names the exception (added 2026-11-28, review finding B5)
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -43,15 +45,14 @@ The ordinary route is taken whenever the received route declines. One trigger is
 1. Find why the trace-recovery mix-in tests lose their mix-in at random. Use probes and a forced delay in the arrival read.
 2. Capture the mix-ins in the ordinary route's configuration capture, against the revision read before preparing, as the received route does.
 3. Keep a deferred skill capture's witness on the copy, by sharing the copy-and-adopt logic of `stamp_queue_user_origin`.
-4. Map the mix-in capture refusals to the Console's existing mix-in copy.
+4. Map the mix-in capture refusals to readable copy.
 5. Add mounted ChatScreen tests that force the ordinary route: send, queue and refusal. Each must be red without its fix.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-<!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Built on branch `fu/r29-p3717` (PR #3717) on 2026-11-28, on dev 2df861ec7d.
+Built on branch `fu/r29-p3717` (PR #3717) on 2026-11-28, on dev 9ab5622f3d.
 
 **Cause, with evidence.**
 - Temporary probes (removed afterwards) were added to the trace-recovery file's mix-in tests at `-n 4`, load 5 to 14. Failure rates: 1 in 36, 2 in 40, 1 in 40, 0 in 3×48.
@@ -61,17 +62,26 @@ Built on branch `fu/r29-p3717` (PR #3717) on 2026-11-28, on dev 2df861ec7d.
 **Fix.**
 - `wiring._capture_console_configuration_async`, the ordinary route's one capture for Send now and the UI queue, reads the mix-in revision before preparing. It then captures against that revision after the configuration capture, inside the existing owner checks.
 - `adopt_configuration_copy` in `Chat/console_configuration_preparation.py` is now shared with `stamp_queue_user_origin`. It makes the capture witness adopt the copy. Without it, a deferred skill capture refused about 2 runs in 40 with "Original skill preparation custody changed".
-- `prompt_queue._preparation_refusal_detail` maps the refusals to the Console's existing mix-in copy:
-  - `MixinSnapshotUnavailableError` reads "Mix-ins unavailable; draft kept.";
-  - a preference or source change reads "Mix-in source or choices changed; try again. Draft kept.".
+- `prompt_queue._preparation_refusal_detail` maps each refusal code (`preferences` and `capture` raise them) to copy. (Corrected 2026-11-28: this note said the copy matched the Console's other mix-in refusals. It does not: the received route refuses the same send with no copy at all, TASK-42657, and the first mapping promised a retry that could never help.)
+  - every `MixinSnapshotUnavailableError`, and `mixin_preferences_unavailable`: "Mix-ins unavailable; draft kept.";
+  - `mixin_session_changed`: the existing "Chat or settings changed while preparing Send. Your draft was kept; send again.";
+  - `mixin_preference_conflict`: "Mix-in source or choices changed; try again. Draft kept.";
+  - `mixin_source_changed`, which a mix-in chosen from another prompt source also raises for good: "Mix-in source changed; draft kept. Choose its mix-in again or turn it off, then send."
 - The copy is a fixed literal with no interpolated runtime value, so the markup rule is not engaged.
-- No User Guide page described this refusal, so no page changed. `console.md` already says queued sends keep their captured bodies, which is now true for the Console's own queue.
+- `console.md` already says queued sends keep their captured bodies, which is now true for the Console's own queue.
+- **Selection feedback** (`review_selection._console_selection_feedback_flow`) uses the same dispatcher with no composer draft, so it now carries the chat's mix-ins too, and a mix-in refusal lost its text while the notice said "draft kept" (on dev that feedback was sent, without its mix-ins). `sent_draft.keep_refused_text` puts a refused text into the chat's empty composer, and otherwise on the Draft Shelf; a shelf that refuses it adds it to the chat's draft. It covers every refusal, not only the mix-in ones. `text-selection-and-feedback.md` says so.
+- **Accepted layout.** The configuration now carries the preference revision its capture observed (`prompt_mixins_revision`), and native acceptance (manual sends only) and queue admission publish the layout for it, on every route. Before, a Library placement edit left the preferences at revision 2 after a received Send and at 1 after an ordinary one. Exception, stated in ADR-286: the Console queue publishes no layout for a prompt whose capture is still deferred, because its drain checks the chat's mix-in revision and would pause the queue ("Original MCP capture source is unavailable; send again."). The received route's queue still publishes then, as on dev (`test_received_current_capture_publishes_layout_only_at_acceptance[True]` pins it).
 
-**Tests** (in `Tests/UI/test_console_trace_recovery_after_provider_error.py`, all on a mounted ChatScreen with the real controller and store):
-- `test_a_send_the_received_route_declines_keeps_its_mixins` (AC#1, AC#3) forces the ordinary route. With dev's `wiring.py` and `console_configuration_preparation.py` it is red: "body A" is missing from the provider request.
-- `test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue` (AC#2) queues a prompt behind a held reply, then turns the mix-in off before the queue drains. Without the fix the drained request lacks "body A"; with it the request carries the body and both attempts have 1 item.
-- `test_a_mixin_capture_failure_on_the_ordinary_route_reads_as_copy` (AC#4). Without the mapping the notice is `['mixin_snapshot_unavailable']`. With it the notice is the copy, nothing is sent and the draft stays.
+**Tests** (in `Tests/UI/test_console_trace_recovery_after_provider_error.py`; mounted ChatScreen, real controller and store; evidence from 2026-11-28, `-n 4`, load 20-45):
+- `test_a_send_the_received_route_declines_keeps_its_mixins[warm|cold]` (AC#1, AC#3, AC#6) forces the ordinary route. With dev's `wiring.py` and `console_configuration_preparation.py` it is red: "body A" is missing from the provider request. `cold` forgets the skill trust service before Send, so the capture is deferred; with a plain `replace` instead of `adopt_configuration_copy` that send never completes. Without the revision on the configuration the layout stays at revision 1.
+- `test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue[warm|cold]` (AC#2, AC#6). Without the fix the drained request lacks "body A". `cold` with a plain `replace` raises "Original queued skill preparation changed; send again."; publishing a layout there pauses the queue.
+- `test_the_received_route_publishes_the_layout_it_captured[send|queue]` (AC#6).
+- `test_a_choice_changed_while_the_ordinary_route_prepares_sends_nothing`: the mix-in is toggled inside the configuration capture. With `expected_revision` ignored it is red (the turn is sent).
+- `test_a_mixin_capture_failure_on_the_ordinary_route_reads_as_copy` (AC#4). Without the mapping the notice is `['mixin_snapshot_unavailable']`. With it the notice is the copy and the draft stays; nothing is sent, and there are 0 messages, attempts, trace calls and checkpoints.
+- `test_every_mixin_capture_refusal_reads_as_copy` covers every code; the first mapping fails four of its seven cases.
+- `test_refused_review_feedback_keeps_its_text[empty-composer|draft|draft-and-full-shelf]` (AC#5): red without `keep_refused_text`.
 
-**Files:** `tldw_chatbook/UI/Console_Modules/wiring.py`, `tldw_chatbook/UI/Console_Modules/prompt_queue.py`, `tldw_chatbook/Chat/console_configuration_preparation.py` and the test file above.
-<!-- SECTION:IMPLEMENTATION_NOTES:END -->
+**Seen while testing, on dev too:** a queued prompt whose capture was deferred (cold skill trust) pauses the queue when the chat's mix-in choices change before it drains ("Original MCP capture source is unavailable; send again.", measured on dev 9ab5622f3d). Not changed here.
+
+**Files:** `UI/Console_Modules/wiring.py`, `prompt_queue.py` and `sent_draft.py`; `Chat/console_configuration_preparation.py`, `console_turn_context.py`, `console_received_dispatch.py` and `console_chat_controller.py` (`queue_prompt`); the test file above; ADR-286; `Docs/User_Guide/console/text-selection-and-feedback.md`.
 <!-- SECTION:NOTES:END -->

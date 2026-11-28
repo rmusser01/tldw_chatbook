@@ -363,6 +363,9 @@ class ConsoleTurnConfigurationSnapshot:
         repr=False,
     )
     prompt_mixins: MixinAttemptSnapshot = field(default_factory=MixinAttemptSnapshot, repr=False)
+    # The live preference revision a current capture observed; None grants no
+    # layout observation (ADR-286, Accepted usage facts).
+    prompt_mixins_revision: int | None = field(default=None, repr=False, compare=False)
     prompt_transform_inputs: Mapping[str, Any] = field(
         default_factory=lambda: MappingProxyType({}),
         repr=False,
@@ -584,6 +587,21 @@ class ConsoleTurnConfigurationSnapshot:
             tool_policy_profile_id=tool_policy_profile_id,
             mcp_definition_capture=mcp_definition_capture,
         )
+
+    @property
+    def queued_mixins_revision(self) -> int | None:
+        """The preference revision whose layout a queue admission may publish.
+
+        None while a deferred capture is pending: its drain checks the chat's
+        mix-in revision, so advancing it would pause the queue.
+        """
+        if (
+            self.mcp_capture_pending
+            or self.change_review_capture_pending
+            or self.skill_capture_pending
+        ):
+            return None
+        return self.prompt_mixins_revision
 
     @property
     def effective_model(self) -> str | None:
