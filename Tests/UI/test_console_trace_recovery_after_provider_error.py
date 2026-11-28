@@ -367,8 +367,13 @@ def select_a_mixin(h, monkeypatch) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("mixin", "regenerate"),
-    [(False, True), (True, True), (True, False)],
-    ids=["no-mixin-regenerate", "mixin-regenerate", "mixin-next-turn"],
+    [(False, "traced"), (True, "traced"), (True, None), (True, "capture-off")],
+    ids=[
+        "no-mixin-regenerate",
+        "mixin-regenerate",
+        "mixin-next-turn",
+        "mixin-regenerate-capture-off",
+    ],
 )
 async def test_a_recovered_retry_keeps_regenerate_and_the_next_turn_captured(
     tmp_path, monkeypatch, mixin, regenerate
@@ -378,8 +383,10 @@ async def test_a_recovered_retry_keeps_regenerate_and_the_next_turn_captured(
     Retry answers in a second run of the turn's one mix-in attempt, which
     keeps its first (failed) trace call. With a mix-in selected, the next
     turn's trace admission must still prove the recovered answer: through
-    the attempt binding after Regenerate (an operational replacement), and
-    through the turn's surface lineage either way.
+    the turn's surface lineage, and after a Regenerate sent with capture off
+    (the one-time choice), through the attempt binding the Retry kept (an
+    operational replacement). A traced Regenerate (TASK-42560) re-records the
+    turn, so the next turn is planned from its run instead.
     """
     async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
         if mixin:
@@ -394,6 +401,15 @@ async def test_a_recovered_retry_keeps_regenerate_and_the_next_turn_captured(
             timeout=30.0,
             what=f"the retry did not complete: {h.controller.run_state}",
         )
+        if regenerate == "capture-off":
+            h.controller.set_next_trace_privacy(
+                h.session.id,
+                capture_enabled=False,
+                pii_redaction_enabled=None,
+                expected_policy_revision=h.controller.capture_policy_snapshot(
+                    h.session.id
+                ).policy_revision,
+            )
         if regenerate:
             reply = [
                 m
@@ -424,9 +440,11 @@ async def test_a_recovered_retry_keeps_regenerate_and_the_next_turn_captured(
             ).fetchall()
         # The next turn was captured: its call is the last, complete. Since
         # TASK-42560 (ADR-337 amendment 2026-11-26) a captured Regenerate is
-        # traced too, so it adds a complete call before the next turn's.
-        assert states == ["error"] + ["complete"] * (3 if regenerate else 2), states
-        assert sum(row[0] for row in attempts) == int(regenerate)
+        # traced too, so it adds a complete call before the next turn's; one
+        # sent with capture off adds none.
+        traced = 3 if regenerate == "traced" else 2
+        assert states == ["error"] + ["complete"] * traced, states
+        assert sum(row[0] for row in attempts) == int(bool(regenerate))
         assert {row[1] for row in attempts} == {int(mixin)}, attempts
 
 
@@ -489,3 +507,62 @@ async def test_a_recovered_retry_is_not_proved_unless_its_earlier_run_all_failed
             what=f"the next turn was not stopped: {h.controller.run_state}",
         )
         assert len(posts) == 2, posts  # the next turn was not sent
+
+
+@pytest.mark.asyncio
+async def test_a_send_the_received_route_declines_keeps_its_mixins(
+    tmp_path, monkeypatch
+):
+    """ADR-286 decision 5: a manual send composes its mix-ins on either route.
+
+    The visible Send leaves the received-intent route while the emergency-stop
+    arrival read has not landed (``received_send_held``, TASK-33620.1 AC#7),
+    as it does when Send is pressed right after the Console opens. That route
+    brought a configuration with no mix-in snapshot, so the turn went out
+    without its mix-ins; this file's mix-in tests then failed about one run in
+    twenty, whenever their first send beat the arrival read (TASK-33621.6).
+    """
+    import requests
+
+    from tldw_chatbook.UI.Console_Modules import emergency_stop_hold
+
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        declined: list[object] = []
+        monkeypatch.setattr(
+            emergency_stop_hold,
+            "received_send_held",
+            lambda screen: declined.append(screen) or True,
+        )
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        bodies: list[str] = []
+        answered = requests.adapters.HTTPAdapter.send
+
+        def record(self, request, **kwargs):
+            body = request.body or b""
+            bodies.append(body.decode() if isinstance(body, bytes) else body)
+            return answered(self, request, **kwargs)
+
+        monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", record)
+        await _send(h, DRAFT)
+        await _until(
+            h.pilot,
+            lambda: h.controller.run_state.status is ConsoleRunStatus.COMPLETED,
+            timeout=30.0,
+            what=f"the send did not complete: {h.controller.run_state}",
+        )
+
+        assert declined  # the received route was left, as before the arrival read
+        assert len(posts) == 1, posts
+        assert "body A" in bodies[0] and DRAFT in bodies[0]
+        with h.database.transaction() as cursor:
+            counts = [
+                row[0]
+                for row in cursor.execute(
+                    "SELECT expected_item_count FROM console_prompt_mixin_attempts"
+                ).fetchall()
+            ]
+        assert counts == [1], counts

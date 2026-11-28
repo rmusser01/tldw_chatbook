@@ -2326,7 +2326,17 @@ def stamp_queue_user_origin(configuration, origin):
     copy takes its place there. That registered copy is the token the seal
     accepts (TASK-41649, ADR-356 rule 4); an equal copy made elsewhere is not.
     """
-    copy = replace(configuration, recovery_user_origin=origin)
+    return adopt_configuration_copy(configuration, recovery_user_origin=origin)
+
+
+def adopt_configuration_copy(configuration, **changes):
+    """Copy ``configuration`` with ``changes``; the capture witness adopts the copy.
+
+    The UI send's prompt mix-ins (TASK-33621.6) and the queue's user origin
+    are added after the capture, and a deferred skill capture admits only the
+    witness's own original, so the copy takes the original's place there.
+    """
+    copy = replace(configuration, **changes)
     state = _mcp_capture_witness.get()
     if type(state) is tuple and state[-4] is configuration:
         _mcp_capture_witness.set((*state[:-4], copy, *state[-3:]))

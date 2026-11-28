@@ -3662,9 +3662,17 @@ async def _capture_console_configuration_async(
     queue = screen._prompt_queue
     session_controller = screen._session
     provider = session_controller._build_console_turn_execution_context
+    # ADR-286 decision 5: freeze the chat's mix-in selection before preparing.
+    # submit_draft and queue_prompt capture it only for a turn that brings no
+    # configuration, and this route always brings one, so a send the received
+    # route declined (say, before the emergency-stop arrival read landed) went
+    # out without its mix-ins (TASK-33621.6).
+    mixin_service = controller.prompt_mixin_service()
+    mixin_revision = mixin_service.preferences(session_id).revision
     context = await controller.capture_turn_configuration_snapshot(
         session_id, context_provider=provider
     )
+    mixins = await mixin_service.capture(session_id, expected_revision=mixin_revision)
     current_provider = session_controller._build_console_turn_execution_context
     if screen.app_instance is not app:
         raise RecoveryRequired("console_snapshot_owner_changed")
@@ -3690,7 +3698,11 @@ async def _capture_console_configuration_async(
         )
     ):
         raise RecoveryRequired("console_snapshot_owner_changed")
-    return context
+    from tldw_chatbook.Chat.console_configuration_preparation import (
+        adopt_configuration_copy,
+    )
+
+    return adopt_configuration_copy(context, prompt_mixins=mixins)
 
 
 async def _prepare_console_turn_to_runtime(
