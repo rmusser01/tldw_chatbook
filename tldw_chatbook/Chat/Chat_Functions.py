@@ -55,6 +55,7 @@ from ..Provider_Contract import (  # noqa: E402
     ChatRateLimitError,
     ChatAuthenticationError,
     ChatModelUnavailableError,
+    ChatUnreadableReplyError,
     model_unavailable_error,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import (  # noqa: E402
@@ -1522,6 +1523,8 @@ def chat_api_call(
                 ) from None
             if isinstance(e_chat_direct, ChatModelUnavailableError):
                 raise ChatModelUnavailableError(provider=endpoint_lower, status_code=status_code) from None
+            if isinstance(e_chat_direct, ChatUnreadableReplyError):  # TASK-34100.5.2
+                raise ChatUnreadableReplyError(provider=endpoint_lower, message=safe_message) from None
             if isinstance(e_chat_direct, ChatProviderError):
                 raise ChatProviderError(
                     provider=endpoint_lower,

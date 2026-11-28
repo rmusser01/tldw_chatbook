@@ -12,10 +12,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from tldw_chatbook.Provider_Contract import (
-    ChatConfigurationError,
-    ChatProviderError,
-)
+from tldw_chatbook.Provider_Contract import ChatConfigurationError
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationCall,
     ContinuationRound,
@@ -34,7 +31,9 @@ from tldw_chatbook.LLM_Calls.hosted_chat import (
     HostedHTTPTransportConfig,
     ReasoningDisposition,
     hosted_chat_request,
+    is_unreadable_stream_failure,
     normalize_hosted_chat_base_url,
+    unreadable_reply_error,
 )
 from tldw_chatbook.config import (
     ProviderSettingsError,
@@ -140,6 +139,13 @@ class MoonshotStream(Iterator[dict[str, Any]]):
                 )
             _record_terminal_usage(self._stream)
             raise
+        except Exception as exc:
+            # TASK-34100.5.2: a streamed reply the parser refused is the shared
+            # unreadable-reply error, not a raw protocol error the Console
+            # would call a retried 502; a failed read stays as raised.
+            if not is_unreadable_stream_failure(exc):
+                raise
+            raise unreadable_reply_error("moonshot", "Moonshot") from None
         for choice in event.get("choices", ()):
             if isinstance(choice, dict) and isinstance(choice.get("delta"), dict):
                 choice["delta"].pop("reasoning_content", None)
@@ -264,11 +270,8 @@ def chat_with_moonshot(
             finish_policy=_FINISH_POLICY,
         )
     except HostedChatProtocolError:
-        raise ChatProviderError(
-            provider="moonshot",
-            message="Moonshot returned a malformed successful response.",
-            status_code=502,
-        ) from None
+        # TASK-34100.5.2: Moonshot answered; the app could not read it.
+        raise unreadable_reply_error("moonshot", "Moonshot") from None
     if isinstance(result, HostedChatStream):
         return MoonshotStream(
             result,

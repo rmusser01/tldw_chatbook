@@ -30,9 +30,11 @@ from tldw_chatbook.Provider_Contract import (
     ChatConfigurationError,
     ChatProviderError,
     ChatRateLimitError,
+    ChatUnreadableReplyError,
 )
 from tldw_chatbook.LLM_Calls.hosted_chat_streaming import (
     HostedSSEIncompleteError,
+    HostedSSETransportError,
     OwnedSSEStream,
     SSERecord,
 )
@@ -88,6 +90,46 @@ class HostedChatBaseURLValidationError(ValueError):
 
 class HostedChatProtocolError(ValueError):
     """Raised when a hosted provider returns malformed Chat data."""
+
+    #: TASK-34100.5.2: True only for a stream whose bytes stopped arriving
+    #: (the connection failed mid-stream). That reply was cut off, not
+    #: refused by the parser, so it is not an unreadable reply. A verdict
+    #: set where it is raised, never read back from the message; the class
+    #: name stays the same because diagnostics record it.
+    transport_failed = False
+
+
+def unreadable_reply_error(provider: str, label: str) -> ChatUnreadableReplyError:
+    """Return the one error a provider wrapper raises for a reply it cannot read.
+
+    TASK-34100.5.2: OpenRouter, Groq, Mistral, Moonshot and Z.ai each raised
+    ``ChatProviderError(..., status_code=502)`` here, which was retried as
+    an outage. The diagnostic names only the provider, never the reply.
+
+    Args:
+        provider: Provider key, e.g. ``"openrouter"``.
+        label: Display name for the diagnostic, e.g. ``"OpenRouter"``.
+
+    Returns:
+        A status-less, non-retryable unreadable-reply error.
+    """
+    return ChatUnreadableReplyError(
+        provider=provider,
+        message=f"{label} returned a malformed successful response.",
+    )
+
+
+def is_unreadable_stream_failure(exc: BaseException) -> bool:
+    """Whether a stream failure means the reply could not be read.
+
+    Args:
+        exc: What iterating a :class:`HostedChatStream` raised.
+
+    Returns:
+        True for a protocol error the parser raised; False for a failed
+        read (``transport_failed``) and for every other exception.
+    """
+    return isinstance(exc, HostedChatProtocolError) and not exc.transport_failed
 
 
 class HostedChatStreamIncompleteError(HostedChatProtocolError):
@@ -249,9 +291,16 @@ class HostedChatStream(Iterator[dict[str, Any]]):
             raise HostedChatStreamIncompleteError(
                 "Hosted Chat stream ended before a clean terminal record."
             ) from None
-        except Exception:
+        except Exception as exc:
             self.close()
-            raise HostedChatProtocolError("Hosted Chat stream read failed.") from None
+            failure = HostedChatProtocolError("Hosted Chat stream read failed.")
+            # The transport's own failure, or a raw socket/requests error from
+            # a records iterator that is not an OwnedSSEStream; a decoder
+            # refusal (HostedSSEReadError) is the reply's.
+            failure.transport_failed = isinstance(
+                exc, (HostedSSETransportError, OSError)
+            )
+            raise failure from None
         if record.data == "[DONE]":
             # Tolerant profile: a terminal frame without any usage (both
             # captured long-tail servers ship none) ends a usage-None turn;

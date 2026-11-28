@@ -48,6 +48,7 @@ from tldw_chatbook.LLM_Calls.hosted_chat import (
     HostedChatTurn,
     HostedHTTPTransportConfig,
     hosted_chat_request,
+    unreadable_reply_error,
 )
 from tldw_chatbook.LLM_Calls.legacy_line_stream import LegacyLineStream
 from tldw_chatbook.Metrics.metrics_logger import log_counter, log_histogram
@@ -279,17 +280,10 @@ def chat_with_mistral(
             finish_policy=_FINISH_POLICY,
         )
     except HostedChatProtocolError:
-        duration = time.time() - start_time
-        _log_error_metrics(current_model, duration, exc=ChatProviderError(
-            provider="mistral",
-            message="Mistral returned a malformed successful response.",
-            status_code=502,
-        ))
-        raise ChatProviderError(
-            provider="mistral",
-            message="Mistral returned a malformed successful response.",
-            status_code=502,
-        ) from None
+        # TASK-34100.5.2: Mistral answered; the app could not read it.
+        error = unreadable_reply_error("mistral", "Mistral")
+        _log_error_metrics(current_model, time.time() - start_time, exc=error)
+        raise error from None
     except (
         ChatAuthenticationError,
         ChatRateLimitError,
@@ -314,7 +308,7 @@ def chat_with_mistral(
     )
 
     if isinstance(result, HostedChatStream):
-        return LegacyLineStream(result)
+        return LegacyLineStream(result, provider="mistral", label="Mistral")
     if result.usage is not None:
         _log_usage_metrics(current_model, result.usage)
     return _mistral_turn_response(result)
