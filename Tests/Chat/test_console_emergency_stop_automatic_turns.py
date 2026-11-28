@@ -91,8 +91,19 @@ class _StopOnSecondResolve(SequencedGateway):
         return await super().resolve_for_send(selection)
 
 
-@pytest.mark.parametrize("when", ["before_the_drain", "after_the_drain_check"])
-async def test_queued_prompts_stay_queued_during_a_stop_and_drain_after_clear(when):
+@pytest.mark.parametrize(
+    ("when", "second"),
+    [
+        ("before_the_drain", "two"),
+        ("after_the_drain_check", "two"),
+        # A /-prefixed draft has no preparation, so only its echo's own
+        # cleanup removes it (TASK-33620.1.21).
+        ("after_the_drain_check", "/not-a-command two"),
+    ],
+)
+async def test_queued_prompts_stay_queued_during_a_stop_and_drain_after_clear(
+    when, second
+):
     gateway = SequencedGateway() if when == "before_the_drain" else _StopOnSecondResolve()
     controller, store, session_id = _arm_controller(gateway)
     chain = asyncio.create_task(
@@ -100,7 +111,7 @@ async def test_queued_prompts_stay_queued_during_a_stop_and_drain_after_clear(wh
     )
     try:
         await asyncio.wait_for(gateway.started[0].wait(), 5)
-        await _queue(controller, session_id, "two")
+        await _queue(controller, session_id, second)
         await _queue(controller, session_id, "three")
         if when == "before_the_drain":
             _set_stop()
@@ -114,18 +125,13 @@ async def test_queued_prompts_stay_queued_during_a_stop_and_drain_after_clear(wh
         assert snapshot.pause_reason.value == "emergency_stop"
         assert _user_texts(store, session_id) == ["one"]
 
+        assert _user_texts(store, session_id, "failed") == [], (
+            "the refused echo stayed behind as a failed row"
+        )
+
+        # TASK-33620.1.21: the refused turn's own echo cleanup does not leave
+        # the queue asking for a context review after Clear.
         _clear_stop()
-        if when == "after_the_drain_check":
-            # The refused turn released its own echo, which changed the
-            # conversation's context epoch: after Clear the queue asks for the
-            # usual context review before it continues (nothing sent, nothing
-            # lost). Adopting the new epoch here could also adopt a real edit.
-            await asyncio.wait_for(resume_after_emergency_stop(controller), 5)
-            snapshot = controller.prompt_queue_registry.snapshot(session_id)
-            assert gateway.user_turns == ["one"]
-            assert snapshot.waiting_count == 2 and snapshot.claimed_count == 0
-            assert snapshot.pause_reason.value == "context_changed"
-            return
         resumed = asyncio.create_task(resume_after_emergency_stop(controller))
         await asyncio.wait_for(gateway.started[1].wait(), 5)
         gateway.release[1].set()
@@ -133,9 +139,57 @@ async def test_queued_prompts_stay_queued_during_a_stop_and_drain_after_clear(wh
         gateway.release[2].set()
         await asyncio.wait_for(resumed, 5)
 
-        assert gateway.user_turns == ["one", "two", "three"]
+        assert gateway.user_turns == ["one", second, "three"]
         assert controller.prompt_queue_registry.snapshot(session_id).total_count == 0
-        assert _user_texts(store, session_id) == ["one", "two", "three"]
+        assert _user_texts(store, session_id) == ["one", second, "three"]
+        assert _user_texts(store, session_id, "failed") == []
+    finally:
+        _release_all(gateway)
+        await asyncio.gather(chain, return_exceptions=True)
+
+
+@pytest.mark.parametrize("when", ["after_the_refusal", "during_the_refusal"])
+async def test_an_edit_while_the_queue_is_held_still_asks_for_review_after_clear(
+    monkeypatch, when
+):
+    """Only the refused turn's own echo cleanup is adopted: a real change to the
+    conversation while the queue is held -- also one that lands while the queue
+    reads the stop after the refusal -- still pauses it for review."""
+    gateway = _StopOnSecondResolve()
+    controller, store, session_id = _arm_controller(gateway)
+    if when == "during_the_refusal":
+        coordinator = controller.prompt_queue_coordinator
+        reads = []
+        holds = coordinator._emergency_stop_holds
+
+        async def edit_on_the_post_refusal_read():
+            reads.append(1)
+            if len(reads) == 2:  # the read after the controller refused "two"
+                store._bump_conversation_context_epoch(session_id)
+            return await holds()
+
+        monkeypatch.setattr(
+            coordinator, "_emergency_stop_holds", edit_on_the_post_refusal_read
+        )
+    chain = asyncio.create_task(
+        controller.run_prompt_chain("one", session_id=session_id)
+    )
+    try:
+        await asyncio.wait_for(gateway.started[0].wait(), 5)
+        await _queue(controller, session_id, "two")
+        gateway.release[0].set()
+        await asyncio.wait_for(chain, 5)
+        assert gateway.user_turns == ["one"]
+
+        if when == "after_the_refusal":
+            store._bump_conversation_context_epoch(session_id)  # the user's edit
+        _clear_stop()
+        await asyncio.wait_for(resume_after_emergency_stop(controller), 5)
+
+        snapshot = controller.prompt_queue_registry.snapshot(session_id)
+        assert gateway.user_turns == ["one"]
+        assert snapshot.waiting_count == 1
+        assert snapshot.pause_reason.value == "context_changed"
     finally:
         _release_all(gateway)
         await asyncio.gather(chain, return_exceptions=True)
@@ -384,3 +438,52 @@ async def test_a_corrupt_stop_file_pauses_a_goal(stores, monkeypatch):
         assert saved.pause_reason == "iteration_emergency_stop"
     finally:
         await gateway.aclose()
+
+
+# --- Compaction: a model call; background folds skip, manual ones are refused -
+
+
+def _record_compaction(controller, monkeypatch) -> list[bool]:
+    passes: list[bool] = []
+
+    async def compact(session_id, *, micro=False):
+        passes.append(micro)
+        return True, "Compacted."
+
+    monkeypatch.setattr(controller._compaction_preflight, "compact_context_now", compact)
+    return passes
+
+
+@pytest.mark.parametrize("micro", [True, False], ids=["background", "manual"])
+async def test_no_compaction_model_call_runs_during_a_stop(monkeypatch, micro):
+    """Background micro-compaction is automatic (skipped); a manual /compact or
+    Compact now is a user-started model call, refused like a send."""
+    controller, _store, session_id = _arm_controller(SequencedGateway())
+    passes = _record_compaction(controller, monkeypatch)
+    _set_stop("compaction held")
+
+    compacted, copy = await controller.compact_context_now(session_id, micro=micro)
+
+    assert passes == [], "a compaction pass ran during the stop"
+    assert compacted is False and copy.startswith(HELD) and "(compaction held)" in copy
+
+    _clear_stop()
+    assert await controller.compact_context_now(session_id, micro=micro) == (
+        True,
+        "Compacted.",
+    )
+    assert passes == [micro]
+
+
+async def test_the_post_turn_micro_compaction_is_skipped_during_a_stop(monkeypatch):
+    controller, _store, session_id = _arm_controller(SequencedGateway())
+    passes = _record_compaction(controller, monkeypatch)
+    monkeypatch.setattr(controller, "_micro_compaction_cadence", 1)
+    _set_stop("compaction held")
+
+    controller._maybe_schedule_micro_compaction(session_id)
+    task = controller._micro_compaction_tasks.get(session_id)
+    assert task is not None
+    await asyncio.wait_for(task, 5)
+
+    assert passes == []
