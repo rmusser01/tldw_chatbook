@@ -1,0 +1,224 @@
+"""TASK-34100.7 AC#1 (review round r1): the Summary after a Model skip.
+
+The skip leaves ``[chat_defaults]`` alone, and the Summary's Provider and
+Default model rows are read from it. Live review (g01v6-vr1-skip-anthropic):
+skipping Model for Anthropic on a fresh profile, whose shipped default is
+OpenAI · gpt-5.6-terra, painted '✓ Provider — OpenAI' and '✓ Default model —
+gpt-5.6-terra' and offered Start chatting, because Anthropic's new key made
+the Provider row ✓ while it is labelled with the default's provider. Console
+then opened on 'OpenAI: Not ready · no key'. The rows now stay only when the
+default's provider is the one just saved, and then say the model was not a
+choice; otherwise they name the saved connection and the missing model.
+
+A real wizard and the real atomic persistence on the bootstrap profile; only
+the provider's model listing (and the Test connection probe) is an
+in-process stand-in returning the real result types.
+"""
+
+from __future__ import annotations
+
+import pytest
+from textual.widgets import Button
+
+from Tests.Wizards.model_skip_harness import (
+    TYPED_KEY,
+    ask_and_wait,
+    defaults,
+    provider_table,
+    refused,
+    skip_wizard,
+    to_model_with_a_local_server,
+    to_model_with_a_typed_key,
+)
+from Tests.Wizards.provider_step_harness import (
+    SIZE,
+    WizardHost,
+    static_text,
+    wait_for_step,
+    wait_until,
+)
+from tldw_chatbook.Chat.provider_catalog import provider_display_name
+from tldw_chatbook.Chat.provider_setup_persistence import canonical_provider_key
+from tldw_chatbook.UI.Screens.settings_endpoint_probe import (
+    SettingsEndpointProbeOutcome,
+)
+from tldw_chatbook.UI.Wizards.first_run_setup_state import (
+    STEP_MODEL,
+    STEP_PROTECT,
+    STEP_PROVIDER,
+    STEP_SUMMARY,
+    STEP_VOICE,
+)
+
+pytestmark = pytest.mark.bootstrap_profile
+
+
+async def _to_summary(pilot, wizard) -> str:
+    for step_id in (STEP_PROTECT, STEP_SUMMARY):
+        wizard.query_one("#wizard-next", Button).press()
+        await wait_for_step(pilot, wizard, step_id)
+    await wait_until(
+        pilot, lambda: "Default model" in static_text(wizard, "#setup-summary-rows")
+    )
+    return static_text(wizard, "#setup-summary-rows")
+
+
+def _named(default: tuple[str, str]) -> str:
+    return f"({provider_display_name(default[0])} · {default[1]})"
+
+
+@pytest.mark.asyncio
+async def test_a_skip_for_a_provider_other_than_the_default_names_it_and_the_missing_model(
+    monkeypatch,
+):
+    """Review r1 F1 (blocker): never '✓ Provider — OpenAI' for an Anthropic skip."""
+    before = defaults()
+    assert canonical_provider_key(before[0]) == "openai", "the shipped default"
+    wizard = skip_wizard(monkeypatch, provider="anthropic")
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await to_model_with_a_typed_key(pilot, wizard, "anthropic")
+        shown = await ask_and_wait(pilot, app, wizard)
+        # Review r1-05: the confirm names the default the skip leaves in place.
+        assert _named(before) in str(shown.message), shown.message
+        shown.query_one("#confirm-button", Button).press()
+        await wait_for_step(pilot, wizard, STEP_VOICE)
+
+        rows = await _to_summary(pilot, wizard)
+        assert "✓ Provider — Anthropic (connection saved)" in rows, rows
+        assert (
+            "✗ Default model — not chosen — pick a model from Anthropic to start "
+            "chatting" in rows
+        ), rows
+        assert "✓ Provider — OpenAI" not in rows
+        review = wizard.query_one("#setup-exit-chat", Button)
+        assert str(review.label) == "Review provider setup"
+        review.press()
+        await wait_for_step(pilot, wizard, STEP_MODEL)
+
+    assert provider_table("anthropic").get("api_key") == TYPED_KEY
+    assert defaults() == before
+
+
+@pytest.mark.asyncio
+async def test_a_skip_on_the_defaults_provider_keeps_that_default_and_says_it_was_not_chosen(
+    monkeypatch,
+):
+    """Review r1-05 / F5 / F6: OpenAI is the shipped default's provider, so
+    its saved default can chat once the key is saved; the rows stay, but the
+    Default model row says it was already the default, not a pick."""
+    before = defaults()
+    wizard = skip_wizard(monkeypatch, provider="openai")
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await to_model_with_a_typed_key(pilot, wizard, "openai")
+        shown = await ask_and_wait(pilot, app, wizard)
+        assert _named(before) in str(shown.message), shown.message
+        shown.query_one("#confirm-button", Button).press()
+        await wait_for_step(pilot, wizard, STEP_VOICE)
+
+        rows = await _to_summary(pilot, wizard)
+        assert f"✓ Provider — {before[0]}" in rows, rows
+        assert (
+            f"✓ Default model — {before[1]} (already the default; you skipped "
+            "choosing one)" in rows
+        ), rows
+        assert "connection saved" not in rows and "not chosen" not in rows
+        assert str(wizard.query_one("#setup-exit-chat", Button).label) == (
+            "Start chatting"
+        )
+
+    assert defaults() == before
+
+
+@pytest.mark.asyncio
+async def test_review_after_a_failed_check_and_a_skip_opens_provider(monkeypatch):
+    """Review r1 F7: with the connection check failed, the Summary keeps the
+    failure and 'Review provider setup' opens Provider, where it is fixed.
+
+    Live (g01v6-r1-skip-server-down/07): the row read '✗ Provider — no
+    credentials or saved endpoint', the copy AC#1 removes, although the skip
+    had saved the address; the failure overlay only rewrote a ✓ row."""
+    failed = (
+        SettingsEndpointProbeOutcome(
+            state="unreachable",
+            category="connection_refused",
+            summary="unreachable: connection refused",
+        ),
+        "✗",
+    )
+    wizard = skip_wizard(monkeypatch, result=refused("llama_cpp"))
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await to_model_with_a_local_server(pilot, wizard, probe=failed, expect_rows=0)
+        await wait_until(
+            pilot, lambda: bool(wizard.query("#setup-model-connection-failed"))
+        )
+        shown = await ask_and_wait(pilot, app, wizard)
+        assert "Its last check failed" in str(shown.message), shown.message
+        shown.query_one("#confirm-button", Button).press()
+        await wait_for_step(pilot, wizard, STEP_VOICE)
+
+        rows = await _to_summary(pilot, wizard)
+        assert (
+            "✗ Provider — llama.cpp — saved, but the server couldn't be reached "
+            "when models were checked" in rows
+        ), rows
+        assert (
+            "✗ Default model — not chosen — pick a model from llama.cpp to start "
+            "chatting" in rows
+        ), rows
+        assert "no credentials or saved endpoint" not in rows
+        review = wizard.query_one("#setup-exit-chat", Button)
+        assert str(review.label) == "Review provider setup"
+        review.press()
+        await wait_for_step(pilot, wizard, STEP_PROVIDER)
+
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_summary_after_a_skip_still_names_the_saved_connection(
+    monkeypatch,
+):
+    """Review r1-02 moved the checkpoint past Provider once a skip saved the
+    connection, so quitting on Voice resumes on Voice. A resumed wizard has
+    no staged draft in memory; the Summary read config alone and painted the
+    false '✓ Provider — OpenAI' again for an Anthropic skip. The checkpoint's
+    own values (a provider chosen, Model left empty) now carry the skip."""
+    from tldw_chatbook import config as config_module
+    from tldw_chatbook.UI.Wizards.first_run_setup_state import (
+        SETUP_DRAFT_VERSION,
+        STEP_WELCOME,
+        TRACK_QUICK,
+        SetupDraft,
+    )
+    from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import FirstRunSetupWizard
+    from Tests.Wizards.provider_step_harness import app_instance
+
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    before = defaults()
+    assert config_module.apply_settings_mutation_to_cli_config(
+        {"api_settings.anthropic": {"api_key": TYPED_KEY, "credential_source": "stored"}}
+    ).fully_applied
+    draft = SetupDraft(
+        version=SETUP_DRAFT_VERSION,
+        track=TRACK_QUICK,
+        active_step_id=STEP_VOICE,
+        values={
+            STEP_WELCOME: {"track": TRACK_QUICK},
+            "provider": {"provider_key": "anthropic", "provider_value": "anthropic"},
+            "model": {"model_id": ""},
+        },
+    )
+    wizard = FirstRunSetupWizard(app_instance(), resume_draft=draft)
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await wait_for_step(pilot, wizard, STEP_VOICE)
+        rows = await _to_summary(pilot, wizard)
+        assert "✓ Provider — Anthropic (connection saved)" in rows, rows
+        assert "✓ Provider — OpenAI" not in rows
+        assert str(wizard.query_one("#setup-exit-chat", Button).label) == (
+            "Review provider setup"
+        )
+    assert defaults() == before

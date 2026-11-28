@@ -186,10 +186,10 @@ async def test_connected_provider_with_one_model_explains_skipping(monkeypatch):
         )
         rows = static_text(wizard, "#setup-summary-rows")
         assert (
-            "Pick a model for new chats, or press Next to save the connection "
-            "without one." in " ".join(painted.split()),
+            "Pick a model for new chats. With none chosen, Next saves the "
+            "connection only." in " ".join(painted.split()),
             "Provider — llama.cpp (connection saved)" in rows,
-            "Default model — not chosen — choose a llama.cpp model" in rows,
+            "Default model — not chosen — pick a model from llama.cpp" in rows,
         ) == (True, True, True)
         assert (
             str(wizard.query_one("#setup-exit-chat", Button).label)

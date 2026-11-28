@@ -808,9 +808,10 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
 
         TASK-34100.7 AC#1 (TASK-26837): a Model skip keeps what Provider
         staged. ``[chat_defaults]`` and the provider's remembered model are
-        left alone; the save runs under the same lock, lease and owner-draft
-        checks as a save with a model, against the provider state seen when
-        its models were listed.
+        left alone; the save runs under the same lock, lease, owner-draft and
+        write-guard checks as a save with a model, against the provider state
+        seen when its models were listed. A Claude sign-in with no endpoint
+        has nothing to write and counts as kept (review r1-01).
         """
 
         draft = self._staged_provider_draft
@@ -968,10 +969,12 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
                 if changed_draft is not None:
                     mutation = None
                 else:
+                    from tldw_chatbook.Chat.provider_setup_persistence import (
+                        ProviderSetupNothingToSave,
+                        project_provider_setup_precondition,
+                    )
+
                     try:
-                        from tldw_chatbook.Chat.provider_setup_persistence import (
-                            project_provider_setup_precondition,
-                        )
                         from tldw_chatbook.config import get_atomic_config_snapshot
 
                         config_snapshot = get_atomic_config_snapshot()
@@ -994,6 +997,14 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
                         baseline = project_provider_setup_precondition(
                             config_snapshot, mutation=mutation
                         )
+                    except ProviderSetupNothingToSave:
+                        # Review r1-01: an unchanged Claude sign-in is already
+                        # in config; a skip keeps it with nothing to write.
+                        if not self._provider_cleanup_requested:
+                            self._provider_credentials_saved_generation = (
+                                stage_generation
+                            )
+                        return True
                     except (TypeError, ValueError):
                         logger.warning(
                             "First-run provider commit rejected (category=validation)"
@@ -1065,7 +1076,8 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
         """Bind a secret-free CAS token to the issued atomic setup mutation.
 
         A save with no model (TASK-34100.7 AC#1) has no write identity: it
-        binds only the config precondition and returns None.
+        arms the guard with a generation only, binds the config precondition
+        and returns None.
         """
 
         from tldw_chatbook.Chat.provider_setup_persistence import (
@@ -1079,9 +1091,11 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
             project_provider_setup_expected_state,
         )
 
-        if not model_id:
+        if not model_id:  # review r1-03: fenced like a save with a model
             bind_provider_credential_precondition(
                 mutation,
+                guard=self._provider_write_guard,
+                expectation=self._provider_write_guard.arm_credential_only(),
                 precondition=(
                     config_precondition
                     if type(config_precondition) is ProviderSetupConfigPrecondition
@@ -2133,6 +2147,9 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
             confirm_label=confirm_label,
             cancel_label=cancel_label,
             classes=classes,
+            # Review r1 F3: the restore ran after on_cancel and put focus
+            # back on the opener; a cancel that moves focus owns it.
+            restore_focus=on_cancel is None,
         )
 
         def _resolve(confirmed: bool | None) -> None:
@@ -2381,12 +2398,13 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
         checkpoint_step_id = active_step_id
         if (
             self._staged_provider_draft is not None
-            and not self._provider_setup_committed
+            and not self.provider_credentials_saved
             and active_step_id != wizard_state.STEP_PROVIDER
         ):
             # The endpoint and credential are intentionally memory-only. A
             # restart cannot safely reconstruct this staged connection, so
-            # recovery returns to Provider until Model commits it atomically.
+            # recovery returns to Provider until Model saves it, with a model
+            # or by a skip (TASK-34100.7 review r1-02).
             checkpoint_step_id = wizard_state.STEP_PROVIDER
         try:
             draft = wizard_state.setup_draft_checkpoint(
@@ -2943,11 +2961,14 @@ class _SettlingGuardedConfirmationDialog(ConfirmationDialog):
         self,
         *args: Any,
         escape_grace_seconds: float = _ESCAPE_GRACE_SECONDS,
+        restore_focus: bool = True,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         self._escape_grace_seconds = escape_grace_seconds
         self._opened_at: Optional[float] = None
+        if not restore_focus:  # the caller's cancel places focus itself
+            self.SAFE_MODAL_RESTORE_FOCUS = False
 
     def on_mount(self) -> None:
         # task-31820: anchor the settle clock to the first delivered FRAME,

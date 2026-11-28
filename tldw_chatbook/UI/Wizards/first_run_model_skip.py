@@ -14,6 +14,7 @@ the confirm before the skip, the save, and the Summary rows after it.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
@@ -24,6 +25,8 @@ CHOOSE_LABEL = "Choose a model"
 SKIP_KEEP_KEY_LABEL = "Skip — keep the key, no default model"
 #: A provider set up with no key (a local server) keeps its address instead.
 SKIP_KEEP_ADDRESS_LABEL = "Skip — keep the address, no default model"
+#: Anthropic signed in with a Claude subscription keeps that sign-in (r1-01).
+SKIP_KEEP_SIGN_IN_LABEL = "Skip — keep the sign-in, no default model"
 SKIP_TITLE = "No model chosen"
 
 
@@ -51,6 +54,39 @@ def _display(provider_key: str) -> str:
     return provider_display_name(provider_key)
 
 
+def _saved_config(wizard: Any) -> Mapping[str, Any]:
+    """The persisted config a skip is decided against (the live copy as a
+    fallback), so the confirm names what the Summary will read."""
+    try:
+        from tldw_chatbook.config import get_atomic_config_snapshot
+
+        return get_atomic_config_snapshot().values
+    except Exception:
+        config = getattr(getattr(wizard, "app_instance", None), "app_config", None)
+        return config if isinstance(config, Mapping) else {}
+
+
+def _current_default(config: Mapping[str, Any]) -> tuple[str, str]:
+    """``[chat_defaults]``' provider and model, stripped ("" when unset)."""
+    defaults = config.get("chat_defaults")
+    if not isinstance(defaults, Mapping):
+        return "", ""
+    return (
+        str(defaults.get("provider") or "").strip(),
+        str(defaults.get("model") or "").strip(),
+    )
+
+
+def _skip_label(draft: wizard_state.FirstRunProviderDraft, config: Mapping[str, Any]) -> str:
+    if wizard_state.discovery_sends_a_key(draft):
+        return SKIP_KEEP_KEY_LABEL
+    from tldw_chatbook.Chat.provider_readiness import uses_claude_subscription
+
+    if uses_claude_subscription(draft.provider, config):
+        return SKIP_KEEP_SIGN_IN_LABEL
+    return SKIP_KEEP_ADDRESS_LABEL
+
+
 def skip_confirmation(step: Any) -> SkipConfirmation | None:
     """The confirm for Next on Model with a staged provider and no model.
 
@@ -61,25 +97,35 @@ def skip_confirmation(step: Any) -> SkipConfirmation | None:
         The two-button question, or None when a model is chosen or nothing
         is staged (then there is nothing a skip could keep or lose).
     """
-    draft = _staged_draft(getattr(step, "wizard", None))
+    wizard = getattr(step, "wizard", None)
+    draft = _staged_draft(wizard)
     if draft is None or step._effective_model_id():
         return None
     display = _display(draft.provider)
+    config = _saved_config(wizard)
+    label = _skip_label(draft, config)
+    kept = (
+        f"keeps your {display} sign-in"
+        if label == SKIP_KEEP_SIGN_IN_LABEL
+        else f"saves the {display} connection you entered"
+    )
+    default_provider, default_model = _current_default(config)
+    # Review r1-05: name the default the skip leaves in place.
+    current = (
+        f" ({_display(default_provider)} · {default_model})"
+        if default_provider and default_model
+        else ""
+    )
     message = (
-        f"Skip saves the {display} connection you entered and leaves the "
-        "default chat model as it is. You can choose a model later in "
-        "Settings ▸ Providers & Models."
+        f"Skip {kept} and leaves the default chat model as it is{current}. "
+        "You can choose a model later in Settings ▸ Providers & Models."
     )
     if step.current_probe_failure():
         message += " Its last check failed, so it may not work yet."
     return SkipConfirmation(
         title=SKIP_TITLE,
         message=message,
-        confirm_label=(
-            SKIP_KEEP_KEY_LABEL
-            if wizard_state.discovery_sends_a_key(draft)
-            else SKIP_KEEP_ADDRESS_LABEL
-        ),
+        confirm_label=label,
         cancel_label=CHOOSE_LABEL,
         on_cancel=lambda: focus_model_choice(step),
     )
@@ -105,17 +151,19 @@ async def commit_without_model(wizard: Any) -> tuple[bool, str]:
     """Model's commit with no model: save the staged connection on its own.
 
     Args:
-        wizard: The ``SetupWizardContainer`` (a bare test double without the
-            save is treated as having nothing staged).
+        wizard: The ``SetupWizardContainer``.
 
     Returns:
         ``(True, "")`` once saved, or when nothing is staged; otherwise
-        ``(False, why)``.
+        ``(False, why)``. A staged connection with no way to save it is
+        refused, never passed as saved (review r1-04).
     """
-    save = getattr(wizard, "commit_staged_provider_credentials", None)
     draft = _staged_draft(wizard)
-    if draft is None or not callable(save):
+    if draft is None:
         return True, ""
+    save = getattr(wizard, "commit_staged_provider_credentials", None)
+    if not callable(save):
+        return False, "Return to Provider and review the connection."
     if await save():
         return True, ""
     from tldw_chatbook.UI.Wizards import first_run_provider_skip as provider_skip
@@ -137,34 +185,99 @@ def model_skipped(wizard: Any) -> bool:
     )
 
 
+def skipped_provider(wizard: Any) -> str:
+    """The provider whose Model step was skipped once its connection was saved.
+
+    In the run that skipped, the staged draft says so. A resumed wizard has
+    no staged draft (secrets never reach the checkpoint), but its checkpoint
+    can only be past Provider with a provider chosen and Model left empty
+    after that skip saved the connection: a skipped Provider records no
+    provider, and a connection still only staged checkpoints at Provider
+    (review r1-02).
+
+    Returns:
+        The provider key, or "" when Model was not skipped that way.
+    """
+    if _staged_draft(wizard) is not None:
+        return _staged_draft(wizard).provider if model_skipped(wizard) else ""
+    if getattr(wizard, "provider_setup_committed", False) is True:
+        return ""
+    data = getattr(wizard, "wizard_data", None)
+    if not isinstance(data, Mapping):
+        return ""
+    provider = data.get(wizard_state.STEP_PROVIDER)
+    model = data.get(wizard_state.STEP_MODEL)
+    if not (isinstance(provider, Mapping) and isinstance(model, Mapping)):
+        return ""
+    key = str(provider.get("provider_key") or "").strip()
+    return key if key and model.get("model_id") == "" else ""
+
+
+def _same_provider(left: str, right: str) -> bool:
+    """Whether two provider spellings name one config owner (an unknown one,
+    such as a hand-edited default, matches nothing)."""
+    from tldw_chatbook.Chat.provider_setup_persistence import canonical_provider_key
+
+    try:
+        return canonical_provider_key(left) == canonical_provider_key(right)
+    except ValueError:
+        return False
+
+
 def rows_after_skip(
-    rows: tuple[Any, ...], provider_key: str, row_states: dict[str, str]
+    rows: tuple[Any, ...],
+    provider_key: str,
+    row_states: dict[str, str],
+    config: object,
+    probe_failure: str = "",
 ) -> tuple[Any, ...]:
     """The Summary after a Model skip names the missing model, not Provider.
 
     The rows are read from the saved config, whose ``[chat_defaults]`` the
-    skip left alone, so the Provider row used to report that default's
-    provider ('✗ Provider — no credentials or saved endpoint'). When that
-    saved default can already chat (both rows ✓), the rows stay: it is what
-    Console will use. Otherwise Provider names the connection just saved and
-    Default model says what is missing.
+    skip left alone. The Provider row is labelled with that default's
+    provider but is ✓ when any provider has a key, so after an Anthropic
+    skip on the shipped OpenAI default it read '✓ Provider — OpenAI' over a
+    default with no key (review r1 F1). The rows stay only when the default's
+    provider is the one just saved and both rows are ✓: that default is what
+    Console will use, and Default model says it was not a pick (r1-05).
+    Otherwise Provider names the connection just saved and Default model
+    says what is missing; after a failed check Provider says that too, as a
+    saved provider's failed check does (live, the row read '✗ Provider — no
+    credentials or saved endpoint' over a saved address).
 
     Args:
         rows: The Summary rows built from config.
         provider_key: The staged provider.
         row_states: Each row's state, before any overlay.
+        config: The saved config the rows were built from.
+        probe_failure: The wizard's classified check failure, or "".
 
     Returns:
         The rows to paint.
     """
+    default_provider, _ = _current_default(config if isinstance(config, Mapping) else {})
     if (
         row_states.get("Provider") == wizard_state.ROW_CONFIGURED
         and row_states.get("Default model") == wizard_state.ROW_CONFIGURED
+        and _same_provider(default_provider, provider_key)
     ):
-        return rows
+        return tuple(
+            replace(
+                row,
+                detail=f"{row.detail} (already the default; you skipped choosing one)",
+            )
+            if row.label == "Default model"
+            else row
+            for row in rows
+        )
     display = _display(provider_key)
+    failed = wizard_state.probe_failure_summary_detail(probe_failure)
 
     def overlay(row: Any) -> Any:
+        if row.label == "Provider" and failed:
+            return replace(
+                row, state=wizard_state.ROW_ATTENTION, detail=f"{display} — {failed}"
+            )
         if row.label == "Provider":
             return replace(
                 row, state=wizard_state.ROW_CONFIGURED, detail=f"{display} (connection saved)"
@@ -173,7 +286,7 @@ def rows_after_skip(
             return replace(
                 row,
                 state=wizard_state.ROW_ATTENTION,
-                detail=f"not chosen — choose a {display} model to start chatting",
+                detail=f"not chosen — pick a model from {display} to start chatting",
             )
         return row
 
@@ -201,6 +314,7 @@ __all__ = [
     "CHOOSE_LABEL",
     "SKIP_KEEP_ADDRESS_LABEL",
     "SKIP_KEEP_KEY_LABEL",
+    "SKIP_KEEP_SIGN_IN_LABEL",
     "SKIP_TITLE",
     "SkipConfirmation",
     "commit_without_model",
@@ -209,4 +323,5 @@ __all__ = [
     "review_lands_on_model",
     "rows_after_skip",
     "skip_confirmation",
+    "skipped_provider",
 ]

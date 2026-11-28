@@ -298,9 +298,10 @@ def model_subtitles() -> Iterator[Static]:
 
     yield Static("", id="setup-model-provider-line", classes="setup-subtitle")
     hint = Static(
-        # TASK-34100.7 AC#1 rewrote TASK-39179's 'leaves this setup unsaved'.
-        "Pick a model for new chats, or press Next to save the connection "
-        "without one.",
+        # TASK-34100.7 AC#1 rewrote TASK-39179's 'leaves this setup unsaved';
+        # review r1 F2: conditional, as a prefilled model ID is a choice.
+        "Pick a model for new chats. With none chosen, Next saves the "
+        "connection only.",
         id="setup-model-selection-hint",
         classes="setup-subtitle",
     )

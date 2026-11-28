@@ -205,3 +205,47 @@ async def test_an_outside_change_after_the_wizards_save_still_refuses_the_repick
         assert _saved_defaults() == ("llama_cpp", "model-a")
         saved = config_module.get_atomic_config_snapshot().values["api_settings"]
         assert saved["llama_cpp"]["model"] == "changed-elsewhere"
+
+
+def test_the_baseline_stands_in_only_for_an_older_view_of_the_same_connection():
+    """Review r1 F5: the config the wizard's own save produced replaces a
+    precondition only when that precondition is from before the save, for the
+    same connection and the same stage. A newer view, another connection or
+    a re-stage keeps its own precondition, so a change made elsewhere is
+    still compared against what the user actually saw."""
+    from dataclasses import replace
+
+    from tldw_chatbook import config as config_module
+    from tldw_chatbook.Chat.provider_setup_persistence import (
+        capture_provider_setup_precondition,
+    )
+    from tldw_chatbook.UI.Wizards import first_run_setup_state as state
+    from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import SetupWizardContainer
+
+    container = SetupWizardContainer(SimpleNamespace(app_config={}))
+    draft = state.FirstRunProviderDraft(
+        "llama_cpp", _ENDPOINT, state.ProviderCredentialDraft("none", "", 0)
+    )
+    assert container.stage_provider_setup(draft)
+    key = state.build_first_run_model_discovery_key(draft)
+    other_key = state.build_first_run_model_discovery_key(
+        replace(draft, endpoint="http://127.0.0.1:9100")
+    )
+    assert other_key != key
+    values = {"api_settings": {"llama_cpp": {"api_url": _ENDPOINT}}}
+
+    def seen_at(generation: int):
+        return capture_provider_setup_precondition(
+            config_module.AtomicConfigSnapshot(generation, values), provider="llama_cpp"
+        )
+
+    observed, older, newer = seen_at(10), seen_at(7), seen_at(11)
+    stage = container._provider_stage_generation
+    container._provider_config_baseline = (stage, key, observed)
+
+    assert container._baseline_precondition(key, older) is observed
+    assert container._baseline_precondition(key, newer) is newer
+    assert container._baseline_precondition(other_key, older) is older
+    assert container._baseline_precondition(key, None) is None
+    container._provider_config_baseline = (stage - 1, key, observed)  # a re-stage
+    assert container._baseline_precondition(key, older) is older

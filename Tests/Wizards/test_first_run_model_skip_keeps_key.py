@@ -17,27 +17,37 @@ probe) is an in-process stand-in returning the real result types.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
-from textual.widgets import Button, Input, RadioButton, RadioSet
+from textual.widgets import Button, Input, RadioSet
 
+from Tests.Wizards.model_skip_harness import (
+    ENDPOINT as _ENDPOINT,
+    TYPED_KEY as _TYPED_KEY,
+    ask_and_wait as _ask_and_wait,
+    config as _config,
+    defaults as _defaults,
+    dialog as _dialog,
+    provider_table as _provider_table,
+    rows as _rows,
+    skip as _skip,
+    skip_wizard as _wizard,
+    to_model_with_a_local_server,
+)
 from Tests.Wizards.provider_step_harness import (
     SIZE,
     WizardHost,
     current_step,
     key_input,
     pick_provider,
-    resumed_on_provider,
+    pinned_error,
     static_text,
     tracker_states,
     wait_for_step,
     wait_until,
 )
-from tldw_chatbook.Chat import local_server_discovery
-from tldw_chatbook.LLM_Provider_Catalog.model_discovery_contracts import (
-    DiscoveredModel,
-    ModelDiscoveryResult,
+from tldw_chatbook.UI.Screens.settings_endpoint_probe import (
+    SettingsEndpointProbeOutcome,
 )
 from tldw_chatbook.UI.Wizards.first_run_setup_state import (
     STEP_MODEL,
@@ -46,116 +56,21 @@ from tldw_chatbook.UI.Wizards.first_run_setup_state import (
     STEP_SUMMARY,
     STEP_VOICE,
 )
-from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
 pytestmark = pytest.mark.bootstrap_profile
 
-_ENDPOINT = "http://127.0.0.1:9099"
-_TYPED_KEY = "sk-proj-" + "q" * 40
-
-
-def _listed(provider: str, *model_ids: str) -> ModelDiscoveryResult:
-    return ModelDiscoveryResult(
-        provider=provider,
-        provider_list_key=provider,
-        endpoint_fingerprint=None,
-        status="success",
-        models=tuple(
-            DiscoveredModel(
-                provider=provider,
-                provider_list_key=provider,
-                model_id=model_id,
-                display_name=model_id,
-                source="runtime_discovery",
-                endpoint_fingerprint="",
-                discovered_at="2026-11-28T00:00:00Z",
-            )
-            for model_id in model_ids
-        ),
-    )
-
-
-def _wizard(monkeypatch, provider: str = "llama_cpp"):
-    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
-
-    async def no_scan(_config, **_kwargs):
-        return ()
-
-    async def discover_models(**_kwargs):
-        return _listed(provider, "model-a", "model-b")
-
-    monkeypatch.setattr(local_server_discovery, "discover_local_servers", no_scan)
-    wizard = resumed_on_provider()
-    wizard.app_instance.llm_provider_catalog_scope_service = SimpleNamespace(
-        discover_models=discover_models
-    )
-    return wizard
-
-
-def _config() -> dict:
-    from tldw_chatbook.config import get_atomic_config_snapshot
-
-    return get_atomic_config_snapshot().values
-
-
-def _defaults() -> tuple[str, str]:
-    defaults = _config().get("chat_defaults", {})
-    return str(defaults.get("provider", "")), str(defaults.get("model", ""))
-
-
-def _provider_table(provider: str) -> dict:
-    return dict(_config().get("api_settings", {}).get(provider, {}))
-
-
-def _rows(wizard) -> list[RadioButton]:
-    return list(wizard.query_one("#setup-model-choice", RadioSet).query(RadioButton))
-
-
-def _dialog(app) -> ConfirmationDialog | None:
-    return app.screen if isinstance(app.screen, ConfirmationDialog) else None
+_PASSED = (
+    SettingsEndpointProbeOutcome(
+        state="reachable", summary="reachable", model_ids=("model-a", "model-b")
+    ),
+    "returned 2 models",
+)
 
 
 async def _to_model_with_a_local_server(pilot, wizard, *, test_connection=False):
-    from tldw_chatbook.UI.Screens.settings_endpoint_probe import (
-        SettingsEndpointProbeOutcome,
+    await to_model_with_a_local_server(
+        pilot, wizard, probe=_PASSED if test_connection else None
     )
-
-    await wait_for_step(pilot, wizard, STEP_PROVIDER)
-    _container, provider = current_step(wizard)
-    await pick_provider(pilot, provider, "llama_cpp")
-    provider.query_one("#setup-provider-endpoint", Input).value = _ENDPOINT
-    await pilot.pause()
-    if test_connection:
-        provider._probe = AsyncMock(
-            return_value=SettingsEndpointProbeOutcome(
-                state="reachable", summary="reachable", model_ids=("model-a", "model-b")
-            )
-        )
-        wizard.query_one("#setup-provider-test", Button).press()
-        await wait_until(
-            pilot,
-            lambda: "returned 2 models"
-            in static_text(provider, "#setup-provider-probe-status"),
-        )
-    wizard.query_one("#wizard-next", Button).press()
-    await wait_for_step(pilot, wizard, STEP_MODEL)
-    await wait_until(pilot, lambda: len(_rows(wizard)) == 2)
-    assert not any(row.value for row in _rows(wizard))
-
-
-async def _ask_and_wait(pilot, app, wizard) -> ConfirmationDialog:
-    wizard.query_one("#wizard-next", Button).press()
-    await wait_until(pilot, lambda: _dialog(app) is not None)
-    dialog = _dialog(app)
-    await wait_until(pilot, lambda: dialog._opened_at is not None)
-    return dialog
-
-
-async def _skip(pilot, app, wizard, next_step: str = STEP_VOICE) -> None:
-    dialog = await _ask_and_wait(pilot, app, wizard)
-    dialog.query_one("#confirm-button", Button).press()
-    await wait_for_step(pilot, wizard, next_step)
 
 
 @pytest.mark.asyncio
@@ -237,8 +152,8 @@ async def test_a_skip_after_a_passed_test_saves_the_server_and_names_the_model(
         rows = static_text(wizard, "#setup-summary-rows")
         assert "✓ Provider — llama.cpp (connection saved)" in rows, rows
         assert (
-            "✗ Default model — not chosen — choose a llama.cpp model to start chatting"
-            in rows
+            "✗ Default model — not chosen — pick a model from llama.cpp to start "
+            "chatting" in rows
         ), rows
         assert "no credentials or saved endpoint" not in rows
 
@@ -364,3 +279,177 @@ async def test_the_skip_label_is_painted_whole_at_80x24(monkeypatch):
         )
         assert "Skip — keep the address, no default model" in painted, painted
         assert "Choose a model" in painted
+
+
+# --- Review round r1 -------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("opener", ["model ID field", "Next button"])
+async def test_choose_a_model_lands_on_the_list_wherever_the_confirm_was_opened(
+    monkeypatch, opener
+):
+    """Review r1 F3: the dialog's own focus restore ran after 'Choose a
+    model' and put focus back on whatever opened it, so the button never
+    reached the list it names (live: the model ID field kept the cursor)."""
+    wizard = _wizard(monkeypatch)
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await _to_model_with_a_local_server(pilot, wizard)
+        selector = "#setup-model-custom" if opener == "model ID field" else "#wizard-next"
+        wizard.query_one(selector).focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await wait_until(pilot, lambda: _dialog(app) is not None)
+        dialog = _dialog(app)
+        await wait_until(pilot, lambda: dialog._opened_at is not None)
+        dialog.query_one("#cancel-button", Button).press()
+        await wait_until(pilot, lambda: _dialog(app) is None)
+
+        radio_set = wizard.query_one("#setup-model-choice", RadioSet)
+        await wait_until(pilot, lambda: app.focused is radio_set)
+        for _ in range(5):  # and it stays there once every restore has run
+            await pilot.pause(0.02)
+        assert app.focused is radio_set, app.focused
+
+
+@pytest.mark.asyncio
+async def test_choose_a_model_with_no_list_lands_on_the_model_id_field(monkeypatch):
+    """With nothing listed, the model ID field is where a model is chosen."""
+    wizard = _wizard(monkeypatch, models=())
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await to_model_with_a_local_server(pilot, wizard, expect_rows=0)
+        await wait_until(pilot, lambda: bool(wizard.query("#setup-model-empty")))
+        wizard.query_one("#wizard-next").focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await wait_until(pilot, lambda: _dialog(app) is not None)
+        dialog = _dialog(app)
+        await wait_until(pilot, lambda: dialog._opened_at is not None)
+        dialog.query_one("#cancel-button", Button).press()
+        await wait_until(pilot, lambda: _dialog(app) is None)
+
+        field = wizard.query_one("#setup-model-custom", Input)
+        await wait_until(pilot, lambda: app.focused is field)
+        for _ in range(5):
+            await pilot.pause(0.02)
+        assert app.focused is field, app.focused
+
+
+@pytest.mark.asyncio
+async def test_a_checkpoint_after_a_skip_resumes_past_provider(monkeypatch):
+    """Review r1-02: once the skip saved the connection, nothing is left only
+    in memory, so quitting on Voice resumes on Voice, not Provider."""
+    from tldw_chatbook.UI.Wizards.first_run_setup_state import read_setup_draft
+
+    wizard = _wizard(monkeypatch)
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await _to_model_with_a_local_server(pilot, wizard)
+        await _skip(pilot, app, wizard)
+        await wait_until(
+            pilot,
+            lambda: getattr(read_setup_draft(_config()), "active_step_id", "")
+            == STEP_VOICE,
+        )
+        wizard.query_one("#wizard-next", Button).press()
+        await wait_for_step(pilot, wizard, STEP_PROTECT)
+        await wait_until(
+            pilot,
+            lambda: getattr(read_setup_draft(_config()), "active_step_id", "")
+            == STEP_PROTECT,
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_change_made_elsewhere_after_the_listing_refuses_the_skip_once(
+    monkeypatch,
+):
+    """Review r1 F4: the skip saves against the provider state seen when its
+    models were listed. A change another window made since is refused and
+    kept; the next Skip re-reads config and saves without undoing it."""
+    from tldw_chatbook import config as config_module
+
+    wizard = _wizard(monkeypatch)
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await _to_model_with_a_local_server(pilot, wizard)
+        assert config_module.apply_settings_mutation_to_cli_config(
+            {"api_settings.llama_cpp": {"model": "changed-elsewhere"}}
+        ).fully_applied
+
+        dialog = await _ask_and_wait(pilot, app, wizard)
+        dialog.query_one("#confirm-button", Button).press()
+        await wait_until(pilot, lambda: bool(pinned_error(wizard)))
+        assert "changed in another window" in pinned_error(wizard), pinned_error(wizard)
+        assert current_step(wizard)[1].config.id == STEP_MODEL
+        assert _provider_table("llama_cpp").get("api_url") != _ENDPOINT
+        assert _provider_table("llama_cpp")["model"] == "changed-elsewhere"
+
+        await _skip(pilot, app, wizard)
+        saved = _provider_table("llama_cpp")
+        assert (saved.get("api_url"), saved.get("model")) == (
+            _ENDPOINT,
+            "changed-elsewhere",
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_claude_subscription_skip_keeps_the_sign_in_and_writes_nothing(
+    monkeypatch,
+):
+    """Review r1-01: a Claude sign-in with no endpoint gives a skip nothing
+    to write. The empty mutation was refused ('Couldn't save the Anthropic
+    connection. Go Back to Provider...'), which no Provider edit can fix,
+    so the user was stuck on Model exactly where its list cannot load."""
+    from tldw_chatbook import config as config_module
+    from tldw_chatbook.LLM_Calls import anthropic_subscription as subscription
+    from tldw_chatbook.UI.Wizards import first_run_model_skip as model_skip
+    from tldw_chatbook.UI.Wizards import first_run_setup_state as state
+    from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import SetupWizardContainer
+
+    monkeypatch.setattr(
+        subscription, "subscription_credential_status", lambda **_kwargs: "ready"
+    )
+    assert config_module.apply_settings_mutation_to_cli_config(
+        {"api_settings.anthropic": {"auth_source": "claude_subscription"}}
+    ).fully_applied
+    container = SetupWizardContainer(SimpleNamespace(app_config={}))
+    model = container.steps[container._step_index_for_id(STEP_MODEL)]
+    assert container.stage_provider_setup(
+        state.FirstRunProviderDraft(
+            provider="anthropic",
+            endpoint="",
+            credential=state.ProviderCredentialDraft("none", "", 1),
+        )
+    )
+    ask = model_skip.skip_confirmation(model)
+    assert ask is not None
+    assert ask.confirm_label == "Skip — keep the sign-in, no default model"
+    before = _config()
+
+    assert await model.commit() == (True, "")
+    assert _config() == before
+    assert container.provider_credentials_saved is True
+    assert container.provider_setup_committed is False
+
+
+@pytest.mark.asyncio
+async def test_a_skip_with_no_way_to_save_is_refused_not_passed():
+    """Review r1-04: a wizard without the connection save (a bare test
+    double) used to pass a skip that saved nothing."""
+    from tldw_chatbook.UI.Wizards import first_run_model_skip as model_skip
+    from tldw_chatbook.UI.Wizards import first_run_setup_state as state
+
+    staged = SimpleNamespace(
+        staged_provider_draft=state.FirstRunProviderDraft(
+            "llama_cpp", _ENDPOINT, state.ProviderCredentialDraft("none", "", 0)
+        )
+    )
+    assert await model_skip.commit_without_model(staged) == (
+        False,
+        "Return to Provider and review the connection.",
+    )
+    nothing = SimpleNamespace(staged_provider_draft=None)
+    assert await model_skip.commit_without_model(nothing) == (True, "")

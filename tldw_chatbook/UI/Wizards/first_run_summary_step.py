@@ -55,6 +55,10 @@ from tldw_chatbook.UI.Wizards.first_run_speech_step import SpeechSetupStep
 EXIT_ROUTE_LIBRARY_NOTES = "library_notes"
 
 
+#: The rows a Model skip's overlay may change (TASK-34100.7 AC#1).
+_SKIP_ROWS = frozenset({"Provider", "Default model"})
+
+
 class SummaryStep(SetupStep):
     """Read-back ✓/✗ matrix plus mode-dependent exits.
 
@@ -409,13 +413,19 @@ class SummaryStep(SetupStep):
             logger.debug("Summary probe-failure lookup skipped", exc_info=True)
         rows = apply_probe_failure_to_summary_rows(rows, probe_failure)
         staged = getattr(self.wizard, "staged_provider_draft", None)
-        if (
-            not probe_failure
-            and isinstance(staged, wizard_state.FirstRunProviderDraft)
-            and model_skip.model_skipped(self.wizard)
-        ):
-            # TASK-34100.7 AC#1: the skip saved the connection; name the model.
-            rows = model_skip.rows_after_skip(rows, staged.provider, row_states)
+        skipped = model_skip.skipped_provider(self.wizard)
+        if skipped:
+            # TASK-34100.7 AC#1: the skip saved the connection; name the model
+            # (also after a resume, review r1-02, and after a failed check).
+            rows = model_skip.rows_after_skip(
+                rows, skipped, row_states, config, probe_failure
+            )
+            # Review r1 F1: the action follows the rows as painted, so an
+            # overlaid '✗ Default model' never offers Start chatting.
+            row_states = {
+                **row_states,
+                **{row.label: row.state for row in rows if row.label in _SKIP_ROWS},
+            }
         elif (
             not probe_failure
             and isinstance(staged, wizard_state.FirstRunProviderDraft)

@@ -8469,6 +8469,9 @@ def _model_step(wizard, discover_models=None):
 
     if not callable(getattr(wizard, "commit_staged_provider_setup", None)):
         wizard.commit_staged_provider_setup = AsyncMock(return_value=True)
+    if not callable(getattr(wizard, "commit_staged_provider_credentials", None)):
+        # TASK-34100.7 AC#1: a no-model commit saves the connection alone.
+        wizard.commit_staged_provider_credentials = AsyncMock(return_value=True)
     provider_values = (getattr(wizard, "wizard_data", {}) or {}).get("provider", {})
     provider_key = str(provider_values.get("provider_key", ""))
     if provider_key and not isinstance(
@@ -8610,8 +8613,9 @@ async def test_model_step_commit_marks_typed_model_as_manual_provenance():
 
 
 @pytest.mark.asyncio
-async def test_model_step_empty_selection_commits_nothing():
-    """Skip-safe: leaving the model step untouched must not touch config."""
+async def test_model_step_empty_selection_saves_only_the_connection():
+    """TASK-34100.7 AC#1 rewrote this skip-safe pin: leaving the model step
+    untouched saves the staged connection alone, never a model."""
     from unittest.mock import AsyncMock
     from types import SimpleNamespace
 
@@ -8631,6 +8635,7 @@ async def test_model_step_empty_selection_commits_nothing():
         ok, error = await step.commit()
         assert ok, error
         wizard.commit_config.assert_not_called()
+        wizard.commit_staged_provider_credentials.assert_awaited_once()
         wizard.commit_staged_provider_setup.assert_not_awaited()
 
 
@@ -8639,7 +8644,7 @@ async def test_model_step_clearing_custom_input_clears_stale_selection():
     """Bug-5: typing then clearing the custom-model Input previously left
     selected_model_id stuck at the last typed value (Input.Changed only
     assigned when the value was non-empty) -- clearing it must reset the
-    selection so a skip-safe commit doesn't silently keep committing it."""
+    selection so a no-model commit doesn't silently keep committing it."""
     from unittest.mock import AsyncMock
     from types import SimpleNamespace
 
@@ -8668,6 +8673,7 @@ async def test_model_step_clearing_custom_input_clears_stale_selection():
         ok, error = await step.commit()
         assert ok, error
         wizard.commit_config.assert_not_called()
+        wizard.commit_staged_provider_credentials.assert_awaited_once()  # no model
         wizard.commit_staged_provider_setup.assert_not_awaited()
 
 
@@ -8811,7 +8817,8 @@ async def test_model_step_provider_switch_does_not_resurrect_stale_pressed_radio
         ok, error = await step.commit()
         assert ok, error
         assert step._effective_model_id() != "model-a"
-        wizard.commit_config.assert_not_called()  # skip-safe: nothing pressed in B's list
+        wizard.commit_config.assert_not_called()  # no model: nothing pressed in B's list
+        wizard.commit_staged_provider_credentials.assert_awaited_once()
         wizard.commit_staged_provider_setup.assert_not_awaited()
 
 
