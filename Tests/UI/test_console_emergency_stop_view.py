@@ -200,3 +200,100 @@ async def test_clearing_the_stop_resumes_the_automatic_turns_it_held(
     for _ in range(5):
         await asyncio.sleep(0)
     assert resumed == ["queue", "wake"], "a view that stayed clear resumed again"
+
+
+def _resume_spies(screen) -> list[str]:
+    resumed: list[str] = []
+
+    class _Queue:
+        async def resume_after_emergency_stop(self):
+            resumed.append("queue")
+
+    class _Wake:
+        def retry_soon(self):
+            resumed.append("wake")
+
+    screen._console_chat_controller = SimpleNamespace(
+        prompt_queue_coordinator=_Queue(), fleet_wake=_Wake()
+    )
+    return resumed
+
+
+async def _until(predicate, seconds: float = 3.0) -> bool:
+    for _ in range(int(seconds / 0.01)):
+        if predicate():
+            return True
+        await asyncio.sleep(0.01)
+    return predicate()
+
+
+@pytest.mark.parametrize("how", ["cleared", "deleted"])
+async def test_a_stop_cleared_elsewhere_resumes_held_work_without_user_action(
+    monkeypatch, how
+) -> None:
+    """TASK-33620.1.1: another instance clears the stop, or the file is deleted
+    by hand. While the view says held, the file is re-read off the UI loop
+    every few seconds, so the held-to-clear transition fires by itself."""
+    from tldw_chatbook import emergency_stop
+
+    monkeypatch.setattr(emergency_stop_hold, "HELD_POLL_SECONDS", 0.02)
+    path = emergency_stop.default_emergency_stop_path()
+    set_emergency_stop(path, reason="held here")
+    screen = _Screen()
+    resumed = _resume_spies(screen)
+    emergency_stop_hold.note_state(screen, path, read_emergency_stop(path))
+    assert emergency_stop_hold.held(screen)
+
+    if how == "cleared":
+        emergency_stop.clear_emergency_stop(path)  # another instance
+    else:
+        path.unlink()
+
+    assert await _until(lambda: resumed == ["queue", "wake"]), resumed
+    assert not emergency_stop_hold.held(screen)
+
+
+async def test_the_held_poll_reads_only_while_held_and_stops_on_unmount(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook import emergency_stop
+
+    monkeypatch.setattr(emergency_stop_hold, "HELD_POLL_SECONDS", 0.02)
+    reads: list[int] = []
+    original = emergency_stop_hold._read_default_stop
+
+    def counted():
+        reads.append(1)
+        return original()
+
+    monkeypatch.setattr(emergency_stop_hold, "_read_default_stop", counted)
+    path = emergency_stop.default_emergency_stop_path()
+    screen = _Screen()
+
+    # Not held: nothing polls.
+    emergency_stop_hold.note_state(screen, path, EmergencyStopState(active=False))
+    await asyncio.sleep(0.15)
+    assert reads == [], "the stop was polled while the view said clear"
+
+    # Held: it polls.
+    set_emergency_stop(path, reason="held")
+    emergency_stop_hold.note_state(screen, path, read_emergency_stop(path))
+    assert await _until(lambda: len(reads) >= 2)
+
+    # Cleared elsewhere: it notices, then stops.
+    emergency_stop.clear_emergency_stop(path)
+    assert await _until(lambda: not emergency_stop_hold.held(screen))
+    await asyncio.sleep(0.06)
+    settled = len(reads)
+    await asyncio.sleep(0.15)
+    assert len(reads) == settled, "the stop was polled after the view cleared"
+
+    # Held again, then unmounted: it stops.
+    set_emergency_stop(path, reason="held again")
+    emergency_stop_hold.note_state(screen, path, read_emergency_stop(path))
+    assert await _until(lambda: len(reads) >= settled + 2)
+    screen.is_mounted = False
+    await asyncio.sleep(0.06)
+    settled = len(reads)
+    await asyncio.sleep(0.15)
+    assert len(reads) == settled, "the stop was polled after unmount"
