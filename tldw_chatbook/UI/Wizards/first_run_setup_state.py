@@ -532,8 +532,14 @@ def build_first_run_provider_commit(
     provider_draft: FirstRunProviderDraft,
     model_id: object,
     app_config: object,
+    *,
+    credential_only: bool = False,
 ) -> ProviderSetupMutation:
-    """Delegate one validated first-run provider/default commit to its owner."""
+    """Delegate one validated first-run provider/default commit to its owner.
+
+    ``credential_only`` (TASK-34100.7 AC#1, Model skipped): save the staged
+    connection only; ``model_id`` must be "" and ``[chat_defaults]`` stays.
+    """
 
     from tldw_chatbook.Provider_Contract.provider_endpoint_contract import resolve_provider_endpoint
     from tldw_chatbook.Chat.provider_setup_persistence import (
@@ -546,7 +552,9 @@ def build_first_run_provider_commit(
         raise ValueError("Provider draft is invalid.")
     config = _validate_first_run_app_config(app_config, provider_draft.provider)
     effective_draft = resolve_first_run_provider_draft(provider_draft, config)
-    model = validate_first_run_model_id(model_id)
+    if credential_only and model_id != "":
+        raise ValueError("Model is invalid.")
+    model = "" if credential_only else validate_first_run_model_id(model_id)
     if effective_draft.endpoint:
         resolution = resolve_provider_endpoint(
             _first_run_provider_owner_key(effective_draft.provider),
@@ -613,8 +621,9 @@ def build_first_run_provider_commit(
             shared_draft(source),
             config,
             preserve_credentials=readiness.subscription_status is not None,
-            record_environment_credentials=True,
+            record_environment_credentials=not credential_only,
             enable_streaming=streams,
+            credential_only=credential_only,
         )
     else:
         # TASK-34100.6 AC#6 (coverage-08): every other exported key is recorded
@@ -627,8 +636,9 @@ def build_first_run_provider_commit(
                 else credential.source
             ),
             config,
-            record_environment_credentials=True,
+            record_environment_credentials=not credential_only,
             enable_streaming=streams,
+            credential_only=credential_only,
         )
     if type(mutation) is not ProviderSetupMutation:
         raise ValueError("Provider setup mutation is invalid.")
