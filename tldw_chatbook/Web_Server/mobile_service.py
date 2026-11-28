@@ -49,8 +49,18 @@ route back through ``broker.request``; a child that disconnects loses
 its rounds fail-closed. With no broker attached (canvas disabled) the
 relay is inert and desktop approvals stay invisible on the phone.
 
+Provider and model (TASK-34100.5.3.2.2): every session starts from the
+profile's new-Console-session defaults (``default_console_session_settings``
+over a fresh profile config — the resolution ``ConsoleRuntime`` hands the
+desktop controller), so a phone send goes to the provider and model the
+profile chose, and a profile with no usable provider is refused by the
+engine's own readiness gate before any request. There is no fixed cloud
+fallback: a profile with no provider at all gets what a desktop Console send
+gets from the shared selection builder, its default local llama.cpp.
+
 Logging discipline (ADR-234): session ids, run statuses, and event types
-only — never message content, never credentials.
+only — plus a refused send's engine-authored reason, redacted and bounded —
+never message content, never credentials.
 """
 
 from __future__ import annotations
@@ -93,6 +103,11 @@ from tldw_chatbook.Chat.console_conversation_hydration import (
 from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
 )
+from tldw_chatbook.Chat.console_session_settings import (
+    ConsoleSessionSettings,
+    default_console_session_settings,
+)
+from tldw_chatbook.Utils.log_sanitizer import redact_log_line
 from tldw_chatbook.app_services import ProfileStorage, open_profile_storage
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase, get_media_transcripts
@@ -153,6 +168,34 @@ _RELAY_PROBE_TIMEOUT_SECONDS = 0.1
 #: Parent→child decision routing budget (seconds) for
 #: ``relay.decide.request`` (plan bound: 2 s).
 _RELAY_DECIDE_TIMEOUT_SECONDS = 2.0
+
+#: Serve-log bound (characters) for a refused send's reason. The wire copy
+#: is not cut: it is the same sentence the desktop shows as a system row.
+_REFUSAL_LOG_CHARS = 300
+
+#: What a refusal that came back without its own sentence says.
+_GENERIC_REFUSAL_REASON = "The send was refused before it reached a provider."
+
+
+def profile_config_snapshot() -> Mapping[str, object]:
+    """Return a fresh profile configuration, or ``{}`` when the load refuses.
+
+    The one configuration reader the served companion resolves providers
+    with: the engine's new-session provider/model defaults read it here,
+    and ``serve.py`` hands the same function to the production provider
+    gateway, so a phone send is resolved and sent against one config.
+    Fenced exactly like ``console_runtime._provider_config_for_app``: a
+    load that raises (e.g. the ADR-126 ``RecoveryRequired`` fence) yields
+    an empty mapping -- no configured provider or key -- so the send is
+    refused with a reason rather than crashing the send path.
+    """
+    try:
+        from tldw_chatbook.config import load_settings
+
+        fresh = load_settings()
+    except Exception:  # noqa: BLE001 - fence mirror of _provider_config_for_app
+        return {}
+    return fresh if isinstance(fresh, Mapping) and fresh else {}
 
 
 def _wire_safe(value: Any) -> Any:
@@ -244,6 +287,22 @@ class MobileSendRefused(RuntimeError):
     """The engine refused a mobile send before a run started."""
 
 
+class MobileUnknownWorkspace(ValueError):
+    """A session was asked for a workspace the companion's registry lacks.
+
+    TASK-34100.5.3.2.4: the companion keeps its own workspaces database,
+    separate from the desktop app's, so a desktop workspace id names
+    nothing here. The REST route answers ``400 unknown_workspace``.
+    """
+
+    def __init__(self, workspace_id: str) -> None:
+        super().__init__(
+            f"Unknown workspace {workspace_id[:64]!r}: the phone companion "
+            "has its own workspaces, separate from the desktop app's."
+        )
+        self.workspace_id = workspace_id
+
+
 @dataclass(frozen=True)
 class MobileEvent:
     """WS wire shape for one mobile event (JSON-serializable via to_wire).
@@ -259,7 +318,9 @@ class MobileEvent:
             ``options``/``arguments``, ``timeout_seconds``; desktop-relayed
             rounds add ``child_id`` and ``surface``); ``run_status``
             (desktop relay, ADR-236): ``{"status", "surface": "desktop"}``;
-            terminal events carry the final status.
+            terminal events carry the final status, and a submit-time
+            refusal's ``run_failed`` (``status: "send_refused"``) also
+            carries ``reason``, the engine's refusal sentence.
         seq: Per-service monotonic sequence number.
     """
 
@@ -536,11 +597,20 @@ class MobileChatService:
                 light_tool_surface=light_surface_configured,
                 tool_kill_switch=functools.partial(tool_kill_switch_engaged, app_context),
             )
+            # TASK-34100.5.3.2.2: no fixed provider. Sessions carry the
+            # profile's new-session defaults (``create_session``, the lazy
+            # restore), and the controller resolves each send from them
+            # against the live config, as ConsoleRuntime wires the desktop
+            # controller. The controller-wide pair below is the same
+            # resolution, for a session that somehow has no settings.
+            defaults = self._new_session_settings()
             controller = ConsoleChatController(
                 store=store,
                 provider_gateway=self._gateway,
-                provider="openai",
-                model="gpt-4o-mini",
+                provider=defaults.provider,
+                model=defaults.model,
+                provider_config=profile_config_snapshot,
+                default_session_settings=self._new_session_settings,
                 agent_bridge=bridge,
                 agent_runtime_enabled=True,
                 # Hooks admission owner, mirroring ConsoleRuntime's
@@ -566,6 +636,49 @@ class MobileChatService:
             storage.close()  # shutdown() closes only a built engine's storage
             raise
         logger.info("mobile engine constructed over data_dir=%s", self._data_dir)
+
+    @staticmethod
+    def _new_session_settings() -> ConsoleSessionSettings:
+        """The settings a new phone session starts from (TASK-34100.5.3.2.2).
+
+        The desktop's new-Console-session defaults over a fresh profile
+        config (``ConsoleRuntime``'s ``default_session_settings``): the
+        profile's ``[chat_defaults]`` provider, the model that provider owns,
+        and its sampling defaults. Read per call, so a provider chosen in
+        setup or Settings while the companion runs applies to the next new
+        session.
+        """
+        return default_console_session_settings(profile_config_snapshot())
+
+    @staticmethod
+    def _require_known_workspace(
+        engine: _Engine, workspace_id: str | None
+    ) -> str | None:
+        """Return the workspace id to bind, refusing one the engine lacks.
+
+        TASK-34100.5.3.2.4: a session bound to an id the companion's own
+        registry does not hold is refused at every send's durable commit
+        (``ChatPersistenceService._require_workspace_scope``, the same
+        ``get_workspace`` lookup), so it is checked here, before a session
+        that can never reply exists. ``None``/empty and the Console default
+        (``global``) need no registry row.
+
+        Raises:
+            MobileUnknownWorkspace: No workspace in the companion's registry
+                has this id.
+        """
+        if not workspace_id:
+            return None
+        if workspace_id == CONSOLE_GLOBAL_WORKSPACE_ID:
+            return workspace_id
+        try:
+            record = engine.registry.get_workspace(workspace_id)
+        except ValueError:  # blank once normalized: names no workspace
+            record = None
+        if record is None:
+            logger.info("mobile session refused reason=unknown_workspace")
+            raise MobileUnknownWorkspace(workspace_id)
+        return record.workspace_id
 
     def _ensure_hook_permissions(self):
         """Return the app-owned hook consent owner (built once)."""
@@ -868,7 +981,14 @@ class MobileChatService:
             if not isinstance(conversation, dict):
                 conversation = {}
             try:
-                hydration = hydrate_console_generation_settings({}, conversation)
+                # The live profile config (TASK-34100.5.3.2.2), as the TUI
+                # resume and the launch wake pass theirs: the persisted
+                # provider/model win, and a conversation saved without them
+                # (before TASK-34100.5.3.2.2) takes the profile's defaults,
+                # not an empty config's local llama.cpp default.
+                hydration = hydrate_console_generation_settings(
+                    profile_config_snapshot(), conversation
+                )
                 await hydrate_console_session(
                     app=engine.app_context,
                     store=engine.store,
@@ -1078,12 +1198,23 @@ class MobileChatService:
             title: Session title.
             workspace_id: Workspace to bind. ``None`` means the Console
                 default (``global``) — those sessions get no folder tools.
+                Any other id must name a workspace in the companion's own
+                registry.
 
         Returns:
             The new session's ``{id, title, workspace_id, has_folder_tools}``.
+
+        Raises:
+            MobileUnknownWorkspace: ``workspace_id`` names no workspace the
+                companion knows; no session is created.
         """
         engine = await self._ensure_started()
-        session = engine.store.create_session(title=title, workspace_id=workspace_id)
+        workspace_id = self._require_known_workspace(engine, workspace_id)
+        session = engine.store.create_session(
+            title=title,
+            workspace_id=workspace_id,
+            settings=self._new_session_settings(),
+        )
         # Mobile v1: a workspace-bound chat WITHOUT project-instruction
         # dispatch — the startup AGENTS.md flow wants UI confirm callbacks
         # this surface does not wire (spike condition 4).
@@ -1143,7 +1274,10 @@ class MobileChatService:
             or lock.locked()
             or status not in _SEND_ALLOWED_STATUSES
         ):
-            logger.info("mobile send refused session_id=%s", session_id)
+            logger.info(
+                "mobile send refused session_id=%s reason=turn_in_flight",
+                session_id,
+            )
             raise MobileSendRefused("a turn is already in flight")
         self._state.turns_in_flight.add(session_id)
         task = asyncio.create_task(
@@ -1197,10 +1331,26 @@ class MobileChatService:
                 # refusal must arrive as an event for the phone to resync
                 # and re-enable its composer. The distinguishable
                 # ``send_refused`` status lets the phone drop its
-                # optimistic user bubble (nothing was persisted).
+                # optimistic user bubble (nothing was persisted), and
+                # ``reason`` (TASK-34100.5.3.2.4) tells it why: the engine's
+                # own refusal sentence, the one the desktop shows.
                 self._state.pending_terminal.discard(session_id)
-                logger.info("mobile send refused session_id=%s", session_id)
-                self._emit("run_failed", session_id, {"status": "send_refused"})
+                reason = (
+                    str(result.visible_copy or "").strip()
+                    or _GENERIC_REFUSAL_REASON
+                )
+                logger.info(
+                    "mobile send refused session_id=%s reason=%s",
+                    session_id,
+                    redact_log_line(
+                        " ".join(reason.split()), max_length=_REFUSAL_LOG_CHARS
+                    ),
+                )
+                self._emit(
+                    "run_failed",
+                    session_id,
+                    {"status": "send_refused", "reason": reason},
+                )
                 self._emit(
                     "session_updated",
                     session_id,

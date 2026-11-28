@@ -957,9 +957,14 @@
           sessionId === state.openSessionId
         ) {
           // The engine refused the turn after its 202 (nothing persisted):
-          // drop the optimistic bubble and surface the refusal.
+          // drop the optimistic bubble and say why (the engine's sentence,
+          // e.g. which provider is not ready), not only that it failed.
           dropOptimisticUsers();
-          showError("send_refused");
+          showError(
+            typeof payload.reason === "string" && payload.reason
+              ? payload.reason
+              : "send_refused"
+          );
         }
         syncOpenSession(); // cross-surface completions land via this resync
         break;
