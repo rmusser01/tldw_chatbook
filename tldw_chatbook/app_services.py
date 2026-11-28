@@ -307,7 +307,7 @@ class ProfileStorage:
 
 
 def open_chachanotes_db(
-    path: Path,
+    path: str | Path,
     *,
     client_id: str,
     check_integrity: bool = False,

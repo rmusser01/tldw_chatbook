@@ -1183,11 +1183,13 @@ class TldwMCPServer:
     def close(self) -> None:
         """Close the server's databases; ``main()`` calls this on the way out.
 
-        The note tools open per-user ChaChaNotes handles on worker threads,
-        which ``storage.close()`` cannot reach: it closes only this thread's.
-        Quiescing the file closes every handle on it, on every thread
-        (TASK-41045).
+        ``storage.close()`` comes first: it checkpoints the WAL on the way, which
+        the quiesce does not, and SQLite's own last close checkpoints only when
+        no other process has the file open. It closes only this thread's handles,
+        and the note tools open per-user ones on worker threads, so quiescing the
+        file then closes every handle left on it, on every thread (TASK-41045).
         """
+        self.storage.close()  # logs, never raises
         try:
             with self.storage.chachanotes.quiesce_connections(timeout_seconds=5):
                 pass
@@ -1196,8 +1198,6 @@ class TldwMCPServer:
                 "Standalone MCP ChaChaNotes handles did not quiesce: {}",
                 type(exc).__name__,
             )
-        finally:
-            self.storage.close()  # logs, never raises
 
 
 async def main() -> int:
