@@ -1095,6 +1095,23 @@ async def test_skip_leaves_an_untouched_console_chat_on_the_saved_defaults(
     shown = console._session._ensure_active_console_session_settings()
     assert shown == blank_console_session_settings(config)
     assert (shown.provider, shown.model) == ("llama_cpp", "settings-model.gguf")
+    # TASK-34100.10 AC#7 (review r1, TEV-g02-03): through the real writer,
+    # Skip records the Summary's default model-list answer, and the startup
+    # scheduler (OPENAI_API_KEY is exported here) then asks nothing.
+    from tldw_chatbook.app import TldwCli
+    from tldw_chatbook.LLM_Provider_Catalog.model_catalog_settings import (
+        load_model_catalog_settings,
+    )
+
+    catalog = load_model_catalog_settings(config)
+    assert catalog.refresh_consent_recorded is True
+    assert catalog.auto_refresh_enabled is False
+    host = MagicMock(app_config=config, _startup_model_catalog_refresh_scheduled=False)
+    assert TldwCli._schedule_startup_model_catalog_refresh(
+        host, after_setup_completion=True
+    ), "the scheduler must get past its gates to the answer it reads"
+    host.call_after_refresh.assert_not_called()
+    host.run_worker.assert_called_once()
 
 
 @pytest.mark.asyncio
