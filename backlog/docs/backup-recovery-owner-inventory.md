@@ -1238,9 +1238,9 @@ hardware failure qualification; that release limit remains with task 6's native-
 limit. No Complete backup/publication/replacement UI is qualified by this cohort alone.
 
 Research, writing and EvalsDB retain their literal registered connection/copy sites.
-`DB/recovery_sqlite.py` only shares schema/FK/integrity validation and capture guards;
-it neither opens storage nor chooses dynamic SQLite authority. The exact source and
-copy census rows therefore remain unchanged by this consolidation.
+`DB/recovery_sqlite.py` shares the generic SQLite declaration, inventory status,
+schema validation and capture guards. Concrete adapters still open and copy
+storage at their assigned sites under the same SQLite owners.
 
 ## Task 8 installed operational producer additions
 
