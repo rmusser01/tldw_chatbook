@@ -464,8 +464,8 @@ def console_activity_status_word(status: str) -> str:
 
 
 CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON = (
-    "Retry response is unavailable because one-shot prefill or transient evidence "
-    "cannot be reconstructed exactly."
+    "Retry is unavailable because the original request cannot be rebuilt exactly. "
+    "Discard, then Resend the message."
 )
 CONSOLE_DISPATCH_IN_FLIGHT_REASON = "Recovery action is already in progress."
 CONSOLE_DISPATCH_DUPLICATE_WARNING = (

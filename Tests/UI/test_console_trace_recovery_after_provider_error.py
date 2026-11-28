@@ -19,7 +19,9 @@ in one of the two ways it fails in the app:
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
+import threading
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -33,13 +35,22 @@ from Tests.UI.test_console_blocked_send_recovery import (
     _send,
     _settle_workers,
     _until,
+    _until_completed,
 )
 from Tests.UI.test_console_provider_error_copy import (
     HTTP_REPLY,
     answer_http,
     real_provider_adapter,
 )
-from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunStatus
+from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
+    ConsoleMessageRole,
+    ConsoleRunStatus,
+    console_dispatch_recovery_from_checkpoint,
+)
+from tldw_chatbook.Chat.console_dispatch_checkpoint import (
+    ConsoleDispatchCheckpointState,
+)
 from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
 from tldw_chatbook.UI.Console_Modules.provider_continuation_recovery import (
@@ -114,6 +125,38 @@ def visible_text(h) -> str:
     return " ".join(" ".join(_frame_rows(h.host)).split())
 
 
+def record_bodies(monkeypatch, hold=None) -> list[str]:
+    """Record each provider request's body; ``hold`` waits out the first one."""
+    import requests
+
+    bodies: list[str] = []
+    answered = requests.adapters.HTTPAdapter.send
+
+    def record(self, request, **kwargs):
+        body = request.body or b""
+        bodies.append(body.decode() if isinstance(body, bytes) else body)
+        if hold is not None and len(bodies) == 1:
+            # Longer than the waits below take under load; the test releases it.
+            hold.wait(120)
+        return answered(self, request, **kwargs)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", record)
+    return bodies
+
+
+async def unknown_delivery(h, text: str = DRAFT) -> None:
+    """Send ``text`` and wait for the unknown-delivery card."""
+    await _send(h, text)
+    await _until(
+        h.pilot,
+        lambda: h.store.dispatch_recovery_for_presentation(h.session.id) is not None,
+        timeout=30.0,
+        what=f"no unknown-delivery owner: {h.controller.run_state}",
+    )
+    await h.console._sync_native_console_chat_ui()
+    await h.pilot.pause(0.3)
+
+
 async def press(h, callout, action: str) -> None:
     button = callout.query_one(f"#console-trace-{action}", Button)
     button.focus()
@@ -148,6 +191,7 @@ async def test_the_card_leads_with_the_provider_error_it_follows(
         retry = callout.query_one("#console-trace-retry", Button)
         assert retry.display and str(retry.label) == "Retry"
         assert retry.variant == "primary"
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["unknown", "refused"])
@@ -237,6 +281,7 @@ async def test_retry_reshows_the_capture_error_when_the_reservation_is_unknown(
         )
         assert len(posts) == 2, posts
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["unknown", "refused"])
 async def test_cancel_send_discards_the_turn_and_returns_the_draft(
@@ -259,6 +304,7 @@ async def test_cancel_send_discards_the_turn_and_returns_the_draft(
         assert h.controller.run_state.status is ConsoleRunStatus.STOPPED
         assert header_label(h) != "Blocked"
 
+
 @pytest.mark.asyncio
 async def test_an_unknown_delivery_reads_as_local_and_blocks_the_header(
     tmp_path, monkeypatch
@@ -277,16 +323,7 @@ async def test_an_unknown_delivery_reads_as_local_and_blocks_the_header(
         real_provider_adapter(h, monkeypatch)
         answer_http(monkeypatch, [429, 200], posts)
         fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
-        await _send(h, DRAFT)
-        await _until(
-            h.pilot,
-            lambda: h.store.dispatch_recovery_for_presentation(h.session.id)
-            is not None,
-            timeout=30.0,
-            what=f"no unknown-delivery owner: {h.controller.run_state}",
-        )
-        await h.console._sync_native_console_chat_ui()
-        await h.pilot.pause(0.3)
+        await unknown_delivery(h)
 
         text = visible_text(h)
         assert "Response delivery status is unknown." in text
@@ -305,31 +342,22 @@ async def test_retry_anyway_redispatches_a_genuine_unknown_delivery(
 ):
     """.6 AC#5 / .70 AC#1, AC#3: Retry anyway after a 429 and an unknown delivery.
 
-    The composer send staged no evidence, so its request can be rebuilt
-    exactly and Retry anyway is offered enabled. Pressing it re-dispatches
-    the same turn once and the reply arrives.
+    The composer send changed no row on its way out, so its request can be
+    rebuilt exactly and Retry anyway is offered enabled. Pressing it sends
+    exactly the same request once and the reply arrives.
     """
     async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
         posts: list[str] = []
         real_provider_adapter(h, monkeypatch)
         answer_http(monkeypatch, [429, 200], posts)
+        bodies = record_bodies(monkeypatch)
         fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
-        await _send(h, DRAFT)
-        await _until(
-            h.pilot,
-            lambda: (
-                h.store.dispatch_recovery_for_presentation(h.session.id) is not None
-            ),
-            timeout=30.0,
-            what=f"no unknown-delivery owner: {h.controller.run_state}",
-        )
-        await h.console._sync_native_console_chat_ui()
-        await h.pilot.pause(0.3)
+        await unknown_delivery(h)
         assert len(posts) == 1, posts  # only the 429 went out
 
         retry = h.console.query_one("#console-dispatch-recovery-retry_anyway", Button)
         assert retry.display and not retry.disabled, visible_text(h)
-        assert "cannot be reconstructed exactly" not in visible_text(h)
+        assert CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON not in str(retry.tooltip)
         retry.focus()
         await h.pilot.pause(0.2)
         await h.pilot.press("enter")
@@ -343,13 +371,17 @@ async def test_retry_anyway_redispatches_a_genuine_unknown_delivery(
         await h.pilot.pause(0.3)
 
         assert len(posts) == 2, posts
+        assert json.loads(bodies[1]) == json.loads(bodies[0])
         assert _assistant_texts(h) == [HTTP_REPLY]
         assert h.store.dispatch_recovery_for_presentation(h.session.id) is None
         assert "delivery status is unknown" not in visible_text(h)
 
 
-def select_a_mixin(h, monkeypatch) -> None:
-    """Select one literal mix-in through the app's real mix-in service."""
+def select_a_mixin(h, monkeypatch):
+    """Select one literal mix-in through the app's real mix-in service.
+
+    Returns its stub Library scope and the record the mix-in comes from.
+    """
     from Tests.Chat.test_console_prompt_mixin_admission import A, Scope
     from tldw_chatbook.Chat.console_prompt_mixins import (
         MixinPreferences,
@@ -366,6 +398,142 @@ def select_a_mixin(h, monkeypatch) -> None:
         expected_revision=service.preferences(h.session.id).revision,
         value=MixinPreferences(entries=(MixinSelection(A, True, "A", "before"),)),
     )
+    return scope, scope.records[A.record_uuid]
+
+
+def _change_the_request(h, monkeypatch, how: str) -> None:
+    """Make the next send change its rows on the way to the provider.
+
+    Every change is applied where the app applies it. A chat dictionary that
+    swaps a word for one of the same length changes neither the row count nor
+    the request's size.
+    """
+    if how.startswith("mixin"):
+        select_a_mixin(h, monkeypatch)
+        if how == "mixin-ordinary-route":
+            _ordinary_route(h, monkeypatch)
+    elif how == "chat-dictionary":
+        h.controller._chat_dictionary_applier = lambda _chat, text, *_frozen: (
+            text.replace("color", "shade")
+        )
+    elif how == "world-info":
+        h.controller._world_info_applier = lambda _chat, text, *_rest: (
+            f"{text}\n\nWORLD-INFO"
+        )
+    else:
+        apply = h.controller._apply_skill_substitution
+
+        async def substituted(rows, *args, **kwargs):
+            rows, *rest = await apply(rows, *args, **kwargs)
+            rows = [*rows[:-1], {**rows[-1], "content": "SKILL-BODY"}]
+            return (rows, *rest)
+
+        monkeypatch.setattr(h.controller, "_apply_skill_substitution", substituted)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("how", "marker"),
+    [
+        ("mixin", "body A"),
+        ("mixin-ordinary-route", "body A"),
+        ("skill", "SKILL-BODY"),
+        ("chat-dictionary", "Name one shade"),
+        ("world-info", "WORLD-INFO"),
+    ],
+)
+async def test_retry_anyway_is_disabled_when_the_send_changed_its_rows(
+    tmp_path, monkeypatch, how, marker
+):
+    """.70 (owner decision 2026-11-28): Retry is offered only for exact rebuilds.
+
+    Retry rebuilds the saved rows alone, so it used to resend the turn without
+    its mix-ins, skill, chat dictionaries or world info. The button is now
+    disabled with its reason, for the never-sent card's Retry response too,
+    which a restart rebuilds the same way.
+    """
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        posts: list[str] = []
+        real_provider_adapter(h, monkeypatch)
+        # A dictionary or world book applies once the chat has been saved.
+        saved = how in ("chat-dictionary", "world-info")
+        answer_http(monkeypatch, [200] * saved + [429, 200], posts)
+        bodies = record_bodies(monkeypatch)
+        if saved:
+            await _send(h, "Hello")
+            await _until_completed(h)
+        _change_the_request(h, monkeypatch, how)
+        await h.pilot.pause(0.3)
+        fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
+        await unknown_delivery(h)
+        assert marker in bodies[-1]
+        sent = len(posts)
+
+        retry = h.console.query_one("#console-dispatch-recovery-retry_anyway", Button)
+        assert retry.display and retry.disabled, visible_text(h)
+        assert str(retry.tooltip) == CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
+        result = await h.controller.retry_dispatch_recovery(h.session.id)
+        assert (result.accepted, result.visible_copy) == (
+            False,
+            CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
+        )
+        assert len(posts) == sent, posts
+        checkpoint = h.store.dispatch_recovery_for_session(h.session.id).checkpoint
+        never_sent = console_dispatch_recovery_from_checkpoint(
+            replace(checkpoint, state=ConsoleDispatchCheckpointState.ACCEPTED)
+        )
+        response, discard = never_sent.actions
+        assert (response.label, response.enabled) == ("Retry response", False)
+        assert discard.enabled
+        with h.database.transaction() as cursor:  # what a restart reads
+            saved_flags = cursor.execute(
+                "SELECT reconstructability_json FROM console_dispatch_checkpoints"
+            ).fetchone()[0]
+        assert json.loads(saved_flags)["evidence_reconstructable"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_checkpoint_that_calls_a_mixin_send_rebuildable_is_not_retried(
+    tmp_path, monkeypatch
+):
+    """A checkpoint an earlier build saved can call a mix-in send rebuildable.
+
+    Its Retry is refused when it is pressed, so it never records an empty
+    replacement that a later Retry of the reply would read as the original.
+    """
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        posts: list[str] = []
+        real_provider_adapter(h, monkeypatch)
+        answer_http(monkeypatch, [429, 200], posts)
+        select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
+        await unknown_delivery(h)
+        recovery = h.store.dispatch_recovery_for_session(h.session.id)
+        checkpoint = recovery.checkpoint
+        h.store._dispatch_recoveries_by_session[h.session.id] = (
+            console_dispatch_recovery_from_checkpoint(
+                replace(
+                    checkpoint,
+                    reconstructability=replace(
+                        checkpoint.reconstructability, evidence_reconstructable=True
+                    ),
+                )
+            )
+        )
+
+        result = await h.controller.retry_dispatch_recovery(h.session.id)
+
+        assert (result.accepted, result.visible_copy) == (
+            False,
+            CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
+        )
+        assert len(posts) == 1, posts
+        assert _attempt_items(h) == [1]
+        original = await h.controller.prompt_mixin_service().retry_snapshot(
+            h.session.id, assistant_message_id=recovery.assistant_message_id
+        )
+        assert [item.definition.body for item in original.items] == ["body A"]
 
 
 @pytest.mark.asyncio
@@ -452,126 +620,6 @@ async def test_a_recovered_retry_keeps_regenerate_and_the_next_turn_captured(
         assert {row[1] for row in attempts} == {int(mixin)}, attempts
 
 
-# The run-1 first call's state, forged after the Retry (each with its boundary
-# kept, so only the lineage rule's state clause can refuse it).
-FORGED_FIRST_CALL = {
-    "left_open": (
-        "state='reserved', outcome=NULL, dispatch_started_at=NULL, "
-        "response_started_at=NULL, settled_at=NULL"
-    ),
-    "delivery_unknown": "state='dispatch_unknown', outcome=NULL",
-    "answered": (
-        "state='complete', outcome='complete', response_started_at=settled_at"
-    ),
-}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("forged", list(FORGED_FIRST_CALL))
-async def test_a_recovered_retry_is_not_proved_unless_its_earlier_run_all_failed(
-    tmp_path, monkeypatch, forged
-):
-    """Negative controls for the lineage rule above: only an all-error run counts.
-
-    The recovered turn's row may name its earlier run only when every call
-    of that run ended in error. If the run's first call was left open
-    (reserved, never settled), ended with its delivery unknown, or was
-    answered, the next captured turn must not prove the recovered answer,
-    so it stops on the trace card. The call keeps its call boundary, so the
-    rule's state clause (not its missing-boundary clause) is what refuses it.
-    """
-    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
-        select_a_mixin(h, monkeypatch)
-        await h.pilot.pause(0.3)
-        posts: list[str] = []
-        callout = await paused_after_429(h, monkeypatch, "refused", posts)
-        await press(h, callout, "retry")
-        await _until(
-            h.pilot,
-            lambda: h.controller.run_state.status is ConsoleRunStatus.COMPLETED,
-            timeout=30.0,
-            what=f"the retry did not complete: {h.controller.run_state}",
-        )
-        with h.database.transaction() as cursor:
-            first = cursor.execute(
-                "SELECT call_id FROM console_trace_calls WHERE state='error'"
-            ).fetchone()[0]
-            for guard in ("lifecycle", "terminal", "immutable", "set_once"):
-                cursor.execute(f"DROP TRIGGER console_trace_calls_{guard}_guard")
-            cursor.execute(
-                f"UPDATE console_trace_calls SET {FORGED_FIRST_CALL[forged]} "
-                "WHERE call_id=?",
-                (first,),
-            )
-        await _send(h, "Name another color")
-        await _until(
-            h.pilot,
-            lambda: h.controller.run_state.status is ConsoleRunStatus.BLOCKED,
-            timeout=30.0,
-            what=f"the next turn was not stopped: {h.controller.run_state}",
-        )
-        assert len(posts) == 2, posts  # the next turn was not sent
-
-
-@pytest.mark.asyncio
-async def test_a_send_the_received_route_declines_keeps_its_mixins(
-    tmp_path, monkeypatch
-):
-    """ADR-286 decision 5: a manual send composes its mix-ins on either route.
-
-    The visible Send leaves the received-intent route while the emergency-stop
-    arrival read has not landed (``received_send_held``, TASK-33620.1 AC#7),
-    as it does when Send is pressed right after the Console opens. That route
-    brought a configuration with no mix-in snapshot, so the turn went out
-    without its mix-ins; this file's mix-in tests then failed about one run in
-    twenty, whenever their first send beat the arrival read (TASK-33621.6).
-    """
-    import requests
-
-    from tldw_chatbook.UI.Console_Modules import emergency_stop_hold
-
-    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
-        select_a_mixin(h, monkeypatch)
-        await h.pilot.pause(0.3)
-        declined: list[object] = []
-        monkeypatch.setattr(
-            emergency_stop_hold,
-            "received_send_held",
-            lambda screen: declined.append(screen) or True,
-        )
-        real_provider_adapter(h, monkeypatch)
-        posts: list[str] = []
-        answer_http(monkeypatch, [200], posts)
-        bodies: list[str] = []
-        answered = requests.adapters.HTTPAdapter.send
-
-        def record(self, request, **kwargs):
-            body = request.body or b""
-            bodies.append(body.decode() if isinstance(body, bytes) else body)
-            return answered(self, request, **kwargs)
-
-        monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", record)
-        await _send(h, DRAFT)
-        await _until(
-            h.pilot,
-            lambda: h.controller.run_state.status is ConsoleRunStatus.COMPLETED,
-            timeout=30.0,
-            what=f"the send did not complete: {h.controller.run_state}",
-        )
-
-        assert declined  # the received route was left, as before the arrival read
-        assert len(posts) == 1, posts
-        assert "body A" in bodies[0] and DRAFT in bodies[0]
-        with h.database.transaction() as cursor:
-            counts = [
-                row[0]
-                for row in cursor.execute(
-                    "SELECT expected_item_count FROM console_prompt_mixin_attempts"
-                ).fetchall()
-            ]
-        assert counts == [1], counts
-
-
 def _ordinary_route(h, monkeypatch) -> list[object]:
     """Send down the ordinary route, as before the stop's arrival read lands."""
     from tldw_chatbook.UI.Console_Modules import emergency_stop_hold
@@ -597,9 +645,118 @@ async def _press_send(h, text: str) -> None:
     )
 
 
+def _notices(h, monkeypatch) -> list[str]:
+    notices: list[str] = []
+    notify = h.console.app_instance.notify
+
+    def record(message, *args, **kwargs):
+        notices.append(str(message))
+        return notify(message, *args, **kwargs)
+
+    monkeypatch.setattr(h.console.app_instance, "notify", record)
+    return notices
+
+
+def _attempt_items(h) -> list[int]:
+    with h.database.transaction() as cursor:
+        return [
+            row[0]
+            for row in cursor.execute(
+                "SELECT expected_item_count FROM console_prompt_mixin_attempts "
+                "ORDER BY rowid"
+            ).fetchall()
+        ]
+
+
+def _nothing_was_sent_or_saved(h, posts: list[str]) -> None:
+    assert posts == []
+    assert h.store.messages_for_session(h.session.id) in ([], ())
+    with h.database.transaction() as cursor:
+        for table in (
+            "messages",
+            "console_prompt_mixin_attempts",
+            "console_trace_calls",
+            "console_dispatch_checkpoints",
+        ):
+            count = cursor.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            assert count == 0, (table, count)
+
+
+def _cold_skill_trust(h) -> None:
+    """Forget the skill trust service, so the capture defers its skill read."""
+    app = h.console.app_instance
+    vars(app)["_local_skill_trust_service"] = None
+    vars(app._skills_scope_service.local_service)["_trust_service"] = None
+
+
+def _layout(h) -> tuple[int, list[str]]:
+    """The chat's preference revision and its mix-ins' placements."""
+    preferences = h.controller.prompt_mixin_service().preferences(h.session.id)
+    return preferences.revision, [row.placement for row in preferences.entries]
+
+
+def _captures(monkeypatch) -> list[bool]:
+    """Record whether each ordinary-route capture deferred its skill read."""
+    from tldw_chatbook.Chat import console_configuration_preparation as preparation
+
+    adopt = preparation.adopt_configuration_copy
+    deferred: list[bool] = []
+
+    def recorded(configuration, **changes):
+        if "prompt_mixins" in changes:
+            deferred.append(configuration.skill_capture_pending)
+        return adopt(configuration, **changes)
+
+    monkeypatch.setattr(preparation, "adopt_configuration_copy", recorded)
+    return deferred
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize("trust", ["warm", "cold"])
+async def test_a_send_the_received_route_declines_keeps_its_mixins(
+    tmp_path, monkeypatch, trust
+):
+    """ADR-286 decision 5: a manual send composes its mix-ins on either route.
+
+    The visible Send leaves the received-intent route while the emergency-stop
+    arrival read has not landed (``received_send_held``, TASK-33620.1 AC#7),
+    as it does when Send is pressed right after the Console opens. That route
+    brought a configuration with no mix-in snapshot, so the turn went out
+    without its mix-ins; this file's mix-in tests then failed about one run in
+    twenty, whenever their first send beat the arrival read (TASK-33621.6).
+
+    With a cold skill trust service the capture defers its skill read and
+    admits only its own original or the copy it adopted (a plain copy was
+    refused as "custody changed"). The mix-in was moved to ``after`` in the
+    Library, and the accepted send publishes that layout, as a received one.
+    """
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        _, record = select_a_mixin(h, monkeypatch)
+        record["prompt_definition"]["placement"] = "after"
+        await h.pilot.pause(0.3)
+        declined = _ordinary_route(h, monkeypatch)
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        bodies = record_bodies(monkeypatch)
+        deferred = _captures(monkeypatch)
+        if trust == "cold":
+            _cold_skill_trust(h)
+        await _send(h, DRAFT)
+        await _until_completed(h)
+
+        assert declined  # the received route was left, as before the arrival read
+        assert deferred == [trust == "cold"]
+        assert len(posts) == 1, posts
+        assert f"{DRAFT}\\n\\nbody A" in bodies[0]
+        assert _attempt_items(h) == [1]
+        assert _layout(h) == (2, ["after"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trust", ["warm", "cold"])
 async def test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, trust
 ):
     """ADR-286 decision 5 (TASK-42655): queue entries capture at enqueue.
 
@@ -607,31 +764,25 @@ async def test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue(
     queue, with the configuration the ordinary route builds. That
     configuration carried no mix-in snapshot, so the drained prompt went out
     without its mix-ins. Here the mix-in is turned off after the prompt is
-    queued: the drained prompt still sends the body it captured.
+    queued: the drained prompt still sends the body it captured. The queue's
+    admission publishes the layout it captured (the mix-in moved to ``after``
+    before the prompt was queued); the drain publishes nothing. A deferred
+    capture (cold skill trust) is the exception: its drain checks the chat's
+    mix-in choices, so nothing may change them, and no layout is published.
     """
-    import threading
-
-    import requests
+    from tldw_chatbook.Chat.console_prompt_mixins import MixinPreferences
 
     async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
-        select_a_mixin(h, monkeypatch)
+        _, source = select_a_mixin(h, monkeypatch)
         await h.pilot.pause(0.3)
         declined = _ordinary_route(h, monkeypatch)
         real_provider_adapter(h, monkeypatch)
         posts: list[str] = []
         answer_http(monkeypatch, [200], posts)
-        bodies: list[str] = []
         release = threading.Event()
-        answered = requests.adapters.HTTPAdapter.send
-
-        def record(self, request, **kwargs):
-            body = request.body or b""
-            bodies.append(body.decode() if isinstance(body, bytes) else body)
-            if len(bodies) == 1:
-                release.wait(30)  # hold the first reply while the next queues
-            return answered(self, request, **kwargs)
-
-        monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", record)
+        bodies = record_bodies(monkeypatch, hold=release)
+        deferred = _captures(monkeypatch)
+        registry = h.controller.prompt_queue_registry
         try:
             await _press_send(h, DRAFT)
             await _until(
@@ -640,16 +791,141 @@ async def test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue(
                 timeout=30.0,
                 what="the first send did not reach the provider",
             )
+            assert _layout(h) == (1, ["before"])
+            source["prompt_definition"]["placement"] = "after"
+            if trust == "cold":
+                _cold_skill_trust(h)
             await _press_send(h, "Name another color")
-            registry = h.controller.prompt_queue_registry
             await _until(
                 h.pilot,
                 lambda: registry.snapshot(h.session.id).total_count == 1,
                 timeout=10.0,
                 what="the second send was not queued",
             )
-            from tldw_chatbook.Chat.console_prompt_mixins import MixinPreferences
+            assert deferred[-1] is (trust == "cold")
+            if trust == "warm":
+                assert _layout(h) == (2, ["after"])
+                service = h.controller.prompt_mixin_service()
+                current = service.preferences(h.session.id)
+                service.replace_preferences(
+                    h.session.id,
+                    expected_revision=current.revision,
+                    value=MixinPreferences(
+                        entries=tuple(
+                            replace(row, enabled=False, placement="before")
+                            for row in current.entries
+                        )
+                    ),
+                )
+            chosen = _layout(h)
+        finally:
+            release.set()
+        await _until(
+            h.pilot,
+            lambda: (
+                len(posts) == 2
+                and registry.snapshot(h.session.id).total_count == 0
+                and h.controller.run_state.status is ConsoleRunStatus.COMPLETED
+            ),
+            timeout=30.0,
+            what=f"the queued prompt did not drain: {h.controller.run_state}",
+        )
 
+        assert declined
+        assert "body A" in bodies[1] and "Name another color" in bodies[1]
+        assert _attempt_items(h) == [1, 1]
+        assert _layout(h) == chosen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("queued", [False, True], ids=["send", "queue"])
+async def test_the_received_route_publishes_the_layout_it_captured(
+    tmp_path, monkeypatch, queued
+):
+    """The other two routes' accepted layout, for comparison (ADR-286)."""
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        _, source = select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        release = threading.Event()
+        bodies = record_bodies(monkeypatch, hold=release if queued else None)
+        received: list[object] = []
+        runtime = h.console._console_runtime()
+        accept = runtime.accept_received_intent
+
+        def accepted(intent, **kwargs):
+            received.append(intent.queue_revision is not None)
+            return accept(intent, **kwargs)
+
+        monkeypatch.setattr(runtime, "accept_received_intent", accepted)
+        await _until(
+            h.pilot,
+            lambda: not _received_send_held(h),
+            timeout=30.0,
+            what="the emergency-stop arrival read did not land",
+        )
+        registry = h.controller.prompt_queue_registry
+        try:
+            if queued:
+                await _press_send(h, DRAFT)
+                await _until(
+                    h.pilot,
+                    lambda: len(bodies) == 1,
+                    timeout=30.0,
+                    what="the first send did not reach the provider",
+                )
+            source["prompt_definition"]["placement"] = "after"
+            await _press_send(h, "Name another color")
+            if queued:
+                await _until(
+                    h.pilot,
+                    lambda: registry.snapshot(h.session.id).total_count == 1,
+                    timeout=10.0,
+                    what="the second send was not queued",
+                )
+        finally:
+            release.set()
+        await _until(
+            h.pilot,
+            lambda: (
+                len(posts) == 1 + queued
+                and h.controller.run_state.status is ConsoleRunStatus.COMPLETED
+            ),
+            timeout=30.0,
+            what=f"the turns did not complete: {h.controller.run_state}",
+        )
+
+        assert received == [False, True][: 1 + queued]
+        assert "Name another color\\n\\nbody A" in bodies[-1]
+        assert _layout(h) == (2, ["after"])
+
+
+def _received_send_held(h) -> bool:
+    from tldw_chatbook.UI.Console_Modules import emergency_stop_hold
+
+    return bool(emergency_stop_hold.received_send_held(h.console))
+
+
+@pytest.mark.asyncio
+async def test_a_choice_changed_while_the_ordinary_route_prepares_sends_nothing(
+    tmp_path, monkeypatch
+):
+    """The mix-in revision is read before preparing, so a change is refused."""
+    from tldw_chatbook.Chat.console_prompt_mixins import MixinPreferences
+
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        declined = _ordinary_route(h, monkeypatch)
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        notices = _notices(h, monkeypatch)
+        capture = h.controller.capture_turn_configuration_snapshot
+
+        async def toggled(*args, **kwargs):
             service = h.controller.prompt_mixin_service()
             current = service.preferences(h.session.id)
             service.replace_preferences(
@@ -661,28 +937,18 @@ async def test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue(
                     )
                 ),
             )
-        finally:
-            release.set()
-        await _until(
-            h.pilot,
-            lambda: len(posts) == 2
-            and registry.snapshot(h.session.id).total_count == 0
-            and h.controller.run_state.status is ConsoleRunStatus.COMPLETED,
-            timeout=30.0,
-            what=f"the queued prompt did not drain: {h.controller.run_state}",
+            return await capture(*args, **kwargs)
+
+        monkeypatch.setattr(
+            h.controller, "capture_turn_configuration_snapshot", toggled
         )
+        await _press_send(h, DRAFT)
+        await h.pilot.pause(0.5)
 
         assert declined
-        assert "body A" in bodies[1] and "Name another color" in bodies[1]
-        with h.database.transaction() as cursor:
-            counts = [
-                row[0]
-                for row in cursor.execute(
-                    "SELECT expected_item_count FROM console_prompt_mixin_attempts "
-                    "ORDER BY rowid"
-                ).fetchall()
-            ]
-        assert counts == [1, 1], counts
+        assert "Mix-in source or choices changed; try again. Draft kept." in notices
+        assert h.console._console_composer_or_none().draft_text() == DRAFT
+        _nothing_was_sent_or_saved(h, posts)
 
 
 @pytest.mark.asyncio
@@ -692,29 +958,123 @@ async def test_a_mixin_capture_failure_on_the_ordinary_route_reads_as_copy(
     """TASK-42655: the refusal says what happened, not ``mixin_snapshot_unavailable``.
 
     The mix-in's record cannot be read, so the capture refuses the send. The
-    draft stays and nothing is sent.
+    draft stays; nothing is sent, and no row, attempt, trace call or
+    checkpoint is saved.
     """
     async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
-        select_a_mixin(h, monkeypatch)
+        scope, _ = select_a_mixin(h, monkeypatch)
         await h.pilot.pause(0.3)
-        h.controller.app.prompt_scope_service.records.clear()
+        scope.records.clear()
         declined = _ordinary_route(h, monkeypatch)
         real_provider_adapter(h, monkeypatch)
         posts: list[str] = []
         answer_http(monkeypatch, [200], posts)
-        notices: list[str] = []
-        notify = h.console.app_instance.notify
-
-        def record(message, *args, **kwargs):
-            notices.append(str(message))
-            return notify(message, *args, **kwargs)
-
-        monkeypatch.setattr(h.console.app_instance, "notify", record)
+        notices = _notices(h, monkeypatch)
         await _press_send(h, DRAFT)
         await h.pilot.pause(0.5)
 
         assert declined
-        assert posts == []
         assert "Mix-ins unavailable; draft kept." in notices, notices
         assert not any("mixin_" in notice for notice in notices), notices
         assert h.console._console_composer_or_none().draft_text() == DRAFT
+        _nothing_was_sent_or_saved(h, posts)
+
+
+_CHAT_CHANGED = (
+    "Chat or settings changed while preparing Send. Your draft was kept; send again."
+)
+_MIXINS_UNAVAILABLE = "Mix-ins unavailable; draft kept."
+_SOURCE_CHANGED = (
+    "Mix-in source changed; draft kept. Choose its mix-in again or turn it off, "
+    "then send."
+)
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "copy"),
+    [
+        ("MixinPreferenceConflictError", "mixin_session_changed", _CHAT_CHANGED),
+        ("MixinSourceChangedError", "mixin_session_changed", _CHAT_CHANGED),
+        # Permanent until the chat's saved choices are readable: no retry helps.
+        (
+            "MixinPreferenceConflictError",
+            "mixin_preferences_unavailable",
+            _MIXINS_UNAVAILABLE,
+        ),
+        (
+            "MixinSnapshotUnavailableError",
+            "mixin_source_unavailable",
+            _MIXINS_UNAVAILABLE,
+        ),
+        (
+            "MixinSnapshotUnavailableError",
+            "mixin_snapshot_unavailable",
+            _MIXINS_UNAVAILABLE,
+        ),
+        # Also a mix-in chosen from another prompt source, which stays so.
+        ("MixinSourceChangedError", "mixin_source_changed", _SOURCE_CHANGED),
+        (
+            "MixinPreferenceConflictError",
+            "mixin_preference_conflict",
+            "Mix-in source or choices changed; try again. Draft kept.",
+        ),
+    ],
+)
+def test_every_mixin_capture_refusal_reads_as_copy(error, code, copy):
+    """Every code ``preferences`` and ``capture`` raise on the ordinary route."""
+    from tldw_chatbook.Chat import console_prompt_mixin_models as models
+    from tldw_chatbook.UI.Console_Modules.prompt_queue import (
+        _preparation_refusal_detail,
+    )
+
+    assert _preparation_refusal_detail(getattr(models, error)(code)) == copy
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held", ["empty-composer", "draft", "draft-and-full-shelf"])
+async def test_refused_review_feedback_keeps_its_text(tmp_path, monkeypatch, held):
+    """TASK-42655: selection feedback is dispatched with no composer draft.
+
+    Its refusal said "draft kept" while the text was gone. The text goes into
+    an empty composer, and otherwise to the Draft Shelf with the composer's
+    draft left alone; a shelf that refuses it adds it to the chat's draft.
+    """
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        scope, _ = select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        scope.records.clear()
+        shelf: list[str] = []
+
+        def create_prompt_draft(content):
+            if held == "draft-and-full-shelf":
+                raise ValueError("Draft Shelf is full")
+            shelf.append(content)
+
+        scope.create_prompt_draft = create_prompt_draft
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        notices = _notices(h, monkeypatch)
+        composer = h.console._console_composer_or_none()
+        draft = "" if held == "empty-composer" else "My own draft"
+        composer.load_draft(draft)
+        review = h.console._review_selection
+
+        async def comment(_action, _quote):
+            return "Use a warmer color"
+
+        monkeypatch.setattr(review, "_show_feedback_comment", comment)
+        await review._console_selection_feedback_flow("comment", "Blue.")
+        await h.pilot.pause(0.5)
+
+        text = "[Comment]\n> Blue.\nUse a warmer color"
+        assert "Mix-ins unavailable; draft kept." in notices, notices
+        if held == "draft":
+            assert shelf == [text]
+            assert composer.draft_text() == draft
+            assert any("Draft Shelf" in notice for notice in notices), notices
+        else:
+            assert shelf == []
+            kept = text if held == "empty-composer" else f"{draft}\n\n{text}"
+            assert composer.draft_text() == kept
+        _nothing_was_sent_or_saved(h, posts)

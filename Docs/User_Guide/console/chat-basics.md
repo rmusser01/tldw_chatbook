@@ -97,12 +97,15 @@ duplicate request because the previous delivery cannot be confirmed. (If the
 request was accepted but never sent, the card reads **Response accepted;
 waiting for dispatch.** and offers **Retry response** instead.) The retry
 button is disabled, with its reason, when the original request cannot be
-rebuilt exactly: the send used a response prefill (a pinned one or a one-shot
-`/prefill`), Library evidence you staged for it, or context a
-`UserPromptSubmit` hook added. A retry that rebuilds the request is also
-refused, with a message, if the provider is not ready, the provider
-destination or the chat's Library access changed since the send, or the
-Automatic Library search it repeats fails. A retry streams
+rebuilt exactly, because a retry rebuilds it from the saved messages alone. That
+is the case when the send used a response prefill (a pinned one or a one-shot
+`/prefill`), prompt mix-ins, Library evidence (staged, or found by Automatic
+Library search), or context a hook added, or when a skill, a chat dictionary or
+world info changed your message on its way out. Discard it and
+**Resend** your message instead, which uses the current settings. A retry that
+rebuilds the request is also refused, with a message, if the provider is not
+ready, the provider destination or the chat's Library access changed since the
+send, or the Automatic Library search it repeats fails. A retry streams
 the reply into the same pending response. Pressing **Retry anyway** or
 **Discard** disables both buttons at once and shows "Retrying…" (or
 "Discarding…") until the outcome arrives. **Discard** keeps your user message

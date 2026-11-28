@@ -62,8 +62,8 @@ from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 
 UNRECONSTRUCTABLE_REASON = (
-    "Retry response is unavailable because one-shot prefill or transient evidence "
-    "cannot be reconstructed exactly."
+    "Retry is unavailable because the original request cannot be rebuilt exactly. "
+    "Discard, then Resend the message."
 )
 DISCARD_COPY = "Response discarded."
 TERMINAL_RECEIPT = "44444444-4444-4444-8444-444444444444"

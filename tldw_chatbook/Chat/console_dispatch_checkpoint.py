@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Literal, cast
@@ -161,6 +161,48 @@ class ConsoleDispatchReconstructability:
     evidence_reconstructable: bool
     prefill_reconstructable: bool
     opaque_reference: str | None
+
+
+def send_reconstructability(
+    *,
+    sent_messages: Sequence[Mapping[str, object]],
+    saved_messages: Sequence[Mapping[str, object]],
+    skill_bindings: Sequence[object],
+    mixins: Sequence[object],
+    prepared: object | None,
+    prefilled: bool,
+    preparation_id: str,
+) -> ConsoleDispatchReconstructability:
+    """Say what Retry can rebuild of one accepted send (TASK-33621.70).
+
+    A Retry of an accepted or interrupted send replays the saved rows alone.
+    Anything the send changed on the way to the provider is lost, so it makes
+    the request unreconstructable: prompt mix-ins, a skill, chat dictionaries,
+    world info, Library evidence (staged, or found by Automatic search) and
+    hook context. A frozen "nothing staged" decision adds nothing.
+
+    Args:
+        sent_messages: The request rows as accepted for dispatch.
+        saved_messages: The saved rows those were built from.
+        skill_bindings: Skills bound to the turn.
+        mixins: The turn's prompt mix-ins.
+        prepared: The prepared send, whose ``staged_evidence`` is its carried
+            evidence lease, or None.
+        prefilled: Whether the send used a response prefill.
+        preparation_id: The send's preparation.
+
+    Returns:
+        The checkpoint's reconstructability flags.
+    """
+    return ConsoleDispatchReconstructability(
+        attachments_reconstructable=True,
+        evidence_reconstructable=not skill_bindings
+        and not mixins
+        and getattr(prepared, "staged_evidence", None) is None
+        and list(sent_messages) == list(saved_messages),
+        prefill_reconstructable=not prefilled,
+        opaque_reference=f"opaque:{preparation_id}",
+    )
 
 
 @dataclass(frozen=True, slots=True)

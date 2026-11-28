@@ -81,6 +81,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     CONSOLE_CAP_REFUSAL_TITLE_LIMIT,
     CONSOLE_DEFAULT_MAX_PARALLEL_RUNS,
     CONSOLE_DISPATCH_DISCARDED_COPY,
+    CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
     CONSOLE_SESSION_CLOSE_RECOVERY_REFUSAL,
     CONSOLE_GLOBAL_WORKSPACE_ID,
     ConsoleChatMessage,
@@ -245,7 +246,6 @@ from tldw_chatbook.DB.assistant_generation_state import (
 )
 from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleDispatchCheckpointState,
-    ConsoleDispatchReconstructability,
     ConsoleDispatchResultStatus,
     ConsoleDispatchTransition,
     ConsoleDispatchWriteResult,
@@ -254,6 +254,7 @@ from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleProviderIntent,
     ConsoleResolvedDestination,
     ConsoleTurnLibraryAuthority,
+    send_reconstructability,
 )
 from tldw_chatbook.Chat.console_library_policy import (
     AUTOMATIC_LIBRARY_SOURCE_TYPES,
@@ -11563,19 +11564,14 @@ class ConsoleChatController:
                     queue_entry_id=queue_entry_id,
                     frozen_authority=turn_context.library_authority,
                     resolved_destination=turn_context.resolved_destination,
-                    reconstructability=ConsoleDispatchReconstructability(
-                        attachments_reconstructable=True,
-                        # TASK-33621.70: frozen "nothing staged" is exact;
-                        # hook context is not (the rebuild drops its row).
-                        evidence_reconstructable=not hook_context
-                        and not bool(
-                            prepared_continuation is not None
-                            and prepared_continuation.staged_evidence is not None
-                        ),
-                        prefill_reconstructable=(
-                            prefill is None and not prefill_from_one_shot
-                        ),
-                        opaque_reference=(f"opaque:{preparation.preparation_id}"),
+                    reconstructability=send_reconstructability(
+                        sent_messages=provider_messages,
+                        saved_messages=trace_source_messages,
+                        skill_bindings=skill_bindings,
+                        mixins=turn_context.prompt_mixins.items,
+                        prepared=prepared_continuation,
+                        prefilled=prefill is not None or prefill_from_one_shot,
+                        preparation_id=preparation.preparation_id,
                     ),
                     runtime_active=True,
                 )
@@ -13797,6 +13793,10 @@ class ConsoleChatController:
                     session_id, claimed, result
                 )
                 return replace(result, queue_notice=notice)
+            if await self.prompt_mixin_service().may_have_sent_mixins(
+                session_id, assistant_message_id=claimed.assistant_message_id
+            ):
+                raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON)
             context = await self._resolve_dispatch_retry_context(session_id, claimed)
             thinking_block = self._thinking_persistence_preflight(
                 session_id=session_id,
