@@ -67,9 +67,18 @@ server listed nothing and the step offers the provider's saved model list
 instead, the line names only the provider.
 
 Select a model from the list or enter its name, even when setup recommends a
-single model. Pressing **Next →** without a model leaves the new provider
-setup unsaved. **Summary** identifies the missing default model and the
-pending provider setup.
+single model. **Next →** (or Enter) with no model chosen asks first, in a
+"No model chosen" dialog: **Choose a model** (focused) returns to the list,
+and **Skip — keep the key, no default model** (**Skip — keep the address, no
+default model** for a provider set up without a key) saves the connection you
+entered, its key and server address, in that provider's settings and moves
+on. The default chat provider and model stay as they were, so skipping Model
+never discards a key. The progress tracker then marks Model with !, and the
+**Summary** reads "✓ Provider — *Provider* (connection saved)" and "✗ Default
+model — not chosen — choose a *Provider* model to start chatting" (unless the
+saved default can already chat, in which case it shows that default). Its
+**Review provider setup** then opens the Model step. A model you pick after
+going Back, even from the Summary, is the one saved.
 
 When the Model step has no models to list, the list box shows one line of
 plain text instead:
@@ -569,9 +578,9 @@ says what it holds:
   **Next →** as well. Setup never sets a second password over encrypted keys.
   A key you typed on this run but haven't saved yet is called out here too,
   with **Back to Model**.
-- **A key you typed but that isn't saved yet** (you skipped the Model step;
-  the key is saved together with the model) — it says so and offers **Back
-  to Model**. The keyboard stays on **Next →**, so Enter still moves forward;
+- **A key you typed but that isn't saved yet** (setup saves it when you
+  leave the Model step, with a model or without one) — it says so and offers
+  **Back to Model**. The keyboard stays on **Next →**, so Enter still moves forward;
   **Back to Model** is one Tab away. An older key for the same provider does
   not count as saving its replacement. Encrypting saved keys also leaves this
   warning visible until Model saves the new draft. Only the key typed for the provider you
@@ -650,7 +659,8 @@ voice saved beside it ("kokoro (default voice); PocketTTS also saved"). It
 reads "not set up (optional)" when no voice is saved, and flags the old
 `127.0.0.1:8765` PocketTTS address as unable to speak instead of showing a ✓.
 
-The Summary's exits are **Review provider setup**, **Add your first document**
+The Summary's exits are **Review provider setup** (it opens the Model step
+when only the default model is missing), **Add your first document**
 (lands on Library's Import canvas — this is where your content lives),
 **Write your first note** (lands on Library's New note view — no provider
 needed), **Explore Home**, and **Review settings**.
