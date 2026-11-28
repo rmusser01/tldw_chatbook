@@ -91,12 +91,14 @@ class HostedChatBaseURLValidationError(ValueError):
 class HostedChatProtocolError(ValueError):
     """Raised when a hosted provider returns malformed Chat data."""
 
-    #: TASK-34100.5.2: True only for a stream whose bytes stopped arriving
-    #: (the connection failed mid-stream). That reply was cut off, not
-    #: refused by the parser, so it is not an unreadable reply. A verdict
-    #: set where it is raised, never read back from the message; the class
-    #: name stays the same because diagnostics record it.
-    transport_failed = False
+    #: TASK-34100.5.2: True for a stream that was cut off before its terminal
+    #: record: its bytes stopped arriving (the connection failed mid-read), or
+    #: the server or a proxy closed the body early. Not all of that reply
+    #: arrived, so it is not one the parser refused, and asking again may get
+    #: the whole of it (dev's retried 502). A verdict set where it is raised,
+    #: never read back from the message; the class name stays the same because
+    #: diagnostics record it.
+    cut_off = False
 
 
 class HostedChatStreamIncompleteError(HostedChatProtocolError):
@@ -106,7 +108,8 @@ class HostedChatStreamIncompleteError(HostedChatProtocolError):
     answer that is not SSE), or the ``[DONE]`` came with no finish reason or
     required usage. A malformed record or a failed read raises the parent
     type only. Console asks a retried server once more without streaming for
-    this one (TASK-37762).
+    this one (TASK-37762). The first shape is ``cut_off``; a ``[DONE]`` the
+    server sent too early is not (TASK-34100.5.2).
     """
 
 
@@ -115,7 +118,9 @@ def unreadable_reply_error(provider: str, label: str) -> ChatUnreadableReplyErro
 
     TASK-34100.5.2: OpenRouter, Groq, Mistral, Moonshot and Z.ai each raised
     ``ChatProviderError(..., status_code=502)`` here, which was retried as
-    an outage. The diagnostic names only the provider, never the reply.
+    an outage. The diagnostic names only the provider, never the reply, and
+    does not call the reply malformed: the parser that refused it may be the
+    party at fault (the incident's allowlist was).
 
     Args:
         provider: Provider key, e.g. ``"openrouter"``.
@@ -126,7 +131,7 @@ def unreadable_reply_error(provider: str, label: str) -> ChatUnreadableReplyErro
     """
     return ChatUnreadableReplyError(
         provider=provider,
-        message=f"{label} returned a malformed successful response.",
+        message=f"{label}'s reply could not be read.",
     )
 
 
@@ -137,10 +142,11 @@ def is_unreadable_stream_failure(exc: BaseException) -> bool:
         exc: What iterating a :class:`HostedChatStream` raised.
 
     Returns:
-        True for a protocol error the parser raised; False for a failed
-        read (``transport_failed``) and for every other exception.
+        True for a protocol error the parser raised on what arrived; False
+        for a stream that was cut off (``cut_off``) and for every other
+        exception.
     """
-    return isinstance(exc, HostedChatProtocolError) and not exc.transport_failed
+    return isinstance(exc, HostedChatProtocolError) and not exc.cut_off
 
 
 def _same_json_value(left: object, right: object) -> bool:
@@ -288,18 +294,20 @@ class HostedChatStream(Iterator[dict[str, Any]]):
             record = next(self._records)
         except (StopIteration, HostedSSEIncompleteError):
             self.close()
-            raise HostedChatStreamIncompleteError(
+            ended = HostedChatStreamIncompleteError(
                 "Hosted Chat stream ended before a clean terminal record."
-            ) from None
+            )
+            # The body ended before its terminal record: cut off by a server
+            # or proxy close, not refused (TASK-34100.5.2 review r1).
+            ended.cut_off = True
+            raise ended from None
         except Exception as exc:
             self.close()
             failure = HostedChatProtocolError("Hosted Chat stream read failed.")
             # The transport's own failure, or a raw socket/requests error from
             # a records iterator that is not an OwnedSSEStream; a decoder
             # refusal (HostedSSEReadError) is the reply's.
-            failure.transport_failed = isinstance(
-                exc, (HostedSSETransportError, OSError)
-            )
+            failure.cut_off = isinstance(exc, (HostedSSETransportError, OSError))
             raise failure from None
         if record.data == "[DONE]":
             # Tolerant profile: a terminal frame without any usage (both
@@ -753,6 +761,7 @@ def hosted_chat_request(
     tolerant_top_level_extras: bool = False,
     wire_normalizer: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     allowed_tool_call_keys: frozenset[str] = frozenset(),
+    refused_body_protocol_error: bool = False,
 ) -> HostedChatTurn | HostedChatStream:
     """Run one hosted Chat-Completions request through the shared boundary.
 
@@ -762,12 +771,14 @@ def hosted_chat_request(
     rule. ``wire_normalizer`` is the call-owned provider normalizer
     (ADR-179) that runs before the strict checks; OpenRouter's repeated
     terminal usage choice is handled there, not in the engine.
+    ``refused_body_protocol_error`` is passed to :func:`owned_json_post`.
     """
     response = owned_json_post(
         config=config,
         route="chat/completions",
         payload=payload,
         streaming=streaming,
+        refused_body_protocol_error=refused_body_protocol_error,
     )
     if streaming:
         return HostedChatStream(
@@ -840,6 +851,7 @@ def owned_json_post(
     route: Literal["chat/completions", "responses"],
     payload: Mapping[str, Any],
     streaming: bool,
+    refused_body_protocol_error: bool = False,
 ) -> dict[str, Any] | OwnedSSEStream:
     """POST JSON with bounded retries and explicit response/session ownership.
 
@@ -848,6 +860,12 @@ def owned_json_post(
         route: Exact hosted generation route.
         payload: Already-built provider request body.
         streaming: Transfer resource ownership to an SSE stream when true.
+        refused_body_protocol_error: When true, a successful body that was
+            read whole but is not a JSON object raises
+            :class:`HostedChatProtocolError`, which the caller reports as an
+            unreadable reply (TASK-34100.5.2); off, it stays the retryable
+            502 the other callers keep. A body whose read fails is a
+            transport failure (502) either way.
 
     Returns:
         A decoded object response or an owned SSE record stream.
@@ -859,6 +877,7 @@ def owned_json_post(
         ChatRateLimitError: For exhausted rate limiting.
         ChatBadRequestError: For other client request failures.
         ChatProviderError: For network, service, or malformed response failures.
+        HostedChatProtocolError: Only with ``refused_body_protocol_error``.
     """
     label = (
         config.display_name
@@ -1012,6 +1031,7 @@ def owned_json_post(
                             if key != "stream_options"
                         },
                         streaming=streaming,
+                        refused_body_protocol_error=refused_body_protocol_error,
                     )
                 _raise_http_error(
                     config.provider,
@@ -1026,13 +1046,25 @@ def owned_json_post(
                 stream = OwnedSSEStream(response=response, session=None)
                 response = None
                 return stream
+            body_read = False
             try:
+                if refused_body_protocol_error:
+                    _ = response.content  # a read that fails is the transport's
+                    body_read = True
                 result = response.json()
             except Exception:
+                if body_read:
+                    raise HostedChatProtocolError(
+                        "Hosted Chat response JSON is malformed."
+                    ) from None
                 raise _transport_error(
                     config.provider, "returned malformed provider JSON", label=label
                 ) from None
             if not isinstance(result, Mapping):
+                if refused_body_protocol_error:
+                    raise HostedChatProtocolError(
+                        "Hosted Chat response envelope must be an object."
+                    )
                 raise _transport_error(
                     config.provider, "response envelope must be an object", label=label
                 )

@@ -308,13 +308,13 @@ async def test_console_reports_the_unreadable_reply_at_both_exits(
 
 def test_console_copy_names_the_unreadable_reply_not_an_outage() -> None:
     cls = _unreadable_reply_class()
-    exc = cls(provider="openrouter", message="OpenRouter returned a malformed successful response.")
+    exc = cls(provider="openrouter", message="OpenRouter's reply could not be read.")
 
     copy_line = safe_provider_error_copy("openrouter", exc)
 
     assert copy_line == "Provider error from OpenRouter: the app could not read the reply."
     assert describe_stream_failure(exc) == (
-        f"{_STATUS_LESS_COPY} (OpenRouter returned a malformed successful response)"
+        f"{_STATUS_LESS_COPY} (OpenRouter's reply could not be read)"
     )
 
 
@@ -376,3 +376,288 @@ async def test_a_stream_whose_bytes_stop_arriving_is_still_a_transient_failure(
     assert not isinstance(caught.value, _unreadable_reply_class())
     assert caught.value.status_code == 502
     assert is_transient_model_error(caught.value)
+
+
+# --- Review round r1 ----------------------------------------------------------
+#
+# F1: a body that ends before the stream's terminal record was cut off, by the
+# server or a proxy closing the connection early. That is not a reply the
+# parser refused, so it keeps dev's retried 502 like a failed read does. Only
+# what arrived and was refused is unreadable: an event the parser rejects, bytes
+# the SSE decoder rejects, or a [DONE] before the finish metadata.
+
+
+def _shared_class_or_none() -> tuple[type, ...]:
+    """The shared class where it exists, so a dev-parity check also runs on dev."""
+    cls = getattr(Provider_Contract, "ChatUnreadableReplyError", None)
+    return (cls,) if cls is not None else ()
+
+
+def _chunked_response(chunks: list[bytes], failure: Exception | None = None) -> Mock:
+    """A 200 stream that sends ``chunks`` and then ends cleanly, or raises."""
+
+    def body():
+        yield from chunks
+        if failure is not None:
+            raise failure
+
+    response = Mock()
+    response.status_code = 200
+    response.raise_for_status = Mock()
+    response.iter_content = Mock(return_value=body())
+    response.close = Mock()
+    return response
+
+
+def _first_record(provider: str) -> bytes:
+    return b"data: " + json.dumps(_accepted_events(provider)[0]).encode() + b"\n\n"
+
+
+#: Streams a server or proxy closed cleanly before the terminal record.
+_CUT_OFF_SHAPES = {
+    "after-content": lambda provider: [_first_record(provider)],
+    "mid-record": lambda provider: [_first_record(provider), b'data: {"choi'],
+    "empty-body": lambda provider: [],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", sorted(_CUT_OFF_SHAPES))
+@pytest.mark.parametrize("provider", _WRAPPERS)
+async def test_a_stream_closed_before_its_end_is_still_a_transient_failure(
+    provider: str, shape: str
+) -> None:
+    """Review r1 F1: a cut-off reply is not an unreadable one; dev retried it."""
+    gateway = ConsoleProviderGateway(environ={}, chat_api_call_fn=chat_api_call)
+    response = _chunked_response(_CUT_OFF_SHAPES[shape](provider))
+    with (
+        patch("requests.Session.post", return_value=response) as post,
+        pytest.raises(ChatProviderError) as caught,
+    ):
+        async for _item in gateway.stream_chat(
+            _resolution(provider, streaming=True),
+            [{"role": "user", "content": "Say OK"}],
+        ):
+            pass
+
+    assert post.call_count == 1
+    assert not isinstance(caught.value, _shared_class_or_none())
+    assert caught.value.status_code == 502
+    assert is_transient_model_error(caught.value)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [b"data: [DONE]\n\n", b"data: \xff\xfe\n\n"],
+    ids=["done-before-finish", "bytes-the-decoder-refuses"],
+)
+@pytest.mark.parametrize("provider", _WRAPPERS)
+def test_a_stream_refused_after_its_first_event_is_an_unreadable_reply(
+    provider: str, tail: bytes
+) -> None:
+    """Review r1 F1/F6: the boundary of the cut-off rule. A [DONE] the server
+    sent before any finish reason, and bytes the SSE decoder refuses, arrived
+    whole and were refused, so they stay unreadable (never a retried 502)."""
+    response = _chunked_response([_first_record(provider), tail])
+    with (
+        patch("requests.Session.post", return_value=response) as post,
+        pytest.raises(ChatProviderError) as caught,
+    ):
+        _send(provider, streaming=True)
+
+    _assert_unreadable_reply(caught.value, provider)
+    assert post.call_count == 1
+
+
+def _records_then(records: list, failure: Exception | None):
+    yield from records
+    if failure is not None:
+        raise failure
+
+
+def _content_record():
+    from tldw_chatbook.LLM_Calls.hosted_chat_streaming import SSERecord
+
+    return SSERecord(event=None, data=json.dumps(_plain_events("m")[0]))
+
+
+def _stream_failures():
+    from tldw_chatbook.LLM_Calls import hosted_chat_streaming as sse
+
+    done = sse.SSERecord(event=None, data="[DONE]")
+    not_json = sse.SSERecord(event=None, data='{"choices": [')
+    return [
+        pytest.param([], sse.HostedSSETransportError("read failed"), False, id="read-failed"),
+        pytest.param([], OSError("connection reset"), False, id="socket-error"),
+        pytest.param(None, None, False, id="clean-close-after-content"),
+        pytest.param(None, sse.HostedSSEIncompleteError("cut"), False, id="clean-close-mid-record"),
+        pytest.param([], None, False, id="empty-body"),
+        pytest.param(None, sse.HostedSSEReadError("refused"), True, id="decoder-refused"),
+        pytest.param([not_json], None, True, id="record-not-json"),
+        pytest.param([done], None, True, id="done-before-finish"),
+    ]
+
+
+@pytest.mark.parametrize(("extra", "failure", "unreadable"), _stream_failures())
+def test_only_a_refused_stream_is_unreadable_never_a_cut_off_one(
+    extra: list | None, failure: Exception | None, unreadable: bool
+) -> None:
+    """Review r1 F6 / g03-tev-2: the verdict the wrappers read, per failure.
+
+    ``None`` for ``extra`` means one content record arrived first."""
+    from tldw_chatbook.LLM_Calls.groq import _FINISH_POLICY
+    from tldw_chatbook.LLM_Calls.hosted_chat import (
+        HostedChatProtocolError,
+        HostedChatStream,
+        is_unreadable_stream_failure,
+    )
+
+    records = [_content_record()] if extra is None else [_content_record(), *extra]
+    if extra == []:
+        records = []
+    stream = HostedChatStream(_records_then(records, failure), finish_policy=_FINISH_POLICY)
+
+    with pytest.raises(HostedChatProtocolError) as raised:
+        list(stream)
+
+    assert is_unreadable_stream_failure(raised.value) is unreadable
+
+
+# F3: a 200 body that is not a JSON object is a successful reply the app cannot
+# read, whichever check refuses it. A body whose read fails stays the
+# transport's retried 502.
+
+
+def _refused_body_response(kind: str) -> Mock:
+    response = _json_response({})
+    if kind == "not-json":
+        response.json.side_effect = ValueError("Expecting value")
+    else:
+        response.json.return_value = ["not", "an", "object"]
+    return response
+
+
+@pytest.mark.parametrize("kind", ["not-json", "not-an-object"])
+@pytest.mark.parametrize("provider", _WRAPPERS)
+def test_a_successful_body_that_is_not_a_json_object_is_an_unreadable_reply(
+    provider: str, kind: str
+) -> None:
+    with (
+        patch("requests.Session.post", return_value=_refused_body_response(kind)) as post,
+        pytest.raises(ChatProviderError) as caught,
+    ):
+        _send(provider, streaming=False)
+
+    _assert_unreadable_reply(caught.value, provider)
+    assert post.call_count == 1
+
+
+@pytest.mark.parametrize("provider", _WRAPPERS)
+def test_a_successful_body_whose_read_fails_is_still_a_transient_failure(
+    provider: str,
+) -> None:
+    from unittest.mock import PropertyMock
+
+    response = _json_response({})
+    type(response).content = PropertyMock(
+        side_effect=requests.exceptions.ChunkedEncodingError("connection reset")
+    )
+    response.json.side_effect = requests.exceptions.ChunkedEncodingError("connection reset")
+    with (
+        patch("requests.Session.post", return_value=response),
+        pytest.raises(ChatProviderError) as caught,
+    ):
+        _send(provider, streaming=False)
+
+    assert not isinstance(caught.value, _shared_class_or_none())
+    assert caught.value.status_code == 502
+    assert is_transient_model_error(caught.value)
+
+
+# F4: the class is terminal for retry, but switching provider is the one
+# recovery that can help, and dev's 502 reached the fallback chain.
+
+
+@pytest.mark.parametrize("pre_tool_only", [True, False], ids=["preset", "provider-chain"])
+def test_an_unreadable_reply_switches_to_a_configured_fallback_once(
+    pre_tool_only: bool,
+) -> None:
+    from tldw_chatbook.Agents.agent_models import ModelTurn
+    from tldw_chatbook.Agents.fallback_chain import FallbackCandidate, FallbackRuntime
+
+    cls = _unreadable_reply_class()
+    primary_calls: list[int] = []
+    built: list[str] = []
+    slept: list[float] = []
+
+    def primary(*_args):
+        primary_calls.append(1)
+        raise cls(provider="openrouter")
+
+    def build(selected):
+        built.append(getattr(selected, "provider", selected))
+        return lambda *_args: ModelTurn(text="rescued")
+
+    runtime = FallbackRuntime(
+        (FallbackCandidate("groq", True, True, model="llama-3.1-8b-instant", index=1),),
+        build,
+        pre_tool_only=pre_tool_only,
+    )
+    deps = LoopDeps(
+        call_model=primary,
+        invoke_tool=lambda *_args: pytest.fail("no tool call was proposed"),
+        spawn=lambda _task: ToolResult(ok=False),
+        find_tools=lambda _query: [],
+        load_schemas=lambda *_args: None,
+        should_cancel=lambda: False,
+        clock=lambda: 0.0,
+        fallback=runtime,
+        sleep=slept.append,
+    )
+    outcome = run_agent_loop(
+        AgentConfig(provider="openrouter", model="openai/gpt-4o-mini", system_prompt="Hi"),
+        [{"role": "user", "content": "Say OK"}],
+        [],
+        deps,
+    )
+
+    assert outcome.final_text == "rescued"
+    assert primary_calls == [1], "the unreadable reply was asked for again"
+    assert built == ["groq"]
+    assert not slept
+
+
+def test_the_terminal_row_holds_even_if_a_status_is_attached() -> None:
+    """g03-tev-4: the ``_TERMINAL_TYPES`` row is load-bearing, not only the
+    missing status."""
+    exc = _unreadable_reply_class()(provider="groq")
+    exc.status_code = 502
+
+    assert not is_transient_model_error(exc)
+
+
+# F5: the kept diagnostic must not blame the provider for a reply the app
+# could not read.
+
+
+@pytest.mark.parametrize(
+    ("provider", "label"),
+    [
+        ("openrouter", "OpenRouter"),
+        ("groq", "Groq"),
+        ("mistral", "Mistral"),
+        ("moonshot", "Moonshot"),
+        ("zai", "Z.ai"),
+    ],
+)
+def test_the_diagnostic_names_the_reply_not_a_malformed_provider(
+    provider: str, label: str
+) -> None:
+    from tldw_chatbook.LLM_Calls.hosted_chat import unreadable_reply_error
+
+    exc = unreadable_reply_error(provider, label)
+
+    assert describe_stream_failure(exc) == (
+        f"{_STATUS_LESS_COPY} ({label}'s reply could not be read)"
+    )
+    assert "malformed" not in str(exc)

@@ -268,6 +268,7 @@ def chat_with_moonshot(
             payload=payload,
             streaming=cast(bool, payload["stream"]),
             finish_policy=_FINISH_POLICY,
+            refused_body_protocol_error=True,  # TASK-34100.5.2
         )
     except HostedChatProtocolError:
         # TASK-34100.5.2: Moonshot answered; the app could not read it.

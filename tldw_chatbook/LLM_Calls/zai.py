@@ -456,6 +456,7 @@ def chat_with_zai(
             route="chat/completions",
             payload=payload,
             streaming=cast(bool, payload["stream"]),
+            refused_body_protocol_error=True,  # TASK-34100.5.2
         )
         if payload["stream"]:
             return ZAIStream(

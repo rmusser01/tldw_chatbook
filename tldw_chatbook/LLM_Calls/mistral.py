@@ -278,6 +278,7 @@ def chat_with_mistral(
             payload=data,
             streaming=current_streaming,
             finish_policy=_FINISH_POLICY,
+            refused_body_protocol_error=True,  # TASK-34100.5.2
         )
     except HostedChatProtocolError:
         # TASK-34100.5.2: Mistral answered; the app could not read it.

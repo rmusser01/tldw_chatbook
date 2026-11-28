@@ -416,6 +416,7 @@ def chat_with_groq(
             wire_normalizer=lambda response: _normalize_groq_wire(
                 response, streaming=current_streaming
             ),
+            refused_body_protocol_error=True,  # TASK-34100.5.2
         )
     except HostedChatProtocolError:
         # TASK-34100.5.2: Groq answered; the app could not read it.

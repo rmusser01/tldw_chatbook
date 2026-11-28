@@ -437,6 +437,7 @@ def chat_with_openrouter(
             allowed_message_keys=_OPENROUTER_MESSAGE_KEYS,
             allowed_tool_call_keys=_OPENROUTER_TOOL_CALL_KEYS,
             wire_normalizer=_OpenRouterWireNormalizer(streaming=current_streaming),
+            refused_body_protocol_error=True,  # TASK-34100.5.2
         )
     except HostedChatProtocolError:
         # TASK-34100.5.2: OpenRouter answered; the app could not read it.
