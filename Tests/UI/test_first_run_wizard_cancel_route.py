@@ -14,10 +14,15 @@ the Console. The Settings-origin cases below pin the button itself.
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
+from tldw_chatbook.UI.Wizards import setup_entry
 from tldw_chatbook.Constants import TAB_CHAT, TAB_HOME, TAB_SETTINGS
 
 
@@ -172,6 +177,102 @@ def test_completed_settings_rerun_still_navigates() -> None:
     callback({"completed": True, "exit_route": TAB_HOME, "exit_context": None})
 
     assert app.calls == ["worker"], app.calls
+
+
+_ENTRY_ORIGINS = ("boot", "recovery", "settings", "palette", "action")
+
+
+@pytest.mark.parametrize("origin", _ENTRY_ORIGINS)
+def test_each_origin_keeps_its_own_cancel_route(origin: str) -> None:
+    """Review r1 (TEV-g02-05): the entry's contract, origin by origin.
+
+    A first run's cancel lands on the Console; a re-run's leaves the screen it
+    was opened from alone.
+    """
+    app = EntryHarness(current_tab=TAB_SETTINGS)
+
+    assert setup_entry.open_setup_wizard(app, origin=origin) is True
+
+    [(wizard, callback)] = app.pushed
+    assert type(wizard).__name__ == "FirstRunSetupWizard"
+    first_run = origin in setup_entry.FIRST_RUN_ORIGINS
+    assert wizard.rerun is (not first_run)
+    callback(None)
+    assert app.calls == ([f"post:{TAB_CHAT}"] if first_run else []), app.calls
+
+
+@pytest.mark.parametrize("origin", _ENTRY_ORIGINS)
+def test_a_second_request_from_any_origin_is_refused_and_says_so(origin: str) -> None:
+    app = EntryHarness()
+    assert setup_entry.open_setup_wizard(app, origin=setup_entry.ORIGIN_PALETTE)
+    app.screen_stack.append(app.pushed[0][0])
+
+    assert setup_entry.open_setup_wizard(app, origin=origin) is False
+
+    assert len(app.pushed) == 1, app.pushed
+    assert app.notices == [setup_entry.SETUP_ALREADY_OPEN]
+
+
+def test_the_entry_refuses_an_unknown_origin_and_a_draft_outside_recovery() -> None:
+    app = EntryHarness()
+
+    with pytest.raises(ValueError, match="unknown setup origin"):
+        setup_entry.open_setup_wizard(app, origin="home")
+    with pytest.raises(ValueError, match="only the recovery origin"):
+        setup_entry.open_setup_wizard(
+            app, origin=setup_entry.ORIGIN_SETTINGS, resume_draft=object()
+        )
+    assert app.pushed == []
+
+
+def test_cancelling_the_app_action_rerun_leaves_the_screen_alone() -> None:
+    """Review r1 (TEV-g02-04): the Console link's ``app.run_setup_wizard``."""
+    app = EntryHarness(current_tab=TAB_SETTINGS)
+
+    TldwCli.action_run_setup_wizard(app)
+
+    [(wizard, callback)] = app.pushed
+    assert wizard.rerun is True
+    callback(None)
+    assert app.calls == [], app.calls
+    assert app.notices == []
+
+
+def test_cancelling_the_boot_offer_lands_on_the_console() -> None:
+    app = EntryHarness()
+
+    TldwCli._push_first_run_wizard(app)
+
+    [(wizard, callback)] = app.pushed
+    assert wizard.rerun is False
+    callback(None)
+    assert app.calls == [f"post:{TAB_CHAT}"], app.calls
+
+
+def test_only_the_guarded_entry_constructs_the_setup_wizard() -> None:
+    """Review r1 (TEV-g02-05): no surface may push setup around the guard.
+
+    An AST census of the package: every ``FirstRunSetupWizard(...)`` call is
+    in ``UI/Wizards/setup_entry.py``, so a new entry point has to use it.
+    """
+    package = Path(__file__).resolve().parents[2] / "tldw_chatbook"
+    callers: list[str] = []
+    for path in sorted(package.rglob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        if "FirstRunSetupWizard" not in source:
+            continue
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+            if name == "FirstRunSetupWizard":
+                callers.append(f"{path.relative_to(package)}:{node.lineno}")
+
+    assert callers, "the census found no construction at all"
+    assert {caller.rsplit(":", 1)[0] for caller in callers} == {
+        "UI/Wizards/setup_entry.py"
+    }, callers
 
 
 def test_empty_registered_workspace_keeps_its_tree_node() -> None:
