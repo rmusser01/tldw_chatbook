@@ -296,13 +296,16 @@ async def test_actions_move_moves_every_selected_note_and_names_the_count(
         await click_settled(
             host, pilot, screen, "#library-notes-select-actions", "Actions…"
         )
+        # The chooser is in the DOM a frame before it is painted, so the wait
+        # is on the painted labels too (PR #3423 rebase 26: a census run at
+        # load ~36 read the frame before, with no chooser on screen).
+        choices = ("Move to folder…", "Add keyword…", "Remove keyword…")
         await until(
             pilot,
-            lambda: bool(screen.query("#library-notes-select-action-move")),
+            lambda: bool(screen.query("#library-notes-select-action-move"))
+            and all(label in painted(host) for label in choices),
             lambda: f"the Actions chooser: {painted(host)}",
         )
-        for label in ("Move to folder…", "Add keyword…", "Remove keyword…"):
-            assert label in painted(host), label
         await click_settled(
             host, pilot, screen, "#library-notes-select-action-move", "Move to folder…"
         )

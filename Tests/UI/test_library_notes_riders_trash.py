@@ -11,6 +11,7 @@ behind a confirm that names the note (``NotesScopeService.purge_note``).
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from datetime import datetime, timedelta, timezone
 from types import MethodType, SimpleNamespace
@@ -226,6 +227,25 @@ async def _until_painted(pilot, app, fragment: str) -> str:
             return text
         await pilot.pause(0.01)
     raise AssertionError(f"{fragment!r} never painted:\n{_painted(app)}")
+
+
+async def _until_scrolled_into(pilot, listing, control, *, deadline: float = 10.0) -> None:
+    """Pump until ``control`` sits inside ``listing``'s region, or fail.
+
+    A focus scrolls its control in on a later refresh, after the layout
+    moves it. A paint wait does not cover that: under load (PR #3423 rebase
+    26, a census run at load ~24) the pager text was already painted while
+    Next still sat one row below the list.
+    """
+    loop = asyncio.get_running_loop()
+    end = loop.time() + deadline
+    while not listing.region.contains_region(control.region):
+        if loop.time() > end:
+            raise AssertionError(
+                f"{control.id} never scrolled into {listing.id}: "
+                f"{control.region} outside {listing.region}"
+            )
+        await pilot.pause(0.02)
 
 
 @pytest.mark.asyncio
@@ -827,12 +847,12 @@ async def test_a_trash_page_taller_than_its_pane_scrolls_to_the_focused_row() ->
         last.focus()
         await _until_painted(pilot, app, "Deleted 20")
         listing = app.query_one("#library-notes-trash-list")
-        assert listing.region.contains_region(last.region)
+        await _until_scrolled_into(pilot, listing, last)
         # The pager is the list's last row: the next Tab stop scrolls it in.
         following = app.query_one("#library-notes-trash-next", Button)
         following.focus()
         await _until_painted(pilot, app, "1–20 of 37 · Page 1 of 2")
-        assert listing.region.contains_region(following.region)
+        await _until_scrolled_into(pilot, listing, following)
 
 
 @pytest.mark.asyncio
