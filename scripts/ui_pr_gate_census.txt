@@ -4416,3 +4416,6 @@ Tests/UI/test_console_emergency_stop_hold.py::test_a_raw_command_before_the_arri
 Tests/UI/test_console_emergency_stop_hold.py::test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread
 # TASK-32720.1: an in-flight RAG resume cannot repaint after a mode switch.
 Tests/UI/test_screen_navigation.py::test_rag_resume_does_not_restore_answer_after_mode_recompose
+Tests/UI/test_console_trace_pause_relaunch.py::test_blocked_attempt_error_row_stays_on_its_turn_after_relaunch
+Tests/UI/test_console_trace_pause_relaunch.py::test_relaunch_during_a_pre_provider_trace_pause_is_not_unknown_delivery
+Tests/UI/test_console_dispatch_recovery_reason_inline.py
