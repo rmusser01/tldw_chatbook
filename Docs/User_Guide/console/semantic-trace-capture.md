@@ -39,9 +39,9 @@ capture** there sends the context. Some message actions that always send with
 capture off include it too; see
 [Run hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points).
 
-A temporary chat records no traces. Its sends go to the provider with Capture
-Off and never stop to ask, and the status strip shows **Temporary · not saved ·
-traces off** (its tab's tooltip ends with the same words). To save the chat,
+A temporary chat records no traces unless you turn Capture on for it. Until
+then its sends go to the provider with Capture Off and never stop to ask,
+and the status strip shows **Temporary · not saved · traces off** (its tab's tooltip ends with the same words). To save the chat,
 activate that segment or choose **Save chat** in the composer **Menu**. From
 its next send the saved chat follows its own Capture
 choice (**This conversation** in Trace Privacy), or the global default when it
