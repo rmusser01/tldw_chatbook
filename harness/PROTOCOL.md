@@ -28,3 +28,7 @@ Fresh attempt after rejection 46190109434. Preserve the original raw packet.
 The checked map is unchanged. The settled reference comes from two independent
 key-free current-source writer controls, updating only the onboarding flag.
 The post-Quit equality check still compares the entire raw TOML mapping.
+
+CI run 46197733381 made zero sends. Match the unique visible prefix of the
+composer placeholder at 120 by 35 before using the original click logic.
+All original send-readiness waits, rendered draft, and Enter gates apply.

@@ -18,6 +18,7 @@ BASE_HEAD = "cf788f548edd2ba3eb865776bf8568b27219a447"
 CANDIDATE_HEAD = "cf788f548edd2ba3eb865776bf8568b27219a447"
 HEAD = None
 ROLE = None
+COMPOSER_LOCATOR = "Ask, command, or"
 PROMPTS = ["Remember the marker CEDAR. Reply exactly CEDAR READY."]
 
 def checked_helper(name, filename, digest):
@@ -98,16 +99,17 @@ async def run(number, plan, native):
         assert ready.get("ready")
         await command("navigate", url=f"http://127.0.0.1:{port}")
         await command("wait_text", text="Send", seconds=120)
+        await command("wait_text", text=COMPOSER_LOCATOR, seconds=120)
         await command("capture", name="ready")
         session = json.loads((out / "browser/ready.json").read_text())
         assert [session["columns"], session["rows"]] == [120, 35]
         observations = owned_processes((server.pid, driver.pid))
         (out / "owned-processes-before.json").write_text(json.dumps({"owned_observed": observations}, indent=2) + "\n")
-        await command("click_text", text="Ask, command, or paste task...")
+        await command("click_text", text=COMPOSER_LOCATOR)
         for index, prompt in enumerate(PROMPTS, 1):
             await command("wait_text", text="Send", seconds=60)
             if index > 1:
-                await command("click_text", text="Ask, command, or paste task...")
+                await command("click_text", text=COMPOSER_LOCATOR)
             await command("type", text=prompt)
             await command("wait_text", text="READY.", seconds=5)
             await command("capture", name=f"draft-{index}")
