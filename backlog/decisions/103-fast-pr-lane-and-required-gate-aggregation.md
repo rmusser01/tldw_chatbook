@@ -938,3 +938,9 @@ under the 45-minute busy-job deadline of the self-hosted runner controller
 335 full-run attempts), so the longer cap and the new job delay no required
 check. Measurements, the per-cancellation list and the options not taken are in
 TASK-38716 and TASK-42413.
+
+2026-11-28 (TASK-42719, owner decision 2026-11-28): `dreams-tracking` keeps its single
+serial job, and its cap rises from 20 to 30 min. From 2026-11-25 to 2026-11-28 it
+finished 107 times at a median of 17.1 and a max of 19.9 min, and 7 of 114 hit the
+old cap with no test failing; the same tests took up to 1.6 times as long on the
+slowest hosted runner as on the fastest. No runner is added.
