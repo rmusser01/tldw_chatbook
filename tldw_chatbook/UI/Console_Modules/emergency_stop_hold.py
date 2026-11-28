@@ -89,6 +89,39 @@ def note_state(
         screen._sync_console_control_bar()
     if changed and not copy:
         _resume_held_work(screen)
+    if changed and copy:
+        _watch_while_held(screen)
+
+
+#: TASK-33620.1.1: while the view says held, the stop is re-read this often,
+#: off the UI loop, so a stop cleared elsewhere (another instance, or the file
+#: deleted by hand) is noticed and the work it held resumes by itself.
+HELD_POLL_SECONDS = 3.0
+
+
+def _watch_while_held(screen: Any) -> None:
+    """Start the held view's poll, unless one is already running."""
+    task = getattr(screen, "_console_emergency_stop_watch", None)
+    if task is not None and not task.done():
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    screen._console_emergency_stop_watch = loop.create_task(_poll_while_held(screen))
+
+
+async def _poll_while_held(screen: Any) -> None:
+    """Re-read the stop until the view is clear or the screen is unmounted.
+
+    Each read is ``refresh``'s worker-thread read; a clear it sees runs the
+    same held-to-clear transition as this Console's own Clear.
+    """
+    while True:
+        await asyncio.sleep(HELD_POLL_SECONDS)
+        if not screen.is_mounted or not held(screen):
+            return
+        await refresh(screen)
 
 
 #: TASK-33620.1.1: resumes in flight, kept until they finish.
