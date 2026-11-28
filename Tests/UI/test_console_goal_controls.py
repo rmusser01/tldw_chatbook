@@ -548,3 +548,44 @@ async def test_mounted_pause_before_capacity_resume_dispatches_first_iteration(
     finally:
         await co.shutdown()
         await gateway.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_goal_paused_by_the_emergency_stop_says_so_and_waits_for_resume(
+    stores, monkeypatch
+):
+    """Owner decision 2026-11-26 (WAIT FOR RESUME): a goal the stop paused stays
+    paused after Clear, labelled "paused by the emergency stop"; the user
+    resumes it, as a workflow is resumed (TASK-33620.1.1)."""
+    from Tests.Chat.test_console_goal_scheduling import progress
+    from tldw_chatbook import emergency_stop
+
+    goal, _store, _session, _controller, coordinator, gateway, calls = build_goal_rig(
+        stores, monkeypatch, lambda **kw: progress(1)
+    )
+    stop = emergency_stop.default_emergency_stop_path()
+    emergency_stop.set_emergency_stop(stop, reason="goal held")
+    try:
+        saved = await coordinator.start(goal.id)
+        assert saved.pause_reason == "iteration_emergency_stop"
+        emergency_stop.clear_emergency_stop(stop)
+
+        app = GoalHarness(coordinator, goal.id)
+        async with app.run_test(size=(80, 24)) as pilot:
+            for _ in range(100):
+                if app.screen.snapshot is not None:
+                    break
+                await pilot.pause(0.02)
+            await pilot.pause()
+            reason = str(app.screen.query_one("#goal-reason").render()).lower()
+            assert "paused by the emergency stop" in reason, reason
+            assert app.screen.query_one("#goal-resume").display
+            await asyncio.sleep(0.3)
+
+        assert coordinator.service.get(goal.id).status == "paused", (
+            "a cleared stop resumed the goal by itself"
+        )
+        assert calls == []
+    finally:
+        await coordinator.shutdown()
+        await gateway.aclose()
