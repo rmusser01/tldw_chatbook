@@ -26,7 +26,7 @@ This page is the orientation tour; the details live on the child pages below:
 
 - Press **Ctrl+2** from anywhere, or click **⌃2 Console** in the nav bar.
 - **Ctrl+P** → "Tab Navigation: Switch to Console" in the command palette.
-- To land here at launch, set `default_tab = "chat"` under `[general]` in `config.toml`.
+- Console is where chatbook opens at launch (`default_tab = "chat"` under `[general]` in `config.toml` is the default).
 
 ## Layout tour
 
@@ -1760,9 +1760,9 @@ this tab's in-flight run, use **Stop**, **Ctrl+G**, or `/stop` instead.
 - **A run vanished when you switched screens.** Leaving Console cancels
   runs and denies pending approvals — see [Leaving Console during a
   run](#leaving-console-during-a-run). Nothing is ever auto-approved.
-- **Console didn't appear on first launch.** The first-run wizard's skip
-  path lands on Home; with `default_tab = "chat"` set, the next launch
-  opens Console directly.
+- **Console didn't appear on first launch.** A brand-new install opens on
+  Home beneath the setup wizard. Skipping or exiting setup lands on Console
+  with its Get started card, and every later launch opens Console.
 - **Alt+M does nothing.** Alt chords arrive in one of three forms, and
   only the slowest one breaks the chord: kitty-keyboard-protocol terminals
   (kitty, Ghostty, WezTerm — negotiated automatically at startup) deliver
