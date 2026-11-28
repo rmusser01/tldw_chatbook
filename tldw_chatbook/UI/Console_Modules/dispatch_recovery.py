@@ -34,6 +34,10 @@ class ConsoleDispatchRecoveryPresentation:
     warning: str
     actions: tuple[ConsoleDispatchRecoveryActionPresentation, ...]
     markup: bool = False
+    #: TASK-34100.3.1 AC#7: why an offered action is unavailable, drawn on
+    #: the panel. A disabled button's tooltip was its only explanation, and
+    #: a click on a disabled button does nothing at all.
+    reason: str = ""
 
 
 DISPATCH_RECOVERY_BUSY_COPY = "Working… actions are disabled until it finishes."
@@ -50,6 +54,18 @@ def derive_dispatch_recovery_presentation(
     from tldw_chatbook.Chat.console_predispatch_block import presented_owner
 
     recovery = presented_owner(recovery) or recovery
+    # In flight, every action shares the busy reason the warning line shows.
+    reason = (
+        ""
+        if recovery.in_flight
+        else " ".join(
+            dict.fromkeys(
+                action.disabled_reason
+                for action in recovery.actions
+                if not action.enabled and action.disabled_reason
+            )
+        )
+    )
     return ConsoleDispatchRecoveryPresentation(
         visible=True,
         visible_copy=recovery.visible_copy,
@@ -64,6 +80,7 @@ def derive_dispatch_recovery_presentation(
             )
             for action in recovery.actions
         ),
+        reason=reason,
     )
 
 
@@ -135,6 +152,12 @@ class ConsoleDispatchRecoveryRegion(Widget):
             id="console-dispatch-recovery-warning",
             markup=False,
         )
+        if presentation.reason:
+            yield Static(
+                presentation.reason,
+                id="console-dispatch-recovery-reason",
+                markup=False,
+            )
         buttons: list[Button] = []
         for action in presentation.actions:
             button = Button(
@@ -206,11 +229,15 @@ class ConsoleDispatchRecoveryRegion(Widget):
 
         prefix = "console-dispatch-recovery-"
         button_id = event.button.id or ""
-        if (
-            self._model_in_flight
-            or self._pending_intent is not None
-            or not button_id.startswith(prefix)
-        ):
+        if not button_id.startswith(prefix):
+            return
+        if self._model_in_flight:
+            # TASK-34100.3.1 AC#7: the owner went in flight before this panel
+            # repainted. Show the busy state now instead of ignoring the press.
+            event.stop()
+            self._show_pending(None)
+            return
+        if self._pending_intent is not None:
             return
         action_id = button_id.removeprefix(prefix)
         action = next(

@@ -479,6 +479,12 @@ CONSOLE_DISPATCH_NOT_HELD_REASON = (
     "Chatbook no longer holds this request here, so it cannot be retried or "
     "discarded now. Restart Chatbook, then try again."
 )
+#: TASK-34100.3.1 AC#7: the same reason on the delivery-unknown panel names
+#: the action it disables, which is labelled Retry anyway there.
+CONSOLE_DISPATCH_RETRY_ANYWAY_UNRECONSTRUCTABLE_REASON = (
+    "Retry anyway is unavailable because one-shot prefill or transient evidence "
+    "cannot be reconstructed exactly."
+)
 CONSOLE_DISPATCH_IN_FLIGHT_REASON = "Recovery action is already in progress."
 CONSOLE_DISPATCH_DUPLICATE_WARNING = (
     "Retry anyway may send a duplicate request because delivery status is unknown."
@@ -669,7 +675,11 @@ def _console_dispatch_actions(
     if in_flight:
         retry_reason = CONSOLE_DISPATCH_IN_FLIGHT_REASON
     elif not reconstructable:
-        retry_reason = CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
+        retry_reason = (
+            CONSOLE_DISPATCH_RETRY_ANYWAY_UNRECONSTRUCTABLE_REASON
+            if started
+            else CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
+        )
     discard_enabled = not in_flight
     return (
         ConsoleDispatchRecoveryAction(
