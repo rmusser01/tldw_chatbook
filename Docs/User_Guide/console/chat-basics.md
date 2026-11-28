@@ -189,6 +189,10 @@ message is shown, capped at 200 characters and with anything shaped like a
 key hidden. A provider that stops sending mid-reply reads "no reply for 90 s
 — the provider stopped sending. Retry, or wait longer by raising
 chat_defaults.stream_stall_timeout_seconds in config.toml."
+When OpenRouter, Groq, Mistral, Moonshot or Z.ai answers but chatbook cannot
+read the reply, the row reads "Provider error from OpenRouter: the app could
+not read the reply." with no status, and the run does not send it again on
+its own: the same request would get the same reply.
 
 ### Collapsed rail labels
 
