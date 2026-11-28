@@ -371,7 +371,8 @@ _BUDGETS: dict[str, int] = {
     # undo; Edit & resend records "message edited" in a finally.
     # 2026-11-25: re-measured after rebasing onto dev 2959b48314 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28777 -> 28780.
     # 2026-11-26: re-measured after rebasing onto dev 5dcba48401 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28780 -> 28789.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28881,
+    # 2026-11-28: re-measured after rebasing onto dev 2df861ec7d (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28881 -> 28923.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28923,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
