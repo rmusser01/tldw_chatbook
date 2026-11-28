@@ -1155,7 +1155,12 @@ async def test_send_refused_maps_to_409(tmp_path, mobile_surface_gate) -> None:
         )
 
         assert response.status == 409
-        assert (await response.json()) == {"error": "send_refused"}
+        # TASK-34100.5.3.2.4 (review round r1): the refusal's reason rides
+        # along for the phone to show, next to the unchanged code.
+        assert (await response.json()) == {
+            "error": "send_refused",
+            "reason": "hooks not reviewed",
+        }
 
 
 @pytest.mark.asyncio
@@ -1194,7 +1199,10 @@ async def test_send_returns_202_while_the_turn_is_still_pending(
             headers={CSRF_HEADER_NAME: csrf},
         )
         assert second.status == 409
-        assert (await second.json()) == {"error": "send_refused"}
+        assert (await second.json()) == {
+            "error": "send_refused",
+            "reason": "a turn is already in flight",
+        }
 
         service.turn_gate.set()
         for _ in range(100):

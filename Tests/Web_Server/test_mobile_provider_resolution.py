@@ -17,18 +17,27 @@ only to have every send refused with no reason.
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import os
 import re
+import shutil
+import subprocess
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+import toml
 
+from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
-from tldw_chatbook.Web_Server import mobile_api
+from tldw_chatbook.Web_Server import mobile_api, mobile_service
 from tldw_chatbook.Web_Server.mobile_service import MobileChatService
+
+_SERVICE_LOGGER = mobile_service.__name__
 
 # The real engine's submit path and the real gateway read the guarded config
 # loader; the per-test redirect fails those reads closed, so this module keeps
@@ -78,6 +87,61 @@ def _set_profile(sections: dict[str, dict[str, Any]]) -> None:
     from tldw_chatbook.config import save_settings_to_cli_config
 
     assert save_settings_to_cli_config(sections)
+
+
+def _write_profile_as_another_process(
+    change: Callable[[dict[str, Any]], None], *, how: str
+) -> None:
+    """Rewrite config.toml straight on disk, as another process does.
+
+    ``tldw-serve`` is not the only process with this profile open: the
+    desktop app and the served browser TUI (a child process) save setup and
+    Settings to the same file. Their writes never pass through this
+    process's save path, so nothing here invalidates this process's config
+    caches. ``how`` is ``"in_place"`` (same inode, an editor's plain save)
+    or ``"atomic_replace"`` (a new inode renamed over the file, as the app's
+    own writer and most editors do).
+    """
+    from tldw_chatbook.config import get_cli_config_path
+
+    path = get_cli_config_path()
+    data = toml.loads(path.read_text(encoding="utf-8"))
+    change(data)
+    text = toml.dumps(data)
+    if how == "in_place":
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return
+    staged = path.with_name(f".{path.name}.other-process")
+    staged.write_text(text, encoding="utf-8")
+    os.chmod(staged, 0o600)
+    os.replace(staged, path)
+
+
+def _busy_process_config_readers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Model a busy serve process: another reader checked the file just now.
+
+    config.py notices an external edit through a stat it makes at most once
+    a second, and the serve process reads its config constantly (each send
+    reads it dozens of times), so in a running serve that window is nearly
+    always taken by some other read. Widening it makes that state
+    deterministic instead of a race against the clock.
+    """
+    from tldw_chatbook import config
+
+    monkeypatch.setattr(config, "_CONFIG_STAT_THROTTLE_SECONDS", 3600.0)
+
+
+def _refusal_records(caplog: pytest.LogCaptureFixture, session_id: str) -> list[str]:
+    """The serve log's refusal lines for one session."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == _SERVICE_LOGGER
+        and record.getMessage().startswith(
+            f"mobile send refused session_id={session_id} "
+        )
+    ]
 
 
 class _RefusingTransport:
@@ -249,8 +313,13 @@ async def test_a_model_chosen_while_serving_applies_to_the_next_new_session(
 async def test_restored_phone_session_keeps_the_profiles_provider(
     tmp_path: Path,
 ) -> None:
-    """AC#1: a session restored after a served restart still sends to the
-    profile's provider (restore used to hydrate against an empty config)."""
+    """AC#1: a phone session's persisted provider and model survive a served
+    restart, so the restored session sends where it did before.
+
+    The settings persisted with the session decide here; the live-config
+    hydration for a conversation saved WITHOUT settings is pinned by
+    ``test_restored_conversation_saved_without_settings_takes_the_profiles_provider``.
+    """
     _set_profile(
         {
             "chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL},
@@ -384,14 +453,19 @@ async def test_restored_conversation_saved_without_settings_takes_the_profiles_p
     ],
 )
 async def test_phone_send_with_no_usable_provider_is_refused_with_a_reason(
-    tmp_path: Path, profile: dict[str, dict[str, Any]], reason_words: tuple[str, ...]
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    profile: dict[str, dict[str, Any]],
+    reason_words: tuple[str, ...],
 ) -> None:
     """AC#2 (and TASK-34100.5.3.2.4 AC#2): no usable provider means the
-    phone is told why and nothing reaches any provider.
+    phone is told why, the serve log names the same reason, and nothing
+    reaches any provider.
 
     RED on 2df861ec7d: the fixed openai selection finds the OpenAI key and
     sends there; and a refusal's ``run_failed`` carries no reason.
     """
+    caplog.set_level(logging.INFO, logger=_SERVICE_LOGGER)
     _set_profile(profile)
     adapter = _RecordingAdapter()
     transport = _RefusingTransport()
@@ -420,6 +494,15 @@ async def test_phone_send_with_no_usable_provider_is_refused_with_a_reason(
         assert isinstance(reason, str) and reason.strip(), terminal.payload
         for word in reason_words:
             assert word in reason.lower(), reason
+
+        # The serve log names the same reason (TASK-34100.5.3.2.4 AC#2), and
+        # no key from the profile reaches any log record.
+        logged = _refusal_records(caplog, session["id"])
+        assert len(logged) == 1, logged
+        for word in reason_words:
+            assert word in logged[0].lower(), logged
+        for key in (_OPENAI_KEY, _ANTHROPIC_KEY):
+            assert all(key not in r.getMessage() for r in caplog.records)
     finally:
         await _close(service, subscriber, gateway)
 
@@ -453,19 +536,210 @@ async def test_phone_send_resolves_the_local_endpoint_as_the_desktop_does(
         await _close(service, subscriber, gateway)
 
 
+@pytest.mark.parametrize("how", ["in_place", "atomic_replace"])
+async def test_a_model_chosen_in_another_process_applies_to_the_next_new_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """AC#1: setup or Settings run in the desktop app or the served browser
+    TUI -- other processes -- reach the next phone chat without a restart.
+
+    The engine is built (first send) on the running loop, then config.toml
+    is rewritten on disk by "another process", with this process's other
+    config readers keeping config.py's once-a-second edit check busy, as a
+    live serve does. Review round r1 (g05v6-v1-F1): the companion kept
+    sending to the provider configured when ``tldw-serve`` started; live, a
+    profile switched to llama.cpp in the wizard still sent to OpenAI.
+    """
+    _set_profile(
+        {
+            "chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL},
+            "api_settings.anthropic": {"api_key": _ANTHROPIC_KEY},
+        }
+    )
+    adapter = _RecordingAdapter()
+    gateway = _gateway(adapter)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    events: list[Any] = []
+    subscriber = asyncio.create_task(_subscribe(service, events))
+    try:
+        first = await service.create_session(title="before the change")
+        assert (
+            await _send_until_terminal(service, events, first["id"], "one")
+        ).type == "run_completed"
+        assert {c["model"] for c in adapter.calls} == {_PROFILE_MODEL}
+
+        _busy_process_config_readers(monkeypatch)
+        _write_profile_as_another_process(
+            lambda data: data["chat_defaults"].update(model="claude-opus-4-5"),
+            how=how,
+        )
+        adapter.calls.clear()
+        second = await service.create_session(title="after the change")
+        terminal = await _send_until_terminal(service, events, second["id"], "two")
+        assert terminal.type == "run_completed", terminal.payload
+        assert {(c["api_endpoint"], c["model"]) for c in adapter.calls} == {
+            ("anthropic", "claude-opus-4-5")
+        }
+    finally:
+        await _close(service, subscriber, gateway)
+
+
+async def test_a_key_added_in_another_process_lets_the_next_phone_send_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC#1/AC#2: the provider gateway resolves keys through the same reader,
+    so a key saved in the desktop's Settings while ``tldw-serve`` runs is
+    seen by the next phone send instead of only after a restart."""
+    _set_profile({"chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL}})
+    adapter = _RecordingAdapter()
+    gateway = _gateway(adapter)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    events: list[Any] = []
+    subscriber = asyncio.create_task(_subscribe(service, events))
+    try:
+        first = await service.create_session(title="no key yet")
+        refused = await _send_until_terminal(service, events, first["id"], "one")
+        assert refused.type == "run_failed", refused.payload
+        assert "api key" in refused.payload["reason"].lower(), refused.payload
+        assert adapter.calls == []
+
+        _busy_process_config_readers(monkeypatch)
+        _write_profile_as_another_process(
+            lambda data: data.setdefault("api_settings", {})
+            .setdefault("anthropic", {})
+            .update(api_key=_ANTHROPIC_KEY),
+            how="atomic_replace",
+        )
+        second = await service.create_session(title="key added")
+        terminal = await _send_until_terminal(service, events, second["id"], "two")
+        assert terminal.type == "run_completed", terminal.payload
+        assert {(c["api_endpoint"], c["model"]) for c in adapter.calls} == {
+            ("anthropic", _PROFILE_MODEL)
+        }
+    finally:
+        await _close(service, subscriber, gateway)
+
+
+def test_profile_config_snapshot_is_fenced(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A config load that raises (e.g. the ADR-126 ``RecoveryRequired``
+    fence) reads as an empty profile -- no provider, no key -- so a send is
+    refused with a reason instead of crashing the send path."""
+    from tldw_chatbook import config
+
+    def refuse(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("config load refused")
+
+    monkeypatch.setattr(config, "load_settings", refuse)
+    assert mobile_service.profile_config_snapshot() == {}
+
+
+async def test_the_production_gateway_reads_the_engines_config_reader() -> None:
+    """serve.py's gateway and the engine resolve one config: the gateway's
+    reader IS ``profile_config_snapshot``, not a private copy of it."""
+    from tldw_chatbook.Web_Server.serve import _build_production_mobile_provider_gateway
+
+    gateway = _build_production_mobile_provider_gateway()
+    try:
+        assert gateway._config_provider is mobile_service.profile_config_snapshot
+    finally:
+        await gateway.aclose()
+
+
+_LONG_TAIL = " ".join(["because"] * 120)
+_STANDALONE_KEY = "sk-proj-" + "R7" * 20
+_ANTHROPIC_SHAPED_KEY = "sk-ant-api03-" + "Q9" * 20
+
+
+@pytest.mark.parametrize(
+    ("visible_copy", "logged_reason"),
+    [
+        pytest.param(
+            "",
+            mobile_service._GENERIC_REFUSAL_REASON,
+            id="no-sentence-gets-the-generic-one",
+        ),
+        pytest.param(
+            f"Provider refused: keys {_STANDALONE_KEY} and "
+            f"{_ANTHROPIC_SHAPED_KEY} were rejected.",
+            "Provider refused: keys ***REDACTED*** and ***REDACTED*** were rejected.",
+            id="credential-shaped-is-redacted",
+        ),
+        pytest.param(
+            f"Provider refused {_LONG_TAIL}",
+            None,
+            id="long-is-cut-to-the-bound",
+        ),
+    ],
+)
+async def test_the_refusal_log_line_is_redacted_and_bounded(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    visible_copy: str,
+    logged_reason: str | None,
+) -> None:
+    """TASK-34100.5.3.2.4 AC#2: the serve log's refusal line goes through the
+    log redactor and its 300-character bound; the phone's ``run_failed``
+    reason is the engine's whole sentence, or the generic sentence when the
+    engine gave none.
+
+    The engine's submit is the stub here: no real refusal sentence carries a
+    credential or runs this long, so this is the only way to put one in the
+    reason. (Review round r1, F1 / g05-te-1: dropping the reason or the
+    redaction from that line kept every test green.)
+    """
+    caplog.set_level(logging.INFO, logger=_SERVICE_LOGGER)
+    adapter = _RecordingAdapter()
+    gateway = _gateway(adapter)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    events: list[Any] = []
+    subscriber = asyncio.create_task(_subscribe(service, events))
+    try:
+        engine = await service._ensure_started()
+
+        async def refuse(*_args: Any, **_kwargs: Any) -> ConsoleSubmitResult:
+            return ConsoleSubmitResult(
+                accepted=False, should_clear_draft=False, visible_copy=visible_copy
+            )
+
+        monkeypatch.setattr(engine.controller, "submit_draft", refuse)
+        session = await service.create_session(title="stub refusal")
+        terminal = await _send_until_terminal(service, events, session["id"], "hi")
+
+        assert terminal.type == "run_failed"
+        assert terminal.payload["reason"] == (
+            visible_copy or mobile_service._GENERIC_REFUSAL_REASON
+        )
+        assert adapter.calls == []
+        [line] = _refusal_records(caplog, session["id"])
+        reason_part = line.split(" reason=", 1)[1]
+        if logged_reason is not None:
+            assert reason_part == logged_reason
+            return
+        # Cut on a token boundary at the bound, then the cut's marker.
+        head, marker = reason_part.split("… [truncated, ", 1)
+        assert head.startswith("Provider refused because because")
+        assert len(head) <= mobile_service._REFUSAL_LOG_CHARS
+        assert marker == f"{len(visible_copy)} chars]"
+    finally:
+        await _close(service, subscriber, gateway)
+
+
 # --------------------------------------------------------------------------- #
 # TASK-34100.5.3.2.4: workspace ids the companion does not know               #
 # --------------------------------------------------------------------------- #
 
 
 async def test_create_session_rejects_a_workspace_the_companion_does_not_know(
-    tmp_path: Path,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """AC#1/AC#3: a desktop workspace id is refused before a session exists.
+    """AC#1/AC#3: a desktop workspace id is refused before a session exists,
+    and the serve log names the reason.
 
     RED on 2df861ec7d: the session is created (and every send to it is then
     refused at the durable commit).
     """
+    caplog.set_level(logging.INFO, logger=_SERVICE_LOGGER)
     adapter = _RecordingAdapter()
     gateway = _gateway(adapter)
     service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
@@ -476,6 +750,11 @@ async def test_create_session_rejects_a_workspace_the_companion_does_not_know(
                 title="desktop workspace", workspace_id="workspace-local-1"
             )
         assert service.sessions == []
+        assert [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == _SERVICE_LOGGER and "session refused" in r.getMessage()
+        ] == ["mobile session refused reason=unknown_workspace"]
 
         # The companion's own workspaces and the default still create.
         service.workspace_registry.create_workspace(
@@ -540,16 +819,193 @@ async def test_new_conversation_route_answers_400_unknown_workspace(
         await gateway.aclose()
 
 
-def test_phone_page_shows_the_refusal_reason() -> None:
-    """AC#2 (both tasks): app.js puts ``run_failed``'s reason on screen,
-    not only the bare ``send_refused`` code."""
-    source = (
-        Path(mobile_api.__file__).parent / "static" / "mobile" / "app.js"
-    ).read_text(encoding="utf-8")
-    branch = re.search(
-        r'payload\.status === "send_refused"(?P<body>.*?)syncOpenSession\(\)',
-        source,
-        re.S,
+
+
+@pytest.mark.loopback_network
+async def test_a_workspace_registry_failure_answers_a_named_503(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round r1 (F3): the workspace lookup can fail on storage. That
+    is not the caller's mistake, but the route still answers a named error
+    (``503 workspace_unavailable``) and creates nothing, instead of an
+    unhandled 500; a default session, which needs no lookup, still creates."""
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from tldw_chatbook.Workspaces.registry_service import (
+        WorkspaceRegistryServiceError,
     )
-    assert branch is not None
-    assert "payload.reason" in branch.group("body")
+
+    adapter = _RecordingAdapter()
+    gateway = _gateway(adapter)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    await service._ensure_started()
+
+    def broken(_workspace_id: str) -> None:
+        raise WorkspaceRegistryServiceError("workspace storage failed")
+
+    monkeypatch.setattr(service.workspace_registry, "get_workspace", broken)
+    app = web.Application()
+    app.add_routes(mobile_api.build_mobile_routes(_Server(service)))
+    try:
+        with pytest.raises(mobile_service.MobileWorkspaceUnavailable):
+            await service.create_session(title="phone", workspace_id="ws-phone")
+        async with TestClient(TestServer(app)) as client:
+            refused = await client.post(
+                "/api/v1/mobile/conversations",
+                json={"title": "phone", "workspace_id": "ws-phone"},
+            )
+            assert refused.status == 503
+            assert await refused.json() == {"error": "workspace_unavailable"}
+            created = await client.post(
+                "/api/v1/mobile/conversations", json={"title": "default"}
+            )
+            assert created.status == 201
+            listing = await client.get("/api/v1/mobile/conversations")
+            assert [s["title"] for s in (await listing.json())["items"]] == ["default"]
+    finally:
+        await asyncio.wait_for(service.shutdown(), timeout=15)
+        await gateway.aclose()
+
+
+@pytest.mark.loopback_network
+async def test_a_send_refused_for_a_turn_in_flight_tells_the_phone_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """TASK-34100.5.3.2.4 AC#2 (review round r1, F2 / g05v6-v1-F2): the
+    pre-validation refusal -- a second device or tab sending while this
+    chat's turn still runs -- answers ``409`` with the reason, not only the
+    ``send_refused`` code, and the serve log names it.
+
+    The engine's submit is parked on an event so the first turn is
+    deterministically still in flight when the second send arrives.
+    """
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+
+    caplog.set_level(logging.INFO, logger=_SERVICE_LOGGER)
+    adapter = _RecordingAdapter()
+    gateway = _gateway(adapter)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    engine = await service._ensure_started()
+    release = asyncio.Event()
+
+    async def parked(*_args: Any, **_kwargs: Any) -> ConsoleSubmitResult:
+        await release.wait()
+        return ConsoleSubmitResult(accepted=False, should_clear_draft=False)
+
+    monkeypatch.setattr(engine.controller, "submit_draft", parked)
+    app = web.Application()
+    app.add_routes(mobile_api.build_mobile_routes(_Server(service)))
+    try:
+        async with TestClient(TestServer(app)) as client:
+            created = await client.post(
+                "/api/v1/mobile/conversations", json={"title": "two devices"}
+            )
+            sid = (await created.json())["session"]["id"]
+            url = f"/api/v1/mobile/conversations/{sid}/messages"
+            first = await client.post(url, json={"text": "one"})
+            assert first.status == 202
+            second = await client.post(url, json={"text": "two"})
+            assert second.status == 409
+            body = await second.json()
+            assert body == {
+                "error": "send_refused",
+                "reason": mobile_service.TURN_IN_FLIGHT_REASON,
+            }
+            assert "still" in body["reason"] and "reply" in body["reason"]
+            assert _refusal_records(caplog, sid) == [
+                f"mobile send refused session_id={sid} reason=turn_in_flight"
+            ]
+    finally:
+        release.set()
+        await asyncio.wait_for(service.shutdown(), timeout=15)
+        await gateway.aclose()
+
+
+# --------------------------------------------------------------------------- #
+# The phone page (static/mobile/app.js) shows the reason                      #
+# --------------------------------------------------------------------------- #
+
+_APP_JS = Path(mobile_api.__file__).parent / "static" / "mobile" / "app.js"
+
+
+def _js_code(segment: str) -> str:
+    """A JS segment with its comments removed and its whitespace collapsed.
+
+    Only used on segments with no ``//`` inside a string literal.
+    """
+    segment = re.sub(r"/\*.*?\*/", " ", segment, flags=re.S)
+    segment = re.sub(r"//[^\n]*", " ", segment)
+    return " ".join(segment.split())
+
+
+def _app_js_segment(start: str, end: str) -> str:
+    source = _APP_JS.read_text(encoding="utf-8")
+    match = re.search(re.escape(start) + r"(?P<body>.*?)" + re.escape(end), source, re.S)
+    assert match is not None, f"app.js has no {start!r} ... {end!r} segment"
+    return _js_code(match.group("body"))
+
+
+def test_phone_page_shows_the_refusal_reason() -> None:
+    """AC#2 (both tasks): app.js shows a refusal's reason, from both places a
+    refusal reaches the page, not only the bare code.
+
+    Structural, comments stripped: the ``run_failed`` send-refused branch
+    and the REST helper's error throw both hand the payload to
+    ``refusalText``, whose behaviour the next test runs. (Review round r1,
+    F4 / g05-te-2: a token-presence check passed a page that showed only
+    the code, e.g. with ``payload.reason`` left in a comment.)
+    """
+    branch = _app_js_segment('payload.status === "send_refused"', "syncOpenSession()")
+    assert 'showError(refusalText(payload, "send_refused"));' in branch, branch
+    api_body = _app_js_segment("async function api(", "return data;")
+    assert (
+        'throw refusalText(data, code || "http_" + response.status);' in api_body
+    ), api_body
+
+
+def test_phone_page_refusal_text_prefers_the_reason_sentence(tmp_path: Path) -> None:
+    """The page's ``refusalText`` run in Node: a non-blank string ``reason``
+    wins; anything else falls back to the code it was given."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required to run app.js's refusalText")
+    source = _APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"\n  function refusalText\(payload, code\) \{\n.*?\n  \}\n", source, re.S)
+    assert match is not None, "app.js has no top-level refusalText(payload, code)"
+    cases = [
+        [{"reason": "llama.cpp server is not reachable"}, "send_refused"],
+        [{"reason": "  spaced  "}, "send_refused"],
+        [{"reason": "   "}, "send_refused"],
+        [{"reason": 42}, "send_refused"],
+        [{}, "send_refused"],
+        [None, "http_500"],
+    ]
+    probe = tmp_path / "refusal_text.js"
+    probe.write_text(
+        match.group(0)
+        + "\nconst cases = "
+        + json.dumps(cases)
+        + ";\nconsole.log(JSON.stringify(cases.map(([p, c]) => refusalText(p, c))));\n",
+        encoding="utf-8",
+    )
+    completed = subprocess.run(
+        [node, str(probe)],
+        cwd=tmp_path,
+        env={"PATH": str(Path(node).parent)},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr[-2000:]
+    assert json.loads(completed.stdout) == [
+        "llama.cpp server is not reachable",
+        "spaced",
+        "send_refused",
+        "send_refused",
+        "send_refused",
+        "http_500",
+    ]
