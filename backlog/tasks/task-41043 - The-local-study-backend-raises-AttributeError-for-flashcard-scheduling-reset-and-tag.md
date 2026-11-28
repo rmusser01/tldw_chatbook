@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-15 02:03
-updated_date: 2026-11-28 21:37
+updated_date: 2026-11-28 22:10
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -48,7 +48,7 @@ Coordinator ruling (2026-11-28): refuse. Of the two outcomes AC#1 allows, refusi
 - AC#1 allows two outcomes: working locally, or refusing with an unsupported-locally error. The coordinator ruled for refusing on 2026-11-28. A local implementation would need product calls: which fields a reset clears (and whether review history goes too), and how tag suggestions match `q` and are ordered.
 - `LocalStudyService.reset_flashcard_scheduling` and `list_flashcard_tag_suggestions` raise a server-only `ValueError`, as the study-pack methods do. `StudyScopeService` needed no routing change: it forwards without catching, so the refusal reaches the caller.
 - `_LOCAL_UNSUPPORTED_CAPABILITIES` gains one row per operation, with no action ids, as in the study-packs row. The tag list id also gates `get_flashcard_tags`, which works locally, and the update id is the generic flashcard update.
-- The existing `study.flashcard_helpers.local` message already names tag suggestions. It was left as it is, so the report now mentions them in two rows.
+- Review r1: the older `study.flashcard_helpers.local` message also named tag suggestions, though none of its action ids is a tags action. Those words were dropped, so the report lists tag suggestions once. The capability pin was red with only the pin changed, and green after the message changed.
 - `FakeLocalStudyService` in the scope tests returned success for both operations, which the real service never could. The fake's two methods and the local routing test's calls to them were removed. The server-mode tests still cover both scope routes.
 - Red/green: `test_scope_service_passes_on_the_local_server_only_refusal[...]` (one case per method, through `StudyScopeService` over a real `LocalStudyService` and database) failed before the fix with `AttributeError: 'LearningRepository' object has no attribute ...` (2 failed), and passes after it.
 - `Tests/Study_Interop/`: 127 passed, 2 failed. Base cf788f548e: 125 passed and the same 2 failed, both `RecoveryRequired: raw_source_selection_changed`.

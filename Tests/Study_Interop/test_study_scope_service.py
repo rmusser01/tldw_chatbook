@@ -3182,7 +3182,7 @@ def test_scope_service_reports_study_pack_and_suggestion_unsupported_capabilitie
             "source": "local",
             "supported": False,
             "reason_code": "remote_only_surface",
-            "user_message": "Server flashcard helpers such as assets, imports, exports, analytics, tag suggestions, assistant, generation, templates, and review-session discovery are unavailable in local/offline mode.",
+            "user_message": "Server flashcard helpers such as assets, imports, exports, analytics, assistant, generation, templates, and review-session discovery are unavailable in local/offline mode.",
             "affected_action_ids": [
                 "study.flashcard.analytics.observe.local",
                 "study.flashcard.assistant.detail.local",
