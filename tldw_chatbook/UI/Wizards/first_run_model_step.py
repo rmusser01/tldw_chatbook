@@ -33,6 +33,7 @@ from textual.widgets import (
 
 from tldw_chatbook.UI.Wizards import first_run_key_check as key_check
 from tldw_chatbook.UI.Wizards import first_run_model_discovery as model_discovery
+from tldw_chatbook.UI.Wizards import first_run_model_skip as model_skip
 from tldw_chatbook.UI.Wizards import first_run_provider_skip as provider_skip
 from tldw_chatbook.UI.Wizards.first_run_model_notes import analysis_note_widget
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
@@ -156,6 +157,10 @@ class ModelStep(SetupStep):
 
         failure = self.current_probe_failure()  # TASK-34100.2 AC#3: key_check
         return key_check.confirm_prompt(self.wizard, self._rendered_discovery_key, failure)
+
+    def skip_confirmation(self) -> model_skip.SkipConfirmation | None:
+        """TASK-34100.7 AC#1: Next with no model asks before saving the key alone."""
+        return model_skip.skip_confirmation(self)
 
     def invalidate_credential_bound_selection(self) -> None:
         """Drop model state derived under a credential that has rotated."""
@@ -903,8 +908,8 @@ class ModelStep(SetupStep):
     async def commit(self) -> tuple[bool, str]:
         _, provider_value = self._current_provider()
         model_id = self._effective_model_id()
-        if not (provider_value and model_id):
-            return True, ""  # skip-safe
+        if not (provider_value and model_id):  # TASK-34100.7: a skip keeps the key
+            return await model_skip.commit_without_model(self.wizard)
         commit_staged = getattr(self.wizard, "commit_staged_provider_setup", None)
         if not callable(commit_staged):
             return False, "Return to Provider and review the connection."

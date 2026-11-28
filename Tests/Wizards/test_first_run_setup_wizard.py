@@ -1837,7 +1837,9 @@ async def test_mounted_back_provider_identity_change_cannot_commit_old_model(cha
             after_write=None,
             provider_setup_mutation=None,
         ):
-            if provider_setup_mutation is not None:
+            # TASK-34100.7 AC#1: Next with no model now saves the connection
+            # alone (no chat_defaults); only a write with a model is recorded.
+            if provider_setup_mutation is not None and "chat_defaults" in settings:
                 atomic_models.append(settings["chat_defaults"]["model"])
                 container._mirror_into_app_config(settings, delete_keys)
             return True

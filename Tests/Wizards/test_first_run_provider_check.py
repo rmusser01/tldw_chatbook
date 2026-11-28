@@ -168,7 +168,17 @@ async def test_connected_provider_with_one_model_explains_skipping(monkeypatch):
             strip.text.replace("│", " ") for strip in wizard._compositor.render_strips()
         )
 
-        for step_id in (STEP_VOICE, STEP_PROTECT, STEP_SUMMARY):
+        # TASK-34100.7 AC#1 rewrote TASK-39179's copy on purpose: Next with
+        # no model asks, and a skip saves the connection without a model.
+        from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+        wizard.query_one("#wizard-next", Button).press()
+        await wait_until(pilot, lambda: isinstance(app.screen, ConfirmationDialog))
+        dialog = app.screen
+        await wait_until(pilot, lambda: dialog._opened_at is not None)
+        dialog.query_one("#confirm-button", Button).press()
+        await wait_for_step(pilot, wizard, STEP_VOICE)
+        for step_id in (STEP_PROTECT, STEP_SUMMARY):
             wizard.query_one("#wizard-next", Button).press()
             await wait_for_step(pilot, wizard, step_id)
         await wait_until(
@@ -176,10 +186,10 @@ async def test_connected_provider_with_one_model_explains_skipping(monkeypatch):
         )
         rows = static_text(wizard, "#setup-summary-rows")
         assert (
-            "Next without a model leaves this setup unsaved."
-            in " ".join(painted.split()),
-            "Provider — llama.cpp setup is not saved yet" in rows,
-            "Default model — not selected" in rows,
+            "Pick a model for new chats, or press Next to save the connection "
+            "without one." in " ".join(painted.split()),
+            "Provider — llama.cpp (connection saved)" in rows,
+            "Default model — not chosen — choose a llama.cpp model" in rows,
         ) == (True, True, True)
         assert (
             str(wizard.query_one("#setup-exit-chat", Button).label)

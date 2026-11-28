@@ -35,6 +35,7 @@ from tldw_chatbook.Local_Ingestion.parakeet_v2_artifact import (
     active_managed_parakeet_dir,
 )
 from tldw_chatbook.Model_Artifacts.store import managed_model_artifact_root
+from tldw_chatbook.UI.Wizards import first_run_model_skip as model_skip
 from tldw_chatbook.UI.Wizards import first_run_speech_step_state as speech_state
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
 from tldw_chatbook.UI.Wizards.first_run_setup_widgets import (
@@ -89,6 +90,7 @@ class SummaryStep(SetupStep):
         self._speech_runtime_installed = speech_runtime_installed
         self.exit_route: Optional[str] = None
         self.provider_model_complete = False
+        self.review_lands_on_model = False  # TASK-34100.7 AC#1
         self._render_worker = None
 
     def compose_step(self) -> ComposeResult:
@@ -410,6 +412,13 @@ class SummaryStep(SetupStep):
         if (
             not probe_failure
             and isinstance(staged, wizard_state.FirstRunProviderDraft)
+            and model_skip.model_skipped(self.wizard)
+        ):
+            # TASK-34100.7 AC#1: the skip saved the connection; name the model.
+            rows = model_skip.rows_after_skip(rows, staged.provider, row_states)
+        elif (
+            not probe_failure
+            and isinstance(staged, wizard_state.FirstRunProviderDraft)
             and row_states.get("Provider") != ROW_CONFIGURED
         ):
             from tldw_chatbook.Chat.provider_catalog import provider_display_name
@@ -424,6 +433,9 @@ class SummaryStep(SetupStep):
                 else row
                 for row in rows
             )
+        self.review_lands_on_model = model_skip.review_lands_on_model(
+            self.wizard, rows, probe_failure
+        )
         # TASK-34100.2 AC#3: a key nothing could check (NVIDIA NIM, Novita)
         # reads '– Provider — nvidia (key not checked)', never ✓; OpenRouter
         # and Hugging Face only when their key check really passed.
@@ -448,6 +460,8 @@ class SummaryStep(SetupStep):
         primary_button.tooltip = (
             "Open Console with this provider and model."
             if self.provider_model_complete
+            else "Return to Model and choose a default model."
+            if self.review_lands_on_model
             else "Return to Provider and finish the connection and model setup."
         )
         # Static.update() parses "[...]" as Rich markup by default, so any
@@ -474,7 +488,7 @@ class SummaryStep(SetupStep):
     @on(Button.Pressed, "#setup-exit-chat")
     def _exit_chat(self) -> None:
         if not self.provider_model_complete:
-            self.wizard.review_provider_setup()
+            self.wizard.review_provider_setup(model=self.review_lands_on_model)
             return
         from tldw_chatbook.Constants import TAB_CHAT
 
