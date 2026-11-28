@@ -35,51 +35,6 @@ def wait_until(predicate, seconds=5):
         time.sleep(0.005)
 
 
-@pytest.fixture(autouse=True)
-def every_native_source_check_runs_admitted():
-    """Every native source check runs where an admission backs it (TASK-33620.1.18.1).
-
-    ``_EventSource.check()`` compares the event's captured sources with what
-    the current execution has admitted. An execution is (pid, thread, asyncio
-    task), and one that holds no admission of its own gets a fresh unadmitted
-    observation instead. That observation never matches a capture taken under
-    the Console's agent admission, so on origin/dev every run hook failed with
-    "native hook source changed" before launch: the launch check ran inside
-    ``asyncio.run``'s new task, and the notification check on the notify
-    worker. Tests that fire from an unadmitted thread compare two fresh
-    observations and passed anyway. A check therefore has to run either in the
-    execution that captured the sources, or inside an admission its own
-    execution holds.
-    """
-    from tldw_chatbook.Agents import legacy_hook_ownership as ownership
-    from tldw_chatbook.Agents.activation import _guard
-    from tldw_chatbook.Backup_Recovery.admission_runtime import execution_identity
-
-    source = ownership._EventSource
-    init, check = source.__init__, source.check
-    stray = []
-
-    def capture(self, *args, **kwargs):
-        init(self, *args, **kwargs)
-        self._captured_in = execution_identity()
-
-    def checked(self):
-        here = execution_identity()
-        state = _guard.context.get()
-        if (state is None or state.identity != here) and here != getattr(
-            self, "_captured_in", None
-        ):
-            stray.append(threading.current_thread().name)
-        return check(self)
-
-    # Its own patch context: the test's monkeypatch keeps its teardown order.
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(source, "__init__", capture)
-        patch.setattr(source, "check", checked)
-        yield
-    assert not stray, f"native hook source checked outside its admission: {stray}"
-
-
 @pytest.fixture
 def native_hooks(hook_file, tmp_path):
     store = ConsoleChatStore()
@@ -761,11 +716,12 @@ async def test_prompt_hook_runs_while_the_submit_task_holds_its_agent_admission(
         assert outcome.context == "native hook context"
 
 
-# TASK-33620.1.18.1: in the real Console every run hook fires from a thread
-# that holds the agent run's admission, and that admission names the run's
-# storage (its run-log directory among it), not just a bare observation. On
-# origin/dev the launch check then compared a fresh unadmitted observation
-# with that capture, so no hook launched. These tests fire from that shape.
+# TASK-33620.1.18.1 / TASK-41943: in the real Console every run hook fires from
+# a thread that holds the agent run's admission, and that admission names the
+# run's storage (its run-log directory among it), not just a bare observation.
+# The source check used to compare whatever the checking execution had admitted
+# with that capture, so no hook launched; it now observes the service-less
+# sources afresh wherever it runs. These tests fire from that real shape.
 
 
 @contextmanager

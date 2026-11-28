@@ -768,10 +768,7 @@ async def _capture_hook(
             if native is not None:
                 from tldw_chatbook.Utils.platform_files import supports_native_process_groups
 
-                # This coroutine runs in asyncio.run's own task, which holds no
-                # admission: admit the event's sources here, through the spawn,
-                # before checking them (TASK-33620.1.18.1).
-                authority.enter_context(native.event.source.admitted())
+                native.event.source.check()
                 if not supports_native_process_groups():
                     raise RuntimeError("native hook group proof unavailable")
                 native.process_attempted()
@@ -1261,13 +1258,10 @@ class RunHooksEngine:
             if self._native_attached and _custody is None
             else nullcontext(None)
         )
-        # A queued notification runs here on the notify worker, which holds no
-        # admission: re-admit its captured sources first (TASK-33620.1.18.1).
-        admitted = _custody.source.admitted() if _custody is not None else nullcontext()
         custody = _custody
         futures = {}
         try:
-            with admitted, capture as source:
+            with capture as source:
                 targets = (
                     self._matching(event, tool_name, authority_read) if targets is None else targets
                 )

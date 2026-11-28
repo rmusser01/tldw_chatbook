@@ -228,23 +228,6 @@ class _EventSource:
         ):
             raise RuntimeError("native hook source changed")
 
-    @contextmanager
-    def admitted(self):
-        """Admit this event's sources in the current execution, then check them.
-
-        ``check`` compares the sources the current execution has admitted with
-        the event's capture. An execution is (pid, thread, asyncio task): the
-        launch coroutine's own ``asyncio.run`` task and the notification worker
-        hold no admission of their own, so a bare ``check`` there compared a
-        fresh unadmitted observation with the Console's agent-admitted capture
-        and refused every hook (TASK-33620.1.18.1). Like the hooks_v2 native
-        worker, re-enter the captured sources here first; a source that really
-        changed since the capture still fails the check.
-        """
-        with _guard.worker_isolation(), execution(sources=self.sources):
-            self.check()
-            yield
-
     def admit(self, targets):
         self.targets = targets
         self.check()
