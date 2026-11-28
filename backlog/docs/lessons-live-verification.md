@@ -129,6 +129,8 @@ before launching (relaunch with `REUSE=1` after editing `config.toml`), and read
 child's run steps in `agent_runs.db` (read-only `sqlite3`) when a child fails at once:
 the transcript's "sub-agent error" names no cause.
 
+**Update, review r1 (2026-11-28).** Three more traps from one session. (1) An SGR click column computed with `awk index()` is a byte offset, so on a line with box-drawing characters it lands to the right: a click meant for **New tab** hit **Temporary**, and that tab's spawn ran with "traces off", so it proved nothing about capture. Count display columns per character instead. (2) After the Alt+M switch to kimi-k2.6 and Send without capture, Alt+M back to kimi-k3 let a captured Regenerate of reply 2 through, which is a live way to put a blocked attempt's turn off the active path (`g04v6-r1k/07-08`). (3) The shared venv's editable `tldw_profile_core` points into another worktree; when that worktree was removed mid-session, every import failed, the relaunched app included ("No module named 'tldw_profile_core'"). Put the worktree's own `packages/tldw_profile_core/src` on PYTHONPATH (the launcher's tmux server inherits it) rather than installing.
+
 ## A mounted send harness runs whole syncs that a live send never does: only live showed a stale "Running" header (TASK-33621.59, 2026-11-06)
 
 **Incident.** The fix made a send stopped during a durable commit that then failed end

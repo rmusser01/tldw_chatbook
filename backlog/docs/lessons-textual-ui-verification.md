@@ -8,6 +8,8 @@ Read alongside [the general testing evidence lessons](lessons-testing-evidence.m
 
 **What to do.** Assert geometry (fold, clipping, what fits at a width) only on the real screen the widget lives in, and count what the compositor paints (`screen.find_widget(w)`, then the region intersected with its clip), not what the widget tree holds. Before trusting such a pin, run it once against the layout it is meant to catch, and read `styles.max_height` (or the property in question) to confirm the stylesheet actually loaded.
 
+**Update, review r1 (2026-11-28).** The remounted pin was still too weak: it asserted that each widget painted at least one row, and passed with the reason clipped to 1 of its 3 rows ("Retry anyway is unavailable because", `g04v6-oai/11`). Its gateway also lacked `cached_context_window`, so the Console's 0.25 s readiness poll failed it from a timer under load (2 of 6 paired runs). Assert painted rows equal the widget's height, give the mounted Console a gateway that answers what the screen polls, and wait for layout instead of one `pilot.pause()`; the fixed node passed 40 of 40 serial runs at load 21-34.
+
 ## Scratch UI diagnostics need the existing fixture plugin and an actual input-delivery witness
 
 **Post-PR3207 book audit, 2026-10-22.** Two scratch audiobook probes outside
