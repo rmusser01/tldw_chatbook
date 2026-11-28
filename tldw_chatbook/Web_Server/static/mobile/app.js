@@ -127,9 +127,18 @@
     }
     if (!response.ok) {
       const code = data && typeof data.error === "string" ? data.error : null;
-      throw code || "http_" + response.status;
+      throw refusalText(data, code || "http_" + response.status);
     }
     return data;
+  }
+
+  // What a refusal tells the user (TASK-34100.5.3.2.4): the server's reason
+  // sentence when it sent one (a run_failed event's, or an error body's),
+  // else the bare code.
+  function refusalText(payload, code) {
+    const reason =
+      payload && typeof payload.reason === "string" ? payload.reason.trim() : "";
+    return reason || code;
   }
 
   function showError(code) {
@@ -956,15 +965,13 @@
           payload.status === "send_refused" &&
           sessionId === state.openSessionId
         ) {
-          // The engine refused the turn after its 202 (nothing persisted):
-          // drop the optimistic bubble and say why (the engine's sentence,
-          // e.g. which provider is not ready), not only that it failed.
+          // The engine refused the turn after its 202: drop the optimistic
+          // bubble (the resync below brings back what the engine kept, the
+          // draft as a failed row and the refusal as a system row) and say
+          // why (the engine's sentence, e.g. which provider is not ready),
+          // not only that it failed.
           dropOptimisticUsers();
-          showError(
-            typeof payload.reason === "string" && payload.reason
-              ? payload.reason
-              : "send_refused"
-          );
+          showError(refusalText(payload, "send_refused"));
         }
         syncOpenSession(); // cross-surface completions land via this resync
         break;
