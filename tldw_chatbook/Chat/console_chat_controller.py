@@ -8910,6 +8910,11 @@ class ConsoleChatController:
         before = self.store.conversation_context_epoch(session_id)
         if preparation is not None:
             self._abandon_preparation(preparation.preparation_id)
+            if self._preparation_by_id(preparation.preparation_id) is not None:
+                # Declined: a durable commit owns the preparation and its echo
+                # now (console_native_commit's precedent); leave both to it,
+                # and hand the queue no rollback.
+                return
         if echoed_user is not None:
             try:
                 self.store.get_message(echoed_user.id)
