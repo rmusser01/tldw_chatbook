@@ -3893,6 +3893,13 @@
       "reason": "meeting transcription (Audio capture/session/owner + Meetings screen)"
     },
     {
+      "call_count": 1,
+      "diagnostic_digest": "2dc8d4dbf7bb42939d7a",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Screens/model_catalog_consent.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 8,
       "diagnostic_digest": "317f2ba4fbfd46d8ad2d",
       "owner": "TASK-494",
