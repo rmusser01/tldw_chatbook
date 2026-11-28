@@ -83,6 +83,25 @@ _LOCAL_UNSUPPORTED_CAPABILITIES = [
             "study.flashcard.templates.update.local",
         ],
     },
+    # TASK-41043. No action ids, as for study.packs.local: the tag list id also
+    # gates get_flashcard_tags, which works locally, and the update id is the
+    # generic flashcard update.
+    {
+        "operation_id": "study.flashcard_scheduling_reset.local",
+        "source": "local",
+        "supported": False,
+        "reason_code": "remote_only_surface",
+        "user_message": "Resetting a flashcard's review schedule is server-only; local cards keep their schedule until reviewed.",
+        "affected_action_ids": [],
+    },
+    {
+        "operation_id": "study.flashcard_tag_suggestions.local",
+        "source": "local",
+        "supported": False,
+        "reason_code": "remote_only_surface",
+        "user_message": "Flashcard tag suggestions are server-only; local cards can still be tagged by hand.",
+        "affected_action_ids": [],
+    },
 ]
 
 _SERVER_UNSUPPORTED_CAPABILITIES: list[dict[str, Any]] = []

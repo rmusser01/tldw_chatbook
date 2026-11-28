@@ -311,10 +311,8 @@ class LocalStudyService:
         *,
         expected_version: Optional[int] = None,
     ) -> Any:
-        self._require_learning().reset_flashcard_scheduling(
-            card_id, expected_version=expected_version
-        )
-        return self._require_learning().get_flashcard(card_id)
+        # The local learning repository has no scheduling reset (TASK-41043).
+        raise ValueError("Flashcard scheduling reset is server-only.")
 
     def set_flashcard_tags(self, card_id: str, *, tags: list[str]) -> Any:
         learning = self._require_learning()
@@ -347,14 +345,8 @@ class LocalStudyService:
         q: Optional[str] = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        payload = self._require_learning().list_flashcard_tag_suggestions(
-            q=q, limit=limit
-        )
-        if isinstance(payload, Mapping):
-            items = list(payload.get("items") or [])
-        else:
-            items = list(payload or [])
-        return {"items": items, "count": len(items)}
+        # The local learning repository has no tag suggestions (TASK-41043).
+        raise ValueError("Flashcard tag suggestions are server-only.")
 
     @staticmethod
     def _split_tags(value: Any) -> list[str]:
