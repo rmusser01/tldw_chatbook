@@ -1592,7 +1592,11 @@ _BUDGETS: dict[str, int] = {
     # caps an action's prefix at its user row, skips the suffix and append
     # rules for it, requires its rewritten-tail proof, and passes the send
     # after an action's run to that proof (console_trace_action_calls.py).
-    "tldw_chatbook/Chat/console_trace_service.py": 7099,
+    # 2026-11-28, TASK-33621.6 (rebased onto dev 2df861ec7d; owner rule
+    # 2026-10-04: raise by the change's own lines): 7099 -> 7109 (+10), exact
+    # measurement. The replacement proof accepts the binding a Retry's
+    # re-dispatch keeps (DB/console_prompt_mixins.redispatches_bound_call).
+    "tldw_chatbook/Chat/console_trace_service.py": 7109,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and
