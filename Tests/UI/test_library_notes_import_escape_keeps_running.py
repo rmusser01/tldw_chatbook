@@ -70,6 +70,9 @@ from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
     LIBRARY_ADAPTIVE_READER_GRIP_CLASS,
 )
 from tldw_chatbook.Widgets.Library.library_canvas_sync import PostRecomposeCallback
+from tldw_chatbook.Widgets.Library.library_note_import_canvas import (
+    LibraryNoteImportCanvas,
+)
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -793,12 +796,31 @@ async def test_f1_closing_over_an_unfocused_import_keeps_focus_in_library(
             # scheduled before the write was entered; let their recomposes and
             # focus restores drain, or a pending restore re-lands focus first.
             # Settled is off the grip Textual's reset parks focus on: on Cancel
-            # import, or on None (seen once under load, a restore landing none).
+            # import, on None (seen once under load, a restore landing none),
+            # or on the progress region, which a progress recompose's replay of
+            # the ``import-body`` role lands (PR #3423 rebase 26, under load:
+            # 2 of 4 runs of the pre-rebase head timed out with focus there).
+            # The progress region is also F1's landing below, so the wait
+            # holds until the import canvas has no rebuild or follow-up left
+            # to land it again: a late restore would otherwise pass the F1
+            # check for it. Only that canvas: the note work pane keeps a
+            # default follow-up queued for a recompose that never comes here.
+            def import_settled() -> bool:
+                canvases = list(screen.query(LibraryNoteImportCanvas))
+                return bool(canvases) and not any(
+                    canvas._recompose_required or canvas.has_pending_recompose_callback
+                    for canvas in canvases
+                )
+
             await _until(
                 pilot,
                 lambda: getattr(screen.focused, "id", None)
-                in {"note-import-cancel", None},
-                lambda: f"the import's focus: {getattr(screen.focused, 'id', None)!r}",
+                in {"note-import-cancel", "note-import-body", None}
+                and import_settled(),
+                lambda: (
+                    f"the import's focus: {getattr(screen.focused, 'id', None)!r} "
+                    f"(import canvas settled: {import_settled()})"
+                ),
             )
             await pilot.pause()
 
