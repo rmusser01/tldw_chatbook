@@ -833,3 +833,43 @@ async def test_live_failed_compact_now_pauses_a_continue_under_stop_and_ask(
         assert gateway.auxiliary_calls == 1
         assert "automatic compaction is paused" in copy, copy
         assert "No new summary call was made." in copy
+
+
+@pytest.mark.asyncio
+async def test_a_stop_landing_during_compaction_stops_it_before_the_summary_call(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """TASK-33620.1.1: the stop is read again right before the summary call, so
+    one that lands while Compact now awaits its hooks (after its first check)
+    still holds the model call; after Clear it compacts."""
+    from tldw_chatbook import emergency_stop
+
+    db, _store, controller, gateway = _live_controller(
+        tmp_path,
+        overrides=replace(_OVERRIDES, compaction_mode=ContextCompactionMode.OFF),
+    )
+    for index in range(3):
+        result = await controller.submit_draft(
+            f"question-{index}: explain step {index}.", session_id="session-1"
+        )
+        assert result.accepted is True
+    stop = emergency_stop.default_emergency_stop_path()
+    hooks = controller._hooks_for_compaction
+
+    async def stop_while_hooks_prepare(*args, **kwargs):
+        emergency_stop.set_emergency_stop(stop, reason="landed mid-compaction")
+        return await hooks(*args, **kwargs)
+
+    monkeypatch.setattr(controller, "_hooks_for_compaction", stop_while_hooks_prepare)
+
+    succeeded, copy = await controller.compact_context_now("session-1")
+
+    assert succeeded is False and "(landed mid-compaction)" in copy, copy
+    assert gateway.auxiliary_calls == 0, "the summary reached the model during the stop"
+    assert _active_memory_count(db) == 0
+
+    monkeypatch.setattr(controller, "_hooks_for_compaction", hooks)
+    emergency_stop.clear_emergency_stop(stop)
+    succeeded, copy = await controller.compact_context_now("session-1")
+    assert succeeded is True, copy
+    assert gateway.auxiliary_calls == 1

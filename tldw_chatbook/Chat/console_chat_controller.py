@@ -19329,6 +19329,12 @@ class ConsoleChatController:
                     ),
                     session_id=session_id,
                 )
+            # TASK-33620.1.1: a summary is a model call; during the emergency
+            # stop it is refused here, right before the call, as a send is.
+            from .console_automatic_submission import emergency_stop_turn_refusal
+
+            if held := await emergency_stop_turn_refusal():
+                return self._summarize_block(session_id, held)
             transaction = await service.summarize_manual(
                 plan=plan_result.plan,
                 admission=admission,
@@ -19644,6 +19650,12 @@ class ConsoleChatController:
                 "Choose an earlier message.",
             )
         prompt_text = get_internal_prompt("console.summarize_note")
+        # TASK-33620.1.1: a summary is a model call; during the emergency stop
+        # it is refused here, right before the call, as a send is.
+        from .console_automatic_submission import emergency_stop_turn_refusal
+
+        if held := await emergency_stop_turn_refusal():
+            return self._summarize_block(session_id, held)
         try:
             summary = await service.summarize_span_to_text(
                 resolution=resolution,
