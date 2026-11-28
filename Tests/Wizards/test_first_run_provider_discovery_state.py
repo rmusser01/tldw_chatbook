@@ -63,6 +63,16 @@ async def test_a_cancelled_handoff_never_leaves_provider_checking(request):
         await wait_for_step(pilot, wizard, STEP_MODEL)
         assert provider._selected_discovery_state == "in_progress"
         await pilot.press("ctrl+n")  # before the check settles
+        # TASK-34100.7 AC#1: Next with no model asks first; Skip moves on.
+        from textual.widgets import Button
+
+        from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+        for _ in range(150):
+            if isinstance(app.screen, ConfirmationDialog):
+                break
+            await pilot.pause(0.02)
+        app.screen.query_one("#confirm-button", Button).press()
         await wait_for_step(pilot, wizard, STEP_VOICE)
         await pilot.pause()
 
