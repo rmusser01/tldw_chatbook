@@ -536,8 +536,8 @@ class SummaryStep(SetupStep):
         TASK-21146 (UAT H-1): mirrors _handle_model_catalog_consent's exact
         [model_catalog] contract — the answer is recorded either way, and
         an unchecked box (the default) also disables auto refresh, so the
-        Console modal never fires after a completed wizard while the
-        skip-the-wizard path keeps the existing consent flow untouched.
+        Console modal never fires after a completed wizard. Skip setup
+        records this same default answer (TASK-34100.10 AC#7).
         """
         if not getattr(self, "_model_catalog_consent_offered", False):
             return True, ""

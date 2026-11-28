@@ -80,22 +80,22 @@ def restarted_settings(monkeypatch, tmp_path) -> dict:
     return fresh.load_settings(force_reload=True)
 
 
-def _step(wizard) -> SpeechSetupStep:
+def _step(wizard, *, runtime: bool = True) -> SpeechSetupStep:
     return SpeechSetupStep(
         wizard=wizard,
         config=WizardStepConfig(id="speech", title="Speech", step_number=6),
         service_factory=_FakeService,
-        runtime_installed=lambda: True,
+        runtime_installed=lambda: runtime,
         engine=engines.ENGINE_PARAKEET,
         engine_facts=engines.EngineFacts(parakeet_mib=633),
     )
 
 
-def _wizard(cls, app_config) -> object:
+def _wizard(cls, app_config, *, rerun: bool = True) -> object:
     return cls(
         app_instance=MagicMock(app_config=app_config),
         commit_config=AsyncMock(return_value=True),
-        rerun=True,
+        rerun=rerun,
     )
 
 
@@ -107,7 +107,7 @@ def test_a_restarted_rerun_preselects_the_saved_language_and_precision(
 
     assert (step._selected_language, step._selected_precision) == ("de", "f32")
     assert step._prefill_status_text() == (
-        "Already your default: nemo-parakeet-tdt-0.6b-v3 (de)."
+        "Already your default: nemo-parakeet-tdt-0.6b-v3 (de, F32)."
     )
     assert step._transcribe_cpp_configured is True
 
@@ -121,10 +121,66 @@ def test_choosing_another_model_warns_before_an_install_replaces_the_default(
     status = step._prefill_status_text()
 
     assert status.startswith(
-        "Your default is nemo-parakeet-tdt-0.6b-v3 (de)"
+        "Your default is nemo-parakeet-tdt-0.6b-v3 (de, F32)"
     ), status
     assert "will replace it" in status
     assert step._model_label() in status
+
+
+def test_a_precision_only_change_warns_and_names_both_precisions(
+    restarted_settings,
+) -> None:
+    """Review r1 (TEV-g02-06, F4): saved German F32, picked German INT8.
+
+    The precision clause of the "differs" check had no test, and the warning
+    named the default without its precision, so the change was invisible.
+    """
+    step = _step(_wizard(SimpleNamespace, restarted_settings))
+    step._selected_language, step._selected_precision = "de", "int8"
+
+    status = step._prefill_status_text()
+
+    assert status == (
+        "Your default is nemo-parakeet-tdt-0.6b-v3 (de, F32) — installing or "
+        "activating Parakeet v3 (German, INT8) here will replace it."
+    ), status
+
+
+def test_without_the_runtime_a_changed_pick_promises_no_install(
+    restarted_settings,
+) -> None:
+    """Review r1 (g02-r1-07): no onnx-asr runtime means Install is disabled.
+
+    The non-Parakeet branch already states the fact without pointing at a
+    control that isn't there (NEW-2); the Parakeet-default warning now does too.
+    """
+    step = _step(_wizard(SimpleNamespace, restarted_settings), runtime=False)
+    step._selected_language, step._selected_precision = "en", "int8"
+
+    assert step._prefill_status_text() == (
+        "Your default is nemo-parakeet-tdt-0.6b-v3 (de, F32)."
+    )
+
+
+def test_a_first_run_names_the_dictation_engine_the_template_picked(
+    monkeypatch, tmp_path
+) -> None:
+    """Review r1 (g02-r1-02), kept on purpose: a fresh config.toml already
+    names a dictation engine (the platform pick written into the template),
+    and installing Parakeet here would replace it. TASK-1301 chose to show
+    that default like any other (test_shipped_template_default_also_reports_
+    as_a_current_default); reading the file makes the line real, not new.
+    """
+    monkeypatch.setenv("TLDW_CONFIG_PATH", str(tmp_path / "config.toml"))
+    fresh = install_config_source(monkeypatch)
+    settings = fresh.load_settings(force_reload=True)
+    platform_pick = fresh._default_stt_provider_for_platform()
+    step = _step(_wizard(_LiveWizard, settings, rerun=False))
+
+    assert step._prefill_status_text() == (
+        f"Currently configured: {platform_pick} — installing or activating "
+        "here will switch your default to Parakeet v2 (English, INT8)."
+    )
 
 
 @pytest.mark.asyncio
