@@ -26829,3 +26829,15 @@ and keep the first run and repeat beside the instrumented comparison.
 **Incident.** A week of TASK-40608 timings on an i5-14500 under Windows 10 were compared as if the machine were one speed. Windows power-throttled the journey's process, and on that CPU throttled work runs on the efficiency cores: all 250 marks of two turns were on processors 12 to 19, and the same turns took 2.1 and 2.5 s once restricted to processors 0 to 11, against 4.4 and 5.5 s. The largest single factor in the turn's time was outside every profile I had taken, because a profile says where the time goes inside the program and not how fast the processor under it is.
 
 **Rule.** On a mixed-core machine record the logical processor with the timing (`GetCurrentProcessorNumber` at each mark is enough), and try the run restricted to the fast cores once (an affinity mask is inherited by children). Do that before the first profile, not after the last.
+
+### The same test failing on both trees is not yet the same failure (TASK-40608, 2026-11-28)
+
+**Incident.** The comparison of 2026-11-27 matched failures by test id. `test_screen_leaks.py::test_departed_screens_are_collectable` failed on this branch with `PersonasScreen: 1/10 retained` and on clean `dev` with `WaitForScreenTimeout`, and was counted among the 689 failures "also on dev". This branch had that evening changed the very executor the test guards. The report sat unread for a day, until the same text appeared again after a rebase. It turned out not to be a leak (the screen was gone within 1.25 s), but that was found by measuring, a day late.
+
+**Rule.** "Also fails on the base" is a claim about the failure, not about the test's name. For every test that fails on both trees, compare what failed: the exception type and the assertion text. When they differ, the base has not reproduced this tree's failure, and the test goes on the list of things to explain.
+
+### A leak probe must not hold what it is looking for (TASK-40608, 2026-11-28)
+
+**Incident.** To learn what kept a departed screen alive I wrote a probe that listed the survivors and then collected forty more times over ten seconds to see whether the screen ever went away. It never did, and I reported a lasting pin. The probe's own loop, `for index, screen in alive:`, had left `screen` bound in the test's frame, and that variable was the pin. Rewritten to keep weak references only and to do every walk inside a helper function, the same probe showed the screen gone at the first or second collection.
+
+**Rule.** A probe for retention keeps weak references, dereferences them only inside a helper whose frame ends before the next measurement, and deletes every list of referrers it builds. Before believing "it never goes away", check that the probe's own frame is not among the referrers.
