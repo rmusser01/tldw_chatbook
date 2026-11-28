@@ -104,6 +104,7 @@ The [OpenAI caching guide](https://developers.openai.com/api/docs/guides/prompt-
 | 429 | `ChatRateLimitError` | Carries the provider `Retry-After` when present |
 | other 4xx | `ChatBadRequestError` | Real status preserved (402/403 credit-terminal distinction) |
 | 5xx | `ChatProviderError` | |
+| 2xx the reply parser refuses | `ChatUnreadableReplyError` | No status; terminal in `Agents/model_retry` (TASK-34100.5.2) |
 | transport failure | `ChatProviderError(504)` | `RequestException` mapping |
 | already-typed Chat errors | re-raised | Redacted when the request is sensitive |
 | ValueError/TypeError/KeyError | `ChatBadRequestError` | "Configuration/Parameter Error" |
@@ -114,6 +115,17 @@ DeepSeek response-validator failures are terminal `ChatProviderError(status_code
 in both body and streaming paths. The Console preserves that classification and
 the host-owned validation reason; it must not turn a rejected HTTP-200 body into
 a retryable 502. Response values and tool arguments are not included in errors.
+OpenRouter, Groq, Mistral, Moonshot and Z.ai raise the shared
+`ChatUnreadableReplyError` (a `ChatProviderError` that cannot carry a status)
+for a body or stream their hosted parser refuses, through
+`hosted_chat.unreadable_reply_error`; they used to raise a retryable 502. It
+keeps its class across `project_provider_error` and the sensitive re-raise in
+`chat_api_call`, and Console words it "the app could not read the reply"
+(TASK-34100.5.2). A stream whose bytes stop arriving is not one: the engine
+sets `HostedChatProtocolError.transport_failed` (from `HostedSSETransportError`)
+and the wrappers leave it raw, so it stays a retried 502. DeepSeek's validator
+error above and the engine presets' "malformed successful response" 502 are
+unchanged.
 DeepSeek `length`/`content_filter` turns may have no final text; their finish state
 and usage survive normalization. They cannot carry executable tool calls, and an
 empty turn does not itself complete or seal an agent review (TASK-40127).
