@@ -258,3 +258,33 @@ def test_use_time_settings_reads_propagate_recovery_required() -> None:
         rag_service._rag_const("MAX_CITATION_MATCHES")
     with pytest.raises(RecoveryRequired, match="raw_source_selection_changed"):
         doc_lib._document_chunk_defaults()
+
+
+def test_every_rag_service_setting_has_a_reader() -> None:
+    """TASK-38727: a ``[rag.service]`` table entry nothing reads has no effect.
+
+    Source scan, no import: every ``_RAG_SERVICE_CONSTANTS`` name must be read
+    through ``_rag_const("NAME")`` or as a ``rag_service.NAME`` attribute
+    (the module ``__getattr__``). A same-named constant defined elsewhere is
+    not a read: ``vector_store.py``'s own ``MIN_SYSTEM_MEMORY_MB`` never saw
+    the setting.
+    """
+    import ast
+    import re
+
+    package = REPO_ROOT / "tldw_chatbook"
+    service = package / "RAG_Search" / "simplified" / "rag_service.py"
+    table = next(
+        node.value
+        for node in ast.parse(service.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign)
+        and any(getattr(t, "id", None) == "_RAG_SERVICE_CONSTANTS" for t in node.targets)
+    )
+    names = {key.value for key in table.keys}
+    source = "\n".join(p.read_text(encoding="utf-8") for p in package.rglob("*.py"))
+    read = set(re.findall(r"_rag_const\(\s*[\"']([A-Z0-9_]+)[\"']", source))
+    read |= set(re.findall(r"\brag_service\.([A-Z0-9_]+)\b", source))
+    assert names and not names - read, (
+        f"[rag.service] settings nothing reads: {sorted(names - read)}. Read each "
+        "where it tunes the code, or delete its row and any docs that mention it."
+    )
