@@ -14,6 +14,17 @@ from textual.widgets import Button, Select, Static
 from tldw_chatbook.Agents.goal_models import RecoveryResolution
 
 
+
+#: Pause reasons said in plain language; any other renders its code with
+#: underscores as spaces. TASK-33620.1.1 (owner decision 2026-11-26, WAIT FOR
+#: RESUME): a goal the emergency stop paused stays paused after Clear.
+PAUSE_REASON_LABELS = {
+    "iteration_emergency_stop": (
+        "Paused by the emergency stop. It stays paused after the stop is "
+        "cleared; choose Resume to continue."
+    ),
+}
+
 class ConsoleGoalStatus(ModalScreen[None]):
     BINDINGS = (("escape", "close", "Close"),)
 
@@ -156,7 +167,9 @@ class ConsoleGoalStatus(ModalScreen[None]):
         widgets["accounting"].update(
             f"Iterations {goal.iteration_count}; calls {a.used['model_call']}; tokens used {a.used['tokens']}, reserved/unknown {a.reserved['tokens']}\nElapsed deadline: {deadline}. Pauses and waits count; Resume never refills."
         )
-        reason = (goal.pause_reason or "").replace("_", " ")
+        reason = PAUSE_REASON_LABELS.get(
+            goal.pause_reason or "", (goal.pause_reason or "").replace("_", " ")
+        )
         if goal.status == "recovery_required":
             reason += "\nExecution may have had effects. Close uncertain keeps unknown accounting and never authorizes replay or payload removal."
         widgets["reason"].update(
