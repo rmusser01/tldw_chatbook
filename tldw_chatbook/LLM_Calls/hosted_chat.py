@@ -99,6 +99,17 @@ class HostedChatProtocolError(ValueError):
     transport_failed = False
 
 
+class HostedChatStreamIncompleteError(HostedChatProtocolError):
+    """Raised when a hosted Chat stream ends before its terminal metadata.
+
+    The body ended with no terminal record (an empty body, or a whole JSON
+    answer that is not SSE), or the ``[DONE]`` came with no finish reason or
+    required usage. A malformed record or a failed read raises the parent
+    type only. Console asks a retried server once more without streaming for
+    this one (TASK-37762).
+    """
+
+
 def unreadable_reply_error(provider: str, label: str) -> ChatUnreadableReplyError:
     """Return the one error a provider wrapper raises for a reply it cannot read.
 
@@ -130,17 +141,6 @@ def is_unreadable_stream_failure(exc: BaseException) -> bool:
         read (``transport_failed``) and for every other exception.
     """
     return isinstance(exc, HostedChatProtocolError) and not exc.transport_failed
-
-
-class HostedChatStreamIncompleteError(HostedChatProtocolError):
-    """Raised when a hosted Chat stream ends before its terminal metadata.
-
-    The body ended with no terminal record (an empty body, or a whole JSON
-    answer that is not SSE), or the ``[DONE]`` came with no finish reason or
-    required usage. A malformed record or a failed read raises the parent
-    type only. Console asks a retried server once more without streaming for
-    this one (TASK-37762).
-    """
 
 
 def _same_json_value(left: object, right: object) -> bool:
