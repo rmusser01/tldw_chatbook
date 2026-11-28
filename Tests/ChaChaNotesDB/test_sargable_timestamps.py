@@ -30,7 +30,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -315,9 +315,11 @@ def reopen_migrated(facts: dict[str, Any]) -> CharactersRAGDB:
 def reopen_at_v79(facts: dict[str, Any]) -> Iterator[CharactersRAGDB]:
     """Open the seeded v78 fixture running ONLY the v78->v79 step.
 
-    Pins of the resulting schema (its version, triggers, indexes) belong
-    here, not on ``reopen_migrated``: later migrations own the head state
-    and rewrite it (v84->v85 redefined ``conversations_sync_update``).
+    Checks of what the step itself leaves (version, triggers, indexes, stored
+    values, side effects) belong here, not on ``reopen_migrated``: later
+    migrations own the head state and may rewrite it (v84->v85 redefined
+    ``conversations_sync_update``). Tests of the current readers stay on
+    ``reopen_migrated``.
     """
     with chachanotes_db_at_version(facts["path"], V79, client_id="audit") as db:
         yield db
@@ -333,8 +335,7 @@ class TestV78ToV79Migration:
         self, tmp_path: Path
     ) -> None:
         facts = seed_mixed_v78_db(tmp_path)
-        db = reopen_migrated(facts)
-        try:
+        with reopen_at_v79(facts) as db:
             with db.transaction() as cursor:
                 values = [
                     row[0]
@@ -343,8 +344,6 @@ class TestV78ToV79Migration:
                         "WHERE character_id = 1"
                     )
                 ]
-        finally:
-            db.close_connection()
         assert values and all(CANONICAL_RE.match(v) for v in values), values
         # Every legacy instant survived: the same-instant tie pair now holds
         # byte-identical canonical values.
@@ -354,8 +353,7 @@ class TestV78ToV79Migration:
         self, tmp_path: Path
     ) -> None:
         facts = seed_mixed_v78_db(tmp_path)
-        db = reopen_migrated(facts)
-        try:
+        with reopen_at_v79(facts) as db:
             with db.transaction() as cursor:
                 stored = {
                     row[0]: row[1]
@@ -363,8 +361,6 @@ class TestV78ToV79Migration:
                         "SELECT id, CAST(next_review AS TEXT) FROM flashcards"
                     )
                 }
-        finally:
-            db.close_connection()
         assert stored["due-null"] is None, "NULL (= due now) must stay NULL"
         assert stored["due-space-later"] == "2026-10-01T10:00:00.000Z"
         # The +00:00-offset legacy shape keeps its millisecond instant.
@@ -482,7 +478,7 @@ class TestV78ToV79Migration:
             pass
         # Read the closed file raw: reopening through CharactersRAGDB would
         # rerun a step that never committed and hide the loss.
-        with sqlite3.connect(str(facts["path"])) as raw:
+        with closing(sqlite3.connect(str(facts["path"]))) as raw:
             version = raw.execute(
                 "SELECT version FROM db_schema_version WHERE schema_name = ?",
                 (CharactersRAGDB._SCHEMA_NAME,),
@@ -501,14 +497,11 @@ class TestV78ToV79Migration:
         normalization UPDATE must not enqueue per-conversation sync events
         (the v70→v71 drop/recreate trigger precedent)."""
         facts = seed_mixed_v78_db(tmp_path)
-        db = reopen_migrated(facts)
-        try:
+        with reopen_at_v79(facts) as db:
             with db.transaction() as cursor:
                 after = cursor.execute(
                     "SELECT COUNT(*) FROM sync_log WHERE entity = 'conversations'"
                 ).fetchone()[0]
-        finally:
-            db.close_connection()
         assert after == facts["sync_events"]
 
     def test_migration_does_not_dirty_the_character_search_projection(
@@ -519,15 +512,14 @@ class TestV78ToV79Migration:
         deterministic and must not invalidate searchable content."""
         facts = seed_mixed_v78_db(tmp_path)
         revision_before = dirty_before = None
-        with sqlite3.connect(str(facts["path"])) as raw:
+        with closing(sqlite3.connect(str(facts["path"]))) as raw:
             revision_before = raw.execute(
                 "SELECT data_revision, updated_at FROM character_conversation_search_revision"
             ).fetchall()
             dirty_before = raw.execute(
                 "SELECT COUNT(*) FROM character_conversation_search_dirty"
             ).fetchone()[0]
-        db = reopen_migrated(facts)
-        try:
+        with reopen_at_v79(facts) as db:
             with db.transaction() as cursor:
                 revision_after = [
                     tuple(row)
@@ -538,8 +530,6 @@ class TestV78ToV79Migration:
                 dirty_after = cursor.execute(
                     "SELECT COUNT(*) FROM character_conversation_search_dirty"
                 ).fetchone()[0]
-        finally:
-            db.close_connection()
         assert revision_after == revision_before
         assert dirty_after == dirty_before == 0
 
@@ -552,15 +542,12 @@ class TestV78ToV79Migration:
                     "UPDATE conversations SET last_modified = 'not-a-timestamp' "
                     "WHERE id = 'c-oldest'"
                 )
-        db = CharactersRAGDB(str(path), client_id="audit")
-        try:
+        with chachanotes_db_at_version(path, V79, client_id="audit") as db:
             with db.transaction() as cursor:
                 stored = cursor.execute(
                     "SELECT CAST(last_modified AS TEXT) FROM conversations "
                     "WHERE id = 'c-oldest'"
                 ).fetchone()[0]
-        finally:
-            db.close_connection()
         # Documented residual risk (ADR-224): garbage is never silently
         # NULLed; it is reported, not rewritten.
         assert stored == "not-a-timestamp"
