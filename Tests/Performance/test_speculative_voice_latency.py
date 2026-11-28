@@ -39,13 +39,15 @@ async def test_warm_speculative_voice_latency_distribution_meets_gate() -> None:
 
 
 def test_completed_pair_locator_inventory_is_complete_and_stable() -> None:
-    # 31 locators, 27 of them forbidden ones the distribution seeds, since
+    # 31 locators, 27 of them forbidden ones that the distribution seeds, since
     # b40d12adb3 (TASK-42517, PR #3781) classified the v86 mix-in attempts'
     # result_revision_id: an attempt is sealed onto its own assistant message's
     # revision, so a row naming a promoted revision is that message's sidecar.
-    # That commit left these pins and the gate's 1,000-row split at 30 and 26
-    # (TASK-42659). A new locator moves both counts and the split in
-    # _locator_distribution; re-pin them together.
+    # That commit left these pins at 30 and 26 and the gate's 1,000-row split
+    # unchanged (TASK-42659). A new forbidden locator moves both pins and the
+    # split in _locator_distribution; a new mandatory one moves only the first.
+    # While the history node below keeps its strict xfail, leave its own count
+    # pin alone: re-pinned under the marker it can XPASS, which fails the step.
     inventory = completed_pair_locator_inventory()
 
     assert inventory["count"] == 31
