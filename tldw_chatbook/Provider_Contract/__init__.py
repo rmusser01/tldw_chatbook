@@ -164,9 +164,36 @@ class ChatModelUnavailableError(ChatProviderError):
         super().__init__(message, status_code=status_code, provider=provider)
 
 
+class ChatUnreadableReplyError(ChatProviderError):
+    """The provider answered, but the app could not read the reply.
+
+    TASK-34100.5.2: a successful (HTTP 200) body or stream that the reply
+    parser refuses used to be raised as a 502, so the retry classifier
+    re-sent it as a transient outage and Console blamed the provider. It
+    carries no status -- the provider never reported a failure -- and
+    ``Agents/model_retry`` treats it as terminal: asking again returns the
+    same reply.
+    """
+
+    def __init__(
+        self,
+        message: str = "The provider's reply could not be read.",
+        provider: str | None = None,
+    ) -> None:
+        """Build the failure; there is deliberately no ``status_code`` argument.
+
+        Args:
+            message: Content-free diagnostic; never the reply's own text.
+            provider: Provider key whose reply could not be read.
+        """
+        super().__init__(message, status_code=None, provider=provider)
+
+
 def project_provider_error(exc: BaseException, provider: str) -> ChatAPIError | None:
     """Preserve known retry semantics with content-free diagnostic bodies."""
     status = getattr(exc, "status_code", None)
+    if isinstance(exc, ChatUnreadableReplyError):
+        return ChatUnreadableReplyError(provider=provider)
     if isinstance(exc, ChatModelUnavailableError):
         return ChatModelUnavailableError(provider=provider, status_code=status)
     if isinstance(exc, ChatAuthenticationError):

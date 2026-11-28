@@ -29,6 +29,14 @@ class HostedSSEReadError(ValueError):
     """Raised when an owned hosted SSE response cannot be read safely."""
 
 
+class HostedSSETransportError(HostedSSEReadError):
+    """Raised when the response's bytes stop arriving: the connection failed.
+
+    Not a reply the parser refused, so a provider wrapper keeps it as the
+    transport failure it is (TASK-34100.5.2).
+    """
+
+
 class HostedSSEIncompleteError(HostedSSEReadError):
     """Raised when a body that was read to its end stops inside a line or record.
 
@@ -223,7 +231,9 @@ class OwnedSSEStream(Iterator[SSERecord]):
                 break
             except Exception:
                 self.close()
-                raise HostedSSEReadError("Hosted SSE response read failed.") from None
+                raise HostedSSETransportError(
+                    "Hosted SSE response read failed."
+                ) from None
             try:
                 self._pending.extend(self._decoder.feed(chunk))
             except Exception:
