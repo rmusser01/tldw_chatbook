@@ -1085,8 +1085,9 @@ async def test_skip_leaves_an_untouched_console_chat_on_the_saved_defaults(
 
     await container._skip_entirely()
 
+    # TASK-34100.10 AC#17: a first run's Skip lands on the Console, as Exit does.
     container._dismiss_screen.assert_called_once_with(
-        {"completed": True, "exit_route": None}
+        {"completed": True, "exit_route": "chat"}
     )
     config = config_module.load_settings()
     assert config["first_run"]["setup_completed"] is True
