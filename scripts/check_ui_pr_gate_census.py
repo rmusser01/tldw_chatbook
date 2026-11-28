@@ -1471,7 +1471,6 @@ MINIMUM_FILES = 2998
 
 
 
-
 # 2026-10-26, TASK-34000.29 (polish-1b batch), appended at the tail, so no
 # existing entry changes shard:
 # - task 6: Tests/UI/test_library_note_editor_feedback_is_honest.py (four
@@ -1566,9 +1565,9 @@ MINIMUM_FILES = 2998
 #   its control is laid out: one production-CSS Library boot at 100x30 over a
 #   real ChaChaNotes database, about 12-20 s alone, w1b plugin), at the tail:
 #   2804 -> 2805.
-# - PR #3423 rebase 26 (2026-11-28): re-based onto dev 2df861ec7d, whose
-#   census holds 2812 entries: 2812 + 39 = 2851.
-MINIMUM_FILES = 2851
+# - PR #3423 rebase 27 (2026-11-28): re-based onto dev 9ab5622f3d, whose
+#   census holds 2832 entries: 2832 + 39 = 2871.
+MINIMUM_FILES = 2871
 
 
 def read_census(path: Path) -> list[str]:
