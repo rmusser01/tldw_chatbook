@@ -1762,7 +1762,8 @@ this tab's in-flight run, use **Stop**, **Ctrl+G**, or `/stop` instead.
   run](#leaving-console-during-a-run). Nothing is ever auto-approved.
 - **Console didn't appear on first launch.** A brand-new install opens on
   Home beneath the setup wizard. Skipping or exiting setup lands on Console
-  with its Get started card, and every later launch opens Console.
+  with its Get started card. After a skip, later launches open Console;
+  after an exit, the next launch opens Home and asks "Continue setup?".
 - **Alt+M does nothing.** Alt chords arrive in one of three forms, and
   only the slowest one breaks the chord: kitty-keyboard-protocol terminals
   (kitty, Ghostty, WezTerm — negotiated automatically at startup) deliver
