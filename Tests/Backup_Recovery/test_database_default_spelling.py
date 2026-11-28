@@ -1,5 +1,6 @@
 """Saved database defaults select the same profile under either path flavor."""
 
+import inspect
 from pathlib import PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 
@@ -48,7 +49,8 @@ def test_saved_optional_default_remains_unused(flavor, monkeypatch):
     from tldw_chatbook.DB import recovery_operations
 
     monkeypatch.setattr(profile_paths, "Path", flavor)
-    monkeypatch.setattr(recovery_operations, "Path", flavor)
+    inventory_status = recovery_operations._sqlite_inventory_status
+    monkeypatch.setattr(inspect.getmodule(inventory_status), "Path", flavor)
     monkeypatch.setattr(
         file_inventory,
         "_inventory_root",
@@ -58,7 +60,7 @@ def test_saved_optional_default_remains_unused(flavor, monkeypatch):
         "database": {"rag_indexing_db_path": "~/.local/share/tldw_cli/rag_indexing.db"}
     }
     assert (
-        recovery_operations._sqlite_inventory_status(
+        inventory_status(
             config,
             flavor("/profile/rag_indexing.db"),
             owner="db.rag_indexing",
