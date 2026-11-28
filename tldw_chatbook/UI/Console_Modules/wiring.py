@@ -3666,7 +3666,7 @@ async def _capture_console_configuration_async(
     # submit_draft and queue_prompt capture it only for a turn that brings no
     # configuration, and this route always brings one, so a send the received
     # route declined (say, before the emergency-stop arrival read landed) went
-    # out without its mix-ins (TASK-33621.6).
+    # out without its mix-ins (TASK-42655).
     mixin_service = controller.prompt_mixin_service()
     mixin_revision = mixin_service.preferences(session_id).revision
     context = await controller.capture_turn_configuration_snapshot(

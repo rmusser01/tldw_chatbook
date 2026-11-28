@@ -18,7 +18,9 @@ in one of the two ways it fails in the app:
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -566,3 +568,151 @@ async def test_a_send_the_received_route_declines_keeps_its_mixins(
                 ).fetchall()
             ]
         assert counts == [1], counts
+
+
+def _ordinary_route(h, monkeypatch) -> list[object]:
+    """Send down the ordinary route, as before the stop's arrival read lands."""
+    from tldw_chatbook.UI.Console_Modules import emergency_stop_hold
+
+    declined: list[object] = []
+    monkeypatch.setattr(
+        emergency_stop_hold,
+        "received_send_held",
+        lambda screen: declined.append(screen) or True,
+    )
+    return declined
+
+
+async def _press_send(h, text: str) -> None:
+    """Press Send without waiting for the turn to retire (it may queue)."""
+    h.console._session._sync_console_session_draft()
+    h.console._console_composer_or_none().load_draft(text)
+    await asyncio.wait_for(
+        h.console._send_console_message_from_visible_action(
+            session_id=h.store.active_session_id
+        ),
+        10,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue(
+    tmp_path, monkeypatch
+):
+    """ADR-286 decision 5 (TASK-42655): queue entries capture at enqueue.
+
+    A Send pressed while a reply is running is queued by the Console's own
+    queue, with the configuration the ordinary route builds. That
+    configuration carried no mix-in snapshot, so the drained prompt went out
+    without its mix-ins. Here the mix-in is turned off after the prompt is
+    queued: the drained prompt still sends the body it captured.
+    """
+    import threading
+
+    import requests
+
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        declined = _ordinary_route(h, monkeypatch)
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        bodies: list[str] = []
+        release = threading.Event()
+        answered = requests.adapters.HTTPAdapter.send
+
+        def record(self, request, **kwargs):
+            body = request.body or b""
+            bodies.append(body.decode() if isinstance(body, bytes) else body)
+            if len(bodies) == 1:
+                release.wait(30)  # hold the first reply while the next queues
+            return answered(self, request, **kwargs)
+
+        monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", record)
+        try:
+            await _press_send(h, DRAFT)
+            await _until(
+                h.pilot,
+                lambda: len(bodies) == 1,
+                timeout=30.0,
+                what="the first send did not reach the provider",
+            )
+            await _press_send(h, "Name another color")
+            registry = h.controller.prompt_queue_registry
+            await _until(
+                h.pilot,
+                lambda: registry.snapshot(h.session.id).total_count == 1,
+                timeout=10.0,
+                what="the second send was not queued",
+            )
+            from tldw_chatbook.Chat.console_prompt_mixins import MixinPreferences
+
+            service = h.controller.prompt_mixin_service()
+            current = service.preferences(h.session.id)
+            service.replace_preferences(
+                h.session.id,
+                expected_revision=current.revision,
+                value=MixinPreferences(
+                    entries=tuple(
+                        replace(row, enabled=False) for row in current.entries
+                    )
+                ),
+            )
+        finally:
+            release.set()
+        await _until(
+            h.pilot,
+            lambda: len(posts) == 2
+            and registry.snapshot(h.session.id).total_count == 0
+            and h.controller.run_state.status is ConsoleRunStatus.COMPLETED,
+            timeout=30.0,
+            what=f"the queued prompt did not drain: {h.controller.run_state}",
+        )
+
+        assert declined
+        assert "body A" in bodies[1] and "Name another color" in bodies[1]
+        with h.database.transaction() as cursor:
+            counts = [
+                row[0]
+                for row in cursor.execute(
+                    "SELECT expected_item_count FROM console_prompt_mixin_attempts "
+                    "ORDER BY rowid"
+                ).fetchall()
+            ]
+        assert counts == [1, 1], counts
+
+
+@pytest.mark.asyncio
+async def test_a_mixin_capture_failure_on_the_ordinary_route_reads_as_copy(
+    tmp_path, monkeypatch
+):
+    """TASK-42655: the refusal says what happened, not ``mixin_snapshot_unavailable``.
+
+    The mix-in's record cannot be read, so the capture refuses the send. The
+    draft stays and nothing is sent.
+    """
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        h.controller.app.prompt_scope_service.records.clear()
+        declined = _ordinary_route(h, monkeypatch)
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        notices: list[str] = []
+        notify = h.console.app_instance.notify
+
+        def record(message, *args, **kwargs):
+            notices.append(str(message))
+            return notify(message, *args, **kwargs)
+
+        monkeypatch.setattr(h.console.app_instance, "notify", record)
+        await _press_send(h, DRAFT)
+        await h.pilot.pause(0.5)
+
+        assert declined
+        assert posts == []
+        assert "Mix-ins unavailable; draft kept." in notices, notices
+        assert not any("mixin_" in notice for notice in notices), notices
+        assert h.console._console_composer_or_none().draft_text() == DRAFT

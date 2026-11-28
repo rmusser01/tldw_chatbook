@@ -1643,10 +1643,21 @@ __all__ = [
 def _preparation_refusal_detail(error: RuntimeError | ValueError) -> str:
     """Keep the internal preparation reason out of the composer notice."""
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Chat.console_prompt_mixin_models import (
+        MixinPreferenceConflictError,
+        MixinSnapshotUnavailableError,
+        MixinSourceChangedError,
+    )
 
     if (
         isinstance(error, RecoveryRequired)
         and str(error) == "console_snapshot_owner_changed"
     ):
         return "Chat or settings changed while preparing Send. Your draft was kept; send again."
+    # TASK-42655: the ordinary route's mix-in capture refuses with a code; say
+    # it as the Console's other mix-in refusals do.
+    if isinstance(error, MixinSnapshotUnavailableError):
+        return "Mix-ins unavailable; draft kept."
+    if isinstance(error, (MixinPreferenceConflictError, MixinSourceChangedError)):
+        return "Mix-in source or choices changed; try again. Draft kept."
     return str(error) or "Console runtime refused this turn."

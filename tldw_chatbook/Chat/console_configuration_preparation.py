@@ -2332,7 +2332,7 @@ def stamp_queue_user_origin(configuration, origin):
 def adopt_configuration_copy(configuration, **changes):
     """Copy ``configuration`` with ``changes``; the capture witness adopts the copy.
 
-    The UI send's prompt mix-ins (TASK-33621.6) and the queue's user origin
+    The UI send's prompt mix-ins (TASK-42655) and the queue's user origin
     are added after the capture, and a deferred skill capture admits only the
     witness's own original, so the copy takes the original's place there.
     """
