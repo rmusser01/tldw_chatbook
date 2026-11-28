@@ -1007,7 +1007,6 @@ jobs:
             Tests/Agents/test_run_log_stats_slice_runtime_tools.py \
             Tests/Agents/test_run_log_survivor_lifetime.py \
             Tests/Chat/test_fleet_budget_boundary_probes.py \
-            Tests/Chat/test_workflow_planning_native.py \
             Tests/Chat/test_console_agent_storage_sources.py \
             Tests/Chat/test_console_first_send_survivor_native.py \
             Tests/Chat/test_console_spawn_subagent_trace_capture.py \
@@ -1712,10 +1711,14 @@ jobs:
       # at least 8.6 min under. The seven full PR runs of 2026-11-30 carried
       # #3804's native workflow file in this tail already, so they do not
       # replay this list.
+      # PR #3345: native workflow planning took about 8m42s in Admission 4,
+      # which hit its 35-minute cap. This profile took 13m34s on the same
+      # head. Move the whole file with its existing 300-second case limit.
       - name: Run the admission-sensitive 2 Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'admission-sensitive 2' }}
         run: |
           pytest \
+            Tests/Chat/test_workflow_planning_native.py \
             Tests/Chat/test_console_project_instruction_traces.py \
             Tests/Chat/test_console_trace_model_retries.py \
             Tests/Chat/test_console_trace_failed_tool_run.py \
