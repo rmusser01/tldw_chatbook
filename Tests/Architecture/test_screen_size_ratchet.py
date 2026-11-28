@@ -1753,7 +1753,10 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: 2026-11-24: re-measured after rebasing onto dev 9fa2bf1b1d (same owner
     #: rule): dev's TASK-42473 row 32852/1289 + polish-1b's +715/+26 =
     #: 33527/1314 -> 33567/1315 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33567, 1315),
+    #: 2026-11-28: rebased onto dev 2df861ec7d (same owner decision -- expand
+    #: limits, don't contort code): dev's TASK-38227 row 32853/1289 +
+    #: polish-1b's +715/+26 = 33568/1315 (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33568, 1315),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard
