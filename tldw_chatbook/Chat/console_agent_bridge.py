@@ -1798,6 +1798,8 @@ TRANSCRIPT_START_MARKER_ANCHOR = ""
 def inject_resume_agent_markers(
     messages: list[ConsoleChatMessage],
     anchored_blocks: list[tuple[str | None, list[ConsoleChatMessage]]],
+    *,
+    local_command_blocks: Sequence[tuple[str, list[ConsoleChatMessage]]] = (),
 ) -> list[ConsoleChatMessage]:
     """Interleave AgentRunsDB-derived TOOL marker blocks into a resumed transcript.
 
@@ -1827,19 +1829,25 @@ def inject_resume_agent_markers(
       (TASK-34100.3.1 AC#4): after the reply of the latest id-anchored run
       listed before it, on the oldest assistant message not yet claimed
       before the reply of the next id-anchored run listed after it, else on
-      that next run's reply (the run that answered the same turn). With no
-      id-anchored run at all this is the prior ordinal placement: the Nth
-      null-anchored run is matched to the Nth ASSISTANT message, oldest
-      first. A null block left over with no assistant message to pair with
-      is appended at the end of the transcript instead of being silently
-      dropped, preserving the pre-Task-3 leftover behavior for this
-      fallback path.
+      that next run's reply (the run that answered the same turn). When the
+      id-anchored run just before or just after it is off the active path,
+      its turn most likely went off the path with it, so it is **dropped**
+      like an off-path run (review r1: a regenerate or /rewind otherwise put
+      it on an earlier reply). NULL runs listed before every id-anchored run
+      keep the prior ordinal placement: the Nth null-anchored run is matched
+      to the Nth unclaimed ASSISTANT message, oldest first. A null block left
+      over with no assistant message to pair with is appended at the end of
+      the transcript instead of being silently dropped, preserving the
+      pre-Task-3 leftover behavior for this fallback path.
 
-    Every block takes part in placement, an empty one too: an id-anchored
-    run with nothing to show still claims the reply it produced, and a
-    null-anchored one still holds its ordinal slot. Dropping empty blocks
-    first left those replies unclaimed, so a blocked attempt's error row was
-    drawn on turn 1's or turn 2's reply after a relaunch.
+    Every primary-run block takes part in placement, an empty one too: an
+    id-anchored run with nothing to show still claims the reply it produced,
+    and a null-anchored one still holds its ordinal slot. Dropping empty
+    blocks first left those replies unclaimed, so a blocked attempt's error
+    row was drawn on turn 1's or turn 2's reply after a relaunch.
+    ``local_command_blocks`` take no part: a local command is anchored to the
+    transcript's leaf when it ran (possibly a USER message), not to a reply
+    it produced, so it neither claims a reply nor bounds a NULL run's turn.
 
     Idempotent: a block whose marker texts are already present as TOOL
     messages anywhere in ``messages`` is skipped, so calling this twice (or
@@ -1852,13 +1860,18 @@ def inject_resume_agent_markers(
             live with ``persist=False``).
         anchored_blocks: Per-run ``(assistant_message_id, marker_block)``
             pairs, oldest run first (see
-            ``ConsoleAgentBridge.resume_marker_messages``).
+            ``ConsoleAgentBridge.resume_marker_block_groups``).
+        local_command_blocks: Per local-command run ``(anchor, block)``
+            pairs, each drawn after its anchor message, at the transcript
+            start for the sentinel, or dropped when the anchor is off-path.
 
     Returns:
         A new list with marker blocks interleaved; ``messages`` itself is
         not mutated.
     """
-    if not any(block for _anchor, block in anchored_blocks):
+    if not any(block for _anchor, block in anchored_blocks) and not any(
+        block for _anchor, block in local_command_blocks
+    ):
         return list(messages)
 
     existing_tool_contents = {
@@ -1881,41 +1894,73 @@ def inject_resume_agent_markers(
         if message.role is ConsoleMessageRole.ASSISTANT
     ]
 
+    count = len(anchored_blocks)
     # Per block, in list order: the message index it is drawn after; None
     # when it is dropped (off-path), drawn at the start, or left over.
-    targets: list[int | None] = [None] * len(anchored_blocks)
-    anchored: list[int | None] = [None] * len(anchored_blocks)
+    targets: list[int | None] = [None] * count
+    anchored: list[int | None] = [None] * count  # on-path run anchors only
+    run_anchor = [
+        anchor_id is not None and anchor_id != TRANSCRIPT_START_MARKER_ANCHOR
+        for anchor_id, _block in anchored_blocks
+    ]
     for position, (anchor_id, _block) in enumerate(anchored_blocks):
-        if anchor_id is not None and anchor_id != TRANSCRIPT_START_MARKER_ANCHOR:
-            # Off-path (the run's reply lives on another branch): no index.
+        if run_anchor[position]:
             anchored[position] = targets[position] = by_persisted.get(anchor_id)
     claimed = {index for index in anchored if index is not None}
+
+    # One pass each way (review r1 F8: per-run rescans were quadratic):
+    # before each position, the latest on-path reply and whether the nearest
+    # id-anchored run is off-path; after it, the nearest on-path reply and
+    # whether the nearest id-anchored run is off-path.
+    lower_at = [-1] * count
+    prev_off: list[bool | None] = [None] * count  # None: no id-anchored run yet
+    lower, last_off = -1, None
+    for position in range(count):
+        lower_at[position], prev_off[position] = lower, last_off
+        if run_anchor[position]:
+            index = anchored[position]
+            last_off = index is None
+            if index is not None:
+                lower = max(lower, index)
+    next_on: list[int | None] = [None] * count
+    next_off = [False] * count
+    upcoming, upcoming_off = None, False
+    for position in range(count - 1, -1, -1):
+        next_on[position], next_off[position] = upcoming, upcoming_off
+        if run_anchor[position]:
+            upcoming_off = anchored[position] is None
+            if anchored[position] is not None:
+                upcoming = anchored[position]
+
     leftover_positions: list[int] = []
+    cursor = 0  # into assistant_indexes; the lower bound only rises
     for position, (anchor_id, _block) in enumerate(anchored_blocks):
         if anchor_id is not None:
             continue
-        lower = max(
-            (index for index in anchored[:position] if index is not None),
-            default=-1,
-        )
-        upper = next(
-            (
-                index
-                for index in anchored[position + 1 :]
-                if index is not None and index > lower
-            ),
-            None,
-        )
-        target = next(
-            (
-                index
-                for index in assistant_indexes
-                if index > lower
-                and (upper is None or index < upper)
-                and index not in claimed
-            ),
-            upper,
-        )
+        if prev_off[position] or (prev_off[position] is not None and next_off[position]):
+            continue  # its turn left the active path with its neighbour
+        lower = lower_at[position]
+        upper = next_on[position]
+        if upper is not None and upper <= lower:  # anchors out of order
+            upper = next(
+                (
+                    index
+                    for index in anchored[position + 1 :]
+                    if index is not None and index > lower
+                ),
+                None,
+            )
+        while cursor < len(assistant_indexes) and (
+            assistant_indexes[cursor] <= lower or assistant_indexes[cursor] in claimed
+        ):
+            cursor += 1
+        if cursor < len(assistant_indexes) and (
+            upper is None or assistant_indexes[cursor] < upper
+        ):
+            target: int | None = assistant_indexes[cursor]
+            cursor += 1
+        else:
+            target = upper
         if target is None:
             leftover_positions.append(position)
             continue
@@ -1931,6 +1976,13 @@ def inject_resume_agent_markers(
         for anchor_id, block in anchored_blocks
         if block and anchor_id == TRANSCRIPT_START_MARKER_ANCHOR
     ]
+    for anchor_id, block in local_command_blocks:
+        if not block:
+            continue
+        if anchor_id == TRANSCRIPT_START_MARKER_ANCHOR:
+            transcript_start_blocks.append(block)
+        elif (index := by_persisted.get(anchor_id)) is not None:
+            matched.setdefault(index, []).append(block)
     leftover_blocks = [
         anchored_blocks[position][1]
         for position in leftover_positions
@@ -9015,6 +9067,25 @@ class ConsoleAgentBridge:
         thinking_round_ordinals_by_assistant_message_id: Mapping[str, AbstractSet[int]]
         | None = None,
     ) -> list[tuple[str | None, list[ConsoleChatMessage]]]:
+        """``resume_marker_block_groups``'s two lists, primary runs first."""
+        primary, local = self.resume_marker_block_groups(
+            conversation_id,
+            thinking_round_ordinals_by_assistant_message_id=(
+                thinking_round_ordinals_by_assistant_message_id
+            ),
+        )
+        return [*primary, *local]
+
+    def resume_marker_block_groups(
+        self,
+        conversation_id: str,
+        *,
+        thinking_round_ordinals_by_assistant_message_id: Mapping[str, AbstractSet[int]]
+        | None = None,
+    ) -> tuple[
+        list[tuple[str | None, list[ConsoleChatMessage]]],
+        list[tuple[str, list[ConsoleChatMessage]]],
+    ]:
         """Re-derive transcript TOOL marker messages from ``AgentRunsDB`` for resume.
 
         Plan-B final-review Medium-1: the rail (``historical_snapshot``) and
@@ -9026,9 +9097,11 @@ class ConsoleAgentBridge:
 
         Returns one ``(assistant_message_id, marker_block)`` pair per
         non-superseded PRIMARY run for the conversation, oldest run first,
-        followed by one bounded display marker per ``local_command`` run.
-        Local commands are queried by their exact kind and never enter the
-        primary reconstruction below. A missing anchor denotes a command
+        and, apart from them, one bounded display marker per
+        ``local_command`` run (TASK-34100.3.1 review r1: placement must not
+        read a local command's anchor as a reply it produced). Local commands
+        are queried by their exact kind and never enter the primary
+        reconstruction below. A missing anchor denotes a command
         issued before the first transcript message and uses the explicit
         transcript-start placement rather than primary-run ordinal fallback.
 
@@ -9045,8 +9118,9 @@ class ConsoleAgentBridge:
         same formatter the live bridge uses -- so a resumed transcript's
         markers are byte-identical to what the live run produced. A run
         with no marker-worthy steps (e.g. a plain answer, no
-        tool/spawn/error step) yields an empty block; callers should skip
-        those rather than inject nothing.
+        tool/spawn/error step) yields an empty block; callers must pass it
+        through, because it still claims its reply (or holds its ordinal
+        slot) in ``inject_resume_agent_markers`` (TASK-34100.3.1 AC#4).
 
         task-6 (turn-file-annotate, spec §4) + fix round: each block also
         ends with one diff-feedback disclosure row per delivery batch
@@ -9201,6 +9275,7 @@ class ConsoleAgentBridge:
                     )
                 blocks.append((record.get("assistant_message_id"), block))
 
+            local_blocks: list[tuple[str, list[ConsoleChatMessage]]] = []
             try:
                 local_records = self._db.local_command_resume_records(conversation_id)
             except Exception:  # noqa: BLE001 -- poison local rows must not break resume
@@ -9213,7 +9288,7 @@ class ConsoleAgentBridge:
                     continue
                 marker = local_command_resume_marker(record)
                 if marker is not None:
-                    blocks.append(
+                    local_blocks.append(
                         (
                             anchor
                             if anchor is not None
@@ -9221,7 +9296,7 @@ class ConsoleAgentBridge:
                             [marker],
                         )
                     )
-            return blocks
+            return blocks, local_blocks
 
     def append_todo_marker(
         self, session_id: str, tasks: list[dict[str, object]]

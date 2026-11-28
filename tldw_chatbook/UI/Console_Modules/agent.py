@@ -3511,15 +3511,13 @@ class ConsoleAgentController:
             and isinstance(message.thinking, ThinkingEnvelope)
         }
 
-        # bridge.resume_marker_messages returns the (anchor_id, block) pairs
-        # inject_resume_agent_markers now expects directly -- no reshaping
-        # needed here, just passed straight through.
+        # The (anchor_id, block) pairs inject_resume_agent_markers expects;
+        # local commands go apart, so they never claim or bound a reply
+        # (TASK-34100.3.1 review r1).
+        primary, local = bridge.resume_marker_block_groups(
+            conversation_id,
+            thinking_round_ordinals_by_assistant_message_id=thinking_rounds_by_owner,
+        )
         return inject_resume_agent_markers(
-            messages,
-            bridge.resume_marker_messages(
-                conversation_id,
-                thinking_round_ordinals_by_assistant_message_id=(
-                    thinking_rounds_by_owner
-                ),
-            ),
+            messages, primary, local_command_blocks=local
         )

@@ -1441,6 +1441,10 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.3.1 +45 (AC#4:
     # resume places a NULL-anchored run in its own turn, and empty blocks
     # still claim their reply), 10,177 -> 10,222, exact measurement.
+    # owner decision 2026-10-04 (expand limits): TASK-34100.3.1 review r1 +75
+    # (AC#4: a NULL run beside an off-path run is hidden, local commands
+    # neither claim nor bound a reply, placement is one pass each way),
+    # 10,222 -> 10,297, exact measurement.
     "tldw_chatbook/Chat/console_agent_bridge.py": 10196,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
