@@ -476,6 +476,32 @@ class ProviderSetupWriteExpectation:
             raise ValueError("Provider setup write generation is invalid.")
 
 
+@dataclass(frozen=True, slots=True)
+class ProviderCredentialWriteExpectation:
+    """Generation-stamped token for one save with no model (TASK-34100.7).
+
+    A credential-only save names no model, so it has no write identity; the
+    guard's generation alone fences it (review r1-03).
+    """
+
+    generation: int
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.generation) is not int
+            or not 0 <= self.generation <= _MAX_IDENTITY_COUNTER
+        ):
+            raise ValueError("Provider setup write generation is invalid.")
+
+
+class ProviderSetupNothingToSave(ValueError):
+    """A credential-only save that would write no value (TASK-34100.7).
+
+    An unchanged Claude subscription sign-in with no endpoint: the sign-in
+    is already in config and a skip leaves it as it is (review r1-01).
+    """
+
+
 class ProviderSetupWriteGuard:
     """Synchronize identity changes with the provider's atomic config writer."""
 
@@ -493,6 +519,13 @@ class ProviderSetupWriteGuard:
             self._advance()
             self._identity = identity
             return ProviderSetupWriteExpectation(identity, self._generation)
+
+    def arm_credential_only(self) -> ProviderCredentialWriteExpectation:
+        """Arm for one save with no model; any later arm or invalidate fences it."""
+        with self._lock:
+            self._advance()
+            self._identity = None
+            return ProviderCredentialWriteExpectation(self._generation)
 
     def invalidate(self) -> None:
         with self._lock:
@@ -514,10 +547,16 @@ class ProviderSetupWriteGuard:
 
     def matches(
         self,
-        expectation: ProviderSetupWriteExpectation,
+        expectation: ProviderSetupWriteExpectation | ProviderCredentialWriteExpectation,
     ) -> bool:
         """Evaluate one expectation while the caller owns the guard lease."""
 
+        if type(expectation) is ProviderCredentialWriteExpectation:
+            with self._lock:
+                return bool(
+                    self._generation == expectation.generation
+                    and self._identity is None
+                )
         if type(expectation) is not ProviderSetupWriteExpectation:
             raise ValueError("Provider setup write expectation is invalid.")
         with self._lock:
@@ -870,13 +909,13 @@ def bind_provider_setup_precondition(
 
 @dataclass(frozen=True, slots=True)
 class _ProviderSetupWriteBinding:
-    """A write's CAS: guard, expectation and expected state for a save with a
-    model; a credential-only save (no model identity) binds only the config
-    precondition, with ``guard`` and ``expectation`` None (TASK-34100.7)."""
+    """A write's CAS: guard, expectation and expected state. A credential-only
+    save (no model identity, TASK-34100.7) binds a generation-only
+    expectation and the config precondition it was decided on."""
 
     mutation_ref: ReferenceType[ProviderSetupMutation]
-    guard: ProviderSetupWriteGuard | None
-    expectation: ProviderSetupWriteExpectation | None
+    guard: ProviderSetupWriteGuard
+    expectation: ProviderSetupWriteExpectation | ProviderCredentialWriteExpectation
     expected_state: ExpectedProviderSetupState | ProviderSetupConfigPrecondition
 
 
@@ -1277,6 +1316,10 @@ def build_provider_setup_mutation(
         deletes.setdefault(provider_section, []).extend((stored_key, environment_key))
     if not preserve_credentials:
         provider_values["credential_source"] = saved_credential_source
+    if credential_only and not provider_values:
+        # TASK-34100.7 review r1-01: an unchanged Claude sign-in with no
+        # endpoint (the deletes clear keys the resolved draft found empty).
+        raise ProviderSetupNothingToSave("A credential-only save has nothing to write.")
 
     if endpoint:
         semantic_identity = ProviderDraftIdentity(
@@ -1495,13 +1538,17 @@ def persist_provider_setup(mutation: ProviderSetupMutation) -> ConfigMutationRes
 
     if binding is None:
         return persist()
-    if binding.guard is None:  # a credential-only save's precondition CAS
-        precondition = binding.expected_state
-        return persist(
-            locked_snapshot_precondition=lambda snapshot: (
-                provider_setup_precondition_matches_snapshot(precondition, snapshot)
+    if type(binding.expectation) is ProviderCredentialWriteExpectation:
+        precondition = binding.expected_state  # a credential-only save's CAS
+        with binding.guard.hold():
+            return persist(
+                locked_snapshot_precondition=lambda snapshot: (
+                    binding.guard.matches(binding.expectation)
+                    and provider_setup_precondition_matches_snapshot(
+                        precondition, snapshot
+                    )
+                )
             )
-        )
     with binding.guard.hold():
         return persist(
             locked_snapshot_precondition=lambda snapshot: (
@@ -1540,21 +1587,27 @@ def bind_provider_setup_write_expectation(
 def bind_provider_credential_precondition(
     mutation: ProviderSetupMutation,
     *,
+    guard: ProviderSetupWriteGuard,
+    expectation: ProviderCredentialWriteExpectation,
     precondition: ProviderSetupConfigPrecondition,
 ) -> None:
     """Bind a credential-only save to the provider state it was decided on.
 
-    TASK-34100.7 AC#1: the save names no model, so it has no write identity
-    to arm a guard with; the config precondition alone is checked under the
-    writer's lock, as a save with a model checks its expected state.
+    TASK-34100.7 AC#1: the save names no model, so its guard is armed with a
+    generation only (``ProviderSetupWriteGuard.arm_credential_only``). Under
+    the writer's lock it is checked against that generation and the config
+    precondition, as a save with a model checks its expectation and expected
+    state (review r1-03: an invalidated guard fences it too).
 
     Args:
         mutation: An issued mutation with no ``chat_defaults``.
+        guard: The writer's guard, held while the write runs.
+        expectation: The token ``guard.arm_credential_only()`` returned.
         precondition: The provider's state when the user decided.
 
     Raises:
-        ValueError: The mutation writes a default, or the precondition is for
-            another provider.
+        ValueError: The mutation writes a default, the guard or token is
+            invalid, or the precondition is for another provider.
     """
 
     _validate_provider_setup_mutation(
@@ -1564,17 +1617,19 @@ def bind_provider_credential_precondition(
     )
     if (
         "chat_defaults" in mutation.section_values
+        or type(guard) is not ProviderSetupWriteGuard
+        or type(expectation) is not ProviderCredentialWriteExpectation
         or type(precondition) is not ProviderSetupConfigPrecondition
         or precondition.provider_key != _mutation_provider_key(mutation)
     ):
         raise ValueError("Provider credential precondition is invalid.")
-    _bind_issued_mutation(mutation, None, None, precondition)
+    _bind_issued_mutation(mutation, guard, expectation, precondition)
 
 
 def _bind_issued_mutation(
     mutation: ProviderSetupMutation,
-    guard: ProviderSetupWriteGuard | None,
-    expectation: ProviderSetupWriteExpectation | None,
+    guard: ProviderSetupWriteGuard,
+    expectation: ProviderSetupWriteExpectation | ProviderCredentialWriteExpectation,
     expected_state: ExpectedProviderSetupState | ProviderSetupConfigPrecondition,
 ) -> None:
     mutation_id = id(mutation)
