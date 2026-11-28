@@ -1180,6 +1180,25 @@ class TldwMCPServer:
             raise RuntimeError("MCP stdio runtime is unavailable")
         return await serve_stdio(self.mcp)
 
+    def close(self) -> None:
+        """Close the server's databases; ``main()`` calls this on the way out.
+
+        The note tools open per-user ChaChaNotes handles on worker threads,
+        which ``storage.close()`` cannot reach: it closes only this thread's.
+        Quiescing the file closes every handle on it, on every thread
+        (TASK-41045).
+        """
+        try:
+            with self.storage.chachanotes.quiesce_connections(timeout_seconds=5):
+                pass
+        except Exception as exc:  # noqa: BLE001 - teardown must finish regardless
+            logger.bind(operation="close_standalone_mcp_databases").warning(
+                "Standalone MCP ChaChaNotes handles did not quiesce: {}",
+                type(exc).__name__,
+            )
+        finally:
+            self.storage.close()  # logs, never raises
+
 
 async def main() -> int:
     """Main entry point for running the MCP server."""
@@ -1204,7 +1223,14 @@ async def main() -> int:
     try:
         return await server.run("stdio")
     finally:
-        server.storage.close()
+        try:
+            # A tool call still on a worker thread (asyncio cannot cancel one)
+            # would reopen a handle after the close, so let it finish first.
+            # ponytail: 5 s; a longer call that then touches the database keeps
+            # its handle to process exit. Raise it if a note write needs longer.
+            await asyncio.get_running_loop().shutdown_default_executor(timeout=5)
+        finally:
+            server.close()
 
 
 if __name__ == "__main__":

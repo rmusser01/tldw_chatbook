@@ -19,10 +19,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Union
 
-from tldw_chatbook.config import (
-    load_console_library_migration_seed,
-)
-
 #
 # Third-Party Imports
 #
@@ -176,10 +172,13 @@ class NotesInteropService:
                     f"DB File: {unified_db_file_path}, Client ID for ops: '{user_id}'."
                 )
 
-                db_instance = CharactersRAGDB(
-                    db_path=unified_db_file_path,  # Use the path from the unified DB template
+                # The shared factory's opener (ADR-250 section 6, TASK-41045). The
+                # path stays a str: Path(":memory:") would name a real file.
+                from tldw_chatbook.app_services import open_chachanotes_db
+
+                db_instance = open_chachanotes_db(
+                    unified_db_file_path,  # Use the path from the unified DB template
                     client_id=user_id,  # Use the passed user_id as the client_id for this instance
-                    console_library_migration_seed=load_console_library_migration_seed(),
                 )
                 self._db_instances[user_id] = db_instance  # Cache it
                 logger.info(

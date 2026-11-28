@@ -363,7 +363,6 @@ AD_HOC_PROFILE_DB_CONSTRUCTIONS = {
     "Chatbooks/chatbook_creator.py": 8,
     "Chatbooks/chatbook_importer.py": 9,
     "Local_Ingestion/local_file_ingestion.py": 1,
-    "Notes/Notes_Library.py": 1,
     "Prompt_Management/Prompts_Interop.py": 1,
     "RAG_Search/pipeline_functions_simple.py": 1,
     "Subscriptions/site_config_manager.py": 1,

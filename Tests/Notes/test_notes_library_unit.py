@@ -27,7 +27,9 @@ from tldw_chatbook.Sync_Interop.notes_organization import organization_link_id
 
 MODULE_PATH_PREFIX_CHACHA_DB = "tldw_chatbook.DB.ChaChaNotes_DB"
 NOTES_LIBRARY_MODULE_PATH = "tldw_chatbook.Notes.Notes_Library"
-CHARACHERS_RAGDB_CLASS_PATCH_TARGET = f"{NOTES_LIBRARY_MODULE_PATH}.CharactersRAGDB"
+# The per-user handles open through ``app_services.open_chachanotes_db``
+# (TASK-41045), which reads the class and the seed loader at call time.
+CHARACHERS_RAGDB_CLASS_PATCH_TARGET = f"{MODULE_PATH_PREFIX_CHACHA_DB}.CharactersRAGDB"
 
 
 class TestNotesInteropService(unittest.TestCase):
@@ -52,7 +54,7 @@ class TestNotesInteropService(unittest.TestCase):
         # value is forwarded, not that *some* seed object was passed.
         self.migration_seed = ConsoleLibraryMigrationSeed(auto_retrieve_on_send=True)
         self.mock_seed_loader_patcher = patch(
-            f"{NOTES_LIBRARY_MODULE_PATH}.load_console_library_migration_seed",
+            "tldw_chatbook.config.load_console_library_migration_seed",
             return_value=self.migration_seed,
         )
         self.mock_seed_loader = self.mock_seed_loader_patcher.start()
@@ -128,8 +130,9 @@ class TestNotesInteropService(unittest.TestCase):
         # (TASK-19900) so a reopened legacy DB migrates with the user's real
         # pre-upgrade automatic-retrieval value.
         self.MockCharactersRAGDB_class.assert_called_once_with(
-            db_path=self.mock_global_db.db_path_str,
+            self.mock_global_db.db_path_str,
             client_id=user_id,
+            check_integrity_on_startup=False,
             console_library_migration_seed=self.migration_seed,
         )
         self.mock_seed_loader.assert_called_once_with()

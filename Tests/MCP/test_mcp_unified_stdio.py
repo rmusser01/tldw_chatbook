@@ -387,8 +387,10 @@ async def test_run_and_main_propagate_public_serve_stdio_status(
     closed: list[str] = []
 
     class _Server:
-        # TASK-36947.7 (ADR-250 s6): main() closes the server's profile storage.
-        storage = SimpleNamespace(close=lambda: closed.append("storage"))
+        # TASK-36947.7 (ADR-250 s6) and TASK-41045: main() closes the server's
+        # databases.
+        def close(self) -> None:
+            closed.append("storage")
 
         async def run(self, transport: str) -> int:
             assert transport == "stdio"
