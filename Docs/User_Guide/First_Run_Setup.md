@@ -67,18 +67,30 @@ server listed nothing and the step offers the provider's saved model list
 instead, the line names only the provider.
 
 Select a model from the list or enter its name, even when setup recommends a
-single model. **Next →** (or Enter) with no model chosen asks first, in a
-"No model chosen" dialog: **Choose a model** (focused) returns to the list,
-and **Skip — keep the key, no default model** (**Skip — keep the address, no
-default model** for a provider set up without a key) saves the connection you
-entered, its key and server address, in that provider's settings and moves
-on. The default chat provider and model stay as they were, so skipping Model
-never discards a key. The progress tracker then marks Model with !, and the
-**Summary** reads "✓ Provider — *Provider* (connection saved)" and "✗ Default
-model — not chosen — choose a *Provider* model to start chatting" (unless the
-saved default can already chat, in which case it shows that default). Its
-**Review provider setup** then opens the Model step. A model you pick after
-going Back, even from the Summary, is the one saved.
+single model; the line above the list reads "Pick a model for new chats. With
+none chosen, Next saves the connection only." **Next →** (or Enter) with no
+model chosen asks first, in a "No model chosen" dialog that names the default
+chat provider and model the skip leaves in place. **Choose a model** (focused)
+returns to the list, or to the model ID field when nothing is listed. **Skip —
+keep the key, no default model** saves the connection you entered, its key and
+server address, in that provider's settings and moves on; it reads **Skip —
+keep the address, no default model** for a provider set up without a key, and
+**Skip — keep the sign-in, no default model** for Anthropic signed in with a
+Claude subscription (the sign-in is already saved, so nothing is written). The
+default chat provider and model stay as they were, so skipping Model never
+discards a key, and quitting afterwards resumes past Provider. The progress
+tracker then marks Model with !, and the **Summary** reads "✓ Provider —
+*Provider* (connection saved)" and "✗ Default model — not chosen — pick a
+model from *Provider* to start chatting"; its **Review provider setup** then
+opens the Model step. When the default chat provider is the one you just set
+up (OpenAI, on a fresh install), that default can already chat, so the Summary
+keeps it, as "✓ Default model — *model* (already the default; you skipped
+choosing one)", and offers **Start chatting**. After a failed connection check
+the Provider row names the saved connection and what failed (for example "✗
+Provider — llama.cpp — saved, but the server couldn't be reached when models
+were checked"), and **Review provider setup** opens Provider. A Summary you
+resume after quitting reads the same way. A model you pick after going Back,
+even from the Summary, is the one saved.
 
 When the Model step has no models to list, the list box shows one line of
 plain text instead:
