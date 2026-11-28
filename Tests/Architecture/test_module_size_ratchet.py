@@ -1167,7 +1167,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-10-31 user size waiver: preserve provider warning via shared tracker.
     # 2026-11-23, TASK-34100.13 port (round 24): -17, the draft restore drops the
     # Notes step, embedding model and card gallery; 3,107 -> 3,090, exact.
-    "tldw_chatbook/UI/Wizards/FirstRunSetupWizard.py": 3090,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.7 +133 -- the
+    # Model skip's credential-only save, its confirm and Review-to-Model
+    # route, and TASK-34100.2.5's re-pick baseline live in the container's
+    # provider commit (copy and Summary rows are in first_run_model_skip.py).
+    "tldw_chatbook/UI/Wizards/FirstRunSetupWizard.py": 3223,
     # TASK-34100.1: the step modules the split left at 1,000 lines or more
     # are pinned at their exact size, so the split cannot regrow a god module
     # a step at a time: Provider, Speech, Voice (moved out by TASK-33921) and
@@ -1238,7 +1242,9 @@ _BUDGETS: dict[str, int] = {
     # Provider '!' after Model hides -> 975.
     # 2026-11-24, round-24 stack: TASK-34100.2's port is a net -1 here; the
     # row goes down to the measurement, 975 -> 974.
-    "tldw_chatbook/UI/Wizards/first_run_model_step.py": 974,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.7 +5 -- the skip
+    # confirm hook and the no-model commit (logic in first_run_model_skip.py).
+    "tldw_chatbook/UI/Wizards/first_run_model_step.py": 979,
     "tldw_chatbook/UI/Screens/llm_screen.py": 5143,
     "tldw_chatbook/UI/Screens/change_review_screen.py": 4138,
     # TASK-36942.1 (architecture review 2026-10-25, F16): every module of
