@@ -2199,10 +2199,8 @@ class ConsoleWorkflowCoordinator:
                     # TASK-33620.1.1: no wave launches during the emergency
                     # stop; the workflow pauses (the ordinary Pause, with the
                     # stop's reason) and resumes like any paused workflow.
-                    if await _emergency_stop_holds():
-                        await self._pause_for_emergency_stop(run)
+                    if await self._hold_for_emergency_stop(run):
                         continue
-                    self._reset_emergency_pause(run)
                     await self._accounting(run, "resume")
                     wave = await run_workflow_wave(
                         run.phase, selected, _retain_waits=True
@@ -2307,6 +2305,18 @@ class ConsoleWorkflowCoordinator:
     #: delay, doubling up to the cap.
     EMERGENCY_PAUSE_FIRST_DELAY = 1.0
     EMERGENCY_PAUSE_MAX_DELAY = 30.0
+
+    async def _hold_for_emergency_stop(self, run) -> bool:
+        """Whether the stop holds this wave (TASK-33620.1.1).
+
+        Held: pause the workflow and report True. Clear: reset the pause
+        backoff, so a later stop starts from the first delay and warns again.
+        """
+        if await _emergency_stop_holds():
+            await self._pause_for_emergency_stop(run)
+            return True
+        self._reset_emergency_pause(run)
+        return False
 
     async def _pause_for_emergency_stop(self, run):
         """Pause a running workflow before its next wave (TASK-33620.1.1).
