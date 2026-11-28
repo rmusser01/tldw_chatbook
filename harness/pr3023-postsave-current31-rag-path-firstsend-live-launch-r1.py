@@ -18,7 +18,7 @@ original_app = module.app
 
 def checked_app(profile, role, *, check_only=False):
     result = original_app(profile, role, check_only=True)
-    guard = module.load("complete_config_guard", "postsave-current31-config-guard-r4.py", "c8d5d50f1b881920ee8724b69c05877d24fe25283528ba540b34868a7d52b622")
+    guard = module.load("complete_config_guard", "postsave-current31-config-guard-r4.py", "e6dd4feafa440baa05e9dde3033121c443ebd9b2a6b46f64e5b918eb192968f6")
     guard.require_checked(profile)
     if check_only:
         return result

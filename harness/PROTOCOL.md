@@ -23,3 +23,8 @@ Assess the eventual product change separately before editing.
 4. Benchmark four matched pairs separately, without the observer. Qualify
    every sample before statistics. Require the original latency or concrete
    maintenance gate and normal protections before any product merge.
+
+Fresh attempt after rejection 46190109434. Preserve the original raw packet.
+The checked map is unchanged. The settled reference comes from two independent
+key-free current-source writer controls, updating only the onboarding flag.
+The post-Quit equality check still compares the entire raw TOML mapping.

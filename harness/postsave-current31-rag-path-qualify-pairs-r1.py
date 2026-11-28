@@ -12,7 +12,7 @@ def normalize(v,root):
     if isinstance(v,dict):return {k:normalize(x,root) for k,x in v.items()}
     return v
 import runpy
-assert hashlib.sha256((E/'postsave-current31-config-guard-r4.py').read_bytes()).hexdigest()=='c8d5d50f1b881920ee8724b69c05877d24fe25283528ba540b34868a7d52b622'
+assert hashlib.sha256((E/'postsave-current31-config-guard-r4.py').read_bytes()).hexdigest()=='e6dd4feafa440baa05e9dde3033121c443ebd9b2a6b46f64e5b918eb192968f6'
 guard=runpy.run_path(str(E/'postsave-current31-config-guard-r4.py'),run_name='complete_config_guard')
 guard['self_check']()
 refconfig=guard['reference']()['configuration']
