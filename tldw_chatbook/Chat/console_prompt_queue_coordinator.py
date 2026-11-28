@@ -121,6 +121,9 @@ class _PromptChain:
     continuation_started: float | None = None
     initiator: str = "manual"
     rollback_epoch: tuple[int, int] | None = None
+    #: TASK-33620.1.21: the epoch change caused by removing the echo of a
+    #: queued turn the emergency stop refused.
+    held_rollback_epoch: tuple[int, int] | None = None
     machine_entry_id: str | None = None
     machine_receipt: MachineFollowupReceipt | None = None
     native_proposal: object | None = None
@@ -1113,6 +1116,19 @@ class ConsolePromptQueueCoordinator:
         ):
             chain.rollback_epoch = (before, after)
 
+    def acknowledge_held_rollback(
+        self, session_id: str, entry_id: str | None, before: int, after: int
+    ) -> None:
+        """Retain the epoch change of a stop-refused claim's own echo removal."""
+        chain = self._chains.get(session_id)
+        if (
+            chain is not None
+            and entry_id is not None
+            and chain.current_entry_id == entry_id
+            and self.registry.snapshot(session_id).expected_context_epoch == before
+        ):
+            chain.held_rollback_epoch = (before, after)
+
     def continuation_contribution(
         self, session_id: str, entry_id: str | None
     ) -> ContinuationAdmission | None:
@@ -1951,6 +1967,7 @@ class ConsolePromptQueueCoordinator:
                 # A stop that landed after the check above: the controller
                 # refused the turn before acceptance. Back to the head, held.
                 held = await self._emergency_stop_holds()
+                rollback, chain.held_rollback_epoch = chain.held_rollback_epoch, None
                 self._return_claim(
                     session_id,
                     claim.prompt.entry_id,
@@ -1960,6 +1977,7 @@ class ConsolePromptQueueCoordinator:
                 )
                 if held:
                     self._emergency_stop_paused.add(session_id)
+                    self._adopt_held_rollback(session_id, rollback)
                 return
             self._retire_machine_entry(claim.prompt.entry_id)
             if status not in self._SUCCESS:
@@ -1971,6 +1989,24 @@ class ConsolePromptQueueCoordinator:
                 self._pause_or_finish(session_id, reason, status)
                 return
             await self._stop_then_enqueue(session_id)
+
+    def _adopt_held_rollback(self, session_id, rollback) -> None:
+        """Adopt exactly the refused echo's epoch change (TASK-33620.1.21).
+
+        Only when the queue still expects the epoch from before that removal.
+        It adopts the epoch right after the removal, never the current one, so
+        any later change (a real edit, even one made while this ran) leaves the
+        conversation beyond it and the queue asking for review after Clear.
+        """
+        if rollback is None:
+            return
+        snapshot = self.registry.snapshot(session_id)
+        if snapshot.expected_context_epoch == rollback[0]:
+            self.registry.adopt_held_context_baseline(
+                session_id,
+                context_epoch=rollback[1],
+                expected_revision=snapshot.revision,
+            )
 
     @staticmethod
     async def _emergency_stop_holds() -> bool:

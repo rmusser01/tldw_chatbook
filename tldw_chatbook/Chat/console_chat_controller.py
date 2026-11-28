@@ -8891,6 +8891,44 @@ class ConsoleChatController:
             session_id=session_id,
         )
 
+    def _release_queued_echo_held_by_stop(
+        self,
+        session_id: str,
+        echoed_user,
+        preparation,
+        queue_entry_id,
+        pre_send_title,
+        pre_send_conversation_id,
+    ) -> None:
+        """Undo a queued turn the emergency stop refused (TASK-33620.1.21).
+
+        The prompt goes back to its queue, so its echo is removed rather than
+        failed (a failed row would duplicate it once the queue drains), and
+        the context-epoch change that removal causes is handed to the queue,
+        which adopts exactly that change and nothing later.
+        """
+        before = self.store.conversation_context_epoch(session_id)
+        if preparation is not None:
+            self._abandon_preparation(preparation.preparation_id)
+        if echoed_user is not None:
+            try:
+                self.store.get_message(echoed_user.id)
+            except KeyError:
+                pass  # its preparation removed it
+            else:
+                self.store.rollback_transient_send(
+                    session_id,
+                    echoed_user.id,
+                    title=pre_send_title,
+                    persisted_conversation_id=pre_send_conversation_id,
+                )
+        self.prompt_queue_coordinator.acknowledge_held_rollback(
+            session_id,
+            queue_entry_id,
+            before,
+            self.store.conversation_context_epoch(session_id),
+        )
+
     def submit_accepted_voice_turn(
         self,
         exact_user_text: str,
@@ -11266,6 +11304,16 @@ class ConsoleChatController:
                 )
                 raise
         if held:
+            if origin is ConsoleSubmissionOrigin.QUEUED:
+                self._release_queued_echo_held_by_stop(
+                    session.id,
+                    echoed_user,
+                    preparation,
+                    queue_entry_id,
+                    pre_send_title,
+                    pre_send_conversation_id,
+                )
+                return self._block(session.id, held)
             if echoed_user is not None:
                 self._mark_transient_echo_blocked(echoed_user.id)
             if preparation is not None:
@@ -24353,6 +24401,13 @@ class ConsoleChatController:
         self, session_id: str, *, micro: bool = False
     ) -> tuple[bool, str]:
         """Forward to the documented compaction preflight implementation."""
+        # TASK-33620.1.1: compaction is a model call. During the emergency
+        # stop a background fold is skipped and a manual one is refused with
+        # the stop's copy, as a send is.
+        from .console_automatic_submission import emergency_stop_turn_refusal
+
+        if held := await emergency_stop_turn_refusal():
+            return False, held
         compacted, copy = await self._compaction_preflight.compact_context_now(
             session_id, micro=micro
         )
