@@ -55,4 +55,3 @@ The class still exercises the v78 to v79 step, but its pins of the final schema 
   - v79 itself broken: both canonical-value tests and the garbage test fail on assertions with wrong values; the sync-events (`9 == 6`) and projection tests fail with the two triggers left in place.
 - Review r1 also closes the two raw `sqlite3` handles with `contextlib.closing`.
 - File: `Tests/ChaChaNotesDB/test_sargable_timestamps.py`.
-

@@ -47,4 +47,3 @@ The Phase 3 lane batch meant to run them in the `pr-fast-lane-arch` job. That jo
   - Repo venv: both modules together gave 66 passed, the same 66 as `test_study_functionality.py` alone at base, so no test was lost.
 - AC#2 is not met yet. The lane entry needs a workflow edit, and only the coordinator's lane PR can make it. That PR must add `Tests/ChaChaNotesDB/test_learning_repository_transactions.py` to two places in step: the `pr-fast-lane-arch` targets in `.github/workflows/derived-artifacts.yml`, and `ARCH_REVIEW_TARGETS` in `Tests/CI/test_ci_queue_pressure_contract.py`, which pins that list. `Tests/ChaChaNotesDB` keeps the bootstrap profile by directory, so the entry belongs after the job's sandboxed targets, among the bootstrap-profile tail. The task stays In Progress until then.
 - Files: `Tests/ChaChaNotesDB/test_learning_repository_transactions.py` (new), `Tests/ChaChaNotesDB/test_study_functionality.py`.
-
