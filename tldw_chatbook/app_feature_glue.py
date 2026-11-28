@@ -667,7 +667,12 @@ class FeatureGlueMixin:
         return True
 
     def _push_model_catalog_consent_modal(self) -> None:
-        """Show the one-time consent dialog for online model-list checks."""
+        """Show the one-time consent dialog for online model-list checks.
+
+        TASK-34100.10 AC#7: it names only the providers the pass would reach
+        with a key. With none there is nothing to ask: no check runs, a later
+        release may ask again, and the held env-key notice shows now.
+        """
         if self.is_headless:
             # Headless/embedded runs have no user to answer a modal; stay
             # unconsented (no refresh) rather than blocking startup behind
@@ -676,6 +681,7 @@ class FeatureGlueMixin:
         try:
             from tldw_chatbook.UI.Screens.model_catalog_consent import (
                 ModelCatalogConsentModal,
+                consent_scope,
             )
         except Exception as exc:
             logger.error(
@@ -683,7 +689,13 @@ class FeatureGlueMixin:
                 f"(screen=model_catalog_consent): {type(exc).__name__}"
             )
             return
-        self.push_screen(ModelCatalogConsentModal(), self._handle_model_catalog_consent)
+        scope = consent_scope(self)
+        if not scope.keyed:
+            self._startup_model_catalog_consent_required = False
+            self._startup_model_catalog_refresh_scheduled = False
+            self._show_pending_env_key_notice()
+            return
+        self.push_screen(ModelCatalogConsentModal(scope), self._handle_model_catalog_consent)
 
     async def _handle_model_catalog_consent(self, allowed: bool | None) -> None:
         """Persist the consent answer; on allow, run the startup refresh."""
