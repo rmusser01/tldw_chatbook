@@ -1369,7 +1369,11 @@ _BUDGETS: dict[str, int] = {
     # own lines): +3, exact measurement. That factory copies
     # the admitted request's re-dispatch mark.
     "tldw_chatbook/Chat/console_agent_bridge.py": 10177,
-    "tldw_chatbook/Notes/file_notes_git_service.py": 11400,
+    # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
+    # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
+    # The service finds git with Utils.path_programs, never in the current
+    # directory, which shutil.which searches first on Windows.
+    "tldw_chatbook/Notes/file_notes_git_service.py": 11404,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-36944.2, 2026-11-03: +6 for the public `setting` Console reads.
     # TASK-36950.3/.4, 2026-11-13: _run_one's fleet and run-log tool closures
@@ -1890,7 +1894,12 @@ _BUDGETS: dict[str, int] = {
     # `validate_path_simple` docstring grew by four lines (its shell-metacharacter
     # default is now opt-in). Measured, not padded.
     # 2026-11-19 rebase onto dev a6df4d8d48: fresh build measured 5,864 (dev 5,860 +4).
-    "tldw_chatbook/Tools/remote_worker_bundle.py": 5864,
+    # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
+    # lines): dev 1337f4e2fb's bundle is fresh at 5,862; git_tool_impls' lookup of
+    # git on PATH without the current directory (`_git_on_path`, whose import is
+    # the builder's ImportError raise in the bundle) adds 13: 5,875, the exact
+    # measurement of a fresh build.
+    "tldw_chatbook/Tools/remote_worker_bundle.py": 5875,
     # TASK-41501, 2026-11-18 (owner rule 2026-10-04): 5530 -> 5544 (+14), measured;
     # liveness checks before late worker and mount queries on a removed screen.
     # 2026-11-19 rebase onto dev 8be7babc14: measured 5544.
