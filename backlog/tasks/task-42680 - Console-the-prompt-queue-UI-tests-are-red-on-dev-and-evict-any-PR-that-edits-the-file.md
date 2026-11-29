@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-28 09:00'
-updated_date: '2026-11-29 05:41'
+updated_date: '2026-11-29 06:36'
 labels:
   - console
   - tests
@@ -83,6 +83,7 @@ Two causes behind the seven red ids. Five ids were test defects and are fixed. T
 **Test changes.** All in `Tests/UI/test_console_prompt_queue.py`; no product code changed.
 - Readiness waits in the three affected tests.
 - A test-local `QueueEditCaptureRefused` sentinel. It converts only the exact `RuntimeError` message, by exact type. `RecoveryRequired` subclasses `RuntimeError`, so `raises=RuntimeError` would also have hidden a readiness regression.
+- Review round: the sentinel converts only once armed, at the edit save. The dirty test arms it just before the Save click; `freezes[edit]` arms it for the single `edit_waiting` call. As the outer context manager of `run_test`, it sees both a refusal raised in the test body and an app refusal that `run_test` re-raises on exit. `arm(app)` declines to arm while the app already holds an error, so an earlier app error still fails outright. A new unit test, `test_queue_edit_refusal_sentinel_converts_only_the_armed_exact_refusal`, pins the contract: unarmed does not convert, armed converts only the exact message by exact type (not a `RecoveryRequired`, not another message), and it does not arm over a pending app error.
 - `xfail(strict=True, raises=QueueEditCaptureRefused)` on the dirty test and on the `edit` param, with TASK-42950 in the reason.
 
 **Mutations.** Each was restored with Edit, and `git diff -- tldw_chatbook/` was empty afterwards.
@@ -90,17 +91,23 @@ Two causes behind the seven red ids. Five ids were test defects and are fixed. T
 - Both owner checks on the dispatch path removed (`synchronous_capture`, and `queue_prompt`'s `configuration.session_id`): `wrong_owner[busy|race]` go red.
 - `edit_queued_prompt` owner check removed: `wrong_owner[edit]` goes red.
 - `has_unsaved_edit` returns False: the xfailed dirty test FAILS outright on the veto assertion rather than xfailing.
-- `capture_authority`'s managed-runtime refusal lifted: both xfails XPASS(strict), so both fail.
+- Review M6, `has_unsaved_edit` raises the exact refusal: the dirty test now FAILS outright, at the pre-Save veto check. Before the review round, the whole-test sentinel turned this into an xfail.
+- The modal's Edit handler (`_begin_edit`, which runs in the app) raises the exact refusal at its start (M6b) or its end (M6c): the dirty test FAILS outright. The app refusal is re-raised unconverted by `run_test`.
+- The sentinel's `self._armed` clause replaced by `True`: the sentinel unit test fails.
+- `capture_authority`'s managed-runtime refusal lifted (review M1): both xfails XPASS(strict), so both fail. This was re-run after the review round, with the same result.
 - The mounted capture check alone (`capture_mounted_configuration_owned`) was also mutated: nothing went red, because other layers still reject the wrong owner. That is why the dispatch mutation removes both checks.
 
 **Verification.**
 - Whole file, 3 runs in a row: 70 passed, 2 skipped each time, 0 failed.
+- After the review round, which added one unit test: 2 more whole-file runs, 71 passed, 2 skipped each time, 0 failed. `scripts/check_backlog_task_ids.py` is clean.
 - The two skips are the strict xfails. `private_profile_test` maps a child's xfail (`<skipped>` in its JUnit report) to `pytest.skip` in the parent.
 - Importers (`test_console_dispatch_recovery_repeated_actions`, `test_console_async_mcp_snapshot`, `test_console_projection_render_idempotence`) and imported test modules (`test_console_turn_execution_context`, `test_console_turn_preparation`, `test_console_dictation`, `test_console_mcp_approval`): four of the seven files are green: dispatch-recovery 19 passed, projection 35 passed, turn-preparation 129 passed, mcp-approval 124 passed. The other three have reds: async-MCP-snapshot 32 failed, turn-execution-context 17 failed, dictation 13 failed. Each of those failing ids was re-run alone on dev c1eb4691ab and the same set failed, with 0 differences. They are dev's own reds (for example `_compose_local_provider_async` and 'Console preparation source unavailable', TASK-41958; `raw_source_selection_changed`), not this change's.
 - Ruff: no new findings. The one ASYNC109 and one format hunk in this file are on dev as well.
 
+**Follow-up filed.** TASK-43020 (medium): `_preparation_refusal_detail` has copy only for `console_snapshot_owner_changed`, so any other `RecoveryRequired` reason reaches the composer warning as its raw code. No existing task covered it; TASK-41507 and TASK-41903 fixed specific senders, not the copy.
+
 **Lessons (task notes only).**
 - Under `private_profile_test`, a strict xfail shows up in the parent as SKIPPED with the xfail reason. Strictness still holds, because the child's XPASS(strict) fails the parent.
-- Do not use `raises=RuntimeError` for a Console capture refusal: `RecoveryRequired` is a `RuntimeError`.
+- Do not use `raises=RuntimeError` for a Console capture refusal: `RecoveryRequired` is a `RuntimeError`. Scope an xfail sentinel to the step that is expected to fail, not the whole test: a whole-test sentinel turned an injected refusal in the veto steps into an xfail.
 - A test that fakes a busy Console straight after mount is racing the startup skill-trust publication.
 <!-- SECTION:NOTES:END -->
