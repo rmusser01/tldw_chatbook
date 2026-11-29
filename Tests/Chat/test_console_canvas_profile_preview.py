@@ -7,6 +7,7 @@ import copy
 import sqlite3
 import threading
 from dataclasses import replace
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -326,6 +327,11 @@ async def test_canvas_inspector_reserves_the_dispatched_request_budget(
         raw_shell_provider=inputs["raw_shell_provider"],
         profile_provider=inputs["profile_provider"],
         persona_policy_rules=inputs.get("persona_policy_rules"),
+        # The controller's own send always passes both (ADR-219).
+        request_chat_create_confirm=partial(
+            rig.controller.request_chat_create_confirm, session_id=rig.session.id
+        ),
+        execute_agent_chat_create=rig.controller.execute_agent_chat_create,
         work_chain_id=rig.db.automatic_work.create_chain(
             rig.session.id, root_submission_id="canvas-preview-test"
         ),

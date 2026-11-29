@@ -3,7 +3,7 @@
 import pytest
 from textual.widgets import Button
 
-from Tests.UI.test_console_worktree_recovery import CardApp, payload
+from Tests.UI.test_console_worktree_recovery import CardApp, _until, payload
 from tldw_chatbook.UI.Screens.chat_screen_state import TaskResumeState
 from tldw_chatbook.Widgets.Chat_Widgets.chat_task_cards import ChatTaskCards
 
@@ -34,7 +34,7 @@ async def test_native_card_and_recovery_visual_packet(size):
             }
         )
         app.query_one(ChatTaskCards).sync_state(state)
-        await pilot.pause()
+        await _until(pilot, lambda: app.query(".worktree-allow"))
         button = app.query_one(".worktree-allow", Button)
         assert button.region.bottom <= size[1]
         assert button.region.width > 0
@@ -42,7 +42,7 @@ async def test_native_card_and_recovery_visual_packet(size):
             Path(__file__).resolve().parents[2]
             / ".superpowers/sdd/2026-09-12-agent-worktree-console-recovery/visual-evidence"
         )
-        evidence.mkdir(exist_ok=True)
+        evidence.mkdir(parents=True, exist_ok=True)
         (evidence / f"card-{size[0]}.svg").write_text(app.export_screenshot())
         page = RecoveryPage(
             rows=tuple(
@@ -103,11 +103,12 @@ async def test_final_narrow_discard_and_resolved_packet():
                 }
             )
         )
-        await pilot.pause()
+        await _until(pilot, lambda: app.query(".worktree-allow"))
         evidence = (
             Path(__file__).resolve().parents[2]
             / ".superpowers/sdd/2026-09-12-agent-worktree-console-recovery/visual-evidence"
         )
+        evidence.mkdir(parents=True, exist_ok=True)
         (evidence / "discard-60.svg").write_text(app.export_screenshot())
         rows = tuple(
             {

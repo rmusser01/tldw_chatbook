@@ -10750,13 +10750,14 @@ class PersonasScreen(BaseAppScreen):
             screen_generation=self._character_editor_generation,
             editor_session_token=editor.visual_identity_session_token,
         )
+        # The load skips a hidden editor, and the app's eager tasks start it inside run_worker.
+        self._show_center("#ccp-character-editor-view")
         self.run_worker(
             self._configure_character_visual_identity(snapshot),
             group="personas-visual-identity-load",
             exit_on_error=False,
             exclusive=True,
         )
-        self._show_center("#ccp-character-editor-view")
         inspector = self.query_one(PersonasInspectorPane)
         inspector.set_unsaved(False)
         inspector.show_validation_editing()
@@ -12068,6 +12069,8 @@ class PersonasScreen(BaseAppScreen):
             or not resolution.content_type
         ):
             raise ValueError("visual_identity_reference_changed")
+        from ...Image_Generation.capabilities import ResolvedReferenceImage
+
         return ResolvedReferenceImage(
             file_id=resolution.asset_id or f"pack-{snapshot.pack_version_id}",
             filename=None,

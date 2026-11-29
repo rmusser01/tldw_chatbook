@@ -1987,12 +1987,8 @@ def _prepare_native_reply(
 
     # TASK-34100.5.3: a light-surface run creates no fleet (it offers no
     # sub-agent tools), so it never asks for a temporary progress inbox.
-    create_fleet = _workflow_preparation is not None or bool(
-        not light_surface
-        and (
-            first_request_plan.schemas.runtime_schemas
-            or first_request_plan.schemas.active_schemas
-        )
+    create_fleet = _workflow_preparation is not None or native_host._run_opens_fleet(
+        first_request_plan.schemas, light_surface
     )
     progress_store = self.message_store
     self._store.prepare_progress_inbox(

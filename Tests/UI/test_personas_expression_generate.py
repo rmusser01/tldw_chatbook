@@ -41,6 +41,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from PIL import Image
 from textual.app import ComposeResult
+from textual.pilot import Pilot
 from textual.widgets import Button, Static
 
 # Harness apps load the consolidated widget CSS the real app loads
@@ -73,6 +74,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_pane_messages import (
     CharacterExpressionSetImportRequested,
     CharacterExpressionStylePickRequested,
     CharacterSaveRequested,
+    EditCharacterRequested,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -1786,6 +1788,107 @@ async def test_visual_identity_generate_all_decline_makes_zero_provider_calls(
     assert calls == []
 
 
+async def test_visual_identity_reference_is_the_packaged_packs_own_image(
+    personas_editor_with_bound_pack, monkeypatch
+):
+    """The real resolver reads the packaged Samira pack; nothing is stubbed in it."""
+    from tldw_chatbook.Character_Chat import visual_identity
+
+    _app, screen, db, _char_id, _preview_calls = personas_editor_with_bound_pack
+    visual_identity.ensure_builtin_samira(db)
+    samira_id = visual_identity._find_builtin_samira_card(db)["id"]
+    graph = personas_screen_module.VisualIdentityRepository(db).get_active_actor_pack(
+        "character", samira_id
+    )
+    expected = visual_identity.resolve_visual_identity(
+        db, actor_kind="character", actor_id=samira_id, requested_state="idle"
+    )
+    assert expected.image_bytes and expected.pack_version_id == graph["version"]["id"]
+    snapshot = replace(
+        screen._visual_identity_author_snapshot(),
+        character_id=samira_id,
+        pack_id=expected.pack_id,
+        pack_version_id=expected.pack_version_id,
+    )
+    monkeypatch.setattr(screen, "_visual_identity_author_snapshot", lambda: snapshot)
+    monkeypatch.setattr(
+        personas_screen_module,
+        "resolve_visual_identity",
+        visual_identity.resolve_visual_identity,
+    )
+
+    reference = await screen._visual_identity_reference(snapshot)
+
+    assert reference.content == expected.image_bytes
+    assert reference.bytes_len == len(expected.image_bytes)
+    assert reference.mime_type == expected.content_type == "image/webp"
+    assert reference.file_id == expected.asset_id
+
+
+async def test_edit_under_the_apps_eager_tasks_mounts_the_pack_and_generates(
+    personas_editor_with_bound_pack, monkeypatch
+):
+    """Edit, then Generate, as the app runs them.
+
+    ``App.run_async`` installs the eager task factory and ``run_test`` does not:
+    in the app a worker's body starts inside ``run_worker``, so a pack load
+    started while the editor is still hidden never mounts the browser.
+    """
+    app, screen, _db, char_id, _preview_calls = personas_editor_with_bound_pack
+    pilot = Pilot(app)
+    reference_bytes = _valid_png((1, 2, 3))
+    monkeypatch.setattr(
+        personas_screen_module,
+        "get_image_generation_config",
+        lambda: SimpleNamespace(default_backend="fal"),
+    )
+    monkeypatch.setattr(
+        personas_screen_module,
+        "resolve_visual_identity",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            actor_kind="character",
+            actor_id=str(char_id),
+            pack_id=1,
+            pack_version_id=1,
+            asset_id=21,
+            content_type="image/png",
+            image_bytes=reference_bytes,
+        ),
+    )
+    requests = []
+
+    def generate(request):
+        requests.append(request)
+        return SimpleNamespace(content=_valid_png(), content_type="image/png")
+
+    monkeypatch.setattr(personas_screen_module, "run_generation", generate)
+    screen._finish_cancel_edit()
+    await pilot.pause()
+    assert not screen.query_one(PersonasCharacterEditorWidget).display
+
+    loop = asyncio.get_running_loop()
+    previous = loop.get_task_factory()
+    loop.set_task_factory(asyncio.eager_task_factory)
+    try:
+        screen.post_message(EditCharacterRequested(str(char_id)))
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        browsers = screen.query(personas_screen_module.PersonasVisualIdentityPackWidget)
+        assert len(browsers) == 1, "the editor never left 'Loading visual identity…'"
+        _set_description(screen, "silver hair, amber eyes")
+        browsers.first().query_one("#personas-visual-identity-generate", Button).press()
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+    finally:
+        loop.set_task_factory(previous)
+
+    assert [request.reference_image.content for request in requests] == [
+        reference_bytes
+    ]
+    assert len(screen._visual_identity_authoring.candidate.replaced_expression_keys) == 1
+
+
 async def test_visual_identity_generate_all_uses_three_threads_one_reference_and_event(
     personas_editor_with_bound_pack, monkeypatch
 ):
@@ -2793,7 +2896,7 @@ async def test_character_save_dispatches_normally_without_reaction_authoring(
     monkeypatch.setattr(
         screen,
         "_save_character_worker",
-        lambda *args: save_calls.append(args),
+        lambda *args, **_kwargs: save_calls.append(args),
     )
 
     screen._handle_save_requested(CharacterSaveRequested(editor.get_character_data()))
@@ -3316,7 +3419,7 @@ async def test_cancelled_character_save_drains_post_commit_reconciliation(
         order.append("persist")
         return True
 
-    async def reconcile(saved_id, submitted_name, *, authority):
+    async def reconcile(saved_id, submitted_name, *, authority, **_snapshots):
         assert isinstance(authority, personas_screen_module._CharacterSaveAuthority)
         order.append(("reconcile-start", saved_id, submitted_name))
         reconciliation_entered.set()
@@ -3373,7 +3476,9 @@ async def test_cancelled_character_reconciliation_releases_save_guard(
         lambda *_args, **_kwargs: True,
     )
 
-    async def cancel_reconciliation(_saved_id, _submitted_name, *, authority):
+    async def cancel_reconciliation(
+        _saved_id, _submitted_name, *, authority, **_snapshots
+    ):
         assert isinstance(authority, personas_screen_module._CharacterSaveAuthority)
         raise asyncio.CancelledError("character-reconcile-cancelled")
 

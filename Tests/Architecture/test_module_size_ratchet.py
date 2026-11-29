@@ -373,7 +373,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-26: re-measured after rebasing onto dev 5dcba48401 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28780 -> 28789.
     # 2026-11-28: re-measured after rebasing onto dev 2df861ec7d (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28881 -> 28923.
     # 2026-11-28: re-measured to the exact line count after the withheld hook context re-add was reversed (TASK-33620.1.18.1.6; owner rule: exact): 28923 -> 28899.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28899,
+    # 2026-11-29, TASK-41040: the preview no longer gates the chat tools on view
+    # hooks: -4.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28895,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -536,7 +538,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-24: rebased onto dev d51f7b8482 (#3441 merged at 16,942, not the
     # 16,938 the lines above count from); row set to the measurement at this
     # head (16,942 + 120 = 17,062).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17062,
+    # 2026-11-29, TASK-41036 (owner rule 2026-10-04: raise by the change's own
+    # lines): the reference image class is imported where it is built, and the
+    # pack load starts after the editor shows: +3 (17,062 -> 17,065).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17065,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -1205,7 +1210,10 @@ _BUDGETS: dict[str, int] = {
     # traced): +21; stacked on TASK-42564's 10,123: 10,123 -> 10,144, exact
     # measurement. The agent trace
     # request factory names the action the admitted request was frozen for.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10144,
+    # 2026-11-29, TASK-41040 (owner rule 2026-10-04: raise by the change's own
+    # lines): both previews ask whether the send binds a progress inbox, and the
+    # request preview adds the reader the send adds late: +30 (10,144 -> 10,174).
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10174,
     "tldw_chatbook/Notes/file_notes_git_service.py": 11400,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-36944.2, 2026-11-03: +6 for the public `setting` Console reads.
@@ -1236,7 +1244,9 @@ _BUDGETS: dict[str, int] = {
     # dev's 7,745 plus 7, exact measurement 7,752.
     # 2026-11-26, TASK-42564: the captured skip applies only to a ready
     # alternate that keeps the child's target (+9), 7752 -> 7761.
-    "tldw_chatbook/Agents/agent_service.py": 7761,
+    # 2026-11-29, TASK-41040: the late progress reader moves to
+    # fleet_message_tools.py, shared with the preview: -10 (7,761 -> 7,751).
+    "tldw_chatbook/Agents/agent_service.py": 7751,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at
@@ -1499,7 +1509,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-22: re-measured after rebasing onto dev fe8c87e3e2 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 7104 -> 7113.
     # 2026-11-25: re-measured after rebasing onto dev 692acb43dc (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 7113 -> 7112.
     # 2026-11-25: re-measured after rebasing onto dev 6e41919880 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 7108 -> 7117.
-    "tldw_chatbook/Chat/console_runtime.py": 7117,
+    # 2026-11-29, TASK-41040: a view hook's note says observer, not gate: -1
+    # (7,117 -> 7,116).
+    "tldw_chatbook/Chat/console_runtime.py": 7116,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

@@ -341,7 +341,7 @@ class OrdinaryTurn:
             if self.footprint.opaque:
                 return
             raise RuntimeError("ordinary local provider was not composed")
-        check_ordinary_local_provider_sources(provider, retained)
+        check_ordinary_local_provider_sources(provider, retained, child_roots=True)
         original = dict(retained[0]).get(name)
         if original is None or provider._specs.get(name) is not original:
             raise RuntimeError("ordinary local call outside original maximum")
@@ -1020,8 +1020,12 @@ def capture_ordinary_local_provider_sources(provider, names):
     return specs, roots, aliases
 
 
-def check_ordinary_local_provider_sources(provider, retained):
-    """Reuse the original ordinary receiving-instance checks before effects."""
+def check_ordinary_local_provider_sources(provider, retained, *, child_roots=False):
+    """Reuse the original ordinary receiving-instance checks before effects.
+
+    ``child_roots`` leaves out the aliases of worktrees the provider itself
+    admitted for isolated children after the capture (TASK-41040).
+    """
     specs, roots, aliases = retained
     if any(provider._specs.get(name) is not spec for name, spec in specs):
         raise RuntimeError("ordinary local call outside original maximum")
@@ -1031,6 +1035,14 @@ def check_ordinary_local_provider_sources(provider, retained):
     ):
         raise RuntimeError("ordinary local root source changed")
     current_aliases = provider._path_specs_by_alias
+    if child_roots:
+        with provider._agent_roots_lock:
+            admitted = {root.alias for root in provider._agent_roots.values()}
+            current_aliases = {
+                alias: mapping
+                for alias, mapping in current_aliases.items()
+                if alias not in admitted
+            }
     if len(current_aliases) != len(aliases) or any(
         alias not in current_aliases
         or len(current_aliases[alias]) != len(entries)

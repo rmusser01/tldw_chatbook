@@ -20827,14 +20827,10 @@ class ConsoleChatController:
                 turn_skill_bindings=turn_skill_bindings,
                 turn_bundle_block=turn_bundle_block,
                 worktree_merge_enabled=self.worktree_confirmation_enabled,
-                fork_chat_enabled=(
-                    self.set_pending_chat_create is not None
-                    and self.complete_agent_chat_create is not None
-                ),
-                new_chat_enabled=(
-                    self.set_pending_chat_create is not None
-                    and self.complete_agent_chat_create is not None
-                ),
+                # The send offers both without a view (ADR-219): a remembered
+                # grant needs no card.
+                fork_chat_enabled=True,
+                new_chat_enabled=True,
                 request_skill_install_enabled=True,
                 request_skill_script_enabled=(
                     self.set_pending_skill_script is not None

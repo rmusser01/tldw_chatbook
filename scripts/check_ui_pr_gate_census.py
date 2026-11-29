@@ -1397,6 +1397,14 @@ MINIMUM_FILES = 2825
 MINIMUM_FILES = 2827
 # 2026-11-22: re-counted after rebasing onto dev ddd3c02052. The floor is the measured entry count.
 MINIMUM_FILES = 2832
+# 2026-11-29, TASK-41036: the Personas visual-identity/expression generate file at
+# the tail, one node id per test function (102), each well under 30 s. The floor
+# is the measured entry count.
+MINIMUM_FILES = 2934
+# 2026-11-29, TASK-41040: the worktree-recovery file at the tail, one node id per
+# test function and its preview matrix by parameter (54 entries, each well under
+# 30 s). The floor is the measured entry count.
+MINIMUM_FILES = 2988
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import functools
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,10 @@ from tldw_chatbook.Agents.local_tool_provider import (
     LOCAL_RUN_WORKTREE_RELEASED_REFUSAL,
     LocalToolProvider,
     RunAdmittedWorkspaceRoot,
+)
+from tldw_chatbook.Agents.ordinary_tree import (
+    capture_ordinary_local_provider_sources,
+    check_ordinary_local_provider_sources,
 )
 from tldw_chatbook.Agents.run_context import use_run_id
 from tldw_chatbook.Chat.console_scratch_space import ConsoleScratchSpaceManager
@@ -174,3 +179,38 @@ def test_unavailable_private_scratch_keeps_the_scratch_copy(request, tmp_path):
 
     assert result.ok is False
     assert result.error == LOCAL_AUTHORITY_UNAVAILABLE_REFUSAL
+
+
+@pytest.mark.asyncio
+@private_profile_test
+def test_an_admitted_child_worktree_passes_the_ordinary_handler_check(request, roots):
+    """TASK-41040: an isolated child's own alias is not a changed handler source.
+
+    The check refused every path tool of the turn, the child's and the
+    parent's, from the moment the provider admitted the child's worktree.
+    """
+    shared, worktree = roots
+    static = replace(
+        _worktree_authority(shared, guard=lambda _write: True), alias="folder-1"
+    )
+    provider = LocalToolProvider(
+        workspace_root=shared.resolve(),
+        allow_write=True,
+        resolve_state=lambda _hub: ALLOW,
+        kill_switch=lambda: False,
+        admitted_roots=(static,),
+    )
+    retained = capture_ordinary_local_provider_sources(provider, ("fs_write",))
+    provider.admit_run_workspace_root(
+        RUN, _worktree_authority(worktree, guard=lambda _write: True)
+    )
+
+    check_ordinary_local_provider_sources(provider, retained, child_roots=True)
+    # A bounded workflow admits no child root, so its check still refuses one.
+    with pytest.raises(RuntimeError, match="handler source changed"):
+        check_ordinary_local_provider_sources(provider, retained)
+
+    specs = provider._path_specs_by_alias["folder-1"]
+    specs["fs_write"] = replace(specs["fs_write"], handler=lambda _args: None)
+    with pytest.raises(RuntimeError, match="handler source changed"):
+        check_ordinary_local_provider_sources(provider, retained, child_roots=True)
