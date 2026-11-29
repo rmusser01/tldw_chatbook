@@ -16,28 +16,35 @@ parses the Console source with ``ast`` and fails on a new direct derivation.
 ``Widgets/`` selects it through ``scripts/ci/tier_policy.py``'s
 ``SUBSYSTEM_TESTS`` (light tier); full-tier PRs run it in
 ``pr-fast-lane-arch`` (``derived-artifacts.yml``). One parse and one walk per
-file.
+file. ``test_every_scanned_tree_selects_this_guard_on_light_tier_prs`` pins
+that every scanned tree sits under a ``SUBSYSTEM_TESTS`` key listing it.
 
 **Forward derivations.** A built string is an f-string, ``+``, ``%`` or
-``.format`` over a literal, or ``sep.join([...])``. A leading name or
-``self.X``/``Cls.X`` bound to a string constant in the module, class or
-function counts as literal text (``HEADER + message.id``). The string is a
-widget id or selector when it:
+``.format`` (positional or named fields) over a literal, or
+``sep.join([...])``. A leading name, ``self.X`` or ``Cls.X`` bound to a string
+constant in the module, class or function counts as literal text
+(``HEADER + message.id``); a name bound more than once counts as keyed if any
+binding is. The string is a widget id or selector when it:
 
-* leads with a message-keyed family (``_KEYED_FAMILIES``, after an optional
-  ``#``) and is not in an excluded context; or
-* leads with ``#``, or is an ``id=`` or ``**{"id": ...}`` value, a query
-  argument, or is assigned to a name ending in ``selector``, ``dom_id``,
-  ``widget_id``, ``button_id`` or ``id_suffix`` (or returned from a function
-  so named).
+* holds ``#`` (a selector, typed or descendant forms included:
+  ``ConsoleTranscript #console-message-{id}``); its text after the last ``#``
+  decides whether it is message-keyed;
+* leads with a message-keyed family (``_KEYED_FAMILIES``) and is not in an
+  excluded context; or
+* is an ``id=`` or ``**{"id": ...}`` value, a query argument, or is assigned
+  to ``.id`` (unless the receiver is named like a record), or to a name ending
+  in ``selector``, ``dom_id``, ``widget_id``, ``button_id`` or ``id_suffix``
+  (or returned from a function so named).
 
 Not widget ids, so never checked: ``classes=``, ``group=``, ``name=`` and
 ``tooltip=`` values; ``id=`` on data constructors (``_DATA_CONSTRUCTORS``);
-class-name method, log, ``notify``, ``print`` and ``raise`` arguments; names
-like ``cls``/``classes``/``*_class``; dict keys; and any non-``#`` string whose
-literal text holds a character no widget id can (``:``, a space, ...). These
-exclusions also apply through ``[...]``, ``(...)``, ``a if c else b`` and
-``" ".join([...])``.
+the direct arguments of class-name methods, log, ``notify`` and ``print``
+calls and of a raised exception's constructor; names like
+``cls``/``classes``/``*_class``; dict keys; and an ``id=`` or ``.id`` value
+whose literal text holds a character no widget id can (``:``, a space, ...).
+These exclusions also apply through ``[...]``, ``(...)``, ``a if c else b``
+and ``" ".join([...])``. Selectors (query arguments, ``*selector`` targets and
+strings holding ``#``) never take the character exemption.
 
 In a checked string, every interpolation that names a message id
 (``message.id``, ``*message_id``, ``activity.id``, ...) must be a
@@ -53,21 +60,33 @@ of a message-keyed prefix (a literal, or a module/class/function constant,
 or a loop variable over a table of them); ``split``/``rsplit``/
 ``partition``/``rpartition`` by one, keeping anything but the first part;
 ``replace`` of one with ``""``; a slice ``x[len(prefix):]``; a split or
-``x[n:]`` slice of a value tested with ``startswith(<keyed prefix>)``; and an
-``re`` call that captures a group from a keyed pattern. Receivers named like a
-class string (``cls``) are CSS-class parsing, not ids.
+``x[n:]`` slice of a value tested with ``startswith(<keyed prefix>)`` (or a
+tuple of them); ``lstrip`` by one; an ``re`` call -- direct, or a method of a
+pattern compiled from a keyed literal -- that captures a group (named groups
+included) from a keyed pattern; and ``re.sub`` of a keyed pattern with ``""``.
+Receivers named like a class string (``cls``) are CSS-class parsing, not ids.
 
-**Known limits.** A widget id under a prefix outside ``_KEYED_FAMILIES`` is
-caught only when its interpolation is *named* like a message id: a new
-message-keyed widget family must add its prefix here. A reverse read whose
-prefix is out of reach -- a bare ``x[23:]`` with no ``startswith`` test, or a
-prefix passed in as a parameter or held on another object -- is not seen.
+**Known limits.**
+
+* A widget id under a prefix outside ``_KEYED_FAMILIES`` is caught only when
+  its interpolation is *named* like a message id: a new message-keyed widget
+  family must add its prefix here.
+* Only built strings are checked: a message id passed bare
+  (``Static(id=message.id)``, ``widget.id = message_id``) or wrapped in a data
+  constructor or ``dict(...)`` is not.
+* Prefix constants resolve within the file only (an imported prefix is
+  opaque); a name's constant value is its keyed binding if any, else its last.
+* A reverse read whose prefix is out of reach -- a bare ``x[23:]`` with no
+  ``startswith`` test, a slice by a variable holding ``len(prefix)``, or a
+  prefix passed in as a parameter or held on another object -- is not seen.
 """
 
 from __future__ import annotations
 
 import ast
 import re
+import importlib.util
+import string
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -173,7 +192,11 @@ _SPLITTERS = {"split", "rsplit", "partition", "rpartition"}
 _RE_CALLS = {"match", "fullmatch", "search", "sub", "subn", "findall", "finditer"}
 _DOM_NAME = re.compile(r"(?:selector|dom_id|widget_id|button_id|id_suffix)$")
 _ID_CHARS = re.compile(r"[A-Za-z0-9_-]*")
-_CAPTURE = re.compile(r"(?<!\\)\((?!\?)")
+_CAPTURE = re.compile(r"(?<!\\)\((?!\?)|\(\?P<")
+#: ``.id =`` on a receiver named like this is a data record, not a widget.
+_RECORD_NAME = re.compile(
+    r"(?:^|_)(?:record|row|snapshot|msg|message|entry|item|payload|data|model|copy|clone|state)s?$"
+)
 #: A message id by its name: ``*message_id``, ``msg_id``, ``activity_id`` or
 #: ``.id`` on something named like a message.
 _MESSAGE_ID_EXPR = re.compile(
@@ -213,6 +236,12 @@ def _keyed_pattern(text: str | None) -> bool:
     return any(text.startswith(family) for family in _KEYED_FAMILIES)
 
 
+def _keyed_capture(pattern: ast.AST | None) -> bool:
+    """A regex literal that starts in a message-keyed family and captures."""
+    text = _str_const(pattern)
+    return _keyed_pattern(text) and bool(_CAPTURE.search(text or ""))
+
+
 def _is_call_to(node: ast.AST | None, name: str) -> bool:
     if not isinstance(node, ast.Call):
         return False
@@ -241,6 +270,7 @@ class _Scope:
 
     consts: dict[str, str] = field(default_factory=dict)
     keyed: set[str] = field(default_factory=set)
+    patterns: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -254,6 +284,7 @@ class _File:
     calls: list[ast.Call]
     slices: list[ast.Subscript]
     mapped: int
+    class_names: dict[str, _Scope] = field(default_factory=dict)
 
 
 _TABLES = (ast.Constant, ast.Tuple, ast.List, ast.Set, ast.Dict)
@@ -304,8 +335,14 @@ def _index(tree: ast.AST, path: str) -> _File:
             slices.append(node)
         elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.For, ast.AsyncFor, ast.comprehension)):
             binds.append(node)
-    # Assignments first, so a loop over a table name sees the table as keyed.
-    binds.sort(key=lambda bind: not isinstance(bind, (ast.Assign, ast.AnnAssign)))
+    # Assignments first, in source order, so a loop over a table name sees the
+    # table as keyed and a rebound name keeps its keyed (else last) value.
+    binds.sort(
+        key=lambda bind: (
+            not isinstance(bind, (ast.Assign, ast.AnnAssign)),
+            getattr(bind, "lineno", 0),
+        )
+    )
     for node in binds:
         owner = _enclosing(node, parents, (*_FUNCTIONS, ast.ClassDef))
         if owner in functions:
@@ -319,13 +356,23 @@ def _index(tree: ast.AST, path: str) -> _File:
                 continue
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             text = _str_const(node.value)
+            compiled = (
+                _is_call_to(node.value, "compile")
+                and isinstance(node.value.func, ast.Attribute)
+                and isinstance(node.value.func.value, ast.Name)
+                and node.value.func.value.id == "re"
+                and _keyed_capture(node.value.args[0] if node.value.args else None)
+            )
             for target in targets:
                 if not isinstance(target, ast.Name):
                     continue
-                if text is not None:
+                held = scope.consts.get(target.id)
+                if text is not None and not (_keyed(held) and not _keyed(text)):
                     scope.consts[target.id] = text
                 if _holds_keyed(node.value):
                     scope.keyed.add(target.id)
+                if compiled:
+                    scope.patterns.add(target.id)
         else:
             source = node.iter
             if _holds_keyed(source) or (
@@ -334,7 +381,10 @@ def _index(tree: ast.AST, path: str) -> _File:
                 scope.keyed.update(
                     n.id for n in ast.walk(node.target) if isinstance(n, ast.Name)
                 )
-    return _File(path, parents, module, classes, functions, builders, calls, slices, mapped)
+    class_names = {cls.name: scope for cls, scope in classes.items()}
+    return _File(
+        path, parents, module, classes, functions, builders, calls, slices, mapped, class_names
+    )
 
 
 def _scopes(node: ast.AST, index: _File) -> list[_Scope]:
@@ -350,7 +400,9 @@ def _scopes(node: ast.AST, index: _File) -> list[_Scope]:
     return [*found, index.module]
 
 
-def _resolve(expr: ast.AST, scopes: list[_Scope]) -> str | None:
+def _resolve(
+    expr: ast.AST, scopes: list[_Scope], classes: dict[str, _Scope] | None = None
+) -> str | None:
     """A string constant a name, ``self.X`` or ``Cls.X`` is bound to, if any."""
     text = _str_const(expr)
     if text is not None:
@@ -359,6 +411,9 @@ def _resolve(expr: ast.AST, scopes: list[_Scope]) -> str | None:
         name = expr.id
     elif isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
         name = expr.attr
+        owner = (classes or {}).get(expr.value.id)
+        if owner is not None and name in owner.consts:
+            return owner.consts[name]
     else:
         return None
     for scope in scopes:
@@ -367,10 +422,14 @@ def _resolve(expr: ast.AST, scopes: list[_Scope]) -> str | None:
     return None
 
 
-def _is_keyed_ref(expr: ast.AST | None, scopes: list[_Scope]) -> bool:
+def _is_keyed_ref(
+    expr: ast.AST | None, scopes: list[_Scope], classes: dict[str, _Scope] | None = None
+) -> bool:
     if expr is None:
         return False
-    if _keyed(_resolve(expr, scopes)):
+    if isinstance(expr, ast.Tuple):  # startswith(("console-message-", ...))
+        return any(_is_keyed_ref(e, scopes, classes) for e in expr.elts)
+    if _keyed(_resolve(expr, scopes, classes)):
         return True
     return isinstance(expr, ast.Name) and any(expr.id in s.keyed for s in scopes)
 
@@ -390,6 +449,33 @@ def _interleave(template: str, marker: str, args: list[ast.AST]) -> list[str | a
         parts.append(chunk)
         if arg is not None:
             parts.append(arg)
+    return parts
+
+
+def _format_parts(template: str, call: ast.Call) -> list[str | ast.AST] | None:
+    """``template.format(...)`` as parts: positional and named fields alike."""
+    named = {kw.arg: kw.value for kw in call.keywords if kw.arg is not None}
+    parts: list[str | ast.AST] = []
+    automatic = 0
+    try:
+        fields = list(string.Formatter().parse(template))
+    except ValueError:
+        return None
+    for literal, name, _spec, _conversion in fields:
+        parts.append(literal)
+        if name is None:
+            continue
+        head = re.split(r"[.\[]", name, maxsplit=1)[0]
+        if head == "":
+            arg = call.args[automatic] if automatic < len(call.args) else None
+            automatic += 1
+        elif head.isdigit():
+            arg = call.args[int(head)] if int(head) < len(call.args) else None
+        else:
+            arg = named.get(head)
+        if arg is None:
+            return None  # **kwargs or a missing argument: not readable
+        parts.append(arg)
     return parts
 
 
@@ -419,8 +505,7 @@ def _parts(node: ast.AST) -> list[str | ast.AST] | None:
         if receiver is None:
             return None
         if node.func.attr == "format":
-            args = [*node.args, *(kw.value for kw in node.keywords)]
-            return _interleave(receiver, "{}", list(node.args)) or [receiver, *args]
+            return _format_parts(receiver, node)
         if node.func.attr == "join" and node.args:
             items = node.args[0]
             if isinstance(items, (ast.List, ast.Tuple)) and items.elts:
@@ -467,6 +552,8 @@ def _excluded(node: ast.AST, index: _File) -> bool:
             return True
         if isinstance(parent.func, ast.Name) and callee in _EXCLUDED_FUNCTIONS:
             return True
+        if isinstance(index.parents.get(parent), ast.Raise):
+            return True  # raise SomeError(<text>): the message, not an id
     if isinstance(parent, ast.Subscript) and current is parent.slice:
         return True  # a dict key, not a widget id
     if isinstance(parent, ast.Dict) and current in parent.keys:
@@ -476,22 +563,20 @@ def _excluded(node: ast.AST, index: _File) -> bool:
         names = [t.id if isinstance(t, ast.Name) else getattr(t, "attr", "") for t in targets]
         if names and all(_CLASS_NAME.search(n) for n in names):
             return True
-    statement = parent
-    while statement is not None and not isinstance(statement, ast.stmt):
-        statement = index.parents.get(statement)
-    return isinstance(statement, ast.Raise)
+    return False
 
 
-def _in_id_context(node: ast.AST, index: _File) -> bool:
+def _id_context(node: ast.AST, index: _File) -> str | None:
+    """``"query"``, ``"selector"`` (a ``*selector`` target), ``"id"`` or None."""
     current, parent = _context(node, index.parents)
     if isinstance(parent, ast.keyword) and parent.arg == "id":
-        return True
+        return "id"
     if isinstance(parent, ast.Dict):  # **{"id": ...} into a call
         grand = index.parents.get(parent)
         for key, value in zip(parent.keys, parent.values, strict=True):
             if value is current and _str_const(key) == "id":
-                return isinstance(grand, ast.keyword) and grand.arg is None
-        return False
+                return "id" if isinstance(grand, ast.keyword) and grand.arg is None else None
+        return None
     if (
         isinstance(parent, ast.Call)
         and parent.args
@@ -499,18 +584,26 @@ def _in_id_context(node: ast.AST, index: _File) -> bool:
         and isinstance(parent.func, ast.Attribute)
         and parent.func.attr in _QUERY_METHODS
     ):
-        return True
+        return "query"
     if isinstance(parent, ast.Return):
         function = _enclosing(parent, index.parents, _FUNCTIONS)
         name = getattr(function, "name", "")
-        return bool(_DOM_NAME.search(name))
+        if not _DOM_NAME.search(name):
+            return None
+        return "selector" if name.endswith("selector") else "id"
     if isinstance(parent, (ast.Assign, ast.AnnAssign)):
         targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
-        return any(
-            _DOM_NAME.search(t.id if isinstance(t, ast.Name) else getattr(t, "attr", ""))
-            for t in targets
-        )
-    return False
+        for target in targets:
+            name = target.id if isinstance(target, ast.Name) else getattr(target, "attr", "")
+            if (
+                isinstance(target, ast.Attribute)
+                and name == "id"
+                and not _RECORD_NAME.search(ast.unparse(target.value).rsplit(".", 1)[-1])
+            ):
+                return "id"  # widget.id = ...; Textual's setter checks it
+            if _DOM_NAME.search(name):
+                return "selector" if name.endswith("selector") else "id"
+    return None
 
 
 def _allowed_piece(expr: ast.AST, text: str) -> bool:
@@ -529,18 +622,27 @@ def _forward(node: ast.AST, index: _File) -> list[str]:
     scopes = _scopes(node, index)
     resolved: list[str | ast.AST] = []
     for part in parts:
-        text = part if isinstance(part, str) else _resolve(part, scopes)
+        text = part if isinstance(part, str) else _resolve(part, scopes, index.class_names)
         resolved.append(text if text is not None else part)
     lead = ""
     for part in resolved:
         if not isinstance(part, str):
             break
         lead += part
-    keyed = _keyed(lead)
-    selector = lead.startswith("#")
-    if not (keyed or selector or _in_id_context(node, index)):
-        return []
     literal = "".join(p for p in resolved if isinstance(p, str))
+    # A selector's message-keyed part follows its last '#'
+    # ("ConsoleTranscript #console-message-{id}", "Static#console-message-{id}").
+    hash_tail = lead[lead.rindex("#") + 1 :] if "#" in lead else None
+    keyed = _keyed(lead) or (hash_tail is not None and _keyed(hash_tail))
+    context = _id_context(node, index)
+    selector = (
+        lead.startswith("#")
+        or context == "query"
+        or (context == "selector" and "#" in literal)
+        or (hash_tail is not None and keyed)
+    )
+    if not (keyed or selector or context):
+        return []
     if not selector and not _ID_CHARS.fullmatch(literal):
         return []  # ':' or a space: text or a data id, never a widget id
     if _excluded(node, index):
@@ -590,7 +692,7 @@ def _reverse(index: _File) -> list[tuple[ast.AST, str]]:
             isinstance(call.func, ast.Attribute)
             and call.func.attr == "startswith"
             and call.args
-            and _is_keyed_ref(call.args[0], _scopes(call, index))
+            and _is_keyed_ref(call.args[0], _scopes(call, index), index.class_names)
         ):
             function = _enclosing(call, index.parents, _FUNCTIONS)
             guards.setdefault(function, set()).add(ast.unparse(call.func.value))
@@ -602,33 +704,44 @@ def _reverse(index: _File) -> list[tuple[ast.AST, str]]:
         if not isinstance(call.func, ast.Attribute):
             continue
         attr = call.func.attr
-        if attr not in {"removeprefix", "replace", *_SPLITTERS, *_RE_CALLS}:
+        if attr not in {"removeprefix", "lstrip", "replace", *_SPLITTERS, *_RE_CALLS}:
             continue
         receiver = call.func.value
         if _class_string(receiver):
             continue
         scopes = _scopes(call, index)
+        classes = index.class_names
         first = call.args[0] if call.args else None
         why = None
-        if attr == "removeprefix" and _is_keyed_ref(first, scopes):
-            why = "removeprefix of a message-keyed prefix"
-        elif attr == "replace" and _is_keyed_ref(first, scopes):
+        if attr in {"removeprefix", "lstrip"} and _is_keyed_ref(first, scopes, classes):
+            why = f"{attr} of a message-keyed prefix"
+        elif attr == "replace" and _is_keyed_ref(first, scopes, classes):
             second = call.args[1] if len(call.args) > 1 else None
             if _str_const(second) == "":
                 why = "replace of a message-keyed prefix with ''"
         elif attr in _SPLITTERS and not _keeps_first_part_only(call, index.parents):
-            if _is_keyed_ref(first, scopes):
+            if _is_keyed_ref(first, scopes, classes):
                 why = f"{attr} by a message-keyed prefix"
             elif ast.unparse(receiver) in guarded(call, scopes):
                 why = f"{attr} of a value tested for a message-keyed prefix"
-        elif (
-            attr in _RE_CALLS
-            and isinstance(receiver, ast.Name)
-            and receiver.id == "re"
-            and _keyed_pattern(_str_const(first))
-            and _CAPTURE.search(_str_const(first) or "")
+        elif attr in _RE_CALLS and isinstance(receiver, ast.Name) and receiver.id == "re":
+            if _keyed_capture(first):
+                why = "regex capturing from a message-keyed pattern"
+            elif (
+                attr == "sub"
+                and _keyed_pattern(_str_const(first))
+                and len(call.args) > 1
+                and _str_const(call.args[1]) == ""
+            ):
+                why = "re.sub of a message-keyed prefix with ''"
+        elif attr in _RE_CALLS and (
+            (isinstance(receiver, ast.Name) and any(receiver.id in s.patterns for s in scopes))
+            or (
+                _is_call_to(receiver, "compile")
+                and _keyed_capture(receiver.args[0] if receiver.args else None)
+            )
         ):
-            why = "regex capturing from a message-keyed pattern"
+            why = "match on a compiled message-keyed pattern"
         if why and not _wrapped_by_inverse(call, index.parents):
             found.append((call, f"message id read back without {_INVERSE}: {why}"))
     for node in index.slices:
@@ -637,7 +750,11 @@ def _reverse(index: _File) -> list[tuple[ast.AST, str]]:
         scopes = _scopes(node, index)
         lower = node.slice.lower
         why = None
-        if _is_call_to(lower, "len") and lower.args and _is_keyed_ref(lower.args[0], scopes):
+        if (
+            _is_call_to(lower, "len")
+            and lower.args
+            and _is_keyed_ref(lower.args[0], scopes, index.class_names)
+        ):
             why = "slice past a message-keyed prefix"
         elif ast.unparse(node.value) in guarded(node, scopes):
             why = "slice of a value tested for a message-keyed prefix"
@@ -727,9 +844,34 @@ def test_the_scan_covers_the_trees_the_transcript_lives_in() -> None:
         assert expected in names
 
 
+def test_every_scanned_tree_selects_this_guard_on_light_tier_prs() -> None:
+    """A scanned tree outside ``SUBSYSTEM_TESTS`` would skip the guard on light PRs.
+
+    ``select_changes`` adds the first ``SUBSYSTEM_TESTS`` key a changed path
+    starts with; every tree this guard scans must land on a key listing it.
+    Loaded by path (stdlib only), as ``Tests/CI/test_tiered_ci.py`` does.
+    """
+    spec = importlib.util.spec_from_file_location(
+        "tier_policy_for_dom_id_guard", _REPO / "scripts" / "ci" / "tier_policy.py"
+    )
+    policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(policy)
+    this_file = Path(__file__).resolve().relative_to(_REPO).as_posix()
+
+    assert policy.CONSOLE_MESSAGE_DOM_ID_GUARD == this_file
+    for root in _SCANNED:
+        relative = root.relative_to(_REPO).as_posix() + ("/" if root.is_dir() else "")
+        key = next((k for k in policy.SUBSYSTEM_TESTS if relative.startswith(k)), None)
+        assert key is not None, f"{relative} is under no SUBSYSTEM_TESTS key"
+        assert this_file in policy.SUBSYSTEM_TESTS[key], (
+            f"SUBSYSTEM_TESTS[{key!r}] does not list {this_file}"
+        )
+
+
 #: One direct derivation per marked line; every marked line must be reported.
 _NEGATIVE_CONTROLS = '''
 HEADER = "console-message-header-"
+PATTERN = re.compile(r"console-message-(.+)")
 
 class Row:
     PREFIX = "console-message-action-copy-"
@@ -764,6 +906,19 @@ def build(message, message_id, row, key, action, node, item, turn, widget, tok):
     Static(id="%s%s" % (HEADER, tok))  # FLAG
     self.query_one("#" + HEADER + tok)  # FLAG
     Static(id="{}{}".format(HEADER, tok))  # FLAG
+    self.query_one(f"ConsoleMessageWidget#console-message-{message_id}")  # FLAG
+    self.query_one(f"ConsoleTranscript #console-message-{message_id}")  # FLAG
+    selector = f"ConsoleTranscript #console-message-{message_id}"  # FLAG
+    widget.id = f"plain-{message.id}"  # FLAG
+    widget.id = f"console-foo-{message_id}"  # FLAG
+    Static(id="console-message-{mid}".format(mid=message.id))  # FLAG
+    Static(id=Row.PREFIX + tok)  # FLAG
+    raise LookupError(self.query_one(f"#console-message-{message_id}"))  # FLAG
+
+def rebound(tok):
+    p = "console-session-tab-"
+    p = "console-message-"
+    Static(id=p + tok)  # FLAG
 
 def _row_widget_id(row):
     return "console-transcript-row-" + row.key.replace("x", "-")  # FLAG
@@ -810,6 +965,25 @@ def parse_module_constant_slice(b):
 
 def parse_strip(b):
     return b.replace("console-message-", "")  # FLAG
+
+def parse_named_group(b):
+    return re.match(r"console-message-(?P<mid>.+)", b).group("mid")  # FLAG
+
+def parse_compiled(b):
+    return PATTERN.match(b).group(1)  # FLAG
+
+def parse_compiled_inline(b):
+    return re.compile(r"console-message-(.+)").match(b).group(1)  # FLAG
+
+def parse_re_sub(b):
+    return re.sub(r"^console-message-", "", b)  # FLAG
+
+def parse_tuple_guard(b):
+    if b.startswith(("console-message-", "console-tool-diff-")):
+        return b.split("-")[-1]  # FLAG
+
+def parse_lstrip(b):
+    return b.lstrip("console-message-")  # FLAG
 '''
 
 
@@ -830,6 +1004,8 @@ def test_the_guard_reports_each_shape_of_direct_derivation() -> None:
 _ACCEPTED_SHAPES = '''
 CLOSE_PREFIX = "console-session-tab-"
 PICKER = "picker"
+PATTERN = re.compile(r"console-message-(.+)")
+VALIDATE = re.compile(r"console-message-[A-Za-z0-9_-]+")
 
 def build(message, message_id, action, index, session, status, node, record, role, i, ok):
     Static(id=f"console-message-{message_dom_token(message.id)}")
@@ -853,8 +1029,11 @@ def build(message, message_id, action, index, session, status, node, record, rol
     ConsoleChatMessage(role=role, content=c, id=f"thinking-{assistant_message_id}")
     row = dict(id=f"{message_id}-retry", sender="assistant")
     record.id = f"{message.id}-copy"
-    widget.id = f"plain-{message.id}"
+    snapshot.id = f"{message.id}-copy"
+    self._row.id = f"{message_id}-retry"
     node.id = f"{parent_message_id}:fork"
+    Static(f"Saved message #{message.id}")
+    Static("console-message-{}".format(message_dom_token(message.id)))
     id = f"{msg_id}-x"
     Model(**{"id": f"{message_id}:x"})
     payload = {"id": f"{message_id}:tool-calls:{index}"}
@@ -916,6 +1095,12 @@ def validate(s):
 
 def restyle(s):
     return s.replace("console-message-", "console-msg-")
+
+def parse_mapped_compiled(b):
+    return message_id_from_dom_token(PATTERN.match(b).group(1))
+
+def validate_compiled(s):
+    return VALIDATE.fullmatch(s) is not None
 
 def starts(b):
     return b.startswith("console-message-action-copy-")
