@@ -1082,12 +1082,15 @@ def _jobs_by_line(lines: list[str]) -> list[str]:
     return owners
 
 
-def edited_jobs(base: str, head: str, path: str = LANE_WORKFLOW) -> set[str]:
+def edited_jobs(
+    base: str, head: str, path: str = LANE_WORKFLOW, watched: tuple[str, ...] = ()
+) -> set[str]:
     """The jobs of the workflow at `path` whose lines the change adds, removes
     or rewrites: each side of every `-U0` hunk is read in its own version of the
     file. Raises when either version or the diff cannot be read, or when either
     version uses YAML anchors, aliases or merge keys, or a line break other
-    than LF or CRLF."""
+    than LF or CRLF, or names a `watched` job as a key that is not read as
+    that job's header."""
     # A hook's GIT_DIR would point at another repository (see `tracked`).
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
@@ -1112,6 +1115,16 @@ def edited_jobs(base: str, head: str, path: str = LANE_WORKFLOW) -> set[str]:
             if not line.lstrip().startswith("#") and YAML_REFERENCE.search(line):
                 raise ValueError(f"YAML anchor, alias or merge key: {line.strip()}")
     sides = [_jobs_by_line(lines) for lines in texts]
+    # A header GitHub reads and _jobs_by_line does not (a quoted key, jobs
+    # indented by four spaces, a flow mapping) hands the job's lines to another
+    # job or to none. So a version that names a watched job as a key anywhere
+    # but never as a header it reads fails safe; a version without the job at
+    # all (it predates the job, or a PR removes it) does not (TASK-42839).
+    for lines, owners in zip(texts, sides):
+        for job in watched:
+            key = re.compile(rf"(?<![\w.-])['\"]?{re.escape(job)}['\"]?[ \t]*:")
+            if job not in owners and any(key.search(line) for line in lines):
+                raise ValueError(f"{job} is a key not read as its job header")
     diff = git(
         "diff", "--no-ext-diff", "--no-color", "--no-renames", "-U0", base, head, "--", path
     )
@@ -1175,7 +1188,7 @@ def ui_lane(changes: list[tuple[str, str]], base: str, head: str) -> tuple[bool,
             ):
                 return True, f"Dependency manifest: {path}"
         if any(path == LANE_WORKFLOW for _, path in changes):
-            edited = edited_jobs(base, head)
+            edited = edited_jobs(base, head, LANE_WORKFLOW, UI_LANE_JOBS)
             for job in UI_LANE_JOBS:
                 if job in edited:
                     return True, f"An edit inside {job} in {LANE_WORKFLOW}"

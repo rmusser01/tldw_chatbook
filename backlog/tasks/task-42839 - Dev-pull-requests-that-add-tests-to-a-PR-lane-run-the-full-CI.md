@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-28 16:40'
-updated_date: '2026-11-29 23:30'
+updated_date: '2026-11-29 23:55'
 labels:
   - ci
 dependencies:
@@ -43,7 +43,8 @@ The owner chose option 1 on 2026-11-28 and it was built (PR #3817). On 2026-11-2
 - [x] #7 The build of option 1 is withdrawn in favour of TASK-43230, and this task records what was dropped and why
 - [x] #8 An edit inside the UI lane's job runs the UI lane even when the workflow holds a line break that GitHub's YAML parser reads and git does not (a lone CR, NEL, U+2028 or U+2029), in either version or both
 - [x] #9 Edits to a workflow with CRLF line ends are placed in the same jobs as in one with LF line ends
-- [x] #10 ADR-366 and `scripts/ci/README.md` describe both
+- [x] #10 An edit inside the UI lane's job runs the UI lane when either version lacks the plain `  ui-fast-lane:` header the locator reads, such as a quoted key or jobs indented by four spaces
+- [x] #11 ADR-366 and `scripts/ci/README.md` describe all three
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -73,6 +74,10 @@ Option 1 was built on 2026-11-28 ("Option 1, narrow") and reviewed in four passe
 - Fix: `edited_jobs` turns CRLF into LF, which keeps git's line numbers, and raises on any other break in either version. `ui_lane` already catches the error and runs the lane. `YAML_ONLY_BREAKS` lists the four by code point.
 - Tests: `test_a_line_break_git_does_not_count_runs_the_ui_lane`, four breaks by three sides: in both versions, added by the PR, or removed by it. Also `test_crlf_line_ends_are_located_like_lf`. Both sides are committed byte for byte, with `core.autocrlf` off. The first draft only added or removed the break, and on dev those cases passed anyway: the commit that adds the break also puts the header line into the diff. Only the `both` cases and CRLF fail on dev, and they do with the exact gap.
 - ADR-366's UI lane fail-safe bullet and `scripts/ci/README.md` name the breaks.
+- Stand-in review for Qodo (pass 1 on c4d993b74a): nothing Important, two Minor, two nits, all fixed.
+  - Minor: the CRLF test now asserts that it committed CRLF. Otherwise a global `* text=auto` attributes file could store LF, and the test would pass without testing CRLF.
+  - Minor: CRLF was one case of a wider class, a job header GitHub reads and `_jobs_by_line` does not. A quoted `'ui-fast-lane':` or `"ui-fast-lane":`, or jobs indented by four spaces, still let an edit inside the lane skip it (shown on c4d993b74a and on dev). `ui_lane` now calls `edited_jobs` with `required=UI_LANE_JOB`, which raises when either version lacks the plain header, so the lane runs. A removed or renamed lane runs it too. All 200 versions of the workflow in dev's history have the header, so the real file never fails safe for this. Test: `test_a_lane_header_the_locator_cannot_read_runs_the_ui_lane`.
+  - Nits: the fixture's base commit is named for what it is (`_byte_exact_base`), and the README says CRLF edits are placed in their jobs.
 
 Measurement record (2026-11-28; unchanged):
 
