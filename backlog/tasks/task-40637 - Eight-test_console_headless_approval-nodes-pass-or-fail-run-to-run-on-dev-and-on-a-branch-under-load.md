@@ -30,6 +30,9 @@ Found while reviving PR #3446 (TASK-33620.15.53) on 2026-11-12. Other sessions' 
 - `test_mixed_background_rounds_announce_individually_and_cleanup_exactly`: whole file, dev 2/2 and the branch 1/2.
 
 The first two share a shape, and the others may too. The test waits until a worker thread's approval round shows up in `_pending_approval_rounds`, then asserts state that the same thread publishes only afterwards: the attention projection, or the third notice. Under load the assertion can run between the two. The file runs on no PR lane. Eight other nodes in it fail in every run on both sides; they are not in this task's scope.
+
+2026-11-29, from TASK-41058: all eight nodes now wait on the state they assert. The three reprojection nodes and `test_hidden_announcer_rejects_session_type_and_id_mismatch` wait for the answerable head, `test_background_decision_updates_runtime_attention_until_resolution` for the published attention, and `test_each_hidden_decision_id_emits_one_sanitized_notice`, `test_two_rapid_background_rounds_announce_exact_ids_without_legacy_park` and `test_mixed_background_rounds_announce_individually_and_cleanup_exactly` for the announcement markers. No sleep and no wider timeout (criterion 2). TASK-41058 then ran the file 6 times at `-n 4` (load 18 to 27): these eight passed every time. The 20 of 20 runs of criterion 1 were not run and stay open here.
+
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

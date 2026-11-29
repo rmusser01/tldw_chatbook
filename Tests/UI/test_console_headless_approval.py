@@ -16,6 +16,7 @@ import pytest
 from textual.widgets import Button
 
 from Tests.Chat.test_console_fleet_wake import (
+    _close_controller_rig,
     _controller_rig,
     _drain,
     _quiet,
@@ -43,6 +44,11 @@ from tldw_chatbook.Widgets.Chat_Widgets.chat_task_cards import ChatTaskCards
 from tldw_chatbook.Widgets.Chat_Widgets.skill_install_confirm_card import (
     SkillInstallConfirmCard,
 )
+
+# The rounds and the mounted Consoles here read the real config. A per-test
+# config redirect is a source change to the profile admission, and they stop at
+# ``RecoveryRequired: raw_source_selection_changed`` (TASK-41058, TASK-32873).
+pytestmark = pytest.mark.bootstrap_profile
 
 # ---------------------------------------------------------------------------
 # rig
@@ -244,6 +250,40 @@ async def _wait_for_round(controller, session_id, *, seconds: float = 3.0) -> bo
     )
 
 
+async def _wait_for_answerable(controller, session_id, decision_id) -> bool:
+    """The view has rendered this decision and it now consumes active time.
+
+    Registration is the worker's FIRST write; its projection and the
+    answerable head come after it, on the same thread (TASK-40637).
+    """
+    return await _settle(
+        lambda: controller._answerable_decision_by_session == {session_id: decision_id}
+    )
+
+
+async def _wait_for_announced(controller, count: int, *, seconds: float = 5.0) -> bool:
+    """Exactly ``count`` live decisions carry the hidden-notice marker.
+
+    The worker sets the marker right after the app accepted the notice, under
+    one lock, and long after it registered the round (TASK-40637).
+    """
+    return await _settle(
+        lambda: len(controller._announced_pending_decision_ids) == count,
+        seconds=seconds,
+    )
+
+
+def _round_id_for_tool(controller, llm_name: str) -> str:
+    """The armed round asking about ``llm_name``; two workers may race to arm."""
+    with controller._approval_state_lock:
+        (round_id,) = [
+            round_id
+            for round_id, state in controller._pending_approval_rounds.items()
+            if llm_name in state["names"]
+        ]
+    return round_id
+
+
 def _risk_row():
     """The shape `build_tool_review_hook` emits for a risk-tagged tool."""
     return _pending(
@@ -316,7 +356,12 @@ async def test_a_headless_risk_tagged_round_toasts_app_wide_and_is_resolvable(
        used to kill it;
     3. opening Console MOUNTS the card (the payload survived detachment);
     4. answering it on that card resolves the worker thread's round with
-       the human's verdict.
+       the human's verdict, and leaves nothing of the round behind.
+
+    Since fed0b7257a (TASK-31520) leaving suspends the one reused Console
+    instead of unmounting it, and its card hooks stay bound. "Detached" is
+    therefore that no view can show an answer, not that the hook is None
+    (TASK-41058).
     """
     app, gateway = _build_console_app(tmp_path)
 
@@ -343,7 +388,7 @@ async def test_a_headless_risk_tagged_round_toasts_app_wide_and_is_resolvable(
         )
 
         await _navigate(app, pilot, "library", expect="LibraryScreen")
-        assert chat not in app.screen_stack, "Console must actually unmount"
+        assert chat not in app.screen_stack, "Console must leave the stack"
         assert controller is app.console_runtime.chat_controller, (
             "harness precondition: the runtime must OUTLIVE the screen"
         )
@@ -352,8 +397,8 @@ async def test_a_headless_risk_tagged_round_toasts_app_wide_and_is_resolvable(
             "signalling domain cancellation"
         )
         assert controller._disposed is False, "a navigation is not an app exit"
-        assert controller.set_pending_approval is None, (
-            "harness precondition: the card seam must be detached"
+        assert app.console_runtime.has_answerable_view() is False, (
+            "harness precondition: no view may be able to show a card"
         )
 
         thread, box = _arm(controller, session_id, call=_risk_row())
@@ -369,6 +414,12 @@ async def test_a_headless_risk_tagged_round_toasts_app_wide_and_is_resolvable(
         assert type(app.screen).__name__ == "LibraryScreen", (
             "the toast must have been read while the user was on ANOTHER screen"
         )
+        # The suspended Console keeps its hooks, so a card could still be
+        # mounted where nobody sees it, spending the user's answer time.
+        assert not list(chat.query(".approval-row")), (
+            "the hidden Console mounted the card"
+        )
+        assert session_id not in controller._answerable_decision_by_session
         # ...and the badge half, which needed no new machinery:
         # `add_pending_round` already ran unconditionally.
         assert controller.has_pending_approval_round(session_id), (
@@ -386,7 +437,7 @@ async def test_a_headless_risk_tagged_round_toasts_app_wide_and_is_resolvable(
 
         # (3) opening Console MOUNTS the card.
         chat2 = await _navigate(app, pilot, "chat", expect="ChatScreen")
-        assert chat2 is not chat, "screens are never cached"
+        assert chat2 is chat, "the Console route is reused (TASK-31520)"
         await pilot.pause()
         assert await _settle(
             lambda: bool(list(chat2.query(".approval-row"))), seconds=5.0
@@ -409,6 +460,9 @@ async def test_a_headless_risk_tagged_round_toasts_app_wide_and_is_resolvable(
         assert box["decisions"] == {"builtin__write_file": "approve_once"}, box[
             "decisions"
         ]
+        assert _armed_round_ids(controller, session_id) == []
+        assert session_id not in controller._answerable_decision_by_session
+        assert controller._announced_pending_decision_ids == set()
 
         gateway.release.set()
         await pilot.pause()
@@ -432,7 +486,7 @@ async def test_widget_promotion_and_navigation_gate_exact_answerable_head(
         approval_thread, approval_box = _arm(controller, session_id, call=_risk_row())
         assert await _settle(lambda: bool(list(chat.query(".approval-row"))))
         approval_id = _armed_round_ids(controller, session_id)[0]
-        assert controller._answerable_decision_by_session == {session_id: approval_id}
+        assert await _wait_for_answerable(controller, session_id, approval_id)
 
         install_thread, install_box = _arm_install(controller, session_id)
         assert await _settle(lambda: bool(controller.pending_skill_install_ids()))
@@ -484,8 +538,10 @@ async def test_widget_promotion_and_navigation_gate_exact_answerable_head(
         clock.advance(600.0)
         assert controller.expire_pending_decisions() == ()
 
+        # Leaving suspended the one reused Console (fed0b7257a, TASK-31520);
+        # returning makes the SAME head answerable again, with what was left.
         successor = await _navigate(app, pilot, "chat", expect="ChatScreen")
-        assert successor is not chat
+        assert successor is chat
         assert await _settle(
             lambda: (
                 successor._task_resume_state.pending_skill_install is not None
@@ -493,7 +549,10 @@ async def test_widget_promotion_and_navigation_gate_exact_answerable_head(
                 == install_id
             )
         )
-        assert controller._answerable_decision_by_session == {session_id: install_id}
+        assert await _wait_for_answerable(controller, session_id, install_id)
+        projection = controller.pending_decision_projection(session_id)
+        assert projection is not None
+        assert projection.remaining_active_seconds == pytest.approx(58.0)
         controller.resolve_pending_skill_install(False, request_id=install_id)
         await asyncio.to_thread(install_thread.join, 5.0)
         assert install_box["allowed"] is False
@@ -630,9 +689,7 @@ async def test_pausing_at_exhaustion_settles_exact_round_fail_closed(
         worker, box = _arm_script(controller, session.id)
     assert await _settle(lambda: bool(pending_ids()))
     decision_id = pending_ids()[0]
-    assert await _settle(
-        lambda: controller._answerable_decision_by_session == {session.id: decision_id}
-    )
+    assert await _wait_for_answerable(controller, session.id, decision_id)
 
     clock.advance(elapsed)
     mounted.clear()
@@ -711,7 +768,7 @@ async def test_reprojection_never_renders_an_exhausted_head(decision_type, elaps
     )
     assert await _settle(lambda: bool(pending_ids()))
     decision_id = pending_ids()[0]
-    assert controller._answerable_decision_by_session == {session.id: decision_id}
+    assert await _wait_for_answerable(controller, session.id, decision_id)
 
     clock.advance(elapsed)
     rendered.clear()
@@ -817,11 +874,13 @@ async def test_mixed_rounds_project_only_one_stable_fifo_head():
     mcp_thread, _mcp_box = _arm(controller, session.id, call=_risk_row())
     assert await _wait_for_round(controller, session.id)
     mcp_id = _armed_round_ids(controller, session.id)[0]
+    # FIFO order is the order in which payloads are published, after the rounds
+    # register; the hidden notice follows publication on the same thread.
     install_thread, _install_box = _arm_install(controller, session.id)
-    assert await _settle(lambda: bool(controller.pending_skill_install_ids()))
+    assert await _wait_for_announced(controller, 2)
     install_id = controller.pending_skill_install_ids()[0]
     script_thread, _script_box = _arm_script(controller, session.id)
-    assert await _settle(lambda: bool(controller.pending_skill_script_ids()))
+    assert await _wait_for_announced(controller, 3)
     script_id = controller.pending_skill_script_ids()[0]
 
     mounted: list[tuple[str, dict | None]] = []
@@ -862,7 +921,7 @@ async def test_mixed_rounds_project_only_one_stable_fifo_head():
             for kind, payload in mounted
         )
     ), f"install was not promoted after MCP head: {mounted}"
-    assert controller._answerable_decision_by_session == {session.id: install_id}
+    assert await _wait_for_answerable(controller, session.id, install_id)
     controller.resolve_pending_skill_install(False, request_id=install_id)
     install_thread.join(timeout=5)
     assert await _settle(
@@ -873,7 +932,7 @@ async def test_mixed_rounds_project_only_one_stable_fifo_head():
             for kind, payload in mounted
         )
     ), f"script was not promoted after install head: {mounted}"
-    assert controller._answerable_decision_by_session == {session.id: script_id}
+    assert await _wait_for_answerable(controller, session.id, script_id)
     controller.resolve_pending_skill_script(False, False, request_id=script_id)
     script_thread.join(timeout=5)
 
@@ -995,6 +1054,7 @@ async def test_late_projection_failure_cannot_resurrect_terminal_announcement(
     worker, _box = arm(controller, session.id)
     assert await _settle(lambda: bool(pending_ids(controller, session.id)))
     decision_id = pending_ids(controller, session.id)[0]
+    assert await _wait_for_answerable(controller, session.id, decision_id)
     projection = controller.pending_decision_projection(session.id)
     assert projection is not None
     assert projection.decision_type == decision_type
@@ -1040,6 +1100,7 @@ async def test_hidden_announcer_rejects_session_type_and_id_mismatch():
     worker, _box = _arm(controller, session.id, call=_risk_row())
     assert await _settle(lambda: bool(_armed_round_ids(controller, session.id)))
     decision_id = _armed_round_ids(controller, session.id)[0]
+    assert await _wait_for_answerable(controller, session.id, decision_id)
 
     controller._announce_hidden_decision("approval", "wrong-session", decision_id)
     controller._announce_hidden_decision("skill_install", session.id, decision_id)
@@ -1144,12 +1205,12 @@ async def test_background_decision_updates_runtime_attention_until_resolution():
 
     worker, _box = _arm(controller, background_session.id, call=_risk_row())
     assert await _settle(
-        lambda: bool(_armed_round_ids(controller, background_session.id))
+        lambda: (
+            runtime.console_needs_attention is True
+            and app.console_attention_updates[-1:] == [True]
+        )
     )
     decision_id = _armed_round_ids(controller, background_session.id)[0]
-
-    assert runtime.console_needs_attention is True
-    assert app.console_attention_updates[-1] is True
 
     controller.resolve_pending_approval(
         {"builtin__write_file": "deny"}, round_id=decision_id
@@ -1182,7 +1243,7 @@ async def test_each_hidden_decision_id_emits_one_sanitized_notice():
     install_thread, _install_box = _arm_install(controller, session.id)
     assert await _settle(lambda: bool(controller.pending_skill_install_ids()))
     script_thread, _script_box = _arm_script(controller, session.id)
-    assert await _settle(lambda: bool(controller.pending_skill_script_ids()))
+    assert await _wait_for_announced(controller, 3)
     assert len(app.notifications) == 3
 
     ids = (
@@ -1258,11 +1319,9 @@ async def test_two_rapid_background_rounds_announce_exact_ids_without_legacy_par
             reason="SECRET_BODY",
         ),
     )
-    assert await _settle(
-        lambda: len(_armed_round_ids(controller, background.id)) == 2,
-        seconds=3.0,
-    )
-    round_a, round_b = _armed_round_ids(controller, background.id)
+    assert await _wait_for_announced(controller, 2, seconds=3.0)
+    round_a = _round_id_for_tool(controller, "builtin__write_file")
+    round_b = _round_id_for_tool(controller, "builtin__delete_note")
     assert legacy_park_calls == []
     assert len(app.notifications) == 2
     assert controller._announced_pending_decision_ids == {round_a, round_b}
@@ -1302,9 +1361,7 @@ async def test_two_rapid_background_rounds_announce_exact_ids_without_legacy_par
 
     # Stable IDs are never recycled; a genuinely new round can announce.
     thread_c, _box_c = _arm(controller, background.id, call=_risk_row())
-    assert await _settle(
-        lambda: bool(_armed_round_ids(controller, background.id)), seconds=3.0
-    )
+    assert await _wait_for_announced(controller, 1, seconds=3.0)
     round_c = _armed_round_ids(controller, background.id)[0]
     assert round_c not in {round_a, round_b}
     assert len(app.notifications) == 3
@@ -1324,14 +1381,7 @@ async def test_mixed_background_rounds_announce_individually_and_cleanup_exactly
     mcp_thread, _mcp_box = _arm(controller, background.id, call=_risk_row())
     install_thread, _install_box = _arm_install(controller, background.id)
     script_thread, _script_box = _arm_script(controller, background.id)
-    assert await _settle(
-        lambda: (
-            len(_armed_round_ids(controller, background.id)) == 1
-            and len(controller.pending_skill_install_ids()) == 1
-            and len(controller.pending_skill_script_ids()) == 1
-        ),
-        seconds=3.0,
-    )
+    assert await _wait_for_announced(controller, 3, seconds=3.0)
     mcp_id = _armed_round_ids(controller, background.id)[0]
     install_id = controller.pending_skill_install_ids()[0]
     script_id = controller.pending_skill_script_ids()[0]
@@ -1632,9 +1682,9 @@ async def test_two_headless_rounds_each_mount_in_turn():
     assert await _wait_for_round(controller, session.id), "round A never armed"
     round_a = _armed_round_ids(controller, session.id)[0]
     thread_b, box_b = _arm(controller, session.id, call=second_call)
-    assert await _settle(
-        lambda: len(_armed_round_ids(controller, session.id)) == 2, seconds=3.0
-    ), "round B never armed alongside A"
+    assert await _wait_for_announced(controller, 2, seconds=3.0), (
+        "round B never armed and announced alongside A"
+    )
 
     # Both announced: a sibling round must never silence a new one.
     assert len(app.notifications) == 2, app.notifications
@@ -1940,6 +1990,9 @@ async def test_a_wake_delivery_cannot_resolve_a_pending_headless_round(tmp_path)
         # Runtime ownership makes its app authoritative for every worker-
         # thread UI marshal.  Use the thread-safe app surface this test
         # already provides; the fleet coordinator remains wired to ``app``.
+        # The runtime reads the archive state of a saved conversation from its
+        # own app before any turn, a wake included (a102776f0d, TASK-41058).
+        thread_app.local_chat_conversation_service = app.local_chat_conversation_service
         runtime = ConsoleRuntime(app=thread_app)
         runtime.set_chat_store(store)
         runtime.set_chat_controller(controller)
@@ -1957,6 +2010,9 @@ async def test_a_wake_delivery_cannot_resolve_a_pending_headless_round(tmp_path)
         assert await _settle(lambda: bool(gateway.payloads), seconds=10.0), (
             "harness precondition: the wake turn must actually deliver"
         )
+        assert await _settle(
+            lambda: not controller.fleet_wake.has_pending(session.id)
+        ), "harness precondition: the whole wake turn must have settled"
 
         assert "decisions" not in box, (
             f"the wake delivery resolved the pending approval round: {box}"
@@ -1971,7 +2027,7 @@ async def test_a_wake_delivery_cannot_resolve_a_pending_headless_round(tmp_path)
         thread.join(timeout=5)
         assert box["decisions"] == {"builtin__write_file": "deny"}
     finally:
-        chacha.close()
+        await _close_controller_rig(chacha, runs_db, controller)
 
 
 @pytest.mark.asyncio

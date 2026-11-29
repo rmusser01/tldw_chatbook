@@ -36,6 +36,9 @@ Failure signatures, per file (dev and branch identical):
 Some of these may be real product regressions rather than test drift. For example, the Stop that persists `error`, the missing footer key and the census's new root reads all describe behaviour.
 
 2026-11-18, from TASK-36950.2's A/B (2026-11-15, base and head alike): chunk 2, which held `test_console_turn_library_authority.py`, hung at `-n 4` on both sides (workers died, then went idle). Run alone on each side, the file was stopped by a 900 s watchdog at identical progress, as was `test_console_ordinary_tree.py` (TASK-41028).
+
+2026-11-29, from TASK-41058: the eight `Tests/UI/test_console_headless_approval.py` nodes are done there, all test drift. Under the per-test profile the file's eight nodes are red in a serial run on dev 3b7af8cd64. Five stopped only at `RecoveryRequired: raw_source_selection_changed` and pass with the `bootstrap_profile` marker the file now carries: `test_a_headless_round_announces_through_the_app_not_the_screen`, `test_unified_router_never_invokes_legacy_type_setters`, `test_a_round_armed_with_a_view_attached_does_not_double_announce`, `test_attaching_a_view_mounts_a_round_armed_while_detached` and `test_two_headless_rounds_each_mount_in_turn`. Two pinned the Console lifecycle from before fed0b7257a (TASK-31520): `test_a_headless_risk_tagged_round_toasts_app_wide_and_is_resolvable` and `test_widget_promotion_and_navigation_gate_exact_answerable_head`. `test_a_wake_delivery_cannot_resolve_a_pending_headless_round` drifted from a102776f0d, which made the runtime read a saved conversation's archive state before a turn; its app stand-in had no conversation service. The file still runs on no PR lane (criterion 3).
+
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
