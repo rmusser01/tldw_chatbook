@@ -2,8 +2,9 @@
 
 The send goes out once, the provider answers HTTP 429, and the agent's
 in-place retry then cannot reserve its trace call, so it pauses on the
-"Trace capture blocked" card before anything else is sent. Every test mounts
-the real ``ChatScreen`` with its real controller, store, agent loop, gateway,
+"Trace capture blocked" card before anything else is sent. It also holds the
+ordinary send route's prompt mix-in tests (TASK-42655). Every test but the
+copy table's mounts the real ``ChatScreen`` with its real controller, store, agent loop, gateway,
 provider adapter and durable trace runtime on a file-backed database. Only
 the HTTP response is fake, and only the retry's reservation is made to fail,
 in one of the two ways it fails in the app:
@@ -142,6 +143,20 @@ def record_bodies(monkeypatch, hold=None) -> list[str]:
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", record)
     return bodies
+
+
+def _request(body: str) -> dict:
+    """A request body without its workspace note.
+
+    A Send reads the note from the app's workspace registry and a Retry from
+    the process-wide one. They are one database in the app but not here, so a
+    workspace another test left in the shared profile made the notes differ.
+    """
+    request = json.loads(body)
+    system = request["messages"][0]
+    assert system["role"] == "system"
+    system["content"] = system["content"].partition("Note: This session is ")[0]
+    return request
 
 
 async def unknown_delivery(h, text: str = DRAFT) -> None:
@@ -371,7 +386,7 @@ async def test_retry_anyway_redispatches_a_genuine_unknown_delivery(
         await h.pilot.pause(0.3)
 
         assert len(posts) == 2, posts
-        assert json.loads(bodies[1]) == json.loads(bodies[0])
+        assert _request(bodies[1]) == _request(bodies[0])
         assert _assistant_texts(h) == [HTTP_REPLY]
         assert h.store.dispatch_recovery_for_presentation(h.session.id) is None
         assert "delivery status is unknown" not in visible_text(h)
