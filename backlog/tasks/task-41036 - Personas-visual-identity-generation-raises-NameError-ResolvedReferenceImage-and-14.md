@@ -1,8 +1,10 @@
 ---
 id: TASK-41036
 title: "Personas visual-identity generation raises NameError ResolvedReferenceImage, and 14 expression-generate tests are red on dev"
-status: To Do
+status: In Progress
 created_date: 2026-11-15 02:03
+updated_date: 2026-11-29 08:07
+assignee: ['@claude']
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -34,3 +36,14 @@ TASK-36948.3's notes also recorded the NameError as pre-existing. The file runs 
 - [ ] #2 Every node of Tests/UI/test_personas_expression_generate.py passes on dev at `-n 4`; each red node first gets a named cause
 - [ ] #3 The file runs on a PR lane, or the task notes say why not
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Run `Tests/UI/test_personas_expression_generate.py` at the base at `-n 4` and name a cause for every red node.
+2. Import `ResolvedReferenceImage` inside `_visual_identity_reference`, the only runtime use. Not at module level: aaa58f4c9f moved the import off boot and the boot-import ratchets must not move. Check that no other `TYPE_CHECKING` name in the module is used at runtime.
+3. Fix the remaining reds where each cause points (the two stale save fakes look like test faults; the rest must be re-read after step 2).
+4. Add one test that drives the real `_visual_identity_reference` against a real pack (no `resolve_visual_identity` stub) and is red before step 2, unless an existing red node already does that.
+5. Add the file to `scripts/ui_pr_gate_census.txt` at the tail and set `MINIMUM_FILES` to the new count.
+6. Run the file at `-n 4`, its sibling importers, the boot-import ratchets and the screen size ratchets; live check that Roleplay opens and a character's reactions list shows (Generate is not pressed, it would contact a provider).
+<!-- SECTION:PLAN:END -->
