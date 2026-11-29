@@ -3,7 +3,7 @@ id: TASK-43010
 title: >-
   Test Windows Tool Pack startup against the native receipt barrier instead of
   the old refusal
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-29T06:48:00Z'
@@ -35,7 +35,7 @@ The Windows job of the Managed plugin qualification workflow (qualify (windows-l
 - [x] #4 The test asserts that a root or parent barrier failure (OSError, or the native facade's ValueError) refuses composition, leaves the bootstrap guard inactive and unchanged, and runs no reconciliation
 - [x] #5 A negative control shows the refusal cases fail when a barrier failure is swallowed
 - [x] #6 No production code changes
-- [ ] #7 The Windows job of Managed plugin qualification passes for the pull request, or the report says exactly why it did not run or pass
+- [x] #7 The Windows job of Managed plugin qualification passes for the pull request, or the report says exactly why it did not run or pass
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -69,6 +69,10 @@ The Windows job of the Managed plugin qualification workflow (qualify (windows-l
 - Negative control 2: pre-#3711 `receipt_store.py` → the success case fails (only the root barrier was attempted), so the test catches a return of the Windows bug.
 - Product file restored after each control; `git status` clean apart from the change.
 - `ruff check` (0.16.6) clean on the file; `Tests/lint/ruff_gate.py` RATCHET OK.
+
+**CI (AC #7).** The PR's own `pull_request` runs cannot start `plugin-qualification.yml` (path filter), so it was dispatched on the first head 0f6461b897 (dev 6e69d986b7; the test function is unchanged in every later head): run 46236800185, job `qualify (windows-latest)` 141264520710 succeeded with 331 passed, 511 skipped (was 1 failed, 326 passed on #3820).
+
+**Local review (stand-in for Qodo, which is out of credits).** Three passes by one reviewer agent. Pass 1: no code findings; one Important (`importer.py` credited to #3711, it came from #3710) and six Minor wording/history findings, five fixed in e7442c6ff9, the runtime note accepted. Pass 2: a wrong hash (a merge-tree result tree cited as #3771's head) and one wording fix, both fixed in db3b0b019e. Pass 3: clean.
 
 **Not done here.** The workflow's path filter still does not list `tldw_chatbook/Tool_Packs/**` or this test, so a change there can turn the Windows leg red again without the changing PR seeing it. Left as a follow-up: it is a workflow change with its own merge-queue cost.
 <!-- SECTION:NOTES:END -->
