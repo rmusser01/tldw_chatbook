@@ -1717,6 +1717,8 @@ def follows_saved_defaults(
     store: ConsoleChatStore,
     session: ConsoleChatSession,
     default_generation: int,
+    *,
+    refused_drafts_count_as_untouched: bool = False,
 ) -> bool:
     """Return whether an open chat converges on newly saved defaults (D1).
 
@@ -1734,6 +1736,13 @@ def follows_saved_defaults(
         session: The open chat.
         default_generation: The app's current explicit-default generation; a
             chat created before a Console "Make default" keeps its settings.
+        refused_drafts_count_as_untouched: The phone companion's extension of
+            D1 (TASK-34100.5.3.2.2 code review I1, 2026-11-28); only
+            ``Web_Server/mobile_service`` passes it, and the desktop keeps D1
+            as written. A transcript of refused drafts and app-written SYSTEM
+            rows counts as unused: none of it reached a provider, and the
+            phone has no "Use saved defaults" to leave a refused chat's
+            provider by hand.
 
     Returns:
         ``True`` when the chat follows the saved defaults.
@@ -1749,9 +1758,31 @@ def follows_saved_defaults(
         # every stream buffer and deep-snapshots every message; this runs
         # 3.27x per printable keystroke, so at 400 messages it allocated
         # 1,310 snapshots per key before the caller looked at the length.
-        return not store.has_messages(session.id)
+        if not store.has_messages(session.id):
+            return True
+        if not refused_drafts_count_as_untouched:
+            return False
+        return all(
+            _never_reached_a_provider(message)
+            for message in store.messages_for_session(session.id)
+        )
     except KeyError:
         return False
+
+
+def _never_reached_a_provider(message: ConsoleChatMessage) -> bool:
+    """Whether a row is a refused draft or an app-written SYSTEM row.
+
+    In a chat that still has its creation baseline, a FAILED USER row is a
+    refused draft: the store fails a USER row only through
+    ``mark_message_send_blocked``, which refuses a persisted or streamed row,
+    so that turn was never sent. Any other row -- an accepted USER row (it
+    stays complete even when the provider then fails the turn), an ASSISTANT
+    or a TOOL row -- is a turn the engine took.
+    """
+    if message.role is ConsoleMessageRole.SYSTEM:
+        return True
+    return message.role is ConsoleMessageRole.USER and message.status == "failed"
 
 
 @dataclass(slots=True, eq=False)
