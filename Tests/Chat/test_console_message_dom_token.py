@@ -1,11 +1,13 @@
 """The one message-id -> widget-id mapping the Console transcript uses.
 
 TASK-33620.1.18.1.5. The transcript builds widget ids and ``#...`` selectors
-from message ids. Rows persisted between 2026-09-12 and 2026-11-11 carry
-``hook:<preparation id>`` ids, and ``:`` is not a Textual identifier
-character, so those conversations crashed the app on reopen with
-BadIdentifier. ``message_dom_token`` is the single mapping every such id and
-selector goes through; these tests pin its contract:
+from Console message ids. ``:`` and ``.`` are not Textual identifier
+characters, so an id holding one raised BadIdentifier while its row was
+built: live, the durable hook row's old ``hook:<preparation id>``; on reopen,
+a thinking reply whose stored id is not an identifier (restore keeps that id
+as the Console id, and inbound Sync stores ids unvalidated).
+``message_dom_token`` is the single mapping every such id and selector goes
+through; these tests pin its contract:
 
 * an id made only of identifier characters (every uuid, ``hook-<uuid>``,
   ``raw-cli-run-...``) is returned byte-identical, so existing selectors,
@@ -16,7 +18,6 @@ selector goes through; these tests pin its contract:
 * ``message_id_from_dom_token`` inverts it, for the code that reads a
   message id back out of a widget id.
 """
-
 from __future__ import annotations
 
 import re
@@ -144,6 +145,20 @@ def test_every_id_maps_to_a_valid_widget_id_and_round_trips(message_id: str) -> 
 def test_two_distinct_ids_never_share_a_token(first: str, second: str) -> None:
     if first != second:
         assert message_dom_token(first) != message_dom_token(second)
+
+
+@settings(max_examples=400, deadline=None)
+@given(st.text(max_size=30))
+def test_an_escaped_token_is_never_itself_a_passthrough_id(message_id: str) -> None:
+    """A token the mapping escaped must not map to itself when used as an id.
+
+    Otherwise the valid id spelled like that token and the id it escapes
+    share one widget id. Checked against the token itself, so the property
+    holds whatever marker string the mapping uses.
+    """
+    token = message_dom_token(message_id)
+    if token != message_id:
+        assert message_dom_token(token) != token
 
 
 @settings(max_examples=200, deadline=None)

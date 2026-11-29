@@ -1,15 +1,23 @@
 """A message id that is not a Textual identifier must not crash the transcript.
 
-TASK-33620.1.18.1.5. From 2026-09-12 (54cc387dc9) to 2026-11-11 the durable
-send path recorded a UserPromptSubmit hook's stdout as a SYSTEM row with id
-``hook:<preparation id>`` and persisted it. The transcript built every widget
-id from the message id, ``:`` is not an identifier character, so reopening
-such a conversation raised Textual's ``BadIdentifier`` while the row was built
-and the app went down. TASK-33620.1.18.1.4 changed the id new rows get
-(``hook-<preparation id>``); these tests pin the transcript side, for every
-widget and selector that carries a message id:
+TASK-33620.1.18.1.5. The transcript built every widget id and ``#`` selector
+straight from the Console message id. ``:`` and ``.`` are not identifier
+characters, so such an id raised Textual's ``BadIdentifier`` while its row was
+built and took the app down. Two producers reach the transcript:
 
-* the hook row itself (plain, markdown, header, action bar, guide), and its
+* live: the durable send path minted ``hook:<preparation id>`` for a
+  UserPromptSubmit hook's context row (TASK-33620.1.18.1.4 now mints
+  ``hook-<preparation id>``);
+* reopen: ``restore_persisted_session`` gives an assistant row that carries
+  thinking blocks its stored message id as its Console id, and that id is
+  caller-supplied (inbound Sync stores whatever follows the first ``:`` of
+  its key). Every other reopened row gets a fresh uuid.
+
+These tests pin the transcript side, for every widget and selector that
+carries a message id:
+
+* the reopened thinking reply, restored through production hydration;
+* a ``hook:`` row (plain, markdown, header, action bar, guide), and its
   ``hook-`` twin in the same transcript without a DuplicateIds;
 * the action buttons, keyboard actions, the More menu and its dispatch, text
   selection, the tool-output toggle and the delete confirmation;
@@ -17,10 +25,10 @@ widget and selector that carries a message id:
   adjunct rows and the canvas, cleanup, image, video and generation cards;
 * the code that reads a message id back out of a button id.
 
-Only the hook row is a real persisted shape; the ``legacy:`` ids on other
-roles are synthetic, there to reach the action paths a SYSTEM row has none of.
+The ``hook:`` and ``sync:`` ids are the real producers' shapes; the
+``legacy:`` ids on other roles are synthetic, there to reach the action paths
+a SYSTEM row has none of.
 """
-
 from __future__ import annotations
 
 import re
@@ -68,12 +76,15 @@ pytestmark = pytest.mark.bootstrap_profile
 
 #: A preparation id as the durable send path minted it.
 PREPARATION = "5d0c6a2e-7a4b-4c1e-9f3a-0b6f2d8e1c47"
-#: The persisted shape that crashed reopen (54cc387dc9 .. 2026-11-11).
+#: The live shape the durable send path minted (54cc387dc9 .. #3811).
 HOOK_COLON_ID = f"hook:{PREPARATION}"
 #: The shape TASK-33620.1.18.1.4 mints now, for the same preparation.
 HOOK_HYPHEN_ID = f"hook-{PREPARATION}"
 USER_ID = "4b0a7c11-2f3e-4d5a-8b6c-7d8e9fa0b1c2"
 ASSISTANT_COLON_ID = "legacy:assistant-1"
+#: A reasoning reply's id as inbound Sync can store it (the part of the Sync
+#: key after its first ``:`` is written unvalidated).
+SYNC_ASSISTANT_ID = "sync:assistant.1"
 TOOL_COLON_ID = "legacy:tool-1"
 
 _IDENTIFIER = re.compile(IDENTIFIER)
@@ -215,16 +226,39 @@ def test_the_tool_diff_and_activity_widgets_build_for_a_colon_id() -> None:
     assert len(set(ids)) == len(ids)
 
 
+def test_the_guide_row_id_is_unchanged_for_uuids_and_refused_for_multi_id_keys() -> None:
+    from tldw_chatbook.Widgets.Console import console_transcript as transcript_module
+
+    row = transcript_module._TranscriptRow
+    row_id = ConsoleTranscript._row_widget_id
+
+    assert row_id(
+        row(key=f"action-help:{USER_ID}", kind="action-help", signature=())
+    ) == f"console-transcript-row-action-help-{USER_ID}"
+    colon = row_id(
+        row(key=f"action-help:{HOOK_COLON_ID}", kind="action-help", signature=())
+    )
+    hyphen = row_id(
+        row(key=f"action-help:{HOOK_HYPHEN_ID}", kind="action-help", signature=())
+    )
+    _assert_valid_ids([colon, hyphen])
+    assert colon != hyphen
+    # A "<kind>:<id>:<n>" key would escape "<id>:<n>" whole, so a uuid row's
+    # id would change; the helper refuses such kinds instead.
+    with pytest.raises(ValueError):
+        row_id(row(key=f"canvas-card:{USER_ID}:0", kind="canvas-card", signature=()))
+
+
 # --- a mounted transcript ---------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_a_transcript_holding_a_hook_colon_row_and_its_hyphen_twin_mounts() -> None:
-    """The crash on reopen; both shapes in one transcript share no widget id."""
+    """Both hook shapes in one transcript build and share no widget id."""
     app = _Harness(
         [
             ConsoleChatMessage(role=ConsoleMessageRole.USER, content="hi", id=USER_ID),
-            _hook_row(HOOK_COLON_ID, "Hook note (persisted before 2026-11-11)"),
+            _hook_row(HOOK_COLON_ID, "Hook note (minted before #3811)"),
             _hook_row(HOOK_HYPHEN_ID, "Hook note (minted since)"),
             _assistant(),
         ]
@@ -241,9 +275,111 @@ async def test_a_transcript_holding_a_hook_colon_row_and_its_hyphen_twin_mounts(
         assert hyphen_rows[0].id == f"console-message-{HOOK_HYPHEN_ID}"
         assert f"console-message-{USER_ID}" in _ids_under(transcript)
         text = transcript.to_plain_text()
-        assert "persisted before 2026-11-11" in text
+        assert "minted before #3811" in text
         assert "minted since" in text
         _assert_valid_ids(_ids_under(transcript))
+
+
+@pytest.mark.asyncio
+async def test_a_reopened_thinking_reply_keeps_its_stored_id_and_renders() -> None:
+    """The reachable reopen path, through the real database and hydration.
+
+    ``restore_persisted_session`` re-keys an assistant row that carries
+    thinking blocks to its stored message id (``node.id = persisted_id``), so
+    a ``sync:assistant.1`` reply reached the transcript as its Console id and
+    reopening its conversation raised BadIdentifier.
+    """
+    from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_conversation_hydration import (
+        console_messages_from_conversation_tree,
+    )
+    from tldw_chatbook.Chat.thinking_blocks import (
+        DisplayableThinkingBlock,
+        ThinkingEnvelope,
+        dump_thinking_blocks_json,
+    )
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+    from tldw_chatbook.UI.Console_Modules.message import ConsoleMessageController
+
+    thinking_json = dump_thinking_blocks_json(
+        ThinkingEnvelope(
+            (
+                DisplayableThinkingBlock(
+                    block_id="reasoning-1",
+                    round_ordinal=0,
+                    provider="llama_cpp",
+                    model="test-model",
+                    protocol="chat_completions",
+                    source_format="think_tag",
+                    status="complete",
+                    text="Add the two numbers.",
+                ),
+            )
+        )
+    )
+    db = CharactersRAGDB(":memory:", "h185-reopen")
+    try:
+        service = ChatConversationService(db)
+        conversation_id = service.create_conversation(
+            title="Synced reasoning", scope_type="global"
+        )
+        for index, row in enumerate(
+            (
+                dict(id=USER_ID, sender="user", content="What is 2+2?"),
+                dict(
+                    id=SYNC_ASSISTANT_ID,
+                    parent_message_id=USER_ID,
+                    sender="assistant",
+                    content="SYNCED answer: 4.",
+                    thinking_blocks_json=thinking_json,
+                ),
+            )
+        ):
+            db.add_message(
+                {
+                    "conversation_id": conversation_id,
+                    "role": row["sender"],
+                    "timestamp": f"2026-11-29T00:00:0{index}.000000+00:00",
+                    **row,
+                }
+            )
+        tree = service.get_conversation_tree(
+            conversation_id, depth_cap=10_000, root_limit=10_000
+        )
+        store = ConsoleChatStore(persistence=ChatPersistenceService(db))
+        session = store.restore_persisted_session(
+            title="Synced reasoning",
+            workspace_id=None,
+            persisted_conversation_id=conversation_id,
+            all_nodes=console_messages_from_conversation_tree(tree, db=db),
+            active_leaf_persisted_id=SYNC_ASSISTANT_ID,
+        )
+        messages = list(store.messages_for_session(session.id))
+    finally:
+        db.close_connection()
+    # Precondition: production restore hands the stored id to the transcript.
+    reply = next(m for m in messages if m.role is ConsoleMessageRole.ASSISTANT)
+    assert reply.id == SYNC_ASSISTANT_ID
+    assert reply.thinking is not None
+    app = _Harness(messages)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        transcript = app.query_one(ConsoleTranscript)
+        await _settle(pilot, transcript)
+        assert "SYNCED answer: 4." in transcript.to_plain_text()
+        transcript.select_message(SYNC_ASSISTANT_ID)
+        await _settle(pilot, transcript)
+        transcript.action_invoke_selected_action("copy")
+        await pilot.pause()
+        _assert_valid_ids(_ids_under(transcript))
+
+    copies = [(i, m) for i, a, m in app.pressed if a == "copy"]
+    assert [m for _i, m in copies] == [SYNC_ASSISTANT_ID]
+    assert ConsoleMessageController._parse_console_message_action_button_id(
+        copies[0][0]
+    ) == ("copy", SYNC_ASSISTANT_ID)
 
 
 @pytest.mark.asyncio

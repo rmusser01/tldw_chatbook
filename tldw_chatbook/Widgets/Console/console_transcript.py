@@ -7998,7 +7998,11 @@ class ConsoleTranscript(VerticalScroll):
 
     @staticmethod
     def _row_widget_id(row: _TranscriptRow) -> str:
-        kind, _, message_id = row.key.partition(":")  # "<kind>:<message id>"
+        # Only for "<kind>:<message id>" keys: a "canvas-card:<id>:<n>" key
+        # would escape "<id>:<n>" whole and change a uuid row's widget id.
+        if row.kind != "action-help":
+            raise ValueError(f"no widget id for a {row.kind!r} transcript row")
+        kind, _, message_id = row.key.partition(":")
         return f"console-transcript-row-{kind}-{message_dom_token(message_id)}"
 
     def _message_signature_token(

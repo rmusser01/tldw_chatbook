@@ -533,6 +533,7 @@ jobs:
             Tests/Workspaces/test_change_revert.py \
             Tests/Workspaces/test_git_workspace_commit.py \
             Tests/Backup_Recovery/test_startup_unlock.py::test_fresh_profile_without_a_config_folder_starts_normally \
+            Tests/Architecture/test_console_message_dom_id_derivations.py \
             --timeout=180 \
             --tb=short
 

@@ -389,6 +389,13 @@ FAST_LANE_TARGETS = (
     # (Linux reports the folder as missing_parent). Not bootstrap_profile;
     # three cases, under 1 s.
     "Tests/Backup_Recovery/test_startup_unlock.py::test_fresh_profile_without_a_config_folder_starts_normally",
+    # TASK-33620.1.18.1.5 (2026-11-29): every Console widget id and selector
+    # built from a message id goes through message_dom_token. A PR touching
+    # only console_transcript.py, a Console widget or chat_screen.py is not
+    # selected for this guard by the light tier, so only nightly would see a
+    # new direct derivation. Pure ast scan, no app import; 4 tests in about
+    # 10 s serially at load 10.
+    "Tests/Architecture/test_console_message_dom_id_derivations.py",
 )
 
 # PR2921: source-bound additions leave the original fast/admission argv intact.

@@ -1251,8 +1251,11 @@ def message_dom_token(message_id: str) -> str:
     """Return the token the transcript puts in widget ids for ``message_id``.
 
     Every Console widget id and ``#...`` selector derived from a message id
-    goes through this one mapping (TASK-33620.1.18.1.5): rows persisted with
-    ``hook:<preparation id>`` ids crashed reopen with Textual's BadIdentifier.
+    goes through this one mapping (TASK-33620.1.18.1.5). A Console id that is
+    not a Textual identifier raised BadIdentifier while its row was built:
+    the durable hook row's old live ``hook:<preparation id>``, and on reopen
+    any thinking reply, whose stored (caller-supplied) id restore keeps as
+    its Console id.
 
     An id made only of ``[A-Za-z0-9_-]`` that does not start with
     ``MESSAGE_DOM_TOKEN_ESCAPE`` is returned byte-identical, so every uuid,
