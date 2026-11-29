@@ -224,11 +224,12 @@ def _allowed_environment(tree: ast.Module) -> tuple[str, ...]:
 
 
 #: Every non-Python step of the job, whole except ``name`` and ``if``, in
-#: order. These are where a package install would go, and every key on them
-#: can change what the install reads (``env: PIP_CONSTRAINT``,
-#: ``working-directory``, setup-python's ``with:``). Pinning them whole
-#: catches every installer's spelling. If one changes, list the files it
-#: installs from or reads in pull_request.paths, then update this tuple.
+#: order (upload-artifact by ``uses`` alone). These are where a package
+#: install would go, and every key on them can change what the install reads
+#: (``env: PIP_CONSTRAINT``, ``working-directory``, setup-python's
+#: ``with:``). Pinning them whole catches every installer's spelling. If one
+#: changes, list the files it installs from or reads in pull_request.paths,
+#: then update this tuple.
 _NON_PYTHON_STEPS = (
     {"shell": "pwsh", "run": "git config --global core.longpaths true"},
     {"uses": "actions/checkout@v4"},
@@ -237,19 +238,21 @@ _NON_PYTHON_STEPS = (
         "with": {"python-version": "3.12", "cache": "pip"},
     },
     {"run": 'python -m pip install -e ".[dev]"'},
-    {
-        "uses": "actions/upload-artifact@v4",
-        "with": {
-            "name": "plugin-qualification-${{ matrix.os }}",
-            "path": (
-                "qualification-identity.json\n"
-                "plugin-qualification.xml\n"
-                "plugin-collected-nodes.json\n"
-            ),
-            "if-no-files-found": "warn",
-        },
-    },
+    # Only ``uses``: the artifact list in its ``with:`` runs after the tests
+    # and cannot change what the job installs or runs (see _pinned_step).
+    {"uses": "actions/upload-artifact@v4"},
 )
+
+#: Actions pinned by ``uses`` alone (see _NON_PYTHON_STEPS).
+_UPLOAD_ACTION = "actions/upload-artifact@"
+
+
+def _pinned_step(step: dict) -> dict:
+    """The part of a non-Python step _NON_PYTHON_STEPS pins."""
+    if str(step.get("uses", "")).startswith(_UPLOAD_ACTION):
+        return {"uses": step["uses"]}
+    return {key: value for key, value in step.items() if key not in {"name", "if"}}
+
 
 #: The job's own environment, whole: a ``PIP_*`` or ``UV_*`` variable here
 #: would change what the install reads.
@@ -549,11 +552,7 @@ def test_the_job_installs_only_from_pyproject_and_no_step_installs_more():
         "the job's env changed; check what the install and the tests read, "
         "then update _JOB_ENV"
     )
-    non_python = [
-        {key: value for key, value in step.items() if key not in {"name", "if"}}
-        for step in steps
-        if step.get("shell") != "python"
-    ]
+    non_python = [_pinned_step(step) for step in steps if step.get("shell") != "python"]
     assert non_python == list(_NON_PYTHON_STEPS), (
         "a non-Python step changed; list the files it installs from or reads "
         "in pull_request.paths, then update _NON_PYTHON_STEPS"
