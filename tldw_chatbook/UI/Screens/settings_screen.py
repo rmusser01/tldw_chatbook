@@ -11517,19 +11517,17 @@ class SettingsScreen(BaseAppScreen):
                     "Consequences",
                     "This is NOT the same limit as max_tool_result_chars ([agents] "
                     "config, default 16,000), which caps what the MODEL saw and "
-                    "stays fixed regardless of this setting. Raising this display "
-                    f"cap past {MAX_CONSOLE_TOOL_RESULT_DISPLAY_CHARS} cannot show "
-                    "more -- the engine itself only records up to that many "
-                    'characters per step. Use "View full log" on a run (Agent '
-                    "rail) to read everything the model actually saw, beyond any "
-                    "cap here.",
+                    "stays fixed regardless of this setting. Past "
+                    f"{MAX_CONSOLE_TOOL_RESULT_DISPLAY_CHARS} this cannot show more: "
+                    "the engine records only that many characters per step. Use "
+                    '"View full log" on a run (Agent rail) to read everything the '
+                    "model actually saw.",
                 ),
                 ("Saved as", "console.tool_result_display_chars"),
                 (
                     "Applies",
-                    "Newly rendered steps immediately on save -- no "
-                    "restart needed. Steps already on screen keep their rendered "
-                    "text until the transcript next redraws them.",
+                    "Newly rendered steps on save, without a restart. Steps "
+                    "already on screen keep their text until the next redraw.",
                 ),
             )
         # ADR-332: one shared branch for the instant-apply permission-summary
@@ -26140,8 +26138,16 @@ class SettingsScreen(BaseAppScreen):
             try:
                 pane = self.query_one("#settings-impact-pane-body", VerticalScroll)
                 first_row = self.query_one(f"#{row_id}")
+                fold = self.query_one("#settings-impact-overflow-hint")
             except QueryError:
                 return
+            # Qodo PR #1139: a focus changes the body's height in place (a real
+            # entry's wrapped Consequences vs the short fallback), so re-check the
+            # fold row here too; mount/resize/category-switch alone leave it stale.
+            # It takes its row from the view one layout late (TASK-41057).
+            self._update_inspector_overflow_hint()
+            height = pane.scrollable_content_region.height
+            height += fold.region.height - int(fold.display)
             # The guide's rows are contiguous ids; probe for the last one.
             last_row = first_row
             index = 1
@@ -26151,26 +26157,20 @@ class SettingsScreen(BaseAppScreen):
                 except QueryError:
                     break
                 index += 1
-            view = pane.scrollable_content_region
-            offset = round(pane.scroll_y) - view.y  # screen row -> content row
+            # ``region`` keeps the old offset when a shorter guide clamps scroll_y.
             headings = [
-                child.region.y + offset
+                child.virtual_region.y
                 for child in pane.children
                 if child.display and child.has_class("destination-section")
             ]
-            first = first_row.region.y + offset
+            first = first_row.virtual_region.y
             guide_top = max((y for y in headings if y <= first), default=first)
-            y = min(guide_top, max(0, last_row.region.bottom + offset - view.height))
+            y = min(guide_top, max(0, last_row.virtual_region.bottom - height))
             if y:
                 y = min((top for top in headings if y <= top <= guide_top), default=y)
             pane.scroll_to(y=y, animate=False, force=True, immediate=True)
 
         self.call_after_refresh(_scroll)
-        # Qodo PR #1139: focus-driven guidance refreshes change the body's
-        # height in place (a real entry's wrapped Consequences vs the short
-        # fallback), so the fold indicator must be re-evaluated here too --
-        # mount/resize/category-switch alone leave it stale.
-        self.call_after_refresh(self._update_inspector_overflow_hint)
 
     @on(Collapsible.Toggled)
     def handle_settings_library_rag_collapsible_toggled(
