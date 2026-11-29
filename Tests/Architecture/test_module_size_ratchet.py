@@ -1445,6 +1445,11 @@ _BUDGETS: dict[str, int] = {
     # (AC#4: a NULL run beside an off-path run is hidden, local commands
     # neither claim nor bound a reply, placement is one pass each way),
     # 10,222 -> 10,297, exact measurement.
+    # owner decision 2026-10-04 (expand limits): TASK-34100.3.1 review r2 +153
+    # (AC#4: an off-path run's branch point bounds a NULL run's window, an
+    # unanchored finished run stays with the attempt it answered, and the
+    # block groups carry those runs' positions), 10,297 -> 10,450, exact
+    # measurement.
     "tldw_chatbook/Chat/console_agent_bridge.py": 10196,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
