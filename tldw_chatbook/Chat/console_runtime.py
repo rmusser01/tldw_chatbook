@@ -4478,6 +4478,12 @@ class ConsoleRuntime:
         self._canvas_controller = ConsoleCanvasController(
             durable_service=durable_canvas_service, profile_snapshot=snapshot
         )
+        # No Sync v2 producer (sync_v2_chat_producer) on purpose: TASK-33628.4.
+        # With one, each Delete then Undo is a server delete_update_conflict (a
+        # queued upsert never supersedes a queued tombstone; chat.message has no
+        # undelete). Blocked on its open choice: a server-side undelete, or hold
+        # deletes until Undo expires. Tests/Architecture/
+        # test_console_store_sync_producer_unwired.py pins this.
         self.set_chat_store(ConsoleChatStore(
             persistence=persistence,
             assistant_defaults_provider=self._resolve_new_console_assistant,
