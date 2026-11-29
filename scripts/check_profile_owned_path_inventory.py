@@ -526,7 +526,7 @@ APPROVED_EXCEPTIONS: tuple[ExceptionRule, ...] = (
         "resolver seed for the default config path",
     ),
     ExceptionRule(
-        "tldw_chatbook/DB/recovery_sqlite.py",
+        "tldw_chatbook/DB/recovery_operations.py",
         "function:_sqlite_inventory_status",
         "literal:~/.local/share/tldw_cli/",
         1,

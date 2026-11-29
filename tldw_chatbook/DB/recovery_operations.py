@@ -16,18 +16,87 @@ from tldw_chatbook.Backup_Recovery.models import (
     SchemaPolicy,
     StorageItem,
     discovery_context,
+    storage_logical_id,
 )
-from tldw_chatbook.Backup_Recovery.profile_paths import user_data_dir
+from tldw_chatbook.Backup_Recovery.profile_paths import database_path, user_data_dir
 from tldw_chatbook.DB.recovery_sqlite import (
     _SQLiteDeclaration,
     _checked_capture,
-    _sqlite_inventory_status as _sqlite_inventory_status,
     _validate_sqlite,
 )
 from tldw_chatbook.DB.recovery_workflow_schema import (
     WORKFLOW_MIGRATION,
     workflow_catalog,
 )
+
+
+def _sqlite_inventory_status(
+    config, path, *, owner, setting_name=None, optional_default=False
+):
+    """Recognize observable absence only for an explicitly optional default.
+
+    This cannot prove historical never-use after all deletion evidence is gone.
+    Existing files, explicit selectors and residual SQLite state are never unused.
+    """
+    from tldw_chatbook.Backup_Recovery.file_inventory import _inventory_root
+    from tldw_chatbook.Backup_Recovery.profile_paths import (
+        DATABASE_PATHS,
+        custom_database_input,
+        setting,
+    )
+
+    item = _inventory_root(path, owner=owner, external=False)
+    if item.status != "unused":
+        return "unsupported" if item.status == "included_directory" else item.status
+    if not optional_default:
+        return "missing_required"
+    if setting_name:
+        row = next(row for row in DATABASE_PATHS if row[1] == setting_name)
+        legacy = "~/.local/share/tldw_cli/" + row[3] if row[3] else None
+        if (
+            custom_database_input(setting(config, "database", setting_name), legacy)
+            is not None
+        ):
+            return "missing_required"
+    suffixes = ("-wal", "-shm", "-journal")
+    if owner in {"tts.profile_store", "tts.references"}:
+        suffixes += (".lock",)
+    for suffix in suffixes:
+        sidecar = _inventory_root(Path(str(path) + suffix), owner=owner, external=False)
+        if sidecar.status != "unused":
+            return "missing_required" if sidecar.status == "included" else "unavailable"
+    return "unused"
+
+
+def _discover_sqlite_declaration(
+    declaration: _SQLiteDeclaration, config: Mapping[str, object]
+) -> tuple[StorageItem, ...]:
+    context = discovery_context(config)
+    if declaration.setting_name:
+        path = database_path(config, declaration.setting_name)
+    elif declaration.owner_id == "db.agent_runs":
+        path = database_path(config, "chachanotes_db_path").parent / declaration.leaf
+    else:
+        path = user_data_dir(config) / declaration.leaf
+    status = _sqlite_inventory_status(
+        config,
+        path,
+        owner=declaration.owner_id,
+        setting_name=declaration.setting_name,
+        optional_default=declaration.optional_default,
+    )
+    return (
+        StorageItem(
+            declaration.owner_id,
+            storage_logical_id(context, declaration.owner_id),
+            path,
+            status,
+            tuple(
+                storage_logical_id(context, owner)
+                for owner in ("config",) + declaration.dependencies
+            ),
+        ),
+    )
 
 
 _WORKSPACES_SCHEMA = (

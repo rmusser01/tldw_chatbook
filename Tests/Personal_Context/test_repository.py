@@ -1594,7 +1594,12 @@ assert "tldw_chatbook.DB.recovery_operations" not in sys.modules, "installed rec
     result = subprocess.run(
         [sys.executable, "-c", script, str(db_path), reason or "profile_locked"],
         cwd=Path(__file__).resolve().parents[2],
-        env=os.environ | {"PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring"},
+        env={
+            **os.environ,
+            "HOME": str(tmp_path),
+            "USERPROFILE": str(tmp_path),
+            "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+        },
         capture_output=True,
         text=True,
         timeout=30,
