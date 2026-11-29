@@ -86,6 +86,9 @@ def _count_reads(owner, monkeypatch, *, settle_ns: int = 0) -> list[int]:
     from tldw_chatbook.Agents import hook_permissions
 
     monkeypatch.setattr(hook_permissions, "_VISIT_SETTLE_NS", settle_ns)
+    # The mechanism is tested on every platform; its default is Windows only
+    # (test_tool_call_reuse_is_on_for_windows_only).
+    monkeypatch.setattr(hook_permissions, "_TOOL_CALL_REUSE", True, raising=False)
     reads: list[int] = []
     real = owner._current
 
@@ -310,6 +313,150 @@ def test_a_stamp_that_cannot_be_taken_runs_the_full_read(hook_file, monkeypatch)
         count = len(reads)
         assert len(owner.targets("PostToolUse", None)) == 1
         assert len(reads) > count, "an unreadable stamp was served from the kept read"
+
+
+@pytest.mark.parametrize("error", [ValueError, RuntimeError])
+@pytest.mark.parametrize("event", ["PostToolUse", "UserPromptSubmit"])
+def test_a_stamp_that_fails_in_any_way_never_refuses_the_dispatch(
+    hook_file, monkeypatch, error, event
+):
+    """A stamp is bookkeeping: its failure runs the full read and nothing else.
+
+    The checked stat on Windows refuses some path shapes with ``ValueError``.
+    Before the read that meant "Hook authority unavailable; dispatch refused."
+    for a tool call, and after a successful read it refused the Send whose
+    read had just passed.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+        monkeypatch: Counts the owner's full reads and breaks the stamp.
+        error: What the stamp raises.
+        event: A tool-call event (stamp before the read) or Send (after it).
+    """
+    owner = _owner()
+    assert _approve(owner).ready
+    reads = _count_reads(owner, monkeypatch)
+    _settle_tool_calls(owner, reads)
+
+    def broken(*args):
+        raise error("stamp unavailable")
+
+    monkeypatch.setattr(owner, "_visit_stamp", broken)
+    count = len(reads)
+    served = owner.targets(event, None)
+    assert len(served) == (1 if event == "PostToolUse" else 0)
+    assert len(reads) > count, "a failed stamp did not run the full read"
+
+
+def test_a_same_size_rewrite_with_its_modified_time_put_back_is_read_again(
+    hook_file, monkeypatch
+):
+    """The stamp carries the checked change time, which a rewrite always moves.
+
+    The standard ``os.lstat`` on Windows reports the creation time as
+    ``st_ctime_ns``, so a rewrite of the hook section that kept the size and
+    put the modified time back left an equal stamp, and tool calls went on
+    using the old hook authority with no time limit.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+        monkeypatch: Counts the owner's full reads.
+    """
+    owner = _owner()
+    assert _approve(owner).ready
+    reads = _count_reads(owner, monkeypatch)
+    assert len(_settle_tool_calls(owner, reads)) == 1
+
+    before = os.stat(hook_file)
+    text = hook_file.read_text()
+    assert text.count("timeout_s = 5") == 1
+    hook_file.write_text(text.replace("timeout_s = 5", "timeout_s = 7"))
+    os.utime(hook_file, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = os.stat(hook_file)
+    assert (after.st_ino, after.st_size, after.st_mtime_ns) == (
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+    ), "the rewrite must leave identity, size and modified time alone"
+
+    count = len(reads)
+    assert owner.targets("PostToolUse", None) == (), "the edited hook still ran"
+    assert len(reads) > count, "the rewrite was served from the kept read"
+
+
+def test_a_revoke_by_another_owner_is_read_by_a_warm_tool_call(hook_file, monkeypatch):
+    """A consent change this owner did not make is seen through the store stamp.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+        monkeypatch: Counts the first owner's full reads.
+    """
+    owner = _owner()
+    current = _approve(owner)
+    reads = _count_reads(owner, monkeypatch)
+    assert len(_settle_tool_calls(owner, reads)) == 1
+
+    other = _owner()
+    assert not other.revoke(other.snapshot(), current.rows[0].entry.key).ready
+    count = len(reads)
+    assert owner.targets("PostToolUse", None) == ()
+    assert len(reads) > count, "another owner's revoke was served from the kept read"
+
+
+def test_a_pending_hook_refuses_a_tool_call_from_a_kept_read_too(hook_file, monkeypatch):
+    """A kept read refuses exactly as the full read does; no guard is dropped.
+
+    A Console visit keeps the read of a hook that is still waiting for review.
+    A tool call the hook applies to is refused from that kept read.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+        monkeypatch: Counts the owner's full reads.
+    """
+    from tldw_chatbook.Agents.run_hooks import HookLaunchRefused
+
+    _edit(hook_file, lambda hooks: hooks["hook"][0].update(event="PreToolUse"))
+    config.refresh_runtime_config_from_cli_config()
+    owner = _owner()
+    reads = _count_reads(owner, monkeypatch)
+    _settle(owner, reads)
+    count = len(reads)
+    for _ in range(2):
+        with pytest.raises(HookLaunchRefused, match="Review or disable"):
+            owner.targets("PreToolUse", "fs_read")
+    assert len(reads) == count, "the refusal did not come from the kept read"
+
+
+def test_tool_call_reuse_is_on_for_windows_only():
+    """POSIX keeps the full read on every tool call (TASK-40608 binding rule)."""
+    from tldw_chatbook.Agents import hook_permissions
+
+    assert hook_permissions._TOOL_CALL_REUSE is (os.name == "nt")
+
+
+def test_without_the_reuse_every_tool_call_reads_in_full_and_keeps_nothing(
+    hook_file, monkeypatch
+):
+    """The POSIX rule: a tool call neither reuses a read nor keeps one.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+        monkeypatch: Counts the owner's full reads with the reuse off.
+    """
+    from tldw_chatbook.Agents import hook_permissions
+
+    owner = _owner()
+    assert _approve(owner).ready
+    reads = _count_reads(owner, monkeypatch)
+    monkeypatch.setattr(hook_permissions, "_TOOL_CALL_REUSE", False)
+    with owner._cache_lock:
+        owner._visit_reuse = None
+    for event in ("PostToolUse", "PreToolUse", "UserPromptSubmit"):
+        for _ in range(3):
+            count = len(reads)
+            owner.targets(event, None)
+            assert len(reads) == count + 1, f"{event} did not run exactly one full read"
+    assert owner._visit_reuse is None, "a tool call kept its read for reuse"
 
 
 def test_a_sealed_hook_is_not_served_from_a_warm_visit(hook_file, monkeypatch):
