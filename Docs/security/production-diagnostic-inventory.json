@@ -4335,6 +4335,13 @@
     },
     {
       "call_count": 1,
+      "diagnostic_digest": "0766667a03dc162458a1",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Wizards/setup_entry.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
       "diagnostic_digest": "5e4abbacb06a7839e4c2",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Workflows_Modules/console_context.py",
