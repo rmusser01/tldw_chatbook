@@ -25,6 +25,13 @@ def workflow(name):
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
 
 
+@pytest.fixture(autouse=True)
+def _no_job_summary(monkeypatch):
+    """`main()` appends to $GITHUB_STEP_SUMMARY, which under CI is the job's own
+    summary: a test that wants one sets its own file."""
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+
 def test_explicit_sources_select_their_tests_and_unconditional_smoke():
     for source, tests in policy.SUBSYSTEM_TESTS.items():
         assert (ROOT / source).is_dir(), source
@@ -955,6 +962,27 @@ def test_a_pull_request_is_planned_from_its_own_change_however_far_behind(
         f"broad input: Test file only push or nightly jobs run: {_PUSH_ONLY};"
         in recorded["reason"]
     ) is behind
+
+
+def test_a_pull_request_behind_dev_gets_no_ui_lane_for_devs_ui_change(
+    tmp_path, monkeypatch, capsys
+):
+    """TASK-43230 x TASK-42809: the UI lane follows the PR's own range too. From
+    the base GitHub records, dev's UI change would add 42 UI shards to a PR
+    that touched no UI source."""
+    devs_ui = "tldw_chatbook/UI/devs_screen.py"
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, {"Docs/note.md": "new"}, {devs_ui: "x = 1"}
+    )
+
+    outputs, plan = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(left, head), sha=merge, cwd=repo
+    )
+
+    assert outputs["ui"] is False and plan["ui_reason"] == "No UI source change"
+    monkeypatch.chdir(repo)
+    recorded = policy.changed_paths(left, merge)
+    assert policy.ui_lane(recorded, left, merge) == (True, f"UI source: {devs_ui}")
 
 
 @pytest.mark.parametrize(
