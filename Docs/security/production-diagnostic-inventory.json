@@ -5350,7 +5350,7 @@
     },
     {
       "call_count": 2,
-      "diagnostic_digest": "b6864002e373e34c6d5c",
+      "diagnostic_digest": "170df72a11e905316942",
       "owner": "TASK-494",
       "path": "tldw_chatbook/emergency_stop.py",
       "reason": "remaining Chatbook production diagnostic owner"

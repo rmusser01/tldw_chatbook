@@ -52,6 +52,39 @@ def test_corrupt_file_fails_SAFE_to_stopped(tmp_path: Path):
     assert emergency_stop_state(path).active is True
 
 
+def test_a_deeply_nested_file_fails_SAFE_and_logs_no_content(tmp_path: Path):
+    """A stop file of deeply nested brackets makes ``json.loads`` raise
+    RecursionError -- not a ValueError -- which escaped the reader that
+    promises never to raise (and, on the raw-CLI path, lost the draft). Any
+    parse failure now holds, with a fixed reason; the log names the error
+    type only, never the file's content."""
+    from loguru import logger
+
+    from tldw_chatbook import emergency_stop
+
+    lines: list[str] = []
+    sink = logger.add(lambda message: lines.append(str(message)), level="DEBUG")
+    try:
+        path = tmp_path / "estop.json"
+        path.write_text('{"reason": "private words", "active": ' + "[" * 200_000)
+        state = read_emergency_stop(path)
+        assert (state.active, state.reason) == (True, "stop state corrupt")
+        assert is_emergency_stopped(path) is True
+
+        # The shared reader every hold uses reads the same file.
+        shared = emergency_stop.default_emergency_stop_path()
+        shared.parent.mkdir(parents=True, exist_ok=True)
+        shared.write_text("[" * 200_000)
+        assert emergency_stop.current_emergency_stop().active is True
+    finally:
+        logger.remove(sink)
+
+    assert lines, "the corrupt file was not reported"
+    assert all("private words" not in line for line in lines)
+    # The error type only: no message, which could quote the file.
+    assert any("(RecursionError)" in line for line in lines), lines
+
+
 def test_a_non_utf8_file_fails_SAFE_to_stopped(tmp_path: Path):
     """TASK-33620.1.12: undecodable bytes read as unreadable, never raise.
 
