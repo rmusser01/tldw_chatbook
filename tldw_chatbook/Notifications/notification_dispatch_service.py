@@ -157,8 +157,12 @@ class NotificationDispatchService:
         timeout: float | None,
     ) -> None:
         # The inbox shows the message without its title, so some messages open
-        # with the title; those are the whole toast (TASK-43108).
-        if not title or message.startswith(title):
+        # with the title; those are the whole toast (TASK-43108). "Checked 4
+        # sources" does not open with the title "Check".
+        after_title = message[len(title):len(title) + 1]
+        if not title or (
+            message.startswith(title) and not after_title.isalnum()
+        ):
             display_message = message
         else:
             display_message = f"{title}: {message}"

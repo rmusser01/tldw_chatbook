@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-29 19:05'
-updated_date: '2026-11-29 19:20'
+updated_date: '2026-11-29 21:40'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -45,19 +45,30 @@ Creating a local study deck toasts "Local study deck created: Local study deck c
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-**Decision: the toast drops the title, the messages stay.** The Watchlists Notifications table lists the title, and its detail shows the stored message alone. "Local study deck created: Biology" says there by itself what happened; "Biology" would not. So `NotificationDispatchService` builds the toast from the message alone when the message already opens with the title, and puts the title in front otherwise. One rule, where every dispatched toast is built; the two services and the stored rows are unchanged. Nothing is lost: the title's words are the first words shown.
+**Decision: the toast drops the title, the messages stay.** The Watchlists Notifications table lists the title, and its detail shows the stored message alone. "Local study deck created: Biology" says there by itself what happened; "Biology" would not. So `NotificationDispatchService` builds the toast from the message alone when the message already opens with the title, and puts the title in front otherwise. One rule, where every dispatched toast is built; the two services and the stored rows are unchanged. A message counts as opening with the title only when the title ends there or is followed by a character that is not a letter or digit (review M2): an automation named "Check" with the summary "Checked 4 sources" keeps its name in the toast. So nothing is lost: the title's own words are the first words shown.
 
-**Red first** (3 failed, 15 passed, `Tests/Notifications/test_notification_toast_markup.py -n 4`): the deck and the quiz each showed "Local ... created: Local ... created: Biology" in the mounted toast, and the rule's opens-with-title case showed "Call home: Call home before six". Green with the fix: 18 passed. The deck and quiz tests also pin the stored title and message (AC#2).
+**Red first** (3 failed, 15 passed, `Tests/Notifications/test_notification_toast_markup.py -n 4`): the deck and the quiz each showed "Local ... created: Local ... created: Biology" in the mounted toast, and the rule's opens-with-title case showed "Call home: Call home before six". Green with the fix: 18 passed. Review M2, red first: `[longer-word]` showed "Checked 4 sources" alone (1 failed, 20 passed), and 21 passed after. The deck and quiz tests also pin the stored title and message (AC#2).
 
 **Live check**, 235x60, scratch profile: a new deck toasts "Local study deck created: Biology" and a new quiz "Local quiz created: Cells". Watchlists ▸ Notifications lists both titles, and the deck's detail reads "Local study deck created: Biology".
 
-**AC#3.** Read every `dispatch` call (Study, Quiz, Evaluations, Research, Media ingestion, briefings, reminders, automations, watchlist alerts, the daily report demo, Guardian trends, Dreams tracking). Six more messages open with their title, and the same rule now toasts each once:
+**AC#3.** Every title/message pair that reaches the dispatcher, from an AST search of all of `tldw_chatbook` for calls and dicts that carry them, read in each module the dispatcher is handed to; 27 representative pairs were then run through the real dispatcher (review I2: the first list missed several).
+
+*The message opens with its title; the new rule toasts it once:*
+- Study deck created and Quiz created (AC#1), and "Local quiz question created for quiz N." (`local_quiz_service.py:153`);
 - five in `local_evaluations_service.py`: evaluation created, dataset created, dataset updated, run created, run cancelled;
-- "Local quiz question created for quiz N." in `local_quiz_service.py`.
+- four in `automation_handler.py`, whose title is the automation's name: "NAME skipped: a run was already in progress.", "NAME timed out after Ns.", "NAME failed: TYPE.", "NAME failed: bookkeeping error (TYPE).";
+- "Audio skipped" in `daily_report_demo.py`: four calls, three messages, each "Audio skipped: ..." or "Audio skipped — ...";
+- a reminder, an automation's run summary or a Dreams note, when the user's or run's own text happens to open with the title.
 
-Seven say the title again in other words, which this rule leaves alone ("Local flashcard template created: Created local flashcard template: X"): flashcards imported (TSV and JSON) and exported, template created and deleted, asset stored, quiz attempt completed. The rest carry run text, a user's own text or a different sentence. A reminder whose body opens with its own title is now toasted once too.
+*The title again in other words; the rule does not cover these:*
+- seven Study messages: flashcards imported from TSV, flashcards imported from JSON, flashcards exported, flashcard template created, flashcard template deleted, flashcard asset stored, quiz attempt completed;
+- three in `local_media_reading_service.py`: "Media ingestion job completed: Completed", "... failed: Failed", "... cancelled: Cancelled" (`progress_message`, always set on a finished job).
 
-**Duplicate.** TASK-34753 (2026-10-10, To Do) describes the same toast. Its first and third criteria are met here; its second ("states its action once") is met for the literal repeats, not for the seven reworded ones. A dated note there names them; it stays open.
+*Restated, with a detail added; not covered:* six in the daily report demo ("Writing your brief: Your LLM provider is drafting today's brief…", "Recording audio", "Fetching today's stories", "Daily brief could not fetch sources", "Daily brief failed to generate", "Daily brief ready") and two in `briefing_handler.py` ("Daily brief ready: NAME finished its scheduled brief.", "Daily brief failed: NAME's scheduled brief failed outside ...").
+
+*No repeat:* "Daily brief needs attention", the demo's "A demo is already running", "A briefing is already being written" and "Audio could not be synthesized", an automation's "Completed." and "Run degraded", both Research titles (the message is the run's query, a NOT NULL column), watchlist alerts (title "Alert: RULE", message a condition sentence), Guardian trends (the topic is named in both, the sentence is different) and Dreams tracked updates (the note).
+
+**Duplicate.** TASK-34753 (2026-10-10, To Do) describes the same toast. Its first and third criteria are met here; its second ("states its action once") is met for the literal repeats only. A dated note there names them; it stays open.
 
 **Tests.** The other covering files (Notifications, Study, Evaluations, the Scheduling, Subscriptions and Guardian dispatch users) gave 410 passed and 14 failed; the same 14 nodes fail at the base with the same command.
 
