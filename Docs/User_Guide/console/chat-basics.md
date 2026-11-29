@@ -102,8 +102,8 @@ is not blocked, and it replaces the card with the new turn.
 If another Console window open on the same profile is still writing the
 reply, the card reads **This reply is still being written in another Console
 window.** **Retry** and **Discard** are disabled, and the composer says
-**Send blocked — this reply is still being written in another Console
-window**, so this window cannot send a duplicate request or discard the other
+**Send blocked — another window is writing a reply** (hover Send for the full
+sentence), so this window cannot send a duplicate request or discard the other
 window's reply. When the other window finishes, the card clears within about a
 second and the reply appears here. If that window closed or crashed instead,
 the card offers recovery as above.
