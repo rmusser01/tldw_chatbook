@@ -11,6 +11,8 @@ import errno
 import functools
 import stat
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -429,6 +431,95 @@ def _trusted_directory_postcondition_holds(
     )
 
 
+#: TASK-40608 D1 (owner decisions O1, O3), Windows only. A pinned profile
+#: folder and every folder above it cannot be renamed, replaced or deleted
+#: while the pin is held, so once a full walk has checked the folders above a
+#: pin, a later walk below that pin may start at the pin for this long. Only an
+#: owner or permission change on a folder above the pin can go unseen, and only
+#: inside this window. The pinned folder and everything below it are checked
+#: on every walk, as before. Values: pin path -> (pin release generation,
+#: time.monotonic() when the full walk began).
+_PINNED_ANCESTORS_SECONDS = 1.0
+#: No lock guards these stamps. Each is one immutable tuple, read by one
+#: ``get`` and written by one assignment, and each is valid on its own. A lock
+#: here would be taken under the storage coordinator lock (the control-record
+#: walk is), and a finalizer that the collector runs while it is held may need
+#: that lock: a cycle (ADR-126, 2026-11-28 night note).
+_pinned_ancestors: dict[str, tuple[int, float]] = {}
+
+
+def _pinned_walk_start(selected: Path):
+    """The pin a checked walk to ``selected``'s parent passes through, if any.
+
+    Returns:
+        ``(pin path, components covered, release generation)`` when a held pin
+        is the parent or an ancestor of it under the same spelling, else None.
+    """
+    from .windows_files import pinned_walk_start
+
+    # None where this thread must look now (``windows_files.fresh_stats``).
+    found = pinned_walk_start(selected.parent)
+    if found is None:
+        return None
+    pin_path, covered, generation = found
+    if tuple(selected.parts[1 : 1 + len(covered)]) != covered:
+        return None
+    return pin_path, covered, generation
+
+
+#: The same rule for ``verify_trusted_directory``, kept apart because that
+#: walk checks more on each folder: once one of its full walks has checked the
+#: folders above a pin, a later one to that pin or below it may start at the
+#: folder holding the pin for ``_PINNED_ANCESTORS_SECONDS``. The pinned folder
+#: is then opened by name there and checked like every folder below it.
+#: Measured 2026-11-26: each SQLite connect verified its folder with a walk of
+#: 14 folders from the drive root (about 450 native calls), 23 times in the
+#: first Console turn. Values as in ``_pinned_ancestors``.
+_pinned_directory_walks: dict[str, tuple[int, float]] = {}
+
+
+def _pinned_directory_start(selected: Path):
+    """The pin a checked walk to ``selected`` itself passes through or ends at.
+
+    Returns:
+        ``(pin path, components covered, release generation)`` when a held pin
+        below the drive root's own folders is ``selected`` or a folder above
+        it under the same spelling, else None.
+    """
+    from .windows_files import pinned_walk_start
+
+    # None where this thread must look now (``windows_files.fresh_stats``).
+    found = pinned_walk_start(selected)
+    if found is None:
+        return None
+    pin_path, covered, generation = found
+    if len(covered) < 2 or tuple(selected.parts[1 : 1 + len(covered)]) != covered:
+        return None
+    return pin_path, covered, generation
+
+
+def _open_above_pin(selected: Path, pinned, started: float) -> int | None:
+    """Open the folder holding the pin a recent full walk passed, or None."""
+    known = _pinned_directory_walks.get(pinned[0])
+    if (
+        known is None
+        or known[0] != pinned[2]
+        or not started - known[1] < _PINNED_ANCESTORS_SECONDS
+    ):
+        return None
+    holder = Path(selected.anchor, *pinned[1][:-1])
+    try:
+        fd = _native_open(str(holder), _DIRECTORY_OPEN_FLAGS | _NOFOLLOW)
+    except OSError:
+        return None
+    # The pin must still be held: the folders above it stay put only while it
+    # is, and without it ``holder`` was just opened by name, unchecked.
+    if _pinned_directory_start(selected) != pinned:
+        _native_close(fd)
+        return None
+    return fd
+
+
 def _walk_verified_parent(
     selected: Path,
     *,
@@ -448,13 +539,41 @@ def _walk_verified_parent(
         )
 
     euid = os.geteuid()
-    current_fd = (_open or _native_open)(
-        selected.anchor, _DIRECTORY_OPEN_FLAGS | _NOFOLLOW
+    pinned = (
+        _pinned_walk_start(selected)
+        if _WINDOWS_PLATFORM and _open is None and _close is None
+        else None
     )
+    started = time.monotonic()
+    current_fd = None
+    skipped = 0
+    if pinned is not None:
+        known = _pinned_ancestors.get(pinned[0])
+        if (
+            known is not None
+            and known[0] == pinned[2]
+            and started - known[1] < _PINNED_ANCESTORS_SECONDS
+        ):
+            try:
+                current_fd = _native_open(pinned[0], _DIRECTORY_OPEN_FLAGS | _NOFOLLOW)
+                skipped = len(pinned[1])
+            except OSError:
+                current_fd = None  # walk from the drive root as before
+            # The pin must still be held, as in ``_open_above_pin`` and
+            # ``native_files._open_at_pin``: the folders above it stay put
+            # only while it is, and a released pin was just opened by name,
+            # unchecked.
+            if current_fd is not None and _pinned_walk_start(selected) != pinned:
+                _native_close(current_fd)
+                current_fd, skipped = None, 0
+    if current_fd is None:
+        current_fd = (_open or _native_open)(
+            selected.anchor, _DIRECTORY_OPEN_FLAGS | _NOFOLLOW
+        )
     try:
         current_stat = os.fstat(current_fd)
-        pending = list(parts[1:-1])
-        traversed: list[str] = []
+        pending = list(parts[1 + skipped : -1])
+        traversed: list[str] = list(parts[1 : 1 + skipped])
         symlink_hops = 0
         while pending:
             component = pending.pop(0)
@@ -575,6 +694,9 @@ def _walk_verified_parent(
                     offender_mode=_offender_mode(current_stat),
                 )
             )
+        if pinned is not None and not skipped and symlink_hops == 0:
+            # This walk checked every folder above the pin.
+            _pinned_ancestors[pinned[0]] = (pinned[2], started)
         return current_fd, parts[-1]
     except BaseException:
         close(current_fd)
@@ -931,6 +1053,86 @@ def _bind_parent_walk(definition):
 
 _open_verified_parent, _prepared_parent_walk = _bind_parent_walk(_PARENT_WALK_SOURCE)
 del _bind_parent_walk
+
+
+#: The folder walk one SQLite connect shares between its files, per thread:
+#: [folder, its descriptor or None, the walk's ``missing_leaf_allowed``].
+_artifact_parent_local = threading.local()
+
+
+def _ordinary_walk() -> bool:
+    """Whether no voice, visual or raw-source operation owns this thread's walks."""
+    return (
+        _runtime_operation() is None
+        and _voice_operation() is None
+        and _visual_native_scope()[1] is None
+    )
+
+
+@contextlib.contextmanager
+def _one_artifact_parent(selected: Path) -> Iterator[None]:
+    """Let the files of one SQLite database share one checked walk to their folder.
+
+    ``DB.private_sqlite`` prepares a database file and then its three sidecar
+    names, and each preparation walked to the same folder again: four checked
+    walks a few milliseconds apart, 124 of the 156 such walks in one Console
+    turn (TASK-40608, counted 2026-11-27). Inside this block the first
+    preparation walks as before and the later ones take its descriptor of the
+    folder from ``_artifact_parent``. Every file is still opened and checked
+    through that descriptor, never by name, so a folder put in its place under
+    the same name is not followed. What is no longer repeated is the check of
+    the folder chain itself, three times within one connect.
+
+    A voice, visual or raw-source operation counts its own descriptors, so
+    there every file keeps its own walk.
+
+    Args:
+        selected: The database file; its folder is the one shared.
+    """
+    if getattr(_artifact_parent_local, "shared", None) is not None:
+        yield  # A block is already open on this thread and owns the walk.
+        return
+    shared = _artifact_parent_local.shared = [selected.parent, None, False]
+    try:
+        yield
+    finally:
+        _artifact_parent_local.shared = None
+        if shared[1] is not None:
+            os.close(shared[1])
+
+
+def _artifact_parent(selected: Path, *, missing_leaf_allowed: bool) -> tuple[int, str]:
+    """``_open_verified_parent`` for one SQLite file, walking once per open block.
+
+    Outside ``_one_artifact_parent``, for a file in another folder, for a
+    stricter question than the block's walk answered, and inside a voice,
+    visual or raw-source operation, this is ``_open_verified_parent`` itself.
+
+    Returns:
+        The folder's descriptor and the file's name in it. Release the
+        descriptor with ``_release_artifact_parent``, never ``os.close``.
+    """
+    shared = getattr(_artifact_parent_local, "shared", None)
+    if (
+        shared is None
+        or selected.parent != shared[0]
+        or (shared[1] is not None and missing_leaf_allowed and not shared[2])
+        or not _ordinary_walk()
+    ):
+        return _open_verified_parent(selected, missing_leaf_allowed=missing_leaf_allowed)
+    if shared[1] is None:
+        shared[1], _leaf = _open_verified_parent(
+            selected, missing_leaf_allowed=missing_leaf_allowed
+        )
+        shared[2] = missing_leaf_allowed
+    return shared[1], selected.name
+
+
+def _release_artifact_parent(descriptor: int) -> None:
+    """Close a descriptor from ``_artifact_parent`` unless its block still shares it."""
+    shared = getattr(_artifact_parent_local, "shared", None)
+    if shared is None or shared[1] != descriptor:
+        os.close(descriptor)
 
 
 def _close_runtime_stream(operation, stream):
@@ -2635,13 +2837,22 @@ def verify_trusted_directory(
         )
 
     euid = os.geteuid()
-    current_fd = (_open or _native_open)(
-        selected.anchor, _DIRECTORY_OPEN_FLAGS | _NOFOLLOW
+    pinned = (
+        _pinned_directory_start(selected)
+        if _WINDOWS_PLATFORM and _open is None and _close is None
+        else None
     )
+    started = time.monotonic()
+    current_fd = _open_above_pin(selected, pinned, started) if pinned is not None else None
+    skipped = 0 if current_fd is None else len(pinned[1]) - 1
+    if current_fd is None:
+        current_fd = (_open or _native_open)(
+            selected.anchor, _DIRECTORY_OPEN_FLAGS | _NOFOLLOW
+        )
     try:
         current_stat = os.fstat(current_fd)
-        pending = list(parts[1:])
-        traversed: list[str] = []
+        pending = list(parts[1 + skipped :])
+        traversed: list[str] = list(parts[1 : 1 + skipped])
         symlink_hops = 0
         while pending:
             component = pending.pop(0)
@@ -2774,6 +2985,14 @@ def verify_trusted_directory(
                 if not transferred:
                     close(next_fd)
 
+        if pinned is not None and not skipped and symlink_hops == 0:
+            # This walk checked every folder above the pin, and checked more on
+            # each than ``_walk_verified_parent`` does, so it stands for that
+            # walk's folders above the pin as well (never the other way round).
+            # A SQLite connect makes this walk and then the files' walk: once
+            # the window had run out it went from the drive root twice.
+            _pinned_directory_walks[pinned[0]] = (pinned[2], started)
+            _pinned_ancestors[pinned[0]] = (pinned[2], started)
         return PrivatePathResult(
             selected,
             PrivatePathStatus.TRUSTED_DIRECTORY,

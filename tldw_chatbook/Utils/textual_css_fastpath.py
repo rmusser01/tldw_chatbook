@@ -79,6 +79,20 @@ ordered candidates for identical live subject/ancestor names. It retains no
 nodes or computed styles. Class/id/ancestry changes alter the key; stylesheet
 reparsing replaces the cache. Upstream still matches pseudo-classes and order,
 resolves values, and processes recursive component styles on every call.
+
+Widget searches (TASK-40608, 2026-11-26)
+----------------------------------------
+
+``textual.css.match.match`` builds ``node.css_path_nodes`` -- every ancestor,
+root first -- for each node a search tests. ``DOMQuery`` tests every widget
+under its root, so one ``screen.query("#some-id")`` on the Console (558
+widgets) followed about 7,000 parent links and took 8 ms; one approved-edit
+turn made 312 searches for 0.46 s of the UI thread (exact, by the thread's
+cycle counter). A selector with no ancestry can only succeed on the node
+itself -- the fact ``_check_subject_pseudo_classes`` already relies on -- so
+``_match_on_subject`` runs those checks on the node alone and delegates every
+other shape to upstream. ``Tests/Performance/test_dom_query_subject_match.py``
+compares both on every node and pins the upstream shape.
 """
 
 from __future__ import annotations
@@ -86,12 +100,14 @@ from __future__ import annotations
 from collections import OrderedDict
 from typing import Any
 
+from textual import dom
+from textual.css import query as css_query
 from textual.css import stylesheet
 from textual.css.match import _check_selectors as _upstream_check_selectors
 from textual.css.model import CombinatorType, Selector
 from textual.css.stylesheet import Stylesheet
 
-__all__ = ["install_stylesheet_fastpath", "is_installed"]
+__all__ = ["install_dispatch_fastpath_guarded", "install_stylesheet_fastpath", "is_installed"]
 
 #: Marks the patched callable so installation is idempotent and detectable.
 _MARKER = "_tldw_ordered_candidate_fastpath"
@@ -267,15 +283,133 @@ def _check_subject_pseudo_classes(
     return _upstream_check_selectors(selectors, css_path_nodes)
 
 
+def _match_on_subject(selector_sets: Any, node: Any) -> bool:
+    """Textual's ``match`` for widget searches, without needless ancestor lists.
+
+    A single selector or SAME/zero-advance compound can only succeed on the
+    subject (the shapes and the reasoning are ``_check_subject_pseudo_classes``'s),
+    so its original checks run on the node alone. Any other shape gets the
+    node's ancestor list and upstream's matcher, as before. Nothing is cached.
+
+    Args:
+        selector_sets: The parsed alternatives of one selector.
+        node: The node a search is testing.
+
+    Returns:
+        Whether the node matches any alternative, exactly as upstream answers.
+    """
+    for selector_set in selector_sets:
+        selectors = selector_set.selectors
+        if len(selectors) == 1 and selectors[0].combinator == CombinatorType.DESCENDENT:
+            if selectors[0].check(node):
+                return True
+        elif (
+            selectors
+            and selectors[0].combinator == CombinatorType.DESCENDENT
+            and selectors[0].advance == 0
+            and all(
+                selector.combinator == CombinatorType.SAME and previous.advance == 0
+                for previous, selector in zip(selectors, selectors[1:])
+            )
+        ):
+            if all(selector.check(node) for selector in selectors):
+                return True
+        elif _upstream_check_selectors(selectors, node.css_path_nodes):
+            return True
+    return False
+
+
+#: The Textual release ``_match_on_subject`` was compared with upstream on.
+MATCH_DERIVED_FROM_TEXTUAL = "8.2.8"
+
+
+def _textual_release() -> str:
+    """The release of the Textual that is imported, or ``""`` when that cannot be shown.
+
+    The metadata and the package are each found on ``sys.path`` on their own,
+    so the metadata is trusted only when it describes the folder the package
+    was imported from, and only when it is the one set of metadata beside
+    that folder (a ``--target`` upgrade leaves two, and both cannot describe
+    one package). An editable install of Textual, a checkout
+    on ``PYTHONPATH`` and a build without Textual's distribution metadata all
+    give ``""``: no fast path is installed and upstream's code runs. Code
+    edited in place under unchanged metadata is out of reach of this check;
+    the source pins in the tests cover that.
+    """
+    try:
+        import os
+        from importlib.metadata import distribution, distributions
+
+        import textual
+
+        found = distribution("textual")
+        described = os.path.realpath(str(found.locate_file("textual")))
+        imported = os.path.realpath(os.path.dirname(str(textual.__file__)))
+        if os.path.normcase(described) != os.path.normcase(imported):
+            return ""
+        if len(list(distributions(name="textual", path=[os.path.dirname(imported)]))) != 1:
+            return ""
+        return found.version
+    except Exception:  # noqa: BLE001 - unknown release: keep upstream's code
+        return ""
+
+
+#: Fast paths already named in the log as left out, so each is named once.
+_left_out: set[str] = set()
+
+
+def _report_left_out(what: str, why: str) -> None:
+    """Say once in the log that a fast path was left out (upstream's code runs instead)."""
+    if what in _left_out:
+        return
+    _left_out.add(what)
+    try:
+        import logging
+
+        logging.getLogger(__name__).warning("Textual fast path not installed (%s): %s", what, why)
+    except Exception:  # noqa: BLE001 - a log line must never stop the app starting
+        pass
+
+
+def install_dispatch_fastpath_guarded() -> bool:
+    """Install the message-pump fast paths for the app. Never raises.
+
+    The module is imported here, when the app object is created, and not with
+    the app (ADR-097). A fast path that cannot be installed must never stop
+    the app starting: upstream then stays in place, and the log says so.
+
+    Returns:
+        ``True`` if this call installed them.
+    """
+    try:
+        from . import textual_dispatch_fastpath as dispatch
+
+        installed = dispatch.install_dispatch_fastpath()
+        if not installed and not dispatch.is_installed():
+            _report_left_out("message dispatch", "not derived from the Textual in use")
+        return installed
+    except Exception as error:  # noqa: BLE001 - see the docstring
+        _report_left_out("message dispatch", type(error).__name__)
+        return False
+
+
 def install_stylesheet_fastpath() -> bool:
-    """Install the fast path on ``Stylesheet.apply``. Idempotent.
+    """Install the fast paths on ``Stylesheet.apply`` and widget searches. Idempotent.
 
     Returns:
         ``True`` if this call installed the patch, ``False`` if it was already
         installed by an earlier call.
     """
-    # Patch only stylesheet resolution; DOM query matching stays upstream.
     stylesheet._check_selectors = _check_subject_pseudo_classes
+    # Widget searches (``query``, ``query_one``) keep upstream's answers; only
+    # the ancestor list built for every tested node is skipped where it cannot
+    # matter. Message-handler and focus-chain matching stay upstream. Its
+    # equivalence was shown for one Textual release (TASK-40608), so it is
+    # installed on that release only; elsewhere upstream's matcher stays.
+    if _textual_release() == MATCH_DERIVED_FROM_TEXTUAL:
+        css_query.match = dom.match = _match_on_subject
+    else:
+        _report_left_out("widget search", "not derived from the Textual in use")
     upstream = Stylesheet.apply
     if getattr(upstream, _MARKER, False):
         return False

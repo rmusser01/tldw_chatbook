@@ -70,7 +70,13 @@ class HookReviewRow:
 
 @dataclass(frozen=True, slots=True)
 class HookReviewSnapshot:
-    """Detached review presentation; no authority is derived from this object."""
+    """Detached review state of one full read.
+
+    The review screen presents it. One kept under the reuse rule
+    (``HookPermissions._reused_read``) is also what a Windows tool call's
+    hook selection and refusal are decided from until a stamp moves; nothing
+    else derives authority from this object.
+    """
 
     config: config.HookConfigSnapshot
     rows: tuple[HookReviewRow, ...]
@@ -130,28 +136,46 @@ def default_hook_permissions_path() -> Path:
     return Path(config.get_user_data_dir()) / "hook_permissions.json"
 
 
-#: A visit snapshot is kept only once both hook files' last change is this
-#: old (storage_admission's _EVIDENCE_SETTLE_NS): a same-size edit inside one
+#: A full read is kept for reuse (by a Console visit, and on Windows by a tool
+#: call) only once both hook files' last change is this old
+#: (storage_admission's _EVIDENCE_SETTLE_NS): a same-size edit inside one
 #: coarse timestamp tick leaves an identical stamp.
 _VISIT_SETTLE_NS = 1_000_000_000
+#: Events fired around one tool call; only these may reuse a kept full read
+#: (TASK-40608). ``UserPromptSubmit`` is Send and always reads in full.
+_TOOL_CALL_EVENTS = frozenset({"PreToolUse", "PostToolUse"})
+#: Whether a tool call may reuse a kept full read. Windows only: there the
+#: full read cost about 0.2 s per tool call. POSIX runs the full read on every
+#: tool call and keeps nothing from it, as before TASK-40608.
+_TOOL_CALL_REUSE = os.name == "nt"
 
 
-def _file_stamp(path: Path) -> tuple[int, int, int, int, int, int] | None:
-    """A file's type, identity, size and change times, without following links.
+def _file_stamp(path: Path) -> tuple[int, int, int, int, int, int, int] | None:
+    """A file's type, permissions, identity, size, change times and owner.
+
+    Taken with the checked stat (``Utils.platform_files``), never following a
+    link. On Windows that stat is what reads the owner and the permissions
+    and reports the change time; the standard ``os.lstat`` there has no
+    owner, a fixed mode and the creation time in ``st_ctime_ns``, so a
+    same-size rewrite that put the modified time back left an equal stamp.
+    On POSIX the checked stat is ``os.stat``.
 
     Args:
         path: The file to observe.
 
     Returns:
-        ``(st_mode, st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns)`` of the
-        entry itself (so a symlink swapped in is a different stamp), or
-        ``None`` when it is absent.
+        ``(st_mode, st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns,
+        st_uid)`` of the entry itself (so a symlink swapped in is a different
+        stamp), or ``None`` when it is absent.
 
     Raises:
         OSError: The file could not be observed for another reason.
+        ValueError: The checked stat refused the path's shape (Windows).
     """
+    from tldw_chatbook.Utils.platform_files import os as checked_os
+
     try:
-        info = os.lstat(path)
+        info = checked_os.stat(path, follow_symlinks=False)
     except FileNotFoundError:
         return None
     return (
@@ -161,6 +185,7 @@ def _file_stamp(path: Path) -> tuple[int, int, int, int, int, int] | None:
         info.st_size,
         info.st_mtime_ns,
         info.st_ctime_ns,
+        info.st_uid,
     )
 
 
@@ -540,8 +565,9 @@ class HookPermissions:
             store_path: The hook permission store.
 
         Returns:
-            First, both files' type, identity and change times taken
-            without following links (``None`` for a missing file); the
+            First, both files' type, permissions, owner, identity, size and
+            change times taken with the checked stat without following links
+            (``_file_stamp``; ``None`` for a missing file); the
             config selection (the effective config path as well as the
             loaded source), generation and the environment that selects the
             data root; the no-follow posture of both lock files and of every
@@ -549,9 +575,15 @@ class HookPermissions:
             unsafe one); the storage admission epoch and the serving state of
             its native holds; and last, the in-memory sealing, refresh and
             closed state the snapshot also reflects (``_memory_state()``).
-            Admission records other processes keep on disk are not mirrored:
-            no authority derives from a visit snapshot, and Send and review
-            always run the full read.
+            Admission records other processes keep on disk are not mirrored.
+            On Windows a tool call selects its hooks from a read kept under
+            this stamp (``targets``), so the stamp is what that authority
+            rests on between full reads; Send and review always run the full
+            read.
+
+        Raises:
+            OSError: A file, lock or folder could not be observed.
+            ValueError: The checked stat refused a path's shape (Windows).
         """
         from tldw_chatbook.Backup_Recovery import bootstrap, storage_admission
 
@@ -605,6 +637,25 @@ class HookPermissions:
         Returns:
             The current review state.
         """
+        reused = self._reused_read()
+        if reused is not None:
+            return reused[0]
+        before = self._stamp_before_read()
+        snapshot = self.snapshot()
+        self._keep_read_for_reuse(snapshot, before)
+        return snapshot
+
+    def _reused_read(
+        self,
+    ) -> tuple[HookReviewSnapshot, tuple[HookTarget, ...]] | None:
+        """The last kept full read and its targets while nothing it read moved.
+
+        Returns:
+            The published snapshot with the targets published atomically with
+            it, or ``None`` when a full read is needed: nothing is kept, a
+            maintenance pause is on (the full read reports it), a stamp cannot
+            be taken, or any stamp differs from the one kept with that read.
+        """
         from tldw_chatbook.Backup_Recovery import storage_admission
 
         with self._cache_lock:
@@ -612,22 +663,29 @@ class HookPermissions:
             published = self._published
         # A maintenance pause refuses the full read; show what it reports.
         paused = storage_admission._pause is not None
-        if reusable is not None and reusable[0] is published and not paused:
-            try:
-                stamp = self._visit_stamp(
-                    published.config.config_path, published.store_path
-                )
-            except OSError:
-                stamp = None
-            if stamp is not None and stamp == reusable[1]:
-                # Re-read under the lock sealing takes: a hook sealed while
-                # the probes ran is never served as approved.
-                with self._cache_lock:
-                    if (
-                        self._visit_reuse is reusable
-                        and self._memory_state() == stamp[-1]
-                    ):
-                        return published
+        if reusable is None or reusable[0] is not published or paused:
+            return None
+        try:
+            stamp = self._visit_stamp(
+                published.config.config_path, published.store_path
+            )
+        except Exception:  # noqa: BLE001 - any doubt about the stamp: full read
+            return None
+        if stamp != reusable[1]:
+            return None
+        # Re-read under the lock sealing takes: a hook sealed while the
+        # probes ran is never served as approved.
+        with self._cache_lock:
+            if (
+                self._visit_reuse is reusable
+                and self._published is published
+                and self._memory_state() == stamp[-1]
+            ):
+                return published, self._published_targets
+        return None
+
+    def _stamp_before_read(self) -> tuple | None:
+        """The stamp to compare with the one taken after a full read."""
         try:
             # Validated as locked_hooks_config_snapshot validates it, before any
             # metadata probe touches the environment-selected path.
@@ -637,27 +695,38 @@ class HookPermissions:
                 probe_existing=False,
                 reject_shell_metacharacters=False,
             )
-            before = self._visit_stamp(selected, default_hook_permissions_path())
-        except (OSError, ValueError, RecoveryRequired):
-            before = None
-        snapshot = self.snapshot()
+            return self._visit_stamp(selected, default_hook_permissions_path())
+        except Exception:  # noqa: BLE001 - no stamp: the read is not kept
+            return None
+
+    def _keep_read_for_reuse(
+        self, snapshot: HookReviewSnapshot, before: tuple | None
+    ) -> None:
+        """Keep a full read for reuse only when nothing moved while it ran.
+
+        Never raises: this is bookkeeping after a read that already passed,
+        and a stamp that cannot be taken only means the read is not kept.
+
+        Args:
+            snapshot: What the full read returned.
+            before: ``_stamp_before_read()`` taken before that read.
+        """
         try:
             after = self._visit_stamp(snapshot.config.config_path, snapshot.store_path)
-        except OSError:
-            after = None
-        settled = time.time_ns() - _VISIT_SETTLE_NS
-        keep = (
-            after is not None
-            and after == before
-            and all(
-                stamp is None or max(stamp[4], stamp[5]) <= settled
-                for stamp in after[0]
+            settled = time.time_ns() - _VISIT_SETTLE_NS
+            keep = (
+                before is not None
+                and after == before
+                and all(
+                    stamp is None or max(stamp[4], stamp[5]) <= settled
+                    for stamp in after[0]
+                )
+                and not any(row.state == "recovery" for row in snapshot.rows)
             )
-            and not any(row.state == "recovery" for row in snapshot.rows)
-        )
+        except Exception:  # noqa: BLE001 - any doubt about the stamp: keep nothing
+            after, keep = None, False
         with self._cache_lock:
             self._visit_reuse = (snapshot, after) if keep else None
-        return snapshot
 
     def snapshot(self) -> HookReviewSnapshot:
         """Reconcile the current saved section and return review state."""
@@ -1192,12 +1261,35 @@ class HookPermissions:
         )
 
     def targets(self, event: str, tool_name: str | None) -> tuple[HookTarget, ...]:
-        """Read authority off-thread; never drop a pending guard silently."""
+        """Read authority off-thread; never drop a pending guard silently.
+
+        TASK-40608 (owner decision 2026-11-21), Windows only
+        (``_TOOL_CALL_REUSE``): every tool call ran the full read, two
+        interprocess file locks and two file reads, even with no hook
+        configured: about 0.2 s per tool call inside a turn. A tool call now
+        reuses the last full read under the visit snapshot's rule (stamps
+        equal before and after that read, both files settled, and still equal
+        now); anything else, including a stamp that fails in any way, runs
+        the full read. A kept read refuses a tool call exactly as the full
+        read would (``_select``). Send (``authority_read``) and review
+        (``snapshot``) always run the full read. On POSIX every event runs
+        the full read and keeps nothing from it.
+        """
         try:
+            reusing = _TOOL_CALL_REUSE
+            reused = (
+                self._reused_read() if reusing and event in _TOOL_CALL_EVENTS else None
+            )
+            if reused is not None:
+                return self._select(reused[0], reused[1], event, tool_name)
+            before = self._stamp_before_read() if reusing else None
             with self._current() as (snapshot, _state, _precondition):
                 with self._cache_lock:
                     targets = self._published_targets
-                return self._select(snapshot, targets, event, tool_name)
+                selected = self._select(snapshot, targets, event, tool_name)
+            if reusing:
+                self._keep_read_for_reuse(snapshot, before)
+            return selected
         except HookLaunchRefused:
             raise
         except (OSError, ValueError, RecoveryRequired):

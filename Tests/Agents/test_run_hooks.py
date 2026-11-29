@@ -1132,10 +1132,22 @@ class TestEngineHardening:
 
         marker = tmp_path / "pid"
         code = f"import pathlib,os,time;pathlib.Path({str(marker)!r}).write_text(str(os.getpid()));time.sleep(30)"
-        eng = _engine(HookSpec("PreToolUse", (sys.executable, "-c", code), timeout_s=2))
+        # The hook's own timeout is far above the allowance below, so only
+        # close() can end the fire inside it.
+        eng = _engine(HookSpec("PreToolUse", (sys.executable, "-c", code), timeout_s=30))
+        # What the engine promises after close(): the owner sees it within
+        # 50 ms, kills the process tree (on Windows through taskkill, which
+        # `_kill_process_group` itself gives 1 s) and reaps within
+        # HOOK_POST_KILL_REAP_TIMEOUT_S. One second for all of that was less
+        # than the kill's own bound: with this test starved of processor time
+        # the fire returned over a second after close() (up to 2.1 s), on dev
+        # as on the branch that measured it, and Windows CI failed here
+        # (TASK-40608).
+        allowance_s = 0.05 + 1.0 + run_hooks.HOOK_POST_KILL_REAP_TIMEOUT_S + 1.0
         with ThreadPoolExecutor(max_workers=1) as executor:
             future = executor.submit(eng.fire, "PreToolUse", session_id="s")
-            deadline = time.monotonic() + 2
+            # Starting the hook's process took up to 2.1 s in those runs.
+            deadline = time.monotonic() + 10
             while not marker.exists() and time.monotonic() < deadline:
                 time.sleep(0.01)
             assert marker.exists()
@@ -1144,7 +1156,7 @@ class TestEngineHardening:
             start = time.monotonic()
             close()
             assert time.monotonic() - start < 0.2
-            assert future.result(timeout=1).blocked
+            assert future.result(timeout=allowance_s).blocked
             assert eng.fire("PreToolUse", session_id="s").blocked
             close()
         assert not psutil.pid_exists(int(marker.read_text()))

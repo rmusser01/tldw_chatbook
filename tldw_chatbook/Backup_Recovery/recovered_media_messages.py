@@ -13,7 +13,7 @@ from loguru import logger
 from tldw_chatbook.Utils.platform_files import os
 
 from . import bootstrap, recovered_media
-from .generation_witnesses import _witnesses
+from .generation_witnesses import _witnesses_now as _witnesses
 from .profile_paths import database_path, lexical_path, user_data_dir
 from .storage_admission import _read_recovery_file, acquire_storage
 

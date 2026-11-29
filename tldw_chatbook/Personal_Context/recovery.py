@@ -247,7 +247,7 @@ def _published_owners(witness) -> frozenset[str] | None:
 
 def _restore_reviews(db_path: Path, *, approve: bool) -> tuple[str, ...]:
     from tldw_chatbook.Backup_Recovery.activation import ActivationStore
-    from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses
+    from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses_now as _witnesses
     from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
 
     states = []

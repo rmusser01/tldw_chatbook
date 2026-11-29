@@ -1111,3 +1111,145 @@ async def test_activity_projection_during_child_composition_eventually_renders(
         assert "Question answered" in str(
             disclosure.detail_stack.children[0].renderable
         )
+
+
+@pytest.mark.asyncio
+async def test_a_running_tools_elapsed_time_is_never_left_clipped(monkeypatch) -> None:
+    """TASK-40608: a running tool's status grows when its elapsed time does.
+
+    A tool row's status is as wide as its text. The 0.1 s elapsed tick writes
+    the new text without a layout, and it used to rely on the next transcript
+    reconcile to lay the row out again. The reconcile now skips copy the row
+    already shows, which is exactly what the tick just wrote, so past 10 s the
+    status kept its old width and showed ``10.…`` for the rest of the run.
+    """
+    from tldw_chatbook.Widgets.Console import console_assistant_turn as module
+
+    clock = [100.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+    running = ConsoleActivityPresentation(
+        "tool",
+        "fs_read",
+        "running",
+        call_id="read-1",
+        arguments="{}",
+        started_at_monotonic=90.06,
+    )
+    disclosure = ConsoleActivityDisclosure(
+        "slow", "fs_read", "running", tool_presentation=running
+    )
+    # The app's own stylesheet: the status of a tool row is as wide as its text.
+    app = StyledActivityHarness(disclosure)
+
+    def reconcile() -> None:
+        disclosure.sync_activity(
+            "fs_read",
+            "running",
+            expanded=False,
+            selected=False,
+            tool_presentation=running,
+        )
+
+    async with app.run_test(size=(100, 20)) as pilot:
+        reconcile()
+        await pilot.pause()
+        status = disclosure.header.status_widget
+        assert status.content.plain.endswith("9.9s")
+        before = status.size.width
+
+        clock[0] = 100.08  # 10.02 s: the text is one cell longer
+        disclosure.header._tick_raw_cli_elapsed()  # the 0.1 s timer
+        reconcile()  # the 0.2 s reconcile: the same text the tick wrote
+        await pilot.pause()
+
+        assert status.content.plain.endswith("10.0s")
+        assert status.size.width == before + 1, "the status kept its old width"
+
+        clock[0] = 100.28  # the same length: a repaint is enough
+        layouts: list[bool] = []
+        update = Static.update
+
+        def recorded(widget, *args, layout=True, **kwargs):
+            layouts.append(layout)
+            return update(widget, *args, layout=layout, **kwargs)
+
+        monkeypatch.setattr(Static, "update", recorded)
+        disclosure.header._tick_raw_cli_elapsed()
+        assert layouts == [False], "a tick that keeps the text's length asked for a layout"
+        monkeypatch.setattr(Static, "update", update)
+
+
+@pytest.mark.asyncio
+async def test_reapplying_unchanged_activity_copy_updates_no_widget(monkeypatch) -> None:
+    """TASK-40608: every transcript reconcile re-applies each activity row.
+
+    ``Static.update`` asks for a whole-screen layout even when handed the copy
+    it already shows, so an unchanged row must update nothing; each changed
+    part updates only its own widget.
+    """
+    from dataclasses import replace
+
+    tool = ConsoleActivityPresentation(
+        "tool",
+        "fs_read",
+        "success",
+        call_id="read-1",
+        arguments="{}",
+        result_preview="first line",
+        elapsed_seconds=1.0,
+    )
+    disclosure = ConsoleActivityDisclosure(
+        "steady", "fs_read", "success", tool_presentation=tool
+    )
+    app = ActivityHarness(disclosure)
+
+    def apply(label: str = "fs_read", presentation=tool) -> None:
+        disclosure.sync_activity(
+            label,
+            "success",
+            expanded=False,
+            selected=False,
+            tool_presentation=presentation,
+        )
+
+    async with app.run_test() as pilot:
+        apply()
+        await pilot.pause()
+        updated: list[Static] = []
+        update = Static.update
+
+        def recorded(widget, *args, **kwargs):
+            updated.append(widget)
+            return update(widget, *args, **kwargs)
+
+        monkeypatch.setattr(Static, "update", recorded)
+
+        apply()
+        assert updated == []
+
+        apply(label="fs_read again")
+        assert updated == [disclosure.header.label_widget]
+        assert disclosure.header.label_widget.content.plain == "fs_read again"
+        updated.clear()
+
+        slower = replace(tool, elapsed_seconds=2.0)
+        apply(label="fs_read again", presentation=slower)
+        assert updated == [disclosure.header.status_widget]
+        assert "2.0s" in disclosure.header.status_widget.content.plain
+        updated.clear()
+
+        apply(
+            label="fs_read again",
+            presentation=replace(slower, result_preview="second line"),
+        )
+        assert updated == [disclosure.preview]
+        assert disclosure.preview.content.plain == "second line"
+        updated.clear()
+
+        # The preview is wrapped to its width: a new width wraps again.
+        disclosure.preview._wrapped = ("second line", 3)
+        apply(
+            label="fs_read again",
+            presentation=replace(slower, result_preview="second line"),
+        )
+        assert updated == [disclosure.preview]

@@ -724,7 +724,7 @@ def _pin_parent(state, anchor):
                 stat.S_IMODE(info.st_mode),
                 info.st_uid,
             )
-            # Complete pathname ancestry must still match AFTER acquisition.
+            # The ancestry must still match AFTER acquisition (Windows: as the evidence window sees it).
             after = storage._derived_before(hold, key)
             valid, _ = storage._derived_reuse(hold, key, after)
             if valid and current == posture:
@@ -755,6 +755,22 @@ def _pin_parent(state, anchor):
     except BaseException:
         close(fd)
         raise
+
+
+def _raw_pause_requested(holds):
+    """Ask every hold natively on every call, on every platform.
+
+    A maintenance request (a backup or restore waiting) must be seen at once
+    by a new operation. Two reuses of a quiet answer were tried on Windows
+    and both withdrawn (TASK-40608): one kept per hold for a second
+    (2026-11-27: the scheduler dispatched due work under a pending native
+    intent, ``Tests/Backup_Recovery/test_scheduler_native_pause_intent.py``),
+    and one slot for the question asked immediately before (2026-11-28: the
+    same holds asked twice within a second still missed a request that
+    arrived in between). The probes cost 26 to 31 native questions a Console
+    turn more than the single slot (counted 2026-11-28).
+    """
+    return _raw_holds_pause_requested(holds)
 
 
 def _raw_holds_pause_requested(holds):
@@ -1157,7 +1173,7 @@ def scope(
             settings_files.preflight(state, route, attempt)
         if route == "theme_export":
             settings_files.check_export_parent(state)
-        if _raw_holds_pause_requested(state.holds):
+        if _raw_pause_requested(state.holds):
             raise bootstrap.RecoveryRequired("storage_locally_paused")
         gate = _participant_state(participant) if participant is not None else None
         with storage._changed:

@@ -102,7 +102,7 @@ SYNC_IDENTITY_CHANGED = "sync_identity_counts_changed"
 def _sync_identity_generations(state_path: Path):
     """Unapproved restored generations binding a sync-identity owner."""
     from tldw_chatbook.Backup_Recovery.activation import ActivationStore
-    from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses
+    from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses_now as _witnesses
     from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
 
     pending = {}

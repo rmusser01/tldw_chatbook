@@ -8,7 +8,8 @@ and ``DetachedFocusGuard`` (TASK-34000.26: a removed widget under focus must
 not swallow the next key).
 The aggregate also selects a resize-capable native Windows driver (TASK-40260),
 and on Windows ``ThreadWorkerContextGuard`` keeps Textual's timer sleeps off the
-default executor (TASK-38462, ``install_windows_timer_sleep``).
+default executor (TASK-38462, ``install_windows_timer_sleep``) and asks Windows
+not to power-throttle the app (TASK-40608, ``opt_out_of_windows_power_throttling``).
 It tracks clipboard write intent so older asynchronous copies cannot publish
 over a later user copy (TASK-37300).
 They share a module so a new App-level guard costs neither another ``app.py``
@@ -64,8 +65,12 @@ eating unknown errors. The pinned reproduction test breaks alongside it.
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextvars
+import os
+import queue
 import sys
+import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from types import FrameType
@@ -89,6 +94,7 @@ __all__ = [
     "UserInputTap",
     "install_windows_timer_sleep",
     "match_selection_begin_container_crash",
+    "opt_out_of_windows_power_throttling",
 ]
 
 
@@ -169,8 +175,100 @@ class TextSelectionCrashGuard:
             )
 
 
+class _MostRecentIdleFirst:
+    """A thread pool's work queue: items oldest first, idle threads newest first.
+
+    ``queue.SimpleQueue`` wakes whichever idle thread its lock picks, so work
+    done one piece after another moves from thread to thread (three threads
+    took turns in a pool of six idle ones; a Console turn used a dozen), and
+    whatever a thread keeps for itself is built once per thread: above all a
+    SQLite connection to each store (TASK-40608: one Console turn opened 21
+    connections that way). Here the thread that went idle last takes the next
+    item, so that work stays on the threads already warm. A burst still
+    spreads over as many threads as it needs, and items are still served in
+    the order they were put.
+
+    Nothing here holds a lock: every step is one atomic operation of a deque
+    or a list. ``ThreadPoolExecutor`` calls ``put`` from a weak-reference
+    callback, which may run at any point of another ``put`` or ``get`` on the
+    same thread, where a lock already held would never be released.
+    """
+
+    def __init__(self) -> None:
+        self._items: collections.deque[Any] = collections.deque()
+        #: One held lock per sleeping thread; the one that went idle last is last.
+        self._idle: list[Any] = []
+
+    def put(self, item: Any) -> None:
+        """Queue ``item`` and wake the thread that went idle last, if one sleeps."""
+        self._items.append(item)
+        self._wake()
+
+    def _wake(self) -> None:
+        try:
+            self._idle.pop().release()
+        except IndexError:
+            pass
+
+    def get(self, block: bool = True) -> Any:
+        """Take the oldest item; with ``block``, sleep until one is put.
+
+        Raises:
+            queue.Empty: Nothing is queued and ``block`` is false.
+        """
+        try:
+            return self._items.popleft()
+        except IndexError:
+            if not block:
+                raise queue.Empty from None
+        gate = threading.Lock()
+        gate.acquire()
+        while True:
+            self._idle.append(gate)
+            try:
+                # A put between the look above and going idle saw no sleeper.
+                item = self._items.popleft()
+            except IndexError:
+                gate.acquire()  # Sleep until a put releases this gate.
+                try:
+                    return self._items.popleft()
+                except IndexError:
+                    continue  # Another thread took it first: go idle again.
+            try:
+                self._idle.remove(gate)
+            except ValueError:
+                # A put chose this thread for its item meanwhile: pass that on.
+                self._wake()
+            return item
+
+    def get_nowait(self) -> Any:
+        """``get`` without sleeping."""
+        return self.get(block=False)
+
+    def qsize(self) -> int:
+        """Items queued and not yet taken."""
+        return len(self._items)
+
+    def empty(self) -> bool:
+        """Whether nothing is queued."""
+        return not self._items
+
+
 class FreshContextExecutor(ThreadPoolExecutor):
-    """A ThreadPoolExecutor whose jobs never share a ``contextvars`` context."""
+    """A ThreadPoolExecutor whose jobs never share a ``contextvars`` context.
+
+    Its most recently idle thread takes the next job (``_MostRecentIdleFirst``).
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # ponytail: ``_work_queue`` is CPython's private name (3.12 to 3.14: a
+        # ``queue.SimpleQueue`` that ``submit``, the workers and ``shutdown``
+        # share). Any other shape keeps the stock queue, and
+        # Tests/App/test_thread_pool_reuses_warm_threads.py then fails, so an
+        # upgrade cannot drop this unnoticed.
+        if type(self._work_queue) is queue.SimpleQueue and not self._threads:
+            self._work_queue = _MostRecentIdleFirst()
 
     def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future:
         """Schedule ``fn(*args, **kwargs)`` in a new, empty ``contextvars`` context.
@@ -244,6 +342,84 @@ def install_windows_timer_sleep() -> None:
     textual_timer.sleep = _windows_timer_sleep
 
 
+#: Turns :func:`opt_out_of_windows_power_throttling` on (``1``) or off (``0``).
+POWER_THROTTLING_ENVIRONMENT_VARIABLE = "TLDW_POWER_THROTTLING_OPT_OUT"
+#: ``ProcessPowerThrottling`` in ``PROCESS_INFORMATION_CLASS``.
+_PROCESS_POWER_THROTTLING = 4
+#: ``PROCESS_POWER_THROTTLING_STATE``: version 1; the control mask names the
+#: policy this call decides (0x1, execution speed); the state mask is clear,
+#: which switches that policy off for the process.
+_NOT_THROTTLED = (1, 0x1, 0)
+
+
+def _is_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def _set_process_information(information_class: int, payload: bytes) -> bool:
+    """``SetProcessInformation`` for this process; True when Windows accepted it."""
+    import ctypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.SetProcessInformation.argtypes = (
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint32,
+    )
+    kernel.SetProcessInformation.restype = ctypes.c_int
+    return bool(
+        kernel.SetProcessInformation(
+            kernel.GetCurrentProcess(), information_class, payload, len(payload)
+        )
+    )
+
+
+def opt_out_of_windows_power_throttling() -> bool:
+    """Ask Windows not to slow this process down as background work (TASK-40608).
+
+    Windows 10 and later power-throttle a process they take for background
+    work, and on a CPU with performance and efficiency cores that means the
+    efficiency cores. Measured on 2026-11-28 (i5-14500, Windows 10 22H2, quiet
+    machine): every one of the 250 marks of two Console turns was made on an
+    efficiency core, and the turns took 4.4 and 5.8 s. With this request made
+    by the app's own process 228 of 250 were on performance cores and the turns
+    took 2.2 and 2.6 s. Above Normal priority changed nothing.
+
+    The request is the documented one for work a person is waiting for:
+    ``SetProcessInformation(ProcessPowerThrottling)`` with the execution-speed
+    control bit set and its state bit clear. It pins the process to nothing and
+    raises no priority: the scheduler still chooses the cores. A child process
+    does not inherit it.
+
+    On by default; off under pytest (``PYTEST_CURRENT_TEST``, the gate of the
+    idle heap re-freeze and the screen pre-import: how a test runner's process
+    is scheduled is the runner's business);
+    ``TLDW_POWER_THROTTLING_OPT_OUT`` decides either way when set.
+
+    Returns:
+        True when Windows accepted the request. False on another platform,
+        when switched off, and when Windows refused or lacks the call; the
+        process is then scheduled as before. Never raises.
+    """
+    switch = os.environ.get(POWER_THROTTLING_ENVIRONMENT_VARIABLE)
+    wanted = (
+        "PYTEST_CURRENT_TEST" not in os.environ
+        if switch is None
+        else switch.strip().lower() not in ("", "0", "false", "no")
+    )
+    if not wanted or not _is_windows():
+        return False
+    try:
+        return _set_process_information(
+            _PROCESS_POWER_THROTTLING,
+            b"".join(part.to_bytes(4, "little") for part in _NOT_THROTTLED),
+        )
+    except Exception:  # noqa: BLE001 - a scheduling request must never stop the app
+        return False
+
+
 class ThreadWorkerContextGuard:
     """App mixin: stop thread workers pinning departed screens (TASK-33264).
 
@@ -263,7 +439,8 @@ class ThreadWorkerContextGuard:
     is unaffected: it already submits a ``Context.run`` partial carrying the
     caller's copied context. ``Load`` is the first event an App dispatches on
     its running loop, before any screen can start a worker -- or a timer, so
-    it also installs the Windows timer sleep that keeps timers off this pool.
+    it also installs the Windows timer sleep that keeps timers off this pool,
+    and first of all asks Windows not to power-throttle the process.
     """
 
     def on_load(self) -> None:
@@ -274,6 +451,7 @@ class ThreadWorkerContextGuard:
         a host's, a test fixture's or an earlier app's pool would otherwise
         keep its threads (Qodo, #2897).
         """
+        opt_out_of_windows_power_throttling()
         install_windows_timer_sleep()
         loop = asyncio.get_running_loop()
         previous = getattr(loop, "_default_executor", None)

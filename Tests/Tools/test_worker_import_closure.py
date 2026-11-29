@@ -102,3 +102,113 @@ def test_worker_import_closure_is_stdlib_only() -> None:
     )
 
     assert completed.returncode == 0, completed.stderr.decode(errors="replace")
+
+
+def test_a_validated_path_in_the_running_worker_keeps_the_closure_stdlib_only(tmp_path) -> None:
+    """TASK-40608: serving a request must not load what importing the worker avoids.
+
+    The gate above covers importing the worker. Each worker then serves one
+    request, and its first path validation used to fetch loguru's logger and
+    record metrics: 106 modules (loguru, psutil, asyncio, multiprocessing, ssl)
+    loaded on every local tool call, most of the call's time. The probe runs
+    the real choke point, ``resolve_workspace_path``, after importing the
+    worker as a fresh worker process has, and applies the same allowlist to
+    what the validation loaded, with the metrics module added to the refused
+    names.
+    """
+    (tmp_path / "notes.txt").write_text("x", encoding="utf-8")
+    probe = textwrap.dedent(
+        f"""
+        import sys
+        sys.path.insert(0, {str(_REPOSITORY_ROOT)!r})
+        import tldw_chatbook.Tools.workspace_tool_worker  # noqa: F401
+        from tldw_chatbook.Tools.local_tool_impls import resolve_workspace_path
+        from tldw_chatbook.Utils.sensitive_paths import SensitivePathContext
+        baseline = frozenset(sys.modules)
+        from pathlib import Path
+        root = Path(sys.argv[1])
+        # The parent sends the worker its deny set; an empty one keeps the probe
+        # off this machine's real configuration.
+        context = SensitivePathContext((), (), (), None, ())
+        resolved = resolve_workspace_path("notes.txt", root, intent="read", context=context)
+        assert resolved.name == "notes.txt", resolved
+        stdlib = sys.stdlib_module_names
+        pulled = sorted(set(sys.modules) - baseline)
+        offenders = sorted(
+            name
+            for name in pulled
+            if name.split(".")[0] not in stdlib
+            and not (name.split(".")[0] == "tldw_chatbook" and ".Metrics" not in name)
+        )
+        print("PULLED: " + ", ".join(offenders))
+        """
+    )
+
+    completed = subprocess.run(
+        [sys.executable, "-I", "-c", probe, str(tmp_path)],
+        capture_output=True,
+        timeout=120,
+        env=_probe_environment(),
+    )
+    assert completed.returncode == 0, completed.stderr.decode(errors="replace")
+    pulled = completed.stdout.decode(errors="replace").strip().splitlines()[-1]
+    assert pulled == "PULLED:", "one validation in the worker loaded third-party or metrics modules"
+
+
+def test_a_request_served_by_the_worker_keeps_the_closure_stdlib_only(tmp_path) -> None:
+    """TASK-40608: a whole served request loads nothing outside the allowlist.
+
+    The probe above calls the path choke point directly. This one hands the
+    worker's own entry point (``run_workspace_worker``) the request the real
+    executor builds for an ``fs_read``, so pinning the root, the dispatcher
+    and the read itself are all inside the measured part.
+    """
+    from tldw_chatbook.Tools.workspace_tool_executor import WorkspaceToolExecutor
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "notes.txt").write_text("served text", encoding="utf-8")
+    request = tmp_path / "request.bin"
+    request.write_bytes(
+        WorkspaceToolExecutor(workspace)
+        ._build_request("fs_read", {"path": "notes.txt"}, intent="read")
+        .to_bytes()
+    )
+    probe = textwrap.dedent(
+        f"""
+        import sys
+        sys.path.insert(0, {str(_REPOSITORY_ROOT)!r})
+        import tldw_chatbook.Tools.workspace_tool_worker as worker
+        import io
+        import json
+        from pathlib import Path
+        baseline = frozenset(sys.modules)
+        output = io.BytesIO()
+        code = worker.run_workspace_worker(
+            io.BytesIO(Path(sys.argv[1]).read_bytes()), output, io.BytesIO()
+        )
+        frames = [json.loads(line) for line in output.getvalue().splitlines() if line.strip()]
+        assert code == 0 and frames, (code, output.getvalue()[:400])
+        final = frames[-1]
+        assert final["outcome"] == "success" and "served text" in final["result"], final
+        stdlib = sys.stdlib_module_names
+        pulled = sorted(set(sys.modules) - baseline)
+        offenders = sorted(
+            name
+            for name in pulled
+            if name.split(".")[0] not in stdlib
+            and not (name.split(".")[0] == "tldw_chatbook" and ".Metrics" not in name)
+        )
+        print("PULLED: " + ", ".join(offenders))
+        """
+    )
+
+    completed = subprocess.run(
+        [sys.executable, "-I", "-c", probe, str(request)],
+        capture_output=True,
+        timeout=120,
+        env=_probe_environment(),
+    )
+    assert completed.returncode == 0, completed.stderr.decode(errors="replace")
+    pulled = completed.stdout.decode(errors="replace").strip().splitlines()[-1]
+    assert pulled == "PULLED:", "serving one request loaded third-party or metrics modules"

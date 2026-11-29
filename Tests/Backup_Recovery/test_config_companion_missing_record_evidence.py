@@ -81,8 +81,13 @@ def _companion_record_calls(source):
     # Re-pinned 2026-11-23 (TASK-34100.16.1, ported onto dev b31e3e9241): only
     # RecoveryRequired's docstring changed (it names the path a subclass may
     # carry); _records is untouched.
+    # Re-pinned 2026-11-28 (TASK-40608): the file gained ``_control_snapshot``
+    # and the ``_snapshot_on_windows`` decorator, applied to
+    # ``_control_records`` and ``_registry``. On POSIX, where this test runs,
+    # the decorator returns the function it was given. _records is untouched
+    # and carries no decorator; the code-object comparison below proves it.
     assert hashlib.sha256(defining_source).hexdigest() == (
-        "41eaca635a5e887d305025be1aedb0c641fce4943cf085db748055cca3d46a73"
+        "58537b9c5a39153d6094b9485cfc6462ec7d3ea53bcb2bfddf2ad09355ec99f9"
     )
     assert bootstrap.__spec__.name == bootstrap.__name__
     assert Path(bootstrap.__spec__.origin).resolve() == defining_path

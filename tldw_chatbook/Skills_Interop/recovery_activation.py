@@ -38,7 +38,7 @@ def _digest(value):
 @contextmanager
 def observed(paths, *, retained=None):
     """Use actual native admitted witnesses without importing an owner service."""
-    from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses
+    from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses_now as _witnesses
 
     with ExitStack() as stack:
         witnesses = []

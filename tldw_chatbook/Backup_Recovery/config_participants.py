@@ -89,6 +89,22 @@ def binding(source):
 
 
 def selection(source, route, target):
+    try:
+        return _selection_now(source, route, target)
+    except bootstrap.RecoveryRequired as refusal:
+        # A refusal must come from the disk, never from the default-root
+        # selection ``profile_paths`` keeps for a second on Windows: a root
+        # moved a moment ago made the kept and the fresh selection disagree
+        # here (TASK-40608). Drop it and decide once more. Only the refusal
+        # that compares the selected directory can rest on it.
+        if refusal.args[:1] != (
+            "config_directory_selection_changed",
+        ) or not profile_paths.forget_selected_default_base_data_dir():
+            raise
+        return _selection_now(source, route, target)
+
+
+def _selection_now(source, route, target):
     bound = binding(source)
     if bound is None:
         raise bootstrap.RecoveryRequired("raw_source_not_supported")
@@ -407,7 +423,11 @@ def verified_user_data_directory(source):
         return None
     if source._CONFIG_CACHE_SOURCE != state.selected or source._CONFIG_CACHE is None:
         raise bootstrap.RecoveryRequired("config_directory_selection_unavailable")
-    selected = profile_paths.user_data_dir(source._CONFIG_CACHE)
+    # Both edges of this check read the default-root selection with no
+    # window: a kept selection (``profile_paths``, Windows) would make the
+    # second read repeat the first, and a refusal must not rest on it.
+    with storage.fresh_observation():
+        selected = profile_paths.user_data_dir(source._CONFIG_CACHE)
     associated = False
     owned_parent = False
     for root in state.companion_roots:
@@ -446,7 +466,9 @@ def verified_user_data_directory(source):
             ):
                 raise bootstrap.RecoveryRequired("config_directory_selection_changed")
         # Retain the installed default/fallback ambiguity check at both edges.
-        if profile_paths.user_data_dir(source._CONFIG_CACHE) != selected:
+        with storage.fresh_observation():
+            unchanged = profile_paths.user_data_dir(source._CONFIG_CACHE) == selected
+        if not unchanged:
             raise bootstrap.RecoveryRequired("config_directory_selection_changed")
         raw.check(operation)
         # Creation still belongs to the fully admitted config_data operation.
