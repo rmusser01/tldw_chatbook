@@ -1997,6 +1997,25 @@ A pure move changing *where* code lives must not change the click-latency
 numbers; a checkpoint that drifts is a signal the move was not pure and is
 grounds to stop and investigate before merging, not to update the recipe.
 
+**The media row-open rows (TASK-41761).** After the rail clicks the same run
+opens media rows 0 and 1 in turn, six times each, and leaves the viewer
+between opens. Two columns at the end of the table are new: `paint`, the time
+from the press to the first frame that holds that item's text in the reader,
+and `wrcmp`, every `Widget.recompose` that ran (`recmp` sees only a screen's
+`refresh(recompose=True)`, §26). The lines under the table give each row's
+median without its first open, which pays the one-off costs. The argument
+(`0` or `1`) is the row opened first.
+
+A move must run these rows, as the same order-swapped pair, when it touches
+the row-open path: `handle_library_media_row`, the detail load
+(`_refresh_library_media_detail`) and its arrival projection, the viewer or
+its content body, the reader layout, or the exit back to the list. §26's
+teardown probe and the rail rows never press a media row, so a move judged on
+them alone leaves this path untimed (that is how TASK-36952.3.3 and .3.6
+moved it). Judge it like the rest of the table: `mnt`, `wrcmp`, `recmp` and
+`full` are the verdict, `paint` is the context, and `full` reads 0 here
+because a row open paints by partial update.
+
 **Run it as a PAIR on the same machine, and run the pair TWICE with the tree
 order swapped** (added at the wave-6 close, §21, which was the first close to
 actually do it). "Before" means the isolated baseline worktree the sweep
@@ -7503,7 +7522,8 @@ The freeze metric is the teardown probe's `block` — the longest single
 main-thread stall on a rail-mode switch (`Helper_Scripts/
 library_switch_teardown_probe.py`, the phase-C instrument that hooks
 `Widget.recompose()` directly and `_message_loop_exit` for unmounts, i.e. the
-two things §25's click-probe baseline could not see). Measured by task 4's
+two things §25's click-probe baseline could not see; like that baseline it never
+opens a media row, which §9's row-open rows do). Measured by task 4's
 **definitive probe**: one scratch worktree at a fixed path, `tldw_chatbook/`
 reverted between `7e81ed55d` (base) and `b2ccbca09` (HEAD) so both arms sit at
 the same checkout location per §9, interleaved and order-swapped
