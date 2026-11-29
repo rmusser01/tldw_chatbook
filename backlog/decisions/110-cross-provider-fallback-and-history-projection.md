@@ -136,8 +136,8 @@ provider's protocol** before the fallback request is made.
 - **Fallback composes with retry, not instead of it.** Retry (TASK-25901)
   handles a provider that will recover in seconds. Fallback handles one that
   will not. The chain is only consulted after retries are exhausted or on a
-  terminal credit/quota class. Note (2026-11-28, TASK-34100.5.2; keeps dev's
-  behaviour, owner to confirm): or on `ChatUnreadableReplyError`, a successful
+  terminal credit/quota class. Note (2026-11-28, TASK-34100.5.2; owner
+  approved 2026-11-28): or on `ChatUnreadableReplyError`, a successful
   reply the app could not read. Retry cannot help with it, and until then it
   was a retryable 502 that reached the chain once its retries ran out.
 - **Scope explicitly excluded here:** per-provider model *selection* within the
