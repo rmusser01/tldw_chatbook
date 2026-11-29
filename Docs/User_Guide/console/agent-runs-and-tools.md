@@ -844,10 +844,18 @@ or a `UserPromptSubmit` hook that injects extra context into a turn.
 **Windows: run hooks do not run.** Chatbook starts a hook only where it can
 prove afterwards that the hook's processes are gone, and that proof needs
 POSIX process groups, which Windows does not have. On Windows an approved,
-enabled hook is therefore refused before it starts. A `PreToolUse` hook makes
-every tool call fail with `hook: hook raised; failing closed`; hooks for the
-other events are skipped. The only other sign is a `run-hooks` warning in the
-log. To use tools on Windows, disable your `PreToolUse` hooks.
+enabled hook is therefore refused before it starts, with the reason
+`unsupported_platform`:
+
+- A `PreToolUse` hook makes every tool call fail with
+  `hook: run hooks cannot run on this platform (unsupported_platform); failing closed`.
+- Hooks for the other events are skipped.
+- The hook review (the Hooks icon, and the review before a Send) shows
+  *Run hooks cannot run on this platform (unsupported_platform)* above its
+  usual message while any `[[hooks.hook]]` hook is enabled.
+- Each refusal is logged as a `run-hooks` warning naming `unsupported_platform`.
+
+To use tools on Windows, disable your `PreToolUse` hooks.
 
 Open the **Hooks icon beside Settings** on Console to inspect saved commands
 and current permissions. Its count includes enabled definitions needing review

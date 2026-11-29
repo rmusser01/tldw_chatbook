@@ -225,11 +225,35 @@ class ConsoleHooksReviewModal(SafeModalDismissMixin, ModalScreen[HookReviewResul
                 yield ready
 
     def _notice(self) -> str:
+        platform = self._platform_notice()
+        notice = self._review_notice()
+        return f"{platform}\n{notice}" if platform else notice
+
+    def _review_notice(self) -> str:
         if self.snapshot.notice:
             return self.snapshot.notice
         if not self.snapshot.ready:
             return self.snapshot.blocked_reason or "Review hooks."
         return "No enabled hooks need review. Permissions are remembered for these exact definitions."
+
+    def _platform_notice(self) -> str | None:
+        """Name the platform refusal while an enabled legacy hook would meet it.
+
+        TASK-43190: the app's runtime attaches native custody, which refuses
+        every legacy ``[[hooks.hook]]`` launch without process groups.
+        """
+        # Deferred like the module's other run_hooks use (boot path).
+        from tldw_chatbook.Agents import run_hooks
+
+        if run_hooks.native_hook_launch_supported():
+            return None
+        enabled = any(
+            row.entry is not None
+            and row.entry.source == "hook"
+            and row.state in {"pending", "approved"}
+            for row in self.snapshot.rows
+        )
+        return run_hooks.UNSUPPORTED_PLATFORM_NOTICE if enabled else None
 
     def _pending(self) -> set[str]:
         return {
