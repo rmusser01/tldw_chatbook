@@ -57,7 +57,7 @@ Creating a local study deck toasts "Local study deck created: Local study deck c
 
 Seven say the title again in other words, which this rule leaves alone ("Local flashcard template created: Created local flashcard template: X"): flashcards imported (TSV and JSON) and exported, template created and deleted, asset stored, quiz attempt completed. The rest carry run text, a user's own text or a different sentence. A reminder whose body opens with its own title is now toasted once too.
 
-**Duplicate.** TASK-34753 (2026-10-10, To Do) describes the same toast. Its first and third criteria are met here; its second ("states its action once") is met for the literal repeats, not for the seven reworded ones. Its file is left for the coordinator.
+**Duplicate.** TASK-34753 (2026-10-10, To Do) describes the same toast. Its first and third criteria are met here; its second ("states its action once") is met for the literal repeats, not for the seven reworded ones. A dated note there names them; it stays open.
 
 **Tests.** The other covering files (Notifications, Study, Evaluations, the Scheduling, Subscriptions and Guardian dispatch users) gave 410 passed and 14 failed; the same 14 nodes fail at the base with the same command.
 
