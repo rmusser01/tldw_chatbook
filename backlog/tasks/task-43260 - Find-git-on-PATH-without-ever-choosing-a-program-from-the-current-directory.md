@@ -1,11 +1,11 @@
 ---
 id: TASK-43260
 title: Find git on PATH without ever choosing a program from the current directory
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-29T19:22:00Z'
-updated_date: '2026-11-29T21:40:00Z'
+updated_date: '2026-12-05T18:30:00Z'
 labels:
   - security
   - windows
@@ -68,7 +68,7 @@ With the variable set, real Git ran in both cases. Python 3.12.10's `ntpath.isab
 **Reachability on Windows (AC #2).** The app process's current directory is the launch folder, except a profile launch, which moves it to the profile config's folder (`cli.py:64` → `isolated_restore.select_profile`, `os.chdir` at `:422`).
 - Reached, and adopted:
   - `Chat/console_reference_preparation.py:113` and `Chat/console_references.py:419`: a manual Console send with an `@` candidate; Git runs for `@diff`/`@staged`. Measured by the end-to-end test.
-  - `Workspaces/change_tracking.py:413`: the Console agent bridge at mount (`console_runtime.py:4742`, seen in an import trace), the Settings Workspaces card, Change Review consent, and retention.
+  - `Workspaces/change_tracking.py:413`: the Console agent bridge at mount (`console_runtime.py:4742` on dev `3b7af8cd64`, `:4790` on dev `1337f4e2fb`; seen in an import trace), the Settings Workspaces card, Change Review consent, and retention.
   - `Tools/git_tool_impls.py:268`/`:751`: git tool path targets in `local_tool_provider.py:1934` and the code-review reader in `code_review_source.py:1455`/`:1467`/`:1488`, all with no executable.
   - `Workspaces/git_workspace.py:226`: Change Review git modes and agent worktrees.
   - `Notes/file_notes_git_service.py:2863`: built in `TldwCli.__init__`. Discovery measured starting the relative `.\git.CMD`.
@@ -82,9 +82,9 @@ With the variable set, real Git ran in both cases. Python 3.12.10's `ntpath.isab
 
 Two read-only subagents traced the chains; I checked the gates they cited at the lines given.
 
-**Remote worker bundle.** `git_tool_impls` is in its closure. The lazy import becomes the builder's `ImportError` raise there, on a path the worker never takes, because dispatch passes an executable or refuses first. `Tools/remote_worker_bundle.py` is regenerated: the section and the stamp changed, nothing else. `_git_on_path` joins `_STUB_RAISE_ALLOWED` in `Tests/Tools/test_remote_worker_bundle.py`, beside the PERF-07 precedent.
+**Remote worker bundle.** `git_tool_impls` is in its closure. The lazy import becomes the builder's `ImportError` raise there, on a path the worker never takes, because dispatch passes an executable or refuses first. `Tools/remote_worker_bundle.py` is regenerated: the section and the stamp changed, nothing else. `_git_on_path` joins `_STUB_RAISE_ALLOWED` in `Tests/Tools/test_remote_worker_bundle.py`, beside the PERF-07 precedent. The bundle grows by 13 lines (the helper and its docstring, less `import shutil`); its size ratchet row was raised by exactly that under the owner's standing rule (2026-10-04: raise the row by the change's own lines rather than squeeze unrelated code). The old head's Linux CI had failed on that row (5,877 against 5,864).
 
-**Startup budget (ADR-097).** UI-ready census on this machine: dev 1040/1040, this branch 1041; the new resident is `Utils.path_programs`. Deferring `ShadowRepoService`'s lookup to first use was tried and measured, and still read 1041. The Console's mount asks `ChangeTurnTracker.available`, so the lookup runs before ready wherever it lives. The deferral was reverted. Boot import weight is unchanged (686/688). The Linux snapshot pins 1039 against 1040. The constant was not raised; whether to accept, raise with a ledger row, or shed is the owner's decision.
+**Startup budget (ADR-097).** UI-ready census on this machine (2026-11-29, dev `3b7af8cd64`): dev 1040/1040, this branch 1041; the new resident is `Utils.path_programs`. Deferring `ShadowRepoService`'s lookup to first use was tried and measured, and still read 1041. The Console's mount asks `ChangeTurnTracker.available`, so the lookup runs before ready wherever it lives. The deferral was reverted. Boot import weight is unchanged (686/688). The owner approved the exception ("Approve 1040→1041", 2026-11-29), and the branch carried `MAX_TLDW_MODULES_AT_UI_READY` 1041 with an ADR-097 ledger row until the rebase. **After rebasing onto dev `1337f4e2fb` (2026-12-05) no raise is needed, so none is made:** dev's own limit had moved to 1042 (TASK-40608), and two alternating dev/branch pairs here read dev 1040, 1040 and the branch 1041, 1041 (exactly one module more). The branch fits dev's limit with headroom 1, so the census file and the ADR-097 ledger are dev's, unchanged. The owner's approval allowed at most +1 over dev's limit (relayed 2026-12-05); taking none keeps the guard where dev has it. The old head's Linux CI read 1040 against 1041. `test_console_interaction_helpers_load_only_on_first_use` in the same file failed on dev's code too here on 2026-11-29 ("Recovery required: recovery_scope_uncertain").
 
 **Tests.**
 - `Tests/windows_program_planting.py` is a shared helper: it plants either stand-in, proves it bites, and records the image of every started process.
@@ -103,6 +103,15 @@ Two read-only subagents traced the chains; I checked the gates they cited at the
 - Preflight: 12 of 13 checks pass. "Canvas Mermaid generated assets" needs Python 3.12.11 (3.12.10 here) and reads no file this change touches.
 - Ruff 0.16.6: `--select F` clean; the ratchet gate passes.
 
+**After the rebase onto dev `1337f4e2fb`** (2026-12-05, same machine and profile).
+- Conflicts: the lessons file (dev's two new end entries kept, this one after them); the bundle (dev's taken and regenerated: only the `git_tool_impls` section and the stamp differ); the census file and the ADR-097 ledger (dev's, see Startup budget).
+- Dev added no `git` lookup since the base (grep of `which("git")` and of added `git` starts): the six adopted and six left sites are the same.
+- The planting tests, resolver tests, `test_git_tool_impls.py`, `test_remote_worker_bundle.py`, `test_file_notes_git_commit_integration.py`, the census file and the size ratchet, `-n 4`: 394 passed, 3 skipped, 78 failed. Eight were size rows: this change's `file_notes_git_service.py` (raised by its own 4 lines), and seven rows dev itself is over. The other 70 failing nodes also fail on dev's product code (70 of 70).
+- All of `Tests/Architecture`, both arms, `-n 4`: 1,530 passed, 68 failed, 6 skipped on each, with the same 68 node ids.
+- Preflight (`PYTHON=/c/Python312/python.exe`): 12 of 13 checks pass. The Mermaid check needs 3.12.11; this machine's is 3.12.10.
+- Ruff gate: passes with the pinned ruff 0.16.6. The system ruff 0.4.5 that comes first on Git Bash's `PATH` reports rules 0.16.6 does not have.
+- Rebased again onto dev `c86bf2528e` (7 commits: run hooks, and #3973's catch-up of the seven size rows dev was over), without conflict; the bundle is still a fresh build. On that tree, the size ratchet, the bundle test, the planting and resolver tests and the census file: 307 passed, 2 skipped, 1 failed (the census helper test, which fails on dev's code too); the census reads 1041/1042.
+
 **Not verified.**
 - No Linux or macOS run locally.
 - No CI lane runs the Windows cases on a dev pull request.
@@ -117,6 +126,7 @@ Two read-only subagents traced the chains; I checked the gates they cited at the
 - `Tools/remote_worker_bundle.py`.
 - Three new test files and three edited ones.
 - `Docs/Architecture/console.md`.
+- `Tests/Architecture/test_module_size_ratchet.py`: the bundle's row 5,864 -> 5,875, the exact fresh build (dev 5,862 + this change's 13), under the owner's standing rule (2026-10-04, raise by the change's own lines).
 - One lesson in `backlog/docs/lessons-testing-evidence.md`.
 - Follow-up tasks TASK-43261 to TASK-43268.
 <!-- SECTION:NOTES:END -->
