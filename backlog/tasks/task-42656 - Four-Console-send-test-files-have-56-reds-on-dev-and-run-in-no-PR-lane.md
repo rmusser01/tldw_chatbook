@@ -4,7 +4,7 @@ title: "Four Console send test files have 56 reds on dev and run in no PR lane"
 status: To Do
 assignee: []
 created_date: 2026-11-28 21:35
-updated_date: 2026-11-28 21:35
+updated_date: 2026-11-28 22:54
 labels:
 - follow-up
 - tests
@@ -27,10 +27,17 @@ Found in round 29 (2026-11-28) while verifying the #3717 takeover and TASK-42655
 |---|---|
 | `Tests/Chat/test_console_async_mcp_snapshot.py` | 32 |
 | `Tests/UI/test_console_send_draft_snapshot.py` | 19 |
-| `Tests/UI/test_console_prompt_queue.py` | 4 |
+| `Tests/UI/test_console_prompt_queue.py` | 4 (4-6, see below) |
 | `Tests/Chat/test_console_default_send_capture.py` | 1 |
 
 The same nodes failed on dev 2df861ec7d in an earlier run of the same files.
+
+The counts are from one run. `Tests/UI/test_console_prompt_queue.py`'s 4 is the low end: three runs each on dev 9ab5622f3d and on PR #3717's tip b9a333385b gave 6, 6, 4 and 6, 6, 5 failed of 72 (2026-11-28, `-n 4`). All of them are among these 7 nodes, and no other node failed:
+- `test_wired_queue_admission_freezes_view_source_filter[busy]`, `[edit]` and `[race]`;
+- `test_wired_queue_rejects_wrong_owner_before_draft_or_queue_mutation[busy]`, `[edit]` and `[race]`;
+- `test_dirty_queue_edit_vetoes_navigation_and_preserves_text`.
+
+Three of the 7 failed in all six runs (`freezes_view_source_filter[edit]`, `rejects_wrong_owner[busy]` and `dirty_queue_edit`); the other four are intermittent (`rejects_wrong_owner[edit]` and `[race]` 5 of 6, `freezes_view_source_filter[race]` 3, `[busy]` 2).
 
 The sampled failures are of at least three kinds:
 - `AttributeError: 'ConsoleChatController' object has no attribute '_compose_local_provider_async'`: a test patches a method that no longer exists;

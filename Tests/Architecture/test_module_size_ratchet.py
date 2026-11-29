@@ -1592,7 +1592,7 @@ _BUDGETS: dict[str, int] = {
     # caps an action's prefix at its user row, skips the suffix and append
     # rules for it, requires its rewritten-tail proof, and passes the send
     # after an action's run to that proof (console_trace_action_calls.py).
-    # 2026-11-28, TASK-33621.6 (rebased onto dev 2df861ec7d; owner rule
+    # 2026-11-28, TASK-33621.6 (rebased onto dev 9ab5622f3d; owner rule
     # 2026-10-04: raise by the change's own lines): 7099 -> 7109 (+10), exact
     # measurement. The replacement proof accepts the binding a Retry's
     # re-dispatch keeps (DB/console_prompt_mixins.redispatches_bound_call).
