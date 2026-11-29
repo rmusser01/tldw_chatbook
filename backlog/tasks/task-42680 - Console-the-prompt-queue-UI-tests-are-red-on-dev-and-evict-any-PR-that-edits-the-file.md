@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-28 09:00'
-updated_date: '2026-11-29 06:36'
+updated_date: '2026-11-29 07:10'
 labels:
   - console
   - tests
@@ -80,6 +80,8 @@ Two causes behind the seven red ids. Five ids were test defects and are fixed. T
 - In the dirty test this failure was masked until now. At e10ce63fe8 the test first failed earlier, because Manage was pressed before the Console was ready.
 - The fix needs edit Save to capture asynchronously under the queue seal (the ADR-356 capture machinery), so it is filed rather than fixed here.
 
+**A sixth flaky id found after rebasing onto dev 6e69d986b7.** `test_navigation_confirmation_is_pure_and_preserves_manager_edit` failed once in a whole-file run, and 2 of 5 alone at load about 8. It failed with the Chat screen still on top after Manage was pressed: the race 547310c50b documented, which the dirty test also hit at #3480. Neither this branch nor dev's 15 new commits touched it or anything it calls, so it is a pre-existing load-dependent flake, and a test defect. Fixed with the same readiness wait before Manage: 6 of 6 alone at the same load.
+
 **Test changes.** All in `Tests/UI/test_console_prompt_queue.py`; no product code changed.
 - Readiness waits in the three affected tests.
 - A test-local `QueueEditCaptureRefused` sentinel. It converts only the exact `RuntimeError` message, by exact type. `RecoveryRequired` subclasses `RuntimeError`, so `raises=RuntimeError` would also have hidden a readiness regression.
@@ -94,12 +96,13 @@ Two causes behind the seven red ids. Five ids were test defects and are fixed. T
 - Review M6, `has_unsaved_edit` raises the exact refusal: the dirty test now FAILS outright, at the pre-Save veto check. Before the review round, the whole-test sentinel turned this into an xfail.
 - The modal's Edit handler (`_begin_edit`, which runs in the app) raises the exact refusal at its start (M6b) or its end (M6c): the dirty test FAILS outright. The app refusal is re-raised unconverted by `run_test`.
 - The sentinel's `self._armed` clause replaced by `True`: the sentinel unit test fails.
+- `ChatScreen.confirm_navigation` pops the top screen: the navigation test goes red on its post-confirm assertion (the manager must still be open).
 - `capture_authority`'s managed-runtime refusal lifted (review M1): both xfails XPASS(strict), so both fail. This was re-run after the review round, with the same result.
 - The mounted capture check alone (`capture_mounted_configuration_owned`) was also mutated: nothing went red, because other layers still reject the wrong owner. That is why the dispatch mutation removes both checks.
 
 **Verification.**
 - Whole file, 3 runs in a row: 70 passed, 2 skipped each time, 0 failed.
-- After the review round, which added one unit test: 2 more whole-file runs, 71 passed, 2 skipped each time, 0 failed. `scripts/check_backlog_task_ids.py` is clean.
+- After the review round, which added one unit test: 2 more whole-file runs, 71 passed, 2 skipped each time, 0 failed. `scripts/check_backlog_task_ids.py` is clean. After rebasing onto dev 6e69d986b7, with the navigation fix: 2 whole-file runs, 71 passed, 2 skipped each time, 0 failed (load 8-9).
 - The two skips are the strict xfails. `private_profile_test` maps a child's xfail (`<skipped>` in its JUnit report) to `pytest.skip` in the parent.
 - Importers (`test_console_dispatch_recovery_repeated_actions`, `test_console_async_mcp_snapshot`, `test_console_projection_render_idempotence`) and imported test modules (`test_console_turn_execution_context`, `test_console_turn_preparation`, `test_console_dictation`, `test_console_mcp_approval`): four of the seven files are green: dispatch-recovery 19 passed, projection 35 passed, turn-preparation 129 passed, mcp-approval 124 passed. The other three have reds: async-MCP-snapshot 32 failed, turn-execution-context 17 failed, dictation 13 failed. Each of those failing ids was re-run alone on dev c1eb4691ab and the same set failed, with 0 differences. They are dev's own reds (for example `_compose_local_provider_async` and 'Console preparation source unavailable', TASK-41958; `raw_source_selection_changed`), not this change's.
 - Ruff: no new findings. The one ASYNC109 and one format hunk in this file are on dev as well.

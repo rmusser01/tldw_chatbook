@@ -840,6 +840,9 @@ async def test_navigation_confirmation_is_pure_and_preserves_manager_edit(
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
         await console._sync_native_console_chat_ui()
+        # TASK-42680: pressing Manage before the Console's startup work settles
+        # can leave the Chat screen on top instead of the manager (547310c50b).
+        await _wait_for_production_console_ready(host, pilot)
         await pilot.pause()
         await pilot.click("#console-prompt-queue-manage")
         await pilot.pause()
