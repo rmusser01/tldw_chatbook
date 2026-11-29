@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-29 18:50'
-updated_date: '2026-11-29 20:31'
+updated_date: '2026-11-29 21:40'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -51,7 +51,7 @@ The app's palette is `StableCommandPalette`, which overrides only the keyboard s
 
 **Fix.** `StableCommandPalette.dismiss` returns an already-complete awaitable unless the palette is the app's top screen. Every close goes through it (a click outside, Escape, choosing a command). No Textual private is overridden.
 
-**Red first** (6 failed, 24 passed at the base, `Tests/UI/test_command_palette_selection_race.py -n 4`): `click-click-idle`, `escape-click-busy`, every-second-close, the covered palette, and both real-app cases. Each fails with the default screen on top where the screen under the palette is asserted (the covered case: the palette itself). **Escape twice and click-then-Escape are not red at the base** through real keys: Textual looks an Escape binding up on the current screen, which is no longer the palette by then. They are pinned all the same, and the palette's own Escape action run twice is red at the base (every-second-close).
+**Red first** (6 failed, 25 passed with this task's first commit's file on base code, `Tests/UI/test_command_palette_selection_race.py -n 4`; 7 failed, 25 passed with the final file, the seventh being the theme case below): `click-click-idle`, `escape-click-busy`, every-second-close, the covered palette, and both real-app cases. Each fails with the default screen on top where the screen under the palette is asserted (the covered case: the palette itself). **Escape twice and click-then-Escape are not red at the base** through real keys: Textual looks an Escape binding up on the current screen, which is no longer the palette by then. They are pinned all the same, and the palette's own Escape action run twice is red at the base (every-second-close).
 
 **Still works** (green before and after): one dismissal, a chosen command, and a command that opens another screen.
 
