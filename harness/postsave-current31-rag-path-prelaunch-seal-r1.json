@@ -1,0 +1,36 @@
+{
+  "files": {
+    "PROTOCOL.md": "d940d35f4919e916113dee0281b488cb3aa2630106b8d40c24cb622ea5786e59",
+    "benchmark-baseline-python.json": "cfa3041a6f9f2ec8d6d71786a82015a8b1ad1fbdb606a7dde920092b47a43792",
+    "expected-send.json": "ef49395782e6a408b8a2450180ba655c6f14b8ce2855a703cdcde274e43587bb",
+    "fixture_environment.py": "19da2f2d27b5ae6e9933a6bb587d8564af596e75ccca318e85ce63dced3a4975",
+    "loopback_fixture.py": "76f79a7ca06bf00f33a4ff72c6380cd830f0c0808da366061d65965e6027e362",
+    "postsave-current31-config-guard-r4.py": "e6dd4feafa440baa05e9dde3033121c443ebd9b2a6b46f64e5b918eb192968f6",
+    "postsave-current31-config-reference-r4.json": "9418439dc3284acbdd22cc6d8beca7f1b8d464720c54cbffb9b3eed91498288f",
+    "postsave-current31-rag-path-host-watch-r1.py": "cfba1e207715423b584bb70a8e1f41a4f6b5581cba7ab1c5287efa83a9b2cef3",
+    "postsave-current31-rag-path-paired-frozen-chain-r1.json": "bfa4d04a79690e674bba09dcd259fe51af15f0b8ef263ff849eeeacecaa17020",
+    "postsave-current31-rag-path-python-prelaunch-r1.json": "02ac9f4b40d1cc0f7c6bc23229ba8d5e43ad6337e6cb420047d19ed93bb34a8e",
+    "postsave-current31-rag-path-qualify-pairs-r1.py": "dd43537c4c997917886d3535585ec891390d7d16e5d22b514a357be066777627",
+    "postsave-current31-rag-path-quiet-host-r1.py": "8db935b76dc7e8f035f3723b85ad80eb954f2f1a6fcc4c242ca7b7cb2b65497f",
+    "pr3023-cdp-driver-preparation-r3.py": "26f307e0c408d860cb5215851b0b86703969eb8287068f6b682c0eed8aa4979e",
+    "pr3023-current-live-http-r2/sitecustomize.py": "242ec678487832bd991c7080406473c5dfefdab00dcab1cb0d7dbbc9fa11fc1f",
+    "pr3023-current-live-launch-r2.py": "b30cc93e757927ec33151ec0cefcc81e36a8ddef5ef287fec8f0dd87d2327b94",
+    "pr3023-matched-profile-preparation-r1.py": "860a4465bd70981bfb090e8a0b6b7bc0bcb0007e517b5673545c191d1a8c6fd0",
+    "pr3023-postsave-current31-rag-path-firstsend-live-audit-r1.py": "2ed2ee749526f70ec7c0b5c8fc43e5ab0492e50b303b941ddafc0cdfa9e3a1f4",
+    "pr3023-postsave-current31-rag-path-firstsend-live-launch-r1.py": "84815f1cba5dcdf5e5c7440c828b850609070ee0f7a70526b9cf37380e819362",
+    "pr3023-postsave-current31-rag-path-firstsend-measure-r1.py": "e8a76136bcd55a82121cf4b02679c28ae2437d8778fa6aa8fbff3a6df8f92323",
+    "run-ci.py": "06f7e958e688046d8ab196fc87771d74c0d157a9e4bfa138b03ed94a6a6dcbe2"
+  },
+  "ports_unused": [
+    9519,
+    9520,
+    9521,
+    9522,
+    9523,
+    9524,
+    9525,
+    9526,
+    9527,
+    9528
+  ]
+}
