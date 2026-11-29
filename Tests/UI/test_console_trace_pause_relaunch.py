@@ -1,4 +1,4 @@
-"""TASK-34100.3.1 AC#4/AC#6: what a relaunch shows after a trace pause.
+"""TASK-34100.3.1 AC#4 and TASK-34100.3.1.3: what a relaunch shows after a trace pause.
 
 The live finding: a saved Kimi chat's third send stopped before the provider
 on "Trace capture blocked" (the trace planner refused the request's surface).
@@ -191,24 +191,25 @@ async def test_blocked_attempt_error_row_stays_on_its_turn_after_relaunch(
 
 
 class _StillUnknownDelivery(AssertionError):
-    """The open AC#6 defect, exactly as observed on dev 2df861ec7d."""
+    """The TASK-34100.3.1.3 defect (ex AC#6), exactly as observed on dev 2df861ec7d."""
 
 
 @pytest.mark.xfail(
     strict=True,
     raises=_StillUnknownDelivery,
     reason=(
-        "TASK-34100.3.1 AC#6 is open for an owner decision: the agent path "
-        "writes the durable dispatch_started checkpoint before its first "
-        "trace reservation, and only a dispatch-protocol change can make a "
-        "relaunch read 'not contacted' (see the task's notes)."
+        "TASK-34100.3.1.3 (split from TASK-34100.3.1 AC#6, owner ruling "
+        "2026-11-28, option (a)): the agent path writes the durable "
+        "dispatch_started checkpoint before its first trace reservation; "
+        "moving that transition to the first provider-adapter admission "
+        "(ADR-079 amendment first) makes a relaunch read 'not contacted'."
     ),
 )
 @pytest.mark.asyncio
 async def test_relaunch_during_a_pre_provider_trace_pause_is_not_unknown_delivery(
     tmp_path, monkeypatch
 ) -> None:
-    """AC#6: a relaunch during the pause knows the provider was not contacted.
+    """TASK-34100.3.1.3: a relaunch during the pause says "not contacted".
 
     The agent path moves the durable dispatch checkpoint to
     ``dispatch_started`` before the first trace reservation, so the pause
