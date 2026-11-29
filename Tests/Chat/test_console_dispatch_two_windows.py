@@ -32,7 +32,6 @@ from Tests.Chat.test_console_pending_reply_checkpoint import (
 from Tests.Chat.test_console_turn_resend import REPLY, _path
 from tldw_chatbook.Chat.console_chat_models import ConsoleDispatchRecoveryKind
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
-from tldw_chatbook.UI.Console_Modules.dispatch_recovery import poll_dispatch_liveness
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -100,6 +99,10 @@ async def test_a_second_window_cannot_retry_or_discard_a_reply_still_being_writt
     assert row(console.db, reply)["assistant_generation_state"] == "dispatch_started"
 
     # B's screen polls while A still writes: nothing changes, nothing repaints.
+    from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
+        poll_dispatch_liveness,
+    )
+
     screen = SimpleNamespace(
         _console_chat_controller=SimpleNamespace(store=other.store),
         repaints=[],
