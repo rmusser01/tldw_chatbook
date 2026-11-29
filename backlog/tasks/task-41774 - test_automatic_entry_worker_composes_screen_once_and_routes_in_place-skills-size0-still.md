@@ -42,6 +42,8 @@ references:
 
 ## Implementation Plan
 
+(Written with the notes, after the work; the rules ask for it before.)
+
 1. Under TASK-41772's marker, run the case with the list-first rule on and off, with the old and the new 60x20 expectation.
 2. If the rule is the cause, remove the stale 60x20 Skills branch, so the case expects "code-review" at both sizes.
 3. Run the case 3 times.
