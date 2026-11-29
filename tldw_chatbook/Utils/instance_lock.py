@@ -259,8 +259,9 @@ class KeyedLivenessLocks:
 
         Returns:
             ``True`` when this holder holds it (already, or now, or without an
-            OS lock because the mechanism failed); ``False`` only when another
-            holder holds it.
+            OS lock because the mechanism failed); ``False`` when another
+            holder holds it, or released and removed it under every attempt
+            (the race is contention, so it never fails open).
         """
         with self._mutex:
             if key in self._held:
@@ -289,12 +290,13 @@ class KeyedLivenessLocks:
                     handle.close()
                     self._log_fail_open(error)
                     break
-                contended = False
                 if _same_file(handle, path):
                     self._held[key] = handle
                     return True
-                # Another holder removed this file between open and lock.
+                # Another holder removed this file between open and lock: it
+                # was held a moment ago, so this is contention, never fail-open.
                 _unlock_and_close(handle)
+                contended = True
             if contended:
                 return False
             self._held[key] = None
