@@ -1619,6 +1619,11 @@ MINIMUM_FILES = 3192
 MINIMUM_FILES = 3207
 
 
+# 2026-11-28, TASK-34100.10 review r2: five setup files (Skip's answer and
+# landing, the model-list question's scope and launch, the Speech re-run) join
+# the tail from directories no PR lane runs. The floor is the measured entry count
+# (3119 after rebasing onto dev).
+MINIMUM_FILES = 3122
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
