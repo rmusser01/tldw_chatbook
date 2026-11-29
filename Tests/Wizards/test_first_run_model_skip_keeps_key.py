@@ -396,6 +396,75 @@ async def test_a_change_made_elsewhere_after_the_listing_refuses_the_skip_once(
 
 
 @pytest.mark.asyncio
+async def test_a_refused_skip_then_a_pick_from_the_list_is_saved(monkeypatch):
+    """Review r2-03: a skip refused because another window changed the
+    provider dropped the listing's precondition, so a list pick after it had
+    none and was refused on every Next with '✗ Connection settings changed.
+    Refresh models or re-enter the model ID.', naming a control that does
+    not exist. The refusal now installs a freshly read precondition for that
+    listing, so the pick saves, without undoing the other window's change."""
+    from tldw_chatbook import config as config_module
+
+    wizard = _wizard(monkeypatch)
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await _to_model_with_a_local_server(pilot, wizard)
+        assert config_module.apply_settings_mutation_to_cli_config(
+            {"api_settings.llama_cpp": {"model": "changed-elsewhere", "temperature": 0.25}}
+        ).fully_applied
+
+        dialog = await _ask_and_wait(pilot, app, wizard)
+        dialog.query_one("#confirm-button", Button).press()
+        await wait_until(pilot, lambda: bool(pinned_error(wizard)))
+        assert "changed in another window" in pinned_error(wizard), pinned_error(wizard)
+
+        await wait_until(pilot, lambda: len(_rows(wizard)) == 2)
+        _rows(wizard)[1].value = True
+        await pilot.pause()
+        wizard.query_one("#wizard-next", Button).press()
+        await wait_for_step(pilot, wizard, STEP_VOICE)
+        assert "Refresh models" not in pinned_error(wizard)
+
+    saved = _provider_table("llama_cpp")
+    assert (saved.get("api_url"), saved.get("model"), saved.get("temperature")) == (
+        _ENDPOINT,
+        "model-b",
+        0.25,
+    )
+    assert _config()["chat_defaults"]["model"] == "model-b"
+
+
+@pytest.mark.asyncio
+async def test_a_pick_with_no_listing_precondition_names_a_control_that_exists(
+    monkeypatch,
+):
+    """Review r2-03: the refusal for a pick with no listing precondition said
+    'Refresh models or re-enter the model ID.', and the Model step has no
+    'Refresh models' control. It now names the model ID field, and typing
+    the ID there saves."""
+    wizard = _wizard(monkeypatch)
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await _to_model_with_a_local_server(pilot, wizard)
+        container, _step = current_step(wizard)
+        container._first_run_provider_config_preconditions = {}
+        _rows(wizard)[0].value = True
+        await pilot.pause()
+        wizard.query_one("#wizard-next", Button).press()
+        await wait_until(pilot, lambda: bool(pinned_error(wizard)))
+        refusal = pinned_error(wizard)
+        assert "Refresh models" not in refusal, refusal
+        assert "Enter the model ID below, then press Next." in refusal, refusal
+
+        wizard.query_one("#setup-model-custom", Input).value = "model-a"
+        await pilot.pause()
+        wizard.query_one("#wizard-next", Button).press()
+        await wait_for_step(pilot, wizard, STEP_VOICE)
+
+    assert _config()["chat_defaults"]["model"] == "model-a"
+
+
+@pytest.mark.asyncio
 async def test_a_claude_subscription_skip_keeps_the_sign_in_and_writes_nothing(
     monkeypatch,
 ):

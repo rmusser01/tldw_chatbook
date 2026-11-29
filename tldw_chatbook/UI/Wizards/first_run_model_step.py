@@ -937,8 +937,8 @@ class ModelStep(SetupStep):
                 )
             )
         ):
-            return False, (
-                "Connection settings changed. Refresh models or re-enter the model ID."
+            return False, (  # review r2-03: no 'Refresh models' control exists
+                "Connection settings changed. Enter the model ID below, then press Next."
             )
         commit_kwargs = {
             "discovery_key": selection_key,

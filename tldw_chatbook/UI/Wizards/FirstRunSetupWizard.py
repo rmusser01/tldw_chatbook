@@ -828,6 +828,28 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
             config_precondition=precondition,
         )
 
+    def _reread_provider_precondition(
+        self, discovery_key: object, stage_generation: int
+    ) -> None:
+        """A refused skip replaces its listing's stale precondition with a
+        fresh read (review r2-03).
+
+        Dropping it (r1 F4) let the next Skip save, but a list pick then had
+        no precondition and was refused on every Next. With a fresh read both
+        can save, and a change made elsewhere after it still refuses.
+        """
+
+        preconditions = self._first_run_provider_config_preconditions
+        fresh = (
+            self.capture_provider_config_precondition(discovery_key)
+            if stage_generation == self._provider_stage_generation
+            else None
+        )
+        if fresh is None:
+            preconditions.pop(discovery_key, None)
+        else:
+            preconditions[discovery_key] = fresh
+
     def _baseline_precondition(self, discovery_key: object, precondition: object) -> object:
         """TASK-34100.2.5: check a precondition older than this wizard's own
         save of the same connection against the config that save produced.
@@ -1026,8 +1048,8 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
             )
             if not saved:
                 result = self._provider_last_config_result
-                if not model_id:  # a retried skip re-reads, never this stale view
-                    self._first_run_provider_config_preconditions.pop(discovery_key, None)
+                if not model_id:  # a retried skip or a list pick re-reads (r2-03)
+                    self._reread_provider_precondition(discovery_key, stage_generation)
                 if (
                     getattr(result, "conflict_reason", None) == "identity_changed"
                     and isinstance(owner, ProviderStep)
