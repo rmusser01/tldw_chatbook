@@ -1,11 +1,11 @@
 ---
 id: TASK-43260
 title: Find git on PATH without ever choosing a program from the current directory
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-29T19:22:00Z'
-updated_date: '2026-11-29T21:40:00Z'
+updated_date: '2026-11-29T21:55:00Z'
 labels:
   - security
   - windows
@@ -84,7 +84,7 @@ Two read-only subagents traced the chains; I checked the gates they cited at the
 
 **Remote worker bundle.** `git_tool_impls` is in its closure. The lazy import becomes the builder's `ImportError` raise there, on a path the worker never takes, because dispatch passes an executable or refuses first. `Tools/remote_worker_bundle.py` is regenerated: the section and the stamp changed, nothing else. `_git_on_path` joins `_STUB_RAISE_ALLOWED` in `Tests/Tools/test_remote_worker_bundle.py`, beside the PERF-07 precedent.
 
-**Startup budget (ADR-097).** UI-ready census on this machine: dev 1040/1040, this branch 1041; the new resident is `Utils.path_programs`. Deferring `ShadowRepoService`'s lookup to first use was tried and measured, and still read 1041. The Console's mount asks `ChangeTurnTracker.available`, so the lookup runs before ready wherever it lives. The deferral was reverted. Boot import weight is unchanged (686/688). The Linux snapshot pins 1039 against 1040. The constant was not raised; whether to accept, raise with a ledger row, or shed is the owner's decision.
+**Startup budget (ADR-097).** UI-ready census on this machine: dev 1040/1040, this branch 1041; the new resident is `Utils.path_programs`. Deferring `ShadowRepoService`'s lookup to first use was tried and measured, and still read 1041. The Console's mount asks `ChangeTurnTracker.available`, so the lookup runs before ready wherever it lives. The deferral was reverted. Boot import weight is unchanged (686/688). The Linux snapshot pins 1039 against 1040. The owner approved the exception ("Approve 1040→1041", 2026-11-29): `MAX_TLDW_MODULES_AT_UI_READY` is 1041, with a dated comment and an ADR-097 ledger row. The guard then measured 1041/1041 here. The snapshot was not refreshed from Windows, since it would pin Windows-only residents. `test_console_interaction_helpers_load_only_on_first_use` in the same file fails on dev's code too here ("Recovery required: recovery_scope_uncertain").
 
 **Tests.**
 - `Tests/windows_program_planting.py` is a shared helper: it plants either stand-in, proves it bites, and records the image of every started process.
@@ -117,6 +117,7 @@ Two read-only subagents traced the chains; I checked the gates they cited at the
 - `Tools/remote_worker_bundle.py`.
 - Three new test files and three edited ones.
 - `Docs/Architecture/console.md`.
+- `Tests/Performance/test_ui_ready_module_census.py` (ratchet 1040 -> 1041) and `backlog/decisions/097-boot-budget-ratchets.md` (ledger row).
 - One lesson in `backlog/docs/lessons-testing-evidence.md`.
 - Follow-up tasks TASK-43261 to TASK-43268.
 <!-- SECTION:NOTES:END -->
