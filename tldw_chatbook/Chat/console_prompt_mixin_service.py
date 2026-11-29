@@ -548,8 +548,19 @@ class ConsolePromptMixinService:
         *,
         record_usage: bool = False,
         observed_revision: int | None = None,
-    ) -> None:
-        """Retain the exact operational record before any provider can be entered."""
+        pending_checkpoint: Any = None,
+    ) -> Any:
+        """Retain the exact operational record before any provider can be entered.
+
+        TASK-33621.195: when this saves the reply row, ``pending_checkpoint``
+        (a ``ConsolePendingReplyCheckpoint``) is saved with it as the reply's
+        device-local dispatch owner and published in flight to the store
+        before anything else can settle the reply.
+
+        Returns:
+            The saved ``ConsoleDispatchCheckpoint``, or ``None`` when no reply
+            row (or no checkpoint) was saved here.
+        """
         import asyncio
         from functools import partial
 
@@ -584,7 +595,12 @@ class ConsolePromptMixinService:
                 if assistant.persisted_message_id is None
                 else None
             )
-            callback = partial(
+            extra = (
+                {"pending_checkpoint": pending_checkpoint}
+                if pending_assistant is not None and pending_checkpoint is not None
+                else {}
+            )
+            save = partial(
                 self.persistence.save_conversation_mixin_attempt,
                 session.persisted_conversation_id,
                 batch=batch,
@@ -593,11 +609,21 @@ class ConsolePromptMixinService:
                     user.id: user.persisted_message_id or user.id,
                     assistant.id: assistant.persisted_message_id or assistant.id,
                 },
+                **extra,
             )
+            saved: list[Any] = []
+
+            def callback() -> None:
+                saved.append(save())
 
             cancelled = await self._run_owned_save(callback)
         else:
-            cancelled = False
+            cancelled, saved = False, []
+        from .console_dispatch_checkpoint import ConsoleDispatchCheckpoint
+
+        checkpoint = next(
+            (item for item in saved if isinstance(item, ConsoleDispatchCheckpoint)), None
+        )
         if (
             self.store._sessions.get(session_id) is not session
             or binding
@@ -611,6 +637,16 @@ class ConsolePromptMixinService:
             if pending_assistant is not None:
                 await self._discard_refused_reply(assistant.id)
             raise MixinSnapshotUnavailableError("mixin_attempt_owner_changed")
+        if checkpoint is not None:
+            # Published in flight before anything can settle the reply, so a
+            # stop, failure or refusal settles the checkpoint with the row.
+            try:
+                self.store.publish_durable_dispatch_checkpoint(
+                    session_id, checkpoint, in_flight=True
+                )
+            except RuntimeError:  # another owner holds the session: refuse
+                await self._discard_refused_reply(assistant.id)
+                raise MixinSnapshotUnavailableError("mixin_attempt_owner_changed") from None
         self.store.publish_prompt_mixin_attempt(session_id, batch)
         if record_usage:
             self.publish_accepted_usage(
@@ -618,6 +654,7 @@ class ConsolePromptMixinService:
             )
         if cancelled:
             raise asyncio.CancelledError
+        return checkpoint
 
     async def _run_owned_save(self, callback: Callable[[], Any]) -> bool:
         """Run one native save to its end on its owner; return whether we were cancelled."""
@@ -656,14 +693,20 @@ class ConsolePromptMixinService:
         ``accepted`` it reopens as a reply still waiting for dispatch. Best
         effort: the turn is refused either way.
         """
-        from functools import partial
-
         from loguru import logger
 
+        repository = getattr(self.persistence, "console_dispatch_repository", None)
+        retire = getattr(repository, "retire_pending_reply_checkpoint", None)
+
+        def discard() -> None:
+            # TASK-33621.195: its never-dispatched owner goes first, or the
+            # tombstoned row would reopen as quarantined ownership.
+            if callable(retire):
+                retire(message_id)
+            self.persistence.delete_message_subtree(message_id=message_id)
+
         try:
-            await self._run_owned_save(
-                partial(self.persistence.delete_message_subtree, message_id=message_id)
-            )
+            await self._run_owned_save(discard)
         except Exception:  # noqa: BLE001 - best effort; the turn is refused anyway.
             logger.warning("Console refused reply row could not be discarded")
 

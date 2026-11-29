@@ -874,3 +874,6 @@ async def stream_assistant_response(
                 pass
         if citation_repair_session is not None:
             citation_repair_session.clear_governed_state()
+        from .console_dispatch_repository import release_unowned_dispatch_locks
+
+        release_unowned_dispatch_locks(self.store)  # TASK-33621.195
