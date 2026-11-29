@@ -13796,6 +13796,7 @@ class ConsoleChatController:
             claim_offered_action,
             rebuild_refusal,
         )
+        from .console_retry_capture import retry_capture_refusal, stream_retry
 
         # TASK-34100.5 review (F13): claim only what the presented card offers.
         claimed, refusal = claim_offered_action(self.store, session_id, recovery, action_id)
@@ -13842,6 +13843,10 @@ class ConsoleChatController:
                 raise _DispatchRecoveryRefusal(
                     "Dispatch recovery checkpoint is unavailable."
                 )
+            if refusal := retry_capture_refusal(
+                self, session_id, claimed.assistant_message_id
+            ):
+                raise _DispatchRecoveryRefusal(refusal)  # TASK-33621.171
             authority = context.authority
             retry_attempt_id = authority.attempt_id
             started = self.store.transition_dispatch_recovery_for_retry(
@@ -13867,7 +13872,8 @@ class ConsoleChatController:
                     context.resolution,
                 )
             with manual_work_scope():
-                result = await self._stream_assistant_response(
+                result = await stream_retry(
+                    self,
                     route=ConsoleRequestRoute.RETRY,
                     resolution=context.resolution,
                     provider_messages=context.provider_messages,
@@ -13901,7 +13907,10 @@ class ConsoleChatController:
             )
             return ConsoleSubmitResult(False, False, str(exc))
         except Exception:
-            visible_copy = "Response recovery failed. Try again or discard."
+            visible_copy = self._preflight_block_copies.get(
+                claimed.assistant_message_id,
+                "Response recovery failed. Try again or discard.",
+            )
             if self._retry_checkpoint_cas_completed(
                 session_id,
                 claimed,
@@ -18555,6 +18564,7 @@ class ConsoleChatController:
             earlier=earlier,
             previous_leaf_id=leaf,
             note_ids=notes,
+            redispatch=resend,
             route=ConsoleRequestRoute.CONTINUE,
             mixin_observation_revision=mixin_current.revision if mixin_current is not None else None,
             mixin_anchor_id=mixin_anchor_id,

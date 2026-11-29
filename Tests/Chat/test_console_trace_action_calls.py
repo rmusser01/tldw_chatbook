@@ -73,7 +73,8 @@ async def _console(
     """A captured chat; ``app.wire()`` is the last request the provider got.
 
     ``replies`` (hosted only) is a list the test fills with the handler's next
-    replies; an ``Exception`` in it is raised as the provider's failure.
+    replies; an ``Exception`` in it is raised as the provider's failure, and a
+    callable runs while the provider holds the request.
     """
     async with _project_console(
         tmp_path,
@@ -88,6 +89,8 @@ async def _console(
 
             def handler(*_args, **kwargs):
                 reply = queue.pop(0) if queue else None
+                if callable(reply):
+                    reply = reply()
                 if isinstance(reply, Exception):
                     raise reply
                 sent.append(kwargs["messages_payload"])
@@ -3364,6 +3367,454 @@ async def test_a_retry_follows_the_capture_choice_and_uses_it_up(
             await _send(app, "And then?")
             assert _calls(app) == calls
             return
+        for text in ("And then?", "Finally?"):
+            await _send(app, text)
+            _assert_traced_as_sent(app, every_request=False)
+
+
+# Retry anyway and Retry response (TASK-33621.171; same amendment), in the
+# session and after a real kill: the app ends while the provider holds the
+# request, and a copy of its database is reopened by new stores.
+
+
+@asynccontextmanager
+async def _reopened_after_a_kill(
+    tmp_path,
+    monkeypatch,
+    shape,
+    *,
+    kind="first",
+    plain_path=False,
+    recovered=False,
+    start_turn=None,
+):
+    """Turn 2 is under way when the app is killed; yields the reopened chat.
+
+    ``kind``: during its ``first`` call, the call after a ``tool``, or before
+    its dispatch (``never_sent``). ``start_turn`` starts another call instead.
+    ``recovered``: startup recovery has closed the killed call (its grace
+    period is over). Automatic Library (``evidence``) finds FIRST-EVIDENCE
+    before the kill (``evidence_later``: nothing) and SECOND-EVIDENCE after it.
+    """
+    from contextlib import closing
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_failed_call_retry_ownership import (
+        _NATIVE_TOOL_CALL,
+    )
+    from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.console_conversation_hydration import (
+        hydrate_console_session,
+    )
+    from tldw_chatbook.Chat.console_runtime import recover_console_trace_calls
+
+    one, two = tmp_path / "one", tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+
+    def kill():
+        if not (two / "chat.sqlite").exists():
+            with (
+                closing(sqlite3.connect(one / "chat.sqlite")) as source,
+                closing(sqlite3.connect(two / "chat.sqlite")) as copy,
+            ):
+                source.backup(copy)
+
+    setup = {
+        "project": "agents_md" in shape,
+        "hosted": True,
+        "plain_path": plain_path,
+        "mixins": "mixins" in shape,
+    }
+    replies = []
+    async with _console(one, monkeypatch, replies=replies, **setup) as app:
+        if "evidence" in shape:
+            _library(app, [None, "FIRST-EVIDENCE" if shape == "evidence" else None])
+        await _send(app, "Hello")
+        if start_turn is not None:
+            await start_turn(app, replies, kill)
+        else:
+            if kind == "never_sent":
+                repository = app.store.persistence.console_dispatch_repository
+
+                def before_dispatch(*_args, **_kwargs):
+                    kill()
+                    raise RuntimeError("dispatch did not start")
+
+                monkeypatch.setattr(repository, "cas_state", before_dispatch)
+            else:
+                replies.extend([_NATIVE_TOOL_CALL] * (kind == "tool") + [kill])
+            await app.controller.submit_draft("And now?", session_id=app.session.id)
+        assert (two / "chat.sqlite").exists() and not replies
+        conversation = app.session.persisted_conversation_id
+    async with _console(two, monkeypatch, replies=replies, **setup) as app:
+        created = app.session
+        app.session = await hydrate_console_session(
+            app=SimpleNamespace(chachanotes_db=app.db),
+            store=app.store,
+            conversation_id=conversation,
+            tree=ChatConversationService(app.db).get_conversation_tree(
+                conversation, root_limit=100, depth_cap=100
+            ),
+            settings=created.settings,
+            target_workspace_id="project-trace",
+        )
+        app.store.set_session_project_instruction_state(
+            app.session.id, created.project_instruction_state
+        )
+        if recovered:
+            recover_console_trace_calls(app.db, recovery_grace_seconds=0)
+        if "evidence" in shape:
+            _library(app, ["SECOND-EVIDENCE"])
+        app.replies = replies
+        yield app
+
+
+def _states(app, route=None):
+    return [call[1] for call in _calls(app) if route in (None, call[0])]
+
+
+async def _retry_anyway(app):
+    return await app.controller.retry_dispatch_recovery(app.session.id)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("kind", "shape", "plain_path", "recovered"),
+    [
+        ("first", "agents_md", False, True),
+        ("tool", "agents_md", False, False),
+        ("first", "evidence", False, False),
+        ("first", "evidence", True, True),
+        ("first", "evidence_later", False, True),
+        ("first", "evidence_later", True, False),
+        ("first", "bare", True, False),
+        ("never_sent", "agents_md", False, False),
+        ("never_sent", "bare", True, False),
+    ],
+    ids=lambda value: value if isinstance(value, str) else ("no", "yes")[value],
+)
+async def test_a_retry_after_a_real_kill_is_traced_and_so_are_the_next_messages(
+    tmp_path, monkeypatch, kind, shape, plain_path, recovered
+):
+    """Retry anyway (or Retry response, for a turn never sent) is a captured
+    call of its turn, whose rebuilt request is the one sent, with what its own
+    Library search found; a killed call is closed as delivery unknown. The
+    messages after it are sent and traced."""
+    async with _reopened_after_a_kill(
+        tmp_path,
+        monkeypatch,
+        shape,
+        kind=kind,
+        plain_path=plain_path,
+        recovered=recovered,
+    ) as app:
+        before = _calls(app)
+        # The plain path reserves its call before its dispatch checkpoint.
+        sent = kind != "never_sent" or plain_path
+        assert before[-1][1] == (
+            ("dispatch_unknown" if recovered else "dispatch_started")
+            if sent
+            else "complete"
+        )
+
+        result = await _retry_anyway(app)
+
+        assert result.accepted, result.visible_copy
+        route = "retry" if plain_path else "agent_first"
+        assert [call[:2] for call in _calls(app)[len(before) :]] == [
+            (route, "complete")
+        ]
+        assert _states(app).count("dispatch_unknown") == sent
+        assert "dispatch_started" not in _states(app)
+        assert _redispatch_records(app) == [route] * sent
+        _assert_traced_as_sent(app, every_request=False)
+        wire = json.dumps(app.wire())
+        assert ("SECOND-EVIDENCE" in wire) is ("evidence" in shape)
+        assert "FIRST-EVIDENCE" not in wire
+        for text in ("And then?", "Finally?"):
+            await _send(app, text)
+            _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("then", "plain_path"),
+    [("regenerate", False), ("continue", False), ("regenerate", True)],
+)
+async def test_an_action_on_a_reply_retried_after_a_real_kill(
+    tmp_path, monkeypatch, then, plain_path
+):
+    """The killed call comes before the Retry's recorded re-dispatch, so it no
+    longer refuses the turn's Regenerate or Continue."""
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "agents_md", plain_path=plain_path
+    ) as app:
+        assert (await _retry_anyway(app)).accepted
+
+        result = await _act(app, then)
+
+        assert result.accepted, result.visible_copy
+        _assert_traced_as_sent(app, every_request=False)
+        await _send(app, "And then?")
+        _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path", "recovered"),
+    [
+        ("agents_md", False, False),
+        ("agents_md", False, True),
+        ("mixins", False, False),
+        ("bare", True, False),
+    ],
+)
+async def test_a_resend_after_a_killed_turn_was_discarded_is_traced(
+    tmp_path, monkeypatch, shape, plain_path, recovered
+):
+    """Discard keeps the user message, and its Resend is the user's own
+    decision to send the turn again, as Retry anyway is: it is sent and
+    traced, recorded as a re-dispatch, and so are an action on its reply and
+    the next message. It does not say what became of the killed call."""
+    from tldw_chatbook.Chat.console_turn_resend import resend_turn
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, shape, plain_path=plain_path, recovered=recovered
+    ) as app:
+        discarded = await app.controller.discard_dispatch_recovery(app.session.id)
+        assert discarded.accepted
+        before = _calls(app)
+
+        result = await resend_turn(app.controller, _last(app, "user").id)
+
+        assert result.accepted, result.visible_copy
+        route = "continue" if plain_path else "agent_first"
+        assert [call[:2] for call in _calls(app)[len(before) :]] == [
+            (route, "complete")
+        ]
+        assert _calls(app)[: len(before)] == before
+        assert _redispatch_records(app) == [route]
+        _assert_traced_as_sent(app, every_request=False)
+        assert (await _act(app, "regenerate")).accepted
+        _assert_traced_as_sent(app, every_request=False)
+        await _send(app, "And then?")
+        _assert_traced_as_sent(app, every_request=False)
+
+
+def _unknown_postcommit(app, monkeypatch, nth):
+    """The nth captured call commits its dispatch start, then its read-back
+    fails: whether the provider got it is unknown."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceCallBoundary
+
+    mark = ConsoleTraceCallBoundary.mark_dispatch_started
+    seen = []
+
+    def unknown(self, *args, **kwargs):
+        result = mark(self, *args, **kwargs)
+        seen.append(None)
+        if len(seen) == nth:
+            raise TraceCallPersistenceError(
+                boundary=SimpleNamespace(dispatch_outcome="unknown")
+            )
+        return result
+
+    monkeypatch.setattr(ConsoleTraceCallBoundary, "mark_dispatch_started", unknown)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("tool", "plain_path"),
+    [(False, False), (True, False), (False, True)],
+    ids=["agent", "agent-tool", "plain_path"],
+)
+async def test_a_recovery_in_the_same_session_is_traced(
+    tmp_path, monkeypatch, tool, plain_path
+):
+    """The card is pressed in the session where the delivery became unknown
+    (the call is settled there): the Retry is traced, and so are the next
+    messages. On the plain path, which reserves before the dispatch
+    checkpoint, it is a Retry response that resumes the held request: the
+    send's own call, recorded as dispatching the turn again."""
+    from Tests.Chat.test_console_failed_call_retry_ownership import (
+        _NATIVE_TOOL_CALL,
+    )
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, hosted=True, plain_path=plain_path, replies=replies
+    ) as app:
+        await _send(app, "Hello")
+        if tool:
+            replies.append(_NATIVE_TOOL_CALL)
+        with monkeypatch.context() as patch:
+            _unknown_postcommit(app, patch, 1 + tool)
+            await app.controller.submit_draft("And now?", session_id=app.session.id)
+        assert _states(app)[-1] == "error"
+        replies.clear()
+        before = _calls(app)
+
+        result = await _retry_anyway(app)
+
+        assert result.accepted, result.visible_copy
+        route = "fresh" if plain_path else "agent_first"
+        assert [call[:2] for call in _calls(app)[len(before) :]] == [
+            (route, "complete")
+        ]
+        assert _redispatch_records(app) == [route]
+        _assert_traced_as_sent(app, every_request=False)
+        for text in ("And then?", "Finally?"):
+            await _send(app, text)
+            _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_retry_anyway_refused_after_its_first_call_fails_its_reply(
+    tmp_path, monkeypatch
+):
+    """Its first call was sent and asked for a tool; the trace then refuses the
+    tool-loop call. The card is settled by a failed reply whose own Retry, and
+    the messages after it, are sent and traced."""
+    from Tests.Chat.test_console_failed_call_retry_ownership import (
+        _NATIVE_TOOL_CALL,
+    )
+    from tldw_chatbook.Chat.console_action_capture import TRACE_REFUSED_COPY
+
+    async with _reopened_after_a_kill(tmp_path, monkeypatch, "agents_md") as app:
+        app.replies.append(_NATIVE_TOOL_CALL)
+        _refuse_next_reservation(monkeypatch, after=1)
+
+        result = await _retry_anyway(app)
+
+        assert len(app.sent) == 1
+        assert result.visible_copy == TRACE_REFUSED_COPY
+        assert _last(app, "assistant").status == "failed"
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None
+        app.reservation_errors.clear()
+        assert (await _retry_reply(app)).accepted
+        _assert_traced_as_sent(app, every_request=False)
+        await _send(app, "And then?")
+        _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_retry_anyway_that_is_refused_changes_nothing(tmp_path, monkeypatch):
+    """Retry anyway of a temporary chat is refused before its checkpoint or
+    reply changes, with the killed call as it was; a chat with a later
+    Capture off sends it, untraced, and leaves the call to startup recovery."""
+    from tldw_chatbook.Chat.console_action_capture import TEMPORARY_CAPTURE_COPY
+
+    async with _reopened_after_a_kill(tmp_path, monkeypatch, "agents_md") as app:
+        card = app.store.dispatch_recovery_for_session(app.session.id)
+        before = (_turns(app), _calls(app), len(app.sent))
+        with monkeypatch.context() as patch:
+            patch.setattr(app.store, "session_is_ephemeral", lambda _session_id: True)
+
+            result = await _retry_anyway(app)
+
+        assert (result.accepted, result.visible_copy) == (False, TEMPORARY_CAPTURE_COPY)
+        assert (_turns(app), _calls(app), len(app.sent)) == before
+        after = app.store.dispatch_recovery_for_session(app.session.id)
+        assert after.checkpoint == card.checkpoint
+        _one_time_capture(app, False)
+
+        assert (await _retry_anyway(app)).accepted
+
+        assert _calls(app) == before[1]
+        assert len(app.sent) == 1
+        assert _next_capture(app) is None
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("press", "plain_path"), [("retry", False), ("resend", False), ("retry", True)]
+)
+async def test_a_retry_the_app_crashed_in_can_be_pressed_again(
+    tmp_path, monkeypatch, press, plain_path
+):
+    """The app is killed while the provider holds a Retry's request. A Retry
+    has no recovery card: the reply offers Retry and Resend, which are sent
+    and traced over the killed Retry's call, and so are the next messages."""
+    from tldw_chatbook.Chat.console_turn_resend import resend_turn
+
+    async def fail_and_retry(app, replies, kill):
+        replies.append(_unauthorized())
+        await app.controller.submit_draft("And now?", session_id=app.session.id)
+        replies.append(kill)
+        await _retry_reply(app)
+
+    async with _reopened_after_a_kill(
+        tmp_path,
+        monkeypatch,
+        "agents_md",
+        plain_path=plain_path,
+        start_turn=fail_and_retry,
+    ) as app:
+        assert _states(app) == ["complete", "error", "dispatch_started"]
+
+        result = await (
+            _retry_reply(app)
+            if press == "retry"
+            else resend_turn(app.controller, _last(app, "user").id)
+        )
+
+        assert result.accepted, result.visible_copy
+        assert len(_redispatch_records(app)) == 2
+        _assert_traced_as_sent(app, every_request=False)
+        for text in ("And then?", "Finally?"):
+            await _send(app, text)
+            _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("retried_before", "plain_path"),
+    [(False, False), (False, True), (True, False)],
+    ids=["retry_in_the_fork-agent", "retry_in_the_fork-plain_path", "fork_of_a_retry"],
+)
+async def test_a_retry_and_a_fork(tmp_path, monkeypatch, retried_before, plain_path):
+    """A turn that fails in a fork is retried over the fork's own rows, after
+    the rows it inherited; and a fork of a retried reply goes on from it."""
+    from Tests.Chat.test_console_fork_fresh_lineage import _fork_and_commit
+
+    replies = []
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        hosted=True,
+        project=plain_path or retried_before,
+        plain_path=plain_path,
+        replies=replies,
+    ) as app:
+        if retried_before:
+            await _failed_turn(app, replies)
+            assert (await _retry_reply(app)).accepted
+            _assert_traced_as_sent(app, every_request=False)
+            assert _states(app) == ["complete", "error", "complete"]
+        else:
+            await _send(app, "Hello")
+            await _send(app, "And now?")
+        _fork_and_commit(app.db, app.store, _last(app, "assistant"))
+        (fork,) = [row for row in app.store.sessions() if row.id != app.session.id]
+        await app.store.hydrate_session_library_policy(fork.id)
+        app.store.switch_session(fork.id)
+        app.session = fork
+        if not retried_before:
+            replies.append(_unauthorized())
+            await app.controller.submit_draft("In the fork", session_id=fork.id)
+            assert _last(app, "assistant").status == "failed"
+        before = _calls(app)
+
+        result = await (
+            _act(app, "regenerate") if retried_before else _retry_reply(app)
+        )
+
+        assert result.accepted, result.visible_copy
+        assert _states(app)[len(before) :] == ["complete"]
+        _assert_traced_as_sent(app, every_request=False)
         for text in ("And then?", "Finally?"):
             await _send(app, text)
             _assert_traced_as_sent(app, every_request=False)

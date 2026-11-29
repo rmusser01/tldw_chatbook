@@ -57,6 +57,7 @@ from tldw_chatbook.Chat.console_dispatch_checkpoint import (
 )
 from tldw_chatbook.Chat.console_prompt_queue import PromptQueueMode
 from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+from tldw_chatbook.Chat.console_trace_native_reader import ConsoleTraceNativeReader
 from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
 from tldw_chatbook.UI.Console_Modules.provider_continuation_recovery import (
     TraceCallRecoveryCallout,
@@ -363,7 +364,8 @@ async def test_retry_anyway_redispatches_a_genuine_unknown_delivery(
 
     The composer send changed no row on its way out, so its request can be
     rebuilt exactly and Retry anyway is offered enabled. Pressing it sends
-    exactly the same request once and the reply arrives.
+    exactly the same request once and the reply arrives. The trace holds it as
+    a call of the turn, and the next messages are captured (.171).
     """
     async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
         posts: list[str] = []
@@ -394,6 +396,108 @@ async def test_retry_anyway_redispatches_a_genuine_unknown_delivery(
         assert _assistant_texts(h) == [HTTP_REPLY]
         assert h.store.dispatch_recovery_for_presentation(h.session.id) is None
         assert "delivery status is unknown" not in visible_text(h)
+        assert _traced_messages(h) == _request(bodies[1])["messages"][1:]
+        await _the_next_messages_are_captured(h, "error", "complete")
+
+
+def _call_states(h) -> list[str]:
+    with h.database.transaction() as cursor:
+        return [
+            row[0]
+            for row in cursor.execute(
+                "SELECT state FROM console_trace_calls ORDER BY rowid"
+            ).fetchall()
+        ]
+
+
+def _traced_messages(h) -> list[dict]:
+    """The latest trace call's rebuilt request, without the system prompt."""
+    with h.database.transaction() as cursor:
+        (turn,) = cursor.execute(
+            "SELECT turn_id FROM console_trace_calls ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+    calls = ConsoleTraceNativeReader(h.database).read_calls(turn)
+    return [dict(row) for row in calls[-1].capture.request["messages_payload"]]
+
+
+async def _settled_calls(h, *states: str) -> None:
+    """The trace settles a call just after its run completes."""
+    await _until(
+        h.pilot,
+        lambda: _call_states(h) == list(states),
+        timeout=30.0,
+        what=f"the trace calls are {_call_states(h)}, not {states}",
+    )
+
+
+async def _the_next_messages_are_captured(h, *states: str) -> None:
+    """Two more messages complete, each with its own trace call."""
+    await _settled_calls(h, *states)
+    for text in ("And another", "And one more"):
+        await _send(h, text)
+        await _until_completed(h)
+        states = (*states, "complete")
+        await _settled_calls(h, *states)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["reservation", "binding"])
+async def test_a_refused_retry_anyway_shows_why_and_can_be_pressed_again(
+    tmp_path, monkeypatch, how
+):
+    """.171: the trace refuses a Retry anyway before dispatch: nothing is sent,
+    the card stays, a notice says how to send, and the next press answers,
+    traced."""
+    from Tests.Chat.test_console_trace_action_calls import (
+        _refuse_next_binding,
+        _refuse_next_reservation,
+    )
+    from tldw_chatbook.Chat.console_action_capture import ACTION_NOT_SENT_COPY
+
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        posts: list[str] = []
+        real_provider_adapter(h, monkeypatch)
+        answer_http(monkeypatch, [429, 200], posts)
+        with monkeypatch.context() as patch:
+            fail_the_retry_reservation(h, patch, "dispatch_unknown")
+            await unknown_delivery(h)
+        notices = _notices(h, monkeypatch)
+
+        async def press_retry_anyway():
+            retry = h.console.query_one(
+                "#console-dispatch-recovery-retry_anyway", Button
+            )
+            assert retry.display and not retry.disabled, visible_text(h)
+            retry.focus()
+            await h.pilot.pause(0.2)
+            await h.pilot.press("enter")
+
+        with monkeypatch.context() as patch:
+            (_refuse_next_reservation if how == "reservation" else _refuse_next_binding)(
+                patch
+            )
+            await press_retry_anyway()
+            await _until(
+                h.pilot,
+                lambda: h.controller.run_state.visible_copy == ACTION_NOT_SENT_COPY,
+                timeout=30.0,
+                what=f"no refusal: {h.controller.run_state}",
+            )
+            await _settle_workers(h)
+        await h.console._sync_native_console_chat_ui()
+        await h.pilot.pause(0.3)
+        assert len(posts) == 1, posts
+        assert "delivery status is unknown" in visible_text(h)
+        assert notices == [ACTION_NOT_SENT_COPY]
+
+        await press_retry_anyway()
+        await _until_completed(h)
+
+        assert len(posts) == 2, posts
+        assert _assistant_texts(h) == [HTTP_REPLY]
+        await _the_next_messages_are_captured(
+            h, "error", *["not_dispatched"] * (how == "binding"), "complete"
+        )
 
 
 def select_a_mixin(h, monkeypatch):
@@ -600,6 +704,9 @@ async def test_retry_anyway_searches_an_automatic_library_again(
         assert "FIRST-EVIDENCE" not in bodies[1]
         assert bodies[1].count(DRAFT) == bodies[0].count(DRAFT)
         assert _assistant_texts(h) == [HTTP_REPLY]
+        # .171: the trace holds that request as a call of the turn.
+        await _settled_calls(h, "error", "complete")
+        assert _traced_messages(h) == _request(bodies[1])["messages"][1:]
 
 
 @pytest.mark.asyncio
