@@ -1,9 +1,9 @@
 ---
 id: TASK-41040
 title: "Console worktree-recovery preview tests are red on dev: the previewed tools no longer match the live request"
-status: In Progress
+status: Done
 created_date: 2026-11-15 02:03
-updated_date: 2026-11-29 08:29
+updated_date: 2026-11-29 08:51
 assignee: ['@claude']
 labels:
 - follow-up
@@ -33,8 +33,8 @@ If the product is wrong, the tool list the Console previews for a recovered work
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The task notes say whether the preview, the live request or the test is wrong, and name the commit
-- [ ] #2 Every node of the file passes on dev at `-n 4`; a fixed product defect is shown red first
+- [x] #1 The task notes say whether the preview, the live request or the test is wrong, and name the commit
+- [x] #2 Every node of the file passes on dev at `-n 4`; a fixed product defect is shown red first
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,3 +46,31 @@ If the product is wrong, the tool list the Console previews for a recovered work
 4. Fix the wrong side. A product fix gets a red test first (these nodes are that test) and a live check.
 5. Mark the file `bootstrap_profile`, run it at `-n 4`, and run the files that import from it or share its helpers.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Every node of `Tests/UI/test_console_worktree_recovery.py` passes at `-n 4` (61 passed). The reds had five causes: three are product defects, two are the test's. Without a profile marker the file stops at RecoveryRequired (TASK-32908), so it now carries `bootstrap_profile`. With the marker alone the base was 45 failed, 16 passed.
+
+**Product defects**
+1. **An isolated child could not use a file tool** (both `test_controller_bridge_turn_child_write_visible_confirmation` params; the task filed them as a missing file). The live request path is wrong, since 11d71e5db5 (2026-11-02). It checks that the provider's per-alias handler maps are the ones captured at bind time, and counts them. Admitting a child's worktree adds that child's alias, so from then on every path tool on the provider, the child's and the parent's, was refused with "ordinary local handler source changed". The same function already handles child roots two lines later, for a bounded claim only. The check now leaves out the aliases the provider itself admitted for children. A swapped handler on a static alias is still refused, and the workflow check (which admits no child root) is unchanged.
+2. **The previews missed `fork_chat`/`new_chat` without view hooks.** The previews are wrong. 3176bebc22 (2026-10-03, ADR-219) made the live send pass both closures always: UI completion is an observer, and a remembered grant works with the view detached. The two previews still gated on the view hooks. With a Console view attached both sides agree, so no user saw this in the viewer.
+3. **The previews missed `read_agent_messages` on a saved chat with a fleet of one.** The previews are wrong. 7212692c8b (2026-09-29, ADR-199) binds a saved chat's durable inbox before the run plans. The previews looked only for an inbox that is already bound. They now ask whether the send will bind one (a send saves the chat first; a temporary chat needs one already bound), and still bind nothing.
+
+**Test faults**
+4. The 16 `queued` params (`assert 2 == 3`): the fixture filled a live queue on a chat that was never saved. Since 7212692c8b a saved chat's queue is bound from SQLite and never replaced by a live one, so the run was refused ("unavailable") before it planned. Production cannot reach that state: an ordinary send saves the chat first, and a temporary chat's Save copies its reports. The fixture now saves the chat and opens its saved queue.
+5. `test_card_plain_text_and_immutable_old_button` (red once, in the base run): one `pilot.pause()` for a card that mounts on first use and fills after its next refresh. It now waits for the card.
+The test's own expectation that the chat tools follow the hooks is replaced by ADR-219's rule. `test_reopened_record_manual_action_uses_real_controller_card_and_git` was green in every run.
+
+**Red evidence.** With the test changes in place and the product diff reverted: 40 failed, 21 passed (38 preview params on the schema comparison, both child-write params on the missing file). `test_an_admitted_child_worktree_passes_the_ordinary_handler_check` (new, beside the worktree retire tests) was red with the new branch disabled.
+
+**Also changed:** `test_canvas_inspector_reserves_the_dispatched_request_budget` (7 params) compares the preview with its own hand-made dispatch, which left the two closures out; it now passes them as the controller does. The `complete_agent_chat_create` view-hook note said the hook gates the tools; it now says observer.
+
+`Tests/UI/test_console_worktree_visuals.py` imports this file, so the light tier runs it on the PR. Its three nodes were red on any checkout without a gitignored folder; they now create it, and wait for the card the same way (3 passed).
+
+**Covering runs.** 23 files: 45 failed, 987 passed. The same 45 ids rerun with and without the product diff: 38 red both ways, the other 7 are the canvas params above (27 passed in that file now). `test_console_project_instructions.py` and `test_console_agent_progress_identity.py` under a scratch bootstrap plugin: the same 18 red ids both ways. 59 more preview, snapshot and worktree nodes passed.
+
+**Live check:** the app boots and the Console opens with a scratch profile, with no traceback in the log. A sub-agent's worktree and the send itself need a provider, so they were not driven.
+
+**Files:** `Agents/ordinary_tree.py`, `Chat/console_agent_bridge.py`, `Chat/console_chat_controller.py`, `Chat/console_personal_context.py`, `Chat/console_runtime.py` (note text only), the test files above, and three size rows (+9, -4, -1).
+<!-- SECTION:NOTES:END -->

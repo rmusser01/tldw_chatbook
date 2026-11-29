@@ -1071,13 +1071,12 @@ CONSOLE_VIEW_HOOK_SLOTS: tuple[ConsoleViewHookSlot, ...] = (
         "complete_agent_chat_create",
         "controller",
         why="Guarded (`if self.app is not None and self.complete_agent_"
-        "chat_create is not None`) in `execute_agent_chat_create`, and it "
-        "is the EXECUTE half's advertised-equals-usable gate: with it None "
-        "the controller passes `execute_agent_chat_create=None` to the "
-        "bridge, which never builds the fork_chat/new_chat closures at "
-        "all. The durable conversation row is complete before the callback "
-        "is consulted, so a viewless create loses only the (Task 8) "
-        "session placement, never data.",
+        "chat_create is not None`) in `execute_agent_chat_create`. It is an "
+        "observer (ADR-219), not a gate: fork_chat/new_chat are offered "
+        "without it, since a remembered grant needs no card. The durable "
+        "conversation row is complete before the callback is consulted, so "
+        "a viewless create loses only the (Task 8) session placement, "
+        "never data.",
     ),
     ConsoleViewHookSlot(
         "wake_user_priority_probe",

@@ -373,7 +373,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-26: re-measured after rebasing onto dev 5dcba48401 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28780 -> 28789.
     # 2026-11-28: re-measured after rebasing onto dev 2df861ec7d (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28881 -> 28923.
     # 2026-11-28: re-measured to the exact line count after the withheld hook context re-add was reversed (TASK-33620.1.18.1.6; owner rule: exact): 28923 -> 28899.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28899,
+    # 2026-11-29, TASK-41040: the preview no longer gates the chat tools on view
+    # hooks: -4.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28895,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1208,7 +1210,10 @@ _BUDGETS: dict[str, int] = {
     # traced): +21; stacked on TASK-42564's 10,123: 10,123 -> 10,144, exact
     # measurement. The agent trace
     # request factory names the action the admitted request was frozen for.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10144,
+    # 2026-11-29, TASK-41040 (owner rule 2026-10-04: raise by the change's own
+    # lines): both previews ask whether the send binds a progress inbox: +9
+    # (10,144 -> 10,153).
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10153,
     "tldw_chatbook/Notes/file_notes_git_service.py": 11400,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-36944.2, 2026-11-03: +6 for the public `setting` Console reads.
@@ -1502,7 +1507,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-22: re-measured after rebasing onto dev fe8c87e3e2 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 7104 -> 7113.
     # 2026-11-25: re-measured after rebasing onto dev 692acb43dc (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 7113 -> 7112.
     # 2026-11-25: re-measured after rebasing onto dev 6e41919880 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 7108 -> 7117.
-    "tldw_chatbook/Chat/console_runtime.py": 7117,
+    # 2026-11-29, TASK-41040: a view hook's note says observer, not gate: -1
+    # (7,117 -> 7,116).
+    "tldw_chatbook/Chat/console_runtime.py": 7116,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

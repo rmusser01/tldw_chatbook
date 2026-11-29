@@ -6034,7 +6034,7 @@ class ConsoleAgentBridge:
             persona_policy_rules=persona_policy_rules,
             profile_context_service=profile_context_service,
             personal_context_snapshot=personal_context_snapshot,
-            progress_inbox_exists=self._session_progress_inbox(session_id) is not None,
+            progress_inbox_exists=self._send_binds_progress_inbox(session_id, ephemeral),
             light_surface=self.light_surface_for(
                 turn_skill_bindings, session_id=session_id
             ),
@@ -6183,10 +6183,7 @@ class ConsoleAgentBridge:
             run_budget=run_budget,
             persona_policy_rules=persona_policy_rules,
             profile_context_service=profile_context_service,
-            progress_inbox_exists=(
-                session_id is not None
-                and self._session_progress_inbox(session_id) is not None
-            ),
+            progress_inbox_exists=self._send_binds_progress_inbox(session_id, ephemeral),
             light_surface=self.light_surface_for(
                 turn_skill_bindings, session_id=session_id
             ),
@@ -7471,6 +7468,18 @@ class ConsoleAgentBridge:
             return (
                 self._message_store.get_inbox(owner_id) if owner_id is not None else None
             )
+
+    def _send_binds_progress_inbox(self, session_id: str | None, ephemeral: bool) -> bool:
+        """Whether a send's run plans with a progress inbox; binds nothing.
+
+        A run on a saved chat binds its inbox before it plans (ADR-199), and a
+        send saves the chat first. A temporary chat needs one already bound.
+        """
+        if session_id is None or self._store is None:
+            return False
+        return (
+            not ephemeral and self._store.persistence is not None
+        ) or self._session_progress_inbox(session_id) is not None
 
     def progress_pending_metadata(
         self, session_id: str
