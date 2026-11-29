@@ -104,14 +104,17 @@ context a hook added, or when a skill, a chat dictionary or world info changed
 your message on its way out. Discard it and **Resend** your message instead,
 which uses the current settings.
 
-In a chat whose Library is on **Automatic**, the retry button stays enabled. The
-request is rebuilt from the saved messages and the Library is searched again, so
-the evidence may differ from the first request's. A message you sent with
-**Send once without Library** is never searched for on a retry.
+Evidence an **Automatic** Library search found does not disable it. The request
+is rebuilt from the saved messages; in an Automatic Library chat it searches the
+Library again, so the evidence may differ. A message you sent with **Send once
+without Library** is never searched for on a retry. With capture on, your next
+message after a **Retry anyway** whose first request carried Automatic evidence
+can stop once at the trace card; **Send without capture** sends it, and later
+messages are captured again.
 
 While Chatbook still holds a request that was accepted but never sent (until you
-close the chat or restart), **Retry response** stays enabled for any of these
-and sends exactly that request, without a new search. If Chatbook cannot check
+close the chat or restart), **Retry response** stays enabled whatever the message
+carried and sends exactly that request, without a new search. If Chatbook cannot check
 how the message was sent, the retry says so and sends nothing; try it again. A
 retry that rebuilds the request is also refused, with a message, if the provider
 is not ready, the provider destination or the chat's Library access changed since
