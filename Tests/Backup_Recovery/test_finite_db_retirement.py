@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,7 @@ from tldw_chatbook.Chat.chat_conversation_scope_service import (
 )
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.DB.Client_Media_DB_v2 import fetch_keywords_for_media_batch
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Subscriptions.db_offload import run_db_off_loop
 from tldw_chatbook.Workspaces import change_retention
@@ -549,16 +551,18 @@ def _local_pause_drains():
 # TASK-34100.16.1 review v5r2 (R2-1): each read Console's retrieval-scope picker
 # makes when it opens or filters, by the lister method that issues it.
 _SCOPE_PICKER_READS = {
-    "notes_list_notes": lambda spl, app: spl.build_notes_source_lister(
-        app, user_id="test-user"
+    "notes_list_notes": lambda spl, db, media: spl.build_notes_source_lister(
+        db=db, service=None, user_id="test-user"
     )._candidate_rows(text=""),
-    "notes_keywords_batch": lambda spl, app: spl.build_notes_source_lister(
-        app, user_id="test-user"
+    "notes_keywords_batch": lambda spl, db, media: spl.build_notes_source_lister(
+        db=db, service=None, user_id="test-user"
     )._tags_for_batch(("1",)),
-    "media_keywords_batch": lambda spl, app: spl.build_media_source_lister(
-        app
+    "media_keywords_batch": lambda spl, db, media: spl.build_media_source_lister(
+        service=None, fetch_keywords=partial(fetch_keywords_for_media_batch, media)
     )._keywords_for_media(("1",)),
-    "tag_vocabulary_both_stores": lambda spl, app: spl.build_keyword_tag_lister(app)(""),
+    "tag_vocabulary_both_stores": lambda spl, db, media: spl.build_keyword_tag_lister(
+        media_db=media, notes_db=db
+    )(""),
 }
 
 
@@ -582,9 +586,8 @@ async def test_console_scope_picker_reads_retire_their_worker_connections(
     db.add_note("Alpha", "body")
     db.close_connection()  # setup's own main-thread handle is not under test
     media.close_connection()
-    app = SimpleNamespace(chachanotes_db=db, media_db=media, notes_scope_service=None)
     try:
-        await _SCOPE_PICKER_READS[read](spl, app)
+        await _SCOPE_PICKER_READS[read](spl, db, media)
 
         leaked = [str(lease.resource_path) for lease in worker_leases(db) + worker_leases(media)]
         assert leaked == [], f"{read} kept its worker connection"

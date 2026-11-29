@@ -1235,8 +1235,11 @@ async def test_workspace_rag_scope_button_opens_modal_with_universe_none():
     None``), names the workspace in the title, and seeds nothing when no
     workspace scope exists yet."""
     app = _build_test_app()
-    app.media_reading_scope_service = _SpyMediaReadingScopeService()
-    app.notes_scope_service = _SpyNotesScopeService()
+    swap_app_aliases(
+        app,
+        media_reading_scope_service=_SpyMediaReadingScopeService(),
+        notes_scope_service=_SpyNotesScopeService(),
+    )
     host = ConsoleHarness(app)
     async with host.run_test(size=(240, 64)) as pilot:
         console = host.screen_stack[-1]
@@ -1349,8 +1352,11 @@ async def test_conversation_picker_universe_is_workspace_scope_when_set():
     """D3: the CONVERSATION-target picker restricts its universe to the
     active workspace's own items once the workspace has a scope."""
     app = _build_test_app()
-    app.media_reading_scope_service = _SpyMediaReadingScopeService()
-    app.notes_scope_service = _SpyNotesScopeService()
+    swap_app_aliases(
+        app,
+        media_reading_scope_service=_SpyMediaReadingScopeService(),
+        notes_scope_service=_SpyNotesScopeService(),
+    )
     host = ConsoleHarness(app)
     async with host.run_test(size=(240, 64)) as pilot:
         console = host.screen_stack[-1]
