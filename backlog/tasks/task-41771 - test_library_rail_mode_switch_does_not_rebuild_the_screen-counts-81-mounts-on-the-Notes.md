@@ -3,7 +3,7 @@ id: TASK-41771
 title: "test_library_rail_mode_switch_does_not_rebuild_the_screen counts 81 mounts on the Notes switch under load, against a bound of 69"
 status: Done
 created_date: 2026-11-18 16:14
-updated_date: 2026-11-29 09:19
+updated_date: 2026-11-29 10:24
 assignee: ['@claude']
 labels:
 - follow-up
@@ -60,7 +60,7 @@ A first mount composed at width 0, because the Notes layout had never been resol
 - Green with it: 10 of 10 at `-n 4`, one invocation at a time, under the private-profile marker. Load averages (1 min) beside the runs: 14.2, 14.3, 14.0, 13.5, 12.5, 11.6, 10.3, 10.3, 10.7, 11.7 on 18 CPUs. That is moderate, not the 49 of the filing; no load was created. The count no longer depends on it.
 - 23 Library and Notes files under a scratch bootstrap plugin: 501 passed, 14 failed. The same ids without the fix: none fails only with it (13 with, 14 without, one flips).
 - The Notes nodes of `test_library_shell.py`: 270 passed, 2 failed, both dev's flakes: they also fail without the fix when repeated alone (3 of 3, and 1 of 3).
-- `test_library_phase_c_switch_storm.py`, which pins the restyle count of the same switch, passes.
+- `test_library_phase_c_switch_storm.py`, which pins the restyle count of the same switch, passes under the same scratch bootstrap plugin. Run plainly, five of its six nodes stop at RecoveryRequired.
 
 **Live check** (real app, scratch profile): Library, Media, then Notes: the Notes list opens with its toolbar in one row at 235 columns and finishes loading; no traceback in the log.
 
