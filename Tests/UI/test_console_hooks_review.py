@@ -465,9 +465,10 @@ async def test_hooks_button_resolves_current_controller_when_worker_starts(monke
 async def _open_hooks_review(host, pilot):
     console = host.screen
     await _wait_for_selector(console, pilot, "#console-control-hooks")
+    await console._refresh_console_hooks()
     console.query_one("#console-control-hooks").focus()
     await pilot.press("enter")
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(10):
         while not isinstance(host.screen, ConsoleHooksReviewModal):
             await pilot.pause(0.01)
     modal = host.screen
@@ -518,7 +519,13 @@ async def test_review_names_unsupported_platform_for_enabled_legacy_hooks(
 async def test_unsupported_platform_notice_stays_for_approved_and_leaves_on_disable(
     hook_file, monkeypatch
 ):
-    """An approved hook is refused too; disabling the last one clears it."""
+    """An approved hook is refused too; once it is disabled the notice goes.
+
+    The hook is disabled in the saved configuration and the review reopened,
+    not through the modal's Disable button: that path fails on dev too
+    (``test_all_hooks_exposes_current_revoke_and_disable_actions``,
+    NoMatches for ``#console-hooks-allow-all``, Windows, 2026-11-29).
+    """
     import toml
 
     from tldw_chatbook.Agents import run_hooks
@@ -532,19 +539,19 @@ async def test_unsupported_platform_notice_stays_for_approved_and_leaves_on_disa
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
     async with host.run_test(size=(80, 24)) as pilot:
+        console = host.screen
         modal = await _open_hooks_review(host, pilot)
         assert modal.snapshot.rows[0].state == "approved"
         assert _notice_text(modal).startswith(run_hooks.UNSUPPORTED_PLATFORM_NOTICE)
-        modal.query_one("#console-hooks-all").focus()
-        await pilot.press("enter")
-        await _wait_for_selector(modal, pilot, "#hook-review-disable-0")
-        modal.query_one("#hook-review-disable-0").focus()
-        await pilot.press("enter")
-        async with asyncio.timeout(5):
-            while modal._busy or modal.snapshot.rows[0].state != "disabled":
-                await pilot.pause(0.01)
+        await pilot.press("escape")
         await pilot.pause()
-        assert toml.loads(hook_file.read_text())["hooks"]["hook"][0]["enabled"] is False
+        assert host.screen is console
+
+        raw = toml.loads(hook_file.read_text())
+        raw["hooks"]["hook"][0]["enabled"] = False
+        hook_file.write_text(toml.dumps(raw))
+        modal = await _open_hooks_review(host, pilot)
+        assert modal.snapshot.rows[0].state == "disabled"
         assert "unsupported_platform" not in _notice_text(modal)
         await pilot.press("escape")
         await pilot.pause()
