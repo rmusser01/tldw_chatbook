@@ -435,14 +435,14 @@ _BUDGETS: dict[str, int] = {
     # content-free proprietary block crashed the status sync); dev's 22,251 +
     # 5 = 22,256, the exact measurement.
     # 2026-11-29, TASK-33621.70 (owner rule 2026-10-04: raise by the change's
-    # own lines): 22251 -> 22260 (+9), exact measurement. The recovery card and
+    # own lines): +9. The recovery card and
     # the claim both offer Retry while the accepted request is still held
     # (console_predispatch_block.current_offer), under the store's lock.
-    # 2026-11-29, TASK-33621.83: 22260 -> 22262 (+2), exact measurement. A
+    # 2026-11-29, TASK-33621.83: +2. A
     # temporary chat's recovery keeps "Send once without Library".
-    # 2026-11-29, TASK-33621.70 (review round 3): 22262 -> 22265 (+3), exact
-    # measurement. The Retry offer asks the store's current controller whether
-    # it holds the accepted request (holds_accepted_request).
+    # 2026-11-29, TASK-33621.70 (review round 3): +3. The Retry offer asks the
+    # store's current controller whether it holds the accepted request
+    # (holds_accepted_request). Dev's 22,256 + 14 = 22,270, exact measurement.
     "tldw_chatbook/Chat/console_chat_store.py": 22270,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
