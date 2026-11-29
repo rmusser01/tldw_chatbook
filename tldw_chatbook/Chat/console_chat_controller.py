@@ -459,6 +459,12 @@ from tldw_chatbook.Agents.builtin_tool_gate import (
 #: task-31385: environment override for ``[console] interrupt_bell``
 #: (environment -> config.toml -> default, like every other setting).
 INTERRUPT_BELL_ENV_VAR = "TLDW_CONSOLE_INTERRUPT_BELL"
+# Shown in the hook row in place of a UserPromptSubmit hook's context while
+# Capture is On; the context is not sent for that turn, even if it then goes
+# out with Send without capture (owner ruling 2026-11-26; TASK-33620.1.18.1.6).
+HOOK_CONTEXT_WITHHELD_NOTICE = (
+    "Hook context not sent while Capture is On. Turn Capture Off to send hook context."
+)
 
 
 def _bool_or_none(value: object) -> bool | None:
@@ -11242,6 +11248,7 @@ class ConsoleChatController:
         # This await remains before acceptance. A refusal or cancellation must
         # release the exact optimistic echo and preparation, preserving custody.
         hook_context = ""
+        hook_context_withheld = False
         if origin is ConsoleSubmissionOrigin.MANUAL:
             try:
                 outcome = await self._legacy_submission_hook_input(
@@ -11291,7 +11298,13 @@ class ConsoleChatController:
                     queue_entry_id=queue_entry_id,
                 )
             hook_context = outcome.context if outcome is not None else ""
-        if hook_context:
+        if hook_context and capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON:
+            # Trace capture cannot yet own a turn carrying the hook's provider-only
+            # row (TASK-33620.1.18.1.6/.9): withhold it, and say so in its row.
+            # The whole turn keeps it withheld, including Send without capture
+            # after a trace pause: the row stays true and recovery stays exact.
+            hook_context, hook_context_withheld = HOOK_CONTEXT_WITHHELD_NOTICE, True
+        elif hook_context:
             # Freeze the model-visible half before either acceptance path seals
             # its request. The SYSTEM audit row is excluded from future history.
             provider_messages = [
@@ -11375,6 +11388,7 @@ class ConsoleChatController:
                 committed_context_epoch=committed_context_epoch,
                 custody_acceptance_hook=custody_acceptance_hook,
                 hook_context=hook_context,
+                hook_context_withheld=hook_context_withheld,
                 chat_start_authorization=chat_start_authorization,
                 **({
                     "_require_mixin_current": require_mixin_current,
@@ -12546,6 +12560,7 @@ class ConsoleChatController:
         committed_context_epoch: int,
         custody_acceptance_hook: Callable[[], None] | None,
         hook_context: str = "",
+        hook_context_withheld: bool = False,
         _require_mixin_current: Callable[[], None] | None = None,
         _mixin_observation_revision: int | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
@@ -12553,7 +12568,7 @@ class ConsoleChatController:
         """Commit one durable owner, then enter its idempotent effect chain."""
         from .console_native_commit import _controller_accept_durable_turn
 
-        return await _controller_accept_durable_turn(self, session=session, preparation=preparation, preparation_outcome=preparation_outcome, prepared_continuation=prepared_continuation, echoed_user=echoed_user, staged_title=staged_title, staged_attachments=staged_attachments, resolution=resolution, provider_messages=provider_messages, trace_source_messages=trace_source_messages, prefill=prefill, prefill_from_one_shot=prefill_from_one_shot, one_shot_prefill_revision=one_shot_prefill_revision, skill_bindings=skill_bindings, skill_bundle_block=skill_bundle_block, citation_repair_contract=citation_repair_contract, terminal_citation_finalizer=terminal_citation_finalizer, turn_context=turn_context, origin=origin, queue_entry_id=queue_entry_id, committed_context_epoch=committed_context_epoch, custody_acceptance_hook=custody_acceptance_hook, hook_context=hook_context, chat_start_authorization=chat_start_authorization, _require_mixin_current=_require_mixin_current, _mixin_observation_revision=_mixin_observation_revision)
+        return await _controller_accept_durable_turn(self, session=session, preparation=preparation, preparation_outcome=preparation_outcome, prepared_continuation=prepared_continuation, echoed_user=echoed_user, staged_title=staged_title, staged_attachments=staged_attachments, resolution=resolution, provider_messages=provider_messages, trace_source_messages=trace_source_messages, prefill=prefill, prefill_from_one_shot=prefill_from_one_shot, one_shot_prefill_revision=one_shot_prefill_revision, skill_bindings=skill_bindings, skill_bundle_block=skill_bundle_block, citation_repair_contract=citation_repair_contract, terminal_citation_finalizer=terminal_citation_finalizer, turn_context=turn_context, origin=origin, queue_entry_id=queue_entry_id, committed_context_epoch=committed_context_epoch, custody_acceptance_hook=custody_acceptance_hook, hook_context=hook_context, hook_context_withheld=hook_context_withheld, chat_start_authorization=chat_start_authorization, _require_mixin_current=_require_mixin_current, _mixin_observation_revision=_mixin_observation_revision)
 
     def _postcommit_stopped_by_close(
         self,
@@ -12747,7 +12762,10 @@ class ConsoleChatController:
             if continuation.hook_context:
                 # Keep publication idempotent even when persistence fails after
                 # inserting the live row and this postcommit effect is retried.
-                audit_id = f"hook:{preparation_id}"
+                # The transcript derives widget ids from message ids, so this
+                # id must be a valid Textual identifier: "hook:" crashed the
+                # app on the first real injection (TASK-33620.1.18.1.4).
+                audit_id = f"hook-{preparation_id}"
                 try:
                     self.store.get_message(audit_id)
                 except KeyError:

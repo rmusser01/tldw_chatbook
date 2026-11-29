@@ -948,6 +948,25 @@ restrictions, never permissions.
   budget) as context for the turn — disclosed in the transcript as its own
   System row marked as hook-origin, never silently merged into your
   message.
+  **A new send made while [Capture is On](semantic-trace-capture.md) does
+  not send the context.** The hook still runs and can still block the send,
+  but its stdout stays out of the provider request, and the hook-origin row
+  reads "Hook context not sent while Capture is On. Turn Capture Off to send
+  hook context." Your send goes through as usual. With Capture Off the
+  context is injected as described above. A context withheld this way stays
+  withheld for that turn. If the send then stops at a trace capture error and
+  you choose **Send without capture**, it goes out without the hook's context,
+  and the row still says so. A temporary chat's "Trace capture needs a saved
+  chat" stop comes before the hook runs: **Send without capture** there runs
+  the hook with capture off and sends its context. The message actions
+  **Retry** and **Resend** of a failed reply, and
+  **Continue** from an earlier message, run the hook again and always send
+  with capture off, so their requests carry its context. **Continue** of the
+  latest reply, and a **Resend** that starts again from your message, follow
+  the Capture setting. While Capture is On, and the hook prints context, they
+  currently stop with "Not sent: trace capture could not start"; turn Capture
+  off for that action. (Trace capture cannot yet record a turn that carries
+  hook context; that support is planned.)
   After consent succeeds, execution failures for this event **fail open**:
   a broken hook logs a warning and the send proceeds. Missing or changed consent
   is a separate refusal and always keeps the Send blocked. If the hook

@@ -632,6 +632,7 @@ async def _controller_accept_durable_turn(
     committed_context_epoch: int,
     custody_acceptance_hook: Callable[[], None] | None,
     hook_context: str = "",
+    hook_context_withheld: bool = False,
     _require_mixin_current: Callable[[], None] | None = None,
     _mixin_observation_revision: int | None = None,
     chat_start_authorization: AgentChatStartAuthorization | None = None,
@@ -728,7 +729,10 @@ async def _controller_accept_durable_turn(
         resolved_destination=turn_context.resolved_destination,
         reconstructability=_source_controller.ConsoleDispatchReconstructability(
             attachments_reconstructable=True,
-            evidence_reconstructable=not hook_context
+            # Only context the request actually carries cannot be rebuilt; a
+            # withheld one leaves just its notice row, for the whole turn
+            # (TASK-33620.1.18.1.6).
+            evidence_reconstructable=not (hook_context and not hook_context_withheld)
             and not bool(
                 prepared_continuation is not None
                 and (
