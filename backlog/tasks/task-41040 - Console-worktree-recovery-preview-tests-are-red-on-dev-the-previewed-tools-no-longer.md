@@ -1,8 +1,10 @@
 ---
 id: TASK-41040
 title: "Console worktree-recovery preview tests are red on dev: the previewed tools no longer match the live request"
-status: To Do
+status: In Progress
 created_date: 2026-11-15 02:03
+updated_date: 2026-11-29 08:29
+assignee: ['@claude']
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -34,3 +36,13 @@ If the product is wrong, the tool list the Console previews for a recovered work
 - [ ] #1 The task notes say whether the preview, the live request or the test is wrong, and name the commit
 - [ ] #2 Every node of the file passes on dev at `-n 4`; a fixed product defect is shown red first
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Run the file plainly and with the `bootstrap_profile` marker (RecoveryRequired hides everything without it) at the base, and group the reds by cause.
+2. For the preview cases: log the live and the preview plans' inputs for one param of each failure shape, find which input differs, and find the commit that made it differ. Decide from the code and the ADRs whether the preview, the live request or the test is wrong. If it is a product choice they do not settle, stop and report.
+3. For the child-write cases and `test_reopened_record_manual_action_uses_real_controller_card_and_git`: same, by cause and commit.
+4. Fix the wrong side. A product fix gets a red test first (these nodes are that test) and a live check.
+5. Mark the file `bootstrap_profile`, run it at `-n 4`, and run the files that import from it or share its helpers.
+<!-- SECTION:PLAN:END -->
