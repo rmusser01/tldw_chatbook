@@ -1624,6 +1624,8 @@ MINIMUM_FILES = 3106
 # TASK-33621.190: register the first-start dictation cancellation regression.
 MINIMUM_FILES = 3107
 
+# PR #3345 keeps the 3,119 prior positions and adds all 156 incoming dev selectors.
+MINIMUM_FILES = 3275
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

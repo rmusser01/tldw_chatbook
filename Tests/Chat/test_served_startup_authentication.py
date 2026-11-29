@@ -283,3 +283,152 @@ async def test_completed_authentication_cannot_resume_a_replaced_or_closed_start
         release.set()
         await _retire_task(startup)
         await auth
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+@pytest.mark.parametrize("splash", [False, True])
+async def test_served_control_waits_for_initial_textual_refresh(splash):
+    from textual.app import App
+
+    from tldw_chatbook.app import TldwCli
+
+    calls = []
+    dispatch_started = asyncio.Event()
+    theme_refreshed = asyncio.Event()
+    screen_refreshed = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def connect():
+        assert theme_refreshed.is_set() and screen_refreshed.is_set()
+        calls.append("connect")
+
+    async def disconnected(**_request):
+        await asyncio.Event().wait()
+
+    async def close():
+        calls.append("close")
+
+    def cold(name):
+        assert "connect" in calls
+
+    app = _startup_view(
+        SimpleNamespace(start=connect, wait_disconnected=disconnected, aclose=close),
+        splash,
+        calls,
+        cold,
+    )
+
+    async def first_refresh():
+        # Force the App handler to wait while the independent Screen queue runs.
+        await dispatch_started.wait()
+        assert theme_refreshed.is_set()
+        screen_refreshed.set()
+
+    class InitialScreenApp(App):
+        startup_task = None
+
+        def refresh_css(self, animate=True):
+            super().refresh_css(animate=animate)
+            if self.theme == "textual-light":
+                theme_refreshed.set()
+
+        def on_mount(self):
+            self.theme = "textual-light"
+            self.call_next(self.screen.call_after_refresh, first_refresh)
+            app.call_next = self.call_next
+            app.screen = self.screen
+            TldwCli._start_served_canvas_control(app, after_refresh=True)
+            assert app._served_canvas_control_start_task is not None
+            assert calls == []
+            assert (
+                asyncio.get_running_loop().get_task_factory()
+                is asyncio.eager_task_factory
+            )
+            if splash:
+                self.call_later(self.run_startup)
+            else:
+                self.startup_task = asyncio.create_task(self.run_startup())
+                assert dispatch_started.is_set()
+                assert not self.startup_task.done()
+
+        async def run_startup(self):
+            dispatch_started.set()
+            await _startup(app, splash)
+            finished.set()
+
+    textual_app = InitialScreenApp()
+    loop = asyncio.get_running_loop()
+    original_factory = loop.get_task_factory()
+    runner = asyncio.create_task(textual_app.run_async(headless=True))
+    try:
+        await asyncio.wait_for(finished.wait(), timeout=5)
+        assert calls == (
+            ["connect", "remove", "chrome", "push", "logging", "after_refresh"]
+            if splash
+            else ["connect", "push", "post"]
+        )
+    finally:
+        dispatch_started.set()
+        try:
+            await TldwCli._stop_served_canvas_control(app)
+            if textual_app.startup_task is not None:
+                await _retire_task(textual_app.startup_task)
+        finally:
+            textual_app.exit()
+            try:
+                await runner
+            finally:
+                loop.set_task_factory(original_factory)
+    assert calls[-1] == "close"
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["shutdown", "refused", "replaced"])
+async def test_served_control_refresh_cannot_start_inactive_client(state):
+    from tldw_chatbook.app import TldwCli
+
+    calls, after_mount, after_paint = [], [], []
+
+    def queue_refresh(callback):
+        if state == "refused":
+            return False
+        after_paint.append(callback)
+        return True
+
+    async def connect():
+        calls.append("connect")
+
+    async def close():
+        calls.append("close")
+
+    client = SimpleNamespace(start=connect, aclose=close)
+    app = _startup_view(client, False, calls, lambda name: None)
+    app.call_next = after_mount.append
+    app.screen.call_after_refresh = queue_refresh
+    TldwCli._start_served_canvas_control(app, after_refresh=True)
+    task = app._served_canvas_control_start_task
+    try:
+        after_mount.pop()()
+        if state == "refused":
+            with pytest.raises(RuntimeError, match="initial screen refresh"):
+                await task
+            await app._served_control_lifetime_task
+            assert calls == ["fenced"] and app._shutting_down and app._exit
+        elif state == "shutdown":
+            await TldwCli._stop_served_canvas_control(app)
+            after_paint.pop()()
+            assert task.cancelled()
+            assert calls == ["close"]
+        else:
+            app.served_canvas_control = object()
+            after_paint.pop()()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert calls == []
+        assert "connect" not in calls
+    finally:
+        app.served_canvas_control = client
+        if app._served_canvas_control_start_task is not None:
+            await TldwCli._stop_served_canvas_control(app)

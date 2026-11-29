@@ -7,17 +7,17 @@ all tasks, callbacks, controllers, publishers and transport ownership.
 from typing import Any
 
 
-def _start_served_canvas_control(self: Any, *, app_globals: dict[str, Any]) -> None:
-    """Attach this authoritative child to its parent transport."""
+def _start_served_canvas_control(
+    self: Any, app_globals: dict[str, Any], *, after_refresh: bool = False
+) -> None:
     if self.served_canvas_control is None and not getattr(
         self, "_served_canvas_mode", False
     ):
         return
     from .Web_Server import served_console_app
 
-    return served_console_app._start_served_canvas_control(
-        self,
-        app_globals=app_globals,
+    served_console_app._start_served_canvas_control(
+        self, app_globals=app_globals, after_refresh=after_refresh
     )
 
 

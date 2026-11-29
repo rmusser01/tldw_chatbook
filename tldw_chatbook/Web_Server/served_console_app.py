@@ -10,8 +10,47 @@ def _load_console_configuration_metadata():
     return import_module("tldw_chatbook.Widgets.compact_model_bar")
 
 
+def _connect_after_initial_refresh(self, client, asyncio):
+    refreshed = asyncio.get_running_loop().create_future()
+
+    def after_refresh(error=None):
+        if not refreshed.done():
+            refreshed.set_result(error)
+
+    def register_refresh():
+        if refreshed.done():
+            return
+        try:
+            # The splash handler can be awaiting the auth task on the App queue.
+            if not self.screen.call_after_refresh(after_refresh):
+                raise RuntimeError("The initial screen refresh could not be queued.")
+        except Exception as error:
+            after_refresh(error)
+
+    # Mount schedules this after Textual's queued theme and CSS callbacks.
+    self.call_next(register_refresh)
+
+    async def connect():
+        error = await refreshed
+        if (
+            self._shutting_down
+            or self._exit
+            or self.served_canvas_control is not client
+            or self._served_canvas_control_start_task is not asyncio.current_task()
+        ):
+            raise asyncio.CancelledError
+        if error is not None:
+            raise error
+        await client.start()
+
+    return connect()
+
+
 def _start_served_canvas_control(
-    self: host.Any, *, app_globals: dict[str, host.Any]
+    self: host.Any,
+    *,
+    app_globals: dict[str, host.Any],
+    after_refresh: bool = False,
 ) -> None:
     """Attach this authoritative child to its parent transport."""
 
@@ -32,9 +71,12 @@ def _start_served_canvas_control(
                 host._retire_after_control_loss(self), name="served-control-unavailable"
             )
         return
-    task = app_globals["asyncio"].create_task(
-        client.start(), name="start_served_canvas_control"
+    start = (
+        _connect_after_initial_refresh(self, client, app_globals["asyncio"])
+        if after_refresh
+        else client.start()
     )
+    task = app_globals["asyncio"].create_task(start, name="start_served_canvas_control")
     self._served_canvas_control_start_task = task
 
     def observe(

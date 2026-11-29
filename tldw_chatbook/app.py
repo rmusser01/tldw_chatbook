@@ -3308,7 +3308,6 @@ class TldwCli(
         runtime = self.console_runtime
         if runtime is not None:
             runtime.start_async_lifecycles()
-        self._start_served_canvas_control()
         self.watchlists_operation_coordinator = WatchlistsOperationCoordinator(
             local_service=self.local_watchlists_service,
             briefing_db=self.subscriptions_db,
@@ -3521,22 +3520,9 @@ class TldwCli(
                         f"Failed to update splash screen progress: {e}"
                     )
 
-        # Only schedule post-mount setup if splash screen is not active
-        if not self.splash_screen_active:
-            # Schedule setup to run after initial rendering.
-            # task-19561: this was a bare `create_task` whose result nobody
-            # held. The event loop keeps only a weak reference to a task, so
-            # the whole no-splash startup path could be garbage-collected
-            # mid-flight. `_create_deferred_startup_task` keeps the strong
-            # reference AND puts it in the set shutdown already cancels.
-            self._initial_screen_setup_task = self._create_deferred_startup_task(
-                self._run_no_splash_post_mount_setup(),
-                name="no_splash_post_mount_setup",
-            )
-        else:
-            # task-21110: with the splash up, the branch above schedules
-            # nothing -- the initial screen is pushed only once
-            # `SplashScreen.Closed` arrives, and its module is imported
+        if self.splash_screen_active:
+            # task-21110: leave the initial screen push to
+            # `SplashScreen.Closed`. Its module is imported
             # synchronously on this loop at that moment. Overlap that import
             # with the splash instead of serializing behind it.
             #
@@ -3577,13 +3563,27 @@ class TldwCli(
                 f"Failed to apply default theme '{default_theme}', falling back to 'textual-dark': {e}"
             )
             self.theme = "textual-dark"
-
         log_histogram(
             "app_on_mount_phase_duration_seconds",
             time.perf_counter() - theme_start,
             labels={"phase": "theme_registration"},
             documentation="Duration of on_mount phase in seconds",
         )
+
+        self._start_served_canvas_control(after_refresh=True)
+        # Textual runs tasks eagerly. Publish the served control task before
+        # the no-splash setup can look for it.
+        if not self.splash_screen_active:
+            # Schedule setup to run after initial rendering.
+            # task-19561: this was a bare `create_task` whose result nobody
+            # held. The event loop keeps only a weak reference to a task, so
+            # the whole no-splash startup path could be garbage-collected
+            # mid-flight. `_create_deferred_startup_task` keeps the strong
+            # reference AND puts it in the set shutdown already cancels.
+            self._initial_screen_setup_task = self._create_deferred_startup_task(
+                self._run_no_splash_post_mount_setup(),
+                name="no_splash_post_mount_setup",
+            )
 
         mount_duration = time.perf_counter() - mount_start
         log_histogram(
@@ -3634,11 +3634,11 @@ class TldwCli(
         # database, so they belong in the staggered tier -- see
         # `Utils/boot_worker_policy.py` and `_start_staggered_boot_workers`.
 
-    def _start_served_canvas_control(self) -> None:
+    def _start_served_canvas_control(self, *, after_refresh: bool = False) -> None:
         """Attach this authoritative child to its parent transport."""
         from .app_served import _start_served_canvas_control
 
-        return _start_served_canvas_control(self, app_globals=globals())
+        _start_served_canvas_control(self, globals(), after_refresh=after_refresh)
 
     async def _handle_served_control_request(self, request):
         """Route independent Console control before Canvas scope lookup."""
