@@ -860,12 +860,14 @@ def owned_json_post(
         route: Exact hosted generation route.
         payload: Already-built provider request body.
         streaming: Transfer resource ownership to an SSE stream when true.
-        refused_body_protocol_error: When true, a successful body that was
-            read whole but is not a JSON object raises
+        refused_body_protocol_error: When true, a successful body that
+            arrived whole but is not a JSON object raises
             :class:`HostedChatProtocolError`, which the caller reports as an
             unreadable reply (TASK-34100.5.2); off, it stays the retryable
-            502 the other callers keep. A body whose read fails is a
-            transport failure (502) either way.
+            502 the other callers keep. A body that was cut off is a
+            transport failure (502) either way: one whose read fails, an
+            empty one, and one with no ``Content-Length`` or chunked
+            framing that stops partway through its JSON.
 
     Returns:
         A decoded object response or an owned SSE record stream.
@@ -1046,14 +1048,13 @@ def owned_json_post(
                 stream = OwnedSSEStream(response=response, session=None)
                 response = None
                 return stream
-            body_read = False
+            body: object = None
             try:
                 if refused_body_protocol_error:
-                    _ = response.content  # a read that fails is the transport's
-                    body_read = True
+                    body = response.content  # a read that fails is the transport's
                 result = response.json()
             except Exception:
-                if body_read:
+                if body is not None and not _body_was_cut_short(response, body):
                     raise HostedChatProtocolError(
                         "Hosted Chat response JSON is malformed."
                     ) from None
@@ -1695,6 +1696,98 @@ def _best_effort_close(resource: object) -> None:
         cast(Any, resource).close()
     except Exception:
         pass
+
+
+#: One JSON string (group 1 is its closing quote, absent while it is still
+#: open where the text stops) or one bracket.
+_JSON_STRUCTURE_RE = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*(")?|[\[\]{}]', re.DOTALL)
+#: A ``\u`` escape cut before its four hex digits (its backslash not escaped).
+_OPEN_UNICODE_ESCAPE_RE = re.compile(r"(?<!\\)(?:\\\\)*\\u([0-9A-Fa-f]{0,3})\Z")
+#: The bare token (a number, ``true``, ``false`` or ``null``) the text stops in.
+_BARE_TAIL_RE = re.compile(r"[A-Za-z0-9.+\-]*\Z")
+
+
+def _body_was_cut_short(response: object, body: object) -> bool:
+    """Whether a successful body that did not decode was cut off, not refused.
+
+    TASK-34100.5.2 review r2: a response with neither ``Content-Length`` nor
+    chunked ``Transfer-Encoding`` ends when the connection closes, so
+    ``requests`` reads a body a server or proxy closed early as if it were
+    whole. That body, and an empty one (the stream path's rule: an empty
+    body is cut off too), stay the transport's retried 502, as on dev. A
+    framed body arrived as the server sent it, so it is refused.
+
+    Args:
+        response: The ``requests`` response the body was read from.
+        body: Its bytes.
+
+    Returns:
+        True for an empty body, or an unframed one that stops partway
+        through its JSON.
+    """
+    if not isinstance(body, (bytes, bytearray)):
+        return False
+    if not body.strip():
+        return True
+    headers = cast(Any, response).headers
+    framed = headers.get("Content-Length") is not None or (
+        "chunked" in str(headers.get("Transfer-Encoding", "")).casefold()
+    )
+    return not framed and _json_text_ends_early(
+        bytes(body).decode("utf-8-sig", errors="replace")
+    )
+
+
+def _json_text_ends_early(text: str) -> bool:
+    """Whether ``text`` stops partway through a JSON value.
+
+    True only when an ending is found that makes ``text`` parse, so it is
+    never true for a body that is whole but invalid (an HTML page, extra
+    data after the object, a bracket that closes nothing).
+
+    Args:
+        text: The decoded body.
+
+    Returns:
+        Whether ``text`` is a proper prefix of a JSON document.
+    """
+    closers: list[str] = []
+    ending: str | None = None
+    for match in _JSON_STRUCTURE_RE.finditer(text):
+        token = match.group()
+        if token in ("{", "["):
+            closers.append("}" if token == "{" else "]")
+        elif token in ("}", "]"):
+            if not closers or closers.pop() != token:
+                return False
+        elif match.group(1) is None:  # a string still open where the text stops
+            escape = _OPEN_UNICODE_ESCAPE_RE.search(token)
+            if match.end() < len(text):  # the text stops after a lone backslash
+                ending = 'n"'
+            elif escape is not None:
+                ending = "0" * (4 - len(escape.group(1))) + '"'
+            else:
+                ending = '"'
+    if ending is None:
+        bare = cast(re.Match[str], _BARE_TAIL_RE.search(text)).group()
+        ending = next(
+            (
+                word[len(bare) :]
+                for word in ("true", "false", "null")
+                if bare and word.startswith(bare)
+            ),
+            "",
+        )
+        if bare and bare[0] in "-0123456789" and bare[-1] in ".eE+-":
+            ending = "0"  # a number cut after its sign, point or exponent
+    closing = "".join(reversed(closers))
+    for filler in ("", "null", ":null", '"":null'):
+        try:
+            json.loads(text + ending + filler + closing)
+        except ValueError:
+            continue
+        return True
+    return False
 
 
 def _transport_error(
