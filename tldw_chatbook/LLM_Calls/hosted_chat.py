@@ -1717,31 +1717,71 @@ def _body_was_cut_short(response: object, body: object) -> bool:
     ``requests`` reads a body a server or proxy closed early as if it were
     whole. That body, and an empty one (the stream path's rule: an empty
     body is cut off too), stay the transport's retried 502, as on dev. A
-    framed body arrived as the server sent it, so it is refused.
+    framed body that arrived whole is refused.
+
+    Code review (2026-11-28): the framing is checked here, not trusted to
+    the transport. urllib3 2.x raises on a body shorter than its
+    ``Content-Length``, but urllib3 1.26 returns it, so the bytes that came
+    over the wire are compared with the length the server declared.
 
     Args:
         response: The ``requests`` response the body was read from.
         body: Its bytes.
 
     Returns:
-        True for an empty body, or an unframed one that stops partway
-        through its JSON.
+        True for an empty body, a body shorter than its ``Content-Length``,
+        or an unframed one (or one whose wire length is unknown) that stops
+        partway through its JSON.
     """
     if not isinstance(body, (bytes, bytearray)):
         return False
     if not body.strip():
         return True
     headers = cast(Any, response).headers
-    framed = headers.get("Content-Length") is not None or (
-        "chunked" in str(headers.get("Transfer-Encoding", "")).casefold()
-    )
-    if framed:
+    if "chunked" in str(headers.get("Transfer-Encoding", "")).casefold():
+        # urllib3 (1.26 and 2.x) raises on a chunked body that stops before
+        # its last chunk, so one that was read arrived whole.
         return False
+    declared = _declared_content_length(headers)
+    if declared is not None:
+        received = _wire_bytes_received(response, body, headers)
+        if received is not None:
+            return received < declared
     raw = bytes(body)
     # Decode by the bytes, as RFC 8259 and requests' own guess do, not by a
     # charset label that may be wrong; a BOM is stripped.
     encoding = requests.utils.guess_json_utf(raw) or "utf-8"
     return _json_text_ends_early(raw.decode(encoding, errors="replace"))
+
+
+def _declared_content_length(headers: Any) -> int | None:
+    """The ``Content-Length`` the server declared, or None if it framed none."""
+    value = headers.get("Content-Length")
+    if value is None:
+        return None
+    parts = {part.strip() for part in str(value).split(",")}
+    if len(parts) != 1:
+        return None  # conflicting lengths: urllib3 reads to the close too
+    (part,) = parts
+    return int(part) if part.isascii() and part.isdigit() else None
+
+
+def _wire_bytes_received(response: object, body: bytes | bytearray, headers: Any) -> int | None:
+    """How many body bytes came over the wire, or None when it cannot be told.
+
+    urllib3's ``tell()`` counts the bytes before content decoding. Without
+    it, the decoded length stands in only for a body sent unencoded.
+    """
+    tell = getattr(getattr(response, "raw", None), "tell", None)
+    if callable(tell):
+        try:
+            count = tell()
+        except Exception:
+            count = None
+        if type(count) is int:
+            return count
+    coding = str(headers.get("Content-Encoding", "identity")).strip().casefold()
+    return len(body) if coding in ("", "identity") else None
 
 
 def _json_text_ends_early(text: str) -> bool:
