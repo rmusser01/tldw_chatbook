@@ -1070,16 +1070,13 @@ class _ConsoleDispatchLocks(_Definition):
     """Per-reply Console dispatch locks are liveness state, never captured.
 
     TASK-33621.195: one empty OS-locked file per reply a window is writing, in
-    ``console_dispatch_locks/`` beside the ChaChaNotes database. They belong to
-    the live process (a crash releases them) and a restore must never bring
-    one back, so the whole directory is excluded from every capture.
+    ``console_dispatch_locks/`` beside the ChaChaNotes database -- in the
+    profile's data directory, where the database lives by default. They belong
+    to the live process (a crash releases them) and a restore must never bring
+    one back, so the whole directory is excluded from every capture. A
+    detached source re-points the database at a normalized working copy, so
+    the owner names the profile path, not the database's parent.
     """
-
-    def _definition_path(self, config):
-        from .profile_paths import database_path
-
-        # Beside the database, as Chat/console_dispatch_repository.py places it.
-        return database_path(config, "chachanotes_db_path").parent / self.leaf
 
     def discover(self, config):
         return (
