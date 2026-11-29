@@ -1,8 +1,10 @@
 ---
 id: TASK-41033
 title: "Three Canvas policy-worker recovery tests are red on dev: an accepted native policy read is not retained through backup or disposal"
-status: To Do
+status: In Progress
 created_date: 2026-11-15 02:03
+updated_date: 2026-11-29 08:52
+assignee: ['@claude']
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -33,3 +35,12 @@ If the product is wrong rather than the tests, a backup can start while a Canvas
 - [ ] #2 All four params of test_backup_and_disposal_retain_accepted_native_policy_read and test_cancelled_watcher_reuses_pending_native_read_when_restarted pass on dev, and a fixed product defect is shown red first
 - [ ] #3 These nodes run on a PR lane (through TASK-40307's Backup_Recovery lane work), or the task notes say why not
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Confirm the three reds at the base and find why "accepted native read was not retained": see whether the read still waits while the test's config writer holds the write lock, and which commit stopped it (the warm-read fast paths in `config.py` are the first suspects; check on a tree at that commit and its parent).
+2. Decide: if an accepted read that really is in flight is retained by drain, dispose and restart, the product is right and the test's hold is wrong; otherwise fix the product and show it red first.
+3. Make the test hold a read that is really in flight (the same way for all params, so the passing two stop passing for another reason), and show each assertion red with the retention code temporarily disabled.
+4. Run the file serially and at `-n 4`, and the other Canvas policy suites. AC #3: no workflow edit; list the nodes if no lane file fits.
+<!-- SECTION:PLAN:END -->
