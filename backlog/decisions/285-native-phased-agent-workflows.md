@@ -288,8 +288,11 @@ sentence and the 2026-11-04 D2B1 review's finding I1 both called the refusal a
 regression, the owner chose to keep the refusal: without process groups there is
 no proof that a hook's processes are gone, and the app does not start what it
 cannot prove it stopped. This is a platform capability boundary, not a setting;
-it gives up Windows hooks rather than weakening cleanup proof. The refusal reaches
-the user only as a `run-hooks` log warning and the tool-call refusal text.
+it gives up Windows hooks rather than weakening cleanup proof. The refusal is
+named `unsupported_platform`, as in the v2 command executor (ADR-163): in the
+`PreToolUse` refusal text, in each `run-hooks` log warning, and in the hook review
+modal while an enabled legacy hook exists. Outcomes are unchanged from a raising
+hook.
 Future public planning, Start and Resume must use the same qualification before
 billable preparation or acceptance. Task 9 will surface the refusal reason. This
 is a platform capability boundary, not a new user setting or permission grant.

@@ -11,6 +11,7 @@ from Tests.Agents.test_hook_permissions import _approve
 from Tests.Agents.test_hook_permissions import hook_file as _hook_file
 from Tests.Agents.workflow_support import make_workflow_request, plan_data
 from Tests.Chat.test_console_first_send_atomicity import _controller
+from tldw_chatbook.Agents import run_hooks
 from tldw_chatbook.Agents.agent_models import ToolCall
 from tldw_chatbook.Chat import console_workflow_runs
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
@@ -51,8 +52,14 @@ async def test_unqualified_published_runtime_refuses_legacy_hooks_before_launch(
     The runtime is published on its app object, as ``TldwCli.__init__`` does,
     so it attaches native custody on every platform. Without native process
     groups custody refuses to launch: the PreToolUse guard denies the call and
-    the Stop hook does not run. The workflow flag changes neither.
+    the Stop hook does not run. The workflow flag changes neither. Both
+    refusals name ``unsupported_platform``, in the verdict the user sees and in
+    the log, like the v2 command executor's refusal.
     """
+    from loguru import logger
+
+    warnings = []
+    sink = logger.add(lambda message: warnings.append(str(message)), level="WARNING")
     group_checks = []
 
     def no_process_groups():
@@ -91,7 +98,8 @@ async def test_unqualified_published_runtime_refuses_legacy_hooks_before_launch(
             session_id=session.id,
         )
         verdicts = review([ToolCall("read_file", {}, call_id="c1")], "run-1")
-        assert verdicts == {"c1": "hook: hook raised; failing closed"}
+        assert verdicts == {"c1": f"hook: {run_hooks.UNSUPPORTED_PLATFORM_REASON}"}
+        assert "unsupported_platform" in run_hooks.UNSUPPORTED_PLATFORM_REASON
         assert inner_calls == [], "a refused call reached permission review"
         assert group_checks, "refusal did not come from the process-group check"
         assert not guard_ran.exists(), "PreToolUse hook launched without groups"
@@ -106,7 +114,12 @@ async def test_unqualified_published_runtime_refuses_legacy_hooks_before_launch(
         _drain_notifications(engine)
         assert len(group_checks) > checks_before_stop, "Stop never reached launch"
         assert not stop_ran.exists(), "Stop hook launched without groups"
+        refused = [line for line in warnings if "unsupported_platform" in line]
+        assert any("event=PreToolUse" in line for line in refused), warnings
+        assert any("event=Stop" in line for line in refused), warnings
+        assert not any("hook failed" in line for line in warnings), warnings
     finally:
+        logger.remove(sink)
         engine.close()
         await runtime.dispose()
 

@@ -460,3 +460,91 @@ async def test_hooks_button_resolves_current_controller_when_worker_starts(monke
     await work()
     before.review_current.assert_not_awaited()
     after.review_current.assert_awaited_once_with()
+
+
+async def _open_hooks_review(host, pilot):
+    console = host.screen
+    await _wait_for_selector(console, pilot, "#console-control-hooks")
+    console.query_one("#console-control-hooks").focus()
+    await pilot.press("enter")
+    async with asyncio.timeout(5):
+        while not isinstance(host.screen, ConsoleHooksReviewModal):
+            await pilot.pause(0.01)
+    modal = host.screen
+    await _wait_for_selector(modal, pilot, "#console-hooks-notice")
+    await pilot.pause()
+    return modal
+
+
+def _notice_text(modal):
+    from textual.widgets import Static
+
+    return str(modal.query_one("#console-hooks-notice", Static).content)
+
+
+@pytest.mark.parametrize("supported", [False, True], ids=["no-groups", "groups"])
+async def test_review_names_unsupported_platform_for_enabled_legacy_hooks(
+    hook_file, monkeypatch, supported
+):
+    """TASK-43190: where legacy hooks are refused, the review says so.
+
+    On a host without native process groups (Windows) the app refuses every
+    legacy hook before launch. The review modal, where hooks are approved,
+    names that refusal (``unsupported_platform``) instead of approving a hook
+    the user would then never see run. At 80x24 the warning still leaves the
+    modal's Close button on screen.
+    """
+    from tldw_chatbook.Agents import run_hooks
+
+    monkeypatch.setattr(run_hooks, "native_hook_launch_supported", lambda: supported)
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(80, 24)) as pilot:
+        modal = await _open_hooks_review(host, pilot)
+        notice = _notice_text(modal)
+        if supported:
+            assert "unsupported_platform" not in notice
+        else:
+            assert notice.startswith(run_hooks.UNSUPPORTED_PLATFORM_NOTICE), notice
+        assert (
+            modal.query_one("#console-hooks-cancel").region.bottom
+            <= modal.region.bottom
+        )
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+async def test_unsupported_platform_notice_stays_for_approved_and_leaves_on_disable(
+    hook_file, monkeypatch
+):
+    """An approved hook is refused too; disabling the last one clears it."""
+    import toml
+
+    from tldw_chatbook.Agents import run_hooks
+    from tldw_chatbook.Agents.hook_permissions import HookPermissions
+
+    monkeypatch.setattr(run_hooks, "native_hook_launch_supported", lambda: False)
+    owner = HookPermissions()
+    pending = owner.snapshot()
+    owner.approve(pending, [pending.rows[0].entry.key])
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(80, 24)) as pilot:
+        modal = await _open_hooks_review(host, pilot)
+        assert modal.snapshot.rows[0].state == "approved"
+        assert _notice_text(modal).startswith(run_hooks.UNSUPPORTED_PLATFORM_NOTICE)
+        modal.query_one("#console-hooks-all").focus()
+        await pilot.press("enter")
+        await _wait_for_selector(modal, pilot, "#hook-review-disable-0")
+        modal.query_one("#hook-review-disable-0").focus()
+        await pilot.press("enter")
+        async with asyncio.timeout(5):
+            while modal._busy or modal.snapshot.rows[0].state != "disabled":
+                await pilot.pause(0.01)
+        await pilot.pause()
+        assert toml.loads(hook_file.read_text())["hooks"]["hook"][0]["enabled"] is False
+        assert "unsupported_platform" not in _notice_text(modal)
+        await pilot.press("escape")
+        await pilot.pause()

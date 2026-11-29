@@ -89,13 +89,20 @@ unresolved; no new poller or executor claims later success.
 Native attachment has no platform condition: `ensure_run_hooks()` attaches the
 source whenever the runtime is the app's published one
 (`read_console_runtime(app) is self`), which the shipped app always is. Native
-launch then requires POSIX process groups (`supports_native_process_groups()` in
-`Utils/platform_files.py`). Where they are missing, which includes Windows,
-`_capture_hook` refuses every attached hook before it starts a process
-("native hook group proof unavailable"): a `PreToolUse` fire denies the call
-("hook raised; failing closed"), so every tool call is refused while any
-`PreToolUse` hook is configured and approved, and other events do not run
-their hooks. The refusal is reported only as a log line. This is the owner's
+launch then requires POSIX process groups (`run_hooks.native_hook_launch_supported()`,
+which reads `supports_native_process_groups()` in `Utils/platform_files.py`).
+Where they are missing, which includes Windows, `_capture_hook` refuses every
+attached hook before it starts a process, after its consent/launch guard and
+source check, by raising `HookPlatformUnsupported` (a `RuntimeError`, code
+`unsupported_platform`, the code the v2 command executor uses for Windows).
+`_run_hook` keeps the outcome a raising hook has: a `PreToolUse` fire denies
+the call, so every tool call is refused while any `PreToolUse` hook is
+configured and approved, and other events (including `UserPromptSubmit`, which
+fails open) do not run their hooks. Only the reason is named: the `PreToolUse`
+verdict is `UNSUPPORTED_PLATFORM_REASON`, every refusal logs a warning naming
+`unsupported_platform`, and the hook review modal puts
+`UNSUPPORTED_PLATFORM_NOTICE` above its notice while an enabled legacy row
+(pending or approved) exists. This is the owner's
 decision of 2026-11-29 (TASK-43190, amending ADR-285): without process groups
 there is no proof that a hook's processes are gone, so the app does not start
 them. Before that, this document said Windows kept ordinary hooks without

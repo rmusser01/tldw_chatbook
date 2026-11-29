@@ -30,7 +30,8 @@ The owner was asked (2026-11-29) whether to restore the documented behaviour or 
 - [x] #2 That test fails if the attachment again depends on the platform, or if the launch-time process-group check is removed.
 - [x] #3 The misleading test that built an unattached runtime is gone.
 - [x] #4 `Docs/Architecture/console-run-hooks.md`, ADR-285 and the User Guide's run-hooks section say what Windows does now, quoting the owner's decision.
-- [x] #5 No production code changes.
+- [x] #5 The refusal's outcomes stay as they were (PreToolUse denies, other events skip, UserPromptSubmit fails open); no protection is weakened.
+- [x] #6 (Owner request, 2026-11-29: "make the refusal visible to the user like unsupported_platform".) The refusal is named `unsupported_platform`, as the v2 command executor names it: in the `PreToolUse` refusal text, in each `run-hooks` log warning, and in the hook review modal while an enabled legacy hook exists. Tests for each fail when that behaviour is reverted.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -57,5 +58,11 @@ The owner was asked (2026-11-29) whether to restore the documented behaviour or 
 
 **Evidence.** The new test passes on dev's code (2 passed, Windows, private-profile runner). Mutation controls: putting back e3634a51a6's `native_workflow_qualified()` condition in `ensure_run_hooks` made both cases red (`engine._native_attached` False) while the old test stayed green, so the old test could not tell the two apart; removing the launch-time process-group check in `_capture_hook` made both cases red ("PreToolUse hook launched without groups"; on Windows the hook ran and cleanup then raised `AttributeError` for `os.killpg`). Linux has not run the new test locally (no Docker or WSL here); read the pull request's CI.
 
-**Not done / not verified.** The real app was not driven live. The refusal still reaches the user only as a log line and the tool-call refusal text; an explicit user-facing reason (like the v2 `unsupported_platform` refusal) is not part of this task.
+**Named refusal (second commit, owner request "make the refusal visible to the user like unsupported_platform").** v2's `unsupported_platform` is a failure code on the outcome (`command_executor.py`) and a notification counter; no UI copy for it was found. The legacy refusal now matches it:
+- `run_hooks.py`: `HookPlatformUnsupported(RuntimeError)` with code `unsupported_platform`, raised at the same point (after the launch guard and source check) through a new `native_hook_launch_supported()` predicate. `_run_hook` catches it before the generic handler and returns the same outcome as before, with `UNSUPPORTED_PLATFORM_REASON` as the `PreToolUse` verdict and a warning log naming `unsupported_platform` (instead of "hook failed (exception_type=RuntimeError)").
+- `console_hooks_review_modal.py`: `_platform_notice()` puts `UNSUPPORTED_PLATFORM_NOTICE` above the modal's notice while a legacy row is pending or approved and launches are unsupported. The existing CSS (`height: auto`, warning colour) needed no change.
+- Tests: the qualification test now asserts the named verdict and log lines; two mounted tests in `Tests/UI/test_console_hooks_review.py` (no-groups/groups at 80x24 with the Close button still on screen; approved row keeps the notice and disabling it through the modal removes it). They patch `run_hooks.native_hook_launch_supported` only, not the app-wide platform predicate.
+- Evidence: before the implementation all 5 new cases failed (missing names). With the names kept and the behaviour reverted, they still failed: putting the plain `RuntimeError` back turned both qualification cases red, and `_platform_notice` returning `None` turned the two no-groups modal cases red (the groups case stays green, as it should).
+
+**Not done / not verified.** The real app was not driven live.
 <!-- SECTION:NOTES:END -->
