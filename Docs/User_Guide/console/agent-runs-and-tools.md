@@ -3193,6 +3193,15 @@ Enter). Tab-fleet keys (Ctrl+T, Alt+1…9, Ctrl+K) are covered in
     of the tool definitions sent with this request" and that choosing
     another model is unlikely to help. A tool from an MCP server is the
     likeliest cause.
+  - Work that runs on its own, such as a goal iteration or a turn that wakes
+    when a background sub-agent finishes, gets the same message about the
+    named tool. Its failure row never quotes the provider's own text, so the
+    tool's name is the only part of the provider's answer it shows. The name
+    appears only when it is one of the tools that request sent. Otherwise
+    the row says that the provider rejected the request (a bad request,
+    status 400), without naming a tool. For a streamed reply it also
+    suggests turning Streaming off and sending again, as it does for any
+    streamed request a server refuses before replying.
 
 ## Multi-model code review
 

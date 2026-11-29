@@ -31,6 +31,11 @@ class ChatAPIError(Exception):
         #: TASK-33621.11: the provider refused the image input; the Console's
         #: image hint reads this verdict, never the copy's wording.
         self.image_input_rejected = False
+        #: TASK-33621.26: the exact name of a tool this request sent that the
+        #: provider's bad-request text blamed. The sensitive policy discards
+        #: that text, so this name is all that is kept of it; never provider
+        #: text (``Chat.provider_error_reason.rejected_sent_tool``).
+        self.rejected_tool: str | None = None
         super().__init__(self.message)
 
 

@@ -1447,6 +1447,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-42555 (owner rule 2026-10-04: raise by the change's own
     # lines): 8,432 -> 8,440 (+8), exact measurement. A run's signals report
     # that its request goes out; a replay's chat changes wait for that.
+    # 2026-11-29, TASK-33621.26 (owner decision 2026-10-04, expand limits):
+    # 8,432 -> 8,445 (+13), exact measurement. A background run's card names
+    # the sent tool the provider refused (the kept name reaches the copy).
     "tldw_chatbook/Chat/console_provider_gateway.py": 8440,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):

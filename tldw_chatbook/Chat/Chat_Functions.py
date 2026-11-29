@@ -1490,9 +1490,24 @@ def chat_api_call(
                     provider=endpoint_lower, message=safe_message
                 ) from None
             if isinstance(e_chat_direct, ChatBadRequestError):
-                raise ChatBadRequestError(
+                from tldw_chatbook.Chat.provider_error_reason import (
+                    rejected_sent_tool,
+                )
+
+                rewritten = ChatBadRequestError(
                     provider=endpoint_lower, message=safe_message
-                ) from None
+                )
+                # TASK-33621.26: the one fact kept from the text this rewrite
+                # drops -- which sent tool the provider blamed, by its sent
+                # name only -- so the Console card can name it. A failure
+                # here must not escape: it would carry the unsevered chain.
+                try:
+                    rewritten.rejected_tool = rejected_sent_tool(
+                        e_chat_direct, tools
+                    )
+                except Exception:  # noqa: BLE001 - classification is optional
+                    rewritten.rejected_tool = None
+                raise rewritten from None
             if isinstance(e_chat_direct, ChatConfigurationError):
                 # task-32342: keep the carried status. Dropping it here
                 # restored the 500 default under the sensitive policy, and a

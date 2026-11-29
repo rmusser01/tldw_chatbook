@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping, Sequence
 from typing import Any, Iterable
 
 from rich.markup import escape as escape_markup
@@ -120,7 +121,10 @@ def provider_reason_for_exception(
     the exception was raised from (``__cause__``, or an unsuppressed
     ``__context__``) is read for its body. ``raise ... from None`` is
     respected: a deliberately severed chain (the sensitive-request policy)
-    yields nothing.
+    yields nothing. A sensitive request yields nothing either, whatever its
+    chain kept (TASK-33621.26): an OpenAI 400 is raised with the HTTP error
+    as its context, and a stream raises it after ``chat_api_call`` returned,
+    so neither passes through the rewrite that severs the chain.
 
     Args:
         exc: The provider failure.
@@ -129,6 +133,10 @@ def provider_reason_for_exception(
     Returns:
         Display-safe provider text, or ``""``.
     """
+    from tldw_chatbook.Utils.sensitive_llm_logging import is_sensitive_llm_request
+
+    if is_sensitive_llm_request():
+        return ""
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
@@ -209,6 +217,70 @@ def is_context_overflow_error(exc: BaseException) -> bool:
         else:
             current = None
     return False
+
+
+def rejected_sent_tool(
+    exc: BaseException, tools: Sequence[Mapping[str, Any]] | None
+) -> str | None:
+    """Name the sent tool a provider's bad request blames (TASK-33621.26).
+
+    A background run's sensitive policy drops the provider's text, so the
+    Console's tool copy had nothing to match and its card could not say which
+    tool to turn off (owner decision 2026-11-29). This reads the provider's
+    bounded error body off the failure itself and keeps only what
+    ``rejected_tool_name`` -- the normal send's rule -- returns: one of the
+    names in ``tools`` exactly as sent, or nothing. No provider text is
+    returned, logged or kept.
+
+    The walk follows ``__cause__`` and an unsuppressed ``__context__`` through
+    API errors only, and stops at the first HTTP response, as
+    ``_note_provider_failure`` does. That keeps it off most unrelated errors,
+    but it can still read an earlier request's answer: a failure raised
+    ``from`` that request's HTTP error, or one with no response of its own
+    raised while that request's API error was being handled. No production
+    path raises either today, and the result is still only a name this
+    request sent.
+
+    Args:
+        exc: The provider failure. One whose chain a rewrite has already
+            severed carries this function's earlier answer as
+            ``rejected_tool``.
+        tools: The OpenAI-shape tool definitions the request sent.
+
+    Returns:
+        The blamed tool's sent name, or None.
+    """
+    from tldw_chatbook.Provider_Contract import ChatAPIError, ChatBadRequestError
+
+    if not tools or not isinstance(exc, ChatBadRequestError):
+        return None
+    sent = {
+        name
+        for tool in tools
+        if isinstance(tool, Mapping)
+        for function in (tool.get("function"),)
+        if isinstance(function, Mapping)
+        for name in (function.get("name"),)
+        if isinstance(name, str)
+    }
+    kept = getattr(exc, "rejected_tool", None)
+    if kept is not None:
+        return kept if isinstance(kept, str) and kept in sent else None
+    from tldw_chatbook.Agents.native_tools import rejected_tool_name
+
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        response: Any = getattr(current, "response", None)
+        if response is not None:
+            return rejected_tool_name(bounded_response_body(response), tools)
+        if current is not exc and not isinstance(current, ChatAPIError):
+            return None
+        current = current.__cause__ or (
+            None if current.__suppress_context__ else current.__context__
+        )
+    return None
 
 
 def attach_provider_reason(
