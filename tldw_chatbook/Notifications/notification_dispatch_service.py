@@ -156,7 +156,12 @@ class NotificationDispatchService:
         severity: str,
         timeout: float | None,
     ) -> None:
-        display_message = f"{title}: {message}" if title else message
+        # The inbox shows the message without its title, so some messages open
+        # with the title; those are the whole toast (TASK-43108).
+        if not title or message.startswith(title):
+            display_message = message
+        else:
+            display_message = f"{title}: {message}"
         try:
             show_notification(app, display_message, severity=severity, timeout=timeout)
         except Exception:
