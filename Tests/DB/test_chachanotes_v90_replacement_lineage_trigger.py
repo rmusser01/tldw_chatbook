@@ -364,8 +364,10 @@ def test_a_replacement_row_costs_the_same_at_any_stored_depth(tmp_path, fork):
     """AC#2: one row's trigger work no longer grows with the segment's depth.
 
     VM instructions, counted with SQLite's progress handler, are a
-    machine-independent measure. Under the v56 trigger the 4,096-deep insert
-    ran about 60 times the 64-deep one.
+    machine-independent measure. Measured 2026-11-28 (SQLite 3.49.1): the
+    v56 trigger ran 2,166 steps at depth 64 and 119,071 at depth 4,096 in the
+    root shape (2,327 and 124,608 across nested forks); v90 runs 374 and 329
+    (543 and 498).
     """
 
     db = CharactersRAGDB(tmp_path / "depth.sqlite", "v90-depth")

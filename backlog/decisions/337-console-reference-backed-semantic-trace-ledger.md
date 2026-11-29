@@ -2136,6 +2136,35 @@ captured request carries at most about 20,000 messages, so about 80 links.
 `Tests/Benchmarks/test_console_trace_chain_binding.py` reruns these shapes on
 request.
 
+Lineage trigger rewritten 2026-11-28 (TASK-42130, ChaChaNotes schema v90). The
+replacement lineage trigger no longer walks the node chain. It makes the same nine
+checks, but decides whether a node is on another node's chain from that node's
+stored segment and sequence and the other node's segment lineage, one step per fork
+level. The node guards already fix the shape of every chain: one node per segment
+sequence, each predecessor at sequence - 1 in the same segment or the fork's
+inherited head, rows that never change, and foreign keys on every connection. So on
+every state the schema admits, the two definitions name the same nodes; this is the
+lineage the repository's range reads already use. The owner guard is recreated
+unchanged after it, so a row both refuse keeps its message. A file whose node rows
+were written with those guards absent (a hand-built file; a restore checks the
+catalog, not each row's history) is the one place the two can differ, and there the
+rewritten trigger agrees with the reader. Every refusal is pinned by condition,
+green on v89 and v90, and the two triggers' decisions are compared row by row.
+
+Re-measured with the same benchmark on an M4 Pro (n=3 per shape, thread CPU and
+wall of the bind call; "inserts" is the CPU of the replacement-row inserts):
+
+| Shape | Before: wall / CPU / inserts (share) | After: wall / CPU / inserts (share) | load1 before / after |
+| --- | --- | --- | --- |
+| 1,999 rows, 8 links | 36.0 / 35.9 / 24.0 ms (67%) | 13.3 / 13.2 / 0.72 ms (5.5%) | 4.1 / 4.3 |
+| 20,000 rows, 79 links | 2.90 / 2.84 / 2.74 s (96%) | 98.1 / 97.3 / 4.6 ms (4.7%) | 4.1-4.3 / 6.1-6.3 |
+| 65,536 rows, 256 links | 37.7 / 37.3 / 37.0 s (99%) | 320 / 320 / 18.4 ms (5.8%) | 2.3-3.5 / 3.4-3.7 |
+
+One replacement row now costs about 60 to 80 microseconds at any stored depth (it
+was about 2.7 ms at 2,000 rows and 144 ms at 65,536), so a chain costs about one
+row's time per link. What remains at the cap is mostly the two link-validation
+passes (235 ms of 320 ms), TASK-40578's duplicate pass among them.
+
 ### Amendment recorded 2026-11-13: append in each domain when a send grows both domains
 
 Status: approved by the owner on 2026-11-13. It was proposed on 2026-11-12 with
