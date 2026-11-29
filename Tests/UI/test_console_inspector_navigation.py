@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
+from dataclasses import fields, replace
 from types import SimpleNamespace
 
 import pytest
@@ -1556,7 +1556,9 @@ async def test_empty_owner_is_settled_absence_with_one_outer_fallback():
 
 
 @pytest.mark.asyncio
-async def test_persistent_malformed_owner_drains_recovery_with_outer_fallback():
+async def test_persistent_malformed_owner_drains_recovery_with_outer_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+):
     async with make_console_pilot(size=(160, 45)) as pilot:
         rail = await _open_inspector(pilot)
         sources = rail.query_one(
@@ -1572,6 +1574,35 @@ async def test_persistent_malformed_owner_drains_recovery_with_outer_fallback():
             sources,
             source_action,
             description="malformed-owner focused action",
+        )
+
+        # The retry bound is the rail's own pass budget, counted in passes:
+        # each pass that finds the incident still pending spends one retry,
+        # and the last one falls back. A wall-clock poll count was used here
+        # first (``attempts=10``); the drain takes the same nine passes on
+        # every run, but they took 10 or 11 polls of 20 ms, so the test timed
+        # out under load (TASK-43140). Imported here: nothing else in this
+        # file loads the rail module at collection time.
+        from tldw_chatbook.UI.Console_Modules.right_rail import (
+            _FocusRecoveryIncident,
+        )
+
+        retry_budget = next(
+            field.default
+            for field in fields(_FocusRecoveryIncident)
+            if field.name == "remaining_reconcile_passes"
+        )
+        incident_passes = 0
+        reconcile_recovery = rail._reconcile_focus_recovery_state
+
+        def count_incident_passes() -> None:
+            nonlocal incident_passes
+            if sources.section_id in rail._pending_focus_recoveries:
+                incident_passes += 1
+            reconcile_recovery()
+
+        monkeypatch.setattr(
+            rail, "_reconcile_focus_recovery_state", count_incident_passes
         )
 
         owner = sources.parent
@@ -1592,10 +1623,14 @@ async def test_persistent_malformed_owner_drains_recovery_with_outer_fallback():
                 and not rail._pending_focus_recoveries
                 and not rail._outer_reconcile_scheduled
             ),
-            description="persistent malformed owner recovery drained",
-            attempts=10,
+            description=lambda: (
+                "persistent malformed owner recovery drained "
+                f"(after {incident_passes} incident passes, "
+                f"budget {retry_budget} retries)"
+            ),
         )
 
+        assert 0 < incident_passes <= retry_budget + 1
         assert tuple(owner.children) == (malformed,)
         assert sources.section_id not in rail._section_focus_history
 
