@@ -831,3 +831,40 @@ def test_the_bridge_marks_a_finished_null_run_as_answering(tmp_path) -> None:
     contents = [message.content for message in result]
     assert contents.index(tool_row) < contents.index("turn 4")
     assert _owner_of(result, tool_row) == "reply 3"
+
+
+def test_a_later_reply_with_no_run_is_never_taken() -> None:
+    """Review r2 F3, the window's upper bound: turn 4 was answered without
+    an agent run (a direct-path reply), so reply 4 is unclaimed. The blocked
+    attempt sits between turn 2's and turn 3's runs, so it may only go up
+    to reply 3, never on to reply 4."""
+    blocks = [
+        ("a1", []),
+        ("a2", []),
+        (None, [_marker(ERROR_ROW)]),
+        ("a3", []),
+    ]
+
+    result = inject_resume_agent_markers(_on_path(*FOUR_TURN_PATH), blocks)
+
+    assert _owner_of(result, ERROR_ROW) == "reply 3"
+
+
+def test_out_of_order_anchors_bound_the_window_by_the_next_later_reply() -> None:
+    """Review r2 F3, anchors out of transcript order: turn 2's reply was
+    claimed by a run listed after turn 3's (say a retry of reply 2 once
+    turn 3 existed). The blocked attempt listed between them came after
+    turn 3's run, so its window starts at reply 3. The next listed run's
+    reply (reply 2) is before that start, so it cannot bound the window:
+    the next later anchored reply does, and with none the attempt takes
+    the unclaimed reply 4."""
+    blocks = [
+        ("a1", []),
+        ("a3", []),
+        (None, [_marker(ERROR_ROW)]),
+        ("a2", []),
+    ]
+
+    result = inject_resume_agent_markers(_on_path(*FOUR_TURN_PATH), blocks)
+
+    assert _owner_of(result, ERROR_ROW) == "reply 4"
