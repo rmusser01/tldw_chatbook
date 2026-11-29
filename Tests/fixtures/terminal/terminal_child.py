@@ -8,6 +8,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import struct
 import subprocess
@@ -107,10 +108,10 @@ def _alternate_screen() -> int:
     return 0
 
 
-def _sleep() -> int:
-    # May run in its own session; never outlive the 300 s a test may take
-    # (TASK-41030).
-    signal.alarm(300)
+def _sleep(until_eof: int | None) -> int:
+    if until_eof is not None:
+        os.read(until_eof, 1)
+        return 0
     while True:
         signal.pause()
 
@@ -127,7 +128,9 @@ def _parser_flood(byte_count: int, ready_file: Path) -> int:
         signal.pause()
 
 
-def _pgid_transition(before: Path, proceed: Path, after: Path) -> int:
+def _pgid_transition(
+    before: Path, proceed: Path, after: Path, until_eof: int
+) -> int:
     def exit_on_signal(_signum: int, _frame: object) -> None:
         raise SystemExit(0)
 
@@ -145,11 +148,12 @@ def _pgid_transition(before: Path, proceed: Path, after: Path) -> int:
 
     before.write_text(json.dumps(snapshot(), sort_keys=True), encoding="utf-8")
     while not proceed.exists():
-        time.sleep(0.01)
+        if select.select([until_eof], [], [], 0.01)[0]:
+            return 0
     os.setpgid(0, 0)
     after.write_text(json.dumps(snapshot(), sort_keys=True), encoding="utf-8")
-    while True:
-        signal.pause()
+    os.read(until_eof, 1)
+    return 0
 
 
 def _sighup_wait(ready_file: Path) -> int:
@@ -205,7 +209,8 @@ def main() -> int:
     subparsers.add_parser("unicode")
     subparsers.add_parser("winch")
     subparsers.add_parser("alternate")
-    subparsers.add_parser("sleep")
+    sleep = subparsers.add_parser("sleep")
+    sleep.add_argument("--until-eof", type=int)
 
     flood = subparsers.add_parser("parser-flood")
     flood.add_argument("byte_count", type=int)
@@ -215,6 +220,7 @@ def main() -> int:
     transition.add_argument("before", type=Path)
     transition.add_argument("proceed", type=Path)
     transition.add_argument("after", type=Path)
+    transition.add_argument("--until-eof", type=int, required=True)
 
     sighup = subparsers.add_parser("sighup")
     sighup.add_argument("ready_file", type=Path)
@@ -223,6 +229,9 @@ def main() -> int:
     detached.add_argument("pid_file", type=Path)
 
     arguments = parser.parse_args()
+    # Whatever the mode, and in whatever session: never outlive the 300 s a
+    # test may take (TASK-41030).
+    signal.alarm(300)
     if arguments.mode == "probe":
         return _probe(arguments.check_fd)
     if arguments.mode == "sentinel":
@@ -234,7 +243,7 @@ def main() -> int:
     if arguments.mode == "alternate":
         return _alternate_screen()
     if arguments.mode == "sleep":
-        return _sleep()
+        return _sleep(arguments.until_eof)
     if arguments.mode == "parser-flood":
         return _parser_flood(arguments.byte_count, arguments.ready_file)
     if arguments.mode == "pgid-transition":
@@ -242,6 +251,7 @@ def main() -> int:
             arguments.before,
             arguments.proceed,
             arguments.after,
+            arguments.until_eof,
         )
     if arguments.mode == "sighup":
         return _sighup_wait(arguments.ready_file)

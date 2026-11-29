@@ -538,9 +538,9 @@ def test_mcp_stub_ends_with_a_script_that_dies(tmp_path):
             stub.wait(10)
         except psutil.TimeoutExpired:
             # The PID may be another process's by now; its argv says.
-            assert str(home / 'entered') in stub.cmdline()
-            stub.kill()
-            pytest.fail('the stub outlived its script')
+            if str(home / 'entered') in stub.cmdline():
+                stub.kill()
+                pytest.fail('the stub outlived its script')
     except psutil.NoSuchProcess:
         pass
 

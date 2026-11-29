@@ -2405,6 +2405,50 @@ def test_real_foreground_background_groups_are_owned_and_cleaned(
             _terminate_exact(pid, birth_time)
 
 
+@pytest.mark.parametrize("ended_by", [signal.SIGHUP, signal.SIGKILL])
+def test_job_control_tree_leaves_no_member_however_early_it_ends(
+    tmp_path: Path,
+    ended_by: signal.Signals,
+) -> None:
+    """TASK-41030: hung up before its handlers exist, or killed, nothing stays."""
+    files = [tmp_path / name for name in ("report", "before", "go", "after")]
+    # A slow last member keeps the tree before its handlers for a second.
+    slow_child = tmp_path / "slow_child.py"
+    slow_child.write_text(
+        "import os, sys, time\n"
+        "if sys.argv[1] == 'pgid-transition': time.sleep(1)\n"
+        f"os.execv(sys.executable, [sys.executable, {str(TERMINAL_CHILD)!r}, *sys.argv[1:]])\n"
+    )
+    tree = subprocess.Popen(
+        [
+            sys.executable,
+            str(JOB_CONTROL_TREE),
+            str(files[0]),
+            str(slow_child),
+            *map(str, files[1:]),
+        ],
+        stdout=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    watched = psutil.Process(tree.pid)
+    members: list[psutil.Process] = []
+    try:
+        assert _wait_for(lambda: len(watched.children()) == 3)
+        members = watched.children()
+        tree.send_signal(ended_by)
+        tree.wait(timeout=5)
+        _, left = psutil.wait_procs(members, timeout=5)
+        assert not left, [member.cmdline()[2:4] for member in left]
+    finally:
+        tree.kill()
+        tree.wait()
+        for member in members:
+            try:
+                member.kill()  # psutil checks the process identity first
+            except psutil.NoSuchProcess:
+                pass
+
+
 def test_manager_runtime_bridge_disarm_cleans_idle_real_shell(
     tmp_path: Path,
 ) -> None:

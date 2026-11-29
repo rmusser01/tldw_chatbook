@@ -288,6 +288,7 @@ _FD_HELPER_SCRIPT = textwrap.dedent('''
     start = time.monotonic()
     pid = os.fork()
     if pid == 0:
+        import signal; signal.alarm(60)  # never outlive a killed parent (TASK-41030)
         os.close(result_r)
         _close_fds_above_2(keep=result_w)
         leaked = any(_fd_open(fd) for pair in extras for fd in pair)

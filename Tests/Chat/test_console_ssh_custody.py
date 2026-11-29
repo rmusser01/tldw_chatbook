@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -81,9 +82,19 @@ async def ssh_console(mcp_case, hook_file, monkeypatch, tmp_path, request):
     config.refresh_runtime_config_from_cli_config()
     fake = FakeSsh(tmp_path, monkeypatch)
     # TASK-41030: every helper process here ends once this process is gone. A
-    # child test uses its parent's state directory, which a killed child leaves.
+    # child test ends with its parent test's process, and uses its state
+    # directory, which a killed child leaves.
+    if "SSH_TEST_STATE" in os.environ:
+        fake.state_dir = Path(os.environ["SSH_TEST_STATE"])
+        parent = int(os.environ["SSH_TEST_PID"])
+
+        def end_with_parent():
+            while os.getppid() == parent:
+                time.sleep(0.2)
+            os._exit(1)
+
+        threading.Thread(target=end_with_parent, daemon=True).start()
     monkeypatch.setenv("SSH_TEST_PID", str(os.getpid()))
-    fake.state_dir = Path(os.environ.get("SSH_TEST_STATE", fake.state_dir))
     manager = transport.SshMasterManager(ssh_bin=str(fake.bin), enabled=False)
     monkeypatch.setattr(transport, "_MASTER_MANAGER", manager)
     workspace = tmp_path / "remote-workspace"
@@ -1165,7 +1176,6 @@ async def test_unknown_peer_proof_keeps_original_model_worker_and_storage(
     ssh_console, monkeypatch, mode
 ):
     import json
-    from pathlib import Path
 
     h = ssh_console
     if os.environ.get("TASK8_SSH_UNPROVEN_MODE") != mode:
@@ -1411,7 +1421,6 @@ async def test_unproven_startup_instruction_read_holds_a_daemon_worker(
     unwound the storage leases while the SSH request might still be live.
     """
     import json
-    from pathlib import Path
 
     from tldw_chatbook.Chat.console_chat_controller import (
         list_project_instruction_bindings,
