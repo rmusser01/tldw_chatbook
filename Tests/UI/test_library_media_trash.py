@@ -739,10 +739,16 @@ async def test_media_trash_entry_requests_one_independent_initial_page():
                 ),
                 message="Normal Media query scope never applied.",
             )
-
-            opener = screen.query_one("#library-media-trash-open", Button)
-            opener.focus()
-            await pilot.press("enter")
+            # The scope applies before the page repaints, and the repaint
+            # replaces the opener and then moves focus, so an Enter can be
+            # lost (TASK-41772). Press the opener of the painted page.
+            await _wait_for_condition(
+                pilot,
+                lambda: "Interview"
+                in str(screen.query_one("#library-media-scope-line", Static).renderable),
+                message="The filtered Media page never painted.",
+            )
+            screen.query_one("#library-media-trash-open", Button).press()
             await _wait_for_condition(
                 pilot,
                 feed.entered.is_set,
@@ -761,10 +767,10 @@ async def test_media_trash_entry_requests_one_independent_initial_page():
             assert controller.state.requested_scope == MediaTrashScope()
             assert controller.state.applied_result is None
             assert controller.state.loading is True
-            assert (
-                screen.query_one("#library-media-trash-status", Static).renderable
-                == "Loading Trash…"
+            status = await _wait_for_selector(
+                screen, pilot, "#library-media-trash-status"
             )
+            assert status.renderable == "Loading Trash…"
 
             feed.release.set()
             await _wait_for_condition(
