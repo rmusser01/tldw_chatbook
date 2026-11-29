@@ -118,6 +118,8 @@ jobs:
           # generation. The small selector-test install needs no pip cache.
           python-version: '3.12.11'
 
+      # TASK-43230: it also annotates each broad input (a change the full run
+      # once covered on the PR) and writes the tier to the job summary.
       - name: Select CI tier
         if: ${{ !cancelled() }}
         id: tier

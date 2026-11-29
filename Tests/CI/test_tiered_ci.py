@@ -2565,3 +2565,76 @@ def test_a_removed_application_module_runs_the_tests_that_import_it(tmp_path):
     assert "nothing imports or names tldw_chatbook/Feature/lonely.py" in plan["reason"]
     # A modified module is not searched this way: its tests are its own.
     assert _sampled(policy.select_changes([("M", "tldw_chatbook/Feature/gone.py")], root)) == set()
+
+
+# TASK-43230 review I2: broad inputs are visible on the PR at no runner cost.
+
+
+def _run_main(tmp_path, monkeypatch, changes, labels=()):
+    event_path = tmp_path / "event.json"
+    event_path.write_text(
+        json.dumps(
+            {
+                "pull_request": {
+                    "base": {"ref": "dev", "sha": "a" * 40},
+                    "labels": [{"name": name} for name in labels],
+                }
+            }
+        )
+    )
+    summary = tmp_path / "summary.md"
+    for key, value in {
+        "GITHUB_EVENT_PATH": str(event_path),
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_REF": "refs/pull/1/merge",
+        "GITHUB_SHA": "b" * 40,
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "TIERED_ENABLED": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(policy, "changed_paths", lambda *_: changes)
+    policy.main()
+    return summary.read_text()
+
+
+def test_each_broad_input_is_a_warning_annotation_and_in_the_summary(
+    tmp_path, monkeypatch, capsys
+):
+    changes = [
+        ("M", ".github/workflows/plugin-qualification.yml"),
+        ("M", "tldw_chatbook/css/core/_variables.tcss"),
+    ]
+    summary = _run_main(tmp_path, monkeypatch, changes)
+    warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("::")]
+    reason = "CI, build or test configuration: .github/workflows/plugin-qualification.yml"
+    # The toolkit escapes `:` in a property; GitHub shows the title as written.
+    assert warnings == [f"::warning title=Broad input (consider ci%3Afull)::{reason}"]
+    assert policy.BROAD_WARNING_TITLE == "Broad input (consider ci:full)"
+    assert summary.startswith("## CI tier: light, with the UI Fast Lane\n")
+    assert f"**Selection:** Sanity checks; broad input: {reason};" in summary
+    assert "**UI Fast Lane:** runs (UI source: tldw_chatbook/css/core/_variables.tcss)" in summary
+    assert f"- {reason}\n" in summary
+
+
+def test_a_plan_with_no_broad_input_writes_a_summary_and_no_warning(
+    tmp_path, monkeypatch, capsys
+):
+    summary = _run_main(tmp_path, monkeypatch, [("M", "Docs/User_Guide/x.md")])
+    assert "::warning" not in capsys.readouterr().out
+    assert summary.startswith("## CI tier: light\n")
+    assert "**UI Fast Lane:** not added (No UI source change)" in summary
+    assert "Broad inputs" not in summary
+    summary = _run_main(tmp_path, monkeypatch, [("M", "pyproject.toml")], ["ci:full"])
+    assert "## CI tier: full\n" in summary
+    assert "**UI Fast Lane:** runs with the full tier" in summary
+
+
+def test_broad_warnings_are_capped_and_escaped():
+    broad = [f"CI, build or test configuration: w{n}.yml" for n in range(7)]
+    broad[0] = "Odd 100%\nname"
+    lines = policy.broad_warnings(broad)
+    assert len(lines) == policy.BROAD_NOTES + 1
+    assert lines[0].endswith("::Odd 100%25%0Aname")
+    assert lines[-1].endswith("::... and 2 more broad inputs (see the CI tier summary)")

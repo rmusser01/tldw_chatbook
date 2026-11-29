@@ -103,6 +103,9 @@ UI_SOURCE_PREFIXES = (
 UI_LANE_JOB = "ui-fast-lane"
 # At most this many `broad input` notes, so a wide PR's reason stays readable.
 BROAD_NOTES = 5
+# Preflight annotates each of them (TASK-43230 review I2), so a PR author
+# sees what only the full run would have covered without opening the log.
+BROAD_WARNING_TITLE = "Broad input (consider ci:full)"
 BASE_TESTS = [
     "Tests/test_smoke.py",
     "Tests/MCP/test_approval_timeout_policy.py",
@@ -941,6 +944,9 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
         "full": False,
         "targets": sorted(targets),
         "reason": f"Sanity checks; {sampled}nightly and release runs are the broad gates",
+        # Every input the full run once covered on the PR, for preflight's
+        # annotations (the reason holds the first BROAD_NOTES of them).
+        "broad": broad,
     }
 
 
@@ -1039,6 +1045,59 @@ def ui_lane(changes: list[tuple[str, str]], base: str, head: str) -> tuple[bool,
         return True, f"UI change detection failed ({type(error).__name__}: {error})"
 
 
+def _command(text: str, *, property_value: bool = False) -> str:
+    """Escape a workflow command's message or property value, as the Actions
+    toolkit does (`%`, CR and LF; a property also escapes `:` and `,`)."""
+    text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return text.replace(":", "%3A").replace(",", "%2C") if property_value else text
+
+
+def broad_warnings(broad: list[str]) -> list[str]:
+    """One `::warning` annotation per broad input, capped like the notes."""
+    title = _command(BROAD_WARNING_TITLE, property_value=True)
+    lines = [
+        f"::warning title={title}::{_command(reason)}" for reason in broad[:BROAD_NOTES]
+    ]
+    if len(broad) > BROAD_NOTES:
+        more = (
+            f"... and {len(broad) - BROAD_NOTES} more broad inputs"
+            " (see the CI tier summary)"
+        )
+        lines.append(f"::warning title={title}::{more}")
+    return lines
+
+
+def tier_summary(plan: dict) -> str:
+    """The job-summary section preflight writes: the tier, its reason and the
+    UI lane decision, with every broad input (TASK-43230 review I2)."""
+    if plan["full"] and plan["light"]:
+        tier = "full, plus every smoke selection (nightly)"
+    elif plan["full"]:
+        tier = "full"
+    else:
+        tier = "light, with the UI Fast Lane" if plan["ui"] else "light"
+    if plan["full"]:
+        ui = "runs with the full tier"
+    else:
+        ui = f"{'runs' if plan['ui'] else 'not added'} ({plan['ui_reason']})"
+    lines = [
+        f"## CI tier: {tier}",
+        "",
+        f"**Selection:** {plan['reason']}",
+        "",
+        f"**UI Fast Lane:** {ui}",
+        "",
+    ]
+    if plan.get("broad"):
+        lines += [
+            "**Broad inputs** (the full run once covered these; consider `ci:full`):",
+            "",
+        ]
+        lines += [f"- {reason}" for reason in plan["broad"]]
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
 def main() -> None:
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     kind = os.environ["GITHUB_EVENT_NAME"]
@@ -1084,6 +1143,12 @@ def main() -> None:
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         for key in ("full", "light", "ui", "targets"):
             output.write(f"{key}={json.dumps(plan[key], separators=(',', ':'))}\n")
+    for line in broad_warnings(plan.get("broad", [])):
+        print(line)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as out:
+            out.write(tier_summary(plan))
     print(json.dumps(plan, indent=2))
 
 
