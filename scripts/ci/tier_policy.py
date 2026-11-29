@@ -626,16 +626,21 @@ def _names(path: str, targets: set[str]) -> set[str]:
     return {t for t in targets if t == path or t.startswith(path + "::")}
 
 
-def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
+def select_changes(
+    changes: list[tuple[str, str]],
+    root: Path,
+    untrusted: str = "No trustworthy change range",
+) -> dict:
     """Return a nonempty, deterministic sanity-check list; never the full run.
 
     TASK-43230: each reason that once sent the PR broad is kept as a `broad
-    input` note, and the plan goes on to run what the light job can run.
+    input` note, and the plan goes on to run what the light job can run. An
+    empty change list is noted as `untrusted` (TASK-42809 names the commit).
     """
     # The reasons the full run once covered on the PR, in the order found.
     broad: list[str] = []
     if not changes:
-        broad.append("No trustworthy change range")
+        broad.append(untrusted)
 
     @functools.cache
     def tree() -> dict:
@@ -1055,6 +1060,27 @@ def changed_paths(base: str, head: str) -> list[tuple[str, str]]:
     return list(zip(fields[::2], fields[1::2], strict=True))
 
 
+def tested_base(head: str) -> str | None:
+    """The commit a pull request's tested merge was built on: its first parent,
+    the base branch's tip when GitHub made the merge. None unless `head` is a
+    merge of exactly two commits.
+
+    The event's `pull_request.base.sha` is not that commit. GitHub does not
+    move it when the base branch moves, nor on an ordinary push, so on a branch
+    that has fallen behind, a diff from it also holds every commit the base
+    branch gained since (TASK-42809). The parents are read from the commit
+    object itself, which a shallow checkout has even where it cuts history off.
+    """
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise ValueError("Expected immutable commit SHAs")
+    commit = subprocess.run(
+        ["git", "cat-file", "commit", head], check=True, capture_output=True
+    ).stdout.decode("utf-8", errors="replace")
+    header = commit.split("\n\n", 1)[0]  # a message may quote a parent line
+    parents = re.findall(r"(?m)^parent ([0-9a-f]{40})$", header)
+    return parents[0] if len(parents) == 2 else None
+
+
 # A YAML anchor (`&name`), alias (`*name`) or merge key (`<<:`) as a node,
 # outside a comment: a line in one job can then change another, so a hunk
 # cannot be placed by indentation, and edited_jobs fails safe (review M2).
@@ -1341,11 +1367,22 @@ def main() -> None:
         # Activation requires protected dev with PR-only updates (ADR-366).
         plan = {"full": False, "targets": BASE_TESTS, "reason": "Merged dev smoke"}
     elif light:
-        base = pr.get("base", {}).get("sha") if pr else event.get("before")
+        # A dev pull request (a dev push took the branch above). What it changes
+        # is the tested merge against the dev commit that merge was built on,
+        # however far behind dev the branch is.
         head = os.environ["GITHUB_SHA"]
-        changes = changed_paths(base or "", head)
-        plan = select_changes(changes, Path.cwd())
-        ui, ui_reason = ui_lane(changes, base, head)
+        base = tested_base(head)
+        if base is None:
+            # No trustworthy range, as for an empty one (TASK-43230): the smoke
+            # set, a `broad input` note and the UI lane, never the full run.
+            untrusted = f"No trustworthy change range: {head} is not a two-parent merge"
+            plan = select_changes([], Path.cwd(), untrusted=untrusted)
+            ui, ui_reason = True, untrusted
+        else:
+            changes = changed_paths(base, head)
+            plan = select_changes(changes, Path.cwd())
+            plan["range"] = f"{base}..{head}"  # what the plan was computed from
+            ui, ui_reason = ui_lane(changes, base, head)
         if (
             ui
             and kind == "pull_request"
