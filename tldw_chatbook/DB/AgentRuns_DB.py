@@ -308,8 +308,8 @@ def _canonical_step_payload(index: int, payload: dict) -> str:
 
 
 # finite_worker=False, per ADR-199: "Fleet run teardown already owns AgentRuns and
-# workspace handles" (Agents/activation.worker_guard). Off-run reads use
-# operation_owned_connection; retire_agent_runs_db closes the rest at quit.
+# workspace handles" (Agents/activation.worker_guard). The run-log probe, a finite
+# read, owns its connection; the Console runtime closes its idle handles at quit.
 @declare_store("db.agent_runs", closer="close", policy="db.base", finite_worker=False)
 class AgentRunsDB(SQLiteStoreKernel, BaseDB):
     """Run records for the agent runtime (vertical-slice spec data model).
