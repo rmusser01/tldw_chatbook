@@ -1658,7 +1658,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-33628.4 AC#3 (owner rule "expand limits, don't contort
     # code"): +6, the store's construction site says why no Sync v2 producer
     # is wired (7,116 -> 7,122).
-    "tldw_chatbook/Chat/console_runtime.py": 7122,
+    # 2026-11-29, TASK-41049: ConsoleRuntime answers for the app's attachment
+    # stash: +26; re-measured on dev 68984c789c (7,122 -> 7,148).
+    "tldw_chatbook/Chat/console_runtime.py": 7148,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

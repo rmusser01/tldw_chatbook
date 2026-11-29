@@ -1245,9 +1245,10 @@ def test_exact_type_names_point_at_their_defining_modules():
 
     pairs = _exact_type_name_pairs()
     # 35 -> 33 (TASK-36948.3): ChatScreen checks its own pending-send and
-    # draft-stash types, so the probe no longer names them. 33 -> 31
-    # (TASK-41049): ScreenStateStore checks its own entries.
-    assert len(pairs) >= 31, f"collector found only {len(pairs)} pairs"
+    # draft-stash types, so the probe no longer names them. 33 -> 30
+    # (TASK-41049): ScreenStateStore checks its own entries and ConsoleRuntime
+    # its own stash.
+    assert len(pairs) >= 30, f"collector found only {len(pairs)} pairs"
     wrong = []
     for module, name in sorted(pairs):
         full = "tldw_chatbook." + module
@@ -1311,6 +1312,75 @@ def test_kept_snapshots_are_read_on_the_owner_thread_only():
     thread.start()
     thread.join()
     assert [issue.reason for issue in answers] == ["unknown-editor-state"]
+
+
+#: The owners that answer through ``has_unsaved_editor_state``.
+OWNERS = [
+    ("UI.Screens.chat_screen", "ChatScreen"),
+    ("UI.Screens.settings_screen", "SettingsScreen"),
+    ("UI.Screens.library_screen", "LibraryScreen"),
+    ("Widgets.Library.library_file_notes_workspace", "LibraryFileNotesWorkspace"),
+    ("UI.Screens.personas_screen", "PersonasScreen"),
+    ("UI.STTS_Window", "STTSWindow"),
+    ("UI.Speech.speech_playground_pane", "SpeechPlaygroundPane"),
+]
+
+
+@pytest.mark.parametrize("module,name", OWNERS)
+@pytest.mark.parametrize(
+    "answer",
+    [RuntimeError("busy"), ValueError("shape"), OSError("gone"), "missing", "yes", 0],
+    ids=["RuntimeError", "ValueError", "OSError", "missing", "text", "number"],
+)
+def test_an_owner_that_cannot_answer_is_unknown_never_clean(
+    module, name, answer, monkeypatch
+):
+    """Whatever an owner raises, a method it lost, and an answer that is no
+    bool are all unknown: none may read as clean or stop the check."""
+    import importlib
+
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
+
+    cls = getattr(importlib.import_module("tldw_chatbook." + module), name)
+
+    def respond(self):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    if answer == "missing":
+        monkeypatch.delattr(cls, "has_unsaved_editor_state")
+    else:
+        monkeypatch.setattr(cls, "has_unsaved_editor_state", respond)
+    issues = probe_unsaved_editors(editors=(object.__new__(cls),))
+    assert [issue.reason for issue in issues] == ["unknown-editor-state"]
+
+
+@pytest.mark.parametrize("error", [RuntimeError, ValueError, OSError, "missing"])
+def test_a_kept_state_owner_that_cannot_answer_is_unknown(error, monkeypatch):
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+    from tldw_chatbook.UI.Navigation.screen_state_store import ScreenStateStore
+
+    def respond(self):
+        raise error("no answer")
+
+    for cls, method in (
+        (ScreenStateStore, "snapshots"),
+        (ConsoleRuntime, "has_unsaved_attachment_stash"),
+    ):
+        if error == "missing":
+            monkeypatch.delattr(cls, method)
+        else:
+            monkeypatch.setattr(cls, method, respond)
+    issues = probe_unsaved_editors(
+        console_runtime=ConsoleRuntime(SimpleNamespace()),
+        screen_state_store=ScreenStateStore(),
+    )
+    assert {(issue.label, issue.reason) for issue in issues} == {
+        ("Retained screens", "unknown-editor-state"),
+        ("Console", "unknown-editor-state"),
+    }
 
 
 # --- Settings as mounted (TASK-41049); more in

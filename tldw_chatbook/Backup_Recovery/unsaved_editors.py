@@ -489,23 +489,13 @@ def _console(runtime: object) -> list[UnsavedEditor]:
     if not _exact(runtime, "Chat.console_runtime", "ConsoleRuntime"):
         return [UnsavedEditor("Console", "unknown-editor-state")]
     issues = []
-    # ChatScreen's navigation stash can be the sole owner of clipboard bytes
-    # while the runtime has neither a view nor a restored store.
-    stash = getattr(runtime.app, "_console_pending_attachment_stash", {})
-    if type(stash) is not dict:
-        raise TypeError("unknown app attachment stash")
-    for session_id, attachments in stash.items():
-        if type(session_id) is not str or type(attachments) is not tuple:
-            raise TypeError("unknown app attachment stash")
-        if any(
-            not _exact(item, "Chat.attachment_core", "PendingAttachment")
-            for item in attachments
-        ):
-            raise TypeError("unknown stashed attachment")
-        if attachments:
-            issues.append(
-                UnsavedEditor("Console attachment stash", "needs-user-save-discard")
-            )
+    stashed = runtime.has_unsaved_attachment_stash()
+    if type(stashed) is not bool:
+        raise TypeError("unknown attachment stash state")
+    if stashed:
+        issues.append(
+            UnsavedEditor("Console attachment stash", "needs-user-save-discard")
+        )
     store = runtime.chat_store
     if store is not None:
         if not _exact(store, "Chat.console_chat_store", "ConsoleChatStore"):

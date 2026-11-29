@@ -1333,6 +1333,32 @@ class ConsoleRuntime:
         """The app this runtime is bound to."""
         return self._app
 
+    def has_unsaved_attachment_stash(self) -> bool:
+        """Whether ChatScreen's navigation stash holds unsent attachments.
+
+        For the backup probe (TASK-41049): the stash lives on the app, where
+        it can be the sole owner of clipboard bytes while there is neither a
+        view nor a restored store. Read only.
+
+        Raises:
+            TypeError: The stash is not what ChatScreen writes.
+        """
+        from .attachment_core import PendingAttachment
+
+        app = self.app
+        try:
+            stash = app._console_pending_attachment_stash
+        except AttributeError:  # ChatScreen has stashed nothing yet
+            return False
+        if type(stash) is not dict:
+            raise TypeError("unknown app attachment stash")
+        for session_id, attachments in stash.items():
+            if type(session_id) is not str or type(attachments) is not tuple:
+                raise TypeError("unknown app attachment stash")
+            if any(type(item) is not PendingAttachment for item in attachments):
+                raise TypeError("unknown stashed attachment")
+        return any(stash.values())
+
     @property
     def chat_store(self) -> "ConsoleChatStore | None":
         """The built store, or `None` if nothing has asked for one yet."""

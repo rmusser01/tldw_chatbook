@@ -321,6 +321,7 @@ PROBED_OWNERS = {
     "SpeechPlaygroundPane": ("UI/Speech/speech_playground_pane.py", "SpeechPlaygroundPane"),
     "stts_screen": ("UI/Screens/stts_screen.py", None),
     "ScreenStateStore": ("UI/Navigation/screen_state_store.py", None),
+    "ConsoleRuntime": ("Chat/console_runtime.py", "ConsoleRuntime"),
     "LibraryFileNotesWorkspace": (
         "Widgets/Library/library_file_notes_workspace.py",
         "LibraryFileNotesWorkspace",
@@ -372,6 +373,34 @@ def test_unsaved_editor_probe_reads_no_owner_private_state(owner):
     private, ids = _owner_internals(path, name)
     assert private and (ids or owner not in ("ChatScreen", "SettingsScreen"))
     assert probe_reads_of(path, name) == set()
+
+
+def test_unsaved_editor_probe_reads_no_private_state_at_all():
+    """No owner is left whose private state it reads: no private attribute, no
+    private name in a string (the app's attachment stash among them), and no
+    DOM query but the two editors that are no owner yet."""
+    tree = _probe_tree()
+    reads = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and _private(n.attr)]
+    reads += [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant)
+        and _private(n.value)
+        and n.value.isidentifier()
+        and n.value not in ("_original", "_draft")  # suffixes of a snapshot's field pairs
+    ]
+    assert [f"{n.lineno} {ast.unparse(n)}" for n in reads] == []
+    queries = {
+        ast.unparse(n.args[0])
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr.startswith("query")
+    }
+    assert queries == {
+        "'#library-note-title'",
+        "'#library-note-body'",
+        "'#library-note-keywords'",
+        "'#stts-profile-editor-' + name",
+    }
 
 
 @pytest.mark.parametrize("owner", PROBED_OWNERS)
