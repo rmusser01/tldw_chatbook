@@ -375,23 +375,14 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-28: re-measured to the exact line count after the withheld hook context re-add was reversed (TASK-33620.1.18.1.6; owner rule: exact): 28923 -> 28899.
     # 2026-11-29, TASK-41040: the preview no longer gates the chat tools on view
     # hooks: -4.
-    # 2026-11-29, TASK-33621.70: 28,881 -> 28,875 (-6), exact measurement. What
-    # Retry can rebuild or resume moved to console_dispatch_checkpoint.py and
-    # console_predispatch_block.py.
-    # 2026-11-29, TASK-33621.70/.83 (owner rule 2026-10-04: raise by the
-    # change's own lines): 28,875 -> 28,896 (+21), exact measurement. An
-    # Automatic Library send sets its evidence aside for the Retry gate at both
-    # acceptance sites, and Retry asks console_library_preparation.py whether
-    # the turn was sent without the Library before it searches again.
-    # acceptance sites, Retry asks console_library_preparation.py whether it
-    # searches again, and the store learns which accepted requests it holds.
     # 2026-11-29, TASK-33621.70: -6. What Retry can rebuild or resume moved to
     # console_dispatch_checkpoint.py and console_predispatch_block.py; another
     # -3: its request comparison replaced the withheld-hook-context flag.
+    # 2026-11-29, TASK-33621.70/.83 (owner rule 2026-10-04: raise by the
     # change's own lines): +21. An Automatic Library send sets its evidence
     # aside for the Retry gate at both acceptance sites, Retry asks
     # console_library_preparation.py whether it searches again, and the store
-    # learns which accepted requests it holds. Dev's 28,899 + 12 = 28,911,
+    # learns which accepted requests it holds. Dev's 28,895 + 12 = 28,907,
     # exact measurement.
     "tldw_chatbook/Chat/console_chat_controller.py": 28907,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
