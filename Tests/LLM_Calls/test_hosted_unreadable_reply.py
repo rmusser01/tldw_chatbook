@@ -27,6 +27,9 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -523,55 +526,242 @@ def test_only_a_refused_stream_is_unreadable_never_a_cut_off_one(
     assert is_unreadable_stream_failure(raised.value) is unreadable
 
 
-# F3: a 200 body that is not a JSON object is a successful reply the app cannot
-# read, whichever check refuses it. A body whose read fails stays the
-# transport's retried 502.
+# F3 (r1) and g03-vr2-F1 (r2): a 200 body that arrived whole but is not a JSON
+# object is a successful reply the app cannot read, whichever check refuses
+# it. A body that was cut off stays the transport's retried 502, as on dev:
+# one whose read fails, an empty one, and one cut short by a clean close when
+# the response has no Content-Length and is not chunked -- requests reads that
+# body as if it were whole, so only the JSON shows it stopped early.
+#
+# These run against a real HTTP server on 127.0.0.1 (an OS-chosen free port),
+# so the framing is the socket's: a Mock's .content and headers cannot show it.
 
 
-def _refused_body_response(kind: str) -> Mock:
-    response = _json_response({})
-    if kind == "not-json":
-        response.json.side_effect = ValueError("Expecting value")
-    else:
-        response.json.return_value = ["not", "an", "object"]
-    return response
+class _BodyServer(ThreadingHTTPServer):
+    """Answers each POST with the next (body, framing) pair, then closes."""
+
+    def __init__(self, replies: list[tuple[bytes, str]]) -> None:
+        super().__init__(("127.0.0.1", 0), _BodyHandler)
+        self.replies = list(replies)
+        self.requests = 0
 
 
-@pytest.mark.parametrize("kind", ["not-json", "not-an-object"])
+class _BodyHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server: _BodyServer
+
+    def do_POST(self) -> None:  # noqa: N802
+        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.server.requests += 1
+        raw, framing = self.server.replies.pop(0)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        if framing == "length":
+            self.send_header("Content-Length", str(len(raw)))
+        elif framing == "short-length":  # declares more than it sends
+            self.send_header("Content-Length", str(len(raw) + 64))
+        elif framing.startswith("chunked"):
+            self.send_header("Transfer-Encoding", "chunked")
+        # "close": no framing header at all; the close ends the body.
+        self.end_headers()
+        if framing == "chunked":
+            raw = b"%x\r\n%s\r\n0\r\n\r\n" % (len(raw), raw)
+        elif framing == "chunked-cut":  # a chunk that never finishes
+            raw = b"%x\r\n%s" % (len(raw) + 64, raw)
+        self.wfile.write(raw)
+        self.wfile.flush()
+        self.close_connection = True
+
+    def log_message(self, _format: str, *args: object) -> None:
+        del args
+
+
+@contextmanager
+def _body_server(*replies: tuple[bytes, str]):
+    server = _BodyServer(list(replies))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server, f"http://127.0.0.1:{server.server_address[1]}/v1"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _send_to(provider: str, base_url: str):
+    return chat_api_call(
+        provider,
+        messages_payload=[{"role": "user", "content": "Say OK"}],
+        api_key="fixture-key",
+        model=_PROVIDERS[provider][0],
+        streaming=False,
+        api_base_url=base_url,
+    )
+
+
+def _whole(provider: str) -> bytes:
+    return json.dumps(_accepted_body(provider)).encode()
+
+
+def _cut(provider: str, shape: str) -> bytes:
+    raw = _whole(provider)
+    if shape == "empty":
+        return b""
+    if shape == "mid-string":  # inside the model id, the usual place to stop
+        return raw[: raw.index(_PROVIDERS[provider][0].encode()) + 3]
+    return raw[: len(raw) // 2]
+
+
+def _assert_cut_off(exc: BaseException) -> None:
+    """Dev's verdict for a cut-off body: a transport 502 that is retried."""
+    assert isinstance(exc, ChatProviderError)
+    assert not isinstance(exc, _shared_class_or_none()), "a cut-off body was called unreadable"
+    assert exc.status_code == 502
+    assert is_transient_model_error(exc)
+
+
+@pytest.mark.loopback_network
+@pytest.mark.parametrize("shape", ["half", "mid-string", "empty"])
 @pytest.mark.parametrize("provider", _WRAPPERS)
-def test_a_successful_body_that_is_not_a_json_object_is_an_unreadable_reply(
-    provider: str, kind: str
+def test_a_close_delimited_body_cut_short_is_still_a_transient_failure(
+    provider: str, shape: str
 ) -> None:
-    with (
-        patch("requests.Session.post", return_value=_refused_body_response(kind)) as post,
-        pytest.raises(ChatProviderError) as caught,
-    ):
-        _send(provider, streaming=False)
+    """g03-vr2-F1: requests reads the cut body without raising; only its JSON
+    shows that it stopped early. Dev retried it, and so does this branch."""
+    with _body_server((_cut(provider, shape), "close")) as (server, base_url):
+        with pytest.raises(ChatProviderError) as caught:
+            _send_to(provider, base_url)
 
-    _assert_unreadable_reply(caught.value, provider)
-    assert post.call_count == 1
+    _assert_cut_off(caught.value)
+    assert server.requests == 1
 
 
+@pytest.mark.loopback_network
 @pytest.mark.parametrize("provider", _WRAPPERS)
-def test_a_successful_body_whose_read_fails_is_still_a_transient_failure(
+def test_the_agent_loop_sends_a_cut_short_body_again_and_reads_the_resend(
     provider: str,
 ) -> None:
-    from unittest.mock import PropertyMock
+    from tldw_chatbook.Agents.agent_models import ModelTurn
 
-    response = _json_response({})
-    type(response).content = PropertyMock(
-        side_effect=requests.exceptions.ChunkedEncodingError("connection reset")
-    )
-    response.json.side_effect = requests.exceptions.ChunkedEncodingError("connection reset")
-    with (
-        patch("requests.Session.post", return_value=response),
-        pytest.raises(ChatProviderError) as caught,
-    ):
-        _send(provider, streaming=False)
+    slept: list[float] = []
+    plain = json.dumps(_plain_body(_PROVIDERS[provider][0])).encode()
+    with _body_server((plain[:40], "close"), (plain, "close")) as (server, base_url):
 
-    assert not isinstance(caught.value, _shared_class_or_none())
-    assert caught.value.status_code == 502
-    assert is_transient_model_error(caught.value)
+        def call_model(messages, _schemas):
+            reply = chat_api_call(
+                provider,
+                messages_payload=messages,
+                api_key="fixture-key",
+                model=_PROVIDERS[provider][0],
+                streaming=False,
+                api_base_url=base_url,
+            )
+            return ModelTurn(text=reply["choices"][0]["message"]["content"])
+
+        deps = LoopDeps(
+            call_model=call_model,
+            invoke_tool=lambda *_args: pytest.fail("no tool call was proposed"),
+            spawn=lambda _task: ToolResult(ok=False),
+            find_tools=lambda _query: [],
+            load_schemas=lambda *_args: None,
+            should_cancel=lambda: False,
+            clock=lambda: 0.0,
+            sleep=slept.append,
+        )
+        outcome = run_agent_loop(
+            AgentConfig(provider=provider, model=_PROVIDERS[provider][0], system_prompt="Hi"),
+            [{"role": "user", "content": "Say OK"}],
+            [],
+            deps,
+        )
+
+    assert outcome.final_text == "OK"
+    assert server.requests == 2, "the cut-off body was not sent again"
+    assert slept, "the resend did not back off first"  # sliced, so not one call
+
+
+def _arrived_whole(provider: str, kind: str) -> tuple[bytes, str]:
+    if kind == "not-json":  # a whole page, delimited by the close
+        return b"<html><body>Upstream says hello</body></html>", "close"
+    if kind == "not-an-object":
+        return b'["not", "an", "object"]', "close"
+    # The server framed this short JSON itself, so it is all it sent.
+    return _cut(provider, "half"), "length" if kind == "cut-by-length" else "chunked"
+
+
+@pytest.mark.loopback_network
+@pytest.mark.parametrize("kind", ["not-json", "not-an-object", "cut-by-length", "cut-by-chunks"])
+@pytest.mark.parametrize("provider", _WRAPPERS)
+def test_a_successful_body_that_arrived_whole_but_is_not_a_json_object_is_unreadable(
+    provider: str, kind: str
+) -> None:
+    with _body_server(_arrived_whole(provider, kind)) as (server, base_url):
+        with pytest.raises(ChatProviderError) as caught:
+            _send_to(provider, base_url)
+
+    _assert_unreadable_reply(caught.value, provider)
+    assert server.requests == 1
+
+
+@pytest.mark.loopback_network
+@pytest.mark.parametrize("framing", ["short-length", "chunked-cut"])
+@pytest.mark.parametrize("provider", _WRAPPERS)
+def test_a_successful_body_whose_read_fails_is_still_a_transient_failure(
+    provider: str, framing: str
+) -> None:
+    """A framed body that stops early fails its read in requests itself."""
+    with _body_server((_cut(provider, "half"), framing)) as (server, base_url):
+        with pytest.raises(ChatProviderError) as caught:
+            _send_to(provider, base_url)
+
+    _assert_cut_off(caught.value)
+    assert server.requests == 1
+
+
+def _every_cut(raw: bytes):
+    return [raw[:end] for end in range(len(raw))]
+
+
+def test_every_cut_of_a_reply_reads_as_cut_short_and_no_whole_body_does() -> None:
+    """The rule behind the two tests above, at every byte a close can land on:
+    mid-string, mid-escape, mid-number, mid-literal, mid-UTF-8 character."""
+    from requests.structures import CaseInsensitiveDict
+
+    from tldw_chatbook.LLM_Calls.hosted_chat import _body_was_cut_short
+
+    unframed = Mock(headers=CaseInsensitiveDict({"Content-Type": "application/json"}))
+    framed = Mock(headers=CaseInsensitiveDict({"Content-Length": "9"}))
+    chunked = Mock(headers=CaseInsensitiveDict({"Transfer-Encoding": "chunked"}))
+    awkward = {
+        "text": 'é😀 \\ "q" ሴ',
+        "numbers": [-12.5e-3, 0, 17e+2],
+        "flags": [True, False, None],
+    }
+    replies = [
+        json.dumps(_RECORDED["body_tool_gpt_4o_mini"]).encode(),
+        json.dumps(awkward, indent=2).encode(),
+        json.dumps(awkward, ensure_ascii=False).encode(),
+    ]
+
+    for raw in replies:
+        missed = [len(cut) for cut in _every_cut(raw) if not _body_was_cut_short(unframed, cut)]
+        assert not missed, f"cuts at {missed[:5]} read as whole"
+        assert not _body_was_cut_short(framed, raw[: len(raw) // 2])
+        assert not _body_was_cut_short(chunked, raw[: len(raw) // 2])
+    for whole in [
+        b"<html><body>Bad Gateway</body></html>",
+        b"Bad Gateway",
+        b'{"a": 1}}',
+        b'{"a": 1} trailing',
+        b'{"a": oops',
+        b'{"a": 1,}',
+        b'{"a": "\\x"}',
+        b"nulll",
+    ]:
+        assert not _body_was_cut_short(unframed, whole), whole
+    assert _body_was_cut_short(framed, b"")  # nothing arrived: cut off, framed or not
+    assert _body_was_cut_short(framed, b" \r\n")
 
 
 # F4: the class is terminal for retry, but switching provider is the one
