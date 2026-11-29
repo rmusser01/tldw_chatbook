@@ -1380,10 +1380,12 @@ jobs:
       # TASK-33621.6 (round 29, 2026-11-28): the file's Retry tests (39, 199 s
       # serially on macOS at load 5-10; two more since). On ubuntu:24.04 (4
       # CPUs, python 3.12.3) this step took 777.6 s with them at head 6b1db25074
-      # (umask 002) and 695.3 s at a9485c264c (umask 022): 276 and 278 passed,
-      # and the same four registered-root tests were red in both runs of that
-      # container (the later one: RecoveryRequired operation_not_qualified), so
-      # its umask is not the cause. At 1.40-1.46x that, 16-19 min plus setup.
+      # and 695.3 s at a9485c264c: 276 and 278 passed. The four red were
+      # registered-root tests, red for the container, not the step: first its
+      # umask 002, then its overlay filesystem (operation_not_qualified); with
+      # ext4 volumes one is left (destination_alias), and dev c1eb4691ab has the
+      # same one there. CI's restore job is green. At 1.40-1.46x that, 16-19
+      # min plus setup.
       - name: Run the restore Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'restore' }}
         run: |
