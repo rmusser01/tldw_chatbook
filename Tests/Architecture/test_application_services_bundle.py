@@ -692,11 +692,16 @@ async def test_mcp_main_shutdown_leaves_no_notes_handle_open(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+@pytest.mark.parametrize("seconds", [0.5, 6.0], ids=["short", "past-the-quiesce"])
 async def test_mcp_main_shutdown_waits_for_a_note_write_in_flight(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float
 ) -> None:
     """TASK-41045 AC#2: asyncio cannot cancel a worker thread, so a note write
-    still running when ``run()`` returns must not reopen a handle afterwards."""
+    still running when ``run()`` returns must not reopen a handle afterwards.
+
+    Six seconds outlasts the 5 s quiesce: a drain that gave up sooner would
+    refuse the write and lose the note.
+    """
     instance = _mcp_server_with_real_notes(monkeypatch, tmp_path)
     writes: list[asyncio.Future] = []
 
@@ -705,7 +710,7 @@ async def test_mcp_main_shutdown_waits_for_a_note_write_in_flight(
 
         def late_write():
             started.set()
-            time.sleep(0.5)  # main() is past a close that does not wait by then
+            time.sleep(seconds)  # main() is past a close that does not wait by then
             return instance.notes_service.add_note(
                 user_id="mcp-user", title="Late", content="in flight at shutdown"
             )

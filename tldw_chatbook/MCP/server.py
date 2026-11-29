@@ -1226,9 +1226,10 @@ async def main() -> int:
         try:
             # A tool call still on a worker thread (asyncio cannot cancel one)
             # would reopen a handle after the close, so let it finish first.
-            # ponytail: 5 s; a longer call that then touches the database keeps
-            # its handle to process exit. Raise it if a note write needs longer.
-            await asyncio.get_running_loop().shutdown_default_executor(timeout=5)
+            # ponytail: 300 s, what asyncio.run itself waits for the executor on
+            # the way out, so shutdown takes no longer than without this. A call
+            # that outlasts it is refused its next statement and loses its write.
+            await asyncio.get_running_loop().shutdown_default_executor(timeout=300)
         finally:
             server.close()
 
