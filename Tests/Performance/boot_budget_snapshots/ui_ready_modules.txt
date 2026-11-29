@@ -1,5 +1,5 @@
 # tldw_chatbook.* modules resident at _ui_ready (warm second boot).
-# 1042 modules; warm boots wobble +/-1 (see the guard's docstring). Written ONLY by scripts/update_boot_budget_snapshots.py (ADR-097).
+# 1040 modules; warm boots wobble +/-1 (see the guard's docstring). Written ONLY by scripts/update_boot_budget_snapshots.py (ADR-097).
 tldw_chatbook
 tldw_chatbook.ACP_Interop
 tldw_chatbook.ACP_Interop.runtime_process
@@ -473,7 +473,6 @@ tldw_chatbook.Notes.file_notes_git_commit
 tldw_chatbook.Notes.file_notes_git_network
 tldw_chatbook.Notes.file_notes_git_push
 tldw_chatbook.Notes.file_notes_git_service
-tldw_chatbook.Notes.file_notes_replica
 tldw_chatbook.Notes.file_notes_session_owner
 tldw_chatbook.Notes.git_process_containment
 tldw_chatbook.Notes.note_folder_models
@@ -971,7 +970,6 @@ tldw_chatbook.Widgets.compact_model_bar
 tldw_chatbook.Widgets.confirmation_dialog
 tldw_chatbook.Widgets.destination_rail
 tldw_chatbook.Widgets.diff_widgets
-tldw_chatbook.Widgets.emoji_picker
 tldw_chatbook.Widgets.glyph_fallback
 tldw_chatbook.Widgets.modal_dismissal
 tldw_chatbook.Widgets.pausable_progress

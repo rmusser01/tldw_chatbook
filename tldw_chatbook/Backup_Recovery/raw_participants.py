@@ -369,27 +369,30 @@ def _raw_participant(source):
         if not installed:
             raise bootstrap.RecoveryRequired("raw_participant_not_installed")
     else:
-        from ..Notes.file_notes_replica import FileNotesReplica
-        from ..Widgets import emoji_picker
-
         types = _types()
-        from ..Chat.prompt_history import PromptHistory
-
+        # A source's own module is loaded, so an owner module that is not
+        # cannot be this one: look them up, never import them. The boot path
+        # binds the chat grammars here (TASK-41041).
+        emoji_picker = sys.modules.get("tldw_chatbook.Widgets.emoji_picker")
+        replica_module = sys.modules.get("tldw_chatbook.Notes.file_notes_replica")
+        replica_type = getattr(replica_module, "FileNotesReplica", None)
+        history_module = sys.modules.get("tldw_chatbook.Chat.prompt_history")
+        history_type = getattr(history_module, "PromptHistory", None)
         screen_module = sys.modules.get("tldw_chatbook.UI.Screens.chat_screen")
         screen_type = getattr(screen_module, "ChatScreen", None)
-        if type(source) is PromptHistory or (
+        if type(source) is history_type or (
             screen_type is not None and type(source) is screen_type
         ):
             route = (
-                "prompt_history" if type(source) is PromptHistory else "sidebar_state"
+                "prompt_history" if type(source) is history_type else "sidebar_state"
             )
             selected, installed = _async_source_selection(source, route)
             if not installed:
                 raise bootstrap.RecoveryRequired("raw_participant_not_installed")
             owner = "chat.prompt_history" if route == "prompt_history" else "ui.state"
-        elif type(source) is FileNotesReplica:
+        elif type(source) is replica_type:
             owner, selected = "notes.file_notes_replica", source.db_path
-        elif source is emoji_picker:
+        elif emoji_picker is not None and source is emoji_picker:
             owner, selected = "ui.emoji_recents", emoji_picker._recent_emojis_path()
         elif type(source).__module__ == "tldw_chatbook.Agents.hook_permissions":
             owner = "hooks.permissions"
