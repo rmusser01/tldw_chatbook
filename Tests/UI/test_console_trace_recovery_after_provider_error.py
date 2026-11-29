@@ -45,6 +45,7 @@ from Tests.UI.test_console_provider_error_copy import (
 )
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_DISPATCH_NOT_HELD_REASON,
     CONSOLE_DISPATCH_UNREADABLE_REASON,
     CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
     ConsoleMessageRole,
@@ -54,7 +55,6 @@ from tldw_chatbook.Chat.console_chat_models import (
 from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleDispatchCheckpointState,
 )
-from tldw_chatbook.Chat.console_predispatch_block import REQUEST_NOT_HELD
 from tldw_chatbook.Chat.console_prompt_queue import PromptQueueMode
 from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
@@ -659,10 +659,11 @@ async def test_retry_anyway_never_searches_for_what_a_send_does_not(
         ("held", True),
         ("held", False),
         ("gone", True),
+        ("gone", False),
         ("another controller's", True),
         ("another controller's", False),
     ],
-    ids=["held", "plain-held", "gone", "elsewhere", "plain-elsewhere"],
+    ids=["held", "plain-held", "gone", "plain-gone", "elsewhere", "plain-elsewhere"],
 )
 async def test_retry_response_resumes_the_request_the_app_still_holds(
     tmp_path, monkeypatch, request_is, mixin
@@ -672,11 +673,11 @@ async def test_retry_response_resumes_the_request_the_app_still_holds(
     The turn was accepted and its dispatch failed to start, so nothing was
     sent. The app still holds the request as it was accepted, mix-ins and all,
     and Retry response sends that one. Once the request is gone (the chat was
-    closed, the app restarted) Retry would rebuild it, so it is disabled. So it
-    is when the chat's current controller is not the one that holds it, even
-    for a plain send, which could be rebuilt: its Retry would be refused.
+    closed, the app restarted) Retry would rebuild it, so it is disabled unless
+    the send was plain. It is disabled for any send while a controller that is
+    not the chat's current one holds the request: its Retry would be refused.
     """
-    request_held = request_is == "held"
+    offered = request_is == "held" or (request_is, mixin) == ("gone", False)
     async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
         posts: list[str] = []
         real_provider_adapter(h, monkeypatch)
@@ -702,31 +703,42 @@ async def test_retry_response_resumes_the_request_the_app_still_holds(
         controller = h.controller
         if request_is == "gone":
             controller._retire_live_recovery_continuation(recovery)
-        elif not request_held:
+        elif request_is != "held":
             controller = ConsoleChatController(
                 store=h.store, provider_gateway=controller.provider_gateway
             )
-        if not request_held:
-            await h.console._sync_native_console_chat_ui()
-            await h.pilot.pause(0.3)
+        await h.console._sync_native_console_chat_ui()
+        await h.pilot.pause(0.3)
 
-        retry = h.console.query_one("#console-dispatch-recovery-retry_response", Button)
-        assert retry.display and retry.disabled is not request_held, visible_text(h)
-        if not request_held:
+        def retry_button():
+            return h.console.query_one(
+                "#console-dispatch-recovery-retry_response", Button
+            )
+
+        retry = retry_button()
+        assert retry.display and retry.disabled is not offered, visible_text(h)
+        if not offered:
             reason = (
                 CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
                 if request_is == "gone"
-                else REQUEST_NOT_HELD
+                else CONSOLE_DISPATCH_NOT_HELD_REASON
             )
             assert str(retry.tooltip) == reason
             result = await controller.retry_dispatch_recovery(h.session.id)
             assert (result.accepted, result.visible_copy) == (False, reason)
             assert posts == []
-            if request_is != "gone":  # the one that holds it still can
-                result = await h.controller.retry_dispatch_recovery(h.session.id)
-                assert result.accepted, result.visible_copy
-                assert len(posts) == 1, posts
-            return
+            if request_is == "gone":
+                return
+            if mixin:  # Discard is refused there too, as on dev
+                result = await controller.discard_dispatch_recovery(h.session.id)
+                assert (result.accepted, result.visible_copy) == (False, reason)
+                return
+            # Its ledger goes: the plain send is rebuilt, so it is offered again.
+            h.controller._retire_live_recovery_continuation(recovery)
+            await h.console._sync_native_console_chat_ui()
+            await h.pilot.pause(0.3)
+            retry = retry_button()
+            assert retry.display and not retry.disabled, visible_text(h)
         retry.focus()
         await h.pilot.pause(0.2)
         await h.pilot.press("enter")
@@ -734,7 +746,8 @@ async def test_retry_response_resumes_the_request_the_app_still_holds(
 
         assert len(posts) == 1, posts
         assert ("body A" in bodies[0]) is mixin and DRAFT in bodies[0]
-        assert _attempt_items(h) == [int(mixin)]
+        # A rebuilt request is an attempt of its own.
+        assert _attempt_items(h) == [int(mixin)] * (1 + (request_is != "held"))
         assert h.store.dispatch_recovery_for_presentation(h.session.id) is None
 
 

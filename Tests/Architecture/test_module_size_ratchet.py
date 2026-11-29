@@ -379,13 +379,13 @@ _BUDGETS: dict[str, int] = {
     # Retry can rebuild or resume moved to console_dispatch_checkpoint.py and
     # console_predispatch_block.py.
     # 2026-11-29, TASK-33621.70/.83 (owner rule 2026-10-04: raise by the
-    # change's own lines): 28,875 -> 28,904 (+29), exact measurement. An
+    # change's own lines): 28,875 -> 28,896 (+21), exact measurement. An
     # Automatic Library send sets its evidence aside for the Retry gate at both
     # acceptance sites, and Retry asks console_library_preparation.py whether
     # the turn was sent without the Library before it searches again.
     # acceptance sites, Retry asks console_library_preparation.py whether it
     # searches again, and the store learns which accepted requests it holds.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28918,
+    "tldw_chatbook/Chat/console_chat_controller.py": 28910,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -435,11 +435,11 @@ _BUDGETS: dict[str, int] = {
     # content-free proprietary block crashed the status sync); dev's 22,251 +
     # 5 = 22,256, the exact measurement.
     # 2026-11-29, TASK-33621.70 (owner rule 2026-10-04: raise by the change's
-    # own lines): +9. The recovery card and
-    # the claim both offer Retry while the accepted request is still held
-    # (console_predispatch_block.current_offer), under the store's lock.
-    # 2026-11-29, TASK-33621.83: +2. A
-    # temporary chat's recovery keeps "Send once without Library".
+    # own lines): +9. The recovery card and the claim both offer Retry while the
+    # accepted request is still held (console_predispatch_block.current_offer),
+    # under the store's lock.
+    # 2026-11-29, TASK-33621.83: +2. A temporary chat's recovery keeps "Send
+    # once without Library".
     # 2026-11-29, TASK-33621.70 (review round 3): +3. The Retry offer asks the
     # store's current controller whether it holds the accepted request
     # (holds_accepted_request). Dev's 22,256 + 14 = 22,270, exact measurement.
@@ -1617,7 +1617,7 @@ _BUDGETS: dict[str, int] = {
     # caps an action's prefix at its user row, skips the suffix and append
     # rules for it, requires its rewritten-tail proof, and passes the send
     # after an action's run to that proof (console_trace_action_calls.py).
-    # 2026-11-28, TASK-33621.6 (rebased onto dev c1eb4691ab; owner rule
+    # 2026-11-28, TASK-33621.6 (rebased onto dev on 2026-11-29; owner rule
     # 2026-10-04: raise by the change's own lines): 7099 -> 7109 (+10), exact
     # measurement. The replacement proof accepts the binding a Retry's
     # re-dispatch keeps (DB/console_prompt_mixins.redispatches_bound_call).

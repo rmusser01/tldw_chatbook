@@ -37,6 +37,7 @@ from dataclasses import replace
 from typing import Any
 
 from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_DISPATCH_NOT_HELD_REASON,
     CONSOLE_DISPATCH_UNREADABLE_REASON,
     CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
     ConsoleDispatchRecoveryActionId,
@@ -48,8 +49,6 @@ NOT_SENT_COPY = (
     "Not sent — this message doesn't fit the selected model. Change a setting "
     "above, then Discard and Resend the message."
 )
-#: Retry of an accepted turn whose request the chat's controller does not hold.
-REQUEST_NOT_HELD = "Committed turn continuation is unavailable."
 RETRY_DISABLED_REASON = (
     "Retry resends to the same model and limit — Discard, then Resend"
 )
@@ -192,7 +191,9 @@ def current_offer(
 
     While the turn's effect ledger lives, Retry resumes the committed request,
     which only a controller that holds it can do. Otherwise it rebuilds the
-    request, which only a reconstructable one allows.
+    request, which only a reconstructable one allows. The app builds one
+    controller per store, so it always holds what the store's ledger says; a
+    controller that does not refuses Discard too, which stays enabled as it was.
 
     Args:
         store: The Console chat store that owns the recovery.
@@ -208,11 +209,10 @@ def current_offer(
         return recovery
     if resumes_exactly(store, recovery):
         held = store.holds_accepted_request(recovery.preparation_id)
-        reason = "" if held else REQUEST_NOT_HELD
-    elif recovery.reconstructable:
-        return recovery
+        reason = "" if held else CONSOLE_DISPATCH_NOT_HELD_REASON
     else:
-        reason = CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
+        rebuilt = recovery.reconstructable
+        reason = "" if rebuilt else CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
     actions = tuple(
         replace(action, enabled=not reason, disabled_reason=reason)
         if action.action_id is ConsoleDispatchRecoveryActionId.RETRY_RESPONSE

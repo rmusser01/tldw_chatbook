@@ -1317,8 +1317,7 @@ A removed row may now have been appended under the earlier failed first call:
 - Ported on 2026-11-29 from the PR's parallel rebase (957fc4c769; the owner chose
   this version, with the other's refusals ported): a call with no call boundary, a
   call of one of those earlier runs after the answered run's first call, and a turn
-  of more than 256 calls refuse; another run's reserved call that has bound no
-  route yet is passed over, as a call that was never sent.
+  of more than 256 calls refuse.
 
 The reply that answered the turn still passes its own proof, and the other rules
 of the transition (range, order, values, tool history, surface replacement,

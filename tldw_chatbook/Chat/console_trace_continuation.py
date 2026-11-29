@@ -1572,11 +1572,9 @@ def _redispatched_head_call(
     in between. So no call has to be placed in a run. A call with no call
     boundary, a call of one of those runs that is not before the origin's, and
     a turn of more than 256 calls refuse. A never-sent call
-    (``NEVER_SENT_CALL``) reached no provider and is passed over, and so is
-    another run's reserved call that has no route yet: it binds before any
-    adapter may send it. An error call may have started a response (a stream
-    cut mid-way); that is harmless here, because the reply that answered the
-    turn still has to pass its own proof.
+    (``NEVER_SENT_CALL``) reached no provider and is passed over. An error call
+    may have started a response (a stream cut mid-way); that is harmless here,
+    because the reply that answered the turn still has to pass its own proof.
     """
     head = next((row for row in rows if row[0] == origin_head.sequence), None)
     if head is None or head[4] == origin.run_id or head[7] != 0:
@@ -1588,14 +1586,11 @@ def _redispatched_head_call(
                          AND e.event_type = 'call_boundary')
                  FROM console_trace_calls c
                 WHERE c.owner_id = ? AND c.segment_id = ? AND c.turn_id = ?
-                  AND NOT (c.run_id <> ? AND c.state = 'reserved'
-                           AND c.route_identity IS NULL
-                           AND c.surface_node_id IS NULL)
                   AND NOT ("""
         + repository.NEVER_SENT_CALL
         + """)
                 LIMIT 257""",
-        (origin.owner_id, origin.segment_id, origin.turn_id, head[4]),
+        (origin.owner_id, origin.segment_id, origin.turn_id),
     ).fetchall()
     earlier = [row for row in calls if row[3] is None or row[3] < origin_event_sequence]
     earlier_runs = {row[1] for row in earlier}

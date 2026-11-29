@@ -471,6 +471,12 @@ CONSOLE_DISPATCH_UNREADABLE_REASON = (
     "The original request could not be checked, so nothing was sent. Try again, "
     "or Discard, then Resend the message."
 )
+#: The chat's controller holds no request to resume for a turn whose effect
+#: ledger lives, so it can neither retry nor discard the turn.
+CONSOLE_DISPATCH_NOT_HELD_REASON = (
+    "Chatbook no longer holds this request here, so it cannot be retried or "
+    "discarded now. Restart Chatbook, then try again."
+)
 CONSOLE_DISPATCH_IN_FLIGHT_REASON = "Recovery action is already in progress."
 CONSOLE_DISPATCH_DUPLICATE_WARNING = (
     "Retry anyway may send a duplicate request because delivery status is unknown."

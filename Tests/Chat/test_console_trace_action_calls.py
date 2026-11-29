@@ -2410,6 +2410,7 @@ _FORGED_CALLS = {
     # Nor what cannot be placed before the answer.
     "resend_without_a_boundary": ("resend", {**_RESEND, **_REPLIED}, None),
     "failed_call_without_a_boundary": ("other", {}, None),
+    "resend_reserved": ("resend", _RESERVED, "slot"),
     # Proved: everything else the turn sent failed, or was never sent.
     "chain_failed": ("{run}:forged", {**_CHAIN, **_NOT_STARTED}, "slot"),
     "retry_never_sent": (
@@ -2417,9 +2418,8 @@ _FORGED_CALLS = {
         {**_UNBOUND, "call_sequence": 1, "state": "not_dispatched"},
         "slot",
     ),
-    "resend_reserved": ("resend", _RESERVED, "slot"),
 }
-_PROVED = ("chain_failed", "retry_never_sent", "resend_reserved")
+_PROVED = ("chain_failed", "retry_never_sent")
 
 
 def _forge_a_call(app, first, forged):
