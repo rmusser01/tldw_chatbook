@@ -416,7 +416,8 @@ class SummaryStep(SetupStep):
         skipped = model_skip.skipped_provider(self.wizard)
         if skipped:
             # TASK-34100.7 AC#1: the skip saved the connection; name the model
-            # (also after a resume, review r1-02, and after a failed check).
+            # (also after a resume, review r1-02, and after a failed check),
+            # unless the unchanged default can already chat (review r2-01).
             rows = model_skip.rows_after_skip(
                 rows, skipped, row_states, config, probe_failure
             )

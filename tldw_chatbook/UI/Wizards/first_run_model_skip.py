@@ -224,6 +224,23 @@ def _same_provider(left: str, right: str) -> bool:
         return False
 
 
+def _default_can_chat(default_provider: str, config: Mapping[str, Any]) -> bool:
+    """Whether Console could send with the saved default as it stands: the
+    readiness check Console's own send gate reads, without blocking on a
+    subscription lookup (the Summary paints on the event loop)."""
+    if not default_provider:
+        return False
+    from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
+
+    try:
+        readiness = get_provider_readiness(
+            default_provider, config, background_credentials=True
+        )
+    except Exception:
+        return False
+    return readiness.ready is True
+
+
 def rows_after_skip(
     rows: tuple[Any, ...],
     provider_key: str,
@@ -236,12 +253,16 @@ def rows_after_skip(
     The rows are read from the saved config, whose ``[chat_defaults]`` the
     skip left alone. The Provider row is labelled with that default's
     provider but is ✓ when any provider has a key, so after an Anthropic
-    skip on the shipped OpenAI default it read '✓ Provider — OpenAI' over a
-    default with no key (review r1 F1). The rows stay only when the default's
-    provider is the one just saved and both rows are ✓: that default is what
-    Console will use, and Default model says it was not a pick (r1-05).
+    skip on the shipped, keyless OpenAI default it read '✓ Provider — OpenAI'
+    (review r1 F1). What decides is whether that default can chat, not which
+    provider it is (review r2-01: r1's provider match painted '✗ Default
+    model — not chosen' over a keyed OpenAI default Console would chat on).
+    When both rows are ✓ and the default's provider is ready, the rows stay
+    and Default model says the default is unchanged: '(already the default;
+    you skipped choosing one)' when it is the provider just saved (r1-05),
+    otherwise '<default> (unchanged; <provider> saved with no model)'.
     Otherwise Provider names the connection just saved and Default model
-    says what is missing; after a failed check Provider says that too, as a
+    says what is missing. After a failed check Provider says that too, as a
     saved provider's failed check does (live, the row read '✗ Provider — no
     credentials or saved endpoint' over a saved address).
 
@@ -255,12 +276,14 @@ def rows_after_skip(
     Returns:
         The rows to paint.
     """
-    default_provider, _ = _current_default(config if isinstance(config, Mapping) else {})
-    if (
+    saved = config if isinstance(config, Mapping) else {}
+    default_provider, default_model = _current_default(saved)
+    default_chats = (
         row_states.get("Provider") == wizard_state.ROW_CONFIGURED
         and row_states.get("Default model") == wizard_state.ROW_CONFIGURED
-        and _same_provider(default_provider, provider_key)
-    ):
+        and _default_can_chat(default_provider, saved)
+    )
+    if default_chats and _same_provider(default_provider, provider_key):
         return tuple(
             replace(
                 row,
@@ -279,8 +302,16 @@ def rows_after_skip(
                 row, state=wizard_state.ROW_ATTENTION, detail=f"{display} — {failed}"
             )
         if row.label == "Provider":
-            return replace(
+            return row if default_chats else replace(
                 row, state=wizard_state.ROW_CONFIGURED, detail=f"{display} (connection saved)"
+            )
+        if row.label == "Default model" and default_chats:
+            return replace(
+                row,
+                detail=(
+                    f"{_display(default_provider)} · {default_model} "
+                    f"(unchanged; {display} saved with no model)"
+                ),
             )
         if row.label == "Default model":
             return replace(

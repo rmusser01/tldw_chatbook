@@ -52,6 +52,9 @@ from tldw_chatbook.UI.Wizards.first_run_setup_state import (
 
 pytestmark = pytest.mark.bootstrap_profile
 
+#: A saved OpenAI key for the default's provider (synthetic, never sent).
+_OPENAI_KEY = "sk-proj-" + "o" * 40
+
 
 async def _to_summary(pilot, wizard) -> str:
     for step_id in (STEP_PROTECT, STEP_SUMMARY):
@@ -97,6 +100,45 @@ async def test_a_skip_for_a_provider_other_than_the_default_names_it_and_the_mis
         await wait_for_step(pilot, wizard, STEP_MODEL)
 
     assert provider_table("anthropic").get("api_key") == TYPED_KEY
+    assert defaults() == before
+
+
+@pytest.mark.asyncio
+async def test_a_skip_beside_a_default_that_can_chat_keeps_that_default(monkeypatch):
+    """Review r2-01 (Major): the rows follow whether the default can chat,
+    not which provider it is. With a saved, keyed OpenAI · gpt-5.6-terra
+    default, an Anthropic skip read '✗ Default model — not chosen — pick a
+    model from Anthropic to start chatting' and offered Review provider setup,
+    while Console would chat on OpenAI (base showed ✓/✓ and Start chatting)."""
+    from tldw_chatbook import config as config_module
+
+    before = defaults()
+    assert canonical_provider_key(before[0]) == "openai", "the shipped default"
+    assert config_module.apply_settings_mutation_to_cli_config(
+        {"api_settings.openai": {"api_key": _OPENAI_KEY, "credential_source": "stored"}}
+    ).fully_applied
+    wizard = skip_wizard(monkeypatch, provider="anthropic")
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await to_model_with_a_typed_key(pilot, wizard, "anthropic")
+        shown = await ask_and_wait(pilot, app, wizard)
+        assert _named(before) in str(shown.message), shown.message
+        shown.query_one("#confirm-button", Button).press()
+        await wait_for_step(pilot, wizard, STEP_VOICE)
+
+        rows = await _to_summary(pilot, wizard)
+        assert f"✓ Provider — {before[0]}" in rows, rows
+        assert (
+            f"✓ Default model — {provider_display_name(before[0])} · {before[1]} "
+            "(unchanged; Anthropic saved with no model)" in rows
+        ), rows
+        assert "not chosen" not in rows and "connection saved" not in rows, rows
+        assert str(wizard.query_one("#setup-exit-chat", Button).label) == (
+            "Start chatting"
+        )
+
+    assert provider_table("anthropic").get("api_key") == TYPED_KEY
+    assert provider_table("openai").get("api_key") == _OPENAI_KEY
     assert defaults() == before
 
 

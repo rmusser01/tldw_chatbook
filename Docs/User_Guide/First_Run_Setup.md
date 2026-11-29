@@ -82,10 +82,13 @@ discards a key, and quitting afterwards resumes past Provider. The progress
 tracker then marks Model with !, and the **Summary** reads "✓ Provider —
 *Provider* (connection saved)" and "✗ Default model — not chosen — pick a
 model from *Provider* to start chatting"; its **Review provider setup** then
-opens the Model step. When the default chat provider is the one you just set
-up (OpenAI, on a fresh install), that default can already chat, so the Summary
-keeps it, as "✓ Default model — *model* (already the default; you skipped
-choosing one)", and offers **Start chatting**. After a failed connection check
+opens the Model step. When the default chat provider and model can already
+chat, the Summary keeps them and offers **Start chatting**: "✓ Default model —
+*model* (already the default; you skipped choosing one)" when that default's
+provider is the one you just set up (OpenAI, on a fresh install), or, for
+example, "✓ Default model — OpenAI · gpt-5.6-terra (unchanged; Anthropic saved
+with no model)" when you set up another provider beside a working
+default. After a failed connection check
 the Provider row names the saved connection and what failed (for example "✗
 Provider — llama.cpp — saved, but the server couldn't be reached when models
 were checked"), and **Review provider setup** opens Provider. A Summary you
