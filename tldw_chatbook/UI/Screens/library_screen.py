@@ -241,6 +241,7 @@ from ...Library.library_notes_session import (
     DestructiveKind,
     NoteFlushOutcome,
     NoteFlushOutcomeKind,
+    NoteLoadOutcome,
     NoteLoadOutcomeKind,
     NoteSaveOutcome,
 )
@@ -5049,12 +5050,7 @@ class LibraryScreen(BaseAppScreen):
             "library-note-load-retry": "load-retry",
             "library-note-conflict-copy": "conflict-callout",
             "library-note-delete-cancel": "delete-cancel",
-            # task-32539: the delete receipt's two controls had no portable
-            # identity, so ANY later target-less sync of the notes canvas
-            # (the Trash reload that rides every delete is one) recomposed
-            # them and focus was simply gone -- reproduced live at 235x52,
-            # where focus on Undo survived the delete's own sync and not the
-            # trash worker's.
+            # The Trash reload replaces the Undo and Dismiss controls (task-32539).
             "library-notes-delete-undo": "delete-undo",
             "library-notes-delete-receipt-dismiss": "delete-dismiss",
             "notes-sync-display-name": "lasting-display-name",
@@ -5068,19 +5064,10 @@ class LibraryScreen(BaseAppScreen):
             "note-import-cancel": "import-cancel",
             "note-import-retry": "import-retry",
             "library-notes-import-back": "import-back",
-            # task-32540 AC#3: the stepper's own scroll owner is focusable
-            # and is where the picker parks focus, so it needs a portable
-            # role of its own -- without one the canvas-scoped sync replays
-            # a fallback target and the confirmation loses focus on the very
-            # recompose the selection causes.
+            # The file picker parks focus on this scroll owner (task-32540).
             "note-import-body": "import-body",
             "library-notes-create-blank": "create-template:blank",
-            # TASK-34000.28 (N-30): the Sort control and its open strip had
-            # no portable role, so the re-page a changed sort requests
-            # replayed the navigator FALLBACK -- the filter -- over the focus
-            # the chooser had just handed back to Sort (measured: Enter on
-            # Oldest left focus in the filter). Same pair as the others, in
-            # ``_library_notes_role_target``.
+            # A sort change repages Items and must carry focus (TASK-34000.28).
             "library-notes-sort": "sort",
             "library-notes-notice-refresh": "notice-refresh",  # TASK-34000.28
             "library-note-link-back": "link-back",  # TASK-34000.28 N-21
@@ -5156,18 +5143,33 @@ class LibraryScreen(BaseAppScreen):
         return self._notes_controller._library_notes_scroll_owner(region)
 
     def _capture_library_notes_focus_identity(
-        self, *, stage_from_focus: bool = True
+        self, *, stage_from_focus: bool = True, source_items: bool = False
     ) -> LibraryNotesFocusIdentity:
         """Capture only portable focus, selection, and scroll values."""
         focused = self.focused
         region = self._library_notes_focus_region()
-        stage = (
-            self._library_notes_focus_stage(focused)
-            if stage_from_focus
-            else self._notes_state.stage
-        )
+        stage = self._notes_state.stage
+        if source_items:
+            canvas = self._library_layout_ref("#library-notes-canvas")
+            focused = next(
+                (
+                    target
+                    for target in (
+                        focused,
+                        self._notes_state.authority_focus["database"],
+                    )
+                    if target is not None
+                    and target.is_attached
+                    and canvas in target.ancestors
+                ),
+                None,
+            )
+            region = "navigator"
+            stage = "notes"
+        elif stage_from_focus:
+            stage = self._library_notes_focus_stage(focused)
         role = self._library_notes_semantic_role(focused)
-        snapshot = self._library_note_session.snapshot
+        snapshot = None if source_items else self._library_note_session.snapshot
         note_id = snapshot.note_id if snapshot is not None else None
         if note_id is None and region == "navigator":
             note_id = str(getattr(focused, "note_id", "") or "") or None
@@ -5181,7 +5183,6 @@ class LibraryScreen(BaseAppScreen):
             else:
                 selection_start = tuple(body.selection.start)
                 selection_end = tuple(body.selection.end)
-
         owner_region = "rail" if stage == "rail" else region
         scroll_owner = self._library_notes_scroll_owner(owner_region)
         if role.startswith(("media-row:", "media-preview-open:")):
@@ -5214,9 +5215,13 @@ class LibraryScreen(BaseAppScreen):
         *,
         note_id: str = "",
         placement_id: str = "",
+        focus: LibraryNotesFocusIdentity | None = None,
     ) -> LibraryNotesTreeReceipt:
         """Capture record-free semantic browse context before a focused task."""
-        focus = self._capture_library_notes_focus_identity(stage_from_focus=False)
+        resize_focus = self._notes_state.responsive_focus_memory if focus else None
+        focus = focus or self._capture_library_notes_focus_identity(
+            stage_from_focus=False
+        )
         if focus.region != "navigator" or not focus.semantic_role:
             for cached in (
                 self._notes_state.last_user_focus,
@@ -5237,12 +5242,11 @@ class LibraryScreen(BaseAppScreen):
             else focus.scroll_offset
         )
         # Keep a resize-clamped offset for the wide return until the user scrolls.
-        resize_focus = self._notes_state.responsive_focus_memory
         if (
-            self._notes_state.compact
+            resize_focus is not None
+            and self._notes_state.compact
             and notes_list is not None
             and scroll_offset is not None
-            and resize_focus is not None
             and resize_focus.scroll_offset is not None
             and focus.stage == resize_focus.stage == "notes"
             and focus.region == resize_focus.region == "navigator"
@@ -5256,12 +5260,12 @@ class LibraryScreen(BaseAppScreen):
             scroll_offset = (scroll_offset[0], resize_focus.scroll_offset[1])
         resolved_note_id = note_id or str(focus.note_id or "")
         semantic_role = focus.semantic_role or "filter"
-        if resolved_note_id:
-            semantic_role = (
-                f"note-placement:{placement_id}"
-                if placement_id
-                else f"note-row:{resolved_note_id}"
-            )
+        if placement_id:
+            semantic_role = f"note-placement:{placement_id}"
+        elif note_id or (
+            resolved_note_id and not semantic_role.startswith("note-placement:")
+        ):
+            semantic_role = f"note-row:{resolved_note_id}"
         if ":" in semantic_role:
             focus_role, focus_semantic_id = semantic_role.split(":", 1)
         else:
@@ -5291,10 +5295,15 @@ class LibraryScreen(BaseAppScreen):
         selected_placement_id = (
             placement_id or self._notes_state.tree_selected_placement_id
         )
+        preferred_placement_id = (
+            focus_semantic_id
+            if focus_role == "note-placement"
+            else selected_placement_id
+        )
         projection = self._build_library_notes_tree_projection()
         selected_row = (
-            projection.row(selected_placement_id)
-            if projection is not None and selected_placement_id
+            projection.row(preferred_placement_id)
+            if projection is not None and preferred_placement_id
             else None
         )
         return LibraryNotesTreeReceipt(
@@ -5333,6 +5342,8 @@ class LibraryScreen(BaseAppScreen):
         guard: _LibraryNotesRestoreGuard | None = None,
     ) -> None:
         """Restore live semantic state or reload the receipt's exact ranges."""
+        if not LibraryScreen._library_notes_restore_guard_is_current(self, guard):
+            return
         if (
             receipt.lifecycle_generation != self._notes_state.tree_lifecycle_generation
             or receipt.topology_epoch != self._notes_state.tree_topology_epoch
@@ -7649,22 +7660,13 @@ class LibraryScreen(BaseAppScreen):
         return self._notes_controller._mark_library_notes_user_interaction()
 
     def get_focusable_widget_at(self, x: int, y: int) -> Widget | None:
-        """TASK-39050: a click is real input before Textual focuses its target.
-
-        Textual calls this only while forwarding a MouseDown, just before
-        ``set_focus``. The click's ``DescendantFocus`` reaches this screen
-        before the MouseDown does, so ``on_mouse_down``'s mark came too late:
-        after a resize the first click read ``resize_settling`` as
-        programmatic, and a compact transition's settled restore took it back.
-        """
+        """End resize suppression before Textual moves focus for the click (TASK-39050)."""
         self._mark_library_notes_user_interaction()
         if (
             self._library_pending_list_entry_focus
             and self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
         ):
-            # Review r15lf-rev3: the click is the user's choice. Disarm before
-            # Textual focuses its target, so a waiting Notes entry's rules for
-            # the app's own landings never see it.
+            # Disarm entry focus before Textual lands the click (r15lf-rev3).
             self._disarm_library_list_entry_focus()
         self._library_input_focus = super().get_focusable_widget_at(x, y)
         return self._library_input_focus
@@ -18267,24 +18269,16 @@ class LibraryScreen(BaseAppScreen):
         note_id: str,
         *,
         entry_origin: bool = False,
+        use_retained_snapshot: bool = False,
     ) -> LibraryEntryReconcileResult | None:
-        """Open one normalized coordinator session and apply its typed outcome.
+        """Project detail through its worker, session, and route guards.
 
-        task-32050 (critique #8 P0): this load used to be fenced by the Notes
-        *tree* tokens (``_library_notes_navigation_generation`` and the
-        topology/lifecycle epochs) as well. Those belong to the folder-tree
-        locator, and ``on_descendant_focus`` revokes the navigation one the
-        moment the user focuses a control while "Locating note…" is showing --
-        which is exactly what the row click that started this load does, ~20 ms
-        in. Every load therefore completed and was then discarded by the guard
-        below, leaving the canvas on "Loading note…" for ever. The detail load
-        is superseded three other ways that key on its own identity: the
-        exclusive ``library_note_detail`` worker group, the coordinator's
-        session request token (a STALE outcome), and the
-        ``_notes_state`` selected-note / view / source guards below.
+        Row focus may revoke the separate tree locator (task-32050).
 
         Args:
             note_id: The Library note id to fetch full detail for.
+            entry_origin: Whether the destination entry owns this load.
+            use_retained_snapshot: Reuse exact detail that finished while hidden.
         """
         entry_route_key = self._library_entry_route_key() if entry_origin else None
 
@@ -18302,22 +18296,20 @@ class LibraryScreen(BaseAppScreen):
 
         if load_no_longer_owns_the_view():
             return LibraryEntryReconcileResult.SUPERSEDED if entry_origin else None
+        snapshot = (
+            self._library_note_session.snapshot if use_retained_snapshot else None
+        )
         try:
-            outcome = await asyncio.wait_for(
-                self._library_note_session.open_session(note_id),
-                timeout=LIBRARY_NOTE_LOAD_DEADLINE_SECONDS,
+            outcome = (
+                NoteLoadOutcome(NoteLoadOutcomeKind.LOADED, note_id)
+                if snapshot is not None and snapshot.note_id == note_id
+                else await asyncio.wait_for(
+                    self._library_note_session.open_session(note_id),
+                    timeout=LIBRARY_NOTE_LOAD_DEADLINE_SECONDS,
+                )
             )
         except asyncio.TimeoutError:
-            # A load with no terminal state is what made task-32050 a
-            # permanent hang rather than a slow open; give the stuck one the
-            # existing failed state so Retry is reachable. ``wait_for``
-            # cancels the coordinator call, and ``open_session`` only catches
-            # ``Exception``, so no cancelled load can still start a session.
-            # The deadline expires three seconds after the click, so the same
-            # ownership check the success path makes has to run here too
-            # (PR #2519 review): otherwise a load abandoned by a user who
-            # routed elsewhere projects a Notes canvas over their new
-            # destination.
+            # Timeout cancels the load. Offer Retry only on its owning route.
             if load_no_longer_owns_the_view():
                 return LibraryEntryReconcileResult.SUPERSEDED if entry_origin else None
             self._notes_state.load_state = "failed"
@@ -18367,13 +18359,7 @@ class LibraryScreen(BaseAppScreen):
             )
 
             def arm_and_focus_editor() -> None:
-                # Deterministic (task-15457 review I4b): both of these used to
-                # ride ``call_after_refresh``, which has no ordering against a
-                # recompose driven by the CANVAS's own pump -- so on the
-                # list -> loading -> editor row press they ran against the
-                # loading children and left focus outside the canvas. Arming
-                # is dirty-tracking, not cosmetics: a miss leaves the editor
-                # unarmed, so this is the one that must not be lost.
+                # Arm dirty tracking on the editor's own recompose (task-15457).
                 self._apply_library_notes_stage_visibility()
                 self._arm_library_note_editor()
                 self._restore_library_notes_focus_identity(editor_identity)
@@ -18396,10 +18382,7 @@ class LibraryScreen(BaseAppScreen):
         )
 
     def _arm_library_note_editor(self, recompose_generation: int | None = None) -> None:
-        """Enable dirty-tracking once the notes editor's mount-time
-        ``Input.Changed`` (fired for the non-empty ``value=`` kwarg) has
-        already been delivered, so it is never mistaken for a real edit.
-        """
+        """Track edits after the editor's mount-time Input.Changed."""
         if (
             recompose_generation is not None
             and recompose_generation != self._notes_state.recompose_generation
@@ -20972,13 +20955,13 @@ class LibraryScreen(BaseAppScreen):
         if release_source is False:
             return
         try:
+            self._evacuate_library_notes_authority_focus("files")
+            self._acknowledge_library_destination_change()
+            self._set_library_notes_source(LIBRARY_NOTES_SOURCE_DATABASE)
             guard = _LibraryNotesRestoreGuard(
                 scroll_generation=self._notes_state.scroll_intent_generation,
                 focus_generation=self._notes_state.focus_intent_generation,
             )
-            self._evacuate_library_notes_authority_focus("files")
-            self._acknowledge_library_destination_change()
-            self._set_library_notes_source(LIBRARY_NOTES_SOURCE_DATABASE)
             self._register_footer_shortcuts()
             workspace = self._notes_state.file_notes_workspace
             retained_switch = False
@@ -20999,25 +20982,40 @@ class LibraryScreen(BaseAppScreen):
                 self._sync_library_notes_source_controls()
                 self._sync_library_notes_reader_layout_from_shell()
                 self._restore_library_notes_authority_focus("database")
-                self._notes_state.focus_intent_generation += 1
                 retained_switch = True
             receipt = self._notes_state.browse_return_receipt
+            items_focus = self._notes_state.source_return_items_focus
+            self._notes_state.source_return_items_focus = None
             if self._notes_state.view == "editor":
-                pass
+                note_id = self._notes_state.selected_note_id
+                if self._notes_state.load_state == "loading" and note_id:
+                    self.run_worker(
+                        self._refresh_library_note_detail(
+                            note_id, use_retained_snapshot=True
+                        ),
+                        exclusive=True,
+                        group="library_note_detail",
+                    )
+                if items_focus is not None:
+                    if items_focus.semantic_role:
+                        self._restore_library_notes_focus_identity(items_focus, guard)
+                        self._queue_library_notes_settled_focus_restore(
+                            items_focus, guard
+                        )
+                    else:
+                        self.call_after_refresh(
+                            self._notes_controller._restore_library_notes_scroll_after_layout,
+                            items_focus,
+                            guard,
+                        )
             elif receipt is None:
-                # Land on the first Database row when there is no receipt.
                 self._arm_library_list_entry_focus()
-            elif retained_switch:
-                # The retained canvas needs no screen refresh before replay.
-                self.call_later(
-                    self._restore_library_notes_browse_return_receipt,
-                    receipt,
-                )
             else:
-                self.call_after_refresh(
-                    self._restore_library_notes_browse_return_receipt,
-                    receipt,
-                    guard,
+                schedule = (
+                    self.call_later if retained_switch else self.call_after_refresh
+                )
+                schedule(
+                    self._restore_library_notes_browse_return_receipt, receipt, guard
                 )
         finally:
             if callable(release_source):

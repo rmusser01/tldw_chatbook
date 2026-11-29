@@ -2599,6 +2599,11 @@ The first overflow probe reported no overflow at all. `Strip.cell_length` gave t
 **What to do.**
 - To know about a click before its focus lands, override the public `Screen.get_focusable_widget_at`. Textual 8.2.8 calls it only in that MouseDown branch, synchronously, just before `set_focus`. Mark the input there and return `super()`'s result. Do not override `_forward_event`.
 - Pin any "the user moved focus" rule with `pilot.click`, not with a mark plus `.focus()`. `pilot.click` calls `screen._forward_event` directly, so it takes the same path.
+- TASK-32185’s source-switch review found that a settled MouseDown on the
+  Folder Files button replaced the browse focus before the switch captured
+  it. To test that order, let `pilot.mouse_down` settle before activating the
+  button. Capture the outgoing Items target from its own live pane and keep
+  the exact placement when one note has several rows.
 
 ## A resumed screen restyles every node unless its own `ScreenResume` handler clears `refresh_styles` first (TASK-38950, 2026-11-06)
 

@@ -53,6 +53,10 @@ Reason: Preserve the existing retained pane layout and both Notes authorities.
 1. Reproduce the six mounted failures against dev and trace the compact editor through the source switch.
 2. Exercise the visible Notes source strip and the two-step Escape path from TASK-32136 and TASK-32552. Keep the editor identity, draft, typing, browse receipt, scroll and transient session assertions.
 3. Revoke outgoing Database Notes navigation and update its list without rebuilding the retained editor. Verify the six journeys and the related Notes route and focus guards.
+
+Review follow-up for AC #4: exercise a settled source-control focus before
+switching and the independent Items pane beside an open editor. Reuse the
+existing Notes focus and restore contracts. The ADR decision above applies.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -172,4 +176,22 @@ Files: `tldw_chatbook/UI/Library_Modules/canvas_sync.py`,
 The browse case also exposed a toolbar rebuild after both resize restores had run. Its restore now runs on the actual Items recompose and honors newer focus and scroll intent. The mounted journey verifies the same note and both non-zero offsets after the File Notes round trip. The compact range clamped the Notes offset from 7 to 6, and the return to wide restored 7 while retaining rail offset 2.
 
 The final selection passed all 60 focused UI and Notes cases and 306 architecture, wiring, size, and recompose checks. Both Ruff gates, formatting for the edited Python ranges, and the Backlog and UI census guards passed. Existing [ADR-086](../decisions/086-library-adaptive-reader-shell.md) and [ADR-296](../decisions/296-file-notes-disk-authority.md) govern this repair. AC #3 and AC #10 remain open.
+
+**AC #4 review follow-up.** A settled source-button focus lost the Database
+row receipt, and returning beside an open editor sent Items typing to the
+body. The source switch now captures focus from the outgoing Items pane,
+retains the exact folder placement, and restores Items after layout. A
+deferred return carries the source switch's focus and scroll generations
+so a later filter action keeps ownership. An editor load that finishes
+while hidden reuses its exact snapshot on return.
+
+The mounted regressions reproduced the lost row, placement identity, Items
+focus, newer filter focus, and stuck loading surface. The repaired source
+selection passed 12 cases, including duplicate folder placements and a
+second switch with the same editor and nonzero Items offset. The 95
+architecture and wiring checks and the Textual worker guard passed.
+Six adjacent mounted controls passed with the existing bootstrap profile
+fixture after the default setup refused the config source before mount.
+Two adjacent filter tests hit incomplete fake screens, and the filter
+handlers and apply helper match dev.
 <!-- SECTION:NOTES:END -->

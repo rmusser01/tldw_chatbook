@@ -1014,10 +1014,9 @@ def _sync_library_canvas(
                     _explicit()
 
             follow_up = _restore_then_explicit
-        elif kind == "notes" and (notes_editor_owned or not sync_notes_work):
+        elif kind == "notes" and notes_editor_owned:
             # The separate Items recompose resets scroll (6 to 0 at 100x30
-            # in task-32106). Restore that offset while the editor or
-            # source switch keeps ownership of focus.
+            # in task-32106). Restore that offset while the editor keeps focus.
             #
             # The editor lives in the sibling Work pane, so the Items sync
             # will recompose. Moving the editor into Items could skip its

@@ -1856,6 +1856,8 @@ class LibraryNotesController:
                     break
         if target is None:
             return False
+        if self.focused is not target:
+            self._library_notes_programmatic_focus_target = target
         self.set_focus(target, scroll_visible=False)
         return True
     def _library_notes_focus_stage(
@@ -2343,9 +2345,7 @@ class LibraryNotesController:
         """Apply the owner's offset without moving focus; the owner if it clamped."""
         if not self._library_notes_restore_guard_is_current(guard):
             return None
-        owner_region = (
-            "rail" if identity.stage == "rail" else self._library_notes_focus_region()
-        )
+        owner_region = "rail" if identity.stage == "rail" else identity.region
         owner = self._library_notes_scroll_owner(owner_region)
         if identity.semantic_role.startswith(("media-row:", "media-preview-open:")):
             try:
@@ -2656,6 +2656,7 @@ class LibraryNotesController:
         if source == self._library_notes_source:
             return False
         self._library_notes_source = source
+        self._library_notes_focus_intent_generation += 1
         self._dispatch_library_notes_work_session(
             NotesWorkSessionEvent.AUTHORITY_CHANGED,
             sync_layout=False,
@@ -5563,16 +5564,15 @@ class LibraryNotesController:
         await self._flush_library_note_save()
         if self._library_note_dirty:
             return
+        items_focus = self._capture_library_notes_focus_identity(source_items=True)
+        self._notes_state.source_return_items_focus = (
+            items_focus if self._library_notes_view == "editor" else None
+        )
         if self._library_notes_view == "list":
             self._library_notes_browse_return_receipt = (
-                self._capture_library_notes_browse_return_receipt()
+                self._capture_library_notes_browse_return_receipt(focus=items_focus)
             )
-        # task-32142 AC#4: a delete-undo receipt is scoped to the Database
-        # Notes list session -- it survived a whole Add-from-files/Folder-
-        # files journey in the critique, stale by the time the user got
-        # back to it (its Undo target may no longer even be the visible
-        # list). Leaving the list for another workflow dismisses it, same
-        # as pressing Dismiss would.
+        # Leaving the list dismisses its Delete Undo receipt (task-32142).
         self._library_note_delete_receipt = None
         self._evacuate_library_notes_authority_focus("database")
         self._supersede_library_notes_navigation(render=False)
