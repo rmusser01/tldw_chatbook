@@ -1245,8 +1245,9 @@ def test_exact_type_names_point_at_their_defining_modules():
 
     pairs = _exact_type_name_pairs()
     # 35 -> 33 (TASK-36948.3): ChatScreen checks its own pending-send and
-    # draft-stash types, so the probe no longer names them.
-    assert len(pairs) >= 33, f"collector found only {len(pairs)} pairs"
+    # draft-stash types, so the probe no longer names them. 33 -> 31
+    # (TASK-41049): ScreenStateStore checks its own entries.
+    assert len(pairs) >= 31, f"collector found only {len(pairs)} pairs"
     wrong = []
     for module, name in sorted(pairs):
         full = "tldw_chatbook." + module
@@ -1254,6 +1255,62 @@ def test_exact_type_names_point_at_their_defining_modules():
         if getattr(cls, "__module__", None) != full:
             wrong.append((module, name, getattr(cls, "__module__", None)))
     assert not wrong, f"_exact() names a module that does not define the class: {wrong}"
+
+
+@pytest.mark.parametrize(
+    "change", ["entries", "envelope", "route", "identity", "snapshot", "key"]
+)
+def test_kept_snapshots_of_an_unknown_shape_refuse(change):
+    """One malformed entry refuses the whole store, whatever the others hold."""
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
+    from tldw_chatbook.UI.Navigation.screen_state_store import (
+        RuntimeIdentity,
+        ScreenStateStore,
+    )
+
+    store = ScreenStateStore()
+    store.save("home", {}, RuntimeIdentity("local"))
+    assert probe_unsaved_editors(screen_state_store=store) == ()
+    envelope = store._entries["home"]
+    if change == "entries":
+        store._entries = list(store._entries.items())
+    elif change == "envelope":
+        store._entries["home"] = SimpleNamespace(**{
+            name: getattr(envelope, name)
+            for name in ("canonical_route", "runtime_identity", "snapshot")
+        })
+    elif change == "route":
+        envelope.canonical_route = "chat"
+    elif change == "identity":
+        envelope.runtime_identity = object()
+    elif change == "snapshot":
+        envelope.snapshot = []
+    else:
+        store._entries[1] = store._entries.pop("home")
+    issues = probe_unsaved_editors(screen_state_store=store)
+    assert [(i.label, i.reason) for i in issues] == [
+        ("Retained screens", "unknown-editor-state")
+    ]
+
+
+def test_kept_snapshots_are_read_on_the_owner_thread_only():
+    import threading
+
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
+    from tldw_chatbook.UI.Navigation.screen_state_store import (
+        RuntimeIdentity,
+        ScreenStateStore,
+    )
+
+    store = ScreenStateStore()
+    store.save("home", {}, RuntimeIdentity("local"))
+    answers = []
+    thread = threading.Thread(
+        target=lambda: answers.extend(probe_unsaved_editors(screen_state_store=store))
+    )
+    thread.start()
+    thread.join()
+    assert [issue.reason for issue in answers] == ["unknown-editor-state"]
 
 
 # --- Settings as mounted (TASK-41049); more in

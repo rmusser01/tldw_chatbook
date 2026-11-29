@@ -320,6 +320,11 @@ PROBED_OWNERS = {
     "STTSWindow": ("UI/STTS_Window.py", "STTSWindow"),
     "SpeechPlaygroundPane": ("UI/Speech/speech_playground_pane.py", "SpeechPlaygroundPane"),
     "stts_screen": ("UI/Screens/stts_screen.py", None),
+    "ScreenStateStore": ("UI/Navigation/screen_state_store.py", None),
+    "LibraryFileNotesWorkspace": (
+        "Widgets/Library/library_file_notes_workspace.py",
+        "LibraryFileNotesWorkspace",
+    ),
 }
 
 

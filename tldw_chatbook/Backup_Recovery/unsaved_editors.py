@@ -272,26 +272,8 @@ def _settings_snapshot_dirty(state: dict) -> bool:
 def _retained_editors(store) -> list[UnsavedEditor]:
     if not _exact(store, "UI.Navigation.screen_state_store", "ScreenStateStore"):
         raise TypeError("unknown screen state owner")
-    store._assert_owner_thread()
-    if type(store._entries) is not dict:
-        raise TypeError("unknown screen entries")
     issues = []
-    for route, envelope in store._entries.items():
-        if (
-            type(route) is not str
-            or not _exact(
-                envelope, "UI.Navigation.screen_state_store", "_SnapshotEnvelope"
-            )
-            or envelope.canonical_route != route
-            or not _exact(
-                envelope.runtime_identity,
-                "UI.Navigation.screen_state_store",
-                "RuntimeIdentity",
-            )
-            or type(envelope.snapshot) is not dict
-        ):
-            raise TypeError("unknown retained screen shape")
-        state = envelope.snapshot
+    for route, state in store.snapshots():
         if route == "settings":
             dirty = _settings_snapshot_dirty(state)
         elif route == "chat":
