@@ -185,9 +185,9 @@ def _speech_panel(screen: SettingsScreen) -> bool:
 
 
 def _profile_panel(screen: SettingsScreen) -> bool:
-    if screen.query_one("#personal-context-settings-panel").editor_mode:
-        raise TypeError("a profile record editor is open")
-    return False
+    return screen.query_one(
+        "#personal-context-settings-panel"
+    ).has_unsaved_editor_state()
 
 
 def _provider_rows(screen: SettingsScreen) -> bool:
@@ -331,8 +331,8 @@ PANES: dict[SettingsCategoryId, Pane] = {
         view=("settings-library-rag-profile-select",),
     ),
     _C.DREAMS: Pane(
-        staged=("settings-dreams-provider",),
         form=(
+            "settings-dreams-provider",
             "settings-dreams-model",
             "settings-dreams-region",
             "settings-dreams-topic-text",
@@ -517,7 +517,7 @@ def note_saved(screen: SettingsScreen, control_id: str, value: str) -> None:
     Args:
         screen: The Settings screen that saved it.
         control_id: The control's id; nothing to note once it is gone.
-        value: The text that was saved.
+        value: What was saved, as the control shows it.
     """
     from ..Screens.settings_screen import SettingsRegion
 

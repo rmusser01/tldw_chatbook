@@ -1661,6 +1661,110 @@ async def test_mcp_advanced_payload_counts_only_once_edited(request):
         assert _checked(screen) == ()
 
 
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_dreams_provider_whose_save_failed_is_unsaved(request, monkeypatch):
+    """The write failed and the Select still shows the pick."""
+    from textual.widgets import Select
+
+    from tldw_chatbook.config import ConfigMutationResult
+    from tldw_chatbook.UI.Screens import settings_screen
+
+    applied = False
+    monkeypatch.setattr(
+        settings_screen,
+        "apply_settings_mutation_to_cli_config",
+        lambda *_, **__: ConfigMutationResult(applied, applied, "before_replace"),
+    )
+    host = _settings_host()
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "dreams")
+        provider = screen.query_one("#settings-dreams-provider", Select)
+        opened = provider.value
+        first, second = [v for _, v in provider._options if v != opened][:2]
+        provider.value = first
+        await pilot.pause()
+        await _settle(pilot)
+        assert "Provider was not changed" in screen._settings_dreams_result
+        assert _checked(screen) == _UNSAVED
+        provider.value = opened
+        await pilot.pause()
+        await _settle(pilot)
+        assert _checked(screen) == ()
+        applied = True
+        provider.value = second
+        await pilot.pause()
+        await _settle(pilot)
+        assert screen._settings_dreams_result == f"Provider saved: {second}."
+        assert _checked(screen) == ()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_an_mcp_flag_whose_save_failed_shows_what_is_saved(request, monkeypatch):
+    """Nothing unsaved stays on screen, so "clean" is true again."""
+    from tldw_chatbook.UI.MCP_Modules import mcp_workbench
+
+    host = _settings_host()
+    async with host.run_test(size=(211, 51)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "tools")
+        workbench = screen.query_one(mcp_workbench.MCPWorkbench)
+        builtin = next(s for s in workbench._snapshots if s.source == "builtin")
+        await workbench._select_server_key(builtin.server_key)
+        await _settle(pilot)
+
+        def refuse(*_):
+            return False
+
+        def fail(*_):
+            raise OSError("read-only")
+
+        for write in (refuse, fail):
+            monkeypatch.setattr(mcp_workbench, "save_setting_to_cli_config", write)
+            box = screen.query_one("#mcp-builtin-expose-tools", Checkbox)
+            saved = box.value
+            box.value = not saved
+            await pilot.pause()
+            await _settle(pilot)
+            box = screen.query_one("#mcp-builtin-expose-tools", Checkbox)
+            assert _checked(screen) == (() if box.value is saved else _UNSAVED), write
+            assert box.value is saved
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_an_agent_authority_whose_save_failed_is_unsaved(request):
+    from textual.widgets import Select
+
+    from Tests.UI.test_settings_personal_context import (
+        _ProfileServiceStub,
+        _ready_snapshot,
+    )
+
+    class Refusing(_ProfileServiceStub):
+        def set_scope_authority(self, *_, **__):
+            raise OSError("read-only")
+
+    host = _settings_host()
+    host.app_instance._personal_context_service = Refusing(_ready_snapshot())
+    async with host.run_test(size=(160, 50)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "personal-context")
+        assert _checked(screen) == ()
+        authority = screen.query_one("#personal-context-authority-0", Select)
+        saved = authority.value
+        authority.value = _other_value(authority)
+        await pilot.pause()
+        await _settle(pilot)
+        assert authority.is_attached and authority.value != saved
+        assert _checked(screen) == _UNSAVED
+        authority.value = saved
+        await pilot.pause()
+        assert _checked(screen) == ()
+
+
 # --- Settings panels that own their edits (TASK-41049) -------------------
 # SettingsScreen asks each for its own answer; nothing stages these edits.
 

@@ -32063,6 +32063,10 @@ class SettingsScreen(BaseAppScreen):
             saved_copy = f"Provider saved: {value}."
         if not self.is_attached:
             return
+        if mutation.fully_applied:
+            from ..Settings_Modules.unsaved_state import note_saved
+
+            note_saved(self, "settings-dreams-provider", value)
         self._settings_dreams_result = (
             saved_copy
             if mutation.fully_applied
