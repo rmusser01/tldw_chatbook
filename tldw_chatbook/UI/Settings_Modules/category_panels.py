@@ -222,8 +222,8 @@ class _NetworkCard(Vertical):
 
     def _stage(self, key: str, value: str) -> None:
         # Textual posts Changed when a control mounts with its seeded value.
-        # That echo is no edit: an invalid ssl_verify seeds "verify", and
-        # staging it raised a `*` that `r` could never clear (review N1).
+        # That echo is no edit: staging one that differs from the loaded value
+        # raised a `*` that `r` could never clear (review N1).
         # Only a control's FIRST Changed can be that echo, so the seed goes
         # with it; every later Changed is the user's, even one back to the
         # seed after a save (review N6).
@@ -234,7 +234,14 @@ class _NetworkCard(Vertical):
     @on(Select.Changed, "#settings-network-ssl-mode")
     def _mode_changed(self, event: Select.Changed) -> None:
         event.stop()
-        self._stage("mode", str(event.value or "verify"))
+        if event.value is Select.NULL:
+            # The prompt row an invalid ssl_verify adds is no mode: once a mode
+            # is picked, choosing that row puts it back.
+            mode = NETWORK_PANEL.effective_values(self._settings_screen).mode
+            if mode in _NETWORK_TLS_MODE_VALUES:
+                event.select.value = mode
+            return
+        self._stage("mode", str(event.value))
         try:
             warning = self.query_one("#settings-network-warning", Static)
         except QueryError:
@@ -271,10 +278,11 @@ class NetworkPanel(SettingsCategoryPanel):
         # mode -- a hand-edited invalid config is a config-file fact, not a
         # pending edit.
         effective = self.effective_values(screen)
+        # An invalid ssl_verify is no mode: the Select shows its prompt, so the
+        # first pick of any mode, Verify included, is a change (TASK-41050).
+        has_mode = effective.mode in _NETWORK_TLS_MODE_VALUES
         seeded = {
-            "mode": (
-                effective.mode if effective.mode in _NETWORK_TLS_MODE_VALUES else "verify"
-            ),
+            "mode": effective.mode,
             "ca_bundle_path": (
                 effective.ca_bundle_path if effective.mode == "custom-ca" else ""
             ),
@@ -293,15 +301,17 @@ class NetworkPanel(SettingsCategoryPanel):
                     " it is fixed.",
                     id="settings-network-invalid-row",
                     classes="settings-network-error",
+                    markup=False,
                 )
             with Horizontal(classes="settings-input-row settings-select-row"):
                 yield Static("Certificate verification", classes="settings-input-label")
                 yield Select(
                     NETWORK_TLS_MODE_OPTIONS,
-                    value=seeded["mode"],
+                    prompt="Choose a mode",
+                    value=effective.mode if has_mode else Select.NULL,
                     id="settings-network-ssl-mode",
                     classes="settings-compact-select",
-                    allow_blank=False,
+                    allow_blank=not has_mode,
                     compact=True,
                 )
             with Horizontal(classes="settings-input-row"):
@@ -324,6 +334,9 @@ class NetworkPanel(SettingsCategoryPanel):
         return self.effective_values(screen) != self.effective_values(screen, {})
 
     def request_save(self, screen: SettingsScreen) -> None:
+        if not self.has_unsaved_changes(screen):
+            screen.app.notify("No Settings changes to save.", severity="information")
+            return
         values = self.effective_values(screen)
         validation = validate_network_tls(values)
         if not validation.valid:

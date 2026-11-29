@@ -139,7 +139,7 @@ when you set a field back by hand.
 | Badge | What it means | Categories |
 |---|---|---|
 | **Draft — save with s** | Edits are held as a draft; press **s** (or **Save (s)**) to write them. | Providers & Models, Web Search, Speech & TTS, Appearance, Console Behavior, Storage, Privacy & Security, [RAG](settings/rag.md) |
-| **Pending — save with s** | The TLS trust edit waits for **s**; **r** discards it after asking. As with a draft, the rail marks it with **\***, the banner counts it ("State: Pending — save with s · 1 unsaved · revert with r \| …"), switching categories or leaving Settings keeps it, and quitting asks about it. | Network |
+| **Pending — save with s** | The TLS trust edit waits for **s**; **r** discards it after asking. As with a draft, the rail marks it with **\***, the banner counts it ("State: Pending — save with s · 1 unsaved · revert with r \| …"), switching categories or leaving Settings keeps it, and quitting asks about it. When the saved value is not a usable one, a line above names it and **Certificate verification** reads "Choose a mode"; picking any mode is an edit. | Network |
 | **Draft — save/revert below** | Drafted, but the panel has its own **Save** and **Revert**. | Image Gen |
 | **Auto-saved** | Written as you make each change; nothing to save. | Splash Screen |
 | **Applies immediately** | Each action takes effect at once; no draft to save or revert. On Theme, **Use** / **Try** / **Revert** and, for your own themes, **Rename** / **Delete** / **Export** act at once from the picker, and **Save** / **Save as…** in the editor (behind **Clone** / **New** / **Edit**) store a theme file. | [My Profile](settings/personal-context-profile.md), Theme, Agents, Schedules |
@@ -2275,8 +2275,11 @@ not open an editor.
 
 - **"s" typed a letter instead of saving.** A text box had focus. Press **Esc**,
   then **s**. The footer tells you this is happening: its hints read "Esc, s".
-- **"s" did nothing at all.** That category is not one of the seven draft
-  categories — read the State banner badge and use the control it names.
+- **"s" saved nothing.** **s** saves only the categories whose State banner says
+  "save with s": Providers & Models, Web Search, Speech & TTS, Appearance,
+  Console Behavior, Hooks, Storage, Privacy & Security, RAG and Network. On
+  Network and most of the others, "No Settings changes to save." means nothing
+  is edited. Anywhere else **s** only shows a note — use the page's own controls.
 - **Four Appearance fields are less than they appear.** **Animations** and
   **Smooth scrolling** are saved but **nothing in the app reads them yet**.
   **Palette limit (themes)** is read only by a legacy window, not the command

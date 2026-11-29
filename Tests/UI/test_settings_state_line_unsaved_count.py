@@ -56,6 +56,7 @@ from tldw_chatbook.UI.Screens.settings_screen import (
 from tldw_chatbook.UI.Settings_Modules.category_panels import (
     CATEGORY_PANELS,
     NETWORK_PANEL,
+    NETWORK_TLS_MODE_OPTIONS,
 )
 from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import (
     SettingsConfigAdapter,
@@ -632,9 +633,106 @@ async def test_network_with_an_unreadable_ssl_verify_opens_clean_and_r_keeps_it_
         assert not isinstance(host.screen, ConfirmationDialog)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ssl_verify", [True, 7], ids=["valid", "invalid"])
+@private_profile_test
+async def test_network_s_with_no_edit_writes_nothing_and_says_so(
+    request, monkeypatch, ssl_verify
+) -> None:
+    """TASK-41050: ``s`` on an unedited Network rewrote ``[network] ssl_verify``."""
+    saved: list[dict] = []
+
+    def _capture(sections):
+        saved.append(dict(sections))
+        return True
+
+    monkeypatch.setattr(SettingsConfigAdapter, "save_sections", staticmethod(_capture))
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        await _settle_settings(pilot)
+        screen = _active_destination_screen(host)
+        screen._app_config_update_target().update({"network": {"ssl_verify": ssl_verify}})
+        await _click_settings_category(pilot, "network")
+        toasts = _capture_toasts(screen, monkeypatch)
+        screen.query_one("#settings-category-network", Button).focus()
+        await pilot.pause()
+        await pilot.press("s")
+        await pilot.pause()
+        assert saved == []
+        assert toasts == [("No Settings changes to save.", "information")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["verify", "off", "custom-ca"])
+@private_profile_test
+async def test_network_with_an_invalid_ssl_verify_shows_no_mode_and_one_pick_stages(
+    request, mode
+) -> None:
+    """TASK-41050: the Select showed "Verify" for an invalid ``ssl_verify``, so
+    picking Verify changed nothing. It shows its prompt instead, one pick of any
+    mode is an edit, and the prompt row, being no mode, puts the pick back."""
+    # A value that is also broken markup: the invalid row shows it literally.
+    assert SettingsConfigAdapter().save_sections({"network": {"ssl_verify": "[/x]"}})
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_network(host, pilot)
+        select = screen.query_one("#settings-network-ssl-mode", Select)
+        invalid_row = screen.query_one("#settings-network-invalid-row", Static)
+        assert _static_text(invalid_row).startswith(
+            "Config has an invalid [network] ssl_verify value ('[/x]')"
+        )
+        assert select.selection is None
+        assert _static_text(select.query_one("SelectCurrent #label", Static)) == (
+            "Choose a mode"
+        )
+        assert screen._category_has_unsaved_changes(_NETWORK) is False
+
+        select.focus()
+        rows = [value for _, value in NETWORK_TLS_MODE_OPTIONS]
+        down = ["down"] * (rows.index(mode) + 1)  # row 0 is the prompt
+        await pilot.press("enter", *down, "enter")
+        await pilot.pause()
+        assert select.value == mode
+        assert NETWORK_PANEL.pending(screen) == {"mode": mode}
+        assert screen._category_has_unsaved_changes(_NETWORK) is True
+        rail = screen.query_one("#settings-category-network", Button)
+        assert str(rail.label).endswith(" *")
+
+        select.value = Select.NULL  # the prompt row
+        await pilot.pause()
+        assert select.value == mode
+        assert NETWORK_PANEL.pending(screen) == {"mode": mode}
+
+        if mode == "verify":
+            screen.action_settings_save_category()
+            assert _saved_ssl_verify() is True
+            assert screen._category_has_unsaved_changes(_NETWORK) is False
+
+
 def _saved_ssl_verify():
     """``[network] ssl_verify`` as written to this private profile's config."""
     return SettingsConfigAdapter().load(force_reload=True)["network"]["ssl_verify"]
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_network_opens_with_the_ssl_verify_saved_on_disk(request) -> None:
+    """TASK-41050: ``load_settings`` dropped ``[network]``, so a restart showed
+    "Verify" whatever was saved. With ``s`` a no-op on an unedited category,
+    verification saved off could then not be turned back on in one step."""
+    assert SettingsConfigAdapter().save_sections({"network": {"ssl_verify": False}})
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_network(host, pilot)
+        select = screen.query_one("#settings-network-ssl-mode", Select)
+        assert select.value == "off"
+        warning = screen.query_one("#settings-network-warning", Static)
+        assert _static_text(warning).startswith("Verification is DISABLED")
+
+        select.value = "verify"
+        await pilot.pause()
+        screen.action_settings_save_category()
+        assert _saved_ssl_verify() is True
 
 
 @pytest.mark.asyncio
