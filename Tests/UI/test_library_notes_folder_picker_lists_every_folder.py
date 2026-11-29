@@ -53,6 +53,7 @@ from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 from tldw_chatbook.Widgets.Library.library_note_folder_dialog import (
     LibraryNoteFolderTargetDialog,
 )
+from tldw_chatbook.Widgets.Library.library_notes_canvas import LibraryNotesCanvas
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -216,6 +217,23 @@ async def _leave_text_fields(screen, pilot) -> None:
     raise AssertionError(f"no non-text control took focus ({screen.focused!r})")
 
 
+def _repaint_pending(library) -> list[str]:
+    """What can still rebuild the Notes list while a click is on its way.
+
+    A Click delivered to a button that the list is replacing is dropped
+    without a word, even when the new button lands in the same cells.
+    """
+    pending = [
+        f"worker {worker.group}"
+        for worker in library.workers
+        if worker.node is library and not worker.is_finished
+    ]
+    for canvas in library.query("#library-notes-canvas").results(LibraryNotesCanvas):
+        if canvas._recompose_required or not canvas._children_ready:
+            pending.append("a Notes list repaint")
+    return pending
+
+
 async def _open_picker(host, pilot, button_id: str) -> LibraryNoteFolderTargetDialog:
     # PR #3259 CI (UI Fast Lane 15, 2026-10-31): the opened note's snapshot
     # lands before the canvas recomposes its placement actions, so a click
@@ -225,7 +243,11 @@ async def _open_picker(host, pilot, button_id: str) -> LibraryNoteFolderTargetDi
 
     def clickable() -> bool:
         found = library.query(button_id)
-        if not found:
+        # TASK-42940: opening a note repaints the list from the note's own
+        # workers (the detail load, the tree locator), some of it after the
+        # snapshot the test waited for. Until none is left, the button found
+        # here may be one a repaint is about to replace.
+        if not found or _repaint_pending(library):
             return False
         button = found.first()
         # TASK-42629: the press handlers re-read the selected tree row and
@@ -234,10 +256,22 @@ async def _open_picker(host, pilot, button_id: str) -> LibraryNoteFolderTargetDi
         return (
             not button.disabled
             and button.region.area > 0
+            # The pointer map has caught up with the button now mounted.
+            and button.region.offset in library.size.region
+            and library.get_widget_at(*button.region.offset)[0] is button
             and library._selected_library_notes_tree_row() is not None
         )
 
-    await _wait(pilot, clickable, f"{button_id} on screen and enabled")
+    # Run what is already queued (a finished load's follow-ups) first.
+    await pilot.pause()
+    await _wait(
+        pilot,
+        clickable,
+        lambda: (
+            f"{button_id} on screen, enabled and not about to be repainted "
+            f"(pending: {_repaint_pending(library)}): {_painted(host)}"
+        ),
+    )
     await pilot.click(button_id)
     await _wait(
         pilot,

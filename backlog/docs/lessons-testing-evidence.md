@@ -223,6 +223,8 @@ Whichever it was, each spawn reached the real OS credential service, which the o
 
 **What to do.** Before a test disposes the runtime itself with the view mounted, wait (do not cancel) for the view's in-flight AgentRuns readers (`console-subagent-counts`, `console-agent-history`), selected with `capture_console_view_workers(app, groups=...)`. Since this task, the view starts no new AgentRuns read once the Console is closing (the runtime's dispose latch, or the view's tearing-down flag on every exit route), so only reads already in flight need the wait. To name a retirement refusal's holder, snapshot the registry and the counted storage operations at the refusal, plus the holder thread's current stack and the task awaiting it. A forced delay in a periodic read can move the next read away from the race: here a 3 s delay failed 11 of 12 unfixed runs, while a 1.5 s delay failed 2 of 2 and then passed 6 of 6.
 
+**Another case (TASK-42940, 2026-11-28).** `test_console_mount_refreshes_never_wait_for_a_config_rebuild` ended in the same direct dispose and failed the UI fast lane with the same refusal. Doing what quit does also works: set the view's `_console_chat_tearing_down`, then `drain_console_view_workers(capture_console_view_workers(app))`, then dispose. In that order the cancel is safe: the flag admits no new read, and a cancelled stock read keeps its worker alive until the read retires. To force the race without guessing a delay, block one read inside its counted core operation on its executor thread until the retirement has been tried: the badge count and the run history read each reproduce the refusal.
+
 ## A read-then-write `db.transaction()` fails at once under a concurrent writer, and an ordinary-load soak rarely shows it (TASK-42412, 2026-11-23)
 
 **Incident.** After the emergency-stop wait was fixed, review found a second, faster failure in the same test: under heavy load, 6 of 91 runs failed at the backend switch (`handle_runtime_backend_changed("local")`) with `FolderConflictError` ("database is locked"). `initialize_agent_lessons_folder` read in a DEFERRED `db.transaction()` and then created the folder inside it. A probe that logged every ChaChaNotes transaction caught the order: the seed's transaction began, the startup Actor Pack recovery (`PersonaBuddyLibrary.publish_review`) committed a `buddy_profiles` row 4 ms later, and the seed's INSERT failed with `SQLITE_BUSY_SNAPSHOT` (517). While the other writer still holds the lock, the same upgrade fails with `SQLITE_BUSY` (5). SQLite answers both at once and never asks the busy handler, so the 15 s busy timeout did not apply. `_retry_owned_contention` does not retry here either, because the folder repository was running inside the caller's transaction. At load 16-46 the implementer's soaks hit it at most once in 24 runs, in a whole-step run whose output had been cut to its last 15 lines, so the cause went unseen. The reviewer reproduced it by adding 16 busy loops to the lanes (load 31-78).
@@ -6000,6 +6002,21 @@ When `pilot.click` returns False, log what `get_widget_at` found at the
 control's point before you blame the layout. A harness that hides or changes
 product-owned state once must keep it that way through the product's later
 syncs (`Tests/UI/test_console_shell_regions.py::make_console_pilot`).
+
+**Same trap, repaint-in-flight variant (TASK-42940, 2026-11-28).** The Notes
+folder-picker test opened nothing after a click on **Move note** in two UI
+fast-lane runs with a tree row still selected: once on dev's wait (on screen,
+enabled, row selected) and once on PR #3345's, which also hit-tests the pointer.
+The button never moves. Opening a note repaints the list from several workers
+(the detail load and the tree locator, among others), and a Click that Pilot
+sends while a repaint is pending goes to the button being removed, which drops
+it.
+`pilot.click` still returns True: it reports the widget under the pointer at its
+first event. Before such a click, wait until nothing in flight can repaint the
+target (no worker of the screen running, no pending or running recompose of the
+canvas), then hit-test. To force it, hold one load's answer and release it
+between Pilot's MouseUp and Click. In a terminal the same repaint loses the
+click only if it falls between press and release.
 
 ---
 
