@@ -30,6 +30,15 @@ pytestmark = [
 
 
 async def _reload_console(app):
+    # TASK-33621.195: a real restart's old process takes its per-reply dispatch
+    # locks with it. This reload keeps the old store alive in the same process,
+    # where its locks would tell the new store (another window, to the lock)
+    # that the paused reply is still being written; drop them as a restart does.
+    from tldw_chatbook.Chat.console_dispatch_repository import (
+        release_all_dispatch_locks,
+    )
+
+    release_all_dispatch_locks(app.store)
     conversation = app.session.persisted_conversation_id
     nodes = [
         ConsoleChatMessage(
