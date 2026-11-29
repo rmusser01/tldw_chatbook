@@ -197,7 +197,11 @@ async def test_review_after_a_failed_check_and_a_skip_opens_provider(monkeypatch
             pilot, lambda: bool(wizard.query("#setup-model-connection-failed"))
         )
         shown = await ask_and_wait(pilot, app, wizard)
-        assert "Its last check failed" in str(shown.message), shown.message
+        # Review r2-04: the body names what the check found.
+        assert (
+            "Its last check failed: the server couldn't be reached when models "
+            "were checked. Skip saves it anyway." in str(shown.message)
+        ), shown.message
         shown.query_one("#confirm-button", Button).press()
         await wait_for_step(pilot, wizard, STEP_VOICE)
 
@@ -216,6 +220,74 @@ async def test_review_after_a_failed_check_and_a_skip_opens_provider(monkeypatch
         review.press()
         await wait_for_step(pilot, wizard, STEP_PROVIDER)
 
+
+
+@pytest.mark.parametrize(
+    ("message", "reason", "said"),
+    [
+        (
+            "OpenAI rejected this key.",
+            "",
+            "OpenAI rejected this key when models were listed; Skip saves it anyway.",
+        ),
+        (
+            "OpenAI rejected this key: Incorrect API key provided.",
+            "Incorrect API key provided",
+            "OpenAI rejected this key: Incorrect API key provided. Skip saves it anyway.",
+        ),
+    ],
+    ids=["no reason", "provider's reason"],
+)
+@pytest.mark.asyncio
+async def test_the_skip_confirm_says_the_provider_rejected_the_key(
+    monkeypatch, message, reason, said
+):
+    """Review r2-04: the skip confirm is asked before the probe-failure gate
+    and confirming it skips that gate, so after a 401 the user never saw
+    '<provider> rejected this API key ... Continue anyway?'; the skip body
+    said only 'Its last check failed, so it may not work yet.' and Skip saved
+    a key the provider had already rejected. It now says so, in the
+    provider's own words when it gave a reason."""
+    from tldw_chatbook.LLM_Provider_Catalog.model_discovery_contracts import (
+        ModelDiscoveryError,
+        ModelDiscoveryResult,
+    )
+    from tldw_chatbook.UI.Wizards.first_run_setup_state import PROVIDER_PROBE_AUTH
+    from Tests.Wizards.provider_step_harness import current_step, key_input, pick_provider
+
+    rejected = ModelDiscoveryResult(
+        provider="openai",
+        provider_list_key="openai",
+        endpoint_fingerprint=None,
+        status="error",
+        error=ModelDiscoveryError(
+            kind="missing_credentials",
+            message=message,
+            recovery_hint="Check the API key configured for this provider.",
+            category="unauthorized",
+            provider_reason=reason,
+        ),
+    )
+    wizard = skip_wizard(monkeypatch, provider="openai", result=rejected)
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await wait_for_step(pilot, wizard, STEP_PROVIDER)
+        _container, provider = current_step(wizard)
+        await pick_provider(pilot, provider, "openai")
+        field = key_input(provider)
+        field.focus()
+        field.value = TYPED_KEY
+        await pilot.pause()
+        wizard.query_one("#wizard-next", Button).press()
+        await wait_for_step(pilot, wizard, STEP_MODEL)
+        _container, model = current_step(wizard)
+        await wait_until(pilot, lambda: model.current_probe_failure() == PROVIDER_PROBE_AUTH)
+        wizard.query_one("#setup-model-custom").value = ""
+        await pilot.pause()
+
+        shown = await ask_and_wait(pilot, app, wizard)
+        assert said in str(shown.message), shown.message
+        assert "Its last check failed, so it may not work yet." not in str(shown.message)
 
 
 @pytest.mark.asyncio

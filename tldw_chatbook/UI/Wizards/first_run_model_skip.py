@@ -87,6 +87,32 @@ def _skip_label(draft: wizard_state.FirstRunProviderDraft, config: Mapping[str, 
     return SKIP_KEEP_ADDRESS_LABEL
 
 
+def _failed_check_sentence(step: Any, display: str, failure: str) -> str:
+    """What the last check found, from its classified failure (review r2-04).
+
+    The skip confirm comes before the probe-failure gate, and Skip passes
+    it, so this body is the only place the user hears that the provider
+    rejected the key (key_check's rejected-key reason, in the provider's
+    words when it gave one) or what else failed (the Summary's wording).
+    """
+    from tldw_chatbook.UI.Wizards import first_run_key_check as key_check
+
+    if failure == wizard_state.PROVIDER_PROBE_AUTH:
+        reason = key_check.rejected_key_message(
+            display,
+            key_check.recorded_outcome(
+                step.wizard, getattr(step, "_rendered_discovery_key", None)
+            ),
+        )
+        if reason:
+            return f"{reason} Skip saves it anyway."
+        return f"{display} rejected this key when models were listed; Skip saves it anyway."
+    found = wizard_state.probe_failure_summary_detail(failure).removeprefix("saved, but ")
+    if not found:
+        return "Its last check failed, so it may not work yet."
+    return f"Its last check failed: {found}. Skip saves it anyway."
+
+
 def skip_confirmation(step: Any) -> SkipConfirmation | None:
     """The confirm for Next on Model with a staged provider and no model.
 
@@ -120,8 +146,9 @@ def skip_confirmation(step: Any) -> SkipConfirmation | None:
         f"Skip {kept} and leaves the default chat model as it is{current}. "
         "You can choose a model later in Settings ▸ Providers & Models."
     )
-    if step.current_probe_failure():
-        message += " Its last check failed, so it may not work yet."
+    failure = step.current_probe_failure()
+    if failure:
+        message += " " + _failed_check_sentence(step, display, failure)
     return SkipConfirmation(
         title=SKIP_TITLE,
         message=message,

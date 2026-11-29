@@ -70,7 +70,11 @@ Select a model from the list or enter its name, even when setup recommends a
 single model; the line above the list reads "Pick a model for new chats. With
 none chosen, Next saves the connection only." **Next →** (or Enter) with no
 model chosen asks first, in a "No model chosen" dialog that names the default
-chat provider and model the skip leaves in place. **Choose a model** (focused)
+chat provider and model the skip leaves in place. After a failed check it also
+says what the check found, for example "OpenAI rejected this key when models
+were listed; Skip saves it anyway." (with the provider's own reason when it
+gave one), since Skip saves the connection without asking "Continue anyway?"
+as well. **Choose a model** (focused)
 returns to the list, or to the model ID field when nothing is listed. **Skip —
 keep the key, no default model** saves the connection you entered, its key and
 server address, in that provider's settings and moves on; it reads **Skip —
