@@ -36,6 +36,8 @@ The census file was last edited on 2026-09-09, and no PR lane runs it. The TASK-
 
 ## Implementation Plan
 
+(Written with the notes, after the work; the rules ask for it before.)
+
 1. Find where each of the four rows' controls is composed.
 2. Add each to the set its origin puts it in, with the reason beside it, and move the pinned sizes.
 3. Put the census test on the UI PR gate.
