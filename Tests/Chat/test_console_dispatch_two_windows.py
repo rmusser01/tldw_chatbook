@@ -905,3 +905,138 @@ async def test_a_failed_send_transition_holds_the_lock_until_recovery_takes_it(
     assert lock_files(console.db) == []
     owner = console.store.dispatch_recovery_for_session(console.session_id)
     assert owner is not None and owner.recovery_needed
+
+
+# -- second delta review (2026-11-29): release races ---------------------------
+
+
+def test_a_release_between_a_late_commits_pin_and_its_lock_leaks_nothing(
+    tmp_path, databases
+) -> None:
+    """A release lands after a late commit pinned its reservation, before its lock.
+
+    The acceptance has already ended. Red on the first delta round: the release
+    dropped the pin with nothing held yet, then the thread took the lock and its
+    own exit found no pin, so the lock stayed held and another window read the
+    reply as still being written.
+    """
+    from tldw_chatbook.Chat.console_dispatch_repository import (
+        dispatch_lock_directory,
+        dispatch_locks_for,
+        release_unowned_dispatch_locks,
+    )
+    from tldw_chatbook.Chat.console_native_commit import locked_durable_commit
+    from tldw_chatbook.Utils.instance_lock import KeyedLivenessLocks
+
+    console = window(tmp_path, databases)
+    store = console.store
+    locks = dispatch_locks_for(store)
+    real_acquire = locks.acquire
+
+    def racing_acquire(key):
+        release_unowned_dispatch_locks(store)  # the event loop's release lands here
+        return real_acquire(key)
+
+    locks.acquire = racing_acquire
+    acceptance = SimpleNamespace(assistant_message_id="late-commit-reply")
+    try:
+        committed = locked_durable_commit(
+            store, lambda _acceptance: "committed", acceptance, lambda: False
+        )
+    finally:
+        locks.acquire = real_acquire
+
+    other = KeyedLivenessLocks(dispatch_lock_directory(console.db), object())
+    assert committed == "committed"
+    assert not locks.holds("late-commit-reply")
+    assert store._console_dispatch_lock_pins == {}
+    assert other.held_elsewhere("late-commit-reply") is False
+    assert lock_files(console.db) == []
+
+
+def test_a_release_never_frees_a_reservation_made_after_it_began(
+    tmp_path, databases
+) -> None:
+    """Another chat's commit reserves while a release is already running.
+
+    Red on the first delta round: the release judged ownership from a snapshot
+    taken before the reservation, then released the new, live reservation, so
+    another window could Discard that reply until its owner was published.
+    """
+    from tldw_chatbook.Chat.console_dispatch_repository import (
+        dispatch_lock_directory,
+        dispatch_locks_for,
+        release_unowned_dispatch_locks,
+        reserve_dispatch_lock,
+    )
+    from tldw_chatbook.Utils.instance_lock import KeyedLivenessLocks
+
+    console = window(tmp_path, databases)
+    store = console.store
+    locks = dispatch_locks_for(store)
+    real_held_ids = locks.held_ids
+    reserved: list[bool | None] = []
+
+    def racing_held_ids():
+        if not reserved:  # the other chat's commit thread reserves here
+            reserved.append(
+                reserve_dispatch_lock(store, "live-reservation", lambda: True)
+            )
+        return real_held_ids()
+
+    locks.held_ids = racing_held_ids
+    try:
+        release_unowned_dispatch_locks(store)
+    finally:
+        locks.held_ids = real_held_ids
+
+    other = KeyedLivenessLocks(dispatch_lock_directory(console.db), object())
+    assert reserved == [True]
+    assert locks.holds("live-reservation")
+    assert "live-reservation" in store._console_dispatch_lock_pins
+    assert other.held_elsewhere("live-reservation") is True
+    locks.release_all()
+
+
+@pytest.mark.asyncio
+async def test_a_sends_lock_is_held_between_its_commit_and_its_owner(
+    tmp_path, databases
+) -> None:
+    """A normal send, held after its commit returned and before its owner publishes.
+
+    Nothing but the running acceptance keeps this reservation: without it the
+    lock was released at the commit's end and taken again when the owner
+    published, leaving the accepted checkpoint unlocked in between.
+    """
+    from tldw_chatbook.Chat.console_dispatch_repository import dispatch_lock_directory
+    from tldw_chatbook.Utils.instance_lock import KeyedLivenessLocks
+
+    console = window(tmp_path, databases)
+    await first_turn(console)
+    store = console.store
+    reached, release = asyncio.Event(), asyncio.Event()
+    real = store.reconcile_durable_turn_settings
+
+    async def held(*args, **kwargs):
+        reached.set()
+        await release.wait()
+        return await real(*args, **kwargs)
+
+    store.reconcile_durable_turn_settings = held
+    task = asyncio.create_task(console.controller.submit_draft("second question"))
+    try:
+        await asyncio.wait_for(reached.wait(), 10)
+        [(reply, state, *_rest)] = checkpoints(console.db)
+        other = KeyedLivenessLocks(dispatch_lock_directory(console.db), object())
+
+        assert state == "accepted"
+        assert store.dispatch_recovery_for_session(console.session_id) is None
+        assert reply in store._console_dispatch_lock_pins
+        assert other.held_elsewhere(reply) is True
+    finally:
+        release.set()
+    store.reconcile_durable_turn_settings = real
+    result = await finish(console, task)
+    assert result.accepted, result.visible_copy
+    assert row(console.db, reply)["content"] == REPLY
+    assert checkpoints(console.db) == [] and lock_files(console.db) == []
