@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import random
 import shlex
 from pathlib import Path
@@ -63,9 +64,14 @@ def test_explicit_sources_select_their_tests_and_unconditional_smoke():
         "Tests/Backup_Recovery/test_response_rules_restore.py",
     ],
 )
-def test_ci_build_schema_and_shared_test_inputs_require_broad(path):
-    """TASK-42521: only inputs that can break CI itself, or the schema, stay broad."""
-    assert policy.select_changes([("M", path)], ROOT)["full"]
+def test_ci_build_schema_and_shared_test_inputs_are_noted_never_broad(path):
+    """TASK-42521 listed what can break CI itself, or the schema. TASK-43230
+    (owner decision 2026-11-29): a dev PR never runs broad for them; the plan
+    notes each one and runs no file the light job cannot run."""
+    plan = policy.select_changes([("M", path)], ROOT)
+    assert _held(plan)
+    assert set(policy.BASE_TESTS) <= set(plan["targets"])
+    assert path not in plan["targets"]
 
 
 @pytest.mark.parametrize(
@@ -149,6 +155,18 @@ def _sampled(plan, *changed):
     """The test files a light plan runs beyond the smoke set and `changed`."""
     assert not plan["full"], plan["reason"]
     return set(plan["targets"]) - set(policy.BASE_TESTS) - set(changed)
+
+
+def _held(plan):
+    """TASK-43230: a dev PR plan is never broad. Whether it noted an input
+    that once sent it broad."""
+    assert not plan["full"], plan["reason"]
+    return "broad input: " in plan["reason"]
+
+
+def _noted(plan, reason):
+    """The plan stays light and records `reason`, which once sent it broad."""
+    assert _held(plan) and f"broad input: {reason};" in plan["reason"], plan["reason"]
 
 
 def test_a_widely_imported_test_module_runs_a_capped_sample_not_broad(tmp_path):
@@ -249,13 +267,16 @@ def test_an_importer_the_light_job_cannot_run_is_skipped_not_broad(tmp_path):
         },
         other="pytest Tests/Backup_Recovery/test_slow.py -n 4",
     )
-    # Only the full run reaches the laned ones, and nothing laned runs instead.
+    # Only the full run reaches the laned ones, and nothing laned runs instead:
+    # noted, and the two runnable importers still run (TASK-43230).
     plan = policy.select_changes([("M", base)], root)
-    assert plan["full"] and plan["reason"] == (
+    _noted(
+        plan,
         f"Only the full run reaches the laned dependents of {base}: "
         "Tests/Backup_Recovery/test_slow.py, Tests/Chat/test_deselected.py,"
-        " Tests/Chat/test_split.py"
+        " Tests/Chat/test_split.py",
     )
+    assert _sampled(plan, base) == {"Tests/UI/test_ok.py", "Tests/UI/test_via_harness.py"}
     workflow = root / ".github/workflows/derived-artifacts.yml"
     workflow.write_text(
         workflow.read_text().replace(
@@ -272,9 +293,20 @@ def test_an_importer_the_light_job_cannot_run_is_skipped_not_broad(tmp_path):
         "sampled 2 of 2 importers of Tests/UI/test_base.py,"
         " skipping 4 the light job cannot run" in plan["reason"]
     )
-    # The same files changed by the PR itself still go broad.
-    for path in skipped[1:]:
-        assert policy.select_changes([("M", path)], root)["full"], path
+    # The same files changed by the PR itself are noted and not run here.
+    for path, reason in zip(
+        skipped[1:],
+        [
+            "Test file no PR lane runs whole",
+            "Test file a PR lane runs with deselected nodes",
+            "Test file split across PR lane steps",
+            "Test file only push or nightly jobs run",
+        ],
+        strict=True,
+    ):
+        plan = policy.select_changes([("M", path)], root)
+        _noted(plan, f"{reason}: {path}")
+        assert path not in plan["targets"], path
 
 
 def test_a_shared_helper_samples_its_importers(tmp_path):
@@ -322,8 +354,9 @@ _CONFTEST_TREE = {
         "Tests/Chat/test_loaded.py",  # a test module a conftest imports
     ],
 )
-def test_anything_a_conftest_loads_goes_broad(path, tmp_path):
-    """Fix round 1: it starts every suite below the conftest, as the conftest does."""
+def test_anything_a_conftest_loads_is_noted(path, tmp_path):
+    """Fix round 1: it starts every suite below the conftest, as the conftest does.
+    TASK-43230: noted rather than broad; a changed test module of them still runs."""
     files = {**_CONFTEST_TREE, path: ""}
     files.update({f: "" for f in ("Tests/UI/other_rig.py", "Tests/chain/end.py")})
     root = _tree(tmp_path, files)
@@ -331,17 +364,18 @@ def test_anything_a_conftest_loads_goes_broad(path, tmp_path):
         if status == "D":
             (root / path).unlink()
         plan = policy.select_changes([(status, path)], root)
-        assert plan["full"] and plan["reason"] == f"Loaded by conftest.py: {path}"
-    # A helper only tests import, named like a non-Tests import, stays light.
-    assert not policy.select_changes([("M", "Tests/UI/other_rig.py")], root)["full"]
+        _noted(plan, f"Loaded by conftest.py: {path}")
+        assert (path in plan["targets"]) is (
+            status == "M" and Path(path).name.startswith("test_")
+        )
+    # A helper only tests import, named like a non-Tests import, has no note.
+    assert not _held(policy.select_changes([("M", "Tests/UI/other_rig.py")], root))
 
 
 def test_the_real_conftests_load_the_profile_harness_and_shared_doubles():
     """Fix round 1: replaces the hand list of the two profile-harness files."""
     plan = policy.select_changes([("M", "Tests/network_guard.py")], ROOT)
-    assert plan["full"] and plan["reason"] == (
-        "Loaded by conftest.py: Tests/network_guard.py"
-    )
+    _noted(plan, "Loaded by conftest.py: Tests/network_guard.py")
     corpus = {
         str(f.relative_to(ROOT)): f.read_text(errors="replace")
         for f in (ROOT / "Tests").rglob("*.py")
@@ -357,20 +391,26 @@ def test_the_real_conftests_load_the_profile_harness_and_shared_doubles():
     assert "Tests/Chat/hooks_v2_owned_rig.py" not in policy._conftest_loaded(corpus)
 
 
-def test_conftest_files_still_go_broad(tmp_path):
+def test_conftest_files_are_noted(tmp_path):
     for conftest in ("Tests/conftest.py", "Tests/Chat/deep/conftest.py"):
-        assert policy.select_changes([("M", conftest)], _tree(tmp_path, []))["full"]
+        plan = policy.select_changes([("M", conftest)], _tree(tmp_path, []))
+        _noted(plan, f"CI, build or test configuration: {conftest}")
 
 
 @pytest.mark.parametrize("status", ["D", "R100", "T", "U"])
 def test_structural_changes_cannot_disappear(status):
-    assert policy.select_changes(
-        [(status, "tldw_chatbook/Widgets/detach_safe_text_area.py")], ROOT
-    )["full"]
+    """TASK-43230: noted, and the subsystem's smoke runs, for a removal too."""
+    widget = "tldw_chatbook/Widgets/detach_safe_text_area.py"
+    plan = policy.select_changes([(status, widget)], ROOT)
+    kind = "Removed application file" if status == "D" else "Structural change"
+    _noted(plan, f"{kind}: {widget}")
+    assert set(policy.SUBSYSTEM_TESTS["tldw_chatbook/Widgets/"]) <= set(plan["targets"])
 
 
-def test_empty_diff_is_broad_and_missing_target_is_an_error(tmp_path):
-    assert policy.select_changes([], ROOT)["full"]
+def test_empty_diff_is_noted_and_missing_target_is_an_error(tmp_path):
+    plan = policy.select_changes([], ROOT)
+    _noted(plan, "No trustworthy change range")
+    assert plan["targets"] == sorted(policy.BASE_TESTS)
     with pytest.raises(ValueError, match="does not exist"):
         policy.select_changes(
             [("M", "tldw_chatbook/Widgets/detach_safe_text_area.py")], tmp_path
@@ -441,6 +481,9 @@ def test_event_policy_never_lightens_release_or_manual(
     }
     assert result["light"] is light
     assert result["full"] is not light
+    # TASK-43230: a Widgets change adds the UI lane to a light dev PR only; the
+    # full tier runs it anyway, and a dev push never does.
+    assert result["ui"] is (light and kind == "pull_request")
 
 
 def test_release_and_publishing_share_full_tests_and_validated_package():
@@ -528,14 +571,22 @@ def test_missing_or_inconsistent_selection_cannot_produce_green_aggregate():
     )
     for full in ("true", "false", "", "null"):
         for light in ("true", "false", "", "null"):
-            result = subprocess.run(
-                ["bash", "-c", script],
-                env={"FULL": full, "LIGHT": light},
-                capture_output=True,
-            )
-            assert (result.returncode == 0) == (
-                (full, light) in {("true", "false"), ("false", "true")}
-            )
+            # TASK-43230: `ui` may only add the UI lane to the light tier, and a
+            # missing `ui` output is never read as "no UI lane".
+            for ui in ("true", "false", "", "null"):
+                result = subprocess.run(
+                    ["bash", "-c", script],
+                    env={"FULL": full, "LIGHT": light, "UI": ui},
+                    capture_output=True,
+                )
+                assert (result.returncode == 0) == (
+                    (full, light, ui)
+                    in {
+                        ("true", "false", "false"),
+                        ("false", "true", "false"),
+                        ("false", "true", "true"),
+                    }
+                ), (full, light, ui)
 
 
 @pytest.mark.parametrize(
@@ -634,10 +685,12 @@ def test_sensitive_names_get_their_subsystem_smoke_not_broad_ci(path):
     assert set(policy.SUBSYSTEM_TESTS[subsystem]) <= set(plan["targets"])
 
 
-def test_new_modules_are_light_but_removed_application_files_stay_broad():
-    assert not policy.select_changes([("A", "tldw_chatbook/Chat/new.py")], ROOT)["full"]
-    assert not policy.select_changes([("D", "backlog/tasks/task-1.md")], ROOT)["full"]
-    assert policy.select_changes([("D", "tldw_chatbook/Chat/old.py")], ROOT)["full"]
+def test_new_modules_are_light_and_removed_application_files_are_noted():
+    assert not _held(policy.select_changes([("A", "tldw_chatbook/Chat/new.py")], ROOT))
+    assert not _held(policy.select_changes([("D", "backlog/tasks/task-1.md")], ROOT))
+    plan = policy.select_changes([("D", "tldw_chatbook/Chat/old.py")], ROOT)
+    _noted(plan, "Removed application file: tldw_chatbook/Chat/old.py")
+    assert set(policy.SUBSYSTEM_TESTS["tldw_chatbook/Chat/"]) <= set(plan["targets"])
 
 
 @pytest.mark.parametrize("nightly,full_label", [(True, False), (False, True)])
@@ -668,6 +721,7 @@ def test_nightly_qualifies_all_smoke_and_full_label_overrides_selection(
     }
     assert result["full"] is True
     assert result["light"] is nightly
+    assert result["ui"] is False  # the full tier runs the UI lane itself
     if nightly:
         assert set(result["targets"]) == set(policy.BASE_TESTS).union(
             *policy.SUBSYSTEM_TESTS.values()
@@ -680,7 +734,7 @@ def test_nightly_qualifies_all_smoke_and_full_label_overrides_selection(
         )
         subprocess.run(
             ["bash", "-c", script],
-            env={"FULL": "true", "LIGHT": "true", "NIGHTLY": "true"},
+            env={"FULL": "true", "LIGHT": "true", "NIGHTLY": "true", "UI": "false"},
             check=True,
         )
 
@@ -820,19 +874,20 @@ def test_light_job_runs_the_tested_runner_with_the_lanes_plugin_setup():
     assert "PYTEST_DISABLE_PLUGIN_AUTOLOAD" not in step.get("env", {})
 
 
-def test_application_code_with_its_own_schema_goes_broad(tmp_path):
+def test_application_code_with_its_own_schema_is_noted(tmp_path):
     """Review I2: feature modules that create or version SQLite tables."""
     root = _tree(tmp_path, [])
     feature = root / "tldw_chatbook/Feature"
     feature.mkdir(parents=True)
     (feature / "repository.py").write_text('SQL = "CREATE TABLE things (id INTEGER)"\n')
     (feature / "view.py").write_text("def render():\n    return 1\n")
-    assert policy.select_changes([("M", "tldw_chatbook/Feature/repository.py")], root)[
-        "full"
-    ]
-    assert not policy.select_changes([("M", "tldw_chatbook/Feature/view.py")], root)[
-        "full"
-    ]
+    _noted(
+        policy.select_changes([("M", "tldw_chatbook/Feature/repository.py")], root),
+        "Schema code: tldw_chatbook/Feature/repository.py",
+    )
+    assert not _held(
+        policy.select_changes([("M", "tldw_chatbook/Feature/view.py")], root)
+    )
 
 
 def test_changed_test_data_runs_the_tests_that_read_it(tmp_path):
@@ -1042,10 +1097,12 @@ def test_a_data_file_samples_its_readers_and_a_reading_helpers_importers(tmp_pat
         in plan["reason"]
     )
     plan = policy.select_changes([("M", "Tests/UI/heavy_only.tsv")], root)
-    assert plan["full"] and plan["reason"] == (
+    _noted(
+        plan,
         "Only the full run reaches the laned dependents of Tests/UI/heavy_only.tsv:"
-        " Tests/UI/test_library_shell.py"
+        " Tests/UI/test_library_shell.py",
     )
+    assert _sampled(plan) == set()
     # A helper nothing imports: nothing runs anywhere, so broad adds nothing.
     plan = policy.select_changes([("M", "Tests/UI/orphan.tsv")], root)
     assert _sampled(plan) == set()
@@ -1122,8 +1179,9 @@ def test_a_sample_holds_only_dependents_a_pr_lane_runs(tmp_path):
     )
 
 
-def test_broad_only_when_the_full_run_reaches_what_light_cannot(tmp_path):
-    """Round 3: a laned dependent the light job cannot run, and none laned to run."""
+def test_noted_only_when_the_full_run_reaches_what_light_cannot(tmp_path):
+    """Round 3: a laned dependent the light job cannot run, and none laned to run.
+    TASK-43230: a note, not the broad run; under the cap the others still run."""
     base = "Tests/Mix/test_base.py"
     imports = "from Tests.Mix.test_base import X\n"
     unlaned = [f"Tests/Mix/test_u{n}.py" for n in range(policy.IMPORTER_CAP + 1)]
@@ -1135,13 +1193,15 @@ def test_broad_only_when_the_full_run_reaches_what_light_cannot(tmp_path):
         root,
         {"pr-fast-lane": [f'pytest {deselected} "--deselect={deselected}::test_red"']},
     )
-    for users in (unlaned, unlaned[:3]):  # sampling, and under the cap
-        for gone in set(unlaned) - set(users):
+    for users, ran in ((unlaned, set()), (unlaned[:3], set(unlaned[:3]))):
+        for gone in set(unlaned) - set(users):  # sampling, then under the cap
             (root / gone).unlink()
         plan = policy.select_changes([("M", base)], root)
-        assert plan["full"] and plan["reason"] == (
-            f"Only the full run reaches the laned dependents of {base}: {deselected}"
+        _noted(
+            plan,
+            f"Only the full run reaches the laned dependents of {base}: {deselected}",
         )
+        assert _sampled(plan, base) == ran
     # One laned file among them: light, and under the cap all of them run.
     (root / "Tests/Mix/zlaned").mkdir()
     (root / "Tests/Mix/zlaned/test_l.py").write_text(imports)
@@ -1203,7 +1263,7 @@ def test_a_helper_run_by_path_or_module_name_has_its_runners_as_readers(tmp_path
     assert "nothing imports or names Tests/Z/unnamed_rig.py" in plan["reason"]
 
 
-def test_a_helper_a_conftest_loads_by_path_goes_broad(tmp_path):
+def test_a_helper_a_conftest_loads_by_path_is_noted(tmp_path):
     """Round 4 (I-A, AC #8): a conftest loads it with spec_from_file_location."""
     files = {
         "Tests/Perf/conftest.py": (
@@ -1216,14 +1276,12 @@ def test_a_helper_a_conftest_loads_by_path_goes_broad(tmp_path):
     }
     root = _tree(tmp_path, files)
     plan = policy.select_changes([("M", "Tests/Perf/ratchet.py")], root)
-    assert plan["full"] and plan["reason"] == (
-        "Named at conftest time by Tests/Perf/conftest.py: Tests/Perf/ratchet.py"
+    _noted(
+        plan, "Named at conftest time by Tests/Perf/conftest.py: Tests/Perf/ratchet.py"
     )
     real = "Tests/Performance/boot_budget_ratchet.py"
     plan = policy.select_changes([("M", real)], ROOT)
-    assert plan["full"] and plan["reason"] == (
-        f"Named at conftest time by Tests/Performance/conftest.py: {real}"
-    )
+    _noted(plan, f"Named at conftest time by Tests/Performance/conftest.py: {real}")
 
 
 def test_data_a_conftest_names_only_by_a_common_file_name_stays_light(tmp_path):
@@ -1238,13 +1296,14 @@ def test_data_a_conftest_names_only_by_a_common_file_name_stays_light(tmp_path):
     plan = policy.select_changes([("M", "Tests/Books/fixtures/pack/README.md")], root)
     assert not plan["full"] and _sampled(plan) == {"Tests/Books/test_reader.py"}
     plan = policy.select_changes([("M", "Tests/Books/fixtures/pack/golden.json")], root)
-    assert plan["full"] and plan["reason"] == (
+    _noted(
+        plan,
         "Named at conftest time by Tests/Books/conftest.py:"
-        " Tests/Books/fixtures/pack/golden.json"
+        " Tests/Books/fixtures/pack/golden.json",
     )
 
 
-def test_data_a_conftest_loaded_helper_reads_goes_broad(tmp_path):
+def test_data_a_conftest_loaded_helper_reads_is_noted(tmp_path):
     """Round 4 (M-C N6): the helper reads it at conftest time, like the conftest."""
     files = {
         "Tests/conftest.py": "from Tests.fixtures import doubles\n",
@@ -1253,8 +1312,9 @@ def test_data_a_conftest_loaded_helper_reads_goes_broad(tmp_path):
     }
     root = _tree(tmp_path, files)
     plan = policy.select_changes([("M", "Tests/fixtures/golden.json")], root)
-    assert plan["full"] and plan["reason"] == (
-        "Named at conftest time by Tests/fixtures/doubles.py: Tests/fixtures/golden.json"
+    _noted(
+        plan,
+        "Named at conftest time by Tests/fixtures/doubles.py: Tests/fixtures/golden.json",
     )
 
 
@@ -1308,7 +1368,8 @@ def test_the_sample_budget_never_takes_the_total_past_twenty(tmp_path):
 
 def test_a_blocked_change_keeps_a_laned_dependent_ahead_of_the_cut(tmp_path):
     """Rounds 4-5 (M-A, m5): its first laned dependent goes ahead of the PR's own
-    overflow; only with no slot left at all does the plan go broad."""
+    overflow; only with no slot left at all does the plan note it (TASK-43230:
+    it used to go broad)."""
     files = {f"Tests/Own/test_f{n:02d}.py": "" for n in range(policy.LIGHT_FILE_CAP)}
     files["Tests/Q/rig.py"] = ""
     files["Tests/Q/test_laned.py"] = "from Tests.Q.rig import X\n"
@@ -1339,7 +1400,7 @@ def test_a_blocked_change_keeps_a_laned_dependent_ahead_of_the_cut(tmp_path):
     own = [("M", f) for f in files if f.startswith("Tests/Own/")]
     plan = policy.select_changes([*own, ("M", "Tests/Q/rig.py")], root)
     assert not plan["full"] and "Tests/Own/test_f20.py" in plan["targets"]
-    # 21 blocked changes for 20 slots: the last has nothing laned left, so broad.
+    # 21 blocked changes for 20 slots: the last has nothing laned left: noted.
     files, laned_files, pushed = {}, [], []
     for n in range(policy.LIGHT_FILE_CAP + 1):
         files[f"Tests/B{n:02d}/rig.py"] = ""
@@ -1355,10 +1416,12 @@ def test_a_blocked_change_keeps_a_laned_dependent_ahead_of_the_cut(tmp_path):
     )
     rigs = [("M", f) for f in files if f.endswith("/rig.py")]
     plan = policy.select_changes(rigs, root)
-    assert plan["full"] and plan["reason"] == (
+    _noted(
+        plan,
         "Only the full run reaches the laned dependents of Tests/B20/rig.py:"
-        " Tests/B20/test_push.py"
+        " Tests/B20/test_push.py",
     )
+    assert len(_sampled(plan)) == policy.LIGHT_FILE_CAP
     # Nine sampled modules share 8 slots: the one with a blocked dependent picks first.
     files, lane_files = {}, []
     for m in range(9):
@@ -1400,21 +1463,31 @@ def test_the_input_order_of_changes_does_not_matter(tmp_path):
     )
 
 
-def test_cheap_reasons_for_the_full_run_come_before_any_search(tmp_path, monkeypatch):
-    """Round 4 (M-B): pyproject.toml sorts after Tests/, but no search runs."""
+def test_a_late_broad_input_is_noted_and_the_prs_own_test_still_runs(tmp_path):
+    """Round 4 (M-B) kept the search behind the cheap reasons for the full run.
+    TASK-43230: there is no full run to skip to, so a late pyproject.toml is
+    noted and the PR's own test file still runs."""
     root = _tree(tmp_path, {"Tests/UI/test_x.py": ""})
-
-    def no_search(*_args, **_kwargs):
-        raise AssertionError("searched before the cheap reasons")
-
-    monkeypatch.setattr(policy, "_importers", no_search)
     for late in (
         "pyproject.toml",
         "requirements-dev.txt",
         "tldw_chatbook/DB/migrations/x.sql",
     ):
         plan = policy.select_changes([("M", "Tests/UI/test_x.py"), ("M", late)], root)
-        assert plan["full"] and late in plan["reason"]
+        assert _held(plan) and late in plan["reason"]
+        assert "Tests/UI/test_x.py" in plan["targets"]
+
+
+def test_every_broad_input_is_noted_and_a_long_list_is_shortened(tmp_path):
+    """TASK-43230: one note per input, first reason per path, at most five."""
+    root = _tree(tmp_path, [])
+    late = [f".github/workflows/w{n}.yml" for n in range(policy.BROAD_NOTES + 2)]
+    plan = policy.select_changes([("M", path) for path in late], root)
+    for path in late[: policy.BROAD_NOTES]:
+        _noted(plan, f"CI, build or test configuration: {path}")
+    assert late[-1] not in plan["reason"]
+    assert "; ... and 2 more broad inputs;" in plan["reason"]
+    assert plan["targets"] == sorted(policy.BASE_TESTS)
 
 
 def test_a_docstring_showing_an_import_is_not_an_import(tmp_path):
@@ -1477,9 +1550,12 @@ def test_a_conftest_literal_must_end_the_data_path(tmp_path):
         "Tests/Pl/test_reader.py": 'DATA = "picked/audit/SKILL.md"\n',
     }
     root = _tree(tmp_path, files)
-    assert policy.select_changes([("M", under)], root)["full"]
+    _noted(
+        policy.select_changes([("M", under)], root),
+        f"Named at conftest time by Tests/Pl/conftest.py: {under}",
+    )
     plan = policy.select_changes([("M", beside)], root)
-    assert not plan["full"] and _sampled(plan) == {"Tests/Pl/test_reader.py"}
+    assert not _held(plan) and _sampled(plan) == {"Tests/Pl/test_reader.py"}
     # A unique name the conftest writes under another folder: not this file.
     golden = "Tests/Pl/fixtures/alpha/golden_unique.json"
     (root / golden).parent.mkdir(parents=True)
@@ -1487,7 +1563,7 @@ def test_a_conftest_literal_must_end_the_data_path(tmp_path):
     (root / "Tests/Pl/conftest.py").write_text(
         'OUT = "other/alpha/golden_unique.json"\n'
     )
-    assert not policy.select_changes([("M", golden)], root)["full"]
+    assert not _held(policy.select_changes([("M", golden)], root))
 
 
 def test_a_common_data_file_name_needs_its_directory_named(tmp_path):
@@ -1551,10 +1627,11 @@ def test_the_list_of_files_only_the_full_run_reaches_is_shortened(tmp_path):
     root = _tree(tmp_path, files)
     _lane_workflow(root, {"pr-fast-lane": ["true"]}, other="pytest " + " ".join(pushed))
     plan = policy.select_changes([("M", "Tests/Z/rig.py")], root)
-    assert plan["full"] and plan["reason"] == (
+    _noted(
+        plan,
         "Only the full run reaches the laned dependents of Tests/Z/rig.py: "
         + ", ".join(pushed[:3])
-        + ", ... and 2 more"
+        + ", ... and 2 more",
     )
 
 
@@ -1592,8 +1669,9 @@ def test_a_tests_ci_file_naming_only_a_bare_name_covers_nothing(tmp_path):
         other="pytest Tests/Hooks/test_push.py",
     )
     plan = policy.select_changes([("M", data)], root)
-    assert plan["full"] and plan["reason"] == (
-        f"Only the full run reaches the laned dependents of {data}: Tests/Hooks/test_push.py"
+    _noted(
+        plan,
+        f"Only the full run reaches the laned dependents of {data}: Tests/Hooks/test_push.py",
     )
 
 
@@ -1614,10 +1692,15 @@ def test_leads_never_take_sampled_files_past_eight(tmp_path):
         other="pytest " + " ".join(pushed),
     )
     plan = policy.select_changes([("M", f"Tests/S{m}/rig.py") for m in range(10)], root)
-    assert plan["full"] and plan["reason"] == (
-        "Only the full run reaches the laned dependents of Tests/S8/rig.py:"
-        " Tests/S8/test_push.py"
-    )
+    # The ninth and tenth get no lead; the 8 sampled files stay 8.
+    for m in (8, 9):
+        _noted(
+            plan,
+            f"Only the full run reaches the laned dependents of Tests/S{m}/rig.py:"
+            f" Tests/S{m}/test_push.py",
+        )
+    assert "Tests/S7/rig.py:" not in plan["reason"]
+    assert len(_sampled(plan)) == policy.IMPORTER_CAP
 
 
 def test_a_lead_that_is_the_prs_own_file_is_not_a_sampled_file(tmp_path):
@@ -1693,9 +1776,7 @@ def test_a_conftest_literal_may_start_with_a_dot_directory(tmp_path):
     }
     root = _tree(tmp_path, files)
     plan = policy.select_changes([("M", data)], root)
-    assert plan["full"] and plan["reason"] == (
-        f"Named at conftest time by Tests/Pl/conftest.py: {data}"
-    )
+    _noted(plan, f"Named at conftest time by Tests/Pl/conftest.py: {data}")
 
 
 def test_a_blocked_change_leads_with_its_first_laned_dependent(tmp_path):
@@ -1993,9 +2074,10 @@ def test_the_folder_fallback_limits(tmp_path):
     plan = policy.select_changes(
         [("M", "Tests/Pl/fixtures/interop/pack-1/guard.py")], root
     )
-    assert plan["full"] and plan["reason"] == (
+    _noted(
+        plan,
         "Named at conftest time by Tests/Pl/conftest.py:"
-        " Tests/Pl/fixtures/interop/pack-1/guard.py"
+        " Tests/Pl/fixtures/interop/pack-1/guard.py",
     )
 
 
@@ -2067,8 +2149,9 @@ def test_every_real_census_entry_is_a_lane_target():
     assert census and all(entry in steps for entry in census)
 
 
-def test_nightly_only_deselected_and_split_files_go_broad(tmp_path):
-    """Final review I2 and the split-step Minor."""
+def test_nightly_only_deselected_and_split_files_are_noted_not_run(tmp_path):
+    """Final review I2 and the split-step Minor. TASK-43230: a note, and the
+    light job does not run them."""
     files = [
         "Tests/Backup_Recovery/test_slow.py",
         "Tests/Chat/test_deselected.py",
@@ -2088,7 +2171,9 @@ def test_nightly_only_deselected_and_split_files_go_broad(tmp_path):
         other="pytest Tests/Backup_Recovery/test_slow.py -n 4",
     )
     for path in files:
-        assert policy.select_changes([("M", path)], root)["full"], path
+        plan = policy.select_changes([("M", path)], root)
+        assert _held(plan) and path in plan["reason"], path
+        assert not {t for t in plan["targets"] if t.startswith(path)}, path
 
 
 def test_schema_ddl_is_matched_case_sensitively(tmp_path):
@@ -2099,9 +2184,9 @@ def test_schema_ddl_is_matched_case_sensitively(tmp_path):
     (feature / "keys.py").write_text('SQL = "ALTER TABLE meta ADD COLUMN k"\n')
     (feature / "dictionary.py").write_text('SQL = "CREATE TRIGGER t AFTER INSERT"\n')
     (feature / "notes.py").write_text("# we create table views for the user\n")
-    for name, full in [("keys.py", True), ("dictionary.py", True), ("notes.py", False)]:
+    for name, held in [("keys.py", True), ("dictionary.py", True), ("notes.py", False)]:
         plan = policy.select_changes([("M", f"tldw_chatbook/Feature/{name}")], root)
-        assert plan["full"] is full, name
+        assert _held(plan) is held, name
 
 
 def test_only_the_pragma_versions_a_schema_not_a_python_name(tmp_path):
@@ -2114,9 +2199,9 @@ def test_only_the_pragma_versions_a_schema_not_a_python_name(tmp_path):
         '    return row["current_user_version"] == user_version\n'
     )
     (feature / "store.py").write_text('conn.execute("PRAGMA user_version = 3")\n')
-    for name, full in [("repository.py", False), ("store.py", True)]:
+    for name, held in [("repository.py", False), ("store.py", True)]:
         plan = policy.select_changes([("M", f"tldw_chatbook/Feature/{name}")], root)
-        assert plan["full"] is full, name
+        assert _held(plan) is held, name
 
 
 def test_a_db_module_is_schema_only_when_its_text_says_so(tmp_path):
@@ -2131,7 +2216,7 @@ def test_a_db_module_is_schema_only_when_its_text_says_so(tmp_path):
     )
     (db / "reader.py").write_text('SQL = "SELECT version FROM db_schema_version"\n')
     (db / "migrations/v1_to_v2.sql").write_text("-- comment only\n")
-    for name, full in [
+    for name, held in [
         ("queries.py", False),
         ("store.py", True),
         ("steps.py", True),
@@ -2139,7 +2224,7 @@ def test_a_db_module_is_schema_only_when_its_text_says_so(tmp_path):
         ("migrations/v1_to_v2.sql", True),
     ]:
         plan = policy.select_changes([("M", f"tldw_chatbook/DB/{name}")], root)
-        assert plan["full"] is full, name
+        assert _held(plan) is held, name
 
 
 def test_a_deleted_data_file_runs_the_tests_that_read_it(tmp_path):
@@ -2183,3 +2268,172 @@ def test_the_plain_word_fallback_drops_quotes_from_deselects():
         'name: x\n        run: |\n          pytest it\'s "--deselect=Tests/x.py::n"\n'
     )
     assert "--deselect=Tests/x.py::n" in words
+
+
+# TASK-43230 (owner decision 2026-11-29): the UI lane on a light dev PR.
+
+
+def test_ui_source_is_the_three_real_ui_directories():
+    """The one list: UI source only, and every entry is a real directory."""
+    assert policy.UI_SOURCE_PREFIXES == (
+        "tldw_chatbook/UI/",
+        "tldw_chatbook/Widgets/",
+        "tldw_chatbook/css/",
+    )
+    for prefix in policy.UI_SOURCE_PREFIXES:
+        assert (ROOT / prefix).is_dir(), prefix
+    assert policy.UI_LANE_JOB in workflow("derived-artifacts.yml")["jobs"]
+
+
+@pytest.mark.parametrize(
+    "change,ui",
+    [
+        (("M", "tldw_chatbook/UI/Screens/settings_screen.py"), True),
+        (("A", "tldw_chatbook/Widgets/new_widget.py"), True),
+        (("D", "tldw_chatbook/Widgets/old_widget.py"), True),
+        (("M", "tldw_chatbook/css/core/_variables.tcss"), True),
+        # Tests/UI, the census and its scripts do not trigger it on their own.
+        (("M", "Tests/UI/test_screen_navigation.py"), False),
+        (("M", "scripts/ui_pr_gate_census.txt"), False),
+        (("M", "scripts/check_ui_pr_gate_census.py"), False),
+        (("M", "scripts/ui_lane_shard_replay.py"), False),
+        (("M", "tldw_chatbook/Chat/console_send.py"), False),
+        (("M", "tldw_chatbook/UIX/lookalike.py"), False),
+        (("M", "Docs/User_Guide/ui.md"), False),
+    ],
+)
+def test_only_ui_source_runs_the_ui_lane(change, ui):
+    # No workflow edit, so no git read: any SHAs will do.
+    decided, reason = policy.ui_lane([change], "a" * 40, "b" * 40)
+    assert decided is ui, reason
+    assert reason == (f"UI source: {change[1]}" if ui else "No UI source change")
+
+
+def test_many_ui_sources_are_named_briefly():
+    changes = [("M", f"tldw_chatbook/UI/m{n}.py") for n in range(5)]
+    assert policy.ui_lane(changes, "a" * 40, "b" * 40) == (
+        True,
+        "UI source: tldw_chatbook/UI/m0.py, tldw_chatbook/UI/m1.py,"
+        " tldw_chatbook/UI/m2.py, ... and 2 more",
+    )
+
+
+_LANES_YAML = """\
+name: Lanes
+on:
+  pull_request:
+jobs:
+  preflight:
+    steps:
+      - run: python scripts/check.py
+  ui-fast-lane:
+    # census shards
+    strategy:
+      matrix:
+        shard: [1, 2]
+    steps:
+      - run: pytest Tests/UI/test_a.py
+  derived-artifacts:
+    needs: [preflight, ui-fast-lane]
+"""
+
+
+@pytest.fixture
+def lane_repo(tmp_path, monkeypatch):
+    """A repository whose only file is a small derived-artifacts.yml."""
+    monkeypatch.chdir(tmp_path)
+    for key in [k for k in os.environ if k.startswith("GIT_")]:
+        monkeypatch.delenv(key)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.email", "ci@example.invalid")
+    git("config", "user.name", "CI test")
+    path = tmp_path / policy.LANE_WORKFLOW
+    path.parent.mkdir(parents=True)
+    path.write_text(_LANES_YAML)
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+
+    def change(old, new):
+        """Commit an edit on top of base; return (base, head)."""
+        git("checkout", "-q", base)
+        path.write_text(_LANES_YAML.replace(old, new))
+        git("commit", "-qam", f"{old!r} -> {new!r}")
+        return base, git("rev-parse", "HEAD")
+
+    return change
+
+
+@pytest.mark.parametrize(
+    "old,new,jobs",
+    [
+        # A rewritten line inside the UI lane, an insertion and a deletion.
+        ("pytest Tests/UI/test_a.py", "pytest Tests/UI/test_b.py", {"ui-fast-lane"}),
+        ("        shard: [1, 2]\n", "        shard: [1, 2]\n      max-parallel: 2\n",
+         {"ui-fast-lane"}),
+        ("    # census shards\n", "", {"ui-fast-lane"}),
+        # Elsewhere: another job, the top-level keys, the aggregate's needs.
+        ("python scripts/check.py", "python scripts/check2.py", {"preflight"}),
+        ("  pull_request:\n", "  pull_request:\n  push:\n", {""}),
+        ("needs: [preflight, ui-fast-lane]", "needs: [preflight]", {"derived-artifacts"}),
+        # Removing the job's header line belongs to the job on the old side.
+        ("  ui-fast-lane:\n", "  ui-lane:\n", {"ui-fast-lane", "ui-lane"}),
+    ],
+)
+def test_an_edit_is_located_in_its_own_job_from_the_hunks(lane_repo, old, new, jobs):
+    base, head = lane_repo(old, new)
+    assert policy.edited_jobs(base, head) == jobs
+    decided, reason = policy.ui_lane([("M", policy.LANE_WORKFLOW)], base, head)
+    assert decided is ("ui-fast-lane" in jobs), reason
+
+
+def test_ui_detection_fails_safe(lane_repo, monkeypatch):
+    """Anything it cannot read runs the lane; it never raises."""
+    base, head = lane_repo("python scripts/check.py", "python scripts/other.py")
+    edit = [("M", policy.LANE_WORKFLOW)]
+    assert policy.ui_lane(edit, base, head)[0] is False
+    # An object git does not have, and an empty change range.
+    decided, reason = policy.ui_lane(edit, base, "c" * 40)
+    assert decided and reason.startswith("UI change detection failed (CalledProcessError")
+    assert policy.ui_lane([], base, head) == (True, "No trustworthy change range")
+
+    def broken(*_args):
+        raise IndexError("hunk past the end of the file")
+
+    monkeypatch.setattr(policy, "edited_jobs", broken)
+    assert policy.ui_lane(edit, base, head) == (
+        True,
+        "UI change detection failed (IndexError: hunk past the end of the file)",
+    )
+
+
+@pytest.mark.parametrize(
+    "path,ui", [("tldw_chatbook/css/core/_variables.tcss", True), ("Docs/x.md", False)]
+)
+def test_main_writes_the_ui_output_for_a_light_dev_pr(path, ui, tmp_path, monkeypatch):
+    event_path = tmp_path / "event.json"
+    event_path.write_text(
+        json.dumps({"pull_request": {"base": {"ref": "dev", "sha": "a" * 40}}})
+    )
+    output = tmp_path / "output"
+    for key, value in {
+        "GITHUB_EVENT_PATH": str(event_path),
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_REF": "refs/pull/1/merge",
+        "GITHUB_SHA": "b" * 40,
+        "GITHUB_OUTPUT": str(output),
+        "TIERED_ENABLED": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(policy, "changed_paths", lambda *_: [("M", path)])
+    policy.main()
+    result = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert set(result) == {"full", "light", "ui", "targets"}
+    assert (result["full"], result["light"], result["ui"]) == (
+        "false", "true", json.dumps(ui)
+    )

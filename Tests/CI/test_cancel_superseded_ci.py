@@ -277,3 +277,20 @@ def test_concurrent_completion_is_harmless_but_other_errors_are_visible():
     result = _execute([_run()], readError={"at": 1, "status": 503})
     assert result["error"] == "read failed"
     assert result["cancelled"] == []
+
+
+def test_derived_artifacts_leaves_pr_run_cancellation_to_this_job():
+    """TASK-43230 (owner decision 2026-11-29): superseded PR runs are cancelled
+    here, never by a concurrency group on the Derived Artifacts workflow, which
+    would also cancel the old run's queue tick while it approves the new head
+    (see test_preserves_the_run_that_may_be_approving_replacement_ci)."""
+    derived = (WORKFLOW.parent / "derived-artifacts.yml").read_text(encoding="utf-8")
+    concurrency = yaml.safe_load(derived)["concurrency"]
+    assert concurrency["cancel-in-progress"] == (
+        "${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}"
+    )
+    assert "pull_request.number" not in concurrency["group"]
+    # The comment above the group says where PR runs are cancelled instead.
+    comment = derived.split("\nconcurrency:", 1)[0].rsplit("\n\n", 1)[-1]
+    assert "`cancel-superseded`" in comment and "merge-queue.yml" in comment
+    assert "deliberately NOT cancelled" not in comment

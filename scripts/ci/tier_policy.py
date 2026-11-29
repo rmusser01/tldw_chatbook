@@ -1,14 +1,21 @@
-"""Select dev PR checks: sanity checks by default, broad CI for CI-shaping inputs.
+"""Select dev PR checks: sanity checks, plus the UI lane when UI source changed.
 
 Owner decision (TASK-42521, 2026-11-23): a dev PR runs sanity checks (preflight,
 Tests/CI, the smoke set, its own changed test files and its subsystem's smoke
 tests) and merges; the nightly full run on dev and the release run into main
-are the broad gates. Only inputs that can break CI itself, or the schema, keep
-the full run on the PR; so does anything a conftest.py loads, which starts
-every suite below it. A widely imported test module, helper or data file runs
-a capped, deterministic sample of the dependents a PR lane runs instead, and a
+are the broad gates. A widely imported test module, helper or data file runs
+a capped, deterministic sample of the dependents a PR lane runs, and a
 selection over the light job's cap is cut (TASK-42626); the nightly and release
 runs cover the rest.
+
+Owner decision (TASK-43230, 2026-11-29; ADR-366's third amendment): a dev PR
+never selects the full run. The inputs that used to force it (CI, build or test
+configuration, schema, what a conftest.py loads or names, guard data, test
+files the light job cannot run, removed or structural paths, and dependents
+only the full run reaches) are recorded as `broad input` notes, and the plan
+still runs what the light job can run of them. When the PR changes UI source
+(UI_SOURCE_PREFIXES) or edits the UI lane's own job, the UI Fast Lane runs too.
+PRs into main, the nightly run and the `ci:full` label still run everything.
 """
 
 from __future__ import annotations
@@ -81,6 +88,21 @@ DOCUMENTED = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 LANE_WORKFLOW = ".github/workflows/derived-artifacts.yml"
 UI_CENSUS = "scripts/ui_pr_gate_census.txt"
 NOT_LANES = {"preflight", "dev-light", "release-qualification"}
+# UI code: a dev PR that changes a file under one of these runs the UI Fast
+# Lane (the `ui` output) on top of its sanity checks (owner decision
+# 2026-11-29, TASK-43230). This is the one list; the workflow reads only the
+# output. UI source only: Tests/UI, the census and its scripts do not count on
+# their own (their edits run in the light job, and the census checker in
+# preflight). An edit inside UI_LANE_JOB in LANE_WORKFLOW counts too, located
+# from the diff's hunks. Anything the detection cannot read runs the lane.
+UI_SOURCE_PREFIXES = (
+    "tldw_chatbook/UI/",
+    "tldw_chatbook/Widgets/",
+    "tldw_chatbook/css/",
+)
+UI_LANE_JOB = "ui-fast-lane"
+# At most this many `broad input` notes, so a wide PR's reason stays readable.
+BROAD_NOTES = 5
 BASE_TESTS = [
     "Tests/test_smoke.py",
     "Tests/MCP/test_approval_timeout_policy.py",
@@ -96,7 +118,8 @@ def _is_test_file(path: str) -> bool:
 
 
 def _full_reason(status: str, path: str) -> str | None:
-    """Why this change needs the broad run on the PR itself, or None."""
+    """Why this change once sent a dev PR broad (now a `broad input` note, and
+    a test file with a reason here is one the light job cannot run), or None."""
     parts = Path(path).parts
     if (
         path.startswith(FULL_PREFIXES)
@@ -480,16 +503,15 @@ def _names(path: str, targets: set[str]) -> set[str]:
 
 
 def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
-    """Return the broad fallback or a nonempty, deterministic sanity-check list."""
-    if not changes:
-        return {
-            "full": True,
-            "targets": BASE_TESTS,
-            "reason": "No trustworthy change range",
-        }
+    """Return a nonempty, deterministic sanity-check list; never the full run.
 
-    def broad(reason: str) -> dict:
-        return {"full": True, "targets": BASE_TESTS, "reason": reason}
+    TASK-43230: each reason that once sent the PR broad is kept as a `broad
+    input` note, and the plan goes on to run what the light job can run.
+    """
+    # The reasons the full run once covered on the PR, in the order found.
+    broad: list[str] = []
+    if not changes:
+        broad.append("No trustworthy change range")
 
     corpus: dict[str, str] = {}
 
@@ -613,41 +635,48 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
 
     # The input order must not matter; sorted by path, as git prints them.
     changes = sorted(changes, key=lambda change: (change[1], change[0]))
-    # First the cheap reasons for the full run, so no search precedes them.
+    # The inputs that once sent the PR broad: one note per path, first reason
+    # wins, as the early returns did (TASK-43230).
     for status, path in changes:
         reason = _full_reason(status, path)
-        if reason:
-            return broad(reason)
-        if path.startswith("Tests/") and path.endswith(".py"):
+        if reason is None and path.startswith("Tests/") and path.endswith(".py"):
             if path in conftest_loaded():
-                return broad(f"Loaded by conftest.py: {path}")
-            if (
+                reason = f"Loaded by conftest.py: {path}"
+            elif (
                 _is_test_file(path)
                 and status != "D"
                 and not path.startswith("Tests/CI/")
             ):
                 reason = lane_reason(path)
-                if reason:
-                    return broad(reason)
         elif (
-            status != "D" and path.startswith("tldw_chatbook/") and path.endswith(".py")
+            reason is None
+            and status != "D"
+            and path.startswith("tldw_chatbook/")
+            and path.endswith(".py")
         ):
             source = root / path
             if source.is_file() and SCHEMA_TEXT.search(
                 source.read_text(errors="replace")
             ):
-                return broad(f"Schema code: {path}")
+                reason = f"Schema code: {path}"
+        if reason:
+            broad.append(reason)
 
     targets = set(BASE_TESTS)
     changed: list[str] = []  # the PR's own changed test files, kept first
     samples: list[dict] = []  # per changed module or data file (see below)
     for status, path in changes:
         subsystem = next((key for key in SUBSYSTEM_TESTS if path.startswith(key)), None)
-        if subsystem and status != "D" and Path(path).suffix in {".py", ".tcss"}:
+        # A removed module too: its subsystem smoke is the check that its
+        # importers still load (TASK-43230; it used to go broad).
+        if subsystem and Path(path).suffix in {".py", ".tcss"}:
             targets.update(SUBSYSTEM_TESTS[subsystem])
         if not path.startswith("Tests/"):
             continue  # docs, backlog, census files and other sources: smoke only
-        if _is_test_file(path) and status != "D" and not path.startswith("Tests/CI/"):
+        # Only an own file the light job can run: one no lane runs whole, or
+        # one a lane deselects from, splits or runs only on push or nightly,
+        # is a `broad input` note instead (TASK-43230).
+        if status != "D" and runnable(path):
             changed.append(path)
         first = None
         found = []
@@ -670,7 +699,7 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
                 None,
             )
             if loading:
-                return broad(f"Named at conftest time by {loading}: {path}")
+                broad.append(f"Named at conftest time by {loading}: {path}")
             if not first:  # a fixture a test copies by its folder
                 first = _folder_readers(path, tests_corpus(), token_index(), folders())
                 loading = next(
@@ -682,7 +711,7 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
                     None,
                 )
                 if loading:
-                    return broad(f"Named at conftest time by {loading}: {path}")
+                    broad.append(f"Named at conftest time by {loading}: {path}")
             if first:
                 found = _importers(
                     path,
@@ -726,15 +755,16 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
     changed.sort()
     own: list[str] = []
     # A change with dependents only the full run reaches gets its first laned
-    # dependent first, ahead of the PR's own files, so a cut alone cannot send
-    # the plan broad (see the check below); sampled ones count toward the 8.
+    # dependent first, ahead of the PR's own files, so a cut alone cannot leave
+    # it with nothing laned (see the check below); sampled ones count toward
+    # the 8.
     led = 0
     for e in samples:
         lead = next((f for f in e["sample"] if laned(f)), None)
         sampled = e["sampling"] and lead not in changed  # the PR's own file is not
         if e["blocked"] and lead and lead not in own and len(own) < LIGHT_FILE_CAP:
             if sampled and led >= IMPORTER_CAP:
-                continue  # the 8 sampled files are spent: the check below goes broad
+                continue  # the 8 sampled files are spent: the check below notes it
             own.append(lead)
             led += sampled
     own += [f for f in changed if f not in own][: LIGHT_FILE_CAP - len(own)]
@@ -755,7 +785,7 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
         if e["blocked"] and not e["in_ci"]:
             if not any(laned(f) for f in e["sample"] if f in own):
                 blocked = shorten(e["blocked"], 3)
-                return broad(
+                broad.append(
                     f"Only the full run reaches the laned dependents of {e['path']}: "
                     + blocked
                 )
@@ -799,6 +829,11 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
     if cut or False in dropped:
         unrun = f", not running the PR's own {shorten(cut, 5)}" if cut else ""
         notes.insert(0, f"cut to {LIGHT_FILE_CAP} test files{unrun}")
+    # First what the full run once covered on the PR (TASK-43230), capped.
+    held = [f"broad input: {reason}" for reason in broad[:BROAD_NOTES]]
+    if len(broad) > BROAD_NOTES:
+        held.append(f"... and {len(broad) - BROAD_NOTES} more broad inputs")
+    notes = [*held, *notes]
     if len(notes) > 10:
         notes = [*notes[:10], f"... and {len(notes) - 10} more notes"]
     whole: set[str] = set()
@@ -850,6 +885,74 @@ def changed_paths(base: str, head: str) -> list[tuple[str, str]]:
     return list(zip(fields[::2], fields[1::2], strict=True))
 
 
+def _jobs_by_line(lines: list[str]) -> list[str]:
+    """The job each line of a workflow belongs to, as `_lanes` splits the file:
+    the last two-space-indented key under `jobs:`, or "" outside the jobs."""
+    owners: list[str] = []
+    job, in_jobs = "", False
+    for line in lines:
+        if line[:1] not in ("", " ", "\t", "#"):  # a top-level key
+            in_jobs, job = bool(re.match(r"jobs:[ \t]*(?:#.*)?$", line)), ""
+        elif in_jobs:
+            key = re.match(r"  ([A-Za-z0-9_-]+):[ \t]*(?:#.*)?$", line)
+            if key:
+                job = key.group(1)
+        owners.append(job)
+    return owners
+
+
+def edited_jobs(base: str, head: str, path: str = LANE_WORKFLOW) -> set[str]:
+    """The jobs of the workflow at `path` whose lines the change adds, removes
+    or rewrites: each side of every `-U0` hunk is read in its own version of the
+    file. Raises when either version or the diff cannot be read."""
+    # A hook's GIT_DIR would point at another repository (see `tracked`).
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], check=True, capture_output=True, env=env
+        ).stdout.decode("utf-8")
+
+    # Split on "\n" only, as git numbers lines (splitlines also breaks on \x85).
+    sides = [
+        _jobs_by_line(git("show", f"{ref}:{path}").split("\n")) for ref in (base, head)
+    ]
+    diff = git(
+        "diff", "--no-ext-diff", "--no-color", "--no-renames", "-U0", base, head, "--", path
+    )
+    edited: set[str] = set()
+    for hunk in re.finditer(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff):
+        for owners, start, count in (
+            (sides[0], hunk.group(1), hunk.group(2)),
+            (sides[1], hunk.group(3), hunk.group(4)),
+        ):
+            first = int(start)
+            for number in range(first, first + int(count or 1)):
+                edited.add(owners[number - 1])  # an IndexError fails safe in ui_lane
+    return edited
+
+
+def ui_lane(changes: list[tuple[str, str]], base: str, head: str) -> tuple[bool, str]:
+    """Whether a light dev PR also runs the UI Fast Lane, and why (TASK-43230).
+
+    Fails safe: an empty change range, or anything the detection cannot read,
+    runs the lane.
+    """
+    try:
+        if not changes:
+            return True, "No trustworthy change range"
+        sources = sorted(p for _, p in changes if p.startswith(UI_SOURCE_PREFIXES))
+        if sources:
+            more = f", ... and {len(sources) - 3} more" if len(sources) > 3 else ""
+            return True, "UI source: " + ", ".join(sources[:3]) + more
+        if any(path == LANE_WORKFLOW for _, path in changes):
+            if UI_LANE_JOB in edited_jobs(base, head):
+                return True, f"An edit inside {UI_LANE_JOB} in {LANE_WORKFLOW}"
+        return False, "No UI source change"
+    except Exception as error:  # fail safe: never skip the lane on a guess
+        return True, f"UI change detection failed ({type(error).__name__}: {error})"
+
+
 def main() -> None:
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     kind = os.environ["GITHUB_EVENT_NAME"]
@@ -873,6 +976,8 @@ def main() -> None:
         "targets": BASE_TESTS,
         "reason": "Broad policy or release/manual event",
     }
+    # The full tier runs the UI lane anyway; `ui` adds it to the light tier.
+    ui, ui_reason = False, "Not a light dev PR"
     if light and kind == "push":
         # PR qualification already covers the diff; this checks the merged tree.
         # Activation requires protected dev with PR-only updates (ADR-366).
@@ -880,14 +985,18 @@ def main() -> None:
     elif light:
         base = pr.get("base", {}).get("sha") if pr else event.get("before")
         head = os.environ["GITHUB_SHA"]
-        plan = select_changes(changed_paths(base or "", head), Path.cwd())
+        changes = changed_paths(base or "", head)
+        plan = select_changes(changes, Path.cwd())
+        ui, ui_reason = ui_lane(changes, base, head)
     plan["light"] = light and not plan["full"]
+    plan["ui"] = ui and plan["light"]
+    plan["ui_reason"] = ui_reason
     if nightly:
         # Qualify every smoke selection before opt-in and keep it qualified nightly.
         plan["light"] = True
         plan["targets"] = sorted(set(BASE_TESTS).union(*SUBSYSTEM_TESTS.values()))
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        for key in ("full", "light", "targets"):
+        for key in ("full", "light", "ui", "targets"):
             output.write(f"{key}={json.dumps(plan[key], separators=(',', ':'))}\n")
     print(json.dumps(plan, indent=2))
 
