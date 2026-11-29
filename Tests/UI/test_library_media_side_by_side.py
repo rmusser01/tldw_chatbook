@@ -678,8 +678,10 @@ async def test_compact_media_empty_page_landing_survives_a_queued_grip_focus(
             host, pilot
         )
         reset = screen._media_controller._reset_library_media_reader_to_no_selection
+        parkings: list[str] = []
 
         def reset_then_park_on_grip() -> None:
+            parkings.append("reset")
             reset()
             grip = screen.query_one("#library-browse-library-grip")
             screen.set_focus(grip)
@@ -702,6 +704,8 @@ async def test_compact_media_empty_page_landing_survives_a_queued_grip_focus(
                 f"The emptied page did not land on Import: {screen.focused!r}."
             ),
         )
+        # TASK-41765: without the parking this test reproduces nothing.
+        assert parkings, "The patched Reader reset never ran."
         await pilot.pause(0.5)
         assert getattr(screen.focused, "id", None) == "library-media-empty-import"
 
