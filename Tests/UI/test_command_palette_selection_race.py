@@ -678,8 +678,18 @@ async def test_choosing_a_command_still_closes_the_palette_and_runs_it(
 
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile
-@pytest.mark.parametrize("first", ["click", "escape"])
-async def test_the_real_app_keeps_its_screen_and_still_navigates(first: str) -> None:
+@pytest.mark.parametrize(
+    "opener, first",
+    [
+        ("action_command_palette", "click"),
+        ("action_command_palette", "escape"),
+        # The palette's own "Theme" command opens Textual's theme search.
+        ("action_change_theme", "click"),
+    ],
+)
+async def test_the_real_app_keeps_its_screen_and_still_navigates(
+    opener: str, first: str
+) -> None:
     """The reported journey: Research, Ctrl+P, two fast dismissals, then a tab."""
 
     async def until(predicate: Callable[[], bool], what: str) -> None:
@@ -696,8 +706,13 @@ async def test_the_real_app_keeps_its_screen_and_still_navigates(first: str) -> 
             lambda: type(app.screen).__name__ == "ResearchScreen", "Research opens"
         )
         research = app.screen
-        app.action_command_palette()
-        await until(lambda: bool(app.screen.query(CommandList)), "the palette opens")
+        getattr(app, opener)()
+        await until(
+            lambda: any(
+                options.option_count for options in app.screen.query(CommandList)
+            ),
+            "the palette opens and offers its commands",
+        )
 
         await dismiss_twice(app, pilot, first, "click", busy_between=first == "escape")
         assert app.screen is research

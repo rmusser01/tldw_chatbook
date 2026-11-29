@@ -838,6 +838,18 @@ class TldwCli(
         if self.use_command_palette and not StableCommandPalette.is_open(self):
             self.push_screen(StableCommandPalette(id="--command-palette"))
 
+    def search_themes(self) -> None:
+        """Open Textual's theme search in the stable palette (TASK-43106)."""
+        from textual.theme import ThemeProvider as TextualThemeProvider
+
+        from .UI.stable_command_palette import StableCommandPalette
+
+        self.push_screen(
+            StableCommandPalette(
+                providers=[TextualThemeProvider], placeholder="Search for themes…"
+            )
+        )
+
     @property
     def current_runtime_backend(self) -> str:
         return self._runtime_policy_projection_snapshot[0]

@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-29 18:50'
-updated_date: '2026-11-29 19:15'
+updated_date: '2026-11-29 20:31'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -41,6 +41,7 @@ The app's palette is `StableCommandPalette`, which overrides only the keyboard s
 4. Pin what must keep working: a single dismissal, choosing a command, and a command that opens another screen.
 5. AC#3: survey every modal class by its method resolution order for a `dismiss` that does not go through the mixin's guard, and say which of those close on a click outside.
 6. Covering tests, preflight, live check.
+7. Round 1b (ruling): the theme search that the palette's "Theme" command opens is Textual's stock palette with the same fault. Route `App.search_themes` through `StableCommandPalette` if one small override does it; red first in the real-app journey.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -56,9 +57,11 @@ The app's palette is `StableCommandPalette`, which overrides only the keyboard s
 
 **Live check**, 235x60, scratch profile, Research open, Ctrl+P, text typed, two SGR clicks in one write. Dev: the window goes blank (0 non-blank rows) and the next F4 ends the app with `ScreenStackError` (its scratch log), so dev does crash on the next navigation. Branch: Research stays after one click, two clicks, Escape plus click and Escape twice, and F4 then opens Settings.
 
-**AC#3: the other click-outside dialogs do not have the fault.** A method-resolution survey of every modal class under `tldw_chatbook` found 224. 140 take `SafeModalDismissMixin`, whose `on_click` is the only code that closes a dialog of ours on a click outside (137 declare a content box; the image viewer closes on any click through the same guarded request), and whose `dismiss` already refuses when the dialog is not on top. `ConfirmationDialog` under two queued clicks outside keeps the screen under it. The other 84 are plain `ModalScreen`s (the palette among them). None of the other 83 closes on a click outside; their only mouse handler, `ChatbookTemplatesWindow.on_click`, selects a card. They use Textual's unguarded `dismiss`, so a second Escape action or button press on them is not protected. One exception outside our classes: Textual's own theme search (Ctrl+P, "Theme", `App.search_themes`) pushes the stock `CommandPalette` and does have the fault (two queued clicks leave the default screen). It is proposed as a follow-up, as are the 83 plain dialogs, `_PrivateGGUFFileOpen.dismiss` (it calls `Screen.dismiss` directly and so skips the mixin's guard), and the double Enter below.
+**AC#3: the other click-outside dialogs do not have the fault.** A method-resolution survey of every modal class under `tldw_chatbook` found 224. 140 take `SafeModalDismissMixin`, whose `on_click` is the only code that closes a dialog of ours on a click outside (137 declare a content box; the image viewer closes on any click through the same guarded request), and whose `dismiss` already refuses when the dialog is not on top. `ConfirmationDialog` under two queued clicks outside keeps the screen under it. The other 84 are plain `ModalScreen`s (the palette among them). None of the other 83 closes on a click outside; their only mouse handler, `ChatbookTemplatesWindow.on_click`, selects a card. They use Textual's unguarded `dismiss`, so a second Escape action or button press on them is not protected. One exception outside our classes was Textual's own theme search (Ctrl+P, "Theme", `App.search_themes`), which pushes the stock `CommandPalette` and had the fault; fixed in round 1b below. The 83 plain dialogs, `_PrivateGGUFFileOpen.dismiss` (it calls `Screen.dismiss` directly and so skips the mixin's guard) and the double Enter below are proposed as follow-ups.
 
 **Seen, not changed.** Enter twice in one batch runs the chosen command twice: the palette still handles the second Enter after the first closed it. Before the fix it also closed the screen under it; that part is gone.
 
-**Files.** `tldw_chatbook/UI/stable_command_palette.py`, `Tests/UI/test_command_palette_selection_race.py`. The test file runs on no PR lane; whole-file lane entry requested from the coordinator.
+**Round 1b: the theme search.** `TldwCli.search_themes` opens Textual's own theme provider in `StableCommandPalette`, so the palette's "Theme" command closes safely too. Red first: `test_the_real_app_keeps_its_screen_and_still_navigates[action_change_theme-click]` left the default screen where Research is asserted (1 failed, 2 passed), and passes with the override. `App.search_commands`, the only other place Textual pushes the stock palette, has no caller in the app.
+
+**Files.** `tldw_chatbook/UI/stable_command_palette.py`, `tldw_chatbook/app.py`, `Tests/UI/test_command_palette_selection_race.py`. The test file runs on no PR lane; whole-file lane entry requested from the coordinator.
 <!-- SECTION:NOTES:END -->
