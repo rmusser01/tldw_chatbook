@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-28 14:35'
-updated_date: '2026-11-28 16:20'
+updated_date: '2026-11-29 23:30'
 labels:
   - ci
 dependencies:
@@ -29,9 +29,9 @@ On 2026-11-28 this happened to PR #3799 (TASK-42659, four files). Marked ready f
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 A dev pull request is planned from the files it changes itself, however far behind `dev` its branch is: a file only `dev` changed appears in neither the plan's reason nor its targets
-- [x] #2 A pull request that itself changes a full-run path still gets the full run, behind `dev` or not
+- [x] #2 A pull request that itself changes a full-run path still gets that path's treatment, behind `dev` or not: since TASK-43230 a `broad input` note and warning on the light tier (it was the full run when this task was written)
 - [x] #3 The preflight job computes the plan from the commits its checkout already has, without fetching another one
-- [x] #4 A tested commit that is not GitHub's test merge of two commits selects the full run instead of guessing a range
+- [x] #4 A tested commit that is not GitHub's test merge of two commits is planned as an untrusted range instead of guessing one: since TASK-43230 the smoke set and the UI lane with a `broad input` note (it was the full run when this task was written)
 - [x] #5 The merged-tree smoke of a dev push, and every event the selector never lightened, behave as before
 - [x] #6 This task records how often the recorded base changed a plan over recent pull-request runs, and how that was measured
 - [x] #7 `scripts/ci/README.md` and the existing stale-base lessons describe the range the selector uses and why
@@ -133,4 +133,10 @@ The per-run table and the scripts are kept outside the repository, with the sess
 Not done: ADR-366 is not edited, because no rule in it changes. The README now holds the range.
 
 Files: `scripts/ci/tier_policy.py`, `Tests/CI/test_tiered_ci.py`, `scripts/ci/README.md`, `backlog/docs/lessons-testing-evidence.md`.
+**Rebased onto TASK-43230 (2026-11-29).** #3837 made a dev PR's plan never full: the former broad reasons are `broad input` notes and warnings, the UI Fast Lane is added for UI source, and an empty change range runs the smoke set and the UI lane. This task's range still matters there, and more: a stale range would note `dev`'s files as broad inputs, run their tests and add the UI lane for `dev`'s UI changes. On the rebase:
+- The range feeds `ui_lane` too (its `edited_jobs` and `project_dependencies_changed` read the same two commits).
+- The non-merge guard is no longer a full run. It plans the untrusted range as an empty one (`select_changes([], ..., untrusted=...)`): the smoke set, the UI lane and a `broad input` note naming the commit.
+- The tests that asserted the full run now assert the note. A new test pins that the recorded base would add the UI lane for `dev`'s UI change and the PR's own range does not.
+
+The measurements above are unchanged; they describe the selector before TASK-43230.
 <!-- SECTION:NOTES:END -->
