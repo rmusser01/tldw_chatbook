@@ -2012,12 +2012,18 @@ median without its first open, which pays the one-off costs. The argument
 A move must run these rows, as the same order-swapped pair, when it touches
 the row-open path: `handle_library_media_row`, the detail load
 (`_refresh_library_media_detail`) and its arrival projection, the viewer or
-its content body, the reader layout, or the exit back to the list. §26's
-teardown probe and the rail rows never press a media row, so a move judged on
-them alone leaves this path untimed (that is how TASK-36952.3.3 and .3.6
-moved it). Judge it like the rest of the table: `mnt`, `wrcmp`, `recmp` and
-`full` are the verdict, `paint` is the context, and `full` reads 0 here
-because a row open paints by partial update.
+its content body, or the reader layout. **They do not time the exit back to
+the list:** `_exit_library_media_viewer` runs between two opens, outside
+every column. §26's teardown probe and the rail rows never press a media row,
+so a move judged on them alone leaves this path untimed (that is how
+TASK-36952.3.3 and .3.6 moved it). Judge it like the rest of the table:
+`mnt`, `wrcmp`, `recmp` and `full` are the verdict, `paint` is the context
+(about 3 ms of it is the probe's own check), and `full` reads 0 here because
+a row open paints by partial update.
+
+The probe runs in the test suite's sandbox profile, set up before any app
+import, and refuses to start if a profile path resolves outside it. The
+command above therefore never opens the caller's own profile.
 
 **Run it as a PAIR on the same machine, and run the pair TWICE with the tree
 order swapped** (added at the wave-6 close, §21, which was the first close to
