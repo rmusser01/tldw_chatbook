@@ -222,6 +222,7 @@ def locked_durable_commit(store, callback, acceptance, owned=None):
     after its acceptance ended (a cancelled chat start), releases it here.
     """
     from .console_dispatch_repository import (
+        dispatch_reservation_owned,
         end_dispatch_lock_reservation,
         reserve_dispatch_lock,
     )
@@ -237,7 +238,7 @@ def locked_durable_commit(store, callback, acceptance, owned=None):
         return result
     finally:
         # Never a lock an earlier save of this turn still holds (reserved False).
-        if reserved and not (committed and (owned is None or owned())):
+        if reserved and not (committed and dispatch_reservation_owned(owned)):
             end_dispatch_lock_reservation(store, reply_id)
 
 
