@@ -112,6 +112,10 @@ ALLOWED_CONSTRUCT_IMPORTS: frozenset[str] = frozenset(
         # Video generation store wiring. generated_media_lifetime is
         # video_store's module-level backup participant; Media_Generation
         # holds the config machinery Video_Generation.config is built on.
+        # config_machinery imports keyring at module level (the package's only
+        # such import): with jaraco and more_itertools, 19 of the 26
+        # third-party modules a warm construct newly loads, about 6 ms. Only
+        # keyring_get uses it.
         "tldw_chatbook.Backup_Recovery.generated_media_lifetime",
         "tldw_chatbook.Media_Generation",
         "tldw_chatbook.Media_Generation.config_machinery",
