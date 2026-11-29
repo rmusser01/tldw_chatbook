@@ -91,21 +91,26 @@ def read_emergency_stop(path: Path) -> EmergencyStopState:
                 f"emergency-stop read failed ({type(exc).__name__}); failing SAFE to stopped"
             )
         return EmergencyStopState(active=True, reason="stop state unreadable")
+    # Any parse failure holds with a fixed reason: a ValueError, and a
+    # RecursionError from deeply nested brackets, which is not a ValueError
+    # and used to escape this reader (TASK-33620.1.1). The error type only:
+    # never the file's content.
     try:
         raw = json.loads(text)
         if not isinstance(raw, dict):
             raise ValueError("not an object")
-    except ValueError as exc:
+        state = EmergencyStopState(
+            active=bool(raw.get("active", False)),
+            reason=str(raw.get("reason", "") or ""),
+        )
+    except Exception as exc:  # noqa: BLE001 -- never raises (AC#4)
         if _first_read_failure(path, "corrupt", exc):
             logger.warning(
-                f"emergency-stop file corrupt ({exc!r}); failing SAFE to stopped"
+                f"emergency-stop file corrupt ({type(exc).__name__}); failing SAFE to stopped"
             )
         return EmergencyStopState(active=True, reason="stop state corrupt")
     _read_succeeded()
-    return EmergencyStopState(
-        active=bool(raw.get("active", False)),
-        reason=str(raw.get("reason", "") or ""),
-    )
+    return state
 
 
 #: TASK-33620.1.12: the reason a hold carries when the stop's state could not
