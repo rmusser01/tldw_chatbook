@@ -26,27 +26,42 @@ on:
       - "tldw_chatbook/Agents/hooks_v2/**"
       - "Tests/Plugins/**"
       - "Tests/Agents/test_hooks_v2_*.py"
-      # TASK-43046: every test file the job runs below, and every Tests module
-      # its own steps import, must start this workflow when it changes
+      # TASK-43046: every test file the job runs below, every conftest.py
+      # pytest loads for them, every Tests module its own steps import, and
+      # the pyproject.toml the job installs from and configures pytest with
+      # must start this workflow when it changes
       # (Tests/CI/test_plugin_qualification_workflow.py fails otherwise).
+      # Tests/conftest.py holds the private-path setup the Windows leg runs
+      # under. Of dev's 614 first-parent commits from 2026-10-17 through
+      # ad116fca2a, this filter matches 72; before TASK-43046 it matched 38.
       - "Tests/Performance/test_app_startup_performance.py"
       - "Tests/DB/test_private_sqlite_inventory.py"
       - "Tests/Agents/test_run_hooks.py"
+      - "Tests/conftest.py"
+      - "Tests/Agents/conftest.py"
+      - "Tests/Performance/conftest.py"
       - "Tests/windows_private_fixture_runner.py"
       - "Tests/network_guard.py"
       - "Tests/real_profile_guard.py"
+      - "pyproject.toml"
       # The code behind those three tests' platform-specific assertions, which
       # no other PR lane runs on Windows or macOS. #3711 changed
       # Tool_Packs/receipt_store.py, made Tool Pack composition succeed on
       # Windows, and the startup test went red there for six days unseen.
+      # The receipt store, private_sqlite.py and run_hooks.py reach Windows
+      # through Utils/platform_files.py (which loads windows_files.py there)
+      # and file_durability.py, so those are listed too.
       # Not app.py or app_service_wiring.py: the Tool Pack composition there
-      # has no platform branch, and app.py alone changes on about one dev
-      # merge in twenty. Not the Chat/MCP/DB modules the plugin tests also
-      # import, and not the whole tree the SQLite inventory scans: listing
-      # those would start this three-OS job on most PRs.
+      # has no platform branch, and they would add 17 and 7 runs in that
+      # window. Not the Chat/MCP/DB modules the plugin tests also import, and
+      # not the whole tree the SQLite inventory scans: listing those would
+      # start this three-OS job on most PRs.
       - "tldw_chatbook/Tool_Packs/**"
       - "tldw_chatbook/DB/private_sqlite.py"
       - "tldw_chatbook/Agents/run_hooks.py"
+      - "tldw_chatbook/Utils/platform_files.py"
+      - "tldw_chatbook/Utils/windows_files.py"
+      - "tldw_chatbook/Utils/file_durability.py"
       - ".github/workflows/plugin-qualification.yml"
 
 permissions:

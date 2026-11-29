@@ -23,19 +23,52 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/plugin-qualification.yml"
 QUALIFY_STEP = "Exercise explicit lifecycle and regression boundaries"
 
+#: Each of these modules picks its Windows implementation at import time:
+#: platform_files loads windows_files when ``os.name == "nt"``.
+_NATIVE_FILES = (
+    "tldw_chatbook/Utils/platform_files.py",
+    "tldw_chatbook/Utils/windows_files.py",
+)
+
 #: For each listed test outside the plugin and hooks trees, files holding the
 #: code behind its platform-specific assertions. Each must start the workflow.
 #: TASK-43010: #3711 changed receipt_store.py, made Tool Pack composition
 #: succeed on Windows, and the startup test's Windows oracle went red unseen.
+#: The receipt store's Windows directory barrier goes through file_durability
+#: and platform_files; private_sqlite and run_hooks import platform_files.
 _PLATFORM_CODE_BEHIND = {
     "Tests/Performance/test_app_startup_performance.py": (
         "tldw_chatbook/Tool_Packs/receipt_store.py",
+        "tldw_chatbook/Utils/file_durability.py",
+        *_NATIVE_FILES,
     ),
     "Tests/DB/test_private_sqlite_inventory.py": (
         "tldw_chatbook/DB/private_sqlite.py",
+        *_NATIVE_FILES,
     ),
-    "Tests/Agents/test_run_hooks.py": ("tldw_chatbook/Agents/run_hooks.py",),
+    "Tests/Agents/test_run_hooks.py": (
+        "tldw_chatbook/Agents/run_hooks.py",
+        *_NATIVE_FILES,
+    ),
 }
+
+#: Modules the listed tests import that stay out of the filter on purpose
+#: (the workflow's paths comment says why; change both together).
+_LEFT_OUT = (
+    "tldw_chatbook/app.py",
+    "tldw_chatbook/app_service_wiring.py",
+    "tldw_chatbook/MCP/permission_store.py",
+    "tldw_chatbook/DB/ChaChaNotes_DB.py",
+    "tldw_chatbook/Chat/Chat_Functions.py",
+)
+
+#: pytest options in the job's argv whose value is the next argument (``-p``
+#: is read separately: its value is a plugin module the guard checks). Any
+#: other option must carry its value after ``=``; a separate value of an
+#: option missing here is refused as an unknown argument, never skipped.
+#: ``-c`` and ``--rootdir`` stay out: they change which config and conftest
+#: files pytest reads, which this guard would then have to follow.
+_VALUE_OPTIONS = frozenset({"-k", "-m", "-o", "--deselect", "--ignore"})
 
 
 def _workflow() -> dict:
@@ -53,7 +86,13 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
     translated = []
     index = 0
     while index < len(pattern):
-        if pattern.startswith("**", index):
+        if pattern.startswith("**/", index) and (
+            index == 0 or pattern[index - 1] == "/"
+        ):
+            # A whole-segment ``**/`` also matches zero directories.
+            translated.append("(?:.*/)?")
+            index += 3
+        elif pattern.startswith("**", index):
             translated.append(".*")
             index += 2
         elif pattern[index] == "*":
@@ -92,16 +131,59 @@ def _argv_node(tree: ast.Module) -> ast.Assign:
     )
 
 
+def _argv_inputs(argv: list[str]) -> tuple[list[str], list[str]]:
+    """Split a pytest argv into the files it names and the arguments refused.
+
+    A node id counts as its file. A directory, or anything else that is not
+    an option and not a ``.py`` file, is refused: the guard cannot tell
+    which files it would collect.
+    """
+    files: list[str] = []
+    refused: list[str] = []
+    args = iter(argv[1:])
+    for arg in args:
+        if arg == "-p":
+            plugin = next(args, "")
+        elif arg.startswith("-p") and not arg.startswith("--"):
+            plugin = arg[2:]  # pytest also takes ``-pNAME``
+        elif arg in _VALUE_OPTIONS:
+            next(args, "")
+            continue
+        elif arg.startswith("-"):
+            continue
+        else:
+            path = arg.split("::", 1)[0]
+            if path.endswith(".py"):
+                files.append(path)
+            else:
+                refused.append(arg)
+            continue
+        if not plugin.startswith("no:"):
+            files.append(plugin.replace(".", "/") + ".py")
+    return files, refused
+
+
+def _qualify_argv(workflow: dict) -> list[str]:
+    return ast.literal_eval(_argv_node(ast.parse(_qualify_source(workflow))).value)
+
+
 def _qualified_test_files(workflow: dict) -> list[str]:
     """Test files and ``-p`` plugin modules the qualification step hands pytest."""
-    argv = ast.literal_eval(_argv_node(ast.parse(_qualify_source(workflow))).value)
-    files = [arg for arg in argv[1:] if arg.endswith(".py")]
-    files += [
-        argv[index + 1].replace(".", "/") + ".py"
-        for index, arg in enumerate(argv)
-        if arg == "-p"
-    ]
-    return files
+    return _argv_inputs(_qualify_argv(workflow))[0]
+
+
+def _conftest_chain(test_files: list[str]) -> set[str]:
+    """``conftest.py`` files pytest loads for these tests, up to the root."""
+    found = set()
+    for test_file in test_files:
+        directory = (ROOT / test_file).parent
+        while True:
+            if (directory / "conftest.py").is_file():
+                found.add((directory / "conftest.py").relative_to(ROOT).as_posix())
+            if directory == ROOT or ROOT not in directory.parents:
+                break
+            directory = directory.parent
+    return found
 
 
 def _step_test_imports(workflow: dict) -> set[str]:
@@ -143,17 +225,61 @@ def test_paths_glob_translation_keeps_github_segment_rules():
     assert not _starts_workflow(
         "Tests/Agents/test_run_hooks_py", ["Tests/Agents/test_run_hooks.py"]
     )
+    # A whole-segment ``**/`` matches zero or more directories, as GitHub's does.
+    assert _starts_workflow("a/b.py", ["a/**/b.py"])
+    assert _starts_workflow("a/x/y/b.py", ["a/**/b.py"])
+    assert not _starts_workflow("ab.py", ["a/**/b.py"])
+    assert _starts_workflow("b.py", ["**/b.py"])
+    assert _starts_workflow("x/b.py", ["**/b.py"])
+    assert not _starts_workflow("xb.py", ["**/b.py"])
 
 
 def test_paths_filter_uses_only_globs_the_guard_understands():
-    # ``?``, ``+``, ``[]`` and ``!`` mean something else to GitHub; refuse them
-    # rather than let the guard below match them wrongly.
+    # ``?``, ``+``, ``[]``, ``!`` and a backslash escape mean something else to
+    # GitHub; refuse them rather than let the guard below match them wrongly.
     unsupported = [
         pattern
         for pattern in _paths_filter(_workflow())
-        if re.search(r"[?+\[\]!]", pattern)
+        if re.search(r"[?+\[\]!\\]", pattern)
     ]
     assert unsupported == []
+
+
+def test_argv_parsing_counts_node_ids_and_refuses_what_it_cannot_check():
+    files, refused = _argv_inputs(
+        [
+            "pytest",
+            "Tests/Tool_Packs/test_receipt_store.py::test_x",
+            "Tests/Tool_Packs",
+            "-p",
+            "Tests.Plugins.platform_support",
+            "-p",
+            "no:cacheprovider",
+            "-pTests.Plugins.attached_plugin",
+            "-k",
+            "windows and not slow",
+            "-q",
+            "--junitxml=out.xml",
+            # Not in _VALUE_OPTIONS, so its value is refused, not skipped.
+            "-W",
+            "error",
+        ]
+    )
+    assert files == [
+        "Tests/Tool_Packs/test_receipt_store.py",
+        "Tests/Plugins/platform_support.py",
+        "Tests/Plugins/attached_plugin.py",
+    ]
+    assert refused == ["Tests/Tool_Packs", "error"]
+
+
+def test_qualified_argv_names_only_files_the_guard_can_check():
+    refused = _argv_inputs(_qualify_argv(_workflow()))[1]
+    assert refused == [], (
+        "list test files or node ids in the job's argv, not directories or "
+        "other arguments, so the paths guard can check them (an option that "
+        "takes a separate value belongs in _VALUE_OPTIONS): " + ", ".join(refused)
+    )
 
 
 def test_every_qualified_test_file_starts_the_workflow():
@@ -188,18 +314,61 @@ def test_every_tests_module_the_steps_import_starts_the_workflow():
     )
 
 
+def test_every_conftest_pytest_loads_for_the_listed_tests_starts_the_workflow():
+    workflow = _workflow()
+    conftests = _conftest_chain(_qualified_test_files(workflow))
+    assert "Tests/conftest.py" in conftests
+    patterns = _paths_filter(workflow)
+    uncovered = sorted(
+        path for path in conftests if not _starts_workflow(path, patterns)
+    )
+    assert uncovered == [], (
+        "pytest loads these conftest.py files for the qualified tests; add them "
+        "to pull_request.paths: " + ", ".join(uncovered)
+    )
+
+
+def test_the_file_the_job_installs_from_starts_the_workflow():
+    workflow = _workflow()
+    installs = [
+        step["run"]
+        for step in workflow["jobs"]["qualify"]["steps"]
+        if "pip install" in step.get("run", "")
+    ]
+    # pyproject.toml declares the install and holds the pytest configuration.
+    # If the job starts installing from another file, list that file too.
+    assert installs == ['python -m pip install -e ".[dev]"']
+    assert _starts_workflow("pyproject.toml", _paths_filter(workflow)), (
+        "add pyproject.toml to pull_request.paths: the job installs from it"
+    )
+
+
 def test_platform_code_behind_listed_tests_starts_the_workflow():
     workflow = _workflow()
     files = _qualified_test_files(workflow)
     patterns = _paths_filter(workflow)
-    for test_file, code_paths in _PLATFORM_CODE_BEHIND.items():
-        assert test_file in files
-        for code_path in code_paths:
-            assert (ROOT / code_path).is_file(), code_path
-            assert _starts_workflow(code_path, patterns), (test_file, code_path)
-    # Negative control on the real filter: the matcher can say no. The
-    # workflow's paths comment says why app.py stays out; change both together.
-    assert not _starts_workflow("tldw_chatbook/app.py", patterns)
+    assert sorted(set(_PLATFORM_CODE_BEHIND) - set(files)) == []
+    pinned = sorted(
+        {path for paths in _PLATFORM_CODE_BEHIND.values() for path in paths}
+    )
+    assert [path for path in pinned if not (ROOT / path).is_file()] == []
+    uncovered = [path for path in pinned if not _starts_workflow(path, patterns)]
+    assert uncovered == [], (
+        "the code behind the listed tests' platform assertions changes without "
+        "starting the workflow; add it to pull_request.paths: " + ", ".join(uncovered)
+    )
+
+
+def test_modules_left_out_on_purpose_do_not_start_the_workflow():
+    # Negative control on the real filter: the matcher can say no, and the
+    # filter stays narrow.
+    patterns = _paths_filter(_workflow())
+    assert [path for path in _LEFT_OUT if not (ROOT / path).is_file()] == []
+    started = [path for path in _LEFT_OUT if _starts_workflow(path, patterns)]
+    assert started == [], (
+        "these shared modules would start the three-OS job on most PRs; the "
+        "workflow's paths comment says why they stay out: " + ", ".join(started)
+    )
 
 
 @pytest.mark.asyncio

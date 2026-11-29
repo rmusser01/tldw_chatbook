@@ -23,7 +23,7 @@ references:
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-"Managed plugin qualification" (`.github/workflows/plugin-qualification.yml`) is the only pull-request workflow that runs its test list on Windows and macOS. Its `pull_request.paths` filter listed plugin, hooks and backup files only. Three files in its pytest list were outside it (`Tests/Performance/test_app_startup_performance.py`, `Tests/DB/test_private_sqlite_inventory.py`, `Tests/Agents/test_run_hooks.py`), and so was the code behind their platform-specific assertions. PR #3711 (merged 2026-11-22) changed `tldw_chatbook/Tool_Packs/receipt_store.py`, which made Tool Pack composition succeed on Windows, and never ran the workflow. The startup test's Windows leg then stayed red for six days on unrelated PRs (TASK-43010). PR #3822 fixes that test but cannot run the workflow either: its own CI was checked with a `workflow_dispatch` run. The filter should start the workflow when the tests it runs, or the code behind their platform assertions, change, and a test should keep it that way.
+"Managed plugin qualification" (`.github/workflows/plugin-qualification.yml`) runs its pytest list on ubuntu, macOS and Windows. No other pull-request lane runs the three non-plugin tests in that list on Windows or macOS. Its `pull_request.paths` filter listed plugin, hooks and backup files only. Three files in its pytest list were outside it (`Tests/Performance/test_app_startup_performance.py`, `Tests/DB/test_private_sqlite_inventory.py`, `Tests/Agents/test_run_hooks.py`), and so was the code behind their platform-specific assertions. PR #3711 (merged 2026-11-22) changed `tldw_chatbook/Tool_Packs/receipt_store.py`, which made Tool Pack composition succeed on Windows, and never ran the workflow. The startup test's Windows leg then stayed red for six days on unrelated PRs (TASK-43010). PR #3822 fixes that test but cannot run the workflow either: its own CI was checked with a `workflow_dispatch` run. The filter should start the workflow when the tests it runs, the files pytest loads for them, or the code behind their platform assertions change, and a test should keep it that way.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -34,6 +34,8 @@ references:
 - [x] #4 A CI test fails, naming the file, when a test file in the pytest list or a step-imported `Tests` module is not covered by `paths:`; the test is shown to fail on the old filter
 - [x] #5 The filter stays narrow: `tldw_chatbook/app.py` and the shared Chat/MCP/DB modules do not start it, and the workflow comment says why
 - [x] #6 This PR's own `pull_request` run starts the workflow, and the `Tests/CI` pins pass
+- [x] #7 A pull request that changes a `conftest.py` pytest loads for a listed test, `pyproject.toml`, or the platform modules the three tests reach Windows through (`Utils/platform_files.py`, `Utils/windows_files.py`, `Utils/file_durability.py`) starts the workflow, and a CI test fails, naming the file, when one is not covered
+- [x] #8 The guard fails on a pytest argument it cannot check (a directory, or an unknown option's separate value), and counts a node id as its file
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -43,35 +45,48 @@ references:
 2. Add to `paths:` the uncovered listed tests, the `Tests` modules the steps import, and the code behind the three foreign tests' platform assertions; record in a comment what stays out and why.
 3. In `Tests/CI/test_plugin_qualification_workflow.py`, add guards that derive the pytest list and step imports from the workflow and match them against `paths:` with GitHub's `*`/`**` rules. Pin the platform code in a table, plus a negative control. Check that the guards fail on dev's filter.
 4. Run `Tests/CI`, the keyring census and `scripts/preflight.sh`, then open a PR into dev and confirm its run starts the workflow.
+5. After the stand-in review of 13b371bde4: add the conftest chain, `pyproject.toml` and the platform modules under the receipt store, private_sqlite and run_hooks. Make the argv parser fail closed. Model `**/` as zero or more directories, collect every miss, and widen the negative control. Correct the claims and counts in the description, notes and PR.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 **Mapping.** The job hands pytest 22 test files plus the `-p Tests.Plugins.platform_support` plugin. Nineteen were already covered by `Tests/Plugins/**` and `Tests/Agents/test_hooks_v2_*.py`. The other three, and the code each exercises (AST imports, module names inside child-process code strings, `os.name`/`sys.platform` branches):
-- `Tests/Performance/test_app_startup_performance.py`: app startup through `app.py`/`app_service_wiring.py`, plus deferred citation, TTS and STTS paths. Its only platform-specific assertion is the Windows branch of `test_tool_pack_implementation_imports_only_in_deferred_worker`. That branch checks the result of `ToolPackService.compose`, which builds `ToolPackReceiptStore`; `receipt_store.py` holds the `os.name == "nt"` barrier #3711 changed. The test also imports all seven Tool_Packs implementation modules in the deferred worker.
-- `Tests/DB/test_private_sqlite_inventory.py`: `DB/private_sqlite.py` (its subject; five `os.name` checks), and an `rglob` census of every production `.py` file.
-- `Tests/Agents/test_run_hooks.py`: `Agents/run_hooks.py` (its subject; `sys.platform == "win32"` launch branches), which `test_hooks_v2_execution.py` also imports.
+- `Tests/Performance/test_app_startup_performance.py`: app startup through `app.py`/`app_service_wiring.py`, plus deferred citation, TTS and STTS paths. Its only platform-specific assertion is the Windows branch of `test_tool_pack_implementation_imports_only_in_deferred_worker`. That branch checks the result of `ToolPackService.compose`, which builds `ToolPackReceiptStore`; `receipt_store.py` holds the `os.name == "nt"` barrier #3711 changed. That barrier (`_fsync_directory`) imports `Utils/file_durability.py` and `Utils/platform_files.py` lazily, and `platform_files` loads `Utils/windows_files.py` when `os.name == "nt"`. The test also imports all seven Tool_Packs implementation modules in the deferred worker.
+- `Tests/DB/test_private_sqlite_inventory.py`: `DB/private_sqlite.py` (its subject; five `os.name` checks; imports `platform_files.os`), and an `rglob` census of every production `.py` file.
+- `Tests/Agents/test_run_hooks.py`: `Agents/run_hooks.py` (its subject; `sys.platform == "win32"` launch branches; imports `platform_files`), which `test_hooks_v2_execution.py` also imports.
 
-**Paths added (9).**
+**Paths added (16).**
 - The three tests above. #3822 edits the first and could not start the workflow.
-- `Tests/windows_private_fixture_runner.py`, `Tests/network_guard.py`, `Tests/real_profile_guard.py`: both Python steps import them before pytest starts (`user_fixture_default_owner` on Windows). They import no other `Tests` module.
-- `tldw_chatbook/Tool_Packs/**`, `tldw_chatbook/DB/private_sqlite.py`, `tldw_chatbook/Agents/run_hooks.py`: the code behind the three tests' platform assertions. No other pull-request workflow runs these tests on Windows or macOS. The only other macOS PR job (`derived-artifacts.yml`, "Managed plugin recovery UI") runs two `Tests/UI/test_plugins_browse.py` nodes, and `test.yml` no longer takes `pull_request`.
+- `Tests/conftest.py`, `Tests/Agents/conftest.py`, `Tests/Performance/conftest.py`: pytest loads them for the listed tests (`Tests/Plugins/conftest.py` was already covered). `Tests/conftest.py` holds the private-path setup the Windows leg runs under.
+- `Tests/windows_private_fixture_runner.py`, `Tests/network_guard.py`, `Tests/real_profile_guard.py`. The "Create private execution profile" step imports `windows_private_fixture_runner` (`user_fixture_default_owner`), and the qualify step imports all three, before pytest starts. "Record exact execution identity" imports none. They import no other `Tests` module.
+- `pyproject.toml`: the install step's `pip install -e ".[dev]"` and the pytest configuration.
+- `tldw_chatbook/Tool_Packs/**`, `tldw_chatbook/DB/private_sqlite.py`, `tldw_chatbook/Agents/run_hooks.py`, `tldw_chatbook/Utils/platform_files.py`, `tldw_chatbook/Utils/windows_files.py`, `tldw_chatbook/Utils/file_durability.py`: the code behind the three tests' platform assertions. No other pull-request lane runs these three tests on Windows or macOS. `derived-artifacts.yml` runs the SQLite inventory in two jobs on `CI_TEST_RUNNER` or ubuntu. Other PR workflows have Windows or macOS jobs (for example `task-2062-1-gguf-import-evidence.yml`, `eval-recovery-regressions.yml`, `voice-aec-wheels.yml`), but they run other tests. `tool-recovery.yml` lists `windows_files.py` but runs on ubuntu only.
 
 **Left out on purpose.**
-- `app.py` and `app_service_wiring.py`. The Tool Pack composition in `app_service_wiring.py` has no platform branch; its one `os.name` check builds the Terminal backend. Since 2026-10-16 they changed in 27 and 11 of dev's 613 first-parent commits.
-- The Chat, MCP, DB and Skills modules the plugin tests also import (shared with Console), and the production tree the SQLite census scans. Listing those would start this three-OS job on most PRs.
-- Transitive test helpers. The listed tests' imports pull in 59 more test files, 46 of them outside the filter, up to seven imports deep into the Console tests. TASK-40132's precedent listed only one test's direct helpers. The guard does not follow imports.
-- Cost: since 2026-10-16 the old filter matched 38 of dev's first-parent commits; the new paths add 18.
+- `app.py` and `app_service_wiring.py`. The Tool Pack composition in `app_service_wiring.py` has no platform branch; its one `os.name` check builds the Terminal backend.
+- The Chat, MCP, DB and Skills modules the plugin tests also import (shared with Console), and the production tree the SQLite census scans. Listing those would start this three-OS job on most PRs. The guard checks five of them: `app.py`, `app_service_wiring.py`, `MCP/permission_store.py`, `DB/ChaChaNotes_DB.py`, `Chat/Chat_Functions.py`.
+- Transitive test helpers. The listed tests' imports pull in 59 more test files, 46 of them outside the filter, up to seven imports deep into the Console tests. TASK-40132's precedent listed only one test's direct helpers. The guard does not follow imports, and it does not follow the conftests' own imports.
+
+**Cost** (dev's 614 first-parent commits from 2026-10-17 through ad116fca2a; counted with the guard's matcher):
+- The old filter matched 38 commits, this filter matches 72.
+- The first PR head added 18. The review's additions add 16 more: `Tests/conftest.py` 13, `pyproject.toml` 3, the platform modules 1 (`windows_files.py`), and the two subdirectory conftests 0. Some commits count under more than one.
+- Left out: `app.py` would add 17 and `app_service_wiring.py` 7.
+- An earlier count gave "since 2026-10-16, 613 commits"; that window is 623 commits, and these numbers are for 2026-10-17.
 
 **Guard** (`Tests/CI/test_plugin_qualification_workflow.py`, pure YAML/AST, no product import):
-- `_glob_regex` follows GitHub's `*` (one segment) and `**` rules, with its own unit test. A second test refuses `?`, `+`, `[]` and `!` in the filter, which GitHub reads differently.
-- Every `.py` file in the qualify step's `sys.argv`, and each `-p` module, must exist and match `paths:`; the message names what is missing.
-- Every `Tests` module imported by a `shell: python` step must exist and match.
-- `_PLATFORM_CODE_BEHIND` pins `receipt_store.py`, `private_sqlite.py` and `run_hooks.py` to their tests. A negative control checks that `app.py` does not match the real filter.
+- `_glob_regex` follows GitHub's `*` (one segment) and `**` rules. A whole-segment `**/` also matches zero directories. It has its own unit test. A second test refuses `?`, `+`, `[]`, `!` and backslash escapes in the filter, which GitHub reads differently.
+- `_argv_inputs` fails closed:
+  - A node id counts as its file, and `-p NAME` and `-pNAME` count as the plugin's file (`-p no:...` is skipped).
+  - Options in `_VALUE_OPTIONS` (`-k`, `-m`, `-o`, `--deselect`, `--ignore`) skip their value.
+  - Every other non-option argument that is not a `.py` file is refused: a directory, or an unknown option's separate value.
+  - `-c` and `--rootdir` stay out of the set, because they change which config and conftest files pytest reads.
+- Every file in the qualify step's argv, and each `-p` module, must exist and match `paths:`. So must every `conftest.py` from each such file's directory up to the repository root, and every `Tests` module a `shell: python` step imports. Each failure message names what is missing.
+- The install step must be `pip install -e ".[dev]"`, and `pyproject.toml` must match.
+- `_PLATFORM_CODE_BEHIND` pins `receipt_store.py`, `private_sqlite.py`, `run_hooks.py` and the three Utils modules to their tests, and the test lists every miss. `_LEFT_OUT` is the negative control: the five modules above must exist and must not match the real filter.
 - The existing loopback test now uses the shared helpers; its behaviour is unchanged.
 
-**Verified** on 2026-11-29 on Windows 10, Python 3.12.10, private test profile, dev 6e69d986b7:
+**Verified, first head** (13b371bde4) on 2026-11-29: Windows 10, Python 3.12.10, private test profile, dev 6e69d986b7. The PR's base was ad116fca2a, one backlog-only merge later.
 - Negative control: with dev's workflow file, the three guards fail, naming exactly the three tests, the three harness modules and `receipt_store.py`. The two glob tests pass.
 - The pin file plus `test_pr_workflows_dispatch_safe.py`: 10 passed.
 - `Tests/CI -n 4`: 2,010 passed, 22 skipped, 61 failed, none from this change. 53 are in `test_tiered_ci.py`, and the same 53 ids fail with dev's copies of both changed files (Windows only on a checkout without TASK-42689). 8 were in `test_canvas_mermaid_asset_checker.py`, caused by stale CRLF copies of three `Canvas/static` files: this worktree was first checked out on `main`. With those restored, one is left, the symlink-privilege node that fails only on this machine.
@@ -84,6 +99,25 @@ references:
 - Its `pull_request` event started "Managed plugin qualification" (run 46239855675). ubuntu-latest and macos-latest passed. windows-latest failed only `test_tool_pack_implementation_imports_only_in_deferred_worker` (1 failed, 326 passed, 511 skipped): the stale Windows test that TASK-43010 (#3822) fixes. The new paths made this workflow run the test, which is what this task set out to do.
 - PR Fast Lane ran `Tests/CI/test_plugin_qualification_workflow.py`: 6 passed (job 141276679607).
 - The required check failed through UI Fast Lane (23): `Tests/UI/test_console_inspector_navigation.py::test_persistent_malformed_owner_drains_recovery_with_outer_fallback` timed out. That is a flake in an unrelated Console test, which also failed on another branch the day before. TASK-43140 fixes it in this PR as a separate commit.
+
+**Review** (local stand-in for Qodo, pass 1 on 13b371bde4: 0 Critical, 3 Important, 8 Minor). Every finding was fixed:
+- Important: the platform modules under the receipt store, the conftest chain, and the argv parser that kept only `.py` arguments (AC #7, #8).
+- Minor:
+  - The false "only pull-request workflow on Windows and macOS" claim, here and in the first commit's message.
+  - The count window (2026-10-17, not 2026-10-16).
+  - Which step imports which harness module.
+  - The platform guard stopped at its first miss.
+  - `**/` did not match zero directories, and backslashes were not refused.
+  - One negative control for the shared modules, now five.
+  - The dev commit of the local run.
+  - `pyproject.toml`.
+
+**Verified, review fixes** on 2026-11-29: Windows 10, Python 3.12.10, private test profile, on dev 3b7af8cd64.
+- The pin file plus `test_pr_workflows_dispatch_safe.py`: 15 passed.
+- Negative controls (`Tests/CI/test_plugin_qualification_workflow.py`, loopback test deselected):
+  - Dev's workflow file: 5 failed, naming the three tests, the three harness modules, the three conftests, `pyproject.toml`, and the six platform files.
+  - The first head's workflow file: 3 failed, naming the three conftests, `pyproject.toml`, and the three Utils modules.
+  - This workflow with `Tests/Tool_Packs/test_receipt_store.py::test_x` and `Tests/Tool_Packs` injected into the argv: 2 failed. The directory was refused, and the node id's file was reported as uncovered.
 
 **Merge queue.** No open PR into dev touches this workflow or its test; #3579, #3475 and #3246 do, but they target `main`. If dev changes `plugin-qualification.yml` before this lands, the queue evicts the PR (`evict-workflow-file`); rebase it by hand.
 <!-- SECTION:NOTES:END -->
