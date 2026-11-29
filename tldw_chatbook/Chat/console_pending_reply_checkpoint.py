@@ -192,12 +192,14 @@ class PendingReply:
         self.owner_id = owner_id
         self.assistant_message_id = assistant_message_id
         self.preparation_id = preparation_id
-        self.spec = pending_reply_checkpoint(controller, owner_id=owner_id, **spec)
+        self.saved_with = pending_reply_checkpoint(controller, owner_id=owner_id, **spec)
         self.checkpoint: Any = None
 
     def accept_kwargs(self) -> dict[str, Any]:
         """The ``accept_attempt`` arguments that save the row with its checkpoint."""
-        return {} if self.spec is None else {"pending_checkpoint": self.spec}
+        if self.saved_with is None:
+            return {}
+        return {"pending_checkpoint": self.saved_with}
 
     def adopt(
         self, saved: Any, entry: Callable[[], Awaitable[None]] | None
