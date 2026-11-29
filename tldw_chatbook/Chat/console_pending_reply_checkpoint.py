@@ -6,12 +6,15 @@ Until this task that row had no device-local checkpoint, so after a crash it
 reopened as the inert checkpoint-free owner: no Retry, no Discard, and copy that
 could not say who sent it. Now:
 
-* the reply row is saved with a checkpoint (origin ``manual``, the turn's
-  frozen Library authority and destination) in the same transaction, and the
-  owner is published in flight, so every way the reply ends settles it;
-* provider entry takes the reply's dispatch lock and moves the checkpoint
-  ``accepted`` -> ``dispatch_started`` with the existing compare-and-swap,
-  exactly as a normal send's ``transition_checkpoint`` does.
+* the reply's dispatch lock is taken, then the reply row is saved with a
+  checkpoint (origin ``manual``, the turn's frozen Library authority and
+  destination) in the same transaction, and the owner is published in flight,
+  so every way the reply ends settles it and no other window acts on it;
+* provider entry moves the checkpoint ``accepted`` -> ``dispatch_started``
+  with the existing compare-and-swap, exactly as a normal send's
+  ``transition_checkpoint`` does;
+* a cancellation that ends the reply's stream unsettled hands it to recovery
+  (which releases its lock), as a crash would.
 
 Owner decision 2026-11-29 (Q3): Retry rebuilds a Regenerate or an Edit &
 resend from the chat history before the reply, as it rebuilds a normal send.
@@ -169,4 +172,111 @@ def pending_reply_dispatch_entry(
     return enter
 
 
-__all__ = ["pending_reply_checkpoint", "pending_reply_dispatch_entry"]
+class PendingReply:
+    """The controller's side of one pre-provider reply row it saves now.
+
+    ``ConsoleChatController._stream_assistant_response_inner`` builds one when
+    the reply row has not been saved yet, passes ``accept_kwargs`` to
+    ``accept_attempt``, and hands back what the save returned to ``adopt``.
+    """
+
+    def __init__(
+        self,
+        controller: Any,
+        owner_id: str,
+        assistant_message_id: str,
+        preparation_id: str | None,
+        **spec: Any,
+    ) -> None:
+        self.controller = controller
+        self.owner_id = owner_id
+        self.assistant_message_id = assistant_message_id
+        self.preparation_id = preparation_id
+        self.spec = pending_reply_checkpoint(controller, owner_id=owner_id, **spec)
+        self.checkpoint: Any = None
+
+    def accept_kwargs(self) -> dict[str, Any]:
+        """The ``accept_attempt`` arguments that save the row with its checkpoint."""
+        return {} if self.spec is None else {"pending_checkpoint": self.spec}
+
+    def adopt(
+        self, saved: Any, entry: Callable[[], Awaitable[None]] | None
+    ) -> Callable[[], Awaitable[None]] | None:
+        """Keep the saved checkpoint; return the provider-entry step to run."""
+        from .console_dispatch_checkpoint import ConsoleDispatchCheckpoint
+
+        if not isinstance(saved, ConsoleDispatchCheckpoint):
+            return entry
+        self.checkpoint = saved
+        if entry is not None:
+            return entry
+        return pending_reply_dispatch_entry(
+            self.controller,
+            owner_id=self.owner_id,
+            assistant_message_id=self.assistant_message_id,
+            preparation_id=self.preparation_id,
+        )
+
+    def settlement_failed(self) -> Any:
+        """As a normal send's settlement failure: the reply keeps its owner."""
+        from .console_chat_controller import (
+            ConsoleRunStatus,
+            ConsoleSubmitBlocker,
+            ConsoleSubmitResult,
+        )
+
+        self.controller._restore_dispatch_recovery_after_settlement_failure(
+            self.owner_id, self.assistant_message_id
+        )
+        return ConsoleSubmitResult(
+            True,
+            True,
+            "Accepted turn is retained for recovery.",
+            session_id=self.owner_id,
+            assistant_message_id=self.assistant_message_id,
+            terminal_status=ConsoleRunStatus.BLOCKED,
+            blocker=ConsoleSubmitBlocker.DISPATCH_SETTLEMENT,
+        )
+
+    def cancelled(self) -> None:
+        """Hand an unsettled reply to recovery when a cancellation ends its stream.
+
+        A worker cancelled outright (not Stop, which settles the reply) would
+        otherwise leave the owner in flight, its lock held, and every other
+        window told the reply is still being written.
+        """
+        store = self.controller.store
+        owner = store.dispatch_recovery_for_session(self.owner_id)
+        if (
+            self.checkpoint is not None
+            and owner is not None
+            and owner.assistant_message_id == self.assistant_message_id
+            and owner.checkpoint is not None
+            and not owner.recovery_needed
+        ):
+            store.mark_dispatch_recovery_needed(
+                self.owner_id, self.assistant_message_id
+            )
+
+
+def refuse_pending_branch(
+    controller: Any, session_id: str, taken: Any, error: ValueError
+) -> Any:
+    """Refuse a Regenerate or Edit & resend the store's branch guard stopped.
+
+    Restores the original attempts the action took, then refuses with the
+    reason (another window's reply, or this window's pending one).
+    """
+    from .console_dispatch_repository import pending_dispatch_branch_refusal
+    from .console_action_capture import restore_original_attempts
+
+    restore_original_attempts(controller, taken)
+    return pending_dispatch_branch_refusal(controller, session_id, error)
+
+
+__all__ = [
+    "PendingReply",
+    "pending_reply_checkpoint",
+    "pending_reply_dispatch_entry",
+    "refuse_pending_branch",
+]
