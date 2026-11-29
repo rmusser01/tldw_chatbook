@@ -4580,3 +4580,7 @@ Tests/UI/test_model_catalog_consent_scope.py
 Tests/UI/test_startup_refresh_scope.py
 Tests/UI/test_first_run_speech_saved_transcription.py
 Tests/UI/test_model_catalog_consent_launch.py
+# TASK-34100.10 code review (2026-11-28): a setup wizard that cannot be built
+# toasts once from the one guarded entry, and the app stays up (the real
+# Settings button and the real boot offer; two real-app boots, ~10 s locally).
+Tests/UI/test_setup_entry_failure.py

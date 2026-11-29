@@ -1624,6 +1624,11 @@ MINIMUM_FILES = 3207
 # the tail from directories no PR lane runs. The floor is the measured entry count
 # (3119 after rebasing onto dev).
 MINIMUM_FILES = 3122
+MINIMUM_FILES = 3119
+# 2026-11-28, TASK-34100.10 code review: test_setup_entry_failure.py joins the
+# tail (setup that cannot open toasts once). The floor is the measured entry count
+# (3120 after rebasing onto dev).
+MINIMUM_FILES = 3123
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
