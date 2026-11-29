@@ -1037,11 +1037,7 @@ async def test_automatic_entry_worker_composes_screen_once_and_routes_in_place(
             "pending-conversations": "Design review notes",
             "pending-prompt": "Entry prompt",
         }[case.name]
-        if case.name == "skills" and size == (60, 20):
-            # The narrow adaptive shell retains the Items canvas mounted but
-            # paints the Work pane until the user opens Items explicitly.
-            painted_copy = "Select a skill to inspect it here."
-        elif case.name == "pending-conversations" and size == (60, 20):
+        if case.name == "pending-conversations" and size == (60, 20):
             # The narrow dedicated reader paints semantic load status in the
             # viewport. task-32067: that status names the conversation by
             # TITLE -- it used to print the raw id ("Loaded chat-2").
