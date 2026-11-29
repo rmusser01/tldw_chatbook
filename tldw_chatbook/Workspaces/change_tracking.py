@@ -408,10 +408,12 @@ class ShadowRepoService:
             data_dir = get_user_data_dir() / "change_review"
         self._data_dir = Path(data_dir)
         if git_executable is None:
-            # Absolute: Git runs at the workspace root, which an agent can write
-            # to, so a relative PATH entry must not resolve inside it.
-            found = shutil.which("git")
-            git_executable = os.path.abspath(found) if found else None
+            from tldw_chatbook.Utils.path_programs import find_path_program
+
+            # Git runs at the workspace root, which an agent can write to, so
+            # neither a relative PATH entry nor the current directory, which
+            # shutil.which searches first on Windows (TASK-43260), may answer.
+            git_executable = find_path_program("git")
         self._git = git_executable
 
     @property

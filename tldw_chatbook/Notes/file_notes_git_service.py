@@ -7,7 +7,6 @@ import hashlib
 import inspect
 import math
 import os
-import shutil
 import stat
 import tempfile
 import time
@@ -2857,11 +2856,16 @@ class FileNotesGitService:
         self._owner = owner
         self._runner = runner or AsyncGitProcessRunner()
         self._environment = dict(os.environ if environment is None else environment)
-        self._git_executable = (
-            git_executable
-            if git_executable is not None
-            else shutil.which("git", path=self._environment.get("PATH"))
-        )
+        if git_executable is None:
+            from tldw_chatbook.Utils.path_programs import find_path_program
+
+            # Never the current directory, which shutil.which searches first on
+            # Windows, also with path=: the app is built in the folder it was
+            # launched from (TASK-43260).
+            git_executable = find_path_program(
+                "git", path=self._environment.get("PATH")
+            )
+        self._git_executable = git_executable
         self._discovery_timeout = discovery_timeout
         self._status_timeout = status_timeout
         self._transport_admission = (
