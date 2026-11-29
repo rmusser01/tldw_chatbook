@@ -30,7 +30,7 @@ Promoted rules retain a body-free record of their example test, so they can be d
 
 Checks run after successful text generation and required lifecycle settlement. They use the completed answer, its original task and already available execution evidence. They do not retrieve new documents, read files or grant tool permissions.
 
-Statuses distinguish **Checking rules**, **Passed active rules**, **Rule violation**, **Couldn't verify**, **No applicable rules** and **Correction limit reached**. Mixed results disclose unavailable checks. Activate a rule status to open its manager and Disable action. Current primary work and approval requests take precedence over an earlier result.
+Statuses distinguish **Checking rules**, **Passed active rules**, **Rule violation**, **Couldn't verify**, **No applicable rules** and **Correction limit reached**. Mixed results disclose unavailable checks. During an emergency stop, rules that need the judge are not run (no model call). The status reads **Couldn't verify: the emergency stop was on**, or a literal violation adds "some checks not run: the emergency stop was on". Activate a rule status to open its manager and Disable action. Current primary work and approval requests take precedence over an earlier result.
 
 A confirmed violation can request at most two native repairs, within the shared maximum of three automatic native/hook follow-ups and 120 seconds. The remaining primary run budget can reduce these limits. Hooks keep their own authority and may veto continuation. Waiting user input takes priority; unavailable checks do not request repair.
 
