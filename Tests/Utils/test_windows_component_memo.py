@@ -2,7 +2,7 @@
 
 ``_component`` decides whether one path component is an ordinary filename by
 scanning its characters. One approved-edit turn split 7,656 paths and checked
-108,960 components, 2.4 us each: 0.23 s of the turn (TASK-40608, counted
+108,960 components, 2.4 us each: 0.26 s of the turn (TASK-40608, counted
 2026-11-26). The answer depends on the characters alone, so an accepted name
 is remembered and costs one set lookup afterwards.
 

@@ -724,7 +724,7 @@ def _pin_parent(state, anchor):
                 stat.S_IMODE(info.st_mode),
                 info.st_uid,
             )
-            # Complete pathname ancestry must still match AFTER acquisition.
+            # The ancestry must still match AFTER acquisition (Windows: as the evidence window sees it).
             after = storage._derived_before(hold, key)
             valid, _ = storage._derived_reuse(hold, key, after)
             if valid and current == posture:
