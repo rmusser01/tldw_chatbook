@@ -707,8 +707,17 @@ class MobileChatService:
             # profile's new-session defaults (``create_session``, the lazy
             # restore), and the controller resolves each send from them
             # against the live config, as ConsoleRuntime wires the desktop
-            # controller. The controller-wide pair below is the same
-            # resolution, for a session that somehow has no settings.
+            # controller. The controller-wide pair below is read ONCE, here,
+            # when the engine is built, and is not refreshed when the profile
+            # changes (code review M4): it is the build-time profile defaults,
+            # not a fixed cloud pair and not a live resolution. A send
+            # resolves from its session's settings; the pair is only the
+            # fallback for a session with no settings (``_provider_selection``),
+            # which the phone never makes (``create_session`` and every
+            # restore give settings), plus what two controller diagnostics
+            # read outside a send (the prompt-cache payload fingerprint and
+            # provider-history admission without a turn context). A getter
+            # would need a controller change; nothing on the phone needs one.
             defaults = self._new_session_settings()
             controller = ConsoleChatController(
                 store=store,
