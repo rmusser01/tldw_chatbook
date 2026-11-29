@@ -108,9 +108,7 @@ def _streaming_reply(
     assert live.status == status
     assert live.content == ""
     assert live.thinking is not None
-    assert [type(block) for block in live.thinking.blocks] == [
-        ProprietaryThinkingBlock
-    ]
+    assert [type(block) for block in live.thinking.blocks] == [ProprietaryThinkingBlock]
     return store, session.id, assistant.id, token
 
 
