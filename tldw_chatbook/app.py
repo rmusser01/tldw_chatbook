@@ -841,7 +841,6 @@ class TldwCli(
     def search_themes(self) -> None:
         """Open Textual's theme search in the stable palette (TASK-43106)."""
         from textual.theme import ThemeProvider as TextualThemeProvider
-
         from .UI.stable_command_palette import StableCommandPalette
 
         self.push_screen(
