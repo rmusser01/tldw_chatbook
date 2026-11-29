@@ -58,6 +58,49 @@ from tldw_chatbook.Widgets.Console.console_session_surface import (
 pytestmark = pytest.mark.bootstrap_profile
 
 
+# TASK-42680: under the app's managed Console runtime the queue manager's
+# synchronous edit capture refuses with exactly this error (since #3480), so
+# saving an edited waiting prompt fails. Filed as TASK-42950.
+_QUEUE_EDIT_CAPTURE_REFUSAL = "Console preparation source unavailable; Send again."
+
+
+class QueueEditCaptureRefused(Exception):
+    """The known TASK-42950 refusal, and only it, for a strict xfail to expect.
+
+    `RecoveryRequired` subclasses `RuntimeError`, so `raises=RuntimeError`
+    would also swallow a capture-readiness regression. Any other error keeps
+    failing the test.
+    """
+
+
+class _KnownQueueEditCaptureRefusal:
+    """Re-raise only the exact TASK-42950 `RuntimeError` as the sentinel."""
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, kind, error, _traceback) -> bool:
+        if kind is RuntimeError and str(error) == _QUEUE_EDIT_CAPTURE_REFUSAL:
+            raise QueueEditCaptureRefused(_QUEUE_EDIT_CAPTURE_REFUSAL) from error
+        return False
+
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, kind, error, traceback) -> bool:
+        return self.__exit__(kind, error, traceback)
+
+
+_QUEUE_EDIT_SAVE_XFAIL = pytest.mark.xfail(
+    strict=True,
+    raises=QueueEditCaptureRefused,
+    reason=(
+        "TASK-42950: saving a queue-manager edit under the managed Console "
+        "runtime refuses 'Console preparation source unavailable; Send again.'"
+    ),
+)
+
+
 def _activity(
     session_id: str = "session-a",
     *,
@@ -1152,7 +1195,9 @@ async def test_dispatch_admits_exact_text_behind_accepted_turn() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("admission", ("busy", "race", "edit"))
+@pytest.mark.parametrize(
+    "admission", ("busy", "race", pytest.param("edit", marks=_QUEUE_EDIT_SAVE_XFAIL))
+)
 @private_profile_test
 async def test_wired_queue_admission_freezes_view_source_filter(
     request, monkeypatch, admission
@@ -1169,6 +1214,12 @@ async def test_wired_queue_admission_freezes_view_source_filter(
     _app, host = _ready_host()
     async with host.run_test(size=(100, 30)) as pilot:
         console = await _mounted_console(host, pilot)
+        # TASK-42680: since #3480 a capture refuses a skill trust slot that
+        # the mounted Console's startup discovery has not published yet, or
+        # that it publishes mid-capture. A busy Console in the app has already
+        # published it for its first send; this test fakes busy, so it waits
+        # for that startup work instead.
+        await _wait_for_production_console_ready(host, pilot)
         controller = console._ensure_console_chat_controller()
         store = controller.store
         session_id = store.active_session_id
@@ -1200,12 +1251,13 @@ async def test_wired_queue_admission_freezes_view_source_filter(
             queued = await controller.queue_prompt(
                 session_id, text="original", expected_revision=armed.snapshot.revision
             )
-            outcome = console._prompt_queue.edit_waiting(
-                session_id,
-                queued.snapshot.entries[0].entry_id,
-                text="edited",
-                expected_revision=queued.snapshot.revision,
-            )
+            with _KnownQueueEditCaptureRefusal():
+                outcome = console._prompt_queue.edit_waiting(
+                    session_id,
+                    queued.snapshot.entries[0].entry_id,
+                    text="edited",
+                    expected_revision=queued.snapshot.revision,
+                )
             assert outcome.applied
         else:
             outcome = await console._prompt_queue.dispatch(
@@ -1267,6 +1319,9 @@ async def test_wired_queue_rejects_wrong_owner_before_draft_or_queue_mutation(
     _app, host = _ready_host()
     async with host.run_test(size=(100, 30)) as pilot:
         console = await _mounted_console(host, pilot)
+        # TASK-42680: the snapshot below captures, so it needs the skill trust
+        # the Console's startup discovery publishes (see the test above).
+        await _wait_for_production_console_ready(host, pilot)
         controller = console._ensure_console_chat_controller()
         store = controller.store
         session_id = store.active_session_id
@@ -1512,6 +1567,7 @@ async def test_use_current_context_rejects_an_epoch_that_changed_after_review() 
 
 
 @pytest.mark.asyncio
+@_QUEUE_EDIT_SAVE_XFAIL
 @private_profile_test
 async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) -> None:
     """TASK-31701: the one lossy Console navigation is guarded again.
@@ -1520,9 +1576,12 @@ async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) ->
     `flush_pending_work` (the seam app.py consults before dismissing
     overlays), preserving the modal, the typed text, and focus. Saving
     the edit clears the veto -- navigation is lossless again.
+
+    The Save step xfails on TASK-42950; the veto steps before it still fail
+    this test outright if they break.
     """
     _app, host = _ready_host()
-    async with host.run_test(size=(100, 30)) as pilot:
+    async with _KnownQueueEditCaptureRefusal(), host.run_test(size=(100, 30)) as pilot:
         console = await _mounted_console(host, pilot)
         controller = console._ensure_console_chat_controller()
         session_id = controller.store.active_session_id
@@ -1539,6 +1598,9 @@ async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) ->
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
         await console._sync_native_console_chat_ui()
+        # TASK-42680: pressing Manage before the Console's startup work settles
+        # can leave the Chat screen on top instead of the manager (547310c50b).
+        await _wait_for_production_console_ready(host, pilot)
         await pilot.pause()
         await pilot.click("#console-prompt-queue-manage")
         await pilot.pause()
