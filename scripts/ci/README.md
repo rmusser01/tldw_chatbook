@@ -89,7 +89,9 @@ runs are the broad gates.
 The UI Fast Lane runs on a dev PR when preflight's `ui` output is `true`: the
 PR changes a file under `UI_SOURCE_PREFIXES` in `tier_policy.py`, or a line
 inside the `ui-fast-lane` job of `derived-artifacts.yml` (located from the
-`-U0` diff hunks, each side in its own version of the file). `Tests/UI`, the
+`-U0` diff hunks, each side in its own version of the file), or what the lane
+installs: `pyproject.toml`'s `[project]` dependencies or a root
+`requirements*.txt` (`UI_DEPENDENCY_MANIFESTS`). `Tests/UI`, the
 census and its scripts do not trigger it on their own. An empty change range,
 or anything the detection cannot read (YAML anchors in the workflow
 included), runs the lane. Superseded PR runs are cancelled by

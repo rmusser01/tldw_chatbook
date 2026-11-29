@@ -44,6 +44,7 @@ Owner decisions of 2026-11-29:
 - [x] #14 Preflight annotates each broad input as a warning and writes the tier, its reason and the UI lane decision to the job summary
 - [x] #15 A YAML anchor, alias or merge key in either version of the workflow runs the UI lane
 - [x] #16 The cost report's warning budget follows the tier
+- [x] #17 A change to `pyproject.toml`'s `[project]` dependencies or a root `requirements*.txt` runs the UI lane (review I3; owner ruling pending)
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -95,6 +96,8 @@ Job medians over the 24 hours, in runner-minutes: preflight 4.3, `dev-light` 7.5
 - M8: `!` precedence in the contract tests' expression reader.
 
 The replay is unchanged: 0 of 60 broad, 16 UI, largest selection 27 files.
+
+**I3 (separate commit, owner ruling pending).** `UI_DEPENDENCY_MANIFESTS` adds the UI lane for a dependency change. In the last 60 merges two changed `pyproject.toml`, neither its dependencies, so this added no UI lane run there.
 
 **Not verified.** The light job's time on the formerly broad PRs' larger selections has not been measured on hosted runners. TASK-42626 measured a 20-file plan at 20 min locally, against the job's 30-minute cap.
 

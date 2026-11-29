@@ -2668,3 +2668,87 @@ def test_yaml_anchors_in_either_version_run_the_ui_lane(lane_repo):
         for line in workflow_lines
         if not line.lstrip().startswith("#") and policy.YAML_REFERENCE.search(line)
     ], "the real workflow uses none, so its edits are located exactly"
+
+
+# TASK-43230 review I3: what the UI lane installs is UI input too.
+
+
+def test_dependency_manifests_are_the_root_pyproject_and_requirements_files():
+    assert policy.UI_DEPENDENCY_MANIFESTS == ("pyproject.toml", "requirements*.txt")
+    for name in ("pyproject.toml", "requirements.txt", "requirements-test.txt"):
+        assert (ROOT / name).is_file(), name
+    import tomllib
+
+    dependencies = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"][
+        "dependencies"
+    ]
+    assert any(spec.startswith("textual") for spec in dependencies)
+
+
+@pytest.mark.parametrize(
+    "path,ui",
+    [
+        ("requirements.txt", True),
+        ("requirements-test.txt", True),
+        ("requirements-dev.txt", True),
+        ("Docs/requirements.txt", False),
+        ("packages/tldw_profile_core/requirements.txt", False),
+        ("requirements.md", False),
+    ],
+)
+def test_a_requirements_file_change_runs_the_ui_lane(path, ui):
+    decided, reason = policy.ui_lane([("M", path)], "a" * 40, "b" * 40)
+    assert decided is ui
+    assert reason == (f"Dependency manifest: {path}" if ui else "No UI source change")
+
+
+_PYPROJECT = """\
+[project]
+name = "demo"
+dependencies = ["textual==8.2.8", "rich"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.ruff]
+line-length = 88
+"""
+
+
+@pytest.mark.parametrize(
+    "old,new,ui",
+    [
+        ('"textual==8.2.8"', '"textual==8.3.0"', True),
+        ('"rich"]', '"rich", "rich-pixels"]', True),
+        ("line-length = 88", "line-length = 100", False),
+        ('dev = ["pytest"]', 'dev = ["pytest", "hypothesis"]', False),
+    ],
+)
+def test_pyproject_runs_the_ui_lane_only_for_project_dependencies(
+    tmp_path, monkeypatch, old, new, ui
+):
+    monkeypatch.chdir(tmp_path)
+    for key in [k for k in os.environ if k.startswith("GIT_")]:
+        monkeypatch.delenv(key)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.email", "ci@example.invalid")
+    git("config", "user.name", "CI test")
+    (tmp_path / "pyproject.toml").write_text(_PYPROJECT)
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    (tmp_path / "pyproject.toml").write_text(_PYPROJECT.replace(old, new))
+    git("commit", "-qam", "edit")
+    head = git("rev-parse", "HEAD")
+    decided, reason = policy.ui_lane([("M", "pyproject.toml")], base, head)
+    assert decided is ui, reason
+    assert reason == ("Dependency manifest: pyproject.toml" if ui else "No UI source change")
+    # A pyproject that does not parse fails safe.
+    (tmp_path / "pyproject.toml").write_text("[project\n")
+    git("commit", "-qam", "broken")
+    decided, reason = policy.ui_lane([("M", "pyproject.toml")], head, git("rev-parse", "HEAD"))
+    assert decided and reason.startswith("UI change detection failed (TOMLDecodeError")

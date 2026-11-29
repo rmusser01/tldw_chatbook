@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import fnmatch
 import functools
 import itertools
 import json
@@ -31,6 +32,7 @@ import shlex
 from pathlib import Path
 import subprocess
 import textwrap
+import tomllib
 import warnings
 
 # Representative subsystem checks; broader integration feedback moves to nightly.
@@ -101,6 +103,12 @@ UI_SOURCE_PREFIXES = (
     "tldw_chatbook/css/",
 )
 UI_LANE_JOB = "ui-fast-lane"
+# Dependency manifests at the repository root: the UI lane installs the
+# package (`pip install -e .`), so a change to what it installs (a Textual or
+# Rich bump) runs the lane too (TASK-43230 review I3). pyproject.toml counts
+# only when its [project] dependencies change; a requirements file counts on
+# any change. Rare, so cheap.
+UI_DEPENDENCY_MANIFESTS = ("pyproject.toml", "requirements*.txt")
 # At most this many `broad input` notes, so a wide PR's reason stays readable.
 BROAD_NOTES = 5
 # Preflight annotates each of them (TASK-43230 review I2), so a PR author
@@ -1036,6 +1044,32 @@ def edited_jobs(base: str, head: str, path: str = LANE_WORKFLOW) -> set[str]:
     return edited
 
 
+def _dependency_manifest(path: str) -> bool:
+    return "/" not in path and any(
+        fnmatch.fnmatchcase(path, pattern) for pattern in UI_DEPENDENCY_MANIFESTS
+    )
+
+
+def project_dependencies_changed(base: str, head: str) -> bool:
+    """Whether pyproject.toml's [project] dependencies differ between the two
+    commits. Raises when either version cannot be read or parsed."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    sides = [
+        tomllib.loads(
+            subprocess.run(
+                ["git", "show", f"{ref}:pyproject.toml"],
+                check=True,
+                capture_output=True,
+                env=env,
+            ).stdout.decode("utf-8")
+        )
+        .get("project", {})
+        .get("dependencies")
+        for ref in (base, head)
+    ]
+    return sides[0] != sides[1]
+
+
 def ui_lane(changes: list[tuple[str, str]], base: str, head: str) -> tuple[bool, str]:
     """Whether a light dev PR also runs the UI Fast Lane, and why (TASK-43230).
 
@@ -1049,6 +1083,11 @@ def ui_lane(changes: list[tuple[str, str]], base: str, head: str) -> tuple[bool,
         if sources:
             more = f", ... and {len(sources) - 3} more" if len(sources) > 3 else ""
             return True, "UI source: " + ", ".join(sources[:3]) + more
+        for _, path in sorted(changes, key=lambda change: change[1]):
+            if _dependency_manifest(path) and (
+                path != "pyproject.toml" or project_dependencies_changed(base, head)
+            ):
+                return True, f"Dependency manifest: {path}"
         if any(path == LANE_WORKFLOW for _, path in changes):
             if UI_LANE_JOB in edited_jobs(base, head):
                 return True, f"An edit inside {UI_LANE_JOB} in {LANE_WORKFLOW}"
