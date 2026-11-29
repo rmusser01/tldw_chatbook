@@ -57,6 +57,7 @@ def _unready_provider(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_analyze_skipped_action_absent_without_a_ready_provider(monkeypatch):
     """A skipped row alone is not enough -- Task 1's reason must be empty."""
     app = _pilot_app()
@@ -71,6 +72,7 @@ async def test_analyze_skipped_action_absent_without_a_ready_provider(monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_analyze_skipped_action_appears_with_skipped_items_and_ready_provider(
     monkeypatch,
 ):
@@ -93,6 +95,7 @@ async def test_analyze_skipped_action_appears_with_skipped_items_and_ready_provi
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_pressing_analyze_skipped_runs_the_worker_over_exactly_those_ids(
     monkeypatch,
 ):
@@ -147,6 +150,7 @@ def _job_done_and_analyzed(**overrides) -> LibraryIngestJob:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_analyze_skipped_run_paints_per_item_outcomes_on_their_own_rows(
     monkeypatch,
 ):
@@ -219,6 +223,7 @@ async def test_analyze_skipped_run_paints_per_item_outcomes_on_their_own_rows(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_second_analyze_skipped_press_while_running_gets_the_existing_notice(
     monkeypatch,
 ):
@@ -289,6 +294,7 @@ async def test_second_analyze_skipped_press_while_running_gets_the_existing_noti
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_pressing_analyze_skipped_does_not_toggle_media_select_mode(
     monkeypatch,
 ):
@@ -330,6 +336,7 @@ async def test_pressing_analyze_skipped_does_not_toggle_media_select_mode(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_press_over_a_mixed_set_auto_skips_already_analysed_and_notifies(
     monkeypatch,
 ):
@@ -393,6 +400,7 @@ async def test_press_over_a_mixed_set_auto_skips_already_analysed_and_notifies(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_press_over_an_entirely_already_analysed_set_notifies_and_runs_nothing(
     monkeypatch,
 ):
@@ -440,6 +448,7 @@ async def test_press_over_an_entirely_already_analysed_set_notifies_and_runs_not
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_analyze_outcome_reports_a_raised_exceptions_own_message(monkeypatch):
     """I-1: a raised exception's own text is the reason, not the generic
     catch-all -- matching an import row's own "analysis failed: <reason>"
@@ -489,6 +498,7 @@ async def test_analyze_outcome_reports_a_raised_exceptions_own_message(monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_import_run_that_dies_with_the_screen_names_the_import_run(
     monkeypatch,
 ):
@@ -562,6 +572,7 @@ async def test_import_run_that_dies_with_the_screen_names_the_import_run(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_a_structural_change_during_a_no_fallback_repaint_still_repaints(
     monkeypatch,
 ):
@@ -614,6 +625,7 @@ def test_analyze_origin_values_are_named_constants():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_clear_finished_prunes_the_stale_outcome_for_a_reused_media_id(
     monkeypatch,
 ):
@@ -677,6 +689,7 @@ async def test_clear_finished_prunes_the_stale_outcome_for_a_reused_media_id(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_auto_skipped_ids_are_resolved_not_left_actionable_forever(
     monkeypatch,
 ):

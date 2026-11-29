@@ -94,6 +94,7 @@ async def _open_compact_media(host, pilot) -> LibraryScreen:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_first_frame_media_stage_projects_adaptive_compact_without_legacy_class(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -117,6 +118,7 @@ async def test_first_frame_media_stage_projects_adaptive_compact_without_legacy_
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_same_size_recompose_projects_media_stage_without_reconciliation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -245,6 +247,7 @@ def test_settlement_request_uses_concrete_current_tree_types() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_viewer_return_capture_is_frozen_receipt_from_normal_media(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -321,6 +324,7 @@ async def test_viewer_return_capture_is_frozen_receipt_from_normal_media(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_trash_return_capture_is_frozen_control_receipt_from_normal_media(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -882,6 +886,7 @@ async def test_failed_geometry_commit_rolls_back_and_same_revision_is_one_shot(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_real_compact_transition_floors_prechange_owner_geometry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -972,6 +977,7 @@ async def test_stale_programmatic_focus_releases_guard_before_user_refocus() -> 
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_live_user_row_focus_fences_earlier_queued_geometry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1182,6 +1188,7 @@ async def test_post_exact_direct_ingest_route_synchronously_disarms_lifecycle() 
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_old_media_deadline_cannot_cancel_new_prompts_list_focus_arm() -> None:
     """A stale Media timer cannot disarm a newer destination's focus arm."""
     app = _build_media_test_app()
@@ -1659,6 +1666,7 @@ async def test_unavailable_trash_control_uses_exact_scroll_row_fallback(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_authoritative_content_revision_clamps_once_and_labels_outcome(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1782,6 +1790,7 @@ async def test_authoritative_content_revision_clamps_once_and_labels_outcome(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("signature_kind", ("content", "layout"))
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_existing_request_rejects_live_signature_drift(
     monkeypatch: pytest.MonkeyPatch,
     signature_kind: str,
@@ -1837,6 +1846,7 @@ async def test_existing_request_rejects_live_signature_drift(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_deadline_uses_one_current_geometry_fallback_and_never_requeues(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

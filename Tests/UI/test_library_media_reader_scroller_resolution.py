@@ -267,6 +267,7 @@ async def test_match_scroll_moves_the_visible_scroller_after_a_mode_round_trip()
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_capture_progress_resolves_the_real_scroller_and_snapshots_its_offset():
     """``_capture_library_media_loaded_progress`` must find the real scroller.
 
@@ -302,6 +303,7 @@ async def test_capture_progress_resolves_the_real_scroller_and_snapshots_its_off
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_restore_progress_resolves_the_real_scroller_and_applies_the_saved_offset():
     """``_restore_library_media_loaded_progress`` must scroll the real target.
 
@@ -483,6 +485,7 @@ async def test_read_analysis_read_round_trip_restores_the_rendered_scroll_offset
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_mode_change_restore_lands_synchronously_on_the_laid_out_body():
     """task-31968: the restore must apply against the current layout at once.
 

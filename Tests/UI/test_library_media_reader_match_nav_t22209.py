@@ -252,6 +252,7 @@ def _highlighted_words_in_raw(raw: VirtualizedRawContent) -> set[str]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_match_navigation_takes_no_document_pass_per_click():
     """Six Prev/Next clicks after a submitted query re-read nothing."""
     app, service = _flow_app(count=12)
@@ -442,6 +443,7 @@ async def test_a_cleared_detail_releases_the_cached_match_list():
 
 @pytest.mark.asyncio
 @pytest.mark.timeout(600)
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_multi_megabyte_document_match_navigation_timings():
     """Record per-click wall on a multi-MB document; pin the pass count."""
     app, service = _flow_app(count=12)

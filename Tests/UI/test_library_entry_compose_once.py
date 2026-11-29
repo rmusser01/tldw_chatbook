@@ -849,6 +849,7 @@ def _entry_worker_terminal(case: _EntryWorkerCase, screen: LibraryScreen) -> boo
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(60, 20), (170, 48)])
 @pytest.mark.parametrize("case", _ENTRY_WORKER_CASES, ids=lambda case: case.name)
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_automatic_entry_worker_composes_screen_once_and_routes_in_place(
     case: _EntryWorkerCase,
     size: tuple[int, int],
@@ -1984,6 +1985,7 @@ async def test_media_reader_sync_rereads_state_without_replacing_items() -> None
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_stale_media_detail_cannot_project_after_route_switch() -> None:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), media=_two_media_items())

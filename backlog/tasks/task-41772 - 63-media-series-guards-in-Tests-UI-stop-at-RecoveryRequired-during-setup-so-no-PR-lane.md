@@ -1,8 +1,10 @@
 ---
 id: TASK-41772
 title: "63 media-series guards in Tests/UI stop at RecoveryRequired during setup, so no PR lane can run them"
-status: To Do
+status: Done
+assignee: ['@claude']
 created_date: 2026-11-18 16:14
+updated_date: '2026-11-29 06:20'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -116,7 +118,44 @@ Round 0's files also hold test functions that stop the same way but that no slic
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each of the 63 tests gets the profile setup it needs (a marker or a fixture) and no longer stops at RecoveryRequired during setup
-- [ ] #2 Each of them that then passes 3 of 3 in a serial run with the UI lane's flags is in scripts/ui_pr_gate_census.txt, with the census floor raised to match and the shard budget checked
-- [ ] #3 Any of the 63 that still fails after the setup fix has its failure recorded, with its own task or fix named
+- [x] #1 Each of the 63 tests gets the profile setup it needs (a marker or a fixture) and no longer stops at RecoveryRequired during setup
+- [x] #2 Each of them that then passes 3 of 3 in a serial run with the UI lane's flags is in scripts/ui_pr_gate_census.txt, with the census floor raised to match and the shard budget checked
+- [x] #3 Any of the 63 that still fails after the setup fix has its failure recorded, with its own task or fix named
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Give each of the 63 tests `@pytest.mark.bootstrap_profile`, the marker the three files already use on other nodes (per node, so the files' gated sandbox tests keep their profile).
+2. Run the 63 (84 cases) at `-n 4`; sort what still fails into test drift (fix in the test) and product faults (record, report).
+3. Run the passing ones 3 times serially with the UI lane's flags, and add them to the census tail with the floor and the shard budget checked.
+
+## Implementation Notes
+
+**All 63 tests (84 cases) run, pass and are on the UI PR gate.** No product code changed, and none of the failures was a product fault.
+
+**Setup (AC#1).** Each of the 63 carries `@pytest.mark.bootstrap_profile`, put on the test and not on the module, so the files' other gated tests (20 in Trash alone) keep the per-test sandbox. Before: 84 of 84 cases failed with `RecoveryRequired: raw_source_selection_changed` (triage run T2-8, dev 2df861ec7d). With the marker alone: 79 passed, 5 failed (`-n 4`, load 10-20), and none of the 5 was that error.
+
+**The five that failed, all test drift (AC#3):**
+
+| test | cause | fix |
+|---|---|---|
+| `test_automatic_entry_worker_...[skills-size0]` | stale 60x20 expectation | TASK-41774 |
+| `test_no_change_traversal_builds_no_preview_and_copies_no_content`, `test_image_item_traversal_wall_time_probe` | they released every detail fetch at once after the key presses, but the last row's fetch starts after the selection debounce, so nothing ever released it | wait for that fetch first (`_wait_for_detail_call`), as the t22207 sibling does |
+| `test_trash_status_fold_recaps_the_list_so_actions_stay_inside` | with no item open the Items pane takes the Reader's columns (task-32217), so at 235 the status is 132 wide and the 141-character copy fits two rows: nothing to fold | the copy is three times as long. TASK-34000.100 (open #3423) lists the same test |
+| `test_contended_write_never_paints_a_success_receipt` | it held `transaction(immediate=True)` on the event loop's thread; storage admission is kept per thread and task, so the app's own config reads raised `RecoveryRequired('operation_provenance_invalid')` | the second instance holds the slot on its own thread (`_writer_slot_held`) |
+
+**Two more waits in `test_library_media_bulk_delete_real_db.py`.** Serial run 3 of the 63 failed `test_rail_media_count_returns_to_the_restored_total_after_undo` (`assert 1 == 0`, load 9-12): it waited for "no bulk delete in flight", which is also true before the Undo press is handled. `test_retry_paints_a_new_reason_every_time_the_refresh_fails` had the same shape ("not loading"). Both now wait for something only the handled press produces. With both presses planted 0.3 s late, the old waits failed both (the Undo one with the same assertion as run 3) and the new ones passed. A scan of the 63 found no third case.
+
+**Negative controls** (temporary edits, reverted): without the re-cap call in `_update_status_fold`, the fold test goes red on `actions=... bottom 50 <= 49`; with `immediate=False` in the slot holder, the contended test goes red on `('local:media:2',) == ()`.
+
+**Lane (AC#2).** Serial, with the lane's flags (`--timeout=180 --durations=0 --durations-min=0 --tb=short`): 84 of 84 in runs 1 and 2 (163 s at load 22-7, 179 s at 7-10), 83 of 84 in run 3 (188 s at load 9-13; the Undo race above). After its fix the whole bulk-delete file passed 3 of 3 (6 tests, 13-16 s). One more run of all 84 in census order, in a venv built from the lane's dependency line (pytest 9.2.0): 84 passed, 219 s, load 8-17.
+
+The census gains 63 entries at the tail, one per function, and the floor goes from 2832 to 2895, the measured count. `test_automatic_entry_worker_composes_screen_once_and_routes_in_place` (18 cases, 35-41 s) is one entry, over the 30 s entry budget: its case ids come from a lambda, which the census checker refuses to list one by one. It sits on shard 25, the lightest.
+
+**Shard budget.** Replayed over nightly run 46130124918 (one run, all 42 UI logs), each new entry charged its slowest local time (203 s in all) and then 2.6 times that:
+- heaviest shard 16.7 pytest min before and after, under both charges (shard 20, +2 s of local time);
+- shard 25 gains the most (5.8 to 6.6, or 8.0 at 2.6x); every other shard gains 0.0-0.4 min.
+
+Shards 4, 20, 26 and 32 are over the header's 13.0 min in that run without this change, so a re-deal is a separate decision.
+
+Files: the 13 test files named above, `scripts/ui_pr_gate_census.txt`, `scripts/check_ui_pr_gate_census.py`.

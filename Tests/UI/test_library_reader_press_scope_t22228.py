@@ -115,6 +115,7 @@ async def test_reader_substate_presses_are_viewer_scoped() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_resize_off_the_media_route_does_not_resolve_the_media_layout() -> None:
     """A Conversations resize frame never looks for the Media reader shell."""
     host = _media_app_host()
@@ -144,6 +145,7 @@ async def test_resize_off_the_media_route_does_not_resolve_the_media_layout() ->
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_resize_on_the_media_route_still_carries_the_focus_intent() -> None:
     """Control arm: the guard scopes the leg, it does not retire it.
 
