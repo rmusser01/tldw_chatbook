@@ -46,8 +46,7 @@ def test_completed_pair_locator_inventory_is_complete_and_stable() -> None:
     # That commit left these pins at 30 and 26 and the gate's 1,000-row split
     # unchanged (TASK-42659). A new forbidden locator moves both pins and the
     # split in _locator_distribution; a new mandatory one moves only the first.
-    # While the history node below keeps its strict xfail, leave its own count
-    # pin alone: re-pinned under the marker it can XPASS, which fails the step.
+    # The enabled history test below checks the same inventory count.
     inventory = completed_pair_locator_inventory()
 
     assert inventory["count"] == 31
