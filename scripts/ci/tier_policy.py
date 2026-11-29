@@ -36,16 +36,27 @@ import tomllib
 import warnings
 
 # Representative subsystem checks; broader integration feedback moves to nightly.
+#: TASK-33620.1.18.1.5: Console widget ids and selectors built from a message
+#: id must go through one mapping. The guard scans Widgets/Console,
+#: UI/Console_Modules, UI/Screens/chat_screen.py and Chat/, so every PR that
+#: touches those trees runs it (a pure ast scan, a few seconds); full-tier PRs
+#: also run it in pr-fast-lane-arch.
+CONSOLE_MESSAGE_DOM_ID_GUARD = "Tests/Architecture/test_console_message_dom_id_derivations.py"
 SUBSYSTEM_TESTS = {
     "tldw_chatbook/Chat/": [
         "Tests/Chat/test_chat_functions.py::test_chat_api_handler_matrix_strips_or_preserves_ephemeral_marker",
         "Tests/Chat/test_chat_functions.py::test_handler_projection_matches_actual_dispatch_for_every_registered_endpoint",
+        CONSOLE_MESSAGE_DOM_ID_GUARD,
     ],
     "tldw_chatbook/UI/": [
         "Tests/UI/test_screen_navigation.py::test_lazy_screen_registry_resolves_visible_shell_destinations",
         "Tests/UI/test_screen_navigation.py::test_main_navigation_route_ids_match_shell_destinations",
+        CONSOLE_MESSAGE_DOM_ID_GUARD,
     ],
-    "tldw_chatbook/Widgets/": ["Tests/Widgets/test_detach_safe_text_area.py"],
+    "tldw_chatbook/Widgets/": [
+        "Tests/Widgets/test_detach_safe_text_area.py",
+        CONSOLE_MESSAGE_DOM_ID_GUARD,
+    ],
     "tldw_chatbook/Notes/": [
         "Tests/Notes/test_notes_library_unit.py",
         "Tests/Notes/test_notes_sync_models.py",

@@ -122,12 +122,14 @@ def test_a_valid_id_that_starts_with_the_escape_marker_is_escaped_too() -> None:
     assert message_id_from_dom_token(escaped_colon) == ":"
 
 
-@pytest.mark.parametrize("token", ["_xZZ", "_x3", "_x 3a", "_x3A"])
+@pytest.mark.parametrize("token", ["_xZZ", "_x3", "_x 3a", "_x3A", "_x41", "_x2d"])
 def test_a_marker_led_token_this_mapping_never_mints_decodes_to_itself(
     token: str,
 ) -> None:
     """Uppercase hex, odd length or spaces never come out of the mapping, so
-    the inverse refuses to decode them rather than guessing."""
+    the inverse refuses to decode them rather than guessing. Nor do ``_x41``
+    or ``_x2d``: their decoded ``A`` and ``-`` pass through unescaped, so the
+    mapping never mints those tokens."""
     assert message_id_from_dom_token(token) == token
 
 
@@ -159,6 +161,23 @@ def test_an_escaped_token_is_never_itself_a_passthrough_id(message_id: str) -> N
     token = message_dom_token(message_id)
     if token != message_id:
         assert message_dom_token(token) != token
+
+
+@settings(max_examples=400, deadline=None)
+@given(
+    st.one_of(
+        st.text(max_size=30),
+        st.text(max_size=15).map(
+            lambda text: MESSAGE_DOM_TOKEN_ESCAPE
+            + text.encode("utf-8", "surrogatepass").hex()
+        ),
+    )
+)
+def test_the_inverse_only_decodes_tokens_the_mapping_mints(token: str) -> None:
+    """Whatever the inverse decodes, the mapping maps straight back to it."""
+    decoded = message_id_from_dom_token(token)
+    if decoded != token:
+        assert message_dom_token(decoded) == token
 
 
 @settings(max_examples=200, deadline=None)

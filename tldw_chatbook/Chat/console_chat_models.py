@@ -1286,8 +1286,10 @@ def message_id_from_dom_token(token: str) -> str:
         token: The part of a widget id after its literal prefix.
 
     Returns:
-        The message id that ``message_dom_token`` mapped to ``token``. A
-        marker-led token the mapping never mints is returned unchanged.
+        The message id that ``message_dom_token`` mapped to ``token``. Any
+        other token, including a marker-led one the mapping never mints (such
+        as ``_x41``, whose decoded ``A`` would not have been escaped), is
+        returned unchanged.
     """
     if not token.startswith(MESSAGE_DOM_TOKEN_ESCAPE):
         return token
@@ -1295,9 +1297,10 @@ def message_id_from_dom_token(token: str) -> str:
     if not _DOM_TOKEN_HEX.fullmatch(body):
         return token
     try:
-        return bytes.fromhex(body).decode("utf-8", "surrogatepass")
+        decoded = bytes.fromhex(body).decode("utf-8", "surrogatepass")
     except UnicodeDecodeError:
         return token
+    return decoded if message_dom_token(decoded) == token else token
 
 
 @dataclass
