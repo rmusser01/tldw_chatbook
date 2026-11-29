@@ -54,9 +54,10 @@ Reason: Preserve the existing retained pane layout and both Notes authorities.
 2. Exercise the visible Notes source strip and the two-step Escape path from TASK-32136 and TASK-32552. Keep the editor identity, draft, typing, browse receipt, scroll and transient session assertions.
 3. Revoke outgoing Database Notes navigation and update its list without rebuilding the retained editor. Verify the six journeys and the related Notes route and focus guards.
 
-Review follow-up for AC #4: exercise a settled source-control focus before
-switching and the independent Items pane beside an open editor. Reuse the
-existing Notes focus and restore contracts. The ADR decision above applies.
+Review follow-up for AC #4: exercise settled source-control focus, the
+independent Items pane beside an open editor, and user input during a pending
+restore. Reuse the existing Notes focus and restore contracts. The ADR decision
+above applies.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -180,18 +181,24 @@ The final selection passed all 60 focused UI and Notes cases and 306 architectur
 **AC #4 review follow-up.** A settled source-button focus lost the Database
 row receipt, and returning beside an open editor sent Items typing to the
 body. The source switch now captures focus from the outgoing Items pane,
-retains the exact folder placement, and restores Items after layout. A
-deferred return carries the source switch's focus and scroll generations
-so a later filter action keeps ownership. An editor load that finishes
-while hidden reuses its exact snapshot on return.
+retains the exact focused folder placement separately from selection, and
+restores Items after layout. Clear filter resolves within that same pane.
+The actual Items and rail scroll owners advance the existing restore guard,
+even when focus sits in another pane. An editor load that finishes while
+hidden reuses its exact snapshot on return. Its delayed focus callback
+checks the note, source, and focus generation before taking focus.
 
-The mounted regressions reproduced the lost row, placement identity, Items
-focus, newer filter focus, and stuck loading surface. The repaired source
-selection passed 12 cases, including duplicate folder placements and a
-second switch with the same editor and nonzero Items offset. The 95
-architecture and wiring checks and the Textual worker guard passed.
-Six adjacent mounted controls passed with the existing bootstrap profile
-fixture after the default setup refused the config source before mount.
-Two adjacent filter tests hit incomplete fake screens, and the filter
-handlers and apply helper match dev.
+The mounted regressions cover the exact row, independent Items focus and
+scroll, newer filter and wheel input, and note detail that finishes while
+hidden. With the earlier observer, a delayed restore reset a delivered Items
+wheel from 2 back to 7. The guarded restore preserved 2. Sixteen focused
+mounted cases and eleven adjacent controls passed. The adjacent mounted
+controls used the existing bootstrap profile marker after the default
+setup refused the config source before mount. The topology controls kept
+their existing locator and fallback behavior. Two additional filter unit
+tests hit incomplete fakes in unchanged filter handlers.
+
+All 99 architecture, wiring, and size checks passed, along with the Textual
+worker and Backlog guards and both Ruff gates. The UI census and the hosted
+tier selector include all ten source-return regression cases.
 <!-- SECTION:NOTES:END -->

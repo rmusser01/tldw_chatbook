@@ -920,6 +920,21 @@ def _library_entry_target_replaced(widget: Widget) -> bool:
     )
 
 
+def _restore_library_notes_receipt_rail(
+    screen: LibraryScreen,
+    receipt: LibraryNotesTreeReceipt,
+    guard: _LibraryNotesRestoreGuard | None,
+) -> None:
+    """Apply the rail offset under the same restore ownership as Items."""
+    if receipt.rail_scroll_offset is not None:
+        screen._notes_controller._restore_library_notes_scroll_after_layout(
+            LibraryNotesFocusIdentity(
+                "rail", "navigator", None, "", scroll_offset=receipt.rail_scroll_offset
+            ),
+            guard,
+        )
+
+
 #: task-32246 AC#2: the Enter action of every control Tab can reach inside
 #: the open note editor, so the footer can name where focus is when the
 #: characters typed there would go nowhere. Read by
@@ -5169,6 +5184,8 @@ class LibraryScreen(BaseAppScreen):
         elif stage_from_focus:
             stage = self._library_notes_focus_stage(focused)
         role = self._library_notes_semantic_role(focused)
+        if source_items and not role and focused is not None and focused.id:
+            role = f"notes-items:{focused.id}"
         snapshot = None if source_items else self._library_note_session.snapshot
         note_id = snapshot.note_id if snapshot is not None else None
         if note_id is None and region == "navigator":
@@ -5218,7 +5235,7 @@ class LibraryScreen(BaseAppScreen):
         focus: LibraryNotesFocusIdentity | None = None,
     ) -> LibraryNotesTreeReceipt:
         """Capture record-free semantic browse context before a focused task."""
-        resize_focus = self._notes_state.responsive_focus_memory if focus else None
+        resize_focus = self._notes_state.responsive_focus_memory
         focus = focus or self._capture_library_notes_focus_identity(
             stage_from_focus=False
         )
@@ -5295,15 +5312,10 @@ class LibraryScreen(BaseAppScreen):
         selected_placement_id = (
             placement_id or self._notes_state.tree_selected_placement_id
         )
-        preferred_placement_id = (
-            focus_semantic_id
-            if focus_role == "note-placement"
-            else selected_placement_id
-        )
         projection = self._build_library_notes_tree_projection()
         selected_row = (
-            projection.row(preferred_placement_id)
-            if projection is not None and preferred_placement_id
+            projection.row(selected_placement_id)
+            if projection is not None and selected_placement_id
             else None
         )
         return LibraryNotesTreeReceipt(
@@ -5368,19 +5380,7 @@ class LibraryScreen(BaseAppScreen):
         )
         if not self._restore_library_notes_focus_identity(focus, guard):
             return
-        rail = (
-            self._library_notes_scroll_owner("rail")
-            if receipt.rail_scroll_offset is not None
-            else None
-        )
-        if rail is not None:
-            rail.scroll_to(
-                x=receipt.rail_scroll_offset[0],
-                y=receipt.rail_scroll_offset[1],
-                animate=False,
-                force=True,
-                immediate=True,
-            )
+        _restore_library_notes_receipt_rail(self, receipt, guard)
         # The first restore can precede layout; reapply the same tuple once
         # the row and scroll owner have usable geometry (task-32055).
         self._queue_library_notes_settled_focus_restore(focus, guard)
@@ -5498,19 +5498,7 @@ class LibraryScreen(BaseAppScreen):
             )
         if not current():
             return
-        rail = (
-            self._library_notes_scroll_owner("rail")
-            if receipt.rail_scroll_offset is not None
-            else None
-        )
-        if rail is not None:
-            rail.scroll_to(
-                x=receipt.rail_scroll_offset[0],
-                y=receipt.rail_scroll_offset[1],
-                animate=False,
-                force=True,
-                immediate=True,
-            )
+        _restore_library_notes_receipt_rail(self, receipt, guard)
 
     def _commit_library_note_widgets_before_recompose(self) -> None:
         return self._notes_controller._commit_library_note_widgets_before_recompose()
@@ -18269,7 +18257,7 @@ class LibraryScreen(BaseAppScreen):
         note_id: str,
         *,
         entry_origin: bool = False,
-        use_retained_snapshot: bool = False,
+        source_return_guard: _LibraryNotesRestoreGuard | None = None,
     ) -> LibraryEntryReconcileResult | None:
         """Project detail through its worker, session, and route guards.
 
@@ -18278,7 +18266,7 @@ class LibraryScreen(BaseAppScreen):
         Args:
             note_id: The Library note id to fetch full detail for.
             entry_origin: Whether the destination entry owns this load.
-            use_retained_snapshot: Reuse exact detail that finished while hidden.
+            source_return_guard: Reuse hidden detail and fence its focus handoff.
         """
         entry_route_key = self._library_entry_route_key() if entry_origin else None
 
@@ -18296,9 +18284,7 @@ class LibraryScreen(BaseAppScreen):
 
         if load_no_longer_owns_the_view():
             return LibraryEntryReconcileResult.SUPERSEDED if entry_origin else None
-        snapshot = (
-            self._library_note_session.snapshot if use_retained_snapshot else None
-        )
+        snapshot = self._library_note_session.snapshot if source_return_guard else None
         try:
             outcome = (
                 NoteLoadOutcome(NoteLoadOutcomeKind.LOADED, note_id)
@@ -18359,10 +18345,14 @@ class LibraryScreen(BaseAppScreen):
             )
 
             def arm_and_focus_editor() -> None:
+                if load_no_longer_owns_the_view():
+                    return
                 # Arm dirty tracking on the editor's own recompose (task-15457).
                 self._apply_library_notes_stage_visibility()
                 self._arm_library_note_editor()
-                self._restore_library_notes_focus_identity(editor_identity)
+                self._restore_library_notes_focus_identity(
+                    editor_identity, source_return_guard
+                )
 
             return await self._project_library_note_entry_result(
                 entry_origin=entry_origin,
@@ -20991,7 +20981,7 @@ class LibraryScreen(BaseAppScreen):
                 if self._notes_state.load_state == "loading" and note_id:
                     self.run_worker(
                         self._refresh_library_note_detail(
-                            note_id, use_retained_snapshot=True
+                            note_id, source_return_guard=guard
                         ),
                         exclusive=True,
                         group="library_note_detail",
