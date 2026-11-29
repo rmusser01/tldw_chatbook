@@ -30,6 +30,8 @@ class _Member:
     host_returned: bool = False
     durable: bool = False
     drained: bool = False
+    # A required write of this member's work failed: never durable again.
+    write_failed: bool = False
 
 
 def widen_refusal(tool_name, refused):
@@ -926,10 +928,32 @@ class OrdinaryTurn:
                 proven = False
         with self.lock:
             # Durability is decided before host return is visible (TASK-40716).
-            member.durable = proven
+            # A failed required write keeps the member non-durable for good.
+            member.durable = proven and not member.write_failed
             member.host_returned = True
         self._retire_scratch()
         self.runtime._wake_first_send()  # a now-unproven-only turn ends the save wait
+
+    def required_write_failed(self, owner):
+        """Keep ``owner``'s member from ever settling durable.
+
+        A required write of work under ``owner`` failed, so this turn's claim
+        stays held until restart (ADR-285). The member is non-durable from now
+        on and ``host_returned`` keeps it so. ``_retire_scratch`` therefore
+        never elects the turn, and ``unproven_only`` lets disposal leave it once
+        the owner drains (owner decision 2026-11-29, TASK-33620.1.18.1.7).
+
+        Call it before that work's operation finishes: an owner that has
+        already drained may have settled the claim durable.
+
+        Args:
+            owner: The member's execution owner, as ``borrow`` returned it.
+        """
+        with self.lock:
+            member = self.members.get(owner)
+            if member is not None:
+                member.write_failed = True
+                member.durable = False
 
     def finish(self):
         with self.lock:

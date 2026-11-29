@@ -106,15 +106,53 @@ async def test_original_failed_publication_retains_hook_until_retry_or_shutdown(
         await runtime.dispose()
 
 
-@pytest.mark.xfail(
-    run=False,
-    reason="TASK-33620.1.18.1.7: with native custody attached, a failed required "
-    "native commit keeps the hook's operation live (11d71e5db5), so runtime "
-    "disposal waits for it forever; running this test hangs until that is decided.",
-)
-async def test_failed_required_native_commit_never_settles_hook_as_empty_obligation(
-    tmp_path, monkeypatch, owned_console_databases, saved_prompt_hook
-):
+#: Seconds any one await below may take on a loaded machine before it fails.
+BOUND_SECONDS = 30
+BUSY_COPY = "Workspace activity is busy; retry after it finishes."
+
+
+def _failed_save(_acceptance):
+    raise OSError("original required save unavailable")
+
+
+def _held_turns(runtime):
+    with runtime._execution_capacity_lock:
+        return tuple(runtime._ordinary_turns)
+
+
+def _free_failed_write_targets(runtime):
+    """Finish the operations a hung regression holds, so the test can unwind."""
+    source = runtime._legacy_hooks_source
+    with source._condition:
+        events = tuple(source._events)
+    for event in events:
+        for target in event.targets:
+            if not target.released:
+                target.operation.finish()
+                target.released = True
+        source.returned(event)
+
+
+async def _within(runtime, awaitable):
+    """Await within ``BOUND_SECONDS``, or fail instead of hanging the suite.
+
+    Runtime disposal absorbs cancellation (ADR-285), so ``asyncio.wait_for``
+    cannot bound it: it waits for the cancelled task to end. On a timeout this
+    frees the failed-write hook targets, lets the awaited task unwind, and fails.
+    """
+    task = asyncio.ensure_future(awaitable)
+    done, _pending = await asyncio.wait({task}, timeout=BOUND_SECONDS)
+    if not done:
+        _free_failed_write_targets(runtime)
+        await asyncio.wait({task}, timeout=BOUND_SECONDS)
+        pytest.fail(
+            f"still waiting after {BOUND_SECONDS}s: a failed-write hook event "
+            "kept the runtime from disposing (TASK-33620.1.18.1.7)"
+        )
+    return task.result()
+
+
+def _hooked_runtime(tmp_path, owned_console_databases):
     db, store, controller, _gateway = _controller(tmp_path)
     owned_console_databases(db, controller)
     runtime = published_runtime()
@@ -123,24 +161,131 @@ async def test_failed_required_native_commit_never_settles_hook_as_empty_obligat
     controller._ensure_run_hooks = runtime.ensure_run_hooks
     controller._hook_permissions_accessor = runtime.ensure_hook_permissions
     _approve(runtime.ensure_hook_permissions())
+    return store, controller, runtime
 
-    def failed_save(_acceptance):
-        raise OSError("original required save unavailable")
 
-    monkeypatch.setattr(store, "commit_durable_turn", failed_save)
+async def test_failed_required_native_commit_never_settles_hook_as_empty_obligation(
+    tmp_path, monkeypatch, owned_console_databases, saved_prompt_hook
+):
+    """A failed required save returns the hook's tool slot and nothing else.
+
+    Owner decision 2026-11-29 (TASK-33620.1.18.1.7, Option A): the hook's
+    operation finishes, but the turn it borrowed is never settled durable, so
+    the turn's OPAQUE claim stays held until restart and disposal leaves it.
+    """
+    store, controller, runtime = _hooked_runtime(tmp_path, owned_console_databases)
+    store.create_session(session_id="session-2", title="Chat 2")
+    monkeypatch.setattr(store, "commit_durable_turn", _failed_save)
     try:
-        result = await controller.submit_draft("hello", session_id="session-1")
+        result = await _within(
+            runtime, controller.submit_draft("hello", session_id="session-1")
+        )
         assert not result.accepted
         assert opaque_busy(runtime)
         assert runtime._legacy_hooks_source.cleanup_pending
-        assert runtime.execution_capacity.snapshot().tool_workers == 0
-        assert len(runtime.execution_capacity.snapshot().executions) == 1
-        await runtime.dispose(timeout_seconds=0)
+        snapshot = runtime.execution_capacity.snapshot()
+        assert snapshot.tool_workers == 0, "the failed write kept its tool slot"
+        assert not snapshot.executions
+        (turn,) = _held_turns(runtime)
+        assert not turn.settled and not turn.members[turn.owner].durable
+        again = await _within(
+            runtime, controller.submit_draft("again", session_id="session-2")
+        )
+        assert not again.accepted and again.visible_copy == BUSY_COPY
+        await _within(runtime, runtime.dispose(timeout_seconds=0))
         assert opaque_busy(runtime), (
             "failed required save became successful settlement on close"
         )
+        assert not turn.settled and not turn.retired.done()
     finally:
-        await runtime.dispose()
+        await _within(runtime, runtime.dispose())
+
+
+async def test_failed_write_event_outside_a_turn_disposes_with_its_claim_retained(
+    tmp_path, owned_console_databases, saved_prompt_hook
+):
+    """An event with its own claim frees its tool slot and keeps the claim.
+
+    Outside an ordinary turn the event's own owner and OPAQUE claim stay held
+    until restart (TASK-42605 (d)); only its tool slot returns, so disposal no
+    longer waits for it (TASK-33620.1.18.1.7).
+    """
+    from tldw_chatbook.Agents.execution_capacity import current_ordinary_tree
+    from tldw_chatbook.Agents.run_hooks import prompt_handed_off, prompt_handoff
+
+    _store, controller, runtime = _hooked_runtime(tmp_path, owned_console_databases)
+    engine = runtime.ensure_run_hooks()
+    try:
+        assert current_ordinary_tree(controller) is None
+        with prompt_handoff(controller):
+            outcome = await _within(
+                runtime,
+                engine.fire_async(
+                    "UserPromptSubmit",
+                    session_id="session-1",
+                    data={"prompt": "hello"},
+                ),
+            )
+            assert "owned prompt context" in outcome.context
+            prompt_handed_off(required_write_ok=False)
+        assert opaque_busy(runtime)
+        assert runtime._legacy_hooks_source.cleanup_pending
+        snapshot = runtime.execution_capacity.snapshot()
+        assert snapshot.tool_workers == 0, "the failed write kept its tool slot"
+        assert len(snapshot.executions) == 1
+        await _within(runtime, runtime.dispose(timeout_seconds=0))
+        assert opaque_busy(runtime), "the failed write's own claim was released"
+        assert len(runtime.execution_capacity.snapshot().executions) == 1
+    finally:
+        await _within(runtime, runtime.dispose())
+
+
+async def test_failed_write_reaching_a_returned_turn_still_never_settles_it(
+    tmp_path, monkeypatch, owned_console_databases, saved_prompt_hook
+):
+    """The turn's member is marked before the hook's operation finishes.
+
+    In the app a failed required save reaches the event before the turn
+    returns its host. Here that outcome is held until after the return, so the
+    hook's operation is the last thing keeping the turn's owner live: finishing
+    it before the mark would drain the owner and settle the claim as durable.
+    """
+    from tldw_chatbook.Agents import run_hooks
+
+    store, controller, runtime = _hooked_runtime(tmp_path, owned_console_databases)
+    deliver = run_hooks.prompt_handed_off
+    held = []
+
+    def hold_failed(*, required_write_ok=True):
+        if required_write_ok:
+            return deliver()
+        handoff = run_hooks._prompt_handoff.get()
+        handoff.deferred = True  # the submission's own exit leaves it open
+        held.append(handoff)
+
+    monkeypatch.setattr(run_hooks, "prompt_handed_off", hold_failed)
+    monkeypatch.setattr(store, "commit_durable_turn", _failed_save)
+    try:
+        result = await _within(
+            runtime, controller.submit_draft("hello", session_id="session-1")
+        )
+        assert not result.accepted and len(held) == 1
+        (turn,) = _held_turns(runtime)
+        primary = turn.members[turn.owner]
+        assert turn.sealed and primary.host_returned and primary.durable
+        assert runtime.execution_capacity.snapshot().tool_workers == 1
+        held[0].complete(required_write_ok=False)
+        snapshot = runtime.execution_capacity.snapshot()
+        assert snapshot.tool_workers == 0 and not snapshot.executions
+        assert opaque_busy(runtime), "the returned turn settled its claim"
+        assert not turn.settled and not primary.durable
+        await _within(runtime, runtime.dispose(timeout_seconds=0))
+        assert opaque_busy(runtime) and not turn.settled
+    finally:
+        for handoff in held:
+            if not handoff.closed:
+                handoff.complete(required_write_ok=False)
+        await _within(runtime, runtime.dispose())
 
 
 async def test_unpublished_continuation_does_not_orphan_original_hook_handoff(

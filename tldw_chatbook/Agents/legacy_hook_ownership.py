@@ -302,6 +302,14 @@ class _EventCustody:
         return self.host_returned and all(target.returned for target in self.targets)
 
     def host_done(self, *, required_write_ok=True):
+        if not required_write_ok and self.claim is None:
+            # Inside a turn the event borrows the turn's owner and claim. Mark
+            # that member never durable before the host return below lets a
+            # target finish: finished first, the owner could drain and settle
+            # the turn's claim as if the write had succeeded. Only the tool
+            # slot returns; the claim stays held until restart (owner decision
+            # 2026-11-29, TASK-33620.1.18.1.7).
+            self.source.ordinary_tree.required_write_failed(self.owner)
         with self._lock:
             self.host_returned = True
             self.failed_write |= not required_write_ok
@@ -335,13 +343,14 @@ class _EventCustody:
 
     def _reconcile_active(self):
         with self._lock:
+            # A failed required write still returns each proven target's tool
+            # slot; the settle gate below keeps the claim and source held.
             ready = [
                 target
                 for target in self.targets
                 if target.returned
                 and target.proven
                 and self.host_returned
-                and not self.failed_write
                 and not target.releasing
             ]
             for target in ready:
