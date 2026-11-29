@@ -592,7 +592,7 @@ async def test_network_with_an_unreadable_ssl_verify_opens_clean_and_r_keeps_it_
     request, tmp_path, ssl_verify
 ) -> None:
     """Review N1: an ``ssl_verify`` the loader reads as "invalid" (a CA file
-    since moved away, or a value of no known form) seeds the Select with
+    since moved away, or a value of no known form) seeded the Select with
     "verify", and the Select's mount echo was staged as an edit: opening
     Network raised a ``*`` no ``r`` could clear and blocked Recovery. Opening
     is no edit; a real choice on that Select still is, and ``r`` clears it."""
