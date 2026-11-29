@@ -44,7 +44,7 @@ The file runs whole on every push to dev (`derived-artifacts.yml:1851`). The sib
 
 ## Implementation Plan
 
-(Added after the work, as the branch's last commit of 2026-11-29; the rules ask for it before.)
+(Added after the work, in 9e75d7baaa; the rules ask for it before.)
 
 1. AC#2: run the remount test 10 times at `-n 4`, one invocation at a time, with the load recorded.
 2. AC#3: plant a late layout under the tint test to see whether it has the same shape, and fix it if so.
