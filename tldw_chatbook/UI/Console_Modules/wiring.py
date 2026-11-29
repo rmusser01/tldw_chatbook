@@ -3645,9 +3645,9 @@ def open_code_review_reports(screen: Any) -> None:
 
 async def _dispatch_selection_feedback(screen: Any, text: str) -> None:
     """Dispatch review feedback; text a refusal did not send is kept (TASK-42655)."""
-    from .sent_draft import keep_refused_text
+    from .sent_draft import dispatch_feedback
 
-    await keep_refused_text(screen, text, await screen._prompt_queue.dispatch(text))
+    await dispatch_feedback(screen, text)
 
 
 async def _capture_console_configuration_async(
@@ -3671,7 +3671,9 @@ async def _capture_console_configuration_async(
     provider = session_controller._build_console_turn_execution_context
     # ADR-286 decision 5: freeze the chat's mix-in selection before preparing.
     # submit_draft and queue_prompt capture it only for a turn that brings no
-    # configuration, and this route always brings one (TASK-42655).
+    # configuration, and this route always brings one, so a send the received
+    # route declined (say, before the emergency-stop arrival read landed) went
+    # out without its mix-ins (TASK-42655).
     mixin_service = controller.prompt_mixin_service()
     mixin_revision = mixin_service.preferences(session_id).revision
     context = await controller.capture_turn_configuration_snapshot(

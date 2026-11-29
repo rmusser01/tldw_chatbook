@@ -6311,7 +6311,7 @@ class ConsoleChatController:
             if result.applied:
                 self.prompt_mixin_service().publish_accepted_usage(
                     session_id, configuration.prompt_mixins,
-                    observed_revision=mixin_current.revision if mixin_current is not None else configuration.queued_mixins_revision,
+                    observed_revision=mixin_current.revision if mixin_current is not None else configuration.prompt_mixins_revision,
                 )
             if result.applied and self.response_rules is not None:
                 self.response_rules.invalidate(session_id, "user_input")

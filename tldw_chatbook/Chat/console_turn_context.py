@@ -589,21 +589,6 @@ class ConsoleTurnConfigurationSnapshot:
         )
 
     @property
-    def queued_mixins_revision(self) -> int | None:
-        """The preference revision whose layout a queue admission may publish.
-
-        None while a deferred capture is pending: its drain checks the chat's
-        mix-in revision, so advancing it would pause the queue.
-        """
-        if (
-            self.mcp_capture_pending
-            or self.change_review_capture_pending
-            or self.skill_capture_pending
-        ):
-            return None
-        return self.prompt_mixins_revision
-
-    @property
     def effective_model(self) -> str | None:
         """Return the explicit model or its captured configured fallback."""
         return (

@@ -4,7 +4,7 @@ title: "The received-route Send refuses a missing or unreadable mix-in silently"
 status: To Do
 assignee: []
 created_date: 2026-11-28 23:25
-updated_date: 2026-11-28 23:25
+updated_date: 2026-11-29 02:05
 labels:
 - follow-up
 - console
@@ -32,7 +32,7 @@ Verified on dev 9ab5622f3d on 2026-11-28 with a mounted ChatScreen, one selected
 | The mix-in's record is missing | 0 | none | idle, no copy | empty | kept |
 | Reading the record raises `OSError` | 0 | none | idle, no copy | empty | kept |
 
-No text on the screen mentioned the mix-in or an unsent message, so pressing Send looks like it did nothing. The draft is safe. The raise sites are `_run_received_intent_bound` (`mixin_preferences_unavailable`, and the codes `ConsolePromptMixinService.capture` raises) and `accept_received_intent` (`mixin_source_unavailable`).
+No text on the screen mentioned the mix-in or an unsent message, so pressing Send looks like it did nothing. The draft is safe. The silent raise site is `_run_received_intent_bound` (`mixin_preferences_unavailable`, and the codes `ConsolePromptMixinService.capture` raises). `accept_received_intent` (`mixin_source_unavailable`) is not silent: the Send answers "Draft or chat changed; Send again.", which asks for a retry that cannot help (AC#2 covers that copy; corrected 2026-11-29 from the round 2 review).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

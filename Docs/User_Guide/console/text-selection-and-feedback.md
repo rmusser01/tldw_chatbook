@@ -165,9 +165,11 @@ file-write diff. Your own messages are never reviewable.
 All three compose a structured message — an action header, your selection as
 a `>`-quoted block, and your comment if you left one — and send it as your
 next turn. If a run is in progress it queues behind it. Your composer draft
-is left completely alone. If Console refuses to send it, the message goes into
-the composer when that is empty, and otherwise to the **Draft Shelf** in
-**Prompts** (or, if the shelf cannot take it, after the draft you have).
+is left completely alone. If Console refuses to send it, the message becomes
+the chat's draft when that is empty, and otherwise goes to the **Draft Shelf**
+in **Prompts**. A Temporary chat's message is never saved: it is added after
+the draft you have, as it is when the shelf cannot take it. If you are typing a
+`!` command, or closed the chat, the message is copied to the clipboard.
 
 **Comment** always opens a box for your note. **Request changes** and **LGTM**
 also let you add one, and cancelling that box (Escape, or **Cancel**)

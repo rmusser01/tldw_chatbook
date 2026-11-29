@@ -459,10 +459,6 @@ async def _run_received_intent_bound(runtime, record, source):
         kwargs["_before_admission"] = before_admission
         queued = await method(record.session_id, **kwargs)
         if queued.applied:
-            controller.prompt_mixin_service().publish_accepted_usage(
-                record.session_id, configuration.prompt_mixins,
-                observed_revision=preferences.revision if preferences is not None else None,
-            )
             try:
                 committed = store.commit_session_input_draft(intent.inputs)
                 if committed or intent._pressed_inputs is not None:
