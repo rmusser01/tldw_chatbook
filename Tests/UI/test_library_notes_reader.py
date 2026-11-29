@@ -1143,12 +1143,35 @@ async def test_list_and_work_identity_survive_open_preview_info_and_edit() -> No
         )
 
 
+def _hold_autosave_timers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Arm autosave an hour out, so it fires only through the test.
+
+    Both delays: the burst's max wait caps the debounce, so with the debounce
+    alone held a timer still fired at 10 s (TASK-41763).
+    """
+    for name in (
+        "LIBRARY_NOTES_AUTOSAVE_SECONDS",
+        "LIBRARY_NOTES_AUTOSAVE_MAX_WAIT_SECONDS",
+    ):
+        monkeypatch.setattr(library_screen_module, name, 3600)
+
+
+def _fire_autosave_timer(screen: LibraryScreen) -> None:
+    """Run the armed autosave timer's own callback now, in place of its delay."""
+    timer = screen._notes_state.autosave_timer
+    assert timer is not None
+    callback = getattr(timer._callback, "args", (None,))[0]
+    assert callable(callback)
+    timer.stop()
+    callback()
+
+
 @pytest.mark.asyncio
 async def test_reader_route_parks_dirty_note_selection_and_preview_without_saving(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Reader-to-reader routing retains the Notes-owned working session."""
-    monkeypatch.setattr(library_screen_module, "LIBRARY_NOTES_AUTOSAVE_SECONDS", 3600)
+    _hold_autosave_timers(monkeypatch)
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1196,9 +1219,6 @@ async def test_reader_route_parks_dirty_note_selection_and_preview_without_savin
         assert screen._notes_state.autosave_timer is None
         assert app.notes_scope_service.save_calls == []
 
-        monkeypatch.setattr(
-            library_screen_module, "LIBRARY_NOTES_AUTOSAVE_SECONDS", 0.5
-        )
         screen.query_one("#library-row-browse-notes", Button).press()
         await _wait_for_selector(screen, pilot, "#library-note-preview-body")
 
@@ -1210,6 +1230,7 @@ async def test_reader_route_parks_dirty_note_selection_and_preview_without_savin
         assert screen._notes_state.autosave_timer is not None
         assert app.notes_scope_service.save_calls == []
 
+        _fire_autosave_timer(screen)
         await _wait_for_condition(
             pilot,
             lambda: (
@@ -1233,7 +1254,7 @@ async def test_reader_route_invalidates_autosave_queued_before_park(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A timer-fired autosave cannot begin persistence after Notes is hidden."""
-    monkeypatch.setattr(library_screen_module, "LIBRARY_NOTES_AUTOSAVE_SECONDS", 3600)
+    _hold_autosave_timers(monkeypatch)
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1249,11 +1270,6 @@ async def test_reader_route_invalidates_autosave_queued_before_park(
         body.text = "queued autosave draft"
         await pilot.pause()
 
-        timer = screen._notes_state.autosave_timer
-        assert timer is not None
-        callback = getattr(timer._callback, "args", (None,))[0]
-        assert callable(callback)
-        timer.stop()
         queued_autosaves = []
         original_run_worker = screen.run_worker
 
@@ -1261,7 +1277,7 @@ async def test_reader_route_invalidates_autosave_queued_before_park(
             queued_autosaves.append(awaitable)
 
         monkeypatch.setattr(screen, "run_worker", queue_without_start)
-        callback()
+        _fire_autosave_timer(screen)
         monkeypatch.setattr(screen, "run_worker", original_run_worker)
 
         assert len(queued_autosaves) == 1
@@ -1277,9 +1293,6 @@ async def test_reader_route_invalidates_autosave_queued_before_park(
         assert snapshot.dirty is True
         assert app.notes_scope_service.save_calls == []
 
-        monkeypatch.setattr(
-            library_screen_module, "LIBRARY_NOTES_AUTOSAVE_SECONDS", 0.5
-        )
         rearm_calls = 0
         original_schedule = screen._schedule_library_note_autosave
 
@@ -1298,6 +1311,7 @@ async def test_reader_route_invalidates_autosave_queued_before_park(
             "queued autosave draft"
         )
 
+        _fire_autosave_timer(screen)
         await _wait_for_condition(
             pilot,
             lambda: (
