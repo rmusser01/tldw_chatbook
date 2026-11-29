@@ -2124,6 +2124,34 @@ class STTSWindow(Container):
         # NoMatches on the first view change. The screen watches
         # `current_view` and applies `is-active` itself.
 
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether an adopted preset still waits for the settings view.
+
+        For the backup probe (TASK-41049); the mounted ``editor_pane`` answers
+        for its own edits.
+
+        Raises:
+            TypeError: A view change is under way, so nothing is settled.
+        """
+        if self._view_mount_lock.locked() or self._mounted_view != self.current_view:
+            raise TypeError("Speech pane transition unresolved")
+        return self._pending_adopted_preset is not None
+
+    def editor_pane(self) -> Widget:
+        """Return the mounted pane that answers for this view's edits.
+
+        Raises:
+            TypeError: The view has no such pane.
+        """
+        cls = {
+            "settings": SpeechSettingsPane,
+            "profiles": STTSProfileLibrary,
+            "playground": SpeechPlaygroundPane,
+        }.get(self.current_view)
+        if cls is None:
+            raise TypeError("unqualified Speech tool")
+        return self.query_one(cls)
+
     def playground_axis_snapshot(self) -> dict[str, str]:
         """Return detached process-local axes for a fresh Speech screen."""
 

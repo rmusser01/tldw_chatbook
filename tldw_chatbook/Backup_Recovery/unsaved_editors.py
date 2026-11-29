@@ -309,7 +309,7 @@ def _retained_editors(store) -> list[UnsavedEditor]:
             if (
                 loaded is None
                 or type(axes) is not dict
-                or loaded._bounded_playground_axes(axes) != axes
+                or loaded.bounded_playground_axes(axes) != axes
             ):
                 raise TypeError("unknown retained Speech axes")
             dirty = False
@@ -606,26 +606,9 @@ def _editor(owner: object) -> list[UnsavedEditor]:
             raise TypeError("Speech body unresolved")
         return _editor(owner.stts_window)
     elif _exact(owner, "UI.STTS_Window", "STTSWindow"):
-        if owner._view_mount_lock.locked() or owner._mounted_view != owner.current_view:
-            raise TypeError("Speech pane transition unresolved")
-        if owner._pending_adopted_preset is not None:
-            return [UnsavedEditor("Studio preferences", "needs-user-save-discard")]
-        panes = {
-            "settings": ("UI.Speech.speech_settings_pane", "SpeechSettingsPane"),
-            "profiles": ("UI.stts_profile_library", "STTSProfileLibrary"),
-            "playground": ("UI.Speech.speech_playground_pane", "SpeechPlaygroundPane"),
-        }
-        if owner.current_view not in panes:
-            raise TypeError("unqualified Speech tool")
-        module, name = panes[owner.current_view]
-        loaded = sys.modules.get("tldw_chatbook." + module)
-        cls = vars(loaded).get(name) if loaded is not None else None
-        if cls is None:
-            raise TypeError("Speech pane unavailable")
-        pane = owner.query_one(cls)
-        if not _exact(pane, module, name):
-            raise TypeError("unknown Speech pane")
-        return _editor(pane)
+        label, dirty = "Studio preferences", owner.has_unsaved_editor_state()
+        if dirty is False:
+            return _editor(owner.editor_pane())
     elif _exact(owner, "UI.Speech.speech_settings_pane", "SpeechSettingsPane"):
         label, dirty = "Studio preferences", owner.is_dirty
     elif _exact(owner, "UI.stts_profile_library", "STTSProfileLibrary"):
@@ -649,33 +632,7 @@ def _editor(owner: object) -> list[UnsavedEditor]:
                 raise TypeError("unknown Speech profile field")
             dirty = control.value != initial or dirty
     elif _exact(owner, "UI.Speech.speech_playground_pane", "SpeechPlaygroundPane"):
-        from tldw_chatbook.UI.Speech.speech_playback_mixin import EXAMPLE_TEXTS
-
-        label = "Speech Playground"
-        control = owner.query_one("#tts-text-input", TextArea)
-        if type(control) is not TextArea:
-            raise TypeError("unknown Speech text editor")
-        dirty = control.text not in ("", *EXAMPLE_TEXTS)
-        # No clone/reference draft has a persisted baseline here. Preserve it
-        # for explicit user action even if the synthesis text is the example.
-        dirty = (
-            any(
-                value is not None
-                for value in (
-                    owner.reference_audio_path,
-                    owner.higgs_reference_audio_path,
-                    owner._clone_setup_source_path,
-                    owner._clone_setup_canonical,
-                )
-            )
-            or dirty
-        )
-        if (
-            owner._active_profile_name_modal is not None
-            or owner._clone_setup_validation_task is not None
-            or owner._clone_setup_retained_tasks
-        ):
-            raise TypeError("Speech draft operation unresolved")
+        label, dirty = "Speech Playground", owner.has_unsaved_editor_state()
     else:
         for module, name, known_label in (
             ("UI.Screens.stts_screen", "STTSScreen", "Speech Studio"),

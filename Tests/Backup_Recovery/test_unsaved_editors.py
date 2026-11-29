@@ -807,6 +807,50 @@ def test_speech_screen_routes_to_existing_playground_controls(change):
     assert control.text == ("User draft" if change == "text" else EXAMPLE_TEXTS[0])
 
 
+@pytest.mark.parametrize(
+    "case,answer",
+    [
+        ("busy", (("Editor", "unknown-editor-state"),)),
+        ("moving", (("Editor", "unknown-editor-state"),)),
+        ("adopted", (("Studio preferences", "needs-user-save-discard"),)),
+        ("tool", (("Editor", "unknown-editor-state"),)),
+        ("custom", (("Editor", "unknown-editor-state"),)),
+        ("profiles", (("Speech profiles", "needs-user-save-discard"),)),
+    ],
+)
+def test_speech_window_answers_then_asks_its_mounted_pane(case, answer, monkeypatch):
+    import asyncio
+
+    from textual.widget import Widget
+
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
+    from tldw_chatbook.UI.stts_profile_library import STTSProfileLibrary
+    from tldw_chatbook.UI.STTS_Window import STTSWindow
+
+    class Custom(STTSProfileLibrary):
+        pass
+
+    pane = object.__new__(Custom if case == "custom" else STTSProfileLibrary)
+    Widget.__init__(pane)
+    monkeypatch.setattr(
+        STTSProfileLibrary,
+        "profile_maintenance_state",
+        lambda self: "needs-user-save/discard",
+    )
+    window = object.__new__(STTSWindow)
+    Widget.__init__(window)
+    window._view_mount_lock = asyncio.Lock()
+    if case == "busy":
+        asyncio.run(window._view_mount_lock.acquire())
+    view = "effects" if case == "tool" else "profiles"
+    window._mounted_view = "settings" if case == "moving" else view
+    window.set_reactive(STTSWindow.current_view, view)
+    window._pending_adopted_preset = object() if case == "adopted" else None
+    window.query_one = lambda cls: pane
+    issues = probe_unsaved_editors(editors=(window,))
+    assert tuple((i.label, i.reason) for i in issues) == answer
+
+
 @pytest.mark.parametrize("changed", [False, True])
 def test_speech_preferences_reads_visible_controls_without_staging(changed):
     from textual.widget import Widget

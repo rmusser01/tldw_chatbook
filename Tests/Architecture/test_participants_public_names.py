@@ -317,6 +317,9 @@ PROBED_OWNERS = {
     "SettingsScreen": ("UI/Screens/settings_screen.py", "SettingsScreen"),
     "LibraryScreen": ("UI/Screens/library_screen.py", "LibraryScreen"),
     "PersonasScreen": ("UI/Screens/personas_screen.py", "PersonasScreen"),
+    "STTSWindow": ("UI/STTS_Window.py", "STTSWindow"),
+    "SpeechPlaygroundPane": ("UI/Speech/speech_playground_pane.py", "SpeechPlaygroundPane"),
+    "stts_screen": ("UI/Screens/stts_screen.py", None),
 }
 
 
