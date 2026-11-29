@@ -1270,10 +1270,11 @@ def test_the_rename_that_ignores_open_handles_is_refused_too(windows_files, prof
 def test_the_walk_stamps_have_no_lock_of_their_own():
     """Review, pass 4: a lock there is taken under the storage coordinator lock.
 
-    The control-record walk runs under that lock, and a finalizer the
-    collector runs while the stamp lock is held may need it: a cycle. Each
-    stamp is one immutable tuple behind one ``get`` or one assignment, so it
-    needs none.
+    Two walks run under that lock: the one to the control records
+    (``private_paths``) and the absence proof of a missing enrolled root
+    (``native_files``). A finalizer the collector runs while the stamp lock
+    is held may need the coordinator lock: a cycle. Each stamp is one
+    immutable tuple behind one ``get`` or one assignment, so it needs none.
     """
     from tldw_chatbook.Backup_Recovery import native_files
     from tldw_chatbook.Utils import private_paths

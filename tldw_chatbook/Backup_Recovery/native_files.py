@@ -31,9 +31,10 @@ from .qualification import _qualified_identity, native_identity, qualified_for
 _PINNED_ANCESTORS_SECONDS = 1.0
 #: No lock guards these stamps. Each is one immutable tuple, read by one
 #: ``get`` and written by one assignment, and each is valid on its own. A lock
-#: here would be taken under the storage coordinator lock (the control-record
-#: walk is), and a finalizer that the collector runs while it is held may need
-#: that lock: a cycle (ADR-126, 2026-11-28 night note).
+#: here would be taken under the storage coordinator lock (the scope
+#: derivation proves a missing enrolled root absent through this module:
+#: ``effective_roots.py``), and a finalizer that the collector runs while it
+#: is held may need that lock: a cycle (ADR-126, 2026-11-28 night note).
 _pinned_ancestors: dict[str, tuple[int, float]] = {}
 
 
