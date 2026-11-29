@@ -6,6 +6,12 @@
 
 **What to do.** When a PR goes red on a test whose subject it did not touch, find the workflow's last green run (`gh run list --workflow <file>`) and diff the dev side of the two tested merges: the checkout step prints `HEAD is now at <sha> Merge <head> into <base>`. Then check whether the change in that diff is inside the workflow's `paths:`. A change outside the filter was never tested by that workflow before it merged.
 
+## A `RecoveryRequired` that survives the profile marker can be the test's own open transaction (TASK-41772, 2026-11-29)
+
+**Incident.** `test_contended_write_never_paints_a_success_receipt` held `other.transaction(immediate=True)` on the event loop's thread while the app ran. TASK-36952.3.2 could not reach its assert, "`RecoveryRequired` plain and under the marker", and it was filed with 62 tests that only lacked the marker. The plain run stops at `raw_source_selection_changed`; the marked run stops at a different code, `operation_provenance_invalid`. A storage operation is found through a thread-local and checked against the task that opened it (`Backup_Recovery/storage_admission.py`), so while one task holds a transaction, every other task on that thread fails its next config read. Holding the transaction on a thread of its own made the test pass unchanged.
+
+**What to do.** Read the code after `RecoveryRequired`, not only the class: `raw_source_selection_changed` is the missing marker, `operation_provenance_invalid` is a transaction held across an await. To stand in for another app instance, hold its lock from another thread, never from the loop's.
+
 ## A red that dev shares in an earlier step skips the step your PR breaks (TASK-42659, 2026-11-27)
 
 **Incident.** PR #3781 (TASK-42517) classified a 31st voice-promotion locator in b40d12adb3 and left the perf gate's pins at 30. Its own Perf Guard run (45733242633) was red, but at "Run boot budget ratchets": 689 app modules against a limit of 688, the same assertion dev b534feabd3 already failed (run 45726512388). The job stops at its first failing step, so "Run Console tab-publication and voice gates" never ran on the PR that broke it. PR #3785 fixed the boot budget in the same stack, and the first dev run after the merges (45755430693, dev 6e41919880) went red one step later, at `assert 31 == 30`. That red was still on dev cf788f548e on 2026-11-28. While it stood, the keystroke census, the storage-unit ratchet and the compact-setup gates did not run on dev or on any pull request that inherited the pin. Before the fix (#3799), they ran only on #3345 and #3771, which each repaired the pin on their own branch, with two different splits of the gate's 1,000 rows (50/36 and 38/37). Dev stayed red.
@@ -1256,6 +1262,7 @@ to a screen, run the UI-ready census as well as the screen's tests, and make
 the posted work a no-op while its targets are unattached (check
 `is_attached`, which is what `mount()` itself checks) or post it only when
 there is something to redraw.
+
 ## A disabled progress bar still builds tqdm's lock, and a reused thread id hides the wedge (TASK-33621.21, 2026-10-30)
 
 **Incident.** Console dictation hung on "Preparing speech model…" although the
@@ -1277,6 +1284,7 @@ it resets both.
 `ResourceTracker()` (`Tests/Chat/model_download_support.py`), and keep a negative
 control that an unguarded construction raises. Check a lock is free from a thread
 that has never touched it, not from the next worker.
+
 ## A mounted send held at provider validation is not accepted yet, and a queued turn needs the archive check (TASK-36610, 2026-10-30)
 
 **Incident.** A test needed a prompt queued behind a running Console send.
@@ -1435,6 +1443,7 @@ and 3 failed, the same 3 ids on dev. No failure appeared only on the branch.
 with `raw_source_selection_changed`, run it with that probe plugin on both trees
 and compare failing ids. Delete the plugin before committing. This is a local
 measurement aid, not a fix: the suite still fails in a lane that runs it plain.
+
 ## A stripped painted form passed a gutter mutation (TASK-33910.4 B2b Task 12, 2026-10-29)
 
 **Incident.** The B2b re-pin of the "no active marker" check read what the row
@@ -1723,6 +1732,7 @@ recorder, while later background lookups use the original method. The five-test
 file then passed; removing, inlining or duplicating the projection callback each
 still failed its own assertion. These are local stacks and mutation controls;
 the hosted runner's extra invocation was not stack-traced.
+
 ## A target added to a Console P0 gate step must also go into the critical-gate pin (TASK-33621.7/.29, 2026-10-29)
 
 **Incident.** The first lane edit for the rewritten-tail tests added two whole files to `console-p0-gate`'s two pytest steps in `.github/workflows/derived-artifacts.yml`. Every lane test the work had run passed, including `Tests/CI/test_console_p0_regression_gate.py` (172 passed). `Tests/CI/test_response_rules_critical_gate.py::test_rule_critical_targets_execute_without_altering_inherited_processes` failed: its `INHERITED` table pins each of those steps token by token ("At index 3 diff: 'Tests/Chat/test_console_trace_rewritten_tail.py' != 'Tests/Architecture/test_wizard_lifecycle_guards.py'"). That file runs in the PR Fast Lane's `Tests/CI`, so the PR would have gone red on a pin, not on the code. One of the two files also took 40-115 s locally, against the job's documented ~4 min of headroom.
@@ -2698,6 +2708,7 @@ the operation can.
 The 57 tests from the first round passed throughout. No test interrupted a changed check.
 
 **What to do.** When you fold step B into step A, list everything B did on entry, such as clearing a marker, advancing a generation or publishing a loading state. Then check every exit of the merged path against that list: each return, each exception, and cancellation. Write one test per exit class, not per return statement. A barrier that cancels the task, or makes a loop accessor raise, while the worker is held, will cover the raising exits.
+
 ## Validate monitoring event masks before booting the app (TASK-38267, originally TASK-35645, 2026-10-19)
 
 **Incident.** A review correctly noticed missing unwind accounting in a Windows
@@ -2753,6 +2764,7 @@ the async caller.
 **What to do.** Before investigating a CI flake, read the log to the first exception rather than the summary line, then check whether dev has changed that code since, with `git merge-base --is-ancestor <fix> <failing head>` for each failing run. If the heads predate the fix, the work left is counting the runs since it.
 
 **Seen again (TASK-33620.15.23, 2026-10-27): a commit date is not a merge date.** The task was filed on 2026-10-24 from the two nothing-focused composer tests failing "in most runs" on dev 5b5920b8e2. The wait that fixed them (a19334f0e6) is dated 2026-10-20, four days earlier, so it read as already on dev. It reached dev only on 2026-10-26, with the merge of PR #3211 (c398d3a4d0), and 5b5920b8e2 does not contain it. On dev a2b7104d1e the two tests passed 8 of 8 serial runs before any change. Run the ancestry check against the failing head, never compare dates.
+
 ## Separate worker SQL from UI-thread SQL in performance counters (TASK-35610, 2026-10-19)
 
 The Windows CSS/presentation follow-up's settled-tick test counted two registry
@@ -2799,6 +2811,7 @@ the read, assert it returns). Check the stack's siblings too: here three display
 builders made the same call, and fixing only the first would have moved the wait.
 
 **Follow-up (2026-10-19).** That fix was not enough: after it merged the test failed 7 times in 31 runs, every time at a read on the same full UI sync that the first stacks never reached. A pin that runs the whole sync with the rebuild starting at its transcript step then found two more, and fixing those exposed another. Pin the whole path the stack ran on, from the await where the hold can begin, not only the read the stack named; and before making a live read defer, check how often ordinary work holds its lock (here: constantly, so the sync deferred on every pass and another test broke 5 of 5).
+
 ## A fresh kernel connection is not retired by held-cache close (TASK-35582, 2026-10-26)
 
 **Incident.** One native Console review test passed but retained database handles
@@ -3407,6 +3420,7 @@ details_url → run → artifact id), which named the 22 failures exactly —
 none of them the test the INTERNALERROR was attributed to.
 
 ---
+
 ## A shard killed by `timeout-minutes` uploads no test artifact — measure from its surviving siblings
 
 **TASK-19425, 2026-09-30.** Diagnosing core-shard ceiling overruns, the natural
@@ -3499,6 +3513,7 @@ test. Where the harness cannot separate two candidates, poll the live terminal
 for the deciding case instead of keeping or deleting code on the test alone.
 
 ---
+
 ## A round-robin shard is not "total minutes / shards" — replay per-file seconds from a job log
 
 **TASK-33007.9 review round 2, 2026-10-05.** The UI Fast Lane splits its census
@@ -6119,6 +6134,7 @@ acquire a nonreentrant lock around an already-locking method. Validate the
 instrumented successful path too, and prove both the old-code failure and
 fixed-code success terminate. Keep diagnostic aborts separate from final test
 evidence even when provisional output filenames contain "green".
+
 ## A completed Textual product contract can still be cancelled by test-loop teardown
 
 **TASK-20009, 2026-08-21.** The real-provider three-turn Console benchmark
@@ -23289,6 +23305,7 @@ The same test hook assumed every native UI sync had a current Worker. Real attac
 ## A matching filename baseline can still embed shifted source locations (PR3011, 2026-10-04)
 
 **Incident.** The Console-command integration on tested `37340608a7233c74b7e6bb94751fcfaa7052851b` had286 Ruff findings on both it and dev `8c4dfe59a243ce0cec8e131aff3935646c64b298`, using the same real module filenames and repository configuration. A comparison of complete messages still reported one introduced F811 because its existing duplicate `on_button_pressed` warning embeds the earlier definition's line number, shifted by the retained Buddy edits. The paired warning kept the same code, function and occurrence count. Normalizing only that F811 reference-location field gave zero introduced findings; the raw location difference is retained in `pr3011-command-dev-20261004.json`. Compare diagnostic identity and multiplicity under matching filename context, and preserve explicitly checked location differences in the receipt.
+
 ## Visible Stop needs an inside-parent geometry assertion (TASK-33805, 2026-10-02)
 
 The isolated real Console rendered an accepted background chat as Agent running,
@@ -25190,6 +25207,7 @@ The board's 13 existing tests passed, including a bootstrap/create test whose re
 
 
 PR #3157's independent review also found that direct action calls in a test named keyboard navigation missed terminal uppercase Shift keys and descendant scroll bindings. Actually pushed screens with `pilot.press()` reproduced four broken interactions, including off-screen selection and an inaccessible long inspector. Use parser-shaped key names and assert visible viewport state for keyboard promises; a selected ID alone does not prove that users can see it.
+
 ## Bind the intended real agent bridge before mounting Console
 
 **TASK-33019, archive recovery, 2026-09-27.** A mounted native recovery test
@@ -25398,6 +25416,7 @@ the independent frozen single-case RED remains the causal omission evidence.
 The streaming-default integration's real Custom/vLLM probes found that an empty generation plus retry shared one automatic admission and discarded first-call usage. Restoring separate physical legs then exposed trace failures hidden by boundary doubles: a new actorless fallback broke tool continuation, and a same-chain retry was rejected by the final generation-settings comparison. Real SQLite/factory tests now cover usage on both calls, accepted-owner rollback recovery, tool work before/after retry, and strict rejection of every change except the verified transport True-to-False transition. A usage-view test alone cannot prove durable accounting or continuation authority.
 
 The unset Settings case also passed its assertions but repeatedly failed the three-second native retirement guard. Content-free thread stacks identified `_backfill_chachanotes_messages_fts` seeding built-in cards while a spend read awaited storage initialization. The no-save early-return path now observes that specific key leaving the existing open boot gate's pending/in-flight sets. Its focused rerun passes teardown without changing the grace period or profile guards. Do not replace this evidence with a broad quiet wait or with suppressing cleanup errors. Receipts and limits: `Docs/superpowers/qa/2026-11-01-pr3304-backlog-integration.md`.
+
 ## A stranded-state fix is evidenced per exit, not per the exit the report named
 
 **TASK-33621.53 review, 2026-10-29.** A send moved READY -> COMMITTING and a
@@ -25483,6 +25502,7 @@ The persisted Sources test initially timed out even though a direct reply and it
 The same mounted fixture replaced the factory's absent ChaChaNotes DB with a file DB but rewired only conversation services. Its dictionary participant still referred to the original missing owner. Rebinding the real dictionary service to that same DB restored the production composition; a legacy conversation-service stub was also removed. A full reply arriving before a terminal timeout did not prove a citation bug: native stack observations located guarded Windows admission, and the same agent operation later completed. Capture phase/timing evidence before changing watchdogs, and retain the distinction between functional completion and latency qualification.
 
 Final preservation found a second concrete composition trap in `test_console_runtime_rag_capture_wiring.py`: its helper passed a store to `ensure_chat_controller` but never called `runtime.set_chat_store(store)`. Four cases stopped at required hook initialization on both the integrated candidate (r-cf89449e) and pinned a9c base (r-0bcbb613). The hook owner guard compared the controller's store with the runtime's unset store. Adding the real composition call, without replacing hooks or weakening assertions, passed all four cases (r-306266a0). A swallowed initialization message alone did not identify the cause; the exact owner path and controlled fixture correction did. Keep unrelated base-reproduced trace/Stop failures explicit rather than using this fixture fix to imply they passed.
+
 ## On an old commit, a private-profile failure's reason is in the child's pytest.xml, not the parent's output
 
 **TASK-33621.4, 2026-10-29.** AC#6 asked for a test that fails on the review
@@ -26154,6 +26174,7 @@ minutes:
 **Incident.** UI lane 2 job 131012505672 missed the idle-heap test's 15-second provider-ready wait; clean dev e10ce63 also failed that assertion. Its BusySampler appended a sample and awaited asyncio.sleep(0) forever, so the observer itself kept ready work queued. A passive observer at each actual loop-turn entry retained the immediate sample, a one-turn-gap negative control and every mounted assertion. Two baseline controls and all 16 integrated tests passed with the original deadlines. Cleanup must be idempotent: the mounted test stops sampling at the provider and again in its finally block.
 
 **What to do.** An observer of event-loop progress should not create the progress it observes. Preserve the gap-detection negative control and restore any test-local loop override exactly. These were loaded-host functional controls, not production latency qualification or proof of a particular GIL convoy. The Windows failure stack showed hook snapshot/config-lock and storage-acquisition contention; it did not implicate the later preview read or establish a one-time startup defect. Receipts are under claude-watch-final-gate-review/baseline-e10ce-heap-* and pr3496-heap-passive-integrated-20261112-1.
+
 ## Match headless adapters to the runtime API (PR3496, 2026-11-12)
 
 **Incident.** UI33 passed the real FULL replay's async callable to a fixture scheduler that accepted only coroutine objects. The resulting TypeError also reproduced on dev and PR3495. A broader 65-case check exposed an omitted idle-sync flag and a constructor-free modal accidentally querying a DOM/runtime it did not own; dev reproduced all three failures. The fixture scheduler now accepts both async forms, the namespace declares the real idle default, and the modal explicitly supplies absent composer/launch inputs. All 65 cases pass without changing production, assertions or deadlines.
@@ -26172,6 +26193,7 @@ minutes:
 **Incident.** The spoken Send fixture returned object() from its skill-context stub. Real background discovery called .get on that value and terminated the mounted host before the Send acknowledgement. The same stub also repeated its draft edit for later reads. A valid mapping for every caller plus an exact, one-shot spoken-worker claim fixed the demonstrated defect; a real background/repeated-read control and both original Send controls passed after rebasing onto dev4a9. This earlier failure does not establish the cause of the separate hosted turn_refused.
 
 **What to do.** Preserve a shared reader's return contract for all callers, and scope injected side effects to the actual operation owner. Test background and repeated calls without disabling them. Receipts: pr3496-send-refusal-diagnostic-20261112-1 and pr3496-rebased-ui-fixes-20261112-1 under claude-watch-final-gate-review.
+
 ## Do not wait for a render the measuring task need not perform (PR3496, 2026-11-12)
 
 **Incident.** The cadence test paused its timer, called it once and then waited for a successful render in a list that recorded only its own task. A controlled real background poll on unchanged dev rendered and served19/19; the manual poll correctly skipped unchanged state, leaving that list empty forever. The original30-second assertion failed. Qualifying the natural current-run projection before pausing let the initial manual poll skip while preserving all later exact coalescing and freshness assertions. This establishes a valid failing interleaving, not the exact historical CI branch.
@@ -26418,6 +26440,7 @@ with both regression sets rather than replacing it with a competing guard.
 **Incident.** Six Library Media nodes asserted the "No analysis provider is configured" reason and failed with "OpenAI is not ready (Missing API key)". Their comment said the test config configured no analysis provider. That was true only because `load_settings()` dropped `[analysis_defaults]`. 77052f5a85 (TASK-34000.5) made it carry the table, so the shipped template's `provider = "OpenAI"` reached the resolver in every test app built from `load_settings()`. Nobody noticed for six weeks because the nodes ran on no lane and died locally on `RecoveryRequired` first.
 
 **What to do.** A test that depends on something being unconfigured sets that up itself. Rebind `app.app_config` to a copy with the table emptied; under `bootstrap_profile` the dict is `load_settings()`'s shared cache, so never mutate it. When you make `load_settings()` carry a new table, grep `Tests/` for comments that assume the table is absent.
+
 ## Editing a tree while its A/B arm runs fakes head-only `getsource` failures (TASK-36952.3.7, 2026-11-17)
 
 **Incident.** A 221-file A/B ran for 4 h 24 m per side. Mid-run I inserted one import line at `library_screen.py:778` in the head tree (a fix the serial Architecture run had just asked for). The head workers had already imported the module, so every later `inspect.getsource` on a `LibraryScreen` method read the file on disk with the old line numbers, one line off. Three tests went head-only red with nonsense: `assert '_cancel_pending_review_set_resume()' in '    async def action_libr...'`, a `ValueError: substring not found`, and an `isinstance(<ast.FunctionDef>)` miss. Alone, each passed on both sides.
@@ -26438,6 +26461,7 @@ foreign-thread operation also caused an overly broad close refusal: that other
 thread retains its own handle, not authority over an independent app-thread
 handle. A real two-thread RED/GREEN pins the distinction without foreign close.
 Receipts and limitations: `Docs/QA/task-34661/README.md`.
+
 ## A disposed runtime slot and finite projection reads are separate owners (TASK-34661, 2026-10-07)
 
 After five constructor stores retired, actual repeated app sessions still
@@ -26719,6 +26743,7 @@ and keep the first run and repeat beside the instrumented comparison.
 - Before blaming a branch for a flake, run the two trees in strictly alternating pairs and count failures per arm, and run enough of them: six pairs still read 5 against 2. Sequential batches confound the tree with whatever the host was doing at the time.
 - Check whether the test can reach the changed code at all: a probe in the changed function settles it faster than more samples.
 - Record the dev rate in the follow-up task, so the next reader does not rediscover it as a regression.
+
 ## Under `-I`, a subprocess runs the checkout its environment names, not yours (TASK-40608, 2026-11-21)
 
 **Incident.** The measurement environment's `.pth` pointed at an older worktree. The test process put the worktree under test first on `sys.path`, so the app ran the right code, but every `python -I -m tldw_chatbook.Tools.workspace_tool_worker` it started ignored that and imported the older checkout. A day of journey runs and worker tests exercised another branch's worker, and a change to the worker would have looked untested or, worse, tested.
