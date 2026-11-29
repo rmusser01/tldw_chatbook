@@ -170,11 +170,9 @@ class ConsoleRequestRouteRecord:
 #: ``capture`` is what a Capture-On chat's call on the route does today
 #: (``Tests/Chat/test_console_route_census_capture.py`` drives each action).
 #: Edit & resend, Regenerate and Continue are traced as calls of their turn
-#: (ADR-337 amendment 2026-11-26, TASK-42560). Retry, Impersonate and citation
-#: repair carry no turn preparation or capture mode, so they dispatch Capture
-#: Off (TASK-42552). The owner decided on 2026-11-26 that Retry of a failed
-#: turn under Capture On will be traced as a new run of the same turn
-#: (TASK-42555, built after PR #3717).
+#: (ADR-337 amendment 2026-11-26, TASK-42560), and Retry as a new run of it
+#: (amendment 2026-11-29, TASK-42555). Impersonate and citation repair carry no
+#: turn preparation or capture mode, so they dispatch Capture Off (TASK-42552).
 #:
 #: The AGENT_FIRST, TOOL_LOOP, DIRECT_PREFILL and LLAMA_FALLBACK rows describe
 #: a fresh send; those routes take the capture mode of the action they serve.
@@ -202,7 +200,7 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
         "_retry_message_body",
         "route=ConsoleRequestRoute.RETRY,",
         "retry_requested",
-        ConsoleRouteCaptureDisposition.CAPTURE_OFF,
+        ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
     ),
     ConsoleRequestRouteRecord(
         ConsoleRequestRoute.CONTINUE,

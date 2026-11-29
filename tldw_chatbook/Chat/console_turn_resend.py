@@ -95,7 +95,8 @@ async def resend_turn(
     it is retried in place; otherwise the empty reply and the rows after the
     user message are tombstoned and the turn re-runs from the user message.
     Hook review, required initialization/input and readiness run under the
-    normal submission owner before clearing. Skill refusal and the thinking
+    normal submission owner before clearing, and a retry in place that the
+    trace cannot record is refused before it. Skill refusal and the thinking
     preflight run in the Retry/Continue bodies after the clear: a refusal
     there leaves the turn still broken (Resend stays on offer) but the cleared
     rows stay cleared. In a temporary chat nothing is persisted, so a cleared
@@ -171,6 +172,18 @@ async def _resend_turn(
             return ConsoleSubmitResult(False, False, RESEND_NOT_BROKEN_COPY)
         in_place = reply is not None and reply.status == "failed"
         anchor_id = reply.id if in_place else message_id
+        if in_place:
+            from .console_retry_capture import retry_capture_refusal
+
+            # Before the rows after the reply go (TASK-42555).
+            if refusal := retry_capture_refusal(
+                controller,
+                session_id,
+                reply.id,
+                prefill=controller._pinned_prefill_for_session(session_id),
+                hook_rows=hook_rows,
+            ):
+                return controller._block(session_id, refusal)
         refusal = _delete_rows_after(store, session_id, anchor_id)
         if refusal:
             return ConsoleSubmitResult(False, False, refusal)

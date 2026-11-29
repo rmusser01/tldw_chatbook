@@ -2291,10 +2291,9 @@ def test_a_rewritten_tail_of_an_ordinary_send_never_ends_with_project_context():
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
 async def test_a_reply_the_failed_run_did_not_bear_is_refused(tmp_path, monkeypatch):
-    """Retry stays TASK-42555's (AC #4). A Continue's reply fails; a Retry
-    (still Capture Off) then writes it. The next message's request carries a
-    reply the traced run never bore, so it is refused before the provider is
-    asked."""
+    """A Continue's reply fails; a Retry with a one-time Capture off then
+    writes it. The next message's request carries a reply the traced run
+    never bore, so it is refused before the provider is asked."""
     from tldw_chatbook.Provider_Contract import ChatProviderError
 
     replies = []
@@ -2308,6 +2307,7 @@ async def test_a_reply_the_failed_run_did_not_bear_is_refused(tmp_path, monkeypa
         replies.clear()
         failed = _last(app, "assistant")
         assert failed.status == "failed"
+        _one_time_capture(app, False)
         await app.controller.retry_message(failed.id)
         assert _last(app, "assistant").content
         sent = len(app.sent)
@@ -2334,7 +2334,8 @@ from Tests.Chat.test_console_trace_rewritten_history import (  # noqa: E402
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("harness", ["agent"], indirect=True)
-async def test_compact_now_after_a_regenerate_keeps_the_next_send(harness):  # noqa: F811
+@pytest.mark.parametrize("action", ["regenerate", "retry"])
+async def test_compact_now_after_an_action_keeps_the_next_send(harness, action):  # noqa: F811
     """The send after an action's run that also drops compacted turns starts
     its replacement before the run's user row: it is planned by the ordinary
     rewritten tail (anchored at the memory), as before the change."""
@@ -2354,13 +2355,19 @@ async def test_compact_now_after_a_regenerate_keeps_the_next_send(harness):  # n
         ),
     )
     await _four_long_turns(harness)
+    if action == "retry":
+        harness.adapter_error = True
+        await _history_send(harness, "a turn that fails")
+        harness.adapter_error = False
     reply = [
         row
         for row in harness.store.messages_for_session(SESSION)
         if row.role.value == "assistant"
     ][-1]
-    assert (await harness.controller.regenerate_message(reply.id)).accepted
-    assert harness.failures == []
+    reserved = len(harness.boundaries)
+    act = getattr(harness.controller, f"{action}_message")
+    assert (await act(reply.id)).accepted
+    assert harness.failures == [] and len(harness.boundaries) == reserved + 1
     succeeded, copy = await harness.controller.compact_context_now(SESSION)
     assert succeeded is True, copy
 
@@ -2916,3 +2923,447 @@ async def test_a_capture_off_regenerate_after_a_traced_one_refuses_the_next_mess
         await _send(app, "And now?")
         assert app.reservation_errors == ["unsupported_surface_change"]
         assert app.controller.run_state.status.value == "blocked"
+
+
+# Retry of a failed reply (TASK-42555; ADR-337 amendment 2026-11-29): traced as
+# a new run of its turn. A 401 has no in-place retry, so one answer fails a run.
+
+
+def _unauthorized():
+    from tldw_chatbook.Provider_Contract import ChatAuthenticationError
+
+    return ChatAuthenticationError(provider="openai", message="fixture 401")
+
+
+def _library(app, found):
+    """Automatic Library whose searches find the given texts in turn."""
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_automatic_library_preparation import _row
+    from tldw_chatbook.Chat.console_library_policy import (
+        ConsoleAssistantLibraryAccess,
+        ConsoleAutoRetrieve,
+        ConsoleLibraryPolicyCandidate,
+    )
+
+    remaining = list(found)
+
+    async def search(_query, *_args, **_kwargs):
+        text = remaining.pop(0) if remaining else None
+        if text is None:
+            return {"results": []}
+        note_id = app.db.add_note(title="Colors", content=text)
+        return {"runtime_backend": "local", "results": [_row(text, note_id)]}
+
+    app.controller.app = SimpleNamespace(
+        workspace_registry_service=app.registry,
+        chachanotes_db=app.db,
+        library_rag_search_service=SimpleNamespace(search=search),
+    )
+    app.store.stage_session_library_policy(
+        app.session.id,
+        ConsoleLibraryPolicyCandidate(
+            auto_retrieve=ConsoleAutoRetrieve.AUTOMATIC,
+            assistant_access=ConsoleAssistantLibraryAccess.BLOCKED,
+        ),
+    )
+
+
+async def _failed_turn(app, replies, kind="outage"):
+    """Hello is answered; then a turn fails. Returns its failed reply."""
+    from Tests.Chat.test_console_failed_call_retry_ownership import (
+        _NATIVE_TOOL_CALL,
+    )
+
+    await _send(app, "Hello")
+    if kind == "tool":
+        replies.append(_NATIVE_TOOL_CALL)
+    replies.append(_unauthorized())
+    if kind == "continue":
+        await _act(app, "continue")
+    else:
+        await app.controller.submit_draft("And now?", session_id=app.session.id)
+    failed = _last(app, "assistant")
+    assert failed.status == "failed" and not replies
+    return failed
+
+
+async def _retry_reply(app):
+    return await app.controller.retry_message(_last(app, "assistant").id)
+
+
+def _turns(app):
+    """The active branch without the usual refusal notes."""
+    return [
+        (row.id, row.status, row.content)
+        for row in app.store.messages_for_session(app.session.id)
+        if row.role.value != "system"
+    ]
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("kind", "shape", "plain_path"),
+    [
+        ("outage", "bare", False),
+        ("outage", "agents_md", False),
+        ("outage", "agents_md+mixins", False),
+        ("outage", "evidence", False),
+        ("outage", "dictionary", False),
+        ("tool", "bare", False),
+        ("tool", "agents_md", False),
+        ("tool", "mixins", False),
+        ("continue", "agents_md", False),
+        ("continue", "mixins", False),
+        ("outage", "bare", True),
+        ("outage", "mixins", True),
+        ("outage", "evidence", True),
+        ("continue", "mixins", True),
+    ],
+    ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
+)
+async def test_a_retry_of_a_failed_turn_is_traced_and_so_are_the_next_messages(
+    tmp_path, monkeypatch, kind, shape, plain_path
+):
+    """The failed reply's Retry is a captured call of its turn, recorded as a
+    re-dispatch, whose rebuilt request is the one sent; the messages after it
+    are sent and traced. Before, it was sent with Capture Off and the next
+    message could stop at the trace card."""
+    replies = []
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+        replies=replies,
+    ) as app:
+        if shape == "evidence":
+            _library(app, [None, "FIRST-EVIDENCE"])
+        if shape == "dictionary":
+            app.controller._chat_dictionary_applier = (
+                lambda _chat, text, *_frozen: text.replace("now", "later")
+            )
+        failed = await _failed_turn(app, replies, kind)
+        before = _calls(app)
+        assert _redispatch_records(app) == []
+
+        result = await app.controller.retry_message(failed.id)
+
+        assert result.accepted, result.visible_copy
+        route = "retry" if plain_path else "agent_first"
+        calls = _calls(app)[len(before) :]
+        assert [call[:2] for call in calls] == [(route, "complete")]
+        assert calls[0][2] == _last(app, "user").persisted_message_id
+        assert _redispatch_records(app) == [route]
+        _assert_traced_as_sent(app, every_request=False)
+        assert _last(app, "assistant").id == failed.id
+        for text in ("And then?", "Finally?"):
+            await _send(app, text)
+            _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_retry_after_llamacpp_refused_its_stream_and_resends(
+    tmp_path, monkeypatch
+):
+    """llama.cpp: every stream and non-streaming resend of the first run is
+    refused; the Retry's stream answers."""
+    from Tests.Chat.test_console_project_instruction_traces import _llama_failure
+
+    async with _retry_console(
+        tmp_path,
+        monkeypatch,
+        "agents_md",
+        response_mode="stream",
+        first_failure=_llama_failure("http503"),
+        failures=6,
+    ) as app:
+        await app.controller.submit_draft("Hello", session_id=app.session.id)
+        assert _last(app, "assistant").status == "failed"
+        before = _calls(app)
+        assert {call[1] for call in before} == {"error"}
+
+        await _retry_reply(app)
+
+        assert [call[:2] for call in _calls(app)[len(before) :]] == [
+            ("agent_first", "complete")
+        ]
+        for text in ("And now?", "And then?"):
+            await _send(app, text)
+            assert app.reservation_errors == []
+            assert _calls(app)[-1][1] == "complete"
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("then", "plain_path"),
+    [("send", False), ("retry", False), ("edit", False), ("regenerate", False),
+     ("retry", True)],
+    ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
+)
+async def test_a_retry_that_calls_a_tool_and_fails(
+    tmp_path, monkeypatch, then, plain_path
+):
+    """The Retry's run fails too, after a tool (agent): a message, another
+    Retry, an Edit & resend or a Regenerate then goes out, traced, and so does
+    the message after it."""
+    from Tests.Chat.test_console_failed_call_retry_ownership import (
+        _NATIVE_TOOL_CALL,
+    )
+
+    replies = []
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        hosted=True,
+        project=not plain_path,
+        mixins=plain_path,
+        plain_path=plain_path,
+        replies=replies,
+    ) as app:
+        await _failed_turn(app, replies)
+        replies.extend([*(() if plain_path else (_NATIVE_TOOL_CALL,)), _unauthorized()])
+        await _retry_reply(app)
+        assert _last(app, "assistant").status == "failed" and not replies
+        assert len(_redispatch_records(app)) == 1
+
+        if then == "send":
+            await _send(app, "And then?")
+        elif then == "retry":
+            await _retry_reply(app)
+            assert len(_redispatch_records(app)) == 2
+        else:
+            assert (await _act(app, then)).accepted
+
+        _assert_traced_as_sent(app, every_request=False)
+        await _send(app, "Finally?")
+        _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain_path"])
+@pytest.mark.parametrize("how", ["reservation", "binding", "request"])
+async def test_a_refused_retry_sends_nothing_and_keeps_the_failed_reply(
+    tmp_path, monkeypatch, how, plain_path
+):
+    """The trace refuses the Retry before dispatch: nothing is sent, the copy
+    says how to send, the failed reply keeps its text and its Retry, and a
+    one-time choice stays armed. The next Retry is sent and traced."""
+    from tldw_chatbook.Chat import console_action_capture
+    from tldw_chatbook.Chat.console_action_capture import ACTION_NOT_SENT_COPY
+
+    replies = []
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        hosted=True,
+        mixins=True,
+        plain_path=plain_path,
+        replies=replies,
+    ) as app:
+        failed = await _failed_turn(app, replies)
+        app.store.update_message_content(failed.id, "partial text")
+        _one_time_capture(app, True)
+        before, sent, calls = _turns(app), len(app.sent), _calls(app)
+        with monkeypatch.context() as patch:
+            if how == "request":
+
+                def unbuilt(*_args, **_kwargs):
+                    raise ValueError("fixture")
+
+                patch.setattr(console_action_capture, "_trace_request", unbuilt)
+            else:
+                (
+                    _refuse_next_reservation
+                    if how == "reservation"
+                    else _refuse_next_binding
+                )(patch)
+
+            result = await _retry_reply(app)
+
+        assert not result.accepted and result.visible_copy == ACTION_NOT_SENT_COPY
+        assert app.controller.run_state.visible_copy == ACTION_NOT_SENT_COPY
+        assert app.controller.run_state.status.value == "blocked"
+        assert len(app.sent) == sent
+        assert _turns(app) == before
+        with app.db.transaction() as cursor:
+            saved = cursor.execute(
+                "SELECT content, assistant_generation_state FROM messages "
+                "WHERE id = ?",
+                (failed.persisted_message_id,),
+            ).fetchone()
+        assert tuple(saved) == ("partial text", "failed")
+        assert [call[:2] for call in _calls(app)[len(calls) :]] == (
+            [(None, "not_dispatched")] if how == "binding" else []
+        )
+        assert _next_capture(app) is True
+        app.reservation_errors.clear()
+
+        assert (await _retry_reply(app)).accepted
+
+        assert _next_capture(app) is None
+        _assert_traced_as_sent(app, every_request=False)
+        await _send(app, "And then?")
+        _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_retry_refused_after_its_first_call_fails_its_reply(
+    tmp_path, monkeypatch
+):
+    """The Retry's first call was sent and asked for a tool; the trace then
+    refuses the tool-loop call. The copy does not say nothing was sent."""
+    from Tests.Chat.test_console_failed_call_retry_ownership import (
+        _NATIVE_TOOL_CALL,
+    )
+    from tldw_chatbook.Chat.console_action_capture import TRACE_REFUSED_COPY
+
+    replies = []
+    async with _console(tmp_path, monkeypatch, hosted=True, replies=replies) as app:
+        await _failed_turn(app, replies)
+        replies.append(_NATIVE_TOOL_CALL)
+        sent = len(app.sent)
+        _refuse_next_reservation(monkeypatch, after=1)
+
+        result = await _retry_reply(app)
+
+        assert len(app.sent) == sent + 1
+        assert result.visible_copy == TRACE_REFUSED_COPY
+        assert _last(app, "assistant").status == "failed"
+        app.reservation_errors.clear()
+        await _retry_reply(app)
+        _assert_traced_as_sent(app, every_request=False)
+        await _send(app, "And then?")
+        _assert_traced_as_sent(app, every_request=False)
+
+
+def _prompt_hook(app, monkeypatch):
+    """A UserPromptSubmit hook that prints context."""
+    from types import SimpleNamespace
+
+    async def fire(_prompt, _session_id, **_kwargs):
+        return SimpleNamespace(blocked=False, reason="", context="HOOK-CONTEXT")
+
+    monkeypatch.setattr(app.controller, "_legacy_submission_hook_input", fire)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("button", "shape"),
+    [
+        ("retry", "earlier_reply"),  # Resend is only offered on the last turn.
+        *(
+            (button, shape)
+            for button in ("retry", "resend")
+            for shape in ("prefill", "temporary", "hook")
+        ),
+    ],
+)
+async def test_a_retry_the_trace_cannot_record_is_refused_before_any_change(
+    tmp_path, monkeypatch, shape, button
+):
+    """Owner decision 2026-11-29: refused with copy, whether from Retry or
+    Resend, before anything is sent or any row changes; the notes after the
+    failed reply stay. With Capture off for the next send it goes out,
+    untraced, as the copy says."""
+    from tldw_chatbook.Chat.console_action_capture import (
+        ACTION_NOT_SENT_COPY,
+        TEMPORARY_CAPTURE_COPY,
+    )
+    from tldw_chatbook.Chat.console_turn_resend import resend_turn
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, replies=replies
+    ) as app:
+        failed = await _failed_turn(app, replies)
+        user = _last(app, "user")
+        if shape == "earlier_reply":
+            await _send(app, "And then?")
+        elif shape == "prefill":
+            app.store.set_session_pinned_prefill(app.session.id, "Sure:")
+        elif shape == "hook":
+            _prompt_hook(app, monkeypatch)
+        else:
+            monkeypatch.setattr(
+                app.store, "session_is_ephemeral", lambda _session_id: True
+            )
+
+        async def press():
+            if button == "resend":
+                return await resend_turn(app.controller, user.id)
+            return await app.controller.retry_message(failed.id)
+
+        rows = [row.id for row in app.store.messages_for_session(app.session.id)]
+        before, sent, calls = _turns(app), len(app.sent), _calls(app)
+
+        result = await press()
+
+        copy = TEMPORARY_CAPTURE_COPY if shape == "temporary" else ACTION_NOT_SENT_COPY
+        assert not result.accepted and result.visible_copy == copy
+        assert (len(app.sent), _turns(app), _calls(app)) == (sent, before, calls)
+        after = [row.id for row in app.store.messages_for_session(app.session.id)]
+        assert after[: len(rows)] == rows
+        assert _last(app, "system").content == copy
+
+        _one_time_capture(app, False)
+        result = await press()
+
+        assert result.accepted
+        assert len(app.sent) == sent + 1
+        assert _calls(app) == calls
+        assert ("HOOK-CONTEXT" in json.dumps(app.wire())) is (shape == "hook")
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain_path"])
+@pytest.mark.parametrize("choice", ["off_once", "on_once", "first_send_off"])
+async def test_a_retry_follows_the_capture_choice_and_uses_it_up(
+    tmp_path, monkeypatch, choice, plain_path
+):
+    """A Retry follows the chat's capture mode now and uses up a one-time
+    choice, as a send does. A turn first sent with Capture off holds no call,
+    so its Retry records no re-dispatch; on the plain path its own route is
+    the turn's first call, and the next message's history starts there."""
+    replies = []
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        hosted=True,
+        project=False,
+        plain_path=plain_path,
+        mixins=True,
+        replies=replies,
+    ) as app:
+        if choice == "first_send_off":
+            await _send(app, "Hello")
+            _one_time_capture(app, False)
+            replies.append(_unauthorized())
+            await app.controller.submit_draft("And now?", session_id=app.session.id)
+        else:
+            await _failed_turn(app, replies)
+        if choice == "on_once":
+            _chat_capture_off(app)
+        if choice != "first_send_off":
+            _one_time_capture(app, choice == "on_once")
+        before = _calls(app)
+
+        assert (await _retry_reply(app)).accepted
+
+        assert _next_capture(app) is None
+        assert [call[:2] for call in _calls(app)[len(before) :]] == (
+            []
+            if choice == "off_once"
+            else [("retry" if plain_path else "agent_first", "complete")]
+        )
+        assert len(_redispatch_records(app)) == (choice == "on_once")
+        if choice == "on_once":
+            calls = _calls(app)
+            await _send(app, "And then?")
+            assert _calls(app) == calls
+            return
+        for text in ("And then?", "Finally?"):
+            await _send(app, text)
+            _assert_traced_as_sent(app, every_request=False)

@@ -5,8 +5,8 @@ with no turn preparation, so they sent with Capture Off, and the next captured
 send in a chat with project instructions was refused. Each action now freezes
 the Capture-On request a normal send of its route builds: the chat's effective
 capture policy, the saved rows it read before any per-send transform, and its
-prompt mix-ins composed into the request. Retry is TASK-42555's and is not
-routed here.
+prompt mix-ins composed into the request. Retry does the same in
+:mod:`console_retry_capture` (TASK-42555), with the helpers here.
 """
 
 from __future__ import annotations
@@ -218,6 +218,42 @@ def _trace_request(
     )
 
 
+def _freeze_request(
+    controller: ConsoleChatController,
+    snapshot: Any,
+    stream: Mapping[str, Any],
+    *,
+    user_id: str,
+    trace_source_messages: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], Any]:
+    """Compose the mix-ins and freeze the request; returns (rows, request).
+
+    The reply path composes the mix-ins too; composing them first freezes the
+    request with the body the provider receives.
+    """
+    from tldw_chatbook.Chat.console_prepared_request import (
+        compose_current_mixin_messages,
+    )
+
+    turn_context = stream["turn_context"]
+    provider_messages = compose_current_mixin_messages(
+        stream["provider_messages"],
+        turn_context.prompt_mixins,
+        user_message_id=stream.get("mixin_anchor_id") or user_id,
+        attempt_id=turn_context.library_authority.attempt_id,
+    )
+    return provider_messages, _trace_request(
+        controller,
+        snapshot,
+        route=stream["route"],
+        resolution=stream["resolution"],
+        turn_context=turn_context,
+        provider_messages=provider_messages,
+        trace_source_messages=tuple(trace_source_messages),
+        user_id=user_id,
+    )
+
+
 def _use_up_next_send_choice(
     controller: ConsoleChatController, session_id: str, snapshot: Any
 ) -> None:
@@ -260,6 +296,7 @@ async def stream_action(
     earlier: bool = False,
     previous_leaf_id: str | None = None,
     note_ids: tuple[str, ...] = (),
+    redispatch: bool = False,
     **stream: Any,
 ) -> ConsoleSubmitResult:
     """Stream an action's reply, traced under Capture On like a normal send.
@@ -271,6 +308,7 @@ async def stream_action(
         earlier: A Continue of a message with later rows after it.
         previous_leaf_id: The active leaf before the action added any row.
         note_ids: Transcript-only skipped-skill notes the action added.
+        redispatch: A Resend, which sends its turn again (TASK-33621.171).
         **stream: The action's ``_stream_assistant_response`` arguments.
 
     Returns:
@@ -280,16 +318,13 @@ async def stream_action(
         A mix-in composition failure is blocked with
         :data:`MIXIN_UNAVAILABLE_COPY`.
     """
-    from tldw_chatbook.Chat.console_prepared_request import (
-        compose_current_mixin_messages,
-    )
     from tldw_chatbook.Chat.console_prompt_mixin_models import (
         MixinSnapshotUnavailableError,
     )
     from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+    from tldw_chatbook.Chat.console_trace_redispatch import mark_redispatch
 
-    turn_context = stream["turn_context"]
-    session_id = turn_context.session_id
+    session_id = stream["turn_context"].session_id
     mode, snapshot = _capture_mode(controller, session_id)
     excepted = controller.store.session_is_ephemeral(session_id) or _keeps_capture_off(
         controller, session_id, stream["resolution"], stream.get("prefill"), earlier
@@ -304,43 +339,26 @@ async def stream_action(
     # An Edit & resend also created its edited message.
     root_id = user_id if stream["route"] is ConsoleRequestRoute.EDIT else assistant_id
     kept_copy = kept_reply_copy(stream["route"])
-    undo = _Undo(
+    undo = _turn_undo(
+        controller,
+        session_id,
+        user_id,
         root_id=root_id,
         previous_leaf_id=previous_leaf_id,
         note_ids=note_ids,
-        conversation_id=next(
-            (
-                row.persisted_conversation_id
-                for row in controller.store.sessions()
-                if row.id == session_id
-            ),
-            None,
-        ),
-        turn_id=controller.store.get_message(user_id).persisted_message_id,
-        calls_before=None,
         copy=EDIT_NOT_SENT_COPY if root_id == user_id else ACTION_NOT_SENT_COPY,
         kept_copy=kept_copy,
     )
-    undo = replace(undo, calls_before=_turn_calls(controller, undo))
     try:
-        # The reply path composes the mix-ins too; composing them first
-        # freezes the request with the body the provider receives.
-        provider_messages = compose_current_mixin_messages(
-            stream["provider_messages"],
-            turn_context.prompt_mixins,
-            user_message_id=stream.get("mixin_anchor_id") or user_id,
-            attempt_id=turn_context.library_authority.attempt_id,
-        )
-        request = _trace_request(
+        provider_messages, request = _freeze_request(
             controller,
             snapshot,
-            route=stream["route"],
-            resolution=stream["resolution"],
-            turn_context=turn_context,
-            provider_messages=provider_messages,
-            trace_source_messages=tuple(trace_source_messages),
+            stream,
             user_id=user_id,
+            trace_source_messages=trace_source_messages,
         )
+        if redispatch:
+            request = mark_redispatch(request)
     except MixinSnapshotUnavailableError:
         # As the reply path refuses its own composition; nothing was sent, so
         # a one-time choice stays armed.
@@ -392,6 +410,29 @@ class _Undo:
     calls_before: frozenset[str] | None
     copy: str
     kept_copy: str
+
+
+def _turn_undo(
+    controller: ConsoleChatController,
+    session_id: str,
+    user_id: str,
+    **fields: Any,
+) -> _Undo:
+    """Describe a refused dispatch of ``user_id``'s turn, as of now."""
+    undo = _Undo(
+        conversation_id=next(
+            (
+                row.persisted_conversation_id
+                for row in controller.store.sessions()
+                if row.id == session_id
+            ),
+            None,
+        ),
+        turn_id=controller.store.get_message(user_id).persisted_message_id,
+        calls_before=None,
+        **fields,
+    )
+    return replace(undo, calls_before=_turn_calls(controller, undo))
 
 
 #: The turn's calls, through the owner (``idx_console_trace_calls_owner_order``).

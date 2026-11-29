@@ -18274,6 +18274,13 @@ class ConsoleChatController:
         )
         if thinking_block is not None:
             return thinking_block
+        from .console_retry_capture import retry_capture_refusal, stream_retry
+
+        prefill = self._pinned_prefill_for_session(session_id)
+        if refusal := retry_capture_refusal(
+            self, session_id, message_id, prefill=prefill, hook_rows=hook_rows
+        ):
+            return self._block(session_id, refusal)  # TASK-42555
 
         provider_messages = self._provider_messages_for_session(
             session_id,
@@ -18284,6 +18291,7 @@ class ConsoleChatController:
         mixin_anchor_id = self._ensure_user_continuation_instruction(
             provider_messages, attempt_id=turn_context.library_authority.attempt_id
         )
+        trace_source = saved_rows(provider_messages)
         (
             provider_messages,
             refuse,
@@ -18313,8 +18321,9 @@ class ConsoleChatController:
             turn_skill_bindings=skill_bindings,
         ):
             return refusal  # TASK-33621.4: no new attempt to fail
-        prefill = self._pinned_prefill_for_session(session_id)
-        return await self._stream_assistant_response(
+        return await stream_retry(
+            self,
+            trace_source_messages=trace_source,
             route=ConsoleRequestRoute.RETRY,
             mixin_anchor_id=mixin_anchor_id,
             resolution=resolution,
