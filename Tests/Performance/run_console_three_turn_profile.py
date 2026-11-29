@@ -4750,6 +4750,12 @@ def run_child_with_watchdog(
             os.killpg(process.pid, signal.SIGKILL)
             process.communicate()
             status = "timed_out_killed"
+    finally:
+        # An interrupt raises here; the child's own session never sees it
+        # (TASK-41030).
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
     return ChildResult(
         status=status,
         returncode=process.returncode,

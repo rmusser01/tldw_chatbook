@@ -1,13 +1,19 @@
 """The original model operation covers real local-peer SSH request retirement."""
 
 import asyncio
+import os
+import shutil
+import subprocess
 import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
+import psutil
 import pytest
 import toml
 
+from Tests.Backup_Recovery.restart_observation import _kill_tree, _wait_while_busy
 from Tests.Chat.test_native_v2_command_events import until
 from Tests.Chat.test_native_v2_mcp_events import (
     event_case as _event_case,
@@ -74,6 +80,10 @@ async def ssh_console(mcp_case, hook_file, monkeypatch, tmp_path, request):
     hook_file.write_text(toml.dumps(raw))
     config.refresh_runtime_config_from_cli_config()
     fake = FakeSsh(tmp_path, monkeypatch)
+    # TASK-41030: every helper process here ends once this process is gone. A
+    # child test uses its parent's state directory, which a killed child leaves.
+    monkeypatch.setenv("SSH_TEST_PID", str(os.getpid()))
+    fake.state_dir = Path(os.environ.get("SSH_TEST_STATE", fake.state_dir))
     manager = transport.SshMasterManager(ssh_bin=str(fake.bin), enabled=False)
     monkeypatch.setattr(transport, "_MASTER_MANAGER", manager)
     workspace = tmp_path / "remote-workspace"
@@ -213,6 +223,8 @@ async def ssh_console(mcp_case, hook_file, monkeypatch, tmp_path, request):
         yield state
     finally:
         database.close()
+        shutil.rmtree(fake.state_dir, ignore_errors=True)
+        assert_control_peers_ended(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -378,7 +390,7 @@ async def test_original_startup_ssh_has_operation_before_reader_enqueue(
         h.fake.bin.read_text().replace(
             'exec sh -c "$remote_cmd"',
             'sh -c "$remote_cmd"\nrc=$?\n'
-            '(touch "$SSH_IO_ENTERED"; while [ ! -f "$SSH_IO_RELEASE" ]; do sleep .05; done) >&2 &\n'
+            '(touch "$SSH_IO_ENTERED"; while [ ! -f "$SSH_IO_RELEASE" ] && kill -0 "$SSH_TEST_PID" 2>/dev/null; do sleep .05; done) >&2 &\n'
             'exit "$rc"',
         )
     )
@@ -457,7 +469,7 @@ async def test_original_recovery_probe_retains_tree_after_turn_return(
         h.fake.bin.read_text().replace(
             'exec sh -c "$remote_cmd"',
             'sh -c "$remote_cmd"\nrc=$?\n'
-            '(touch "$SSH_IO_ENTERED"; while [ ! -f "$SSH_IO_RELEASE" ]; do sleep .05; done) >&2 &\n'
+            '(touch "$SSH_IO_ENTERED"; while [ ! -f "$SSH_IO_RELEASE" ] && kill -0 "$SSH_TEST_PID" 2>/dev/null; do sleep .05; done) >&2 &\n'
             'exit "$rc"',
         )
     )
@@ -520,7 +532,7 @@ async def test_original_model_operation_waits_for_real_ssh_stderr_return(
         h.fake.bin.read_text().replace(
             'exec sh -c "$remote_cmd"',
             'sh -c "$remote_cmd"\nrc=$?\n'
-            '(touch "$SSH_IO_ENTERED"; while [ ! -f "$SSH_IO_RELEASE" ]; do sleep .05; done) >&2 &\n'
+            '(touch "$SSH_IO_ENTERED"; while [ ! -f "$SSH_IO_RELEASE" ] && kill -0 "$SSH_TEST_PID" 2>/dev/null; do sleep .05; done) >&2 &\n'
             'exit "$rc"',
         )
     )
@@ -940,6 +952,61 @@ async def test_changed_receiving_ssh_source_refuses_after_enqueue(
             registry.close_all()
 
 
+def assert_control_peers_ended(root):
+    """Every control peer started under ``root`` exits; stop and name one that does not."""
+    left = []
+    for record in root.rglob("control-peer.py.pids"):
+        for pid in map(int, record.read_text().split()):
+            try:
+                peer = psutil.Process(pid)
+                try:
+                    peer.wait(10)
+                except psutil.TimeoutExpired:
+                    # The PID may be another process's by now; its argv says.
+                    if str(record).removesuffix(".pids") in peer.cmdline():
+                        peer.kill()
+                        left.append(pid)
+            except psutil.NoSuchProcess:
+                pass
+    assert not left, f"control peers outlived their test: {left}"
+
+
+async def run_child_test(h, test, *, timeout, **environment):
+    """Run one of this file's tests in a child pytest, stopped at its bound.
+
+    Its whole process tree is killed at the bound, and when this test is
+    cancelled (TASK-41030). Returns its exit code and output.
+    """
+    log = h.root / "child.log"
+    with log.open("w") as output:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                f"{__file__}::{test}",
+                "--basetemp=" + str(h.root / "child"),
+            ],
+            env=dict(
+                os.environ, SSH_TEST_STATE=str(h.fake.state_dir), **environment
+            ),
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
+    try:
+        code = await asyncio.to_thread(
+            _wait_while_busy, process, idle=timeout, timeout=timeout
+        )
+    except subprocess.TimeoutExpired as error:
+        error.add_note(log.read_text()[-6000:])
+        raise
+    finally:
+        _kill_tree(process)
+        assert_control_peers_ended(h.root)
+    return code, log.read_text()
+
+
 def install_control_peer(h, monkeypatch, *, checks=True):
     """Actual Unix control server: check succeeds only after a socket exchange."""
     peer = h.root / "control-peer.py"
@@ -951,16 +1018,21 @@ if mode == "serve":
     server = socket.socket(socket.AF_UNIX)
     server.bind(path)
     server.listen()
-    Path(path + ".pid").write_text(str(os.getpid()))
+    server.settimeout(.2)
+    with open(__file__ + ".pids", "a") as pids: pids.write(f"{os.getpid()}\\n")
     print("READY", flush=True)
-    while True:
-        conn, _ = server.accept()
+    # TASK-41030: end with the socket's directory (the fixture removes it) or
+    # with the test process (os.kill raises), not only on an "exit" message.
+    while os.path.exists(path):
+        os.kill(int(os.environ["SSH_TEST_PID"]), 0)
+        try: conn, _ = server.accept()
+        except TimeoutError: continue
         with conn:
             data = conn.recv(20)
             conn.sendall(b"OK")
         if data == b"exit": break
     server.close()
-    Path(path).unlink()
+    Path(path).unlink(missing_ok=True)
 else:
     path = next(x.split("=", 1)[1] for x in args if x.startswith("ControlPath=")).replace("%C", "peer-socket")
     if mode == "launch":
@@ -1059,7 +1131,7 @@ async def test_destination_helper_waits_for_its_original_process_group(
         h.fake.bin.read_text().replace(
             'if [ "$arg" = "-G" ]; then',
             'if [ "$arg" = "-G" ]; then\n'
-            '    (touch "$SSH_HELPER_ENTERED"; while [ ! -f "$SSH_HELPER_RELEASE" ]; do sleep .05; done) >/dev/null 2>&1 &',
+            '    (touch "$SSH_HELPER_ENTERED"; while [ ! -f "$SSH_HELPER_RELEASE" ] && kill -0 "$SSH_TEST_PID" 2>/dev/null; do sleep .05; done) >/dev/null 2>&1 &',
         )
     )
     monkeypatch.setenv("SSH_HELPER_ENTERED", str(entered))
@@ -1093,32 +1165,19 @@ async def test_unknown_peer_proof_keeps_original_model_worker_and_storage(
     ssh_console, monkeypatch, mode
 ):
     import json
-    import os
-    import subprocess
     from pathlib import Path
 
     h = ssh_console
     if os.environ.get("TASK8_SSH_UNPROVEN_MODE") != mode:
         receipt = h.root / "retention.json"
-        result = await asyncio.to_thread(
-            subprocess.run,
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-q",
-                f"{__file__}::test_unknown_peer_proof_keeps_original_model_worker_and_storage[{mode}]",
-                "--basetemp=" + str(h.root / "child"),
-            ],
-            env=dict(
-                os.environ, TASK8_SSH_UNPROVEN_MODE=mode, TASK8_SSH_RECEIPT=str(receipt)
-            ),
-            capture_output=True,
-            text=True,
+        code, output = await run_child_test(
+            h,
+            f"test_unknown_peer_proof_keeps_original_model_worker_and_storage[{mode}]",
             timeout=40,
+            TASK8_SSH_UNPROVEN_MODE=mode,
+            TASK8_SSH_RECEIPT=str(receipt),
         )
-        (h.root / "retention-child.log").write_text(result.stdout + result.stderr)
-        assert result.returncode == 0, result.stdout + result.stderr
+        assert code == 0, output
         assert json.loads(receipt.read_text()) == {
             "mode": mode,
             "held": True,
@@ -1296,6 +1355,40 @@ for line in sys.stdin.buffer:
     )  # End only this deliberately retained test process; never reset custody.
 
 
+@pytest.mark.parametrize("end", ["fails", "is_killed"])
+async def test_control_peer_ends_when_its_test(ssh_console, monkeypatch, end):
+    """TASK-41030: a test that fails, and one that is killed, leave no control peer.
+
+    A child at its bound and a cancelled one get the same SIGKILL.
+    """
+    import re
+    import signal
+
+    h = ssh_console
+    if os.environ.get("TASK41030_CHILD") != end:
+        code, output = await run_child_test(
+            h,
+            f"test_control_peer_ends_when_its_test[{end}]",
+            timeout=180,
+            TASK41030_CHILD=end,
+        )
+        assert code == (1 if end == "fails" else -signal.SIGKILL), output
+        # The child's own teardown found its peer gone too.
+        assert not re.search(r"^E +AssertionError: control", output, re.M), output
+        assert list(h.root.rglob("control-peer.py.pids")), output
+        return
+
+    install_control_peer(h, monkeypatch)
+    sockets = h.fake.state_dir / "cs"
+    sockets.mkdir(parents=True)
+    subprocess.run(
+        [str(h.fake.bin), "-MNf", "-o", f"ControlPath={sockets}/%C"], check=True
+    )
+    if end == "is_killed":
+        os.kill(os.getpid(), signal.SIGKILL)
+    pytest.fail("forced, with the control peer up")
+
+
 def enable_sessions(h, monkeypatch):
     from tldw_chatbook import config
     from tldw_chatbook.Tools import remote_session_registry as sessions
@@ -1318,8 +1411,6 @@ async def test_unproven_startup_instruction_read_holds_a_daemon_worker(
     unwound the storage leases while the SSH request might still be live.
     """
     import json
-    import os
-    import subprocess
     from pathlib import Path
 
     from tldw_chatbook.Chat.console_chat_controller import (
@@ -1332,27 +1423,15 @@ async def test_unproven_startup_instruction_read_holds_a_daemon_worker(
     h = ssh_console
     if os.environ.get("TASK8_SSH_UNPROVEN_MODE") != "startup":
         receipt = h.root / "startup-retention.json"
-        result = await asyncio.to_thread(
-            subprocess.run,
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-q",
-                f"{__file__}::test_unproven_startup_instruction_read_holds_a_daemon_worker",
-                "--basetemp=" + str(h.root / "child"),
-            ],
-            env=dict(
-                os.environ,
-                TASK8_SSH_UNPROVEN_MODE="startup",
-                TASK8_SSH_RECEIPT=str(receipt),
-            ),
-            capture_output=True,
-            text=True,
+        code, output = await run_child_test(
+            h,
+            "test_unproven_startup_instruction_read_holds_a_daemon_worker",
             # TASK-41638: a hang bound, not a speed bound; loaded children run ~3x slower.
             timeout=180,
+            TASK8_SSH_UNPROVEN_MODE="startup",
+            TASK8_SSH_RECEIPT=str(receipt),
         )
-        assert result.returncode == 0, result.stdout[-6000:] + result.stderr[-2000:]
+        assert code == 0, output[-8000:]
         assert json.loads(receipt.read_text()) == {
             "daemon": True,
             "storage_live": True,
@@ -1483,7 +1562,8 @@ while raw := child.stdout.read(header.size):
     body = child.stdout.read(length)
     if request == 3 and kind == 16 and b'"outcome":"admitted"' not in body and b'"outcome": "admitted"' not in body:
         Path(os.environ["SSH_RELAY_ENTERED"]).touch()
-        while not Path(os.environ["SSH_RELAY_RELEASE"]).exists(): time.sleep(.01)
+        while not Path(os.environ["SSH_RELAY_RELEASE"]).exists():
+            os.kill(int(os.environ["SSH_TEST_PID"]), 0); time.sleep(.01)
     sys.stdout.buffer.write(raw + body); sys.stdout.buffer.flush()
 sys.exit(child.wait())
 """)
@@ -1571,7 +1651,7 @@ async def test_unpublished_session_keeps_original_io_until_close_returns(
         h.fake.bin.read_text().replace(
             'exec sh -c "$remote_cmd"',
             'sh -c "$remote_cmd"\nrc=$?\n'
-            '(touch "$SSH_IO_ENTERED"; while [ ! -f "$SSH_IO_RELEASE" ]; do sleep .05; done) >&2 &\n'
+            '(touch "$SSH_IO_ENTERED"; while [ ! -f "$SSH_IO_RELEASE" ] && kill -0 "$SSH_TEST_PID" 2>/dev/null; do sleep .05; done) >&2 &\n'
             'exit "$rc"',
         )
     )

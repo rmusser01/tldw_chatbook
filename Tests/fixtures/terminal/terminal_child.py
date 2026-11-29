@@ -108,6 +108,9 @@ def _alternate_screen() -> int:
 
 
 def _sleep() -> int:
+    # May run in its own session; never outlive the 300 s a test may take
+    # (TASK-41030).
+    signal.alarm(300)
     while True:
         signal.pause()
 
