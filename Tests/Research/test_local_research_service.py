@@ -101,11 +101,11 @@ def test_local_research_service_can_clear_nullable_session_fields(tmp_path):
 
 def test_local_research_service_dispatches_terminal_run_notifications(tmp_path):
     dispatcher = RecordingDispatcher()
-    app = object()
+    notify = object()
     service = LocalResearchService(
         tmp_path / "research.db",
         notification_dispatcher=dispatcher,
-        notification_app=app,
+        notify=notify,
     )
     session = service.create_session(
         title="MCP governance", query="How should MCP approvals work?"
@@ -119,7 +119,7 @@ def test_local_research_service_dispatches_terminal_run_notifications(tmp_path):
     assert completed["progress_percent"] == 100.0
     assert dispatcher.calls == [
         {
-            "app": app,
+            "notify": notify,
             "category": "research",
             "title": "Research run completed",
             "message": "How should MCP approvals work?",
@@ -155,7 +155,7 @@ def test_local_research_service_corrupt_notification_store_does_not_fail_runs(tm
     service = LocalResearchService(
         tmp_path / "research.db",
         notification_dispatcher=ExplodingDispatcher(),
-        notification_app=object(),
+        notify=object(),
     )
     session = service.create_session(
         title="MCP governance", query="How should MCP approvals work?"
@@ -179,7 +179,7 @@ def test_local_research_service_corrupt_notification_store_does_not_fail_externa
     service = LocalResearchService(
         tmp_path / "research.db",
         notification_dispatcher=ExplodingDispatcher(),
-        notification_app=object(),
+        notify=object(),
     )
     run = service.create_run(query="Draft question")
 

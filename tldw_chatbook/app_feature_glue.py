@@ -98,15 +98,15 @@ class FeatureGlueMixin:
 
             handler = AutomationDefinitionHandler(
                 db=self.scheduling_service.db,
-                app_getter=lambda: self,
+                rag_search_service_getter=lambda: self.library_rag_search_service,
+                notify=self.notify,
                 dispatch_service=self.notification_dispatch_service,
                 handler_timeout_seconds=get_cli_setting(
                     "scheduling", "handler_timeout_seconds", HANDLER_TIMEOUT_SECONDS
                 ),
-                # task-18937/Finding D precedent (`on_queue_changed` above):
-                # a schedule advance written here would otherwise sit
-                # unseen by the live queue until its periodic ~30-minute
-                # reload. Same lazy-getattr discipline -- `scheduler_loop`
+                # task-18937/Finding D precedent: a schedule advance written
+                # here would otherwise sit unseen by the live queue until its
+                # periodic ~30-minute reload. Lazy getattr: `scheduler_loop`
                 # is constructed after `self.scheduling_service`, so this
                 # lambda must not resolve it eagerly.
                 on_queue_changed=lambda: getattr(self, "scheduler_loop", None)

@@ -54,7 +54,7 @@ class _SchedulesApp(ConsolidatedCSSApp):
 def _schedules_app(tmp_path):
     app = _SchedulesApp()
     db = ScheduledTasksDB(tmp_path / "scheduled_tasks.db")
-    service = SchedulingService(db=db, runtime_source="local", app_getter=lambda: app)
+    service = SchedulingService(db=db, runtime_source="local")
     app.scheduling_service = service
     return app
 

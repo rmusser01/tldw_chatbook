@@ -15,21 +15,18 @@ class ReminderHandler:
     def __init__(
         self,
         dispatch_service: NotificationDispatchService,
-        app_getter: Callable[[], Any] | None = None,
+        notify: Callable[..., Any] | None = None,
     ) -> None:
         """Initialize the handler.
 
         Args:
             dispatch_service: Service used to persist the reminder as an
                 inbox notification and attempt transient (toast) delivery.
-            app_getter: Zero-arg getter for the running app, resolved fresh
-                per dispatch (BriefingJobHandler's chachanotes_db_getter
-                discipline): the handler is constructed before app wiring
-                completes, and dispatch() only attempts transient toast
-                delivery when given a live app handle.
+            notify: The app's bound ``notify``; dispatch() attempts transient
+                toast delivery only when given one.
         """
         self.dispatch_service = dispatch_service
-        self.app_getter = app_getter
+        self.notify = notify
 
     async def handle(self, task: dict[str, Any]) -> None:
         """Dispatch a reminder notification.
@@ -37,9 +34,8 @@ class ReminderHandler:
         Args:
             task: A scheduled task row from ``reminder_tasks``.
         """
-        app = self.app_getter() if self.app_getter is not None else None
         self.dispatch_service.dispatch(
-            app=app,
+            notify=self.notify,
             category="reminder",
             title=task.get("title", "Reminder"),
             message=task.get("body") or "",

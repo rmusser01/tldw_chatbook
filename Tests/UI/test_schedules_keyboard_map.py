@@ -39,7 +39,7 @@ def _real_service(tmp_path, app):
     OWN server-offered-option behavior is already covered by `test_
     schedules_workbench.py`'s `test_runs_on_dropdown_*` suite."""
     db = ScheduledTasksDB(tmp_path / "scheduled_tasks.db")
-    service = SchedulingService(db=db, runtime_source="local", app_getter=lambda: app)
+    service = SchedulingService(db=db, runtime_source="local")
     app.scheduling_service = service
     return db, service
 

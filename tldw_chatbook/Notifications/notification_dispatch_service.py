@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import unicodedata
-from typing import Any, Mapping
+from types import SimpleNamespace
+from typing import Any, Callable, Mapping
 
 from ..runtime_policy.types import PolicyDeniedError
 from ..Utils.NotificationHelper import show_notification
@@ -24,6 +25,7 @@ class NotificationDispatchService:
         self,
         *,
         app: Any = None,
+        notify: Callable[..., Any] | None = None,
         category: str,
         title: str,
         message: str,
@@ -34,7 +36,11 @@ class NotificationDispatchService:
         payload: Mapping[str, Any] | None = None,
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        """Write the local inbox row, then attempt transient delivery."""
+        """Write the local inbox row, then attempt transient delivery.
+
+        ``notify`` is the app's bound ``notify``, for a caller that holds only
+        its toast (ADR-250); ``app`` is for one that still holds the app.
+        """
         self._enforce_dispatch_allowed()
         settings = self._delivery_settings(category=category)
         if not bool(settings.get("enabled", True)):
@@ -60,6 +66,8 @@ class NotificationDispatchService:
                 source_entity_id=source_entity_id,
                 payload=payload,
             )
+        if app is None and notify is not None:
+            app = SimpleNamespace(notify=notify)
         if app is not None and bool(settings.get("toast_enabled", True)):
             self._try_transient_delivery(
                 app=app,

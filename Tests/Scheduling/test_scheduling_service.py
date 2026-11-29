@@ -2115,14 +2115,6 @@ async def test_reminder_owner_defaults_to_the_active_owner(db):
 # ----------------------------------------------------------------------
 
 
-class _FakeApp:
-    """Stands in for the app -- only `active_server_id` is read by the
-    transfer facade (`_active_server_owner_id`)."""
-
-    def __init__(self, active_server_id="1"):
-        self.active_server_id = active_server_id
-
-
 def _connected_server_client():
     """An AsyncMock server client that reads as "a server is connected"
     (`transfer_refusal`'s `notifications_service is not None` check)."""
@@ -2132,12 +2124,11 @@ def _connected_server_client():
 
 
 def _transfer_service(db, *, server_client=None, active_server_id="1", **kwargs):
-    app = _FakeApp(active_server_id) if active_server_id is not None else None
     kwargs.setdefault("runtime_source", "local")
     svc = SchedulingService(
         db=db,
         server_client=server_client,
-        app_getter=(lambda: app) if app is not None else None,
+        active_server_id_getter=lambda: active_server_id,
         **kwargs,
     )
     # task-3 (ruling 4): `transfer_refusal` now also gates on

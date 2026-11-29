@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 
 from tldw_chatbook.Notifications.client_notifications_db import ClientNotificationsDB
 from tldw_chatbook.Notifications.notification_dispatch_service import (
@@ -262,7 +261,7 @@ def test_local_quiz_service_dispatches_quiz_lifecycle_notifications(tmp_path):
     service = LocalQuizService(
         db=db,
         notification_dispatch_service=dispatcher,
-        notification_app=SimpleNamespace(),
+        notify=lambda *args, **kwargs: None,
     )
 
     quiz = service.create_quiz(name="Renal Review", description="Kidney basics")

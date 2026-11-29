@@ -445,7 +445,6 @@ class ResultsWorkbenchTestApp(ConsolidatedCSSApp):
             db=db,
             server_client=server_client,
             runtime_source="local",
-            app_getter=lambda: self,
         )
 
 

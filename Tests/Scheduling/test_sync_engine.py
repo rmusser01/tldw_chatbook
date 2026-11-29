@@ -3979,8 +3979,6 @@ async def test_sync_on_this_device_mirrors_server_rows_under_the_server_scope(
     server is connected, which is what `_active_server_owner_id`'s own
     docstring says.
     """
-    from types import SimpleNamespace
-
     from tldw_chatbook.Scheduling.scheduler.queue import is_server_scoped_owner
     from tldw_chatbook.Scheduling.services.scheduling_service import (
         SchedulingService,
@@ -3995,7 +3993,7 @@ async def test_sync_on_this_device_mirrors_server_rows_under_the_server_scope(
         db,
         server_client,
         runtime_source="local",  # the user is looking at "This device"
-        app_getter=lambda: SimpleNamespace(active_server_id="u1"),
+        active_server_id_getter=lambda: "u1",
     )
 
     await service.sync_now(service.owner_id)
@@ -4025,8 +4023,6 @@ async def test_sync_keeps_the_view_owner_when_no_server_is_connected(tmp_path):
 @pytest.mark.asyncio
 async def test_service_sync_targets_the_connected_server_not_the_view(tmp_path):
     """The resolution itself, at the seam the workbench calls."""
-    from types import SimpleNamespace
-
     from tldw_chatbook.Scheduling.services.scheduling_service import (
         SchedulingService,
     )
@@ -4036,7 +4032,7 @@ async def test_service_sync_targets_the_connected_server_not_the_view(tmp_path):
         db,
         AsyncMock(),
         runtime_source="local",
-        app_getter=lambda: SimpleNamespace(active_server_id="u1"),
+        active_server_id_getter=lambda: "u1",
     )
     seen: list[str] = []
 
@@ -4059,8 +4055,6 @@ async def test_sync_retargets_a_stale_server_owner_to_the_active_server(tmp_path
     the active server becomes u2, the shipped early-return kept handing the
     sync `"server:u1"`, so u2's reminders and automation results were
     mirrored under u1's scope."""
-    from types import SimpleNamespace
-
     from tldw_chatbook.Scheduling.services.scheduling_service import (
         SchedulingService,
     )
@@ -4070,7 +4064,7 @@ async def test_sync_retargets_a_stale_server_owner_to_the_active_server(tmp_path
         db,
         AsyncMock(),
         runtime_source="local",
-        app_getter=lambda: SimpleNamespace(active_server_id="u2"),
+        active_server_id_getter=lambda: "u2",
     )
     service.set_owner("server:u1")  # the view still names the previous server
 

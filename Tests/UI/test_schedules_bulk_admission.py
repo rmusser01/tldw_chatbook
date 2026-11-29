@@ -54,9 +54,7 @@ class _App(ConsolidatedCSSApp):
         self.runtime_policy = SimpleNamespace(
             state=SimpleNamespace(active_server_id="1")
         )
-        self.scheduling_service = SchedulingService(
-            db=db, server_client=client, app_getter=lambda: self
-        )
+        self.scheduling_service = SchedulingService(db=db, server_client=client)
 
 
 @pytest.fixture

@@ -106,7 +106,6 @@ def _service(tmp_path, monkeypatch, *, chat=None, profiles=(), fail_fetch=False)
         subscriptions_db=db,
         local_watchlists_getter=lambda: local,
         dispatch_service=spy,
-        app_getter=lambda: None,
         tts_service_getter=lambda: None,
         tts_profile_service_getter=lambda: _ProfileService(profiles),
         chat=chat if chat is not None else _FakeChat(),
@@ -263,7 +262,6 @@ async def test_run_demo_without_local_service_reports_unavailable(
         subscriptions_db=db,
         local_watchlists_getter=lambda: None,
         dispatch_service=spy,
-        app_getter=lambda: None,
         chat=_FakeChat(),
     )
     outcome = await service.run_demo()
@@ -369,14 +367,12 @@ async def test_concurrent_run_demo_calls_cannot_double_seed(tmp_path, monkeypatc
         subscriptions_db=db,
         local_watchlists_getter=lambda: local,
         dispatch_service=spy,
-        app_getter=lambda: None,
         chat=_FakeChat(),
     )
     service_b = DailyReportDemoService(
         subscriptions_db=db,
         local_watchlists_getter=lambda: local,
         dispatch_service=spy,
-        app_getter=lambda: None,
         chat=_FakeChat(),
     )
 

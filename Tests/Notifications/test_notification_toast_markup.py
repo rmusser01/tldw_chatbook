@@ -84,7 +84,7 @@ async def test_a_fired_reminder_shows_its_title_and_body_literally(
     """The scheduler's real reminder handler: Dreams titles its event
     reminder from the watched query."""
     app = _Probe()
-    handler = ReminderHandler(dispatch_service=service, app_getter=lambda: app)
+    handler = ReminderHandler(dispatch_service=service, notify=app.notify)
     async with app.run_test(size=(100, 30), notifications=True) as pilot:
         await handler.handle(
             {"id": "r-1", "title": f"Dreams: {text}", "body": f"about {text}"})

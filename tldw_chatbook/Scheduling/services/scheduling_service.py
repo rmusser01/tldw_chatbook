@@ -331,7 +331,8 @@ class SchedulingService:
         watchlist_projection: WatchlistProjection | None = None,
         briefing_projection: BriefingProjection | None = None,
         on_queue_changed: Callable[[], None] | None = None,
-        app_getter: Callable[[], Any] | None = None,
+        active_server_id_getter: Callable[[], str | None] | None = None,
+        local_health: Callable[[dict[str, Any]], tuple[str, str]] | None = None,
         automation_handler_getter: Callable[[], Any] | None = None,
     ) -> None:
         self.db = db
@@ -341,13 +342,15 @@ class SchedulingService:
         self.watchlist_projection = watchlist_projection
         self.briefing_projection = briefing_projection
         self.sync_engine = SyncEngine(db, self.server_client, self.owner_id)
-        #: Zero-arg getter for the running app, used by
-        #: ``run_automation_now`` to compute read-time health
-        #: (``compute_local_health``). Late-binding like
-        #: ``on_queue_changed`` below: the app wires this to ``lambda:
-        #: self`` at construction time, before ``self`` itself is fully
-        #: built out.
-        self.app_getter = app_getter
+        #: Zero-arg getter for the connected server's id, resolved fresh per
+        #: call: the session can switch servers.
+        self.active_server_id_getter = active_server_id_getter
+        #: Read-time ``(health, reason)`` of a definition row. The app wires
+        #: its own ``compute_local_health``; with nothing wired (headless)
+        #: there are no services to run a definition on.
+        self.local_health = local_health or (
+            lambda row: compute_local_health(None, row)
+        )
         #: Zero-arg getter for the (lazily constructed, memoized)
         #: ``AutomationDefinitionHandler``. Injected rather than imported
         #: directly -- this module must not import the handler module
@@ -1154,8 +1157,7 @@ class SchedulingService:
             )
             return None
 
-        app = self.app_getter() if self.app_getter is not None else None
-        health, reason = compute_local_health(app, row)
+        health, reason = self.local_health(row)
         if health != "ready":
             logger.warning(
                 "Manual automation run refused for definition {definition_id}: "
@@ -1225,10 +1227,8 @@ class SchedulingService:
         finding, carried forward here for the transfer machine's
         destination-owner rule).
         """
-        app = self.app_getter() if self.app_getter is not None else None
-        active_server_id = (
-            getattr(app, "active_server_id", None) if app is not None else None
-        )
+        getter = self.active_server_id_getter
+        active_server_id = getter() if getter is not None else None
         if not active_server_id:
             return None
         return f"server:{active_server_id}"
@@ -1345,8 +1345,7 @@ class SchedulingService:
             if family == "agent_task":
                 return "Agent-task automations cannot run locally yet."
             if family == "recurring_question":
-                app = self.app_getter() if self.app_getter is not None else None
-                health, reason = compute_local_health(app, row)
+                health, reason = self.local_health(row)
                 if health != "ready":
                     return reason
 
