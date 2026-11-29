@@ -663,6 +663,21 @@ def _isolated_harness_environment() -> dict[str, str]:
     return environment
 
 
+def _isolated_asyncio_harness_environment() -> dict[str, str]:
+    """The isolated harness environment, for a harness that imports asyncio.
+
+    Windows cannot load its socket provider without ``SYSTEMROOT`` and
+    ``WINDIR``. Built key by key in this module, so the keyring census
+    (``Tests/test_keyring_isolation.py``) can read that the child keeps the
+    null backend pin and HOME; it cannot read a ``|`` of two mappings.
+    """
+    environment = _isolated_harness_environment()
+    for name in ("SYSTEMROOT", "WINDIR"):
+        if name in os.environ:
+            environment[name] = os.environ[name]
+    return environment
+
+
 def test_real_isolated_subprocess_executes_this_worktree_vertical_slice(
     tmp_path: Path, isolated_runtime_python: Path
 ) -> None:
@@ -853,9 +868,7 @@ def test_one_spare_worker_serves_the_next_call_and_is_ended_on_demand(
             str(workspace),
             str(other),
         ],
-        # Windows cannot load its socket provider (asyncio's import) without these.
-        env=_isolated_harness_environment()
-        | {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR") if name in os.environ},
+        env=_isolated_asyncio_harness_environment(),
         capture_output=True,
         text=True,
         timeout=180,
@@ -925,8 +938,7 @@ def test_the_idle_worker_exits_when_the_process_that_started_it_dies(
     (workspace / "note.txt").write_text("hello", encoding="utf-8")
     completed = subprocess.run(
         [str(isolated_runtime_python), "-I", "-c", _ORPHANED_SPARE_HARNESS, str(workspace)],
-        env=_isolated_harness_environment()
-        | {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR") if name in os.environ},
+        env=_isolated_asyncio_harness_environment(),
         capture_output=True,
         text=True,
         timeout=120,
