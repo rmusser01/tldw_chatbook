@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-28 09:00'
-updated_date: '2026-11-29 07:10'
+updated_date: '2026-11-29 08:05'
 labels:
   - console
   - tests
@@ -80,12 +80,12 @@ Two causes behind the seven red ids. Five ids were test defects and are fixed. T
 - In the dirty test this failure was masked until now. At e10ce63fe8 the test first failed earlier, because Manage was pressed before the Console was ready.
 - The fix needs edit Save to capture asynchronously under the queue seal (the ADR-356 capture machinery), so it is filed rather than fixed here.
 
-**A sixth flaky id found after rebasing onto dev 6e69d986b7.** `test_navigation_confirmation_is_pure_and_preserves_manager_edit` failed once in a whole-file run, and 2 of 5 alone at load about 8. It failed with the Chat screen still on top after Manage was pressed: the race 547310c50b documented, which the dirty test also hit at #3480. Neither this branch nor dev's 15 new commits touched it or anything it calls, so it is a pre-existing load-dependent flake, and a test defect. Fixed with the same readiness wait before Manage: 6 of 6 alone at the same load.
+**A sixth flaky id found after rebasing onto dev 6e69d986b7.** `test_navigation_confirmation_is_pure_and_preserves_manager_edit` failed once in a whole-file run, and 2 of 5 alone at load about 8. It failed with the Chat screen still on top after Manage was pressed, the symptom 547310c50b documented and the dirty test also hit at #3480. The cause, measured in review (19 of 24 failures): during startup, a pending control-bar replay coalesces `_sync_native_console_chat_ui()` into a "sync requested" flag, so the queue shelf is not painted yet, Manage has an empty region, and `pilot.click` returns False. Neither this branch nor dev's 15 new commits touched it or anything it calls, so it is a pre-existing load-dependent flake, and a test defect. Fixed with the same readiness wait before Manage: 6 of 6 alone at the same load.
 
 **Test changes.** All in `Tests/UI/test_console_prompt_queue.py`; no product code changed.
 - Readiness waits in the three affected tests.
 - A test-local `QueueEditCaptureRefused` sentinel. It converts only the exact `RuntimeError` message, by exact type. `RecoveryRequired` subclasses `RuntimeError`, so `raises=RuntimeError` would also have hidden a readiness regression.
-- Review round: the sentinel converts only once armed, at the edit save. The dirty test arms it just before the Save click; `freezes[edit]` arms it for the single `edit_waiting` call. As the outer context manager of `run_test`, it sees both a refusal raised in the test body and an app refusal that `run_test` re-raises on exit. `arm(app)` declines to arm while the app already holds an error, so an earlier app error still fails outright. A new unit test, `test_queue_edit_refusal_sentinel_converts_only_the_armed_exact_refusal`, pins the contract: unarmed does not convert, armed converts only the exact message by exact type (not a `RecoveryRequired`, not another message), and it does not arm over a pending app error.
+- Review round: the sentinel converts only once armed, at the edit save. The dirty test arms it just before the Save click; `freezes[edit]` arms it for the single `edit_waiting` call. As the outer context manager of `run_test`, it sees both a refusal raised in the test body and an app refusal that `run_test` re-raises on exit. `arm(app)` declines to arm while the app already holds an error, so an app error recorded before arming still fails outright. The dirty test drains the app's queued messages (`await pilot.pause()`) just before arming, so the messages the pre-save steps posted (the edit's `TextArea.Changed`) run and record their error first. Residual: app work that only starts after arming, such as the modal's 0.2 s `_poll_snapshot` interval, can still have the refusal converted. A new unit test, `test_queue_edit_refusal_sentinel_converts_only_the_armed_exact_refusal`, pins the contract: unarmed does not convert, armed converts only the exact message by exact type (not a `RecoveryRequired`, not another message), and it does not arm over a pending app error.
 - `xfail(strict=True, raises=QueueEditCaptureRefused)` on the dirty test and on the `edit` param, with TASK-42950 in the reason.
 
 **Mutations.** Each was restored with Edit, and `git diff -- tldw_chatbook/` was empty afterwards.
@@ -106,6 +106,14 @@ Two causes behind the seven red ids. Five ids were test defects and are fixed. T
 - The two skips are the strict xfails. `private_profile_test` maps a child's xfail (`<skipped>` in its JUnit report) to `pytest.skip` in the parent.
 - Importers (`test_console_dispatch_recovery_repeated_actions`, `test_console_async_mcp_snapshot`, `test_console_projection_render_idempotence`) and imported test modules (`test_console_turn_execution_context`, `test_console_turn_preparation`, `test_console_dictation`, `test_console_mcp_approval`): four of the seven files are green: dispatch-recovery 19 passed, projection 35 passed, turn-preparation 129 passed, mcp-approval 124 passed. The other three have reds: async-MCP-snapshot 32 failed, turn-execution-context 17 failed, dictation 13 failed. Each of those failing ids was re-run alone on dev c1eb4691ab and the same set failed, with 0 differences. They are dev's own reds (for example `_compose_local_provider_async` and 'Console preparation source unavailable', TASK-41958; `raw_source_selection_changed`), not this change's.
 - Ruff: no new findings. The one ASYNC109 and one format hunk in this file are on dev as well.
+
+**Second review round.**
+- The sentinel's `arm` reads `app._exception` directly, so a Textual rename raises instead of silently arming. The unit test pins the attribute on a real `textual.app.App()` (it exists and is `None` before running) and checks that an object without it raises.
+- The comments at both readiness waits now name the cause above. All three Manage clicks in the file assert that the click landed, so a miss fails at the click. The third is in the region-app recovery test, whose actions assertion already requires both clicks to land.
+- `freezes[edit]` has no pending-message window: its sentinel wraps one synchronous call and not `run_test`'s exit.
+- Mutation (d), a modal `TextArea.Changed` handler raising the exact refusal for the typed edit: the dirty test FAILS outright, 3 of 3. Without the drain before arming, the reviewer saw it xfail.
+- Mutation (b), `capture_authority`'s refusal lifted: both xfails XPASS(strict) and fail.
+- After this round: 2 whole-file runs, 71 passed, 2 skipped each time, 0 failed (load about 5).
 
 **Follow-up filed.** TASK-43020 (medium): `_preparation_refusal_detail` has copy only for `console_snapshot_owner_changed`, so any other `RecoveryRequired` reason reaches the composer warning as its raw code. No existing task covered it; TASK-41507 and TASK-41903 fixed specific senders, not the copy.
 

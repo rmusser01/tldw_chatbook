@@ -88,10 +88,18 @@ class _KnownQueueEditCaptureRefusal:
     def arm(self, app: Any = None) -> None:
         """Expect the refusal from here on.
 
-        An app error already pending when this is called happened before the
-        save, so it is left unconverted and still fails the test.
+        An app error already recorded when this is called happened before the
+        save, so it is left unconverted and still fails the test. Drain the
+        app's queued messages (`await pilot.pause()`) before arming, so work
+        the pre-save steps posted has already run and been recorded.
+
+        Residual: app work that only starts after arming, such as the modal's
+        0.2 s `_poll_snapshot` interval, can still have its refusal converted.
+
+        `app._exception` is read directly: if Textual renames it, this raises
+        rather than silently arming.
         """
-        self._armed = app is None or getattr(app, "_exception", None) is None
+        self._armed = app is None or app._exception is None
 
     def __enter__(self) -> _KnownQueueEditCaptureRefusal:
         return self
@@ -148,11 +156,17 @@ def test_queue_edit_refusal_sentinel_converts_only_the_armed_exact_refusal() -> 
     with pytest.raises(RuntimeError):
         with late:
             raise RuntimeError(_QUEUE_EDIT_CAPTURE_REFUSAL)
+    # `arm` reads Textual's private `App._exception`. Pin it on a real App,
+    # before it runs, so a rename fails here and not as a silent arm.
+    real_app = App()
+    assert real_app._exception is None
     ready = _KnownQueueEditCaptureRefusal()
-    ready.arm(SimpleNamespace(_exception=None))
+    ready.arm(real_app)
     with pytest.raises(QueueEditCaptureRefused):
         with ready:
             raise RuntimeError(_QUEUE_EDIT_CAPTURE_REFUSAL)
+    with pytest.raises(AttributeError):
+        _KnownQueueEditCaptureRefusal().arm(SimpleNamespace())
 
 
 def _activity(
@@ -390,7 +404,7 @@ async def test_recovery_shelf_buttons_pin_the_displayed_turn_id() -> None:
         region = app.query_one("#queue", ConsolePromptQueueRegion)
         region.sync_presentation("session-a", presentation)
         await pilot.pause()
-        await pilot.click("#console-prompt-queue-manage")
+        assert await pilot.click("#console-prompt-queue-manage")
         await pilot.click("#console-prompt-queue-pause")
 
     assert actions == [
@@ -840,11 +854,13 @@ async def test_navigation_confirmation_is_pure_and_preserves_manager_edit(
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
         await console._sync_native_console_chat_ui()
-        # TASK-42680: pressing Manage before the Console's startup work settles
-        # can leave the Chat screen on top instead of the manager (547310c50b).
+        # TASK-42680: during startup, a pending control-bar replay coalesces
+        # _sync_native_console_chat_ui() into a "sync requested" flag, so the
+        # queue shelf is not painted yet: Manage has an empty region and the
+        # click misses. Wait for the settled Console, then require a hit.
         await _wait_for_production_console_ready(host, pilot)
         await pilot.pause()
-        await pilot.click("#console-prompt-queue-manage")
+        assert await pilot.click("#console-prompt-queue-manage")
         await pilot.pause()
         assert isinstance(host.screen_stack[-1], ConsolePromptQueueModal)
         await pilot.click("#console-prompt-queue-edit")
@@ -1309,6 +1325,8 @@ async def test_wired_queue_admission_freezes_view_source_filter(
                 session_id, text="original", expected_revision=armed.snapshot.revision
             )
             # Armed for this one call: the queue_prompt above stays unconverted.
+            # It wraps only this synchronous call, not run_test's exit, so no
+            # app message runs inside it and none can be converted.
             with _KnownQueueEditCaptureRefusal(armed=True):
                 outcome = console._prompt_queue.edit_waiting(
                     session_id,
@@ -1658,11 +1676,13 @@ async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) ->
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
         await console._sync_native_console_chat_ui()
-        # TASK-42680: pressing Manage before the Console's startup work settles
-        # can leave the Chat screen on top instead of the manager (547310c50b).
+        # TASK-42680: during startup, a pending control-bar replay coalesces
+        # _sync_native_console_chat_ui() into a "sync requested" flag, so the
+        # queue shelf is not painted yet: Manage has an empty region and the
+        # click misses. Wait for the settled Console, then require a hit.
         await _wait_for_production_console_ready(host, pilot)
         await pilot.pause()
-        await pilot.click("#console-prompt-queue-manage")
+        assert await pilot.click("#console-prompt-queue-manage")
         await pilot.pause()
         modal = host.screen_stack[-1]
         assert isinstance(modal, ConsolePromptQueueModal)
@@ -1686,7 +1706,10 @@ async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) ->
         assert edit.text == "edited but not yet saved"
 
         # Saving resolves the veto. TASK-42950: from here on, and only from
-        # here, the known refusal is the expected (xfail) outcome.
+        # here, the known refusal is the expected (xfail) outcome. Drain the
+        # messages the steps above posted (the edit's TextArea.Changed) first,
+        # so a refusal they raise is recorded before arming and still fails.
+        await pilot.pause()
         refusal.arm(host)
         await pilot.click("#console-prompt-queue-save")
         await pilot.pause()
