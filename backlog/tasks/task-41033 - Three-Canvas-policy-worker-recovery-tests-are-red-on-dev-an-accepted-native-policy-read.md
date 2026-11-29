@@ -61,7 +61,7 @@ If the product is wrong rather than the tests, a backup can start while a Canvas
 - a restarted watcher always starting a new read: the restart test red;
 - the poll run on the event loop: the responsiveness test and all four params red.
 
-**Result.** 10 passed serially and 10 passed at `-n 4`. `test_canvas_policy_maintenance.py`, whose setup script this file shares, has five reds that are dev's (the same five with this change reverted). They have the same cause: with the bypass disabled they pass too. They pin a different property, that a read made *while storage is paused* is refused, which 5e56aac410 also ended and nobody has decided. TASK-43102 holds that question, so this task's verdict covers these nodes only.
+**Result.** 10 passed serially and 10 passed at `-n 4`. `test_canvas_policy_maintenance.py`, whose setup script this file shares, has five reds that are dev's (the same five with this change reverted). They have the same cause: with the bypass disabled they pass too. They pin a different property, that a read made *while storage is paused* is refused, which TASK-32562 had recorded as intended and 5e56aac410 ended without a recorded decision. TASK-43102 holds that question, so this task's verdict covers these nodes only.
 
 **AC #3.** The five nodes are on no PR lane. TASK-40307's Backup_Recovery lane (push to dev) does not list this file, and `derived-artifacts.yml` lists three other nodes of it by id, so a lane needs a workflow edit, which this batch does not make. The coordinator has the node ids.
 
