@@ -1,17 +1,22 @@
 """Console SQLite handles that stay open between owned calls (TASK-40608 D1).
 
 On Windows opening a private SQLite connection re-verifies the folder chain and
-both sidecars with native handles, and an owned call
+the database's sidecar files with native handles, and an owned call
 (``DB.base_db.operation_owned_connection``) used to pay that on every call. A
 Console store's connection opened by an owned call now stays in its worker
 thread's cache. While it is open Windows refuses to rename, replace or delete
 the database file and its folders, so the handle goes on reading the file that
 was checked. Permissions can still change: a NEW connect keeps every check.
 
-A local pause (backup, restore), app quit and an owner's explicit close retire
-the idle held handles through ``retire_held_connections``; a handle in use is
-left for the next call, so ``pause.drain()`` still waits for it. POSIX keeps
-the per-call close: its checks are cheap and an open handle pins nothing there.
+``retire_held_connections`` closes the idle held handles. It is called when a
+local pause begins (backup, restore), at app quit, by
+``participants.close_settled_core_cache`` (an owner's settled close), by the
+Console's ``retire_agent_runs_db`` and when the agent settings panel is left.
+A handle in use is left for the next call, so ``pause.drain()`` still waits
+for it. A handle whose worker thread ended, or whose store object is gone, is
+closed the next time any handle is held. A store's own ``close()`` closes only
+the calling thread's handle, as it always did. POSIX keeps the per-call close:
+its checks are cheap and an open handle pins nothing there.
 """
 
 from __future__ import annotations
@@ -91,6 +96,9 @@ def _close_held(connection: sqlite3.Connection, database: object | None) -> bool
     except Exception:  # noqa: BLE001 - a failed close keeps its lease visible
         return _connection_closed(connection)
     registry = getattr(database, "_connection_quiescence", None)
+    if registry is None:
+        # The store is gone: the handle still knows the registry it joined.
+        registry = getattr(connection, "_quiescence_registry", None)
     if registry is not None:
         registry.unregister(connection)
     return True
@@ -127,7 +135,9 @@ def hold_operation_connection(database: object, connection: sqlite3.Connection) 
 
     Returns:
         True when the handle is now held; False when the caller must close it
-        as before (other platform, other store, paused storage, or the cap).
+        as before (other platform, other store, paused storage, the cap, or a
+        handle the call left inside a transaction: the close rolls it back,
+        and a held handle inside a transaction would never be retired).
     """
     if (
         not _holding()
@@ -135,6 +145,11 @@ def hold_operation_connection(database: object, connection: sqlite3.Connection) 
         or getattr(database, "is_memory_db", True)
     ):
         return False
+    try:
+        if connection.in_transaction:
+            return False
+    except sqlite3.ProgrammingError:
+        return False  # already closed: nothing to hold
     participant = getattr(database, "_maintenance_participant", None)
     with storage._lock:
         if storage._pause is not None or getattr(participant, "closed", True):
@@ -144,9 +159,11 @@ def hold_operation_connection(database: object, connection: sqlite3.Connection) 
         if id(connection) in _held_connections:
             return True
         for key, (known, thread, reference) in tuple(_held_connections.items()):
-            if not thread.is_alive() or _connection_closed(known):
-                # Its worker is gone, so nothing can use or close it any more.
-                stale.append((known, reference()))
+            owner = reference()
+            if not thread.is_alive() or owner is None or _connection_closed(known):
+                # Its worker or its store is gone, so nothing can reach it
+                # through a store any more and nothing else would close it.
+                stale.append((known, owner))
                 del _held_connections[key]
         held = len(_held_connections) < _HELD_CONNECTIONS_MAX
         if held:
@@ -165,8 +182,17 @@ def retire_held_connections(database: object | None = None) -> bool:
 
     A handle is left open while an owned call runs on its thread and store,
     while a counted core operation runs on its thread and file, inside a
-    transaction, or while a cursor reservation is open. Callers that need
-    every handle closed (a pause drain, quit) call again until this is True.
+    transaction, while a cursor reservation is open, or while its thread is
+    already retiring that store's cache. A pause drain calls again until this
+    is True; quit calls once and leaves a handle that is still in use open.
+
+    Finding a handle idle and closing it are one step for its thread: the
+    thread is reserved as retiring (``participant.retiring_threads``, the
+    reservation an owner's own close takes in ``participants.core_closing``)
+    in the same coordinator-lock section as the idle test, and released after
+    the close. An operation that starts there meanwhile is refused with
+    ``core_connection_retiring`` instead of using a handle closed under it.
+    The native close itself stays off the coordinator lock.
 
     Args:
         database: Limit the close to this store; None closes for every store.
@@ -185,32 +211,45 @@ def retire_held_connections(database: object | None = None) -> bool:
             if _connection_closed(connection):
                 del _held_connections[key]
                 continue
+            reserved = None
             if owner is not None and thread.is_alive():
                 path = getattr(owner, "db_path", None)
-                with storage._lock:
-                    counted = any(
-                        operation.thread is thread and operation.participant.path == path
-                        for operation in storage._operations
-                    )
+                participant = getattr(owner, "_maintenance_participant", None)
                 tokens = getattr(connection, "_quiescence_tokens", None)
-                try:
-                    busy = (
-                        counted
-                        or bool(_owned_calls.get((thread.ident, id(owner))))
-                        or bool(tokens)
-                        or connection.in_transaction
-                    )
-                except sqlite3.ProgrammingError:
-                    busy = False
+                with storage._lock:
+                    retiring = getattr(participant, "retiring_threads", None)
+                    try:
+                        busy = (
+                            any(
+                                operation.thread is thread
+                                and operation.participant.path == path
+                                for operation in storage._operations
+                            )
+                            or (retiring is not None and thread in retiring)
+                            or bool(_owned_calls.get((thread.ident, id(owner))))
+                            or bool(tokens)
+                            or connection.in_transaction
+                        )
+                    except sqlite3.ProgrammingError:
+                        busy = False
+                    if not busy and retiring is not None:
+                        retiring.add(thread)
+                        reserved = retiring
                 if busy:
                     remaining = True
                     continue
             # Closed under _HELD_LOCK: an owned call entering on that thread
             # waits here and then sees the retired handle, never a closing one.
-            if _close_held(connection, owner):
-                del _held_connections[key]
-            else:
-                remaining = True
+            try:
+                if _close_held(connection, owner):
+                    del _held_connections[key]
+                else:
+                    remaining = True
+            finally:
+                if reserved is not None:
+                    with storage._changed:
+                        reserved.discard(thread)
+                        storage._changed.notify_all()
     return not remaining
 
 

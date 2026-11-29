@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -116,6 +117,36 @@ def _derive_runs_db(app_instance) -> AgentRunsDB | None:
             type(exc).__name__,
         )
         return None
+
+
+def close_owned_runs_db(db: AgentRunsDB) -> None:
+    """Close a runs store this panel made, on every thread that used it.
+
+    ``db.close()`` reaches only the calling thread's connection. On Windows
+    the connections its owned calls opened on pool threads stay open between
+    calls (``Backup_Recovery.held_connections``), and once the panel drops
+    the store nothing else would close them promptly. They are retired off
+    the calling thread, which is the UI thread: a close can checkpoint.
+
+    Args:
+        db: The store to close; the caller must not use it afterwards.
+    """
+    from tldw_chatbook.Backup_Recovery.held_connections import (
+        held_connection_count,
+        retire_held_connections,
+    )
+
+    if held_connection_count():  # never on POSIX, where no handle is held
+        try:
+            threading.Thread(
+                target=retire_held_connections,
+                args=(db,),
+                name="agent-runs-retire",
+                daemon=True,
+            ).start()
+        except RuntimeError:
+            pass  # no thread: the next held handle, a pause or quit closes them
+    db.close()
 
 
 class AgentsSettingsPanel(Vertical):
@@ -348,7 +379,9 @@ class AgentsSettingsPanel(Vertical):
         # event loop (it was skipped at construction). Idempotent per file
         # per process, and AgentRunsDB uses thread-local connections.
         # TASK-38714: on_unmount's close reaches only the UI thread's
-        # connection, so each worker retires the one it opens, on its thread.
+        # connection, so each worker retires the one it opens, on its thread
+        # (POSIX). On Windows that connection stays open between owned calls
+        # and ``close_owned_runs_db`` retires it when the panel is left.
         if self._owns_runs_db and self._runs_db is not None:
             self.run_worker(
                 run_owned_db_call(self._runs_db, self._runs_db.reconcile_orphaned_runs),
@@ -424,7 +457,7 @@ class AgentsSettingsPanel(Vertical):
             self._owns_runs_db = False
             db, self._runs_db = self._runs_db, None
             if db is not None:
-                db.close()
+                close_owned_runs_db(db)
 
     def _enabled_count_warning(self) -> str:
         """Return the spawn-schema warning for the current loaded rows."""

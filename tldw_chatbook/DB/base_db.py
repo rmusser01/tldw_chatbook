@@ -68,7 +68,6 @@ def operation_owned_connection(
     if id(database) in owners:
         yield
         return
-    owners.add(id(database))
     # TASK-40608 D1: on Windows a Console store's handle stays open after the
     # call; its owner must know a call is running there before retiring it.
     from tldw_chatbook.Backup_Recovery.participants import (
@@ -76,8 +75,12 @@ def operation_owned_connection(
         owned_call_left,
     )
 
-    counted = owned_call_entered(database)
+    owners.add(id(database))
+    counted = None
     try:
+        # Inside the try: a failure here must not leave this thread treating
+        # every later call on the store as nested.
+        counted = owned_call_entered(database)
         with _operation_owned_connection(database, read_only=read_only):
             yield
     finally:

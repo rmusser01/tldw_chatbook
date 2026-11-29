@@ -195,6 +195,247 @@ def test_a_handle_whose_worker_thread_ended_is_closed_by_the_next_hold(tmp_path)
 
 
 @windows_only
+@pytest.mark.parametrize("database_type", [CharactersRAGDB, AgentRunsDB, WorkspaceDB])
+def test_a_handle_whose_store_was_dropped_is_closed_by_the_next_hold(
+    tmp_path, database_type
+):
+    """A store nothing refers to any more cannot leave a handle open for good.
+
+    A settings panel makes its own store, runs owned calls on pool threads and
+    drops the store. The pool threads live on, so the "worker ended" sweep
+    never reached those handles: each stayed open with its storage lease until
+    the next pause or quit and counted toward the cap.
+    """
+    import gc
+
+    seen = []
+
+    def call(db):
+        with operation_owned_connection(db):
+            seen.append(_connection(db))
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        dropped = database_type(tmp_path / "dropped.sqlite", "dropped")
+        _close(dropped)
+        executor.submit(call, dropped).result(timeout=20)
+        assert held_connection_count() == 1 and not _closed(seen[0])
+        del dropped
+        gc.collect()
+        other = WorkspaceDB(tmp_path / "other.sqlite", "other")
+        other.close()
+        try:
+            executor.submit(call, other).result(timeout=20)
+            assert _closed(seen[0]), "the dropped store's handle stayed open"
+            assert held_connection_count() == 1
+        finally:
+            _close(other)
+
+
+@windows_only
+def test_a_handle_left_inside_a_transaction_is_not_held(tmp_path):
+    """The per-call close rolls an abandoned transaction back; holding would not.
+
+    A held handle inside a transaction is never retired, so it would also
+    block every later pause drain until its thread ended.
+    """
+    db = WorkspaceDB(tmp_path / "abandoned.sqlite", "abandoned")
+    db.close()
+    seen = {}
+
+    def call():
+        with operation_owned_connection(db):
+            seen["connection"] = db._held_connection()
+            seen["connection"].execute("BEGIN")
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(call).result(timeout=20)
+        assert _closed(seen["connection"]), "a handle inside a transaction was held"
+        assert held_connection_count() == 0
+    finally:
+        _close(db)
+
+
+@windows_only
+def test_a_counted_operation_keeps_its_handle_from_being_retired(tmp_path):
+    """A plain (not owned) operation running on the handle's thread is use too."""
+    from tldw_chatbook.Backup_Recovery.participants import core_operation
+
+    db = WorkspaceDB(tmp_path / "counted.sqlite", "counted")
+    db.close()
+    entered, release = threading.Event(), threading.Event()
+    seen = {}
+
+    def first_call():
+        with operation_owned_connection(db):
+            seen["connection"] = db._held_connection()
+
+    def counted_operation():
+        with core_operation(db):
+            entered.set()
+            assert release.wait(20)
+            return seen["connection"].execute("SELECT 1").fetchone()[0]
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(first_call).result(timeout=20)
+            future = executor.submit(counted_operation)
+            assert entered.wait(20)
+            assert not retire_held_connections(db), "closed under a counted operation"
+            assert not _closed(seen["connection"])
+            release.set()
+            assert future.result(timeout=20) == 1
+            assert retire_held_connections(db)
+            assert _closed(seen["connection"])
+    finally:
+        release.set()
+        _close(db)
+
+
+@windows_only
+def test_a_handle_with_an_open_cursor_reservation_is_not_retired(tmp_path):
+    """A cursor that still reserves the connection is use too."""
+    db = CharactersRAGDB(tmp_path / "cursor.sqlite", "cursor")
+    _close(db)
+    seen = {}
+
+    def first_call():
+        with operation_owned_connection(db):
+            seen["connection"] = db.get_connection()
+
+    def reserve():
+        seen["token"] = seen["connection"]._begin_cursor_use()
+
+    def release():
+        seen["connection"]._end_cursor_use(seen["token"])
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(first_call).result(timeout=20)
+            executor.submit(reserve).result(timeout=20)
+            assert seen["token"] is not None, "the control: a reservation exists"
+            assert not retire_held_connections(db), "closed under a cursor reservation"
+            assert not _closed(seen["connection"])
+            executor.submit(release).result(timeout=20)
+            assert retire_held_connections(db)
+            assert _closed(seen["connection"])
+    finally:
+        _close(db)
+
+
+@windows_only
+def test_a_new_operation_is_refused_while_its_threads_handle_is_being_closed(
+    tmp_path, monkeypatch
+):
+    """Finding a handle idle and closing it are one step for its thread.
+
+    At quit and at an owner's close no pause refuses new operations. One that
+    started on the handle's thread between the idle test and the close used a
+    handle that was closed under it. The thread is now reserved as retiring
+    for the close, which is the refusal an owner's own close already gives.
+    """
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Backup_Recovery.participants import core_operation
+
+    db = WorkspaceDB(tmp_path / "closing.sqlite", "closing")
+    db.close()
+    seen, observed = {}, {}
+
+    def call():
+        with operation_owned_connection(db):
+            seen["connection"] = db._held_connection()
+            seen["thread"] = threading.current_thread()
+
+    def late_operation():
+        try:
+            with core_operation(db):
+                return "admitted"
+        except RecoveryRequired as error:
+            return str(error)
+
+    real_close = held_connections._close_held
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+
+            def closing(connection, owner):
+                participant = owner._maintenance_participant
+                with storage._lock:
+                    observed["reserved"] = seen["thread"] in participant.retiring_threads
+                observed["late"] = executor.submit(late_operation).result(timeout=20)
+                return real_close(connection, owner)
+
+            executor.submit(call).result(timeout=20)
+            monkeypatch.setattr(held_connections, "_close_held", closing)
+            assert retire_held_connections(db)
+            monkeypatch.setattr(held_connections, "_close_held", real_close)
+            assert observed == {"reserved": True, "late": "core_connection_retiring"}
+            assert _closed(seen["connection"])
+            with storage._lock:
+                assert not db._maintenance_participant.retiring_threads
+            assert executor.submit(late_operation).result(timeout=20) == "admitted"
+    finally:
+        _close(db)
+
+
+@windows_only
+def test_quitting_the_app_closes_idle_held_handles(tmp_path):
+    """The quit path retires what owned calls left open on worker threads."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from tldw_chatbook.app_sqlite_retirement import retire_app_sqlite_handles
+
+    db = WorkspaceDB(tmp_path / "quit.sqlite", "quit")
+    db.close()
+    seen = {}
+
+    def call():
+        with operation_owned_connection(db):
+            seen["connection"] = db._held_connection()
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(call).result(timeout=20)
+            assert held_connection_count() == 1
+            asyncio.run(retire_app_sqlite_handles(SimpleNamespace()))
+            assert _closed(seen["connection"]), "quit left an idle held handle open"
+            assert held_connection_count() == 0
+    finally:
+        _close(db)
+
+
+@windows_only
+def test_the_agent_settings_panel_closes_what_its_workers_left_open(tmp_path):
+    """Leaving the panel closes its store's handles on the pool threads too.
+
+    Its unmount closes the UI thread's own connection. The handles its owned
+    calls opened on pool threads are held on Windows, and nothing else closes
+    them promptly once the panel has dropped its store.
+    """
+    import time
+
+    from tldw_chatbook.Widgets.settings_agents_panel import close_owned_runs_db
+
+    db = AgentRunsDB(tmp_path / "agent_runs.db", reconcile_on_init=False)
+    seen = {}
+
+    def call():
+        with operation_owned_connection(db):
+            seen["connection"] = db._held_connection()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        executor.submit(call).result(timeout=20)
+        assert held_connection_count() == 1 and not _closed(seen["connection"])
+        close_owned_runs_db(db)
+        deadline = time.monotonic() + 20
+        while held_connection_count() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert _closed(seen["connection"]), "the pool thread's handle stayed open"
+        assert held_connection_count() == 0
+
+
+@windows_only
 def test_the_cap_falls_back_to_the_per_call_close(tmp_path, monkeypatch):
     monkeypatch.setattr(held_connections, "_HELD_CONNECTIONS_MAX", 0)
     db = WorkspaceDB(tmp_path / "cap.sqlite", "cap")
@@ -348,6 +589,35 @@ def test_holding_is_the_app_default_and_off_under_pytest(
         monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     expected = pinned if pinned is not None else expected_on_windows and os.name == "nt"
     assert held_connections._holding() is expected
+
+
+def test_a_failed_entry_does_not_leave_the_thread_marked_inside_a_call(
+    tmp_path, monkeypatch
+):
+    """An owned call that fails while entering is not a call still running.
+
+    The thread's "inside a call on this store" mark was set before the entry
+    was recorded, outside the ``try``. A failure there left the mark, and
+    every later owned call on that store and thread ran as a nested one: its
+    new handle was never retired or held.
+    """
+    from tldw_chatbook.Backup_Recovery import participants
+    from tldw_chatbook.DB import base_db
+
+    db = WorkspaceDB(tmp_path / "entry.sqlite", "entry")
+    try:
+
+        def broken(database):
+            raise RuntimeError("entry failed")
+
+        with monkeypatch.context() as failing:
+            failing.setattr(participants, "owned_call_entered", broken)
+            with pytest.raises(RuntimeError, match="entry failed"):
+                with operation_owned_connection(db):
+                    pass
+        assert id(db) not in getattr(base_db._OPERATION_OWNERS, "ids", set())
+    finally:
+        db.close()
 
 
 def test_the_project_index_still_proves_a_per_call_close(tmp_path, monkeypatch):
