@@ -53,6 +53,29 @@ def saved_prompt_hook(hook_file):
     hook_file.write_text(toml.dumps(raw))
 
 
+@pytest.fixture
+def silent_prompt_hook(hook_file, tmp_path):
+    """A UserPromptSubmit hook that prints nothing; it touches the returned file."""
+    ran = tmp_path / "silent-hook-ran"
+    raw = toml.loads(hook_file.read_text())
+    raw["hooks"] = {
+        "hook": [
+            {
+                "id": "prompt",
+                "event": "UserPromptSubmit",
+                "command": [
+                    sys.executable,
+                    "-c",
+                    "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()",
+                    str(ran),
+                ],
+            }
+        ]
+    }
+    hook_file.write_text(toml.dumps(raw))
+    return ran
+
+
 @pytest.mark.parametrize("finish", ["retry", "discard", "close"])
 async def test_original_failed_publication_retains_hook_until_retry_or_shutdown(
     tmp_path, monkeypatch, owned_console_databases, saved_prompt_hook, finish
@@ -121,7 +144,11 @@ def _held_turns(runtime):
 
 
 def _free_failed_write_targets(runtime):
-    """Finish the operations a hung regression holds, so the test can unwind."""
+    """Release what a held or hung hook event keeps, so the test can unwind.
+
+    Finishes each event's unreleased operations and drops the events from the
+    legacy drain, including one whose host return was never published.
+    """
     source = runtime._legacy_hooks_source
     with source._condition:
         events = tuple(source._events)
@@ -130,7 +157,9 @@ def _free_failed_write_targets(runtime):
             if not target.released:
                 target.operation.finish()
                 target.released = True
-        source.returned(event)
+    with source._condition:
+        source._events.difference_update(events)
+        source._condition.notify_all()
 
 
 async def _within(runtime, awaitable):
@@ -188,6 +217,8 @@ async def test_failed_required_native_commit_never_settles_hook_as_empty_obligat
         assert not snapshot.executions
         (turn,) = _held_turns(runtime)
         assert not turn.settled and not turn.members[turn.owner].durable
+        with pytest.raises(KeyError):  # a non-member mark fails closed
+            turn.required_write_failed(object())
         again = await _within(
             runtime, controller.submit_draft("again", session_id="session-2")
         )
@@ -285,6 +316,103 @@ async def test_failed_write_reaching_a_returned_turn_still_never_settles_it(
         for handoff in held:
             if not handoff.closed:
                 handoff.complete(required_write_ok=False)
+        await _within(runtime, runtime.dispose())
+
+
+async def test_silent_hook_then_failed_commit_releases_the_workspace(
+    tmp_path, monkeypatch, owned_console_databases, silent_prompt_hook
+):
+    """A failed commit after a silent hook is the turn's failure, not the hook's.
+
+    A hook that prints nothing hands its prompt off at once with no payload to
+    write (ADR-285 8D2B1), so its event returns its host before the commit.
+    The failed commit then re-delivers to that event, which must not mark the
+    turn: the workspace is released and a later Send goes through (review of
+    TASK-33620.1.18.1.7; dev behaves the same).
+    """
+    store, controller, runtime = _hooked_runtime(tmp_path, owned_console_databases)
+    store.create_session(session_id="session-2", title="Chat 2")
+    save = store.commit_durable_turn
+    monkeypatch.setattr(store, "commit_durable_turn", _failed_save)
+    try:
+        result = await _within(
+            runtime, controller.submit_draft("hello", session_id="session-1")
+        )
+        assert not result.accepted and silent_prompt_hook.exists()
+        assert not _held_turns(runtime), "the failed commit held the silent hook's turn"
+        assert not opaque_busy(runtime)
+        assert not runtime._legacy_hooks_source.cleanup_pending
+        monkeypatch.setattr(store, "commit_durable_turn", save)
+        again = await _within(
+            runtime, controller.submit_draft("again", session_id="session-2")
+        )
+        assert again.accepted, again.visible_copy
+        await _within(runtime, runtime.dispose(timeout_seconds=0))
+    finally:
+        await _within(runtime, runtime.dispose())
+
+
+async def test_silent_hook_then_failed_write_outside_a_turn_releases_its_claim(
+    tmp_path, owned_console_databases, silent_prompt_hook
+):
+    """Outside a turn, the same late failure leaves the retired event released."""
+    from tldw_chatbook.Agents.run_hooks import prompt_handed_off, prompt_handoff
+
+    _store, controller, runtime = _hooked_runtime(tmp_path, owned_console_databases)
+    engine = runtime.ensure_run_hooks()
+    try:
+        with prompt_handoff(controller):
+            outcome = await _within(
+                runtime,
+                engine.fire_async(
+                    "UserPromptSubmit",
+                    session_id="session-1",
+                    data={"prompt": "hello"},
+                ),
+            )
+            assert not outcome.context and silent_prompt_hook.exists()
+            prompt_handed_off()  # as the Send does for a hook with no context
+            prompt_handed_off(required_write_ok=False)  # the later failed commit
+        assert not opaque_busy(runtime)
+        assert not runtime._legacy_hooks_source.cleanup_pending
+        assert not runtime.execution_capacity.snapshot().executions
+        again = await _within(
+            runtime, controller.submit_draft("again", session_id="session-1")
+        )
+        assert again.accepted, again.visible_copy
+    finally:
+        await _within(runtime, runtime.dispose())
+
+
+async def test_a_mark_that_cannot_be_recorded_holds_everything(
+    tmp_path, monkeypatch, owned_console_databases, saved_prompt_hook
+):
+    """A failed mark never lets the hook's operation finish: nothing settles.
+
+    The event's host return is published only after the turn's member is
+    marked, so a mark that raises leaves the tool slot, the claim and the turn
+    held (fail closed). Disposal would then wait on that operation, so the test
+    frees it itself before disposing.
+    """
+    from tldw_chatbook.Agents.ordinary_tree import OrdinaryTurn
+
+    def refuse(self, owner):
+        raise RuntimeError("mark unavailable")
+
+    store, controller, runtime = _hooked_runtime(tmp_path, owned_console_databases)
+    monkeypatch.setattr(OrdinaryTurn, "required_write_failed", refuse)
+    monkeypatch.setattr(store, "commit_durable_turn", _failed_save)
+    try:
+        with pytest.raises(RuntimeError, match="mark unavailable"):
+            await _within(
+                runtime, controller.submit_draft("hello", session_id="session-1")
+            )
+        assert opaque_busy(runtime), "a failed mark released the workspace"
+        (turn,) = _held_turns(runtime)
+        assert not turn.settled and not turn.retired.done()
+        assert runtime.execution_capacity.snapshot().tool_workers == 1
+    finally:
+        _free_failed_write_targets(runtime)
         await _within(runtime, runtime.dispose())
 
 

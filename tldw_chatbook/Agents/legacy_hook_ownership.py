@@ -293,6 +293,7 @@ class _EventCustody:
         self.targets = tuple(_TargetCustody(self, op) for op in operations)
         self._lock = Lock()
         self.host_returned = False
+        self._host_claimed = False  # the first host_done call decides
         self.failed_write = False
         self.retired = self.settling = False
         self._reconciling = self._reconcile_pending = False
@@ -302,17 +303,26 @@ class _EventCustody:
         return self.host_returned and all(target.returned for target in self.targets)
 
     def host_done(self, *, required_write_ok=True):
-        if not required_write_ok and self.claim is None:
+        # Only the first host return carries a write outcome. A later one
+        # repeats the same handoff: a silent hook's prompt is handed off OK
+        # before the turn's commit, and that commit's failure is not this
+        # event's write, so it must not hold the turn.
+        with self._lock:
+            first = not self._host_claimed
+            self._host_claimed = True
+        if first and not required_write_ok and self.claim is None:
             # Inside a turn the event borrows the turn's owner and claim. Mark
             # that member never durable before the host return below lets a
             # target finish: finished first, the owner could drain and settle
-            # the turn's claim as if the write had succeeded. Only the tool
-            # slot returns; the claim stays held until restart (owner decision
-            # 2026-11-29, TASK-33620.1.18.1.7).
+            # the turn's claim as if the write had succeeded. A mark that
+            # raises leaves the host return unpublished, holding everything.
+            # Only the tool slot returns; the claim stays held until restart
+            # (owner decision 2026-11-29, TASK-33620.1.18.1.7).
             self.source.ordinary_tree.required_write_failed(self.owner)
-        with self._lock:
-            self.host_returned = True
-            self.failed_write |= not required_write_ok
+        if first:
+            with self._lock:
+                self.failed_write = not required_write_ok
+                self.host_returned = True
         self.reconcile()
 
     def reconcile(self):

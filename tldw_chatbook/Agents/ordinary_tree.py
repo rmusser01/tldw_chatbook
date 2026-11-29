@@ -948,12 +948,15 @@ class OrdinaryTurn:
 
         Args:
             owner: The member's execution owner, as ``borrow`` returned it.
+
+        Raises:
+            KeyError: ``owner`` is not a member. The caller then never
+                finishes the work's operation, so nothing settles.
         """
         with self.lock:
-            member = self.members.get(owner)
-            if member is not None:
-                member.write_failed = True
-                member.durable = False
+            member = self.members[owner]
+            member.write_failed = True
+            member.durable = False
 
     def finish(self):
         with self.lock:
