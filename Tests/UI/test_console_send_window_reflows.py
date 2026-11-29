@@ -191,6 +191,47 @@ async def _until(pilot, predicate, what: str, timeout: float = 15.0) -> None:
     assert predicate(), what
 
 
+async def _draft_load_settled(
+    pilot, composer, transcript, timeout: float = 15.0
+) -> None:
+    """Wait until loading the measured draft has stopped moving the transcript.
+
+    ``load_draft`` measures the draft beside the empty composer's Send reason
+    strip, which hides once the draft has text. The 65-character prompt is
+    two rows at that width and one row when it is measured again after the
+    next refresh, so the transcript loses a row and gets it back, and its
+    scroll position is corrected one refresh after that. On a slow machine
+    that correction landed after Enter, where the ledger counted it as a third
+    whole-transcript move: every row, the end rule included, one line down,
+    before the send had laid anything out (TASK-40608: CI on 9ed5d7dae9, and
+    starved local runs that showed the rows one line high at Enter).
+
+    The record therefore starts once the composer is one row tall and every
+    row has kept its place across three pauses in a row. The compositor's
+    full map, which the ledger compares against, is then asked for: a
+    scroll-only refresh leaves the stored map as it was until it is.
+    """
+    deadline = time.monotonic() + timeout
+    samples: list[tuple] = []
+    steady = 0
+    while steady < 3 and time.monotonic() < deadline:
+        await pilot.pause(0.05)
+        now = (
+            composer.region.height,
+            transcript.scroll_y,
+            transcript.max_scroll_y,
+            tuple(widget.region for widget in transcript._row_widgets.values()),
+        )
+        settled = bool(samples) and now == samples[-1] and now[0] == 1
+        steady = steady + 1 if settled else 0
+        samples = [*samples[-1:], now]
+    assert steady >= 3, (
+        "after the draft load the composer is not one row tall or the rows "
+        f"are still moving; last two samples: {samples}"
+    )
+    assert transcript in transcript.screen._compositor.full_map
+
+
 async def _drive(host, pilot, console, composer, store, window, finished) -> None:
     """Two finished turns, then one recorded Enter send of ``PROMPT``."""
     transcript = console.query_one("#console-native-transcript")
@@ -207,6 +248,7 @@ async def _drive(host, pilot, console, composer, store, window, finished) -> Non
         )
         await pilot.pause(0.3)
         if index == 2:
+            await _draft_load_settled(pilot, composer, transcript)
             # A later send in a chat longer than the screen, the everyday
             # case: the first overflow adds the scrollbar and re-wraps
             # every row, once per chat.
