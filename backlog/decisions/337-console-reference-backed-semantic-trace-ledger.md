@@ -1282,7 +1282,12 @@ Out of scope: citation repair (TASK-42585).
 
 ### Amendment recorded 2026-11-28 (owner-approved): a trace card's Retry re-dispatches its turn (TASK-33621.6)
 
-The owner approved this amendment on 2026-11-28 ("Approve (Recommended)").
+The owner approved this amendment on 2026-11-28 ("Approve (Recommended)"). Its
+first text named only the prompt mix-in rows and the `AGENTS.md` rows, while the
+code also accepted the rows of a turn a chat dictionary or another turn
+transformation changed. On 2026-11-29 UTC (2026-11-28, the owner's date) the owner
+approved naming those rows as well ("Approve (Recommended)"): the code stays as it
+is, under the same conditions.
 
 A turn's first call fails, the agent's in-place retry reserves nothing, and the
 send pauses on the trace card. The card's Retry re-dispatches the same turn in a
@@ -1294,8 +1299,10 @@ so refused the next captured message (`completed_tool_turn_lineage`).
 
 A removed row may now have been appended under the earlier failed first call:
 
-- It is the turn's own row (the prompt mix-ins composed into the user message),
-  a project-instruction row (`AGENTS.md`) of the turn, or both.
+- It is the turn's own transformed row (the prompt mix-ins composed into the
+  user message, or the `active_request` row of a turn a chat dictionary or
+  another turn transformation changed), a project-instruction row (`AGENTS.md`)
+  of the turn, or both.
 - The earlier call is the first call (sequence 0) of another run, under the
   same owner, segment, turn and disclosure policy, with the answered run's first
   route.
