@@ -405,3 +405,129 @@ def test_the_gate_read_looks_at_every_input_now(monkeypatch):
     assert generation_witnesses._witnesses_now("path", "lease") == ["witness"]
     assert windows == [0.0]
     assert storage._observation_window() == WINDOW
+
+
+# --- control-record reads served from a snapshot -------------------------------
+# ``_control_snapshot`` serves the registry and the bootstrap records from the
+# previous read while the live hold's confirmed evidence is current. Nothing
+# tested it directly: it could have gone on serving after an epoch advance, or
+# handed out the stored object itself, and the suite would have passed.
+
+
+@pytest.fixture
+def served_root(tmp_path, monkeypatch):
+    """A serving hold with confirmed evidence for a selector, as an admitted app has."""
+    import os
+    import threading
+    from collections import OrderedDict
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Backup_Recovery import bootstrap
+
+    selector = tmp_path / "config.toml"
+    selector.write_text("x")
+    monkeypatch.setattr(storage, "effective_config_path", lambda: selector)
+    evidence = storage._Evidence(("fixture",), (tmp_path,), (selector,))
+    evidence.confirmed = True
+    ready, stop = threading.Event(), threading.Event()
+    ready.set()
+    key = (os.getpid(), str(tmp_path))
+    hold = SimpleNamespace(
+        key=key,
+        names=("fixture",),
+        ready=ready,
+        stop=stop,
+        error=None,
+        evidence={str(selector): evidence},
+        path_evidence=OrderedDict(),
+        derived_evidence=OrderedDict(),
+        control_reads=OrderedDict(),
+    )
+    monkeypatch.setitem(storage._holds, key, hold)
+    reads = []
+
+    def read():
+        reads.append(1)
+        return {"records": [len(reads)]}
+
+    return SimpleNamespace(
+        root=tmp_path, hold=hold, evidence=evidence, read=read, reads=reads, bootstrap=bootstrap
+    )
+
+
+def _snapshot(case, key=("records", ())):
+    return storage._control_snapshot(case.root, key, case.read)
+
+
+def test_a_control_read_is_served_as_a_private_copy_while_its_evidence_is_current(served_root):
+    first = _snapshot(served_root)
+    second = _snapshot(served_root)
+    assert served_root.reads == [1], "an unchanged control read was read again"
+    assert second == first and second is not first
+    # Neither the caller that made the read nor one that was served a copy
+    # can change what the next caller gets.
+    first["records"].append("changed by the first caller")
+    second["records"].append("changed by the caller")
+    assert _snapshot(served_root) == {"records": [1]}, "a caller's change reached the kept read"
+    assert _snapshot(served_root, ("registry", ())) == {"records": [2]}  # another reader, another entry
+
+
+@pytest.mark.parametrize(
+    "state",
+    ["epoch advanced", "local pause", "maintenance thread", "reuse off", "fresh observation",
+     "evidence unconfirmed", "another evidence object", "hold not serving", "input changed"],
+)
+def test_a_control_read_is_read_from_the_files_in_every_other_state(
+    served_root, monkeypatch, state
+):
+    assert _snapshot(served_root) == {"records": [1]}
+    assert _snapshot(served_root) == {"records": [1]}  # the control: served
+    fresh = None
+    if state == "epoch advanced":
+        monkeypatch.setattr(
+            served_root.bootstrap, "_admission_epoch", served_root.bootstrap._admission_epoch + 1
+        )
+    elif state == "local pause":
+        monkeypatch.setattr(storage, "_pause", object())
+    elif state == "maintenance thread":
+        monkeypatch.setattr(storage._local, "admitted", True, raising=False)
+    elif state == "reuse off":
+        monkeypatch.setattr(storage, "_EVIDENCE_REUSE", False)
+    elif state == "fresh observation":
+        fresh = storage.fresh_observation()
+    elif state == "evidence unconfirmed":
+        served_root.evidence.confirmed = False
+    elif state == "another evidence object":
+        replacement = storage._Evidence(("fixture",), (served_root.root,), ())
+        replacement.confirmed = True
+        served_root.hold.evidence[str(storage.effective_config_path())] = replacement
+    elif state == "hold not serving":
+        served_root.hold.stop.set()
+    elif state == "input changed":
+        (served_root.root / "config.toml").write_text("changed and longer")
+        with storage._lock:
+            storage._forget_observations()
+    if fresh is not None:
+        with fresh:
+            assert _snapshot(served_root) == {"records": [2]}
+    else:
+        assert _snapshot(served_root) == {"records": [2]}
+    assert len(served_root.reads) == 2, f"{state}: the kept read was served"
+
+
+def test_a_failed_control_read_is_never_kept(served_root):
+    def failing():
+        raise ValueError("registry_pending")
+
+    with pytest.raises(ValueError, match="registry_pending"):
+        storage._control_snapshot(served_root.root, ("records", ()), failing)
+    assert not served_root.hold.control_reads
+    assert _snapshot(served_root) == {"records": [1]}
+
+
+def test_the_kept_control_reads_of_a_hold_are_bounded(served_root, monkeypatch):
+    monkeypatch.setattr(storage, "_CONTROL_READS_MAX", 3)
+    for index in range(7):
+        _snapshot(served_root, ("records", (("option", index),)))
+    assert len(served_root.hold.control_reads) == 3
+    assert list(served_root.hold.control_reads)[-1] == ("records", (("option", 6),))
