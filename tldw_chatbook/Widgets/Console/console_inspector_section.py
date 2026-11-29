@@ -568,9 +568,17 @@ class ConsoleInspectorSection(RecomposeCaptureGuard, Vertical):
         """Reveal the actionable tail inside any enclosing capped scroll area."""
         if not self.is_mounted or not self.open:
             return
-        target = (
-            self.query_one(f"#{self._view_all_id}") if self.view_all_label else self
-        )
+        try:
+            target = (
+                self.query_one(f"#{self._view_all_id}") if self.view_all_label else self
+            )
+        except (NoMatches, QueryError):
+            # Between a rebuild's remove and its mount (TASK-41058). This goes
+            # through the section's own queue, so it runs after the rebuild;
+            # a rebuild that failed leaves no tail to wait for.
+            if self.recompose_in_flight:
+                self.call_after_refresh(self._reveal_expanded_section)
+            return
         target.scroll_visible(animate=False)
 
     def set_view_all_busy(self, busy: bool) -> None:

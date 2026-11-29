@@ -27,7 +27,7 @@ from Tests.Chat.test_console_fleet_wake import (
 from Tests.Chat.test_console_runtime_lifetime import _pending_call, _View
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_console_fleet_wake_wiring import _attach_real_dbs
-from Tests.UI.test_console_mcp_approval import _pending
+from Tests.UI.test_console_mcp_approval import _pending, _until_actionable
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
 from Tests.UI.test_console_store_continuity import (
     _drain_from_child_thread,
@@ -337,9 +337,9 @@ async def test_a_headless_risk_tagged_round_toasts_app_wide_and_is_resolvable(
 ):
     """The whole of plan Task 5's first two bullets, through production.
 
-    Console is left via the REAL navigation API (`NavigateToScreen` + the
-    real "Leave Console?" dialog) with a wake turn parked in flight, so
-    the runtime is in exactly the state a headless wake runs in. Then a
+    Console is left via the REAL navigation API (`NavigateToScreen`; leaving
+    asks nothing since fed0b7257a) with a wake turn parked in flight, so the
+    runtime is in exactly the state a headless wake runs in. Then a
     risk-tagged round arms from a plain worker thread.
 
     RED before the fix, measured (1.01s): the round self-denied at the
@@ -407,7 +407,7 @@ async def test_a_headless_risk_tagged_round_toasts_app_wide_and_is_resolvable(
         assert await _settle(
             lambda: "needs approval" in _toast_text(app).lower(), seconds=5.0
         ), (
-            "a risk-tagged tool armed an approval round with no Console mounted "
+            "a risk-tagged tool armed an approval round with Console suspended "
             "and nothing surfaced app-wide; the user is on "
             f"{type(app.screen).__name__} and sees: {_toast_text(app)!r}"
         )
@@ -450,7 +450,9 @@ async def test_a_headless_risk_tagged_round_toasts_app_wide_and_is_resolvable(
             f"the mounted card is not this round's: {_rendered(card)!r}"
         )
 
-        # (4) the human's verdict resolves the worker's round.
+        # (4) the human's verdict resolves the worker's round. The card refuses
+        # a press until its facts are laid out (a41da77591).
+        await _until_actionable(card, pilot)
         chat2.query_one(".approval-row-fast-approve", Button).press()
         await pilot.pause()
         assert await _settle(lambda: "decisions" in box, seconds=10.0), (
