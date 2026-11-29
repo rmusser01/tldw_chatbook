@@ -177,7 +177,11 @@ def chachanotes_read_problems(
                 f"v{start}: reads {sorted(reads[start])}, expected {sorted(expected)}"
             )
     for start in sorted(set(scripts) - set(reads)):
-        problems.append(f"v{start}: {scripts[start]} has no step that reads it")
+        problems.append(
+            f"v{start}: {scripts[start]} has no step that reads it (a step names "
+            "its script as a string literal in its own body; a name read from a "
+            "constant or built at run time is not seen)"
+        )
     empty = {start for start, read in reads.items() if not read}
     if empty != scriptless:
         problems.append(
@@ -185,7 +189,9 @@ def chachanotes_read_problems(
             f"CHACHANOTES_SCRIPTLESS_STEPS lists {sorted(scriptless)}. A new step "
             "that is legitimately Python-only (or runs an inline SQL constant) adds "
             "its from-version to CHACHANOTES_SCRIPTLESS_STEPS in this file; a step "
-            "that should read a script but does not is a wiring defect."
+            "that should read a script but does not is a wiring defect, and one "
+            "that reads it through a constant or a computed name must name it as "
+            "a string literal in its body instead."
         )
     return problems
 
@@ -300,6 +306,16 @@ def _migrate_from_v89_to_v90(self, conn):
         89: {"chachanotes_v89_to_v90_x.sql"},
         90: {"chachanotes_v90_to_v91_x.sql"},
     }
+    # When both definitions read a script, the step reads the union, whichever
+    # comes first, so a cross-wired method beside a correct sibling still shows.
+    crossed = """
+class CharactersRAGDB:
+    def _migrate_from_v89_to_v90(self, conn):
+        run(Path("migrations") / "chachanotes_v88_to_v89_y.sql")
+"""
+    both = {89: {"chachanotes_v88_to_v89_y.sql", "chachanotes_v89_to_v90_x.sql"}}
+    assert chachanotes_step_reads([crossed, sibling]) == both
+    assert chachanotes_step_reads([sibling, crossed]) == both
 
 
 def test_the_reader_rule_catches_wrong_missing_and_unexpected_reads():
@@ -323,12 +339,16 @@ def test_the_reader_rule_catches_wrong_missing_and_unexpected_reads():
         "'chachanotes_v89_to_v90_other.sql'], expected "
         "['chachanotes_v89_to_v90_b.sql']",
         "v91: reads ['chachanotes_v88_to_v89_a.sql'], expected []",
-        "v90: chachanotes_v90_to_v91_c.sql has no step that reads it",
+        "v90: chachanotes_v90_to_v91_c.sql has no step that reads it (a step "
+        "names its script as a string literal in its own body; a name read from "
+        "a constant or built at run time is not seen)",
         "steps reading no script are [4, 92], but CHACHANOTES_SCRIPTLESS_STEPS "
         "lists [4]. A new step that is legitimately Python-only (or runs an "
         "inline SQL constant) adds its from-version to "
         "CHACHANOTES_SCRIPTLESS_STEPS in this file; a step that should read a "
-        "script but does not is a wiring defect.",
+        "script but does not is a wiring defect, and one that reads it through "
+        "a constant or a computed name must name it as a string literal in its "
+        "body instead.",
     ]
     assert len(problems) == 4
     assert (
