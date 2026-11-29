@@ -60,7 +60,7 @@ Locally the file stops at `RecoveryRequired` without the marker, and no PR lane 
 
 Neither test waits on a real autosave delay any more.
 
-- `_no_autosave` (the existing helper in `Tests/UI/library_quit_guard_support.py`; review 1 replaced a second copy of it) sets `LIBRARY_NOTES_AUTOSAVE_SECONDS` and `LIBRARY_NOTES_AUTOSAVE_MAX_WAIT_SECONDS` to 3600. A re-run with it: 10 of 10 with the co-tenant (load 17-20), and both tests red without the re-arm. The first used to be 0.5 for the return route, which is the race. The second was left at 10 s, which is the latent race: it capped the typed timer, so a Media round trip over 10 s saved before the park.
+- `_no_autosave` (the existing helper in `Tests/UI/library_quit_guard_support.py`; review 1 replaced a second copy of it) sets `LIBRARY_NOTES_AUTOSAVE_SECONDS` and `LIBRARY_NOTES_AUTOSAVE_MAX_WAIT_SECONDS` to 3600. The first used to be 0.5 for the return route, which is the race. The second was left at 10 s, which is the latent race: it capped the typed timer, so a Media round trip over 10 s saved before the park. A re-run with it: 10 of 10 with the co-tenant (load 17-20), and both tests red without the re-arm.
 - `_fire_autosave_timer` runs the armed timer's own callback, which the second test already did by hand. Both tests call it after the route-end assertions, so the re-armed timer still has to lead to exactly one save.
 - Every assertion is kept: the park, the preview, the cleared and the re-armed timer, the one re-arm call, and no save before the park or at the route's end (AC#3).
 

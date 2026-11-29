@@ -155,7 +155,7 @@ Nine of the 84 fail under that plant after the fix, and none is this shape:
 - `test_resize_off_the_media_route_does_not_resolve_the_media_layout` is the same with two pauses;
 - in three the planted press or the next query meets a control that was replaced meanwhile: `test_clear_finished_prunes_the_stale_outcome_for_a_reused_media_id`, `test_bulk_delete_confirm_copy_wraps_in_the_real_items_pane_floor`, `test_media_trash_compact_pane_priority_survives_page_and_filter_refresh`.
 
-They are left as they are: `pilot.pause()` lets the widgets drain their queues, and all nine passed every unplanted run.
+They are left as they are. All nine passed every unplanted run; in the two analyze-skipped ones that were timed, `pilot.pause()`'s idle wait returned 60-80 ms after the press was handled (load 12-16).
 
 **One more, seen under the same plant (load 24).** `test_rail_media_count_returns_to_the_restored_total_after_undo` read the rail's painted row at once and got `''` (`'Media (3)' in ''`): the row was between mounts. It passed in the other planted run with those reads, and in every unplanted one since the Undo fix. Its three painted reads now wait for the count (`_wait_for_painted_media_count`).
 

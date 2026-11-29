@@ -60,7 +60,7 @@ Both tests now fail when their patch does nothing.
 - a missing name in `_wrap`: red on `AttributeError: ... has no attribute 'find_content_matches_gone'`, both tests;
 - a wrap on a module the product does not call through: red on "A wrapped scan never ran: {'controller': 1, 'widget': 0}.", both tests.
 
-**Third seam (review 1, 2026-11-29).** `Widgets/Library/library_media_viewer.py` also imports `find_content_matches` (`:37`, used at `:760`, `:1276`, `:1467`). t22209 now wraps it too, and `_assert_wraps_live` requires it: the Find bar's mount runs it on a submitted query. The zero-per-click counts did not change. With the viewer's import renamed (temporary edit) both tests go red on `AttributeError: ... has no attribute 'find_content_matches'`.
+**Third seam (review 1, 2026-11-29).** `Widgets/Library/library_media_viewer.py` also imports `find_content_matches` (`:37`, used at `:760`, `:1276`, `:1467`). t22209 now wraps it too, and `_assert_wraps_live` requires it: opening the Find bar runs it, with an empty query. The zero-per-click counts did not change. With the viewer's import renamed (temporary edit) both tests go red on `AttributeError: ... has no attribute 'find_content_matches'`.
 
 
 Files: `Tests/UI/test_library_media_side_by_side.py`, `Tests/UI/test_library_media_reader_match_nav_t22209.py`.

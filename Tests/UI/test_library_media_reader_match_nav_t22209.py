@@ -130,7 +130,7 @@ def _total(counts: dict[str, int]) -> int:
 
 
 def _assert_wraps_live(counts: dict[str, int]) -> None:
-    """Fail when submitting a query did not run every wrapped function.
+    """Fail when opening Find and submitting a query left a wrapped scan unrun.
 
     The zero-per-click assertions below mean nothing over a wrap the product
     never calls (TASK-41765).
