@@ -109,18 +109,12 @@ _RAG_SERVICE_CONSTANTS = {
     "PARTIAL_CITATION_CONFIDENCE": ("partial_citation_confidence", 0.8),
     "KEYWORD_BATCH_SIZE": ("keyword_batch_size", 10),
     "FTS5_CONNECTION_POOL_SIZE": ("fts5_connection_pool_size", 3),
-    "CACHE_TIMEOUT_SECONDS": ("cache_timeout_seconds", 3600.0),
     "MAX_QUERY_LENGTH": ("max_query_length", 1000),
     "DEFAULT_FTS5_LIMIT": ("default_fts5_limit", 100),
     "MAX_FTS5_LIMIT": ("max_fts5_limit", 1000),
     "SEARCH_RESULT_MULTIPLIER": ("search_result_multiplier", 2),
-    "MIN_SYSTEM_MEMORY_MB": ("min_system_memory_mb", 500),
-    "MEMORY_PRESSURE_REDUCTION": ("memory_pressure_reduction", 0.2),
     "MAX_DOCUMENT_SIZE_MB": ("max_document_size_mb", 10),
-    "EMBEDDING_IDLE_TIMEOUT": ("embedding_idle_timeout", 900),
     "CHUNK_PROGRESS_INTERVAL": ("chunk_progress_interval", 10),
-    "EMBEDDING_PROGRESS_INTERVAL": ("embedding_progress_interval", 5),
-    "DEFAULT_BATCH_SIZE": ("batch_size", 32),
 }
 
 

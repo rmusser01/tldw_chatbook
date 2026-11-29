@@ -166,7 +166,9 @@ def test_console_reexports_the_shared_disclosure_glyphs():
     here holding them together: a lockstep between two files enforced from
     a third, invisible to anything static. ADR-034 gave ownership to
     `destination_rail`, which is what renders them, and made
-    `console_glyphs` re-export.
+    `console_glyphs` re-export. Its 2026-11-28 amendment (TASK-38728) moved
+    the one definition to the Textual-free `Utils/Utils.py`, which both
+    modules import, so Chat no longer imports Widgets.
 
     Asserting identity rather than equality is the point: `is` can only
     hold if there is a single definition, so this fails if anyone
@@ -174,13 +176,14 @@ def test_console_reexports_the_shared_disclosure_glyphs():
     for a re-introduced duplicate.
     """
     from tldw_chatbook.Chat import console_glyphs
+    from tldw_chatbook.Utils import Utils
     from tldw_chatbook.Widgets.destination_rail import (
         GLYPH_COLLAPSED,
         GLYPH_EXPANDED,
     )
 
-    assert console_glyphs.GLYPH_EXPANDED is GLYPH_EXPANDED
-    assert console_glyphs.GLYPH_COLLAPSED is GLYPH_COLLAPSED
+    assert console_glyphs.GLYPH_EXPANDED is GLYPH_EXPANDED is Utils.GLYPH_EXPANDED
+    assert console_glyphs.GLYPH_COLLAPSED is GLYPH_COLLAPSED is Utils.GLYPH_COLLAPSED
 
 
 @pytest.mark.asyncio

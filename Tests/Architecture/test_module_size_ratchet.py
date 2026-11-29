@@ -1724,7 +1724,8 @@ _BUDGETS: dict[str, int] = {
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 4516 -> 4605 (+89), TASK-38591 stops caching swallowed store errors; TASK-38580's
     # query_embedding refusal.
-    "tldw_chatbook/RAG_Search/simplified/rag_service.py": 4605,
+    # 2026-11-28 TASK-38727: 4605 -> 4599 (-6), six [rag.service] rows nothing read.
+    "tldw_chatbook/RAG_Search/simplified/rag_service.py": 4599,
     # owner decision 2026-10-04 (expand limits): TASK-34100.4 +2 (remote
     # Whisper never sends an enc: key).
     # owner decision 2026-10-04 (expand limits): TASK-34100.13 +42 -- remote

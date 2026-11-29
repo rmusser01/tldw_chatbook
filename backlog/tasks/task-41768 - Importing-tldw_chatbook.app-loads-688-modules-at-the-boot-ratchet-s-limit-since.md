@@ -1,8 +1,11 @@
 ---
 id: TASK-41768
 title: "Importing tldw_chatbook.app loads 688 modules, at the boot ratchet's limit, since ChaChaNotes_DB imports chachanotes_sql_steps eagerly"
-status: To Do
+status: Done
+assignee:
+- '@claude'
 created_date: 2026-11-18 16:14
+updated_date: '2026-11-28 20:44'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -35,7 +38,17 @@ ADR-097 says `MAX_TLDW_MODULE_COUNT` never rises. The cost must be deferred or s
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The test passes on dev with MAX_TLDW_MODULE_COUNT unchanged, or with an owner exception recorded in ADR-097's ledger
-- [ ] #2 The boot snapshot is refreshed in the same change to match the resident set
-- [ ] #3 The UI-ready module census does not rise
+- [x] #1 The test passes on dev with MAX_TLDW_MODULE_COUNT unchanged, or with an owner exception recorded in ADR-097's ledger
+- [x] #2 The boot snapshot is refreshed in the same change to match the resident set
+- [x] #3 The UI-ready module census does not rise
 <!-- AC:END -->
+
+## Implementation Notes
+
+**Already fixed on dev, closed in the architecture-review follow-up burn-down (2026-11-28).** Evidence is from triage `fu-triage-T2.md` (dev 2df861ec7d), re-checked at dev cf788f548e. No code change.
+
+- **Fix.** `13e7d08740` ("perf(db): keep the ChaChaNotes SQL step helper off the boot import path", #3627, 2026-11-18) made the four `chachanotes_sql_steps` imports function-local (`ChaChaNotes_DB.py:8140/8146/8152/8158`).
+- **AC#1.** `MAX_TLDW_MODULE_COUNT = 688` is unchanged. At cf788f548e, `test_app_import_own_module_count_stays_at_the_post_diet_size` passes (serial, run.sh) with "boot-import-weight: 687/688 modules (headroom 1)".
+- **AC#2.** Met in the change that closes this task. `scripts/update_boot_budget_snapshots.py --only import-weight --only ui-ready` (2026-11-28) wrote 686 boot modules and 1039 UI-ready modules, and the boot guard then reports no drift. The refresh also takes in this branch's own change (TASK-38728 keeps `Widgets.destination_rail` off the boot path) and dev's later drift. History: `a60478ec65` (#3533, merged 2026-11-19) had already refreshed the file, one PR after `13e7d08740`.
+  - The writer first wrote 685, without `Backup_Recovery.effective_roots`: macOS's temp path is a `/var` symlink, and an unresolved profile root never loads that module, while pytest resolves its basetemp. The writer now resolves its temp root, so a later refresh on macOS cannot drop the row again.
+- **AC#3.** At cf788f548e, `test_ui_ready_module_census_stays_at_the_pinned_size` passes with "ui-ready-census: 1039/1040 modules (headroom 1)". `MAX_TLDW_MODULES_AT_UI_READY = 1040` has not changed since `759d39c35d` (2026-11-12).

@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from tldw_chatbook.Chat.Chat_Functions import NATIVE_RULE_TIMEOUT_ENDPOINTS
 from tldw_chatbook.Chat.console_provider_gateway import (
     _CUSTOM_CREDENTIAL_DECISION_PROVIDERS,
 )
@@ -112,6 +113,9 @@ def test_membership_sites_consume_the_constant() -> None:
     assert _CUSTOM_CREDENTIAL_DECISION_PROVIDERS is CUSTOM_OPENAI_EXECUTION_KEYS
     # model-unavailable projection: the neutral package's own list covers every key.
     assert CUSTOM_OPENAI_EXECUTION_KEYS <= MODEL_NOT_FOUND_CODE_PROVIDERS
+    # native-rule timeouts: the custom family joins through the constant
+    # (TASK-38735; ce67bd176f had listed the two legacy slots as literals).
+    assert CUSTOM_OPENAI_EXECUTION_KEYS <= NATIVE_RULE_TIMEOUT_ENDPOINTS
 
 
 def test_custom_hosted_keeps_the_local_reasoning_support_projection() -> None:

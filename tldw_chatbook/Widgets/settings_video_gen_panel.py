@@ -20,7 +20,8 @@ from typing import Any
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, Collapsible, Input, Select, Static
+from textual.css.query import QueryError
+from textual.widgets import Button, Checkbox, Collapsible, Input, Select, Static
 
 from tldw_chatbook.UI.Settings_Modules.settings_video_gen_defaults import (
     BACKEND_IDS,
@@ -380,8 +381,6 @@ class VideoGenSettingsPanel(Vertical):
 
 
 def _draft_values_for_save(panel, values) -> VideoGenDraftValues:
-    from tldw_chatbook.UI.Screens import settings_screen as _owner
-
     backend_fields: dict = {}
     cleared_fields: dict[str, list[str]] = {}
     for key, value in values.items():
@@ -396,13 +395,11 @@ def _draft_values_for_save(panel, values) -> VideoGenDraftValues:
     # the image block's rule), so an untouched toggle still lands.
     enabled_backends = [
         backend_id
-        for backend_id in _owner.VIDEO_GEN_BACKEND_IDS
-        if panel.query_one(
-            f"#settings-videogen-enabled-{backend_id}", _owner.Checkbox
-        ).value
+        for backend_id in BACKEND_IDS
+        if panel.query_one(f"#settings-videogen-enabled-{backend_id}", Checkbox).value
     ]
     default_backend_widget_value = panel.query_one(
-        "#settings-videogen-default_backend", _owner.Select
+        "#settings-videogen-default_backend", Select
     ).value
     default_backend = (
         default_backend_widget_value
@@ -410,35 +407,29 @@ def _draft_values_for_save(panel, values) -> VideoGenDraftValues:
         else None
     )
     retention_widget_value = panel.query_one(
-        "#settings-videogen-retention", _owner.Select
+        "#settings-videogen-retention", Select
     ).value
     retention = (
         retention_widget_value if isinstance(retention_widget_value, str) else None
     )
     confirm_cost_estimate = bool(
-        panel.query_one(
-            "#settings-videogen-confirm_cost_estimate", _owner.Checkbox
-        ).value
+        panel.query_one("#settings-videogen-confirm_cost_estimate", Checkbox).value
     )
     # bool-kind backend fields (e.g. minimax allow_uploads) read live too.
-    from tldw_chatbook.UI.Settings_Modules.settings_video_gen_defaults import (
-        FIELD_SCHEMA as VIDEO_GEN_FIELD_SCHEMA,
-    )
-
-    for backend_id in _owner.VIDEO_GEN_BACKEND_IDS:
-        for spec in VIDEO_GEN_FIELD_SCHEMA.get(backend_id, ()):
+    for backend_id in BACKEND_IDS:
+        for spec in FIELD_SCHEMA.get(backend_id, ()):
             if spec.kind != "bool":
                 continue
             try:
                 value = panel.query_one(
                     f"#settings-videogen-field-{backend_id}-{spec.toml_key}",
-                    _owner.Checkbox,
+                    Checkbox,
                 ).value
-            except _owner.QueryError:
+            except QueryError:
                 continue
             backend_fields.setdefault(backend_id, {})[spec.toml_key] = bool(value)
 
-    return _owner.VideoGenDraftValues(
+    return VideoGenDraftValues(
         default_backend=default_backend,
         enabled_backends=enabled_backends,
         retention=retention,

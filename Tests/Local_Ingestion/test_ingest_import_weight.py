@@ -258,3 +258,57 @@ def test_use_time_settings_reads_propagate_recovery_required() -> None:
         rag_service._rag_const("MAX_CITATION_MATCHES")
     with pytest.raises(RecoveryRequired, match="raw_source_selection_changed"):
         doc_lib._document_chunk_defaults()
+
+
+def test_every_rag_service_setting_has_a_reader() -> None:
+    """TASK-38727: a ``[rag.service]`` table entry nothing reads has no effect.
+
+    Source scan, no import: every ``_RAG_SERVICE_CONSTANTS`` name must be read
+    through ``_rag_const("NAME")`` or as a ``rag_service.NAME`` attribute
+    (the module ``__getattr__``). A same-named constant defined elsewhere is
+    not a read: ``vector_store.py``'s own ``MIN_SYSTEM_MEMORY_MB`` never saw
+    the setting.
+    """
+    import ast
+
+    package = REPO_ROOT / "tldw_chatbook"
+    service = package / "RAG_Search" / "simplified" / "rag_service.py"
+    table = next(
+        node.value
+        for node in ast.parse(service.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign)
+        and any(
+            getattr(t, "id", None) == "_RAG_SERVICE_CONSTANTS" for t in node.targets
+        )
+    )
+    names = {key.value for key in table.keys}
+    # AST, not a regex over the text: a comment or docstring naming a setting
+    # is not a read.
+    read: set[str] = set()
+    for path in package.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if "_rag_const" not in text and "rag_service" not in text:
+            continue  # parsing all 3,000+ files takes about 10 s
+        for node in ast.walk(ast.parse(text)):
+            if (
+                isinstance(node, ast.Call)
+                and "_rag_const"
+                in (
+                    getattr(node.func, "id", None),
+                    getattr(node.func, "attr", None),
+                )
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
+                read.add(node.args[0].value)
+            elif isinstance(node, ast.Attribute):
+                base = node.value
+                if (isinstance(base, ast.Name) and base.id == "rag_service") or (
+                    isinstance(base, ast.Attribute) and base.attr == "rag_service"
+                ):
+                    read.add(node.attr)
+    assert names and not names - read, (
+        f"[rag.service] settings nothing reads: {sorted(names - read)}. Read each "
+        "where it tunes the code, or delete its row and any docs that mention it."
+    )

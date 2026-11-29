@@ -103,6 +103,7 @@ from tldw_chatbook.config import (  # noqa: E402
     load_settings,
 )
 from .console_project_instructions import EPHEMERAL_ORIGIN_KEY  # noqa: E402
+from .console_provider_support import CUSTOM_OPENAI_EXECUTION_KEYS  # noqa: E402
 from ..Provider_Contract.provider_continuation import (  # noqa: E402
     ProviderContinuationCheckpoint,
     dump_provider_continuation_json,
@@ -257,16 +258,21 @@ SENSITIVE_AUXILIARY_AUDITED_ENDPOINTS = frozenset(AUDITED_ENDPOINT_KEYS)
 # These installed handlers use DefaultTimeoutSession for every HTTP path.
 # Engine presets share that same audited hosted transport. A new independent
 # adapter must establish its native-helper transport contract before admission.
-NATIVE_RULE_TIMEOUT_ENDPOINTS = frozenset(
-    {
-        "openai", "anthropic", "cohere", "groq", "openrouter", "deepseek",
-        "mistral", "mistralai", "google", "huggingface", "moonshot", "zai",
-        "qwencloud", "llama_cpp", "strata", "polystrata", "koboldcpp", "oobabooga",
-        "tabbyapi", "vllm", "local-llm", "ollama", "aphrodite", "custom-openai-api",
-        "custom-openai-api-2", "mlx_lm", "local_llamacpp", "local_llamafile",
-        "local_ollama", "local_vllm", "local_mlx_lm",
-    }
-) | frozenset(record.key for record in ENGINE_RECORDS)
+# The custom family joins through CUSTOM_OPENAI_EXECUTION_KEYS, never literals.
+NATIVE_RULE_TIMEOUT_ENDPOINTS = (
+    frozenset(
+        {
+            "openai", "anthropic", "cohere", "groq", "openrouter", "deepseek",
+            "mistral", "mistralai", "google", "huggingface", "moonshot", "zai",
+            "qwencloud", "llama_cpp", "strata", "polystrata", "koboldcpp", "oobabooga",
+            "tabbyapi", "vllm", "local-llm", "ollama", "aphrodite", "mlx_lm",
+            "local_llamacpp", "local_llamafile", "local_ollama", "local_vllm",
+            "local_mlx_lm",
+        }
+    )
+    | CUSTOM_OPENAI_EXECUTION_KEYS
+    | frozenset(record.key for record in ENGINE_RECORDS)
+)
 """
 A dispatch table mapping API endpoint names (e.g., 'openai') to their
 corresponding handler functions (e.g., `chat_with_openai`). This is used by
