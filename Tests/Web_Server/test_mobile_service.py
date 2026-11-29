@@ -4488,16 +4488,126 @@ def test_phone_page_shows_the_refusal_reason() -> None:
 
     Structural, comments stripped: the ``run_failed`` send-refused branch
     and the REST helper's error throw both hand the payload to
-    ``refusalText``, whose behaviour the next test runs. (Review round r1,
+    ``refusalText``, whose behaviour the next tests run. (Review round r1,
     F4 / g05-te-2: a token-presence check passed a page that showed only
-    the code, e.g. with ``payload.reason`` left in a comment.)
+    the code, e.g. with ``payload.reason`` left in a comment.) Since code
+    review M5 the helper throws the reason beside the code, not instead of
+    it.
     """
     branch = _app_js_segment('payload.status === "send_refused"', "syncOpenSession()")
     assert 'showError(refusalText(payload, "send_refused"));' in branch, branch
     api_body = _app_js_segment("async function api(", "return data;")
     assert (
-        'throw refusalText(data, code || "http_" + response.status);' in api_body
+        'throw apiError(code || "http_" + response.status, refusalText(data, ""));'
+        in api_body
     ), api_body
+
+
+def test_phone_page_branches_on_the_error_code_never_the_sentence() -> None:
+    """Code review M5 (2026-11-28): before, the REST helper threw the
+    server's reason sentence whenever there was one, while the message
+    resync compared what it caught with the code ``invalid_cursor``. Now
+    each catch gets the code and the reason apart: the resync compares
+    ``.code``, and no catch compares the caught value itself to a string.
+    """
+    resync = _app_js_segment("async function syncOpenSession(", "mergeMessages(")
+    assert 'if (error.code !== "invalid_cursor") showError(error);' in resync, resync
+    source = _js_code(_APP_JS.read_text(encoding="utf-8"))
+    compares_caught_value = re.findall(
+        r'catch \((\w+)\) \{[^}]*?\b\1 *[!=]== *"', source
+    )
+    assert compares_caught_value == [], compares_caught_value
+
+
+def test_phone_page_api_errors_keep_the_code_apart_from_the_reason(
+    tmp_path: Path,
+) -> None:
+    """Code review M5: the REST helper and the status line run in Node. A
+    refused call throws ``{code, reason}``; the status line shows the
+    reason when there is one, else the code; a network failure and a body
+    with no JSON keep a code."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required to run app.js's api and showError")
+    source = _APP_JS.read_text(encoding="utf-8")
+
+    def top_level(name: str, prefix: str = "function") -> str:
+        match = re.search(
+            r"\n  " + prefix + " " + name + r"\(.*?\n  \}\n", source, re.S
+        )
+        assert match is not None, f"app.js has no top-level {prefix} {name}"
+        return match.group(0)
+
+    script = "\n".join(
+        [
+            'const CSRF_HEADER = "X-Chatbook-CSRF";',
+            'const csrfToken = "token";',
+            "const els = { statusLine: { textContent: \"\", hidden: true } };",
+            "const state = {};",
+            "const setTimeout = () => 0;",
+            "const clearTimeout = () => {};",
+            top_level("refusalText"),
+            top_level("apiError"),
+            top_level("showError"),
+            top_level("api", "async function"),
+            """
+function respond(status, body) {
+  return async () => ({
+    ok: status < 400,
+    status,
+    json: async () => {
+      if (body === undefined) throw new SyntaxError("not json");
+      return body;
+    },
+  });
+}
+const cases = [
+  ["cursor", respond(400, { error: "invalid_cursor", reason: "The cursor is gone." })],
+  ["in-flight", respond(409, { error: "send_refused", reason: "Still writing." })],
+  ["no-reason", respond(404, { error: "not_found" })],
+  ["not-json", respond(500, undefined)],
+  ["offline", async () => { throw new TypeError("fetch failed"); }],
+];
+(async () => {
+  const results = [];
+  for (const [name, fake] of cases) {
+    globalThis.fetch = fake;
+    try {
+      await api("GET", "/x");
+      results.push([name, "no throw"]);
+    } catch (error) {
+      showError(error);
+      results.push([name, error.code, error.reason, els.statusLine.textContent]);
+    }
+  }
+  showError("invalid_decisions");
+  results.push(["bare-code", els.statusLine.textContent]);
+  console.log(JSON.stringify(results));
+})();
+""",
+        ]
+    )
+    probe = tmp_path / "api_errors.js"
+    probe.write_text(script, encoding="utf-8")
+    completed = subprocess.run(
+        [node, str(probe)],
+        cwd=tmp_path,
+        env={"PATH": str(Path(node).parent)},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr[-2000:]
+    assert json.loads(completed.stdout) == [
+        ["cursor", "invalid_cursor", "The cursor is gone.", "Error: The cursor is gone."],
+        ["in-flight", "send_refused", "Still writing.", "Error: Still writing."],
+        ["no-reason", "not_found", "", "Error: not_found"],
+        ["not-json", "http_500", "", "Error: http_500"],
+        ["offline", "network_error", "", "Error: network_error"],
+        ["bare-code", "Error: invalid_decisions"],
+    ]
 
 
 def test_phone_page_refusal_text_prefers_the_reason_sentence(tmp_path: Path) -> None:
