@@ -1418,22 +1418,78 @@ day that a shape the trace cannot record is refused ("Refuse with the copy
 Historical calls and heads stay as they were: the failed or killed calls keep
 their requests, and the turn lists them and the Retry. No schema change.
 
-Built with three readings the approved text does not spell out:
+The points above are the approved text, unchanged. What the build and the owner
+added on 2026-11-29 follows; a bullet that adds to a point names it.
 
-- **Retry response that resumes a held request.** Where the interrupted run had
-  reserved its call (the plain path reserves before the dispatch checkpoint), the
-  resumed run's first call is a re-dispatch (point 2), as a trace card's Retry is.
+- **Added to point 5: turns off the branch (owner decision 2026-11-29, "Allow
+  off-branch rows (Recommended)").** Verbatim: "Point 5 gets one sentence: rows of
+  turns that are no longer on the chat's active branch (deleted, or on another
+  branch) may also be dropped, as for an ordinary message. Rows of any turn still
+  on the branch stay protected; the rule is proved from the saved messages, not
+  guessed." As built: the run set counts from the turn's own user row (its saved
+  message, or its mix-in or active-request row under a call of the turn), wherever
+  it sits; rows before it are history, proved as a rewritten tail. After it a row
+  goes when its message and the call that wrote it belong to the turn or to a turn
+  off the branch, or when its message alone is off the branch. A turn is off the
+  branch when its user message is deleted; when its way up joins the retried
+  turn's way up above the retried message, or at it without passing a reply that
+  is not complete (the failed reply is one); or when it starts at another root and
+  one of the two roots is marked as a branch of the first message. Anything else
+  is no proof and refuses: a missing or deleted parent, an old row saved without
+  its parent, a message of another chat, a row no call wrote. A row of a turn
+  below the failed reply refuses wherever it sits. It is read in the reservation
+  transaction.
 
-- **Resend after Discard.** A Resend that starts its turn again from the user
-  message (the 2026-11-26 amendment's Continue call) is the same explicit decision
-  to send the turn again, so its first call is a re-dispatch too: it is recorded
-  (point 2) and not refused by an unresolved call (point 8). It closes no call:
-  Discard said nothing about the delivery.
+- **Point 4's bound** counts the whole removed range, the history before the
+  turn's user row included (what Compact now dropped, for example).
 
-- **Prompt hook context.** A Retry whose request would carry a UserPromptSubmit
-  hook's context is refused as in point 9. A new send withholds that context under
-  Capture On (TASK-33620.1.18.1.6); whether a Retry should do the same is
-  TASK-33620.1.18.1.10's question, not decided here.
+- **Added to points 2 and 8: Resend (TASK-33621.171, AC #5).** Point 2 says "No
+  other call does" and point 8 "No other first call is relaxed". Both now also
+  name one more call: the first call of a Resend that starts its turn again from
+  the user message (the 2026-11-26 amendment's Continue call). It is the same
+  explicit decision to send the turn again, whatever ended the turn (a Discard, a
+  Stop, a deleted reply), so it is recorded (point 2) and not refused by an
+  unresolved call (point 8). It closes no call: the user said nothing about the
+  delivery.
+
+- **Added to point 2: an accepted send's own call.** Its first call is recorded
+  as a re-dispatch when the turn already holds a call: the trace card's Retry, and
+  a Retry response that resumes the held request. Point 8 stays: that Retry
+  response is refused over a call whose delivery is unknown, as before (the plain
+  path after a failed dispatch checkpoint, TASK-33621.213). A direct call with a
+  response prefill records nothing and is sent and captured as before.
+
+- **Added to point 9: no user message.** A failed reply with no saved user message
+  before it (a chat that opens with an automatic turn) is refused too: a call
+  belongs to a saved user turn.
+
+- **Prompt hook context (owner decision 2026-11-29, "withhold").** As for a new
+  send (TASK-33620.1.18.1.6): under Capture On, a UserPromptSubmit hook's context
+  stays out of the request of every action that runs the hook again (Retry and
+  Resend of a failed reply, Resend from the user message, Continue of the latest
+  reply), and the request is captured. The hook still runs and can still block.
+  The chat's last hook-origin row says what the last request did with the context:
+  the send's own notice, or one added when the row before says something else or
+  is gone. A request sent with Capture Off carries the context. What a plugin hook
+  adds to the request is not withheld, as for a new send, and refuses a Retry
+  (point 9). TASK-33620.1.18.1.9 (a captured turn that carries the context)
+  replaces this.
+
+- **A run hook's rows in the branch.** The proof of a re-recorded turn
+  (2026-10-27; 2026-11-26, point 4) links each row's message to the next row's
+  parent. A run hook's SYSTEM row (its context, or that notice) is saved below the
+  reply it follows, and the next user message below it; no request carries it. The
+  proof passes over such rows, and over no other row. Before, every Regenerate,
+  Edit & resend, Continue and Retry was refused from the chat's second message on.
+
+- **A crash or a Stop during a Retry (owner decision 2026-11-29 for the crash:
+  keep the documented limit).** A Retry has no recovery card. Pressing Retry or
+  Resend again goes ahead (point 8). A new message instead is refused where one
+  after a crash or a Stop of a send or a Regenerate is: the Retry's call may have
+  been answered. After a crash that is a chat with prompt mix-ins, or with
+  AGENTS.md on the agent path (TASK-33621.207); after a Stop likewise
+  (TASK-33621.210). Before, the Retry was untraced, so a message after one
+  stopped in a mix-in chat was captured.
 
 ## Current-owner integration amendment (2026-10-13)
 
