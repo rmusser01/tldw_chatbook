@@ -102,7 +102,8 @@ installs: `pyproject.toml`'s `[project]` dependencies or a root
 `requirements*.txt` (`UI_DEPENDENCY_MANIFESTS`). `Tests/UI`, the
 census and its scripts do not trigger it on their own. An empty change range,
 or anything the detection cannot read (YAML anchors in the workflow
-included), runs the lane. Superseded PR runs are cancelled by
+included, and a line break other than LF or CRLF, which YAML counts and git
+does not), runs the lane. Superseded PR runs are cancelled by
 `merge-queue.yml`'s `cancel-superseded` job, not by `cancel-in-progress`, so
 the queue's approving tick is never cut off.
 

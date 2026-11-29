@@ -2850,6 +2850,71 @@ def test_yaml_anchors_in_either_version_run_the_ui_lane(lane_repo):
     ], "the real workflow uses none, so its edits are located exactly"
 
 
+# GitHub's YAML parser also starts a line at these; git counts only LF.
+_YAML_ONLY_BREAKS = {"CR": 0x0D, "NEL": 0x85, "LS": 0x2028, "PS": 0x2029}
+
+
+def _commit_lanes(text, parent=None):
+    """Commit `text` as the workflow, byte for byte (on `parent` if given);
+    return the new head."""
+    if parent:
+        # -f: with core.autocrlf off, a file write_text gave CRLF reads as modified.
+        subprocess.run(["git", "checkout", "-qf", parent], check=True)
+    Path(policy.LANE_WORKFLOW).write_bytes(text.encode("utf-8"))
+    # The setup commit may already hold these bytes (LF on a checkout that
+    # normalises line ends), so an empty commit is fine.
+    subprocess.run(["git", "commit", "-qam", "lanes", "--allow-empty"], check=True)
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+
+@pytest.mark.parametrize("side", ["both", "head", "base"])
+@pytest.mark.parametrize("code", _YAML_ONLY_BREAKS.values(), ids=_YAML_ONLY_BREAKS)
+def test_a_line_break_git_does_not_count_runs_the_ui_lane(lane_repo, code, side):
+    """TASK-42839: after a lone CR, NEL, U+2028 or U+2029 GitHub reads a new
+    line, so the UI lane's header there starts the job; git reads one line,
+    so every UI lane line counts as preflight's. With the break in both
+    versions (once it is on dev), an edit inside the lane alone would not run
+    it. Either version holding one runs the lane."""
+    header = "python scripts/check.py\n  ui-fast-lane:"
+    hidden = _LANES_YAML.replace(header, header.replace("\n", chr(code)))
+    assert hidden != _LANES_YAML
+    # Why it must fail safe: by git's lines, the lane's body is preflight's.
+    assert "ui-fast-lane" not in policy._jobs_by_line(hidden.split("\n"))
+    setup, _ = lane_repo("name: Lanes", "name: Lanes (setup)")
+    subprocess.run(["git", "config", "core.autocrlf", "false"], check=True)
+    # Both sides byte for byte, so the diff holds only these edits on any OS.
+    edited = "pytest Tests/UI/test_a.py", "pytest Tests/UI/test_b.py"
+    if side == "both":
+        base = _commit_lanes(hidden, parent=setup)
+        head = _commit_lanes(hidden.replace(*edited))
+    elif side == "head":
+        base = _commit_lanes(_LANES_YAML, parent=setup)
+        head = _commit_lanes(hidden.replace(*edited))
+    else:
+        base = _commit_lanes(hidden, parent=setup)
+        head = _commit_lanes(_LANES_YAML.replace(*edited))
+    decided, reason = policy.ui_lane([("M", policy.LANE_WORKFLOW)], base, head)
+    assert decided, reason
+    assert reason == (
+        "UI change detection failed (ValueError: Line break git does not count:"
+        f" U+{code:04X})"
+    )
+
+
+def test_crlf_line_ends_are_located_like_lf(lane_repo):
+    """A CRLF workflow is not a reason to fail safe: git and YAML both count
+    one line per CRLF, so an edit outside the UI lane still skips it."""
+    setup, _ = lane_repo("name: Lanes", "name: Lanes (setup)")
+    subprocess.run(["git", "config", "core.autocrlf", "false"], check=True)
+    crlf = _LANES_YAML.replace("\n", "\r\n")
+    base = _commit_lanes(crlf, parent=setup)
+    head = _commit_lanes(crlf.replace("check.py", "check2.py"))
+    assert policy.edited_jobs(base, head) == {"preflight"}
+    assert policy.ui_lane([("M", policy.LANE_WORKFLOW)], base, head)[0] is False
+    edit = _commit_lanes(crlf.replace("test_a.py", "test_b.py"), parent=base)
+    assert policy.edited_jobs(base, edit) == {"ui-fast-lane"}
+
+
 # TASK-43230 review I3: what the UI lane installs is UI input too.
 
 

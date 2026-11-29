@@ -1059,6 +1059,9 @@ def changed_paths(base: str, head: str) -> list[tuple[str, str]]:
 # outside a comment: a line in one job can then change another, so a hunk
 # cannot be placed by indentation, and edited_jobs fails safe (review M2).
 YAML_REFERENCE = re.compile(r"(?:^\s*(?:-\s+)?|:\s+|[\[,{]\s*)[&*][^\s,\[\]{}]+|<<\s*:")
+# The line breaks YAML reads besides LF and CRLF: a lone CR, NEL, LINE
+# SEPARATOR and PARAGRAPH SEPARATOR (by code point, so none is invisible here).
+YAML_ONLY_BREAKS = tuple(map(chr, (0x0D, 0x85, 0x2028, 0x2029)))
 
 
 def _jobs_by_line(lines: list[str]) -> list[str]:
@@ -1083,7 +1086,8 @@ def edited_jobs(base: str, head: str, path: str = LANE_WORKFLOW) -> set[str]:
     """The jobs of the workflow at `path` whose lines the change adds, removes
     or rewrites: each side of every `-U0` hunk is read in its own version of the
     file. Raises when either version or the diff cannot be read, or when either
-    version uses YAML anchors, aliases or merge keys."""
+    version uses YAML anchors, aliases or merge keys, or a line break other
+    than LF or CRLF."""
     # A hook's GIT_DIR would point at another repository (see `tracked`).
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
@@ -1093,7 +1097,16 @@ def edited_jobs(base: str, head: str, path: str = LANE_WORKFLOW) -> set[str]:
         ).stdout.decode("utf-8")
 
     # Split on "\n" only, as git numbers lines (splitlines also breaks on \x85).
-    texts = [git("show", f"{ref}:{path}").split("\n") for ref in (base, head)]
+    # GitHub's YAML parser also breaks a line at a lone CR, NEL, U+2028 or
+    # U+2029, and git does not: a job header after one would be read as part
+    # of the job above it, so either version holding one fails safe (TASK-42839).
+    texts = []
+    for ref in (base, head):
+        text = git("show", f"{ref}:{path}").replace("\r\n", "\n")
+        other = next((brk for brk in YAML_ONLY_BREAKS if brk in text), None)
+        if other is not None:
+            raise ValueError(f"Line break git does not count: U+{ord(other):04X}")
+        texts.append(text.split("\n"))
     for lines in texts:
         for line in lines:
             if not line.lstrip().startswith("#") and YAML_REFERENCE.search(line):
