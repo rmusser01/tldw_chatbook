@@ -30,10 +30,32 @@ from tldw_chatbook.Backup_Recovery import bootstrap
 from tldw_chatbook.Backup_Recovery import storage_admission as storage
 from tldw_chatbook.Backup_Recovery.control_records import admission_authority, bind_profile
 
-# Evidence reuse is POSIX-only (_acquire_storage gates it on os.name != "nt"):
-# on Windows every acquisition derives, so the reuse assertions cannot hold and
-# the reuse-vs-derivation oracles compare the derivation with itself (Qodo, #2919).
-pytestmark = pytest.mark.skipif(os.name == "nt", reason="evidence reuse is POSIX-only")
+# TASK-40608 turned evidence reuse on for Windows (ADR-126, 2026-11-21 note), so
+# this suite runs there too. Until then it was skipped: every acquisition
+# derived, and the reuse-vs-derivation oracles compared the derivation with
+# itself (Qodo, #2919).
+#: Mutations that need a POSIX mode bit or a symbolic link (creating one needs a
+#: privilege on Windows). The Windows permission case is in
+#: ``test_windows_admission_evidence_window.py`` (a real access-control change).
+POSIX_ONLY_MUTATIONS = frozenset(
+    {"ancestor-made-group-writable", "data-dir-swapped-for-symlink"}
+)
+
+
+def skip_posix_only(mutation: str) -> None:
+    """Skip a catalogue entry Windows cannot make."""
+    if os.name == "nt" and mutation in POSIX_ONLY_MUTATIONS:
+        pytest.skip("needs a POSIX mode bit or a symbolic link")
+
+
+@pytest.fixture(autouse=True)
+def _per_call_observation(monkeypatch):
+    """These cases are about a look on every call; the Windows window has its own file.
+
+    On Windows a confirming look stands for a second (TASK-40608, owner
+    decisions O1 and O3). Every other platform has no window.
+    """
+    monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 0.0)
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -203,6 +225,7 @@ def reuse_switch(monkeypatch):
 def test_reused_evidence_matches_the_full_derivation(
     local_scope, reuse_switch, tmp_path, mutation, bound  # noqa: F811
 ):
+    skip_posix_only(mutation)
     root, config, data, _ = local_scope
     if mutation == "profile-record-edited-in-place" and not bound:
         pytest.skip("an unbound selection has no profile record to edit")
@@ -516,7 +539,16 @@ def test_restoring_a_drifted_selector_is_not_served_from_unbound_evidence(
     assert reused == derived, f"reuse gave {reused}, derivation {derived}"
 
 
-@pytest.mark.parametrize("change", ["data-swapped-for-symlink", "epoch-advanced"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(
+            "data-swapped-for-symlink",
+            marks=pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link"),
+        ),
+        "epoch-advanced",
+    ],
+)
 def test_a_change_just_before_the_lease_is_counted_falls_back(
     local_scope, reuse_switch, monkeypatch, tmp_path, change  # noqa: F811
 ):
@@ -549,6 +581,7 @@ def test_a_change_just_before_the_lease_is_counted_falls_back(
     assert calls["scope"] >= 1, "a lease was reused over a change made before it was counted"
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
 def test_an_absence_proved_root_is_never_served_from_evidence(
     tmp_path, reuse_switch, monkeypatch
 ):
@@ -618,9 +651,17 @@ def test_a_failed_recheck_after_counting_closes_the_reused_lease(
             raise PermissionError("an admitted directory became unreadable")
 
         monkeypatch.setattr(storage._Evidence, "observe", unreadable)
-        with pytest.raises((PermissionError, bootstrap.RecoveryRequired)):
+        if os.name == "nt":
+            # A checked Windows stat refuses what ``lstat`` merely reports (a
+            # reparse point, another filesystem), so there a look that fails
+            # hands the decision to the derivation, the only source of
+            # refusals. It allows this unchanged scope.
             with storage.acquire_storage(target):
                 pass
+        else:
+            with pytest.raises((PermissionError, bootstrap.RecoveryRequired)):
+                with storage.acquire_storage(target):
+                    pass
         assert sum(hold.count for hold in storage._holds.values()) == held
     finally:
         startup.close()
@@ -644,10 +685,12 @@ def test_evidence_stamps_and_settle_margin_in_isolation(tmp_path, monkeypatch):
     record.write_text("a")
     assert evidence.observe()[1][1] is not None  # appearing is a mismatch too
 
+    assert storage._path_evidence(("n",), tmp_path / "leaf") is not None
+    if os.name == "nt":
+        return  # creating a symbolic link needs a privilege there
     link = tmp_path / "link"
     link.symlink_to(tmp_path, target_is_directory=True)
     assert storage._path_evidence(("n",), link / "leaf") is None
-    assert storage._path_evidence(("n",), tmp_path / "leaf") is not None
 
 
 def test_an_in_process_admission_write_drops_reused_evidence(

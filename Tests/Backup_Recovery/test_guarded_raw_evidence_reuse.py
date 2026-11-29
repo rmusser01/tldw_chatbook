@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import sys
 from collections import Counter
@@ -14,6 +15,7 @@ import pytest
 from Tests.Backup_Recovery.test_admission_evidence_reuse import (
     MUTATIONS,
     _Tracer,
+    skip_posix_only,
 )
 from Tests.Backup_Recovery.test_bootstrap import local_scope  # noqa: F401
 from Tests.Backup_Recovery.test_mcp_source_lifetimes import _scope_loads
@@ -25,7 +27,14 @@ from tldw_chatbook.Backup_Recovery import storage_admission as storage
 from tldw_chatbook.Backup_Recovery.admission import Admission
 from tldw_chatbook.Backup_Recovery.control_records import bind_profile
 
-pytestmark = pytest.mark.skipif(os.name == "nt", reason="ordinary reuse is POSIX-only")
+# TASK-40608 turned ordinary reuse on for Windows (ADR-126, 2026-11-21 note), so
+# this suite runs there too, with the per-call observation selected.
+
+
+@pytest.fixture(autouse=True)
+def _per_call_observation(monkeypatch):
+    """A look on every call; the Windows window has its own test file."""
+    monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 0.0)
 
 
 _MONITORS = []
@@ -66,7 +75,10 @@ def _derivations():
         # The parent walk is private_paths' one closure, shared with bootstrap;
         # only raw's calls through it were ever counted.
         caller = vars(raw) if owner is raw else None
-        seams[getattr(owner, name).__code__] = name, caller
+        # On Windows the two control-record readers are served through one
+        # wrapper (``bootstrap._snapshot_on_windows``) and so share its code
+        # object; the seam is the reader underneath.
+        seams[inspect.unwrap(getattr(owner, name)).__code__] = name, caller
     monitoring = sys.monitoring
     # Skip DEBUGGER_ID (0), so a debugger attaching mid-test still gets it.
     tool = next(i for i in range(1, 6) if monitoring.get_tool(i) is None)
@@ -178,6 +190,7 @@ def test_complete_witness_and_pause_reuse_matches_original_mutation_verdict(
     mutation,
 ):
     """Require an engaged cache before comparing exact post-mutation outcomes."""
+    skip_posix_only(mutation)
     root, selected, data, _ = local_scope
     bind_profile(root, selected, ("profile",), root / "admission")
     monkeypatch.setattr(storage, "_EVIDENCE_SETTLE_NS", 0)
@@ -323,7 +336,9 @@ def _activation(root, authority, selector, namespace, control, operation):
     return control / "activation"
 
 
-@pytest.mark.parametrize("damage", ["bytes", "mode", "replace"])
+@pytest.mark.parametrize(
+    "damage", ["bytes", pytest.param("mode", marks=pytest.mark.skipif(os.name == "nt", reason="needs a POSIX mode bit or a symbolic link")), "replace"]
+)
 def test_warm_witness_requirements_have_exact_original_refusals(
     local_scope,
     tmp_path,
@@ -504,7 +519,12 @@ def test_warm_bound_history_keeps_fresh_temporary_authority(bound_config, monkey
 
 
 @pytest.mark.parametrize(
-    "mutation", ["ancestor_mode", "ancestor_replace", "child_collision"]
+    "mutation",
+    [
+        "ancestor_mode",
+        "ancestor_replace",
+        pytest.param("child_collision", marks=pytest.mark.skipif(os.name == "nt", reason="needs a POSIX mode bit or a symbolic link")),
+    ],
 )
 def test_fresh_descendant_reuse_matches_complete_original(
     local_scope,
@@ -741,7 +761,7 @@ from Tests.network_guard import install
 install()
 selected = Path(os.environ['TLDW_CONFIG_PATH'])
 base = selected.parent.parent
-selected.write_text('[general]\nusers_name="fixture"\n[paths]\ndata_dir="'+str(base/'data')+'"\n')
+selected.write_text('[general]\nusers_name="fixture"\n[paths]\ndata_dir="'+(base/'data').as_posix()+'"\n')
 selected.chmod(0o600)
 (base/'data'/'fixture').mkdir(mode=0o700)
 from tldw_chatbook import config
