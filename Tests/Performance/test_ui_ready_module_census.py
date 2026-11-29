@@ -190,7 +190,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 #: `Agents.ordinary_tree`, `Agents.workflow_task_scope`,
 #: `Chat.console_ordinary_tree` and `Workspaces.worktree_activity` (dev is at
 #: 1040); measured.
-MAX_TLDW_MODULES_AT_UI_READY = 1040
+#: 1040 -> 1041 (2026-11-29, TASK-43260, PR #3834; owner-approved ADR-097
+#: exception): `Utils.path_programs`, the stdlib-only PATH resolver that never
+#: answers from the current directory. The Console's mount asks whether change
+#: tracking has Git (`console_runtime.py:4742` -> `ChangeTurnTracker.available`),
+#: so the lookup, and the module, run before ready; deferring the lookup to
+#: first use was measured and still read 1041. Windows measured dev 1040 ->
+#: branch 1041 (its extra over Linux is `Utils.windows_files`).
+MAX_TLDW_MODULES_AT_UI_READY = 1041
 
 #: Modules a thread other than the UI loop imports during boot, so whether
 #: they are resident at ``_ui_ready`` depends on thread timing. They count on
