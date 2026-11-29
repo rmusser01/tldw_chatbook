@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal
@@ -246,10 +248,45 @@ class ConsoleDispatchRecoveryRegion(Widget):
                 raise
 
 
+#: How often a card for a reply another window is writing re-probes its lock.
+DISPATCH_LIVENESS_PROBE_SECONDS = 1.0
+
+
+def poll_dispatch_liveness(screen: Any) -> bool:
+    """Re-probe a reply another Console window is writing (TASK-33621.195).
+
+    Runs from the screen's existing send-controls poll. It does nothing unless
+    the active chat's card says the reply is being written elsewhere, and then
+    probes at most once a second. When that window lets go -- the reply
+    settled, or the window died -- the owner is re-read from SQLite and the
+    chat repainted: the card clears and the row shows the saved reply, or the
+    crashed reply is offered for recovery.
+
+    Returns:
+        Whether the owner changed and a repaint was scheduled.
+    """
+    store = getattr(getattr(screen, "_console_chat_controller", None), "store", None)
+    session_id = getattr(store, "active_session_id", None)
+    if not session_id or not store.dispatch_recovery_held_elsewhere(session_id):
+        return False
+    now = time.monotonic()
+    if now - getattr(screen, "_dispatch_liveness_probed_at", 0.0) < (
+        DISPATCH_LIVENESS_PROBE_SECONDS
+    ):
+        return False
+    screen._dispatch_liveness_probed_at = now
+    if not store.refresh_dispatch_recovery_liveness(session_id):
+        return False
+    screen.call_after_refresh(screen._sync_native_console_chat_ui)
+    return True
+
+
 __all__ = [
+    "DISPATCH_LIVENESS_PROBE_SECONDS",
     "DISPATCH_RECOVERY_BUSY_COPY",
     "ConsoleDispatchRecoveryActionPresentation",
     "ConsoleDispatchRecoveryPresentation",
     "ConsoleDispatchRecoveryRegion",
     "derive_dispatch_recovery_presentation",
+    "poll_dispatch_liveness",
 ]

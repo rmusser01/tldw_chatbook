@@ -379,6 +379,8 @@ def _message_body(
         # has no content; show a visible generating state instead of an empty
         # row (local models can take 30-90s to first token).
         return CONSOLE_GENERATING_PLACEHOLDER
+    if not content and message.dispatch_row_copy:
+        return message.dispatch_row_copy  # TASK-33621.195 AC#6: the card's words
     content = render_exported_assistant_content(
         role=message.role.value,
         content=content,
@@ -1081,6 +1083,8 @@ def _assistant_markdown_body(
     if _row_is_in_flight(message) and not content.strip():
         # The grouped Markdown header owns healthy live/generating copy.
         return content
+    if not content and message.dispatch_row_copy:
+        return message.dispatch_row_copy  # TASK-33621.195 AC#6
     return render_exported_assistant_content(
         role=message.role.value,
         content=content,
