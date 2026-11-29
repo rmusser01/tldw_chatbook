@@ -448,6 +448,7 @@ bootstrap.default_bootstrap_root = lambda: Path(sys.argv[1])
 lease = acquire_storage(Path(sys.argv[2]))
 child = os.fork()
 if child == 0:
+    import signal; signal.alarm(60)  # never outlive a killed parent (TASK-41030)
     try:
         acquire_storage(Path(sys.argv[2]))
     except bootstrap.RecoveryRequired as error:

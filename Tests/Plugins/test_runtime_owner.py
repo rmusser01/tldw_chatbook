@@ -195,6 +195,7 @@ try:
     read_fd, write_fd = os.pipe()
     pid = os.fork()
     if pid == 0:
+        import signal; signal.alarm(60)  # never outlive a killed parent (TASK-41030)
         os.close(read_fd)
         try:
             owner.settle_process(token, confirmed=True)
