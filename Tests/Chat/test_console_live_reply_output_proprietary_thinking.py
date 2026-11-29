@@ -13,7 +13,9 @@ These tests build the state the crash scrollback shows -- an assistant message
 in ``pending``/``streaming`` with empty content whose thinking envelope holds
 one proprietary block -- through the store's real seams, and attach the block
 the two ways production does: the live ``ThinkingCapture`` the stream loop
-feeds, and the canonical V1 envelope parser durable reads go through.
+feeds, and the canonical V1 envelope parser durable reads go through. The last
+test drives the real stream loop end to end with only the network scripted,
+which shows that the production ordering reaches that state.
 """
 
 from __future__ import annotations
@@ -211,3 +213,163 @@ def test_the_status_bar_copy_waits_then_streams_instead_of_crashing(
     store.append_stream_chunk(assistant_id, "Hello")
 
     assert _status_copy(store) == _STREAMING
+
+
+# --- The real stream-loop ordering (review Minor 2) -------------------------
+#
+# The store-level pins above build the crash state directly. This one shows
+# the production ordering reaches it: only the network is scripted. A loopback
+# server plays Moonshot's SSE reply; everything from the hosted transport up --
+# ConsoleProviderGateway (proprietary disposition, terminal evidence), the
+# streaming request loop with its StreamGate holdback and ThinkingCapture, the
+# agent bridge run and the store -- is the real code. The gateway emits
+# ProviderProprietaryThinkingEvidence only after the provider stream ends, and
+# the StreamGate releases a short answer only in flush_tail(), so the block is
+# attached while the reply is still empty.
+
+_SHORT_ANSWER = "Hi."
+
+
+def _sse(*events: dict) -> bytes:
+    return (
+        b"".join(b"data: " + json.dumps(event).encode() + b"\n\n" for event in events)
+        + b"data: [DONE]\n\n"
+    )
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.loopback_network
+def test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives(
+    tmp_path, monkeypatch
+) -> None:
+    import asyncio
+    from uuid import uuid4
+
+    from Tests.LLM_Calls.test_hosted_chat import _scripted_hosted_server
+    from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
+    from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from tldw_chatbook.DB.base_db import operation_owned_connection
+
+    reply = _sse(
+        {
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {"role": "assistant", "reasoning_content": "Private."},
+                    "finish_reason": None,
+                }
+            ]
+        },
+        {
+            "choices": [
+                {"index": 0, "delta": {"content": _SHORT_ANSWER}, "finish_reason": None}
+            ]
+        },
+        {
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+        },
+    )
+    store = ConsoleChatStore()
+    session = store.ensure_session()
+    store.append_message(session.id, role=ConsoleMessageRole.USER, content="hi")
+    assistant = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content=""
+    )
+    probes: list[tuple[str, str, tuple[str, ...], object, object]] = []
+
+    def probe(label: str) -> None:
+        # What the status-bar tick would read at this instant. A raise is
+        # recorded, not propagated, so the RED run reports it as a value.
+        live = store.get_message(assistant.id)
+        blocks = tuple(type(b).__name__ for b in getattr(live.thinking, "blocks", ()))
+        try:
+            output: object = store.has_live_reply_output(session.id)
+            copy: object = _status_copy(store)
+        except Exception as error:  # noqa: BLE001 -- the RED evidence
+            output = copy = f"{type(error).__name__}: {error}"
+        probes.append((label, live.content, blocks, output, copy))
+
+    replace_thinking = store.replace_message_thinking
+    append_chunk = store.append_stream_chunk
+
+    def observed_replace_thinking(message_id, envelope, **kwargs):
+        result = replace_thinking(message_id, envelope, **kwargs)
+        probe("thinking attached")
+        return result
+
+    def observed_append_chunk(message_id, chunk):
+        append_chunk(message_id, chunk)
+        probe(f"answer {chunk!r}")
+
+    monkeypatch.setattr(store, "replace_message_thinking", observed_replace_thinking)
+    monkeypatch.setattr(store, "append_stream_chunk", observed_append_chunk)
+
+    db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+    try:
+        with _scripted_hosted_server(
+            [{"body": reply, "content_type": "text/event-stream"}]
+        ) as (server, base_url):
+            gateway = ConsoleProviderGateway(
+                config_provider=lambda: {
+                    "api_settings": {
+                        "moonshot": {
+                            "api_key": "moonshot-test-key",
+                            "model": "kimi-k2.6",
+                            "api_base_url": base_url,
+                            "streaming": True,
+                        }
+                    }
+                },
+                environ={},
+            )
+            resolution = asyncio.run(
+                gateway.resolve_for_send(ConsoleProviderSelection(provider="moonshot"))
+            )
+            assert resolution.ready is True
+            assert resolution.thinking_stream_disposition == "proprietary"
+            bridge = ConsoleAgentBridge(
+                agent_runs_db=db, store=store, provider_gateway=gateway
+            )
+            with operation_owned_connection(db):
+                _run_id, outcome = bridge.run_reply(
+                    conversation_id="conv-1",
+                    session_id=session.id,
+                    resolution=resolution,
+                    assistant_message_id=assistant.id,
+                    model="kimi-k2.6",
+                    session_system_prompt="",
+                    agent_messages=[{"role": "user", "content": "hi"}],
+                    should_cancel=lambda: False,
+                    work_chain_id=db.automatic_work.create_chain(
+                        "conv-1", root_submission_id=uuid4().hex
+                    ),
+                )
+            asyncio.run(gateway.aclose())
+        # One real streamed request, answered once: no retry hid a failure.
+        assert len(server.requests) == 1
+        assert json.loads(server.requests[0]["body"])["stream"] is True
+    finally:
+        db.close()
+
+    assert outcome.status == "done"
+    assert outcome.final_text == _SHORT_ANSWER
+    # Ordering: the block lands while the reply is still empty (the gateway
+    # emits the evidence at stream end, the gate still holds "Hi."), and the
+    # status tick at that instant neither crashes nor counts it as output.
+    assert probes[0] == (
+        "thinking attached",
+        "",
+        ("ProprietaryThinkingBlock",),
+        False,
+        _WAITING,
+    )
+    assert probes[1] == (
+        f"answer {_SHORT_ANSWER!r}",
+        _SHORT_ANSWER,
+        ("ProprietaryThinkingBlock",),
+        True,
+        _STREAMING,
+    )
