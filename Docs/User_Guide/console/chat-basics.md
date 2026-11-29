@@ -96,8 +96,9 @@ Use the recovery controls above the composer. **Retry anyway** may send a
 duplicate request because the previous delivery cannot be confirmed. (If the
 request was accepted but never sent, the card reads **Response accepted;
 waiting for dispatch.** and offers **Retry response** instead.) The retry
-button is disabled, with its reason, when the original request cannot be
-rebuilt exactly, because a retry rebuilds it from the saved messages. That
+button is disabled when the original request cannot be rebuilt exactly,
+because a retry rebuilds it from the saved messages, and the card says why
+next to the buttons. That
 is the case when the send used a response prefill (a pinned one or a one-shot
 `/prefill`), prompt mix-ins, staged Library evidence, an `@file` reference, or
 context a hook added to the request, or when a skill, a chat dictionary or
