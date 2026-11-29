@@ -4233,12 +4233,12 @@ class TldwCli(
     def handle_first_run_wizard_result(
         self, result: dict | None, *, cancel_to_console: bool = True
     ) -> None:
-        """Public alias for ``_handle_first_run_wizard_result``.
+        """Test and back-compat alias for ``_handle_first_run_wizard_result``.
 
-        TASK-34100.10: the entries themselves now go through
-        ``setup_entry.open_setup_wizard``; this alias forwards
-        ``cancel_to_console`` instead of dropping it, which is how a Settings
-        re-run's cancel used to land on the Console.
+        No production code calls it (TASK-34100.10): every entry wires its
+        callback in ``setup_entry.open_setup_wizard``. Tests drive results
+        through it, so it forwards ``cancel_to_console`` (dropping that flag
+        is how a Settings re-run's cancel once landed on the Console).
         """
         self._handle_first_run_wizard_result(
             result, cancel_to_console=cancel_to_console
