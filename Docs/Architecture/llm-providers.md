@@ -120,7 +120,9 @@ OpenRouter, Groq, Mistral, Moonshot and Z.ai raise the shared
 for a body or stream their hosted parser refuses, through
 `hosted_chat.unreadable_reply_error`; they used to raise a retryable 502. That
 covers a 200 body that arrived whole but is not a JSON object (`owned_json_post`'s
-`refused_body_protocol_error`, which only these five pass), an event the
+`refused_body_protocol_error`, which only these five pass), including a whole
+body `requests` cannot decode (behind a BOM, or under a wrong charset label)
+and one nested deeper than the hosted parser accepts; an event the
 parser rejects, bytes the SSE decoder rejects, and a `[DONE]` sent before the
 finish metadata. It keeps its class across `project_provider_error` and the
 sensitive re-raise in `chat_api_call`, and Console words it "the app could not
@@ -129,14 +131,19 @@ configured fallback chain (ADR-110, or a preset's ADR-200 targets) is still
 consulted, as it was for dev's 502. A reply that was cut off is not one: a
 stream whose bytes stop arriving, or whose body ends before its terminal
 record (a server or proxy closing it early, even after content); a body whose
-read fails; an empty body; and a body with neither `Content-Length` nor
+read fails; an empty body; a body whose wire bytes (urllib3's `tell()`) fall
+short of its `Content-Length`, checked here because urllib3 1.26 returns such
+a body without an error; and a body with neither `Content-Length` nor
 chunked framing that stops partway through its JSON, which `requests` reads
-without an error because the close is what ends it
-(`hosted_chat._body_was_cut_short`). The engine marks the stream case
+without an error because the close is what ends it. That judgement
+(`hosted_chat._body_was_cut_short`) decodes the bytes by their own encoding
+and is linear in the body, because it runs on the send path, holding the GIL,
+on every retry. The engine marks the stream case
 `HostedChatProtocolError.cut_off` and the wrappers leave it raw, and
 `owned_json_post` raises the body cases as its own transport 502, so each
-stays a retried 502. DeepSeek's validator error above and the engine presets'
-"malformed successful response" 502 are unchanged.
+stays a retried 502. DeepSeek's validator error above (TASK-34100.5.2.4) and
+the engine presets' "malformed successful response" 502 (TASK-34100.5.2.3)
+are unchanged.
 DeepSeek `length`/`content_filter` turns may have no final text; their finish state
 and usage survive normalization. They cannot carry executable tool calls, and an
 empty turn does not itself complete or seal an agent review (TASK-40127).
