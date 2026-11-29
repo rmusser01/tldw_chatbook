@@ -82,7 +82,11 @@ references:
   - Every other argument that is not a `.py` file is refused: a directory, or a refused option's separate value.
   - A first version allowed any option and skipped a separate value for five of them. Review pass 2 showed that `--rootdir=...`, `-c...` and `-o addopts=...` then passed silently. No current argv entry was affected.
 - Every file in the qualify step's argv, and each `-p` module, must exist and match `paths:`. So must every `conftest.py` from each such file's directory up to the repository root, and every `Tests` module a `shell: python` step imports. Each failure message names what is missing.
-- Every step whose script names a package manager (`pip`, `pip3`, `uv`, `poetry`, `conda` and others) must be the one `pip install -e ".[dev]"`. The job's actions must be exactly checkout, setup-python and upload-artifact. `pyproject.toml` must match. A first version looked only for the literal `pip install`.
+- No step may install anything but `pip install -e ".[dev]"`, and `pyproject.toml` must match:
+  - The job's non-Python `run:` steps are pinned verbatim (`_SHELL_STEP_RUNS`), and its actions must be exactly checkout, setup-python and upload-artifact.
+  - Each `shell: python` step may import only `_PYTHON_STEP_IMPORTS`, and may not touch a process-starting or code-by-name attribute (`system`, `popen`, `exec*`, `spawn*`, `run_path`, `import_module` and others). It may not call `exec`, `eval`, `compile` or `__import__`, and may `runpy.run_module` only `pytest`.
+  - History: a first version looked only for the literal `pip install`. A second matched package-manager names by regex, and review pass 3 found spellings it missed (`micromamba`, `uvx`, `rye`, `pixi`, `setup.py develop`, `easy_install`, `python -m Pip`).
+- No `PYTEST_*` variable may be named in the workflow, job or step `env`, or in the qualify step's `allowed` tuple. `PYTEST_ADDOPTS` and `PYTEST_PLUGINS` can add paths and plugins the argv guard never sees.
 - `_PLATFORM_CODE_BEHIND` pins `receipt_store.py`, `private_sqlite.py`, `run_hooks.py` and the three Utils modules to their tests, and the test lists every miss. `_LEFT_OUT` is the negative control: the five modules above must exist and must not match the real filter.
 - The existing loopback test now uses the shared helpers; its behaviour is unchanged.
 
@@ -135,6 +139,16 @@ Left for the owner:
 - The pin file plus `test_pr_workflows_dispatch_safe.py`: 15 passed.
 - The argv unit test refuses `--rootdir=`, `-c...`, `--config-file=`, `--confcutdir=`, `--pyargs`, `-o addopts=...` and `--override-ini=addopts=...`.
 - Negative controls: with `-o addopts=Tests/Tool_Packs`, `--rootdir=Tests/Plugins` and a second `pip3 install -r requirements-extra.txt` step injected into this workflow, the argv and install guards fail (2 failed). Dev's workflow file still fails 5 guards and the first head's 3.
+
+**Review pass 3** (on 113188ed43: 0 Critical, 0 Important, 1 Minor; pass-2 findings closed). The Minor was the installer regex's missed spellings, fixed as above. The reviewer's optional `PYTEST_ADDOPTS`/`PYTEST_PLUGINS` check is in as well.
+
+**Verified, pass-3 fixes** on 2026-11-29, same machine, on dev 3b7af8cd64:
+- The pin file plus `test_pr_workflows_dispatch_safe.py`: 17 passed.
+- Negative controls, each injected alone into this workflow, each failing exactly the guard named:
+  - a `micromamba install` step, `python -m Pip install`, and a `python setup.py develop` step: the install guard;
+  - `import subprocess` plus `subprocess.run(['uvx', ...])` in a Python step: the install guard;
+  - `PYTEST_ADDOPTS` in `allowed`, and `PYTEST_PLUGINS` in the job env: the environment guard.
+- Dev's workflow file fails 5 guards, and the first head's fails 3.
 
 **Merge queue.** No open PR into dev touches this workflow or its test; #3579, #3475 and #3246 do, but they target `main`. If dev changes `plugin-qualification.yml` before this lands, the queue evicts the PR (`evict-workflow-file`); rebase it by hand.
 <!-- SECTION:NOTES:END -->
