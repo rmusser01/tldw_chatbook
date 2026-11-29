@@ -511,7 +511,7 @@ async def test_a_failed_turn_commit_leaves_no_lock_behind(
     assert result.accepted is False
     assert console.gateway.calls == 1
     assert lock_files(console.db) == []
-    assert console.store._console_dispatch_lock_pins == set()
+    assert console.store._console_dispatch_lock_pins == {}
 
 
 @pytest.mark.asyncio
@@ -603,3 +603,305 @@ async def test_a_finished_send_in_another_tab_keeps_this_tabs_reply_locked(
     assert (await finish(console, task)).accepted
     assert row(console.db, reply)["content"] == REPLY
     assert lock_files(console.db) == []
+
+
+# -- delta review (2026-11-29): an acceptance that ends without an owner -------
+
+
+def _lock_files_of(db) -> list[str]:
+    from pathlib import Path
+
+    directory = Path(db.db_path).parent / "console_dispatch_locks"
+    return sorted(p.name for p in directory.iterdir()) if directory.exists() else []
+
+
+def _checkpoint_states(db) -> list[str]:
+    return [
+        row[0]
+        for row in db.get_connection()
+        .execute("SELECT state FROM console_dispatch_checkpoints")
+        .fetchall()
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held_at", ["in_commit", "before_lock"])
+async def test_a_chat_start_cancelled_during_its_commit_leaves_no_lock_behind(
+    tmp_path, databases, monkeypatch, held_at
+) -> None:
+    """Stop and a cancel land while the chat start's commit thread runs.
+
+    The start ends review_required with its checkpoint saved and no owner
+    published. Red before the delta fix: the reservation stayed pinned and the
+    lock held until the window exited, so another window read the reply as
+    still being written and offered nothing, and this window showed no card.
+    ``before_lock`` holds the thread before it even takes the lock, so the
+    reservation is made after its acceptance has ended.
+    """
+    from threading import Event
+
+    from Tests.Chat.test_console_chat_start import _native_start_rig
+    from tldw_chatbook.Chat import console_native_commit
+
+    controller, store, runs, _source, target, _chain, request = (
+        await _native_start_rig(tmp_path)
+    )
+    entered, release = Event(), Event()
+    if held_at == "in_commit":
+        original = store.commit_durable_turn
+
+        def held(acceptance):
+            entered.set()
+            assert release.wait(10)
+            return original(acceptance)
+
+        store.commit_durable_turn = held
+    else:
+        locked = console_native_commit.locked_durable_commit
+
+        def held_before_lock(*args):
+            entered.set()
+            assert release.wait(10)
+            return locked(*args)
+
+        monkeypatch.setattr(
+            console_native_commit, "locked_durable_commit", held_before_lock
+        )
+    start = asyncio.create_task(controller._chat_start.start(request))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        item = controller._chat_start._active[target.id]
+        store.switch_session(target.id)
+        assert controller.stop_active_run()
+        await asyncio.sleep(0.05)
+        item.task.cancel()
+        await asyncio.sleep(0.05)
+        release.set()
+        assert (await start).launch_status == "review_required"
+        await asyncio.gather(*controller._chat_start.tasks())
+
+        db = store.persistence.db
+        assert _checkpoint_states(db) == ["accepted"]
+        assert store.dispatch_recovery_for_session(target.id) is None
+        assert _lock_files_of(db) == []
+        assert store._console_dispatch_lock_pins == {}
+
+        other = await relaunch(second_window_of(db, databases), request.conversation_id)
+        shown = other.store.dispatch_recovery_for_presentation(other.session_id)
+        assert shown is not None and shown.visible_copy != STILL_WRITING
+        assert [a.label for a in shown.actions if a.enabled] == [
+            "Retry response",
+            "Discard",
+        ]
+    finally:
+        release.set()
+        await asyncio.gather(start, return_exceptions=True)
+        await controller.shutdown()
+        runs.close()
+
+
+def second_window_of(db, databases) -> CharactersRAGDB:
+    """Another window's connection to the profile database at ``db``."""
+    other = CharactersRAGDB(db.db_path, client_id="window-b")
+    databases.append(other)
+    return other
+
+
+@pytest.mark.asyncio
+async def test_an_autonomous_turn_retired_at_trace_provenance_leaves_no_lock(
+    tmp_path, monkeypatch
+) -> None:
+    """The automatic or queued trace-provenance retire publishes no owner."""
+    from typing import Any
+
+    from Tests.Chat.test_console_first_send_atomicity import _controller
+    from Tests.Chat.test_console_trace_first_send_atomicity import (
+        _fail_trace_request_once,
+        _force_capture_on,
+        _record_provider_entries,
+    )
+    from tldw_chatbook.Chat.console_chat_controller import (
+        ConsoleRunState,
+        ConsoleRunStatus,
+        ConsoleSubmissionOrigin,
+    )
+    from tldw_chatbook.Chat.console_prompt_queue_coordinator import _PromptChain
+
+    db, store, controller, _gateway = _controller(tmp_path)
+    _force_capture_on(monkeypatch)
+    entries = _record_provider_entries(controller, monkeypatch)
+    _fail_trace_request_once("missing_repository", store=store, monkeypatch=monkeypatch)
+    coordinator = controller.prompt_queue_coordinator
+    registry = coordinator.registry
+    begun = registry.begin_chain("session-1", context_epoch=0, expected_revision=0)
+    admitted = registry.admit(
+        "session-1", text="autonomous queued body", expected_revision=begun.snapshot.revision
+    )
+    coordinator._chains["session-1"] = _PromptChain()
+    controller._set_run_state(
+        ConsoleRunState(ConsoleRunStatus.COMPLETED), session_id="session-1"
+    )
+    submitted: list[Any] = []
+
+    async def submit_queued(text: str, **kwargs: Any):
+        result = await controller.submit_draft(
+            text,
+            session_id=kwargs["session_id"],
+            origin=ConsoleSubmissionOrigin.QUEUED,
+            queue_entry_id=kwargs["entry_id"],
+            queue_authorization=kwargs["authorization"],
+        )
+        submitted.append(result)
+        return result
+
+    coordinator._submit_queued = submit_queued
+    assert admitted.entry_id is not None
+    await coordinator._drain_waiting("session-1", ConsoleRunStatus.COMPLETED)
+
+    assert [r.terminal_status for r in submitted] == [ConsoleRunStatus.FAILED]
+    assert entries == [] and controller._durable_postcommit_continuations == {}
+    assert _lock_files_of(db) == []
+    assert store._console_dispatch_lock_pins == {}
+
+
+@pytest.mark.asyncio
+async def test_a_manual_trace_provenance_pause_keeps_its_lock_until_cancel(
+    tmp_path, monkeypatch
+) -> None:
+    """The paused card still owns the turn, so its lock stays; Cancel lets go."""
+    from Tests.Chat.test_console_first_send_atomicity import _controller
+    from Tests.Chat.test_console_trace_first_send_atomicity import (
+        _fail_trace_request_once,
+        _force_capture_on,
+        _record_provider_entries,
+    )
+    from tldw_chatbook.Utils.instance_lock import KeyedLivenessLocks
+    from tldw_chatbook.Chat.console_dispatch_repository import dispatch_lock_directory
+
+    db, store, controller, _gateway = _controller(tmp_path)
+    _force_capture_on(monkeypatch)
+    _record_provider_entries(controller, monkeypatch)
+    _fail_trace_request_once("missing_repository", store=store, monkeypatch=monkeypatch)
+
+    first = await controller.submit_draft("secret durable body", session_id="session-1")
+    paused = store.preparation_for_session("session-1")
+    assert first.accepted and paused is not None
+    other = KeyedLivenessLocks(dispatch_lock_directory(db), object())
+
+    assert other.held_elsewhere(first.assistant_message_id) is True
+    assert len(_lock_files_of(db)) == 1
+
+    cancelled = controller.cancel_library_preparation(paused.preparation_id)
+
+    assert cancelled.visible_copy == "Trace recovery canceled."
+    assert other.held_elsewhere(first.assistant_message_id) is False
+    assert _lock_files_of(db) == []
+    assert store._console_dispatch_lock_pins == {}
+
+
+@pytest.mark.asyncio
+async def test_a_paused_turn_whose_chat_closes_leaves_no_lock(
+    tmp_path, monkeypatch
+) -> None:
+    """Closing the chat retires the paused turn without publishing an owner."""
+    from Tests.Chat.test_console_first_send_atomicity import _controller
+    from Tests.Chat.test_console_trace_first_send_atomicity import (
+        _fail_trace_request_once,
+        _force_capture_on,
+        _record_provider_entries,
+    )
+
+    db, store, controller, _gateway = _controller(tmp_path)
+    _force_capture_on(monkeypatch)
+    _record_provider_entries(controller, monkeypatch)
+    _fail_trace_request_once("missing_repository", store=store, monkeypatch=monkeypatch)
+    store.create_session(session_id="session-2", title="Chat 2")
+    first = await controller.submit_draft("secret durable body", session_id="session-1")
+    assert first.accepted and len(_lock_files_of(db)) == 1
+
+    from Tests.Chat.console_close_helpers import close_controller_session
+
+    close_controller_session(controller, "session-1")
+
+    assert controller._durable_postcommit_continuations == {}
+    assert _lock_files_of(db) == []
+    assert store._console_dispatch_lock_pins == {}
+
+
+@pytest.mark.asyncio
+async def test_a_pending_reply_save_that_raises_leaves_no_lock_or_pin(
+    tmp_path, databases, monkeypatch
+) -> None:
+    """The mix-in save of a pre-provider reply row fails: nothing stays locked."""
+    import sqlite3
+
+    console = window(tmp_path, databases)
+    _user_id, reply_id = await first_turn(console)
+    persistence = console.store.persistence
+    original = persistence.save_conversation_mixin_attempt
+
+    def locked_database(*args, **kwargs):
+        if kwargs.get("pending_checkpoint") is not None:
+            raise sqlite3.OperationalError("database is locked")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(persistence, "save_conversation_mixin_attempt", locked_database)
+
+    result = await console.controller.regenerate_message(reply_id)
+
+    assert result.visible_copy == (
+        "Mix-in attempt could not be saved; response was not sent."
+    )
+    assert not result.provider_started and console.gateway.calls == 1
+    assert lock_files(console.db) == []
+    assert console.store._console_dispatch_lock_pins == {}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_send_transition_holds_the_lock_until_recovery_takes_it(
+    tmp_path, databases, monkeypatch
+) -> None:
+    """The checkpoint swap fails: the lock is held until the reply goes to recovery.
+
+    Before the review round a failed transition released the lock at once,
+    leaving the accepted checkpoint unlocked while this window still owned it.
+    """
+    from tldw_chatbook.Chat.console_dispatch_checkpoint import (
+        ConsoleDispatchCheckpointState,
+    )
+    from tldw_chatbook.Chat.console_dispatch_repository import (
+        ConsoleDispatchRepository,
+        dispatch_lock_directory,
+    )
+    from tldw_chatbook.Utils.instance_lock import KeyedLivenessLocks
+
+    console = window(tmp_path, databases)
+    await first_turn(console)
+    real_cas = ConsoleDispatchRepository.cas_state
+
+    def failing_cas(self, transition):
+        if transition.new_state is ConsoleDispatchCheckpointState.DISPATCH_STARTED:
+            raise RuntimeError("disk I/O error")
+        return real_cas(self, transition)
+
+    monkeypatch.setattr(ConsoleDispatchRepository, "cas_state", failing_cas)
+    other = KeyedLivenessLocks(dispatch_lock_directory(console.db), object())
+    real_mark = console.store.mark_dispatch_recovery_needed
+    observed: list[tuple[str, bool]] = []
+
+    def observed_mark(session_id, assistant_message_id, **kwargs):
+        observed.append(("before", other.held_elsewhere(assistant_message_id)))
+        handed = real_mark(session_id, assistant_message_id, **kwargs)
+        observed.append(("after", other.held_elsewhere(assistant_message_id)))
+        return handed
+
+    monkeypatch.setattr(console.store, "mark_dispatch_recovery_needed", observed_mark)
+
+    result = await console.controller.submit_draft("second question")
+
+    assert result.provider_started is False
+    assert console.gateway.calls == 1
+    assert observed[:2] == [("before", True), ("after", False)]
+    assert lock_files(console.db) == []
+    owner = console.store.dispatch_recovery_for_session(console.session_id)
+    assert owner is not None and owner.recovery_needed
