@@ -62,13 +62,15 @@ _LEFT_OUT = (
     "tldw_chatbook/Chat/Chat_Functions.py",
 )
 
-#: pytest options in the job's argv whose value is the next argument (``-p``
-#: is read separately: its value is a plugin module the guard checks). Any
-#: other option must carry its value after ``=``; a separate value of an
-#: option missing here is refused as an unknown argument, never skipped.
-#: ``-c`` and ``--rootdir`` stay out: they change which config and conftest
-#: files pytest reads, which this guard would then have to follow.
-_VALUE_OPTIONS = frozenset({"-k", "-m", "-o", "--deselect", "--ignore"})
+#: The only pytest options the guard accepts in the job's argv: the ones the
+#: job uses, none of which adds a test file or changes which config or
+#: conftest files pytest reads. ``-p`` is read separately: its value is a
+#: plugin module the guard checks. Every other option is refused in every
+#: spelling (``-c``, ``--rootdir=``, ``--confcutdir``, ``--pyargs``, ``-o
+#: addopts=...`` can each add a collection path or swap the config), so vet
+#: a new one before adding it here.
+_ALLOWED_FLAGS = frozenset({"-q", "-ra"})
+_ALLOWED_PREFIXES = ("--junitxml=",)
 
 
 def _workflow() -> dict:
@@ -134,9 +136,9 @@ def _argv_node(tree: ast.Module) -> ast.Assign:
 def _argv_inputs(argv: list[str]) -> tuple[list[str], list[str]]:
     """Split a pytest argv into the files it names and the arguments refused.
 
-    A node id counts as its file. A directory, or anything else that is not
-    an option and not a ``.py`` file, is refused: the guard cannot tell
-    which files it would collect.
+    A node id counts as its file. A directory, an option outside the
+    allowlist, or anything else that is not a ``.py`` file is refused: the
+    guard cannot tell which files it would make pytest read.
     """
     files: list[str] = []
     refused: list[str] = []
@@ -146,10 +148,10 @@ def _argv_inputs(argv: list[str]) -> tuple[list[str], list[str]]:
             plugin = next(args, "")
         elif arg.startswith("-p") and not arg.startswith("--"):
             plugin = arg[2:]  # pytest also takes ``-pNAME``
-        elif arg in _VALUE_OPTIONS:
-            next(args, "")
+        elif arg in _ALLOWED_FLAGS or arg.startswith(_ALLOWED_PREFIXES):
             continue
         elif arg.startswith("-"):
+            refused.append(arg)
             continue
         else:
             path = arg.split("::", 1)[0]
@@ -256,13 +258,21 @@ def test_argv_parsing_counts_node_ids_and_refuses_what_it_cannot_check():
             "-p",
             "no:cacheprovider",
             "-pTests.Plugins.attached_plugin",
-            "-k",
-            "windows and not slow",
             "-q",
+            "-ra",
             "--junitxml=out.xml",
-            # Not in _VALUE_OPTIONS, so its value is refused, not skipped.
-            "-W",
-            "error",
+            # Each of these can add a collection path or swap the config.
+            "--rootdir=Tests/Plugins",
+            "-cTests/other.ini",
+            "--config-file=other.ini",
+            "--confcutdir=Tests",
+            "--pyargs",
+            "-o",
+            "addopts=Tests/Tool_Packs",
+            "--override-ini=addopts=Tests/Tool_Packs",
+            # Outside the allowlist too; its separate value is refused as well.
+            "-k",
+            "windows",
         ]
     )
     assert files == [
@@ -270,15 +280,28 @@ def test_argv_parsing_counts_node_ids_and_refuses_what_it_cannot_check():
         "Tests/Plugins/platform_support.py",
         "Tests/Plugins/attached_plugin.py",
     ]
-    assert refused == ["Tests/Tool_Packs", "error"]
+    assert refused == [
+        "Tests/Tool_Packs",
+        "--rootdir=Tests/Plugins",
+        "-cTests/other.ini",
+        "--config-file=other.ini",
+        "--confcutdir=Tests",
+        "--pyargs",
+        "-o",
+        "addopts=Tests/Tool_Packs",
+        "--override-ini=addopts=Tests/Tool_Packs",
+        "-k",
+        "windows",
+    ]
 
 
 def test_qualified_argv_names_only_files_the_guard_can_check():
     refused = _argv_inputs(_qualify_argv(_workflow()))[1]
     assert refused == [], (
-        "list test files or node ids in the job's argv, not directories or "
-        "other arguments, so the paths guard can check them (an option that "
-        "takes a separate value belongs in _VALUE_OPTIONS): " + ", ".join(refused)
+        "list test files or node ids in the job's argv, not directories, and use "
+        "only the pytest options in _ALLOWED_FLAGS / _ALLOWED_PREFIXES (vet a new "
+        "one first: it must not add test files or change which config or "
+        "conftest files pytest reads): " + ", ".join(refused)
     )
 
 
@@ -330,14 +353,25 @@ def test_every_conftest_pytest_loads_for_the_listed_tests_starts_the_workflow():
 
 def test_the_file_the_job_installs_from_starts_the_workflow():
     workflow = _workflow()
-    installs = [
+    steps = workflow["jobs"]["qualify"]["steps"]
+    # Every step that could install packages: a package manager named in its
+    # script, or an action. pyproject.toml declares the one install and holds
+    # the pytest configuration. If either list changes, list the files the
+    # new step reads too.
+    installers = [
         step["run"]
-        for step in workflow["jobs"]["qualify"]["steps"]
-        if "pip install" in step.get("run", "")
+        for step in steps
+        if re.search(
+            r"\b(pip[0-9.]*|pipx|uv|poetry|pipenv|pdm|hatch|conda|mamba)\b",
+            step.get("run", ""),
+        )
     ]
-    # pyproject.toml declares the install and holds the pytest configuration.
-    # If the job starts installing from another file, list that file too.
-    assert installs == ['python -m pip install -e ".[dev]"']
+    assert installers == ['python -m pip install -e ".[dev]"']
+    assert sorted(step["uses"] for step in steps if "uses" in step) == [
+        "actions/checkout@v4",
+        "actions/setup-python@v5",
+        "actions/upload-artifact@v4",
+    ]
     assert _starts_workflow("pyproject.toml", _paths_filter(workflow)), (
         "add pyproject.toml to pull_request.paths: the job installs from it"
     )

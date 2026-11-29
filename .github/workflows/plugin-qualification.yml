@@ -32,8 +32,9 @@ on:
       # must start this workflow when it changes
       # (Tests/CI/test_plugin_qualification_workflow.py fails otherwise).
       # Tests/conftest.py holds the private-path setup the Windows leg runs
-      # under. Of dev's 614 first-parent commits from 2026-10-17 through
-      # ad116fca2a, this filter matches 72; before TASK-43046 it matched 38.
+      # under. Of dev's 614 first-parent commits from 2026-10-17T00:00-07:00
+      # through ad116fca2a, this filter matches 72; before TASK-43046 it
+      # matched 38.
       - "Tests/Performance/test_app_startup_performance.py"
       - "Tests/DB/test_private_sqlite_inventory.py"
       - "Tests/Agents/test_run_hooks.py"
@@ -52,10 +53,10 @@ on:
       # through Utils/platform_files.py (which loads windows_files.py there)
       # and file_durability.py, so those are listed too.
       # Not app.py or app_service_wiring.py: the Tool Pack composition there
-      # has no platform branch, and they would add 17 and 7 runs in that
-      # window. Not the Chat/MCP/DB modules the plugin tests also import, and
-      # not the whole tree the SQLite inventory scans: listing those would
-      # start this three-OS job on most PRs.
+      # has no platform branch, and they would add 12 and 6 runs to this
+      # filter in that window. Not the Chat/MCP/DB modules the plugin tests
+      # also import, and not the whole tree the SQLite inventory scans:
+      # listing those would start this three-OS job on most PRs.
       - "tldw_chatbook/Tool_Packs/**"
       - "tldw_chatbook/DB/private_sqlite.py"
       - "tldw_chatbook/Agents/run_hooks.py"

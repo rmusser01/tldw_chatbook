@@ -35,7 +35,7 @@ references:
 - [x] #5 The filter stays narrow: `tldw_chatbook/app.py` and the shared Chat/MCP/DB modules do not start it, and the workflow comment says why
 - [x] #6 This PR's own `pull_request` run starts the workflow, and the `Tests/CI` pins pass
 - [x] #7 A pull request that changes a `conftest.py` pytest loads for a listed test, `pyproject.toml`, or the platform modules the three tests reach Windows through (`Utils/platform_files.py`, `Utils/windows_files.py`, `Utils/file_durability.py`) starts the workflow, and a CI test fails, naming the file, when one is not covered
-- [x] #8 The guard fails on a pytest argument it cannot check (a directory, or an unknown option's separate value), and counts a node id as its file
+- [x] #8 The guard fails on a pytest argument it cannot check (a directory, or any option outside the job's allowlist, in every spelling), and counts a node id as its file
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -68,21 +68,21 @@ references:
 - The Chat, MCP, DB and Skills modules the plugin tests also import (shared with Console), and the production tree the SQLite census scans. Listing those would start this three-OS job on most PRs. The guard checks five of them: `app.py`, `app_service_wiring.py`, `MCP/permission_store.py`, `DB/ChaChaNotes_DB.py`, `Chat/Chat_Functions.py`.
 - Transitive test helpers. The listed tests' imports pull in 59 more test files, 46 of them outside the filter, up to seven imports deep into the Console tests. TASK-40132's precedent listed only one test's direct helpers. The guard does not follow imports, and it does not follow the conftests' own imports.
 
-**Cost** (dev's 614 first-parent commits from 2026-10-17 through ad116fca2a; counted with the guard's matcher):
+**Cost** (dev's 614 first-parent commits from 2026-10-17T00:00-07:00 through ad116fca2a; counted with the guard's matcher; a date-only `--since` takes the current time of day):
 - The old filter matched 38 commits, this filter matches 72.
 - The first PR head added 18. The review's additions add 16 more: `Tests/conftest.py` 13, `pyproject.toml` 3, the platform modules 1 (`windows_files.py`), and the two subdirectory conftests 0. Some commits count under more than one.
-- Left out: `app.py` would add 17 and `app_service_wiring.py` 7.
+- Left out: against this filter, `app.py` would add 12 and `app_service_wiring.py` 6 (21 and 8 against the old filter; 17 and 7 against the first head's, which an earlier version of this note and the workflow comment quoted).
 - An earlier count gave "since 2026-10-16, 613 commits"; that window is 623 commits, and these numbers are for 2026-10-17.
 
 **Guard** (`Tests/CI/test_plugin_qualification_workflow.py`, pure YAML/AST, no product import):
 - `_glob_regex` follows GitHub's `*` (one segment) and `**` rules. A whole-segment `**/` also matches zero directories. It has its own unit test. A second test refuses `?`, `+`, `[]`, `!` and backslash escapes in the filter, which GitHub reads differently.
 - `_argv_inputs` fails closed:
   - A node id counts as its file, and `-p NAME` and `-pNAME` count as the plugin's file (`-p no:...` is skipped).
-  - Options in `_VALUE_OPTIONS` (`-k`, `-m`, `-o`, `--deselect`, `--ignore`) skip their value.
-  - Every other non-option argument that is not a `.py` file is refused: a directory, or an unknown option's separate value.
-  - `-c` and `--rootdir` stay out of the set, because they change which config and conftest files pytest reads.
+  - Only the options the job uses are allowed (`-q`, `-ra`, `--junitxml=`). Every other option is refused in every spelling: `-c`, `--config-file`, `--rootdir=`, `--confcutdir`, `--pyargs`, and `-o` or `--override-ini` (whose `addopts=` can add a collection path).
+  - Every other argument that is not a `.py` file is refused: a directory, or a refused option's separate value.
+  - A first version allowed any option and skipped a separate value for five of them. Review pass 2 showed that `--rootdir=...`, `-c...` and `-o addopts=...` then passed silently. No current argv entry was affected.
 - Every file in the qualify step's argv, and each `-p` module, must exist and match `paths:`. So must every `conftest.py` from each such file's directory up to the repository root, and every `Tests` module a `shell: python` step imports. Each failure message names what is missing.
-- The install step must be `pip install -e ".[dev]"`, and `pyproject.toml` must match.
+- Every step whose script names a package manager (`pip`, `pip3`, `uv`, `poetry`, `conda` and others) must be the one `pip install -e ".[dev]"`. The job's actions must be exactly checkout, setup-python and upload-artifact. `pyproject.toml` must match. A first version looked only for the literal `pip install`.
 - `_PLATFORM_CODE_BEHIND` pins `receipt_store.py`, `private_sqlite.py`, `run_hooks.py` and the three Utils modules to their tests, and the test lists every miss. `_LEFT_OUT` is the negative control: the five modules above must exist and must not match the real filter.
 - The existing loopback test now uses the shared helpers; its behaviour is unchanged.
 
@@ -118,6 +118,23 @@ references:
   - Dev's workflow file: 5 failed, naming the three tests, the three harness modules, the three conftests, `pyproject.toml`, and the six platform files.
   - The first head's workflow file: 3 failed, naming the three conftests, `pyproject.toml`, and the three Utils modules.
   - This workflow with `Tests/Tool_Packs/test_receipt_store.py::test_x` and `Tests/Tool_Packs` injected into the argv: 2 failed. The directory was refused, and the node id's file was reported as uncovered.
+
+**Review pass 2** (on 29a8eef384: 0 Critical, 0 Important, 5 Minor; all 11 pass-1 findings closed). Every finding was fixed:
+- The left-out costs were counted against the first head's filter.
+- The argv parser allowed any option.
+- The install check was literal.
+- TASK-43140's lower bound was loose.
+- The lessons entry overstated the other branch's red.
+
+Left for the owner:
+- bundling TASK-43140 into this PR;
+- marking this task Done before the fix head's CI finishes;
+- `Tests/private_profile.py`, which `Tests/conftest.py` re-exports and which would add 1 run.
+
+**Verified, pass-2 fixes** on 2026-11-29, same machine, on dev 3b7af8cd64:
+- The pin file plus `test_pr_workflows_dispatch_safe.py`: 15 passed.
+- The argv unit test refuses `--rootdir=`, `-c...`, `--config-file=`, `--confcutdir=`, `--pyargs`, `-o addopts=...` and `--override-ini=addopts=...`.
+- Negative controls: with `-o addopts=Tests/Tool_Packs`, `--rootdir=Tests/Plugins` and a second `pip3 install -r requirements-extra.txt` step injected into this workflow, the argv and install guards fail (2 failed). Dev's workflow file still fails 5 guards and the first head's 3.
 
 **Merge queue.** No open PR into dev touches this workflow or its test; #3579, #3475 and #3246 do, but they target `main`. If dev changes `plugin-qualification.yml` before this lands, the queue evicts the PR (`evict-workflow-file`); rebase it by hand.
 <!-- SECTION:NOTES:END -->
