@@ -12,6 +12,7 @@ import pytest
 from textual.widgets import Button, Input, Static, TextArea
 
 from Tests.app_module_patches import patch_app_global
+from Tests.UI.library_quit_guard_support import _no_autosave
 from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
     LibraryGlobalKeyProductionCSSHarness,
@@ -1143,19 +1144,6 @@ async def test_list_and_work_identity_survive_open_preview_info_and_edit() -> No
         )
 
 
-def _hold_autosave_timers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Arm autosave an hour out, so it fires only through the test.
-
-    Both delays: the burst's max wait caps the debounce, so with the debounce
-    alone held a timer still fired at 10 s (TASK-41763).
-    """
-    for name in (
-        "LIBRARY_NOTES_AUTOSAVE_SECONDS",
-        "LIBRARY_NOTES_AUTOSAVE_MAX_WAIT_SECONDS",
-    ):
-        monkeypatch.setattr(library_screen_module, name, 3600)
-
-
 def _fire_autosave_timer(screen: LibraryScreen) -> None:
     """Run the armed autosave timer's own callback now, in place of its delay."""
     timer = screen._notes_state.autosave_timer
@@ -1171,7 +1159,9 @@ async def test_reader_route_parks_dirty_note_selection_and_preview_without_savin
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Reader-to-reader routing retains the Notes-owned working session."""
-    _hold_autosave_timers(monkeypatch)
+    # Both delays: the burst's max wait caps the debounce, so with the debounce
+    # alone held, a timer still fired at 10 s (TASK-41763).
+    _no_autosave(monkeypatch)
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -1254,7 +1244,7 @@ async def test_reader_route_invalidates_autosave_queued_before_park(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A timer-fired autosave cannot begin persistence after Notes is hidden."""
-    _hold_autosave_timers(monkeypatch)
+    _no_autosave(monkeypatch)
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)

@@ -50,6 +50,8 @@ Locally the file stops at `RecoveryRequired` without the marker, and no PR lane 
 
 ## Implementation Plan
 
+(Written with the notes, after the work; the rules ask for it before.)
+
 1. Run both tests under a temporary marker with a CPU co-tenant thread from the Notes press to the assert, on dev's file (red).
 2. Hold both autosave delays (debounce and burst max wait) at an hour, and fire the armed timer's own callback where the tests waited for the 0.5 s timer.
 3. Repeat with the co-tenant (5 each) and without it (10 each), and plant the faults the assertions are for.
@@ -58,7 +60,7 @@ Locally the file stops at `RecoveryRequired` without the marker, and no PR lane 
 
 Neither test waits on a real autosave delay any more.
 
-- `_hold_autosave_timers` sets `LIBRARY_NOTES_AUTOSAVE_SECONDS` and `LIBRARY_NOTES_AUTOSAVE_MAX_WAIT_SECONDS` to 3600. The first used to be 0.5 for the return route, which is the race. The second was left at 10 s, which is the latent race: it capped the typed timer, so a Media round trip over 10 s saved before the park.
+- `_no_autosave` (the existing helper in `Tests/UI/library_quit_guard_support.py`; review 1 replaced a second copy of it) sets `LIBRARY_NOTES_AUTOSAVE_SECONDS` and `LIBRARY_NOTES_AUTOSAVE_MAX_WAIT_SECONDS` to 3600. A re-run with it: 10 of 10 with the co-tenant (load 17-20), and both tests red without the re-arm. The first used to be 0.5 for the return route, which is the race. The second was left at 10 s, which is the latent race: it capped the typed timer, so a Media round trip over 10 s saved before the park.
 - `_fire_autosave_timer` runs the armed timer's own callback, which the second test already did by hand. Both tests call it after the route-end assertions, so the re-armed timer still has to lead to exactly one save.
 - Every assertion is kept: the park, the preview, the cleared and the re-armed timer, the one re-arm call, and no save before the park or at the route's end (AC#3).
 
@@ -75,6 +77,6 @@ No `text-area--gutter` KeyError (TASK-32298) came up in these runs.
 
 Faults planted in `library_screen.py` (reverted): without the re-arm on the Notes route, both tests go red (`autosave_timer` `None`; `rearm_calls` 0); with the park keeping the timer, both go red (`assert Timer(3600, ...) is None`; the note saved before the park).
 
-**What the tests no longer cover.** That a real 0.5 s timer fires by itself after a revisit. `Tests/UI/test_library_note_autosave_recovers.py::test_a_note_left_dirty_by_a_rail_switch_is_autosaved_on_return`, on the UI PR gate, covers exactly that with real timers.
+**What the tests no longer cover.** That a real 0.5 s timer fires by itself after a revisit. `Tests/UI/test_library_adaptive_reader_closeout.py::test_closeout_single_app_route_cycle`, on a PR lane (`derived-artifacts.yml:1568`), covers the return: the re-armed timer's own save (at the 0.05 s minimum delay, its max wait having passed). With the re-arm removed it goes red ("Returning to Notes did not save the parked draft at once"). An earlier version of this note cited `test_a_note_left_dirty_by_a_rail_switch_is_autosaved_on_return`, which types after the return and stays green without the re-arm.
 
 File: `Tests/UI/test_library_notes_reader.py`.
