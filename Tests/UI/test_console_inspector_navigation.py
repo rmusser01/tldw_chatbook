@@ -1578,11 +1578,14 @@ async def test_persistent_malformed_owner_drains_recovery_with_outer_fallback(
 
         # The retry bound is the rail's own pass budget, counted in passes:
         # each pass that finds the incident still pending spends one retry,
-        # and the last one falls back. A wall-clock poll count was used here
-        # first (``attempts=10``); the drain takes the same nine passes on
-        # every run, but they took 10 or 11 polls of 20 ms, so the test timed
-        # out under load (TASK-43140). Imported here: nothing else in this
-        # file loads the rail module at collection time.
+        # and the last one falls back. The owner never settles, so the rail
+        # spends the whole budget: no fewer passes (an early fallback skips
+        # the retries a transient owner needs) and no more. A wall-clock poll
+        # count was used here first (``attempts=10``); the drain takes the
+        # same nine passes on every run, but they took 10 or 11 polls of
+        # 20 ms, so the test timed out under load (TASK-43140). Imported
+        # here: nothing else in this file loads the rail module at
+        # collection time.
         from tldw_chatbook.UI.Console_Modules.right_rail import (
             _FocusRecoveryIncident,
         )
@@ -1630,7 +1633,7 @@ async def test_persistent_malformed_owner_drains_recovery_with_outer_fallback(
             ),
         )
 
-        assert 0 < incident_passes <= retry_budget + 1
+        assert incident_passes == retry_budget + 1
         assert tuple(owner.children) == (malformed,)
         assert sources.section_id not in rail._section_focus_history
 
