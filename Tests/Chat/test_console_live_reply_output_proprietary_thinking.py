@@ -172,15 +172,17 @@ def test_displayable_thinking_after_a_proprietary_round_still_counts() -> None:
     assert store.has_live_reply_output(session_id) is True
 
 
-@_ENVELOPE_SOURCES
-def test_the_status_bar_copy_waits_instead_of_crashing(envelope_for) -> None:
+#: The copy ``console_send_activity_copy`` shows for a streaming run.
+_WAITING = "Waiting for reply…"
+_STREAMING = "Streaming reply…"
+_STREAMING_RUN = SimpleNamespace(status=ConsoleRunStatus.STREAMING, visible_copy="")
+
+
+def _status_copy(store: ConsoleChatStore) -> str:
     """The crashed frame: the agent controller's run-feedback copy, which the
     status-bar sync (``_sync_console_mode_bar``) calls every tick."""
     from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
 
-    store, _session_id, _assistant_id, _token = _streaming_reply(
-        envelope_for, status="streaming"
-    )
     agent = ConsoleAgentController(
         SimpleNamespace(),
         app_instance=SimpleNamespace(),
@@ -193,6 +195,19 @@ def test_the_status_bar_copy_waits_instead_of_crashing(envelope_for) -> None:
         sync_native_console_chat_ui_accessor=lambda: None,
         reveal_agent_detail=lambda: None,
     )
-    run_state = SimpleNamespace(status=ConsoleRunStatus.STREAMING, visible_copy="")
+    return agent.console_run_feedback_copy(_STREAMING_RUN)
 
-    assert agent.console_run_feedback_copy(run_state) == "Waiting for reply…"
+
+@_ENVELOPE_SOURCES
+def test_the_status_bar_copy_waits_then_streams_instead_of_crashing(
+    envelope_for,
+) -> None:
+    store, _session_id, assistant_id, _token = _streaming_reply(
+        envelope_for, status="streaming"
+    )
+
+    assert _status_copy(store) == _WAITING
+
+    store.append_stream_chunk(assistant_id, "Hello")
+
+    assert _status_copy(store) == _STREAMING
