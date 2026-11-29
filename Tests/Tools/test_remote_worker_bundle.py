@@ -465,6 +465,11 @@ _STUB_RAISE_ALLOWED = frozenset(
         # holds its stubbed config import; reached only through it, so it
         # raises (fails closed) exactly where that function did.
         "_raw_inputs_key",
+        # TASK-43260: git_tool_impls' own PATH lookup, used only when a caller
+        # passes no executable. The worker's dispatch always passes one (or
+        # refuses first), so it is dormant here; if reached, it raises (fails
+        # closed) rather than starting a program.
+        "_git_on_path",
     }
 )
 

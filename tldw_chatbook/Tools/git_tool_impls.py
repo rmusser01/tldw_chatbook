@@ -73,7 +73,6 @@ import contextlib
 import os
 import queue
 import re
-import shutil
 import signal
 import subprocess
 import threading
@@ -249,6 +248,22 @@ def run_git(
     )
 
 
+def _git_on_path() -> Path | None:
+    """Git from the fully qualified ``PATH`` entries, never the current directory.
+
+    On Windows ``shutil.which`` searches the current directory first, which in
+    the app process is the folder the app was launched from (TASK-43260). Only
+    callers that pass no ``executable`` reach this: the app process's own
+    repository preparation and review readers. The workspace worker, and so the
+    remote worker bundle, always passes one, so this lazy import never runs
+    there (inside the bundle it is rewritten into an ``ImportError`` raise).
+    """
+    from tldw_chatbook.Utils.path_programs import find_path_program
+
+    found = find_path_program("git")
+    return Path(found) if found is not None else None
+
+
 def _run_git_bytes(
     argv: list[str],
     *,
@@ -264,9 +279,7 @@ def _run_git_bytes(
     Public callers enter through run_git's allowlist. Internal object readers
     construct every flag here themselves and validate their OIDs and paths.
     """
-    resolved_executable = executable or (
-        Path(found) if (found := shutil.which("git")) is not None else None
-    )
+    resolved_executable = executable or _git_on_path()
     if resolved_executable is None:
         raise LocalToolError("git is not available on this system")
     resolved_executable = resolved_executable.resolve()
@@ -748,7 +761,7 @@ def prepare_repository(
     Returns:
         The resolved repository root path.
     """
-    if executable is None and shutil.which("git") is None:
+    if executable is None and _git_on_path() is None:
         raise LocalToolError("git is not available on this system")
     workspace_root = Path(workspace_root).resolve()
     target = _resolve_git_path(

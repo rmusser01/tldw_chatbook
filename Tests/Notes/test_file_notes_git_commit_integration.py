@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import shlex
+import shutil
 import stat
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
@@ -2469,7 +2470,7 @@ async def test_failed_hooks_rmdir_retries_on_repeated_shutdown_without_recursion
     monkeypatch.setattr(git_service.tempfile, "mkdtemp", recording_mkdtemp)
     monkeypatch.setattr(Path, "iterdir", report_synthetic_entry)
     monkeypatch.setattr(Path, "rmdir", fail_twice_then_rmdir)
-    monkeypatch.setattr(git_service.shutil, "rmtree", forbid_recursive_delete)
+    monkeypatch.setattr(shutil, "rmtree", forbid_recursive_delete)
 
     try:
         outcome = await service.start_commit(binding, review.handle)

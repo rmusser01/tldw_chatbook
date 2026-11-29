@@ -27200,3 +27200,12 @@ original test went RED with its exact CI message, 2 of 2 runs each, and GREEN
 - To pin that a retry loop stops, count the product's own passes: wrap the per-pass method on the instance with `monkeypatch`. Pin the count to the budget the product declares, read from the product rather than retyped. Here the drain is deterministic, so the test asserts exactly the budget plus the fallback pass. Keep the time bound loose (the file's usual 5 s) for the never-stops case.
 - Show it fails against a loop that never decrements, and against one that spends more, or fewer, passes than it declares.
 - When you raise a retry budget, grep the tests for `attempts=` waits on the same state.
+
+## Deferring a lookup does not take its module off the UI-ready census when the mount asks for the answer (TASK-43260, 2026-11-29)
+
+**Incident.** TASK-43260 moved the app's `git` lookups from `shutil.which` to a new stdlib-only module, `Utils/path_programs.py`. The UI-ready census (ADR-097) went from 1040 to 1041 against its limit of 1040 on this Windows machine and named the new module. Moving `ShadowRepoService`'s lookup from its constructor to first use changed nothing: 1041 again. An import tracer (a stack dump written to a file at module import, removed afterwards) showed why. The Console's mount asks `ChangeTurnTracker.available` (`console_runtime.py:4742`), so the lookup runs before ready wherever it lives. The same session found three Windows facts on Python 3.12.10:
+- a planted text file `git.cmd` is enough: `shutil.which("git")` returned `.\git.CMD`, and started by the absolute path made from that answer, it ran through `cmd.exe`;
+- `ntpath.isabs(r"\tools")` is `True`, although that path depends on the current drive (`ntpath.splitroot` shows no drive);
+- a profile launch does change the app process's own current directory (`cli.py:64` -> `isolated_restore.select_profile`, `os.chdir` at `:422`), so "the app never changes its current directory" holds only for an ordinary launch.
+
+**What to do.** Before deferring a new module to stay inside a census, trace who imports it before ready: one `traceback.format_stack()` written to a file at import time names the caller in a single census run (about 70 s here). If the mount itself needs the answer, deferral cannot help; the choice is shedding elsewhere or an owner exception. In a test for a program lookup on Windows, plant a `.cmd` text stand-in as well as an `.exe` one (`Tests/windows_program_planting.py`).

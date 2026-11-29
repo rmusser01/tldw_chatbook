@@ -406,6 +406,9 @@ Editing capacity settings on disk alone is observed at the next ordinary native
 admission; no settings poller was added. Native Git qualification requires >=2.36,
 refuses promisor/partial-clone remotes, and refuses a configured external filter
 only when a reachable path selects it (TASK-42101), all before helper-capable entry.
+The `git` program itself comes from `Utils/path_programs.find_path_program`: fully
+qualified `PATH` entries only, never the current directory or a batch file, which
+`shutil.which` would hand out on Windows (TASK-43260).
 Every configured filter driver is also emptied for the command, and `diff` never
 starts Git inside a submodule, so no filter or external diff program runs.
 It also suppresses hooks,

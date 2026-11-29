@@ -143,7 +143,7 @@ def test_worker_git_uses_absolute_executable_relative_cwd_without_new_session(
         return RecordingProcess()
 
     monkeypatch.setattr(git_tool_impls.subprocess, "Popen", recording_popen)
-    monkeypatch.setattr(git_tool_impls.shutil, "which", lambda _name: "/usr/bin/git")
+    monkeypatch.setattr(git_tool_impls, "_git_on_path", lambda: Path("/usr/bin/git"))
 
     result = run_git(
         ["git", "--version"],
@@ -185,7 +185,7 @@ def test_worker_git_timeout_kills_only_direct_child(
         "Popen",
         lambda _argv, **_kwargs: RecordingProcess(),
     )
-    monkeypatch.setattr(git_tool_impls.shutil, "which", lambda _name: "/usr/bin/git")
+    monkeypatch.setattr(git_tool_impls, "_git_on_path", lambda: Path("/usr/bin/git"))
     monkeypatch.setattr(
         git_tool_impls.os,
         "killpg",
@@ -226,7 +226,7 @@ def test_prepare_repository_rejects_repo_above_workspace(tmp_git_repo: Path) -> 
 
 
 def test_git_unavailable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(git_tool_impls.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(git_tool_impls, "_git_on_path", lambda: None)
     with pytest.raises(LocalToolError, match="git is not available"):
         prepare_repository(tmp_path, ".")
     with pytest.raises(LocalToolError, match="git is not available"):
@@ -569,7 +569,7 @@ def test_run_git_kills_process_group(
     )
     fake_git.chmod(0o755)
 
-    monkeypatch.setattr(git_tool_impls.shutil, "which", lambda _name: str(fake_git))
+    monkeypatch.setattr(git_tool_impls, "_git_on_path", lambda: fake_git)
     real_env = git_tool_impls._git_environment
 
     def env_with_fake_path() -> dict:
