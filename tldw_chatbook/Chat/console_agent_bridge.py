@@ -1795,11 +1795,46 @@ def format_question_marker(
 TRANSCRIPT_START_MARKER_ANCHOR = ""
 
 
+def _off_path_branch_points(
+    messages: Sequence[ConsoleChatMessage],
+    by_persisted: Mapping[str, int],
+    anchor_ids: Sequence[str],
+    persisted_parents: Mapping[str, str | None],
+) -> dict[str, int]:
+    """Map each off-path reply id to the on-path message its branch replaced.
+
+    Walks up from the reply to its nearest ancestor that is on the active
+    path (or the root); the branch replaced that ancestor's on-path child.
+    A regenerated reply 2 the user swiped back from replaced reply 2 itself;
+    an old turn 3 after a /rewind replaced the new turn 3's user message.
+    The value is that child's index in ``messages`` (``len(messages)`` when
+    the ancestor is the path's last message). An id with no ``persisted_
+    parents`` entry, or a chain that never reaches the path, is left out:
+    its branch point is unknown.
+    """
+    path_child: dict[str | None, int] = {}
+    for index, message in enumerate(messages):
+        if message.role is not ConsoleMessageRole.TOOL:
+            path_child.setdefault(message.parent_message_id, index)
+    points: dict[str, int] = {}
+    for anchor_id in anchor_ids:
+        node, visited = anchor_id, set()
+        while node in persisted_parents and node not in visited:
+            visited.add(node)
+            parent = persisted_parents[node]
+            if parent is None or parent in by_persisted:
+                points[anchor_id] = path_child.get(parent, len(messages))
+                break
+            node = parent
+    return points
+
+
 def inject_resume_agent_markers(
     messages: list[ConsoleChatMessage],
     anchored_blocks: list[tuple[str | None, list[ConsoleChatMessage]]],
     *,
     local_command_blocks: Sequence[tuple[str, list[ConsoleChatMessage]]] = (),
+    persisted_parents: Mapping[str, str | None] | None = None,
 ) -> list[ConsoleChatMessage]:
     """Interleave AgentRunsDB-derived TOOL marker blocks into a resumed transcript.
 
@@ -1826,19 +1861,28 @@ def inject_resume_agent_markers(
       run, or one whose terminal path never got to record the id (crash /
       never-persisted reply, or a send paused on the trace card and then
       answered by another run). It is placed in its own turn
-      (TASK-34100.3.1 AC#4): after the reply of the latest id-anchored run
-      listed before it, on the oldest assistant message not yet claimed
-      before the reply of the next id-anchored run listed after it, else on
-      that next run's reply (the run that answered the same turn). When the
-      id-anchored run just before or just after it is off the active path,
-      its turn most likely went off the path with it, so it is **dropped**
-      like an off-path run (review r1: a regenerate or /rewind otherwise put
-      it on an earlier reply). NULL runs listed before every id-anchored run
-      keep the prior ordinal placement: the Nth null-anchored run is matched
-      to the Nth unclaimed ASSISTANT message, oldest first. A null block left
-      over with no assistant message to pair with is appended at the end of
-      the transcript instead of being silently dropped, preserving the
-      pre-Task-3 leftover behavior for this fallback path.
+      (TASK-34100.3.1 AC#4), inside a window: after the reply of the latest
+      on-path id-anchored run listed before it, up to the reply of the next
+      one listed after it. It takes the oldest assistant message in the
+      window not yet claimed, else that next run's reply (the run that
+      answered the same turn). Off-path id-anchored runs listed between it and those bounds tell
+      where its turn can be (review r2 F2): one listed before it ran on a
+      branch that left the path at some message, so the NULL run's turn
+      comes after that message (a regenerate the user swiped back from
+      leaves the window as it was); one listed after it whose branch left
+      the path inside the window, at or before the reply the NULL run would
+      take, means its turn most likely left the path too. When the window
+      cannot hold its turn, or a branch point is unknown (no
+      ``persisted_parents`` entry), it is **dropped** like an off-path run:
+      hiding is the documented choice over drawing it on another turn's
+      reply. NULL runs listed before every id-anchored run keep the prior
+      ordinal placement: the Nth null-anchored run is matched to the Nth
+      unclaimed ASSISTANT message, oldest first, and a null block left over
+      with no assistant message to pair with is appended at the end of the
+      transcript, preserving the pre-Task-3 leftover behavior for this
+      fallback path. After an id-anchored run, a leftover is appended only
+      when the transcript continues past the window's start (a turn with no
+      reply row yet); otherwise it is dropped.
 
     Every primary-run block takes part in placement, an empty one too: an
     id-anchored run with nothing to show still claims the reply it produced,
@@ -1864,6 +1908,10 @@ def inject_resume_agent_markers(
         local_command_blocks: Per local-command run ``(anchor, block)``
             pairs, each drawn after its anchor message, at the transcript
             start for the sentinel, or dropped when the anchor is off-path.
+        persisted_parents: Persisted message id -> persisted parent id for
+            the conversation's whole tree, off-path branches included. Only
+            read for off-path anchors, to find where each one's branch left
+            the active path; without an entry the branch point is unknown.
 
     Returns:
         A new list with marker blocks interleaved; ``messages`` itself is
@@ -1907,40 +1955,84 @@ def inject_resume_agent_markers(
         if run_anchor[position]:
             anchored[position] = targets[position] = by_persisted.get(anchor_id)
     claimed = {index for index in anchored if index is not None}
+    branch_points = _off_path_branch_points(
+        messages,
+        by_persisted,
+        [
+            anchor_id
+            for position, (anchor_id, _block) in enumerate(anchored_blocks)
+            if run_anchor[position] and anchored[position] is None
+        ],
+        persisted_parents or {},
+    )
 
-    # One pass each way (review r1 F8: per-run rescans were quadratic):
-    # before each position, the latest on-path reply and whether the nearest
-    # id-anchored run is off-path; after it, the nearest on-path reply and
-    # whether the nearest id-anchored run is off-path.
+    # One pass each way (review r1 F8: per-run rescans were quadratic).
+    # Before each position: the latest on-path reply (``lower``), whether any
+    # id-anchored run came first, and where a NULL run's window starts. An
+    # off-path run listed since that reply ran on a branch that replaced the
+    # on-path message at its branch point, so the start moves past it (None:
+    # unknown branch point, review r2 F2).
     lower_at = [-1] * count
-    prev_off: list[bool | None] = [None] * count  # None: no id-anchored run yet
-    lower, last_off = -1, None
-    for position in range(count):
-        lower_at[position], prev_off[position] = lower, last_off
-        if run_anchor[position]:
-            index = anchored[position]
-            last_off = index is None
-            if index is not None:
-                lower = max(lower, index)
+    start_at: list[int | None] = [-1] * count
+    seen_at = [False] * count
+    lower, start, seen = -1, -1, False
+    for position, (anchor_id, _block) in enumerate(anchored_blocks):
+        lower_at[position], start_at[position], seen_at[position] = lower, start, seen
+        if not run_anchor[position]:
+            continue
+        seen = True
+        index = anchored[position]
+        if index is not None:
+            lower = max(lower, index)
+            start = lower
+        elif start is not None:
+            point = branch_points.get(anchor_id)
+            start = None if point is None else max(start, point)
+    # After each position: the nearest on-path reply, where its run is
+    # listed, and (into ``off_path``) the first off-path run listed after it.
+    off_path = [
+        position
+        for position in range(count)
+        if run_anchor[position] and anchored[position] is None
+    ]
     next_on: list[int | None] = [None] * count
-    next_off = [False] * count
-    upcoming, upcoming_off = None, False
+    next_on_at = [count] * count
+    off_from = [len(off_path)] * count
+    upcoming, upcoming_at, first_off = None, count, len(off_path)
     for position in range(count - 1, -1, -1):
-        next_on[position], next_off[position] = upcoming, upcoming_off
+        next_on[position], next_on_at[position] = upcoming, upcoming_at
+        off_from[position] = first_off
         if run_anchor[position]:
-            upcoming_off = anchored[position] is None
             if anchored[position] is not None:
-                upcoming = anchored[position]
+                upcoming, upcoming_at = anchored[position], position
+            else:
+                first_off -= 1
 
+    def _branch_left_in_window(position: int, start: int, target: int | None) -> bool:
+        """Whether an off-path run listed after a NULL run, before the next
+        on-path one, left the path at or before the reply it would take."""
+        for later in off_path[off_from[position] :]:
+            if later >= next_on_at[position]:
+                break
+            point = branch_points.get(anchored_blocks[later][0])
+            if point is None or (point > start and (target is None or point <= target)):
+                return True
+        return False
+
+    last_row = max(
+        (
+            index
+            for index, message in enumerate(messages)
+            if message.role is not ConsoleMessageRole.TOOL
+        ),
+        default=-1,
+    )
     leftover_positions: list[int] = []
     cursor = 0  # into assistant_indexes; the lower bound only rises
     for position, (anchor_id, _block) in enumerate(anchored_blocks):
         if anchor_id is not None:
             continue
-        if prev_off[position] or (prev_off[position] is not None and next_off[position]):
-            continue  # its turn left the active path with its neighbour
-        lower = lower_at[position]
-        upper = next_on[position]
+        lower, start, upper = lower_at[position], start_at[position], next_on[position]
         if upper is not None and upper <= lower:  # anchors out of order
             upper = next(
                 (
@@ -1950,20 +2042,30 @@ def inject_resume_agent_markers(
                 ),
                 None,
             )
+        in_window = seen_at[position]
+        if in_window and (start is None or (upper is not None and upper <= start)):
+            continue  # its turn cannot lie in the window: it left the path
         while cursor < len(assistant_indexes) and (
             assistant_indexes[cursor] <= lower or assistant_indexes[cursor] in claimed
         ):
             cursor += 1
-        if cursor < len(assistant_indexes) and (
-            upper is None or assistant_indexes[cursor] < upper
+        probe = cursor
+        while probe < len(assistant_indexes) and (
+            assistant_indexes[probe] <= start or assistant_indexes[probe] in claimed
         ):
-            target: int | None = assistant_indexes[cursor]
-            cursor += 1
-        else:
-            target = upper
-        if target is None:
-            leftover_positions.append(position)
+            probe += 1
+        free = probe < len(assistant_indexes) and (
+            upper is None or assistant_indexes[probe] < upper
+        )
+        target: int | None = assistant_indexes[probe] if free else upper
+        if in_window and _branch_left_in_window(position, start, target):
             continue
+        if target is None:
+            if not in_window or last_row > start:
+                leftover_positions.append(position)
+            continue
+        if free:
+            cursor = probe + 1
         targets[position] = target
         claimed.add(target)
 

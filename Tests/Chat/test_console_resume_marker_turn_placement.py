@@ -24,6 +24,8 @@ These tests drive the placement function with the exact block shapes
 
 from __future__ import annotations
 
+import pytest
+
 from tldw_chatbook.Chat.console_agent_bridge import inject_resume_agent_markers
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
@@ -62,6 +64,48 @@ def _three_turns() -> list[ConsoleChatMessage]:
         _user("turn 3"),
         _reply("reply 3", "a3"),
     ]
+
+
+def _on_path(*rows: tuple[str, str], failed: str = "") -> list[ConsoleChatMessage]:
+    """An active path of persisted rows, each the child of the row before.
+
+    An id starting with ``u`` is a user message, any other a reply; ``failed``
+    names a reply left as a failed placeholder.
+    """
+    messages: list[ConsoleChatMessage] = []
+    parent = None
+    for persisted_id, content in rows:
+        is_user = persisted_id.startswith("u")
+        messages.append(
+            ConsoleChatMessage(
+                role=ConsoleMessageRole.USER if is_user else ConsoleMessageRole.ASSISTANT,
+                content=content,
+                status="failed" if persisted_id == failed else "complete",
+                persisted_message_id=persisted_id,
+                parent_message_id=parent,
+            )
+        )
+        parent = persisted_id
+    return messages
+
+
+def _tree(
+    path: list[ConsoleChatMessage], off_path: dict[str, str]
+) -> dict[str, str | None]:
+    """The whole tree's persisted parents: the path's plus off-path rows'."""
+    parents = {message.persisted_message_id: message.parent_message_id for message in path}
+    parents.update(off_path)
+    return parents
+
+
+THREE_TURN_PATH = (
+    ("u1", "turn 1"),
+    ("a1", "reply 1"),
+    ("u2", "turn 2"),
+    ("a2", "reply 2"),
+    ("u3", "turn 3"),
+    ("a3", "reply 3"),
+)
 
 
 def _owner_of(result: list[ConsoleChatMessage], marker_text: str) -> str | None:
@@ -221,13 +265,11 @@ def test_regenerating_an_earlier_turn_hides_the_blocked_attempt() -> None:
     """Turn 3 blocked (NULL), Send without capture answered it (a3), then the
     user regenerated turn 2: the path is now u1 r1 u2 r2'. Turn 3's error row
     belongs to the abandoned branch; it was drawn under the regenerated
-    turn-2 reply (review r1 F4)."""
-    messages = [
-        _user("turn 1"),
-        _reply("reply 1", "a1"),
-        _user("turn 2"),
-        _reply("reply 2 regenerated", "a2r"),
-    ]
+    turn-2 reply (review r1 F4). With the tree known, a2's branch replaced
+    reply 2 itself, so no turn is left in the window before r2'."""
+    messages = _on_path(
+        ("u1", "turn 1"), ("a1", "reply 1"), ("u2", "turn 2"), ("a2r", "reply 2 regenerated")
+    )
     blocks = [
         ("a1", []),
         ("a2", []),
@@ -236,19 +278,16 @@ def test_regenerating_an_earlier_turn_hides_the_blocked_attempt() -> None:
         ("a2r", []),
     ]
 
-    result = inject_resume_agent_markers(messages, blocks)
+    for parents in (None, _tree(messages, {"a2": "u2", "u3": "a2", "a3": "u3"})):
+        result = inject_resume_agent_markers(messages, blocks, persisted_parents=parents)
 
-    assert ERROR_ROW not in [message.content for message in result]
+        assert ERROR_ROW not in [message.content for message in result]
 
 
 def test_rewinding_past_the_blocked_turn_hides_its_attempt() -> None:
     """/rewind to turn 2, then a new turn 3': the old turn 3's blocked attempt
     and its answer (a3-old) are off the path. The row was drawn under r3'."""
-    messages = [
-        *_three_turns()[:4],
-        _user("turn 3 again"),
-        _reply("reply 3 new", "a3n"),
-    ]
+    messages = _on_path(*THREE_TURN_PATH[:4], ("u3n", "turn 3 again"), ("a3n", "reply 3 new"))
     blocks = [
         ("a1", []),
         ("a2", []),
@@ -257,21 +296,19 @@ def test_rewinding_past_the_blocked_turn_hides_its_attempt() -> None:
         ("a3n", []),
     ]
 
-    result = inject_resume_agent_markers(messages, blocks)
+    for parents in (None, _tree(messages, {"u3": "a2", "a3-old": "u3"})):
+        result = inject_resume_agent_markers(messages, blocks, persisted_parents=parents)
 
-    assert ERROR_ROW not in [message.content for message in result]
+        assert ERROR_ROW not in [message.content for message in result]
 
 
 def test_cancelled_blocked_turn_then_an_earlier_regenerate_hides_the_attempt() -> None:
     """Turn 3 blocked and cancelled (no run answered it), then turn 2
     regenerated: the run listed after the NULL run is on the path, but the
     one before it is not, so the NULL run's turn is not either."""
-    messages = [
-        _user("turn 1"),
-        _reply("reply 1", "a1"),
-        _user("turn 2"),
-        _reply("reply 2 regenerated", "a2r"),
-    ]
+    messages = _on_path(
+        ("u1", "turn 1"), ("a1", "reply 1"), ("u2", "turn 2"), ("a2r", "reply 2 regenerated")
+    )
     blocks = [
         ("a1", []),
         ("a2", []),
@@ -279,9 +316,121 @@ def test_cancelled_blocked_turn_then_an_earlier_regenerate_hides_the_attempt() -
         ("a2r", []),
     ]
 
-    result = inject_resume_agent_markers(messages, blocks)
+    for parents in (None, _tree(messages, {"a2": "u2", "u3": "a2"})):
+        result = inject_resume_agent_markers(messages, blocks, persisted_parents=parents)
+
+        assert ERROR_ROW not in [message.content for message in result]
+
+
+def test_a_regenerate_swiped_back_from_keeps_the_next_blocked_turn() -> None:
+    """Review r2 F2: regenerate reply 2, select variant 1 again with ``<``,
+    then turn 3 blocks and Send without capture answers it. The regenerated
+    run (a2r) is off the path, but its branch replaced reply 2, which is
+    behind the blocked turn: turn 3 is still on the path, so its error row
+    stays under reply 3 (r1 hid it)."""
+    messages = _on_path(*THREE_TURN_PATH)
+    parents = _tree(messages, {"a2r": "u2"})
+    blocks = [
+        ("a1", []),
+        ("a2", []),
+        ("a2r", [_marker("⚙ regenerated")]),
+        (None, [_marker(ERROR_ROW)]),
+        ("a3", []),
+    ]
+
+    for listed in (blocks, blocks[:-1]):  # answered, and still unanswered
+        result = inject_resume_agent_markers(messages, listed, persisted_parents=parents)
+
+        assert _owner_of(result, ERROR_ROW) == "reply 3"
+        assert "⚙ regenerated" not in [message.content for message in result]
+
+
+def test_without_the_tree_a_swiped_back_regenerate_still_hides_the_attempt() -> None:
+    """Control: with no parent for the off-path run its branch point is
+    unknown, and hiding stays the choice over guessing a turn."""
+    blocks = [
+        ("a1", []),
+        ("a2", []),
+        ("a2r", []),
+        (None, [_marker(ERROR_ROW)]),
+        ("a3", []),
+    ]
+
+    result = inject_resume_agent_markers(_on_path(*THREE_TURN_PATH), blocks)
 
     assert ERROR_ROW not in [message.content for message in result]
+
+
+def test_a_blocked_turn_sent_after_a_rewind_stays_on_the_new_turn() -> None:
+    """/rewind to turn 2, then the new turn 3 blocks and Send without
+    capture answers it. The old turn 3's run (a3-old) is listed before the
+    blocked attempt; its branch replaced the new turn 3's user message, so
+    the attempt belongs to the new turn's reply."""
+    messages = _on_path(*THREE_TURN_PATH[:4], ("u3n", "turn 3 again"), ("a3n", "reply 3 new"))
+    blocks = [
+        ("a1", []),
+        ("a2", []),
+        ("a3-old", []),
+        (None, [_marker(ERROR_ROW)]),
+        ("a3n", []),
+    ]
+
+    result = inject_resume_agent_markers(
+        messages, blocks, persisted_parents=_tree(messages, {"u3": "a2", "a3-old": "u3"})
+    )
+
+    assert _owner_of(result, ERROR_ROW) == "reply 3 new"
+
+
+def test_editing_a_later_turn_keeps_an_earlier_blocked_turn() -> None:
+    """Turn 3 blocked and was cancelled (failed placeholder), turn 4 was
+    sent and answered, then turn 4 was edited and answered again. The old
+    turn 4's run is off the path, but its branch left after turn 3's reply,
+    so turn 3's error row stays under turn 3's reply."""
+    messages = _on_path(
+        *THREE_TURN_PATH[:4],
+        ("u3", "turn 3"),
+        ("a3", ""),
+        ("u4n", "turn 4 edited"),
+        ("a4n", "reply 4 new"),
+        failed="a3",
+    )
+    blocks = [
+        ("a1", []),
+        ("a2", []),
+        (None, [_marker(ERROR_ROW)]),
+        ("a4-old", []),
+        ("a4n", []),
+    ]
+
+    result = inject_resume_agent_markers(
+        messages, blocks, persisted_parents=_tree(messages, {"u4": "a3", "a4-old": "u4"})
+    )
+
+    assert _owner_of(result, ERROR_ROW) == ""
+    contents = [message.content for message in result]
+    assert contents.index(ERROR_ROW) == contents.index("turn 4 edited") - 1
+
+
+def test_a_blocked_turn_rewound_away_is_not_drawn_on_the_reply_before_it() -> None:
+    """/rewind to reply 2 after turn 3 blocked, with no later run: the
+    transcript ends at reply 2, so turn 3 is not on the path. The leftover
+    was appended at the end, under reply 2."""
+    blocks = [("a1", []), ("a2", []), (None, [_marker(ERROR_ROW)])]
+
+    result = inject_resume_agent_markers(_three_turns()[:4], blocks)
+
+    assert ERROR_ROW not in [message.content for message in result]
+
+
+def test_a_blocked_turn_with_no_reply_row_yet_is_drawn_after_its_message() -> None:
+    """The window's start is reply 2 and the transcript goes on to turn 3's
+    user message, which has no reply row: the leftover is still appended."""
+    blocks = [("a1", []), ("a2", []), (None, [_marker(ERROR_ROW)])]
+
+    result = inject_resume_agent_markers([*_three_turns()[:5]], blocks)
+
+    assert [message.content for message in result][-2:] == ["turn 3", ERROR_ROW]
 
 
 def test_legacy_null_runs_keep_their_replies_when_a_later_anchor_is_off_path() -> None:
@@ -422,3 +571,125 @@ def test_resume_passes_local_commands_apart_from_primary_runs(tmp_path) -> None:
     )
 
     assert _owner_of(result, error_text) == ""
+
+
+_SWIPE_BACK_ROWS = (
+    ("u1", None, "user", "turn 1"),
+    ("a1", "u1", "assistant", "reply 1"),
+    ("u2", "a1", "user", "turn 2"),
+    ("a2", "u2", "assistant", "reply 2"),
+    ("a2r", "u2", "assistant", "reply 2 regenerated"),
+    ("u3", "a2", "user", "turn 3"),
+    ("a3", "u3", "assistant", "reply 3"),
+)
+
+
+@pytest.mark.parametrize(
+    ("active_leaf", "runs", "expected_owner"),
+    [
+        # Regenerate reply 2, select variant 1 again, turn 3 blocks, Send
+        # without capture answers it: the row stays on turn 3 (review r2 F2).
+        ("a3", ("a1", "a2", "a2r", None, "a3"), "reply 3"),
+        # Turn 3 blocks and is answered, then reply 2 is regenerated and
+        # kept: turn 3 left the path, so its row is hidden (review r1 F4).
+        ("a2r", ("a1", "a2", None, "a3", "a2r"), None),
+    ],
+    ids=["swiped-back-regenerate", "kept-regenerate"],
+)
+def test_resume_reads_the_branch_point_from_the_restored_tree(
+    tmp_path, active_leaf, runs, expected_owner
+) -> None:
+    """Through the real resume plumbing (ChaChaNotes tree, the store's
+    restore, AgentRunsDB, the bridge and the Console's resume seam): the
+    seam hands placement the whole tree's parents, so the regenerated run's
+    branch point is known."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+    from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_conversation_hydration import (
+        console_messages_from_conversation_tree,
+    )
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+    from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
+
+    db = CharactersRAGDB(":memory:", "test_client")
+    try:
+        conversation_id = ChatConversationService(db).create_conversation(
+            id="swipe-back", title="Swipe back", scope_type="global", state="in-progress"
+        )
+        for second, (message_id, parent, role, content) in enumerate(_SWIPE_BACK_ROWS):
+            row = {
+                "id": message_id,
+                "conversation_id": conversation_id,
+                "sender": role,
+                "role": role,
+                "content": content,
+                "timestamp": f"2026-01-01T00:00:{second:02d}.000000+00:00",
+            }
+            if parent is not None:
+                row["parent_message_id"] = parent
+            db.add_message(row)
+        db.set_conversation_active_leaf(conversation_id, active_leaf)
+        # The production resume plumbing, as `_resume_into_store` in
+        # Tests/UI/test_console_resume_active_path.py, with the screen-free
+        # flatten the launch wake uses.
+        tree = ChatConversationService(db).get_conversation_tree(
+            conversation_id, depth_cap=10_000, root_limit=10_000
+        )
+        leaf_id, before_id = db.get_conversation_active_cursor(conversation_id)
+        store = ConsoleChatStore(persistence=ChatPersistenceService(db))
+        session = store.restore_persisted_session(
+            title="Swipe back",
+            workspace_id=None,
+            persisted_conversation_id=conversation_id,
+            all_nodes=console_messages_from_conversation_tree(tree, db=db),
+            active_leaf_persisted_id=leaf_id,
+            active_leaf_before_persisted_id=before_id,
+        )
+        agent_runs = AgentRunsDB(tmp_path / "agent-runs.db")
+        for anchor in runs:
+            run_id = agent_runs.create_run(
+                conversation_id=conversation_id,
+                agent_kind="primary",
+                assistant_message_id=anchor,
+            )
+            if anchor is None:
+                agent_runs.append_steps(
+                    run_id,
+                    [
+                        {
+                            "index": 0,
+                            "kind": "error",
+                            "summary": "trace capture could not be saved, so this request was not sent",
+                        }
+                    ],
+                )
+            agent_runs.set_status(run_id, "done" if anchor else "error")
+        bridge = ConsoleAgentBridge(agent_runs_db=agent_runs, store=None, provider_gateway=None)
+        error_text = next(
+            marker.content
+            for _anchor, block in bridge.resume_marker_messages(conversation_id)
+            for marker in block
+            if "trace capture could not be saved" in marker.content
+        )
+
+        result = ConsoleAgentController._inject_resume_agent_markers(
+            SimpleNamespace(
+                _ensure_console_agent_bridge=lambda: bridge,
+                _ensure_console_chat_store=lambda: store,
+            ),
+            store.messages_for_session(session.id),
+            conversation_id,
+        )
+
+        contents = [message.content for message in result]
+        if expected_owner is None:
+            assert error_text not in contents
+        else:
+            assert _owner_of(result, error_text) == expected_owner
+    finally:
+        db.close_connection()

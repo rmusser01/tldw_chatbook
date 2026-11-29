@@ -745,6 +745,37 @@ def console_send_activity_copy(
     return "Streaming reply…" if reply_started else "Waiting for reply…"
 
 
+def _resume_persisted_parents(
+    store_accessor: Any,
+    messages: Sequence[ConsoleChatMessage],
+    anchored_blocks: Sequence[tuple[str | None, Any]],
+) -> dict[str, str | None]:
+    """Persisted id -> parent id over the resumed conversation's whole tree.
+
+    ``inject_resume_agent_markers`` reads it only for an off-path anchor, to
+    find where that run's branch left the active path (TASK-34100.3.1 review
+    r2 F2), so the tree is read only when some anchor is off the path. Any
+    failure returns ``{}``: placement then treats the branch point as
+    unknown and hides the NULL run next to it, as before.
+    """
+    on_path = {message.persisted_message_id for message in messages}
+    if not any(anchor and anchor not in on_path for anchor, _block in anchored_blocks):
+        return {}
+    try:
+        store = store_accessor()
+        native_id = next(
+            message.id for message in messages if message.role is not ConsoleMessageRole.TOOL
+        )
+        return {
+            node.persisted_message_id: node.parent_message_id
+            for node in store.all_messages_for_session(store.session_id_for_message(native_id))
+            if node.persisted_message_id
+        }
+    except Exception as error:  # noqa: BLE001 -- resume must not die on this
+        logger.debug("Resume marker placement has no conversation tree: {}", type(error).__name__)
+        return {}
+
+
 def _viewed_provider_is_self_hosted(controller: Any, session_id: Any) -> bool:
     """Whether the viewed session's provider is self-hosted (review A-F6)."""
     store = getattr(controller, "store", None)
@@ -3519,5 +3550,10 @@ class ConsoleAgentController:
             thinking_round_ordinals_by_assistant_message_id=thinking_rounds_by_owner,
         )
         return inject_resume_agent_markers(
-            messages, primary, local_command_blocks=local
+            messages,
+            primary,
+            local_command_blocks=local,
+            persisted_parents=_resume_persisted_parents(
+                getattr(self, "_ensure_console_chat_store", None), messages, primary
+            ),
         )
