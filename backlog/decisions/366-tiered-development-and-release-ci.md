@@ -146,7 +146,14 @@ The account's hosted-runner pool is shared with tldw_server, which at the same t
 - The plan then runs what the light job can of the change. That is the smoke set, `Tests/CI`, the touched subsystem's smoke nodes (for a removed module too), the PR's own changed test files, and the capped samples of their dependents, as above.
 - An own test file the light job cannot run is noted and not run: one no PR lane runs whole, one a lane deselects nodes from, splits across steps or runs only on push or nightly.
 - A data file or helper that a conftest names is noted, and its readers are still sampled. So is a change whose laned dependents only the full run reaches: its other dependents still run.
+- A changed or deleted `Tests/**/conftest.py` runs at least one test file below its directory, because the conftest starts every suite there (review I1: before this, 10 of the 28 test directories with a conftest ran only the base smoke set). When no selected target sits below it, the plan adds one:
+  - a smoke file there first, outside the 20-file cap;
+  - otherwise the first file by path that a PR lane runs and the light job can run, within the cap.
+
+  If no PR lane runs a test below it (`Tests/Evals`, `Tests/Internal_Prompts`, `Tests/Plugins` and `Tests/RAG/simplified` today), the full run never covered it either. The plan says so in a plain note: only the release run covers it. A laned test below it that the light job cannot run, or no slot left under the cap, is a broad input.
+- A removed application module (a deleted `tldw_chatbook/**/*.py`) runs the Tests files that still import it or name its dotted module, and their importers, as a sample like a test helper's (review M1). So a dangling import fails in the light job as a real `ImportError`. A static "still imported" check that fails preflight was rejected: a required check must not fail on a guess, such as an `ImportError` fallback or a test that asserts the removal.
 - An empty change range runs the smoke set and the UI lane.
+- Preflight annotates each broad input with a `::warning` titled "Broad input (consider ci:full)", at most five plus a count. It also writes the tier, the plan's reason, the UI lane decision and every broad input to the job summary (review I2). Both come from the plan already computed, at no runner cost.
 - `ci:full` stays the explicit opt-in to the full run, with the same next-push rule.
 - PRs into `main` are unchanged: every lane, all UI shards and release qualification. So are the nightly run, dev pushes and the manual dispatches.
 - Unsetting `CI_TIERED_ENABLED` still restores broad dev PR gating.
@@ -156,10 +163,15 @@ This supersedes the approach of TASK-42839 (PR #3817), which ran only the edited
 **The UI lane.** A light dev PR also runs the UI Fast Lane when it changes UI source. The one list is `UI_SOURCE_PREFIXES` in `scripts/ci/tier_policy.py`: `tldw_chatbook/UI/`, `tldw_chatbook/Widgets/` and `tldw_chatbook/css/`. An edit inside the `ui-fast-lane` job of `derived-artifacts.yml` counts too.
 - The edit is located from the `git diff -U0` hunks. A removed or rewritten line is read in the base version of the file, an added line in the head version. Each line belongs to the last two-space-indented job key under `jobs:`.
 - `Tests/UI`, the census (`scripts/ui_pr_gate_census.txt`) and its scripts do not trigger the lane on their own (owner decision, 2026-11-29). Their changed test files run in the light job, and preflight still checks the census.
-- The detection fails safe: an empty change range, or anything it cannot read (a missing object, a malformed hunk), runs the lane, and the reason says why.
+- The detection fails safe: an empty change range, or anything it cannot read (a missing object, a malformed hunk), runs the lane, and the reason says why. So does a YAML anchor, alias or merge key on a non-comment line of either version of the workflow, since a line in one job could then change another (review M2); the workflow uses none today.
 - Preflight's `ui` output carries the decision. The UI lane's `if` is `(full || ui)` plus the lane's event condition, and its verdict step repeats that `if`. So a lane the tier skips may be `skipped`, and a lane it runs must succeed: a failure, a cancellation or an unexpected skip fails the required check. The tier check also fails on a missing or inconsistent `ui`: it may be `true` only on the light tier.
 
-**Cancellation.** A superseded PR run is still cancelled by `merge-queue.yml`'s `cancel-superseded` job (TASK-38413), not by a concurrency group on this workflow. The job spares an old run that has reached its aggregate or queue tick, because that tick may be the queue rebasing the PR and approving the new head's held runs. The merge-queue spec rejected a concurrency group (section 5), and its rebase approves the new head's runs before it cancels the old head's (sections 6 and 7). A group keyed on the PR number would cancel that tick mid-action. The workflow's TASK-21250 comment now says so. That comment recorded why pull_request runs were left uncancelled: the newest run rarely finished before the next push. A dev PR's run is short again, so the newest one finishes.
+**Cancellation.** A superseded PR run is still cancelled by `merge-queue.yml`'s `cancel-superseded` job (TASK-38413), not by `cancel-in-progress` on this workflow. The job spares an old run that has reached its aggregate or queue tick, because that tick may be the queue rebasing the PR and approving the new head's held runs. The merge-queue spec's rebase approves the new head's runs before it cancels the old head's (sections 6 and 7).
+- The workflow's group is already one per PR, because a pull_request run's `github.ref` is `refs/pull/N/merge`.
+- Without `cancel-in-progress`, a newer push's run waits, pending, for the running one. GitHub keeps one pending run per group, so a third run cancels the pending one, never the running one.
+- Turning `cancel-in-progress` on for pull_request runs would cancel the approving tick mid-action.
+
+The workflow's TASK-21250 comment now says so. That comment recorded why pull_request runs were left uncancelled: the newest run rarely finished before the next push. A dev PR's run is short again, so the newest one finishes.
 
 **Expected cost.** Medians of the hosted jobs from the same 24 hours, in runner-minutes:
 
@@ -175,5 +187,7 @@ Replayed over the last 60 merges into dev at 3b7af8cd64, using each merge's own 
 - The largest selection is 27 test files, the median 11.
 
 At these medians, the last 60 merges cost about 26,700 runner-minutes under the selection above and about 9,200 under this one.
+
+The cost report's warning budget now follows the tier (review M4): light 60, light with the UI lane 750, full 1,000, and nightly or release qualification 1,500 runner-minutes. Each is above that tier's median, so the warning flags an outlier rather than every UI-source PR.
 
 **Cost accepted.** A change to CI itself, a conftest, the profile harness or the schema can land on dev after the sanity checks alone. If it breaks a lane, a migration or a suite under that conftest, the 09:17 UTC nightly or the release run catches it, attributed across one day's merges. A new census entry first runs in the UI lane at nightly or release, unless the PR also changes UI source. Use `ci:full` on a PR that should prove itself on the full run, such as one that restructures the lanes.

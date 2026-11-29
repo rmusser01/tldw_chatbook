@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-29 20:45'
-updated_date: '2026-11-29 22:30'
+updated_date: '2026-11-30 01:30'
 labels:
   - ci
 dependencies:
@@ -39,6 +39,11 @@ Owner decisions of 2026-11-29:
 - [x] #9 No concurrency group cancels pull_request runs; the stale TASK-21250 comment points at `cancel-superseded`
 - [x] #10 Tests/CI pins the tiering, the UI detection, the skip acceptance (a truth table over the real conditions) and the cancellation boundary
 - [x] #11 ADR-366 records the amendment, its cost estimate and the cost accepted; `scripts/ci/README.md` describes the policy as it now runs
+- [x] #12 A changed or deleted `Tests/**/conftest.py` runs a test file below its directory (smoke first, else the first laned file the light job can run, within the cap), or the plan says only the release run covers it
+- [x] #13 A removed application module runs the Tests files that import or name it, as a sample
+- [x] #14 Preflight annotates each broad input as a warning and writes the tier, its reason and the UI lane decision to the job summary
+- [x] #15 A YAML anchor, alias or merge key in either version of the workflow runs the UI lane
+- [x] #16 The cost report's warning budget follows the tier
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -77,6 +82,19 @@ No other lane's condition changed. No concurrency or trigger changed.
 - the largest selection is 27 test files, the median 11.
 
 Job medians over the 24 hours, in runner-minutes: preflight 4.3, `dev-light` 7.5, UI shard 12.5 (42 shards), PR Fast Lane 33.0.
+
+**Review fixes (round 1).** Changes:
+- I1: a conftest edit runs a test below its directory. Over the 28 real conftests, 24 select one; the 4 with no laned test below them say only the release run covers them.
+- M1: a removed module runs its importers; a static check was rejected as a guess-based required failure.
+- I2: `::warning` annotations and a job summary for broad inputs.
+- M2: YAML anchors fail safe.
+- M3, M5, M6: comment fixes.
+- M3 also replaces a vacuous pin with evaluated group and cancel-in-progress pins.
+- M4: per-tier cost budgets.
+- M7: the README runbook.
+- M8: `!` precedence in the contract tests' expression reader.
+
+The replay is unchanged: 0 of 60 broad, 16 UI, largest selection 27 files.
 
 **Not verified.** The light job's time on the formerly broad PRs' larger selections has not been measured on hosted runners. TASK-42626 measured a 20-file plan at 20 min locally, against the job's 30-minute cap.
 

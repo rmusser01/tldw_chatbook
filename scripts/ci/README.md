@@ -58,8 +58,15 @@ The plan still runs what the light job can of such a change: its subsystem's
 smoke nodes (for a removed module too), the PR's own changed test files the
 light job can run, and the samples of their dependents. An own test file the
 light job cannot run (no lane runs it whole, a lane deselects or splits it, or
-only push or nightly jobs run it) is noted and not run. Only `ci:full` selects
-the broad run on a dev PR.
+only push or nightly jobs run it) is noted and not run. A changed or deleted
+`Tests/**/conftest.py` runs one test file below its directory when nothing
+selected is there: a smoke file first, else the first one by path that a PR
+lane runs and the light job can run (where no lane runs one, a note says only
+the release run covers it). A removed `tldw_chatbook/` module runs the Tests
+files that still import or name it, as a sample. Preflight annotates each
+broad input with a "Broad input (consider ci:full)" warning and writes the
+tier, its reason and the UI lane decision to the job summary. Only `ci:full`
+selects the broad run on a dev PR.
 
 Everything else runs light:
 - preflight, `Tests/CI`, the smoke set and a touched subsystem's smoke nodes;
@@ -84,9 +91,10 @@ PR changes a file under `UI_SOURCE_PREFIXES` in `tier_policy.py`, or a line
 inside the `ui-fast-lane` job of `derived-artifacts.yml` (located from the
 `-U0` diff hunks, each side in its own version of the file). `Tests/UI`, the
 census and its scripts do not trigger it on their own. An empty change range,
-or anything the detection cannot read, runs the lane. Superseded PR runs are
-cancelled by `merge-queue.yml`'s `cancel-superseded` job, not by a concurrency
-group, so the queue's approving tick is never cut off.
+or anything the detection cannot read (YAML anchors in the workflow
+included), runs the lane. Superseded PR runs are cancelled by
+`merge-queue.yml`'s `cancel-superseded` job, not by `cancel-in-progress`, so
+the queue's approving tick is never cut off.
 
 A malformed range fails preflight. An empty diff runs smoke and the UI lane.
 Missing selected tests, missing or inconsistent outputs (`ui` included),
