@@ -102,10 +102,13 @@ is the case when the send used a response prefill (a pinned one or a one-shot
 `/prefill`), prompt mix-ins, staged Library evidence, an `@file` reference, or
 context a hook added to the request, or when a skill, a chat dictionary or
 world info changed your message on its way out. Discard it and **Resend** your
-message instead, which uses the current settings. With capture on, if Chatbook
-closed or crashed while the request was out, that Resend is refused ("Not sent:
-trace capture could not start…"): use **Edit & resend** on the message instead
-(its text can stay the same), or choose Capture off for the next send first.
+message instead, which uses the current settings. With capture on, that Resend
+can be refused ("Not sent: trace capture could not start…"), for example after
+Chatbook closed or crashed while the request was out: use **Edit & resend** on
+the message instead (its text can stay the same), or choose Capture off for the
+next send first. If a run hook adds context to your messages, turn capture off
+for either one; see
+[Run hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points).
 
 Evidence an **Automatic** Library search found does not disable it. The request
 is rebuilt from the saved messages; in an Automatic Library chat it searches the
@@ -116,7 +119,7 @@ or has no text), is not searched for on a retry either.
 With capture on, a **Retry anyway** (or a **Retry response** after a restart)
 is not recorded in the trace yet, so later messages can stop at the trace
 card. In a chat that sends project instructions (`AGENTS.md`) every later
-message stops. In a chat without them, only the next one can, when the first
+message can stop. In a chat without them, only the next one can, when the first
 request carried Automatic Library evidence or the interrupted reply had
 already used a tool. **Send without capture** sends a stopped message. To have
 later messages captured again, do one of these with capture on: **Edit &
