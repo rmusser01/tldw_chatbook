@@ -809,3 +809,26 @@ def test_forgetting_the_qualification_window_takes_no_lock():
         assert done.wait(10), "forget_window waited for the lock a look holds"
     worker.join(10)
     assert qualification._EVIDENCE_GENERATION == generation + 1
+
+
+def test_a_selection_in_flight_when_the_kept_one_is_dropped_is_not_kept(tmp_path, monkeypatch):
+    """Review, pass 4: ``selection`` drops the kept root and decides again from the disk."""
+
+    def select(conventional):
+        # The drop lands while this look is being made.
+        profile_paths.forget_selected_default_base_data_dir()
+        return tmp_path
+
+    monkeypatch.setattr(profile_paths, "_select_default_base_data_dir", select)
+    assert profile_paths.selected_default_base_data_dir() == tmp_path
+    assert profile_paths._selected_data_dir is None
+
+    # The drop reports whether there was a kept selection, and ends the other
+    # kept looks' standing too (one generation for the module).
+    monkeypatch.setattr(profile_paths, "_select_default_base_data_dir", lambda conventional: tmp_path)
+    assert profile_paths.selected_default_base_data_dir() == tmp_path
+    assert profile_paths._selected_data_dir is not None
+    generation = profile_paths._window_generation
+    assert profile_paths.forget_selected_default_base_data_dir() is True
+    assert profile_paths.forget_selected_default_base_data_dir() is False
+    assert profile_paths._window_generation == generation + 2

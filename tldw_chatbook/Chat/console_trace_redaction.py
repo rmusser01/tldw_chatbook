@@ -764,16 +764,18 @@ def _remember(
             while len(table) > _SANITIZED_SHORT_TEXT_MAX:
                 table.popitem(last=False)
             return
-        if previous is not None and previous[1] is not None:
+        # The total is of outputs only (entries stored with a projection): a
+        # key answer's marker is not text, and the idle drop keeps it.
+        if previous is not None and previous[0] is not None and previous[1] is not None:
             _sanitized_text_chars -= len(previous[1])
-        if result is not None:
+        if projection is not None and result is not None:
             _sanitized_text_chars += len(result)
         while table and (
             len(table) > _SANITIZED_TEXT_MAX
             or _sanitized_text_chars > _SANITIZED_TEXT_CHARS_MAX
         ):
-            _, (_, dropped) = table.popitem(last=False)
-            if dropped is not None:
+            _, (owner, dropped) = table.popitem(last=False)
+            if owner is not None and dropped is not None:
                 _sanitized_text_chars -= len(dropped)
 
 

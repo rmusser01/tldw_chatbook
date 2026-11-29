@@ -266,7 +266,7 @@ def test_only_a_changed_selection_is_decided_once_more(
     ``selection`` dropped the kept root and decided again after every
     refusal, which threw the kept answer away for all threads each time.
     """
-    kept = (tmp_path, tmp_path, 0.0)
+    kept = (tmp_path, tmp_path, 0.0, profile_paths._window_generation)
     monkeypatch.setattr(profile_paths, "_selected_data_dir", kept)
     calls = []
 

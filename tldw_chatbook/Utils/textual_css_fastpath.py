@@ -329,8 +329,8 @@ def _textual_release() -> str:
     The metadata and the package are each found on ``sys.path`` on their own,
     so the metadata is trusted only when it describes the folder the package
     was imported from, and only when it is the one set of metadata beside
-    that folder (an interrupted or ``--target`` upgrade leaves two, and both
-    cannot describe one package). An editable install of Textual, a checkout
+    that folder (a ``--target`` upgrade leaves two, and both cannot describe
+    one package). An editable install of Textual, a checkout
     on ``PYTHONPATH`` and a build without Textual's distribution metadata all
     give ``""``: no fast path is installed and upstream's code runs. Code
     edited in place under unchanged metadata is out of reach of this check;

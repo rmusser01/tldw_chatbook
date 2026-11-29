@@ -274,7 +274,12 @@ def _changed(index: int, size: int) -> str:
 
 
 def _held_chars() -> int:
-    return sum(len(value) for _, value in redaction._sanitized_text.values() if value)
+    """Code points of the outputs in the long table (a key answer's marker is not one)."""
+    return sum(
+        len(value)
+        for projection, value in redaction._sanitized_text.values()
+        if value and projection is not None
+    )
 
 
 def test_remembered_outputs_stay_within_the_size_budget(monkeypatch):
@@ -672,3 +677,30 @@ def test_a_credential_key_answer_is_not_an_output(clock):
     assert len(_FakeTimer.made) == 1
     assert _key_answers_held() == 4, "the idle drop took the key answers"
     assert redaction._output_timer is None
+
+
+def test_a_key_answer_never_enters_the_running_total(clock, monkeypatch):
+    """Review, pass 4: the total is the code points of the outputs held, before and after an idle drop."""
+    long_key = "api_key_" * 8  # a key answer in the long table
+    assert CredentialSanitizer._credential_key(long_key) is True
+    assert _key_answers_held() == 1 and redaction._sanitized_text_chars == 0
+
+    # Stored again (two threads that both missed): still nothing to count.
+    digest = next(iter(redaction._sanitized_text))
+    redaction._remember(digest, None, "key", began=redaction._memo_generation)
+    assert redaction._sanitized_text_chars == 0
+
+    sanitizer = CredentialSanitizer()
+    sanitizer._sanitize_text(_changed(1, 200))
+    assert redaction._sanitized_text_chars == _held_chars() > 0
+
+    clock[0] += redaction._SANITIZED_OUTPUT_IDLE_SECONDS
+    _FakeTimer.made[0].fire()
+    assert _key_answers_held() == 1, "the control: the key answer outlives the idle drop"
+    assert redaction._sanitized_text_chars == 0 == _held_chars()
+
+    # The key answer leaves by eviction: the total must stay the outputs' own.
+    monkeypatch.setattr(redaction, "_SANITIZED_TEXT_MAX", 1)
+    sanitizer._sanitize_text(_changed(2, 200))
+    assert _key_answers_held() == 0, "the control: the key answer was the entry evicted"
+    assert redaction._sanitized_text_chars == _held_chars() > 0

@@ -256,9 +256,10 @@ _EvidenceStamp = tuple[int, int, int, int, int]
 _EVIDENCE_CACHE: tuple[Path, _EvidenceStamp, _Evidence] | None = None
 _EVIDENCE_CACHE_LOCK = threading.Lock()
 #: ``time.monotonic()`` when the look that last confirmed ``_EVIDENCE_CACHE``
-#: began, and the generation that look was read under. Written under
-#: ``_EVIDENCE_CACHE_LOCK``; the look stands only while its generation is the
-#: current one.
+#: began, and the generation that look was read under. A look writes both
+#: under ``_EVIDENCE_CACHE_LOCK``; ``forget_window`` resets the time without
+#: it. The look stands only while its generation is the current one, which
+#: is what decides.
 _EVIDENCE_OBSERVED = float("-inf")
 _EVIDENCE_LOOK_GENERATION = 0
 #: Advanced by ``forget_window``.

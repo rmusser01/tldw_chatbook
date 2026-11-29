@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import stat
 import sys
-import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -30,8 +29,12 @@ from .qualification import _qualified_identity, native_identity, qualified_for
 #: Console turn, 12 folders each from the drive root: 3,600 native opens and as
 #: many checked stats to reach a folder two levels below a held pin.
 _PINNED_ANCESTORS_SECONDS = 1.0
+#: No lock guards these stamps. Each is one immutable tuple, read by one
+#: ``get`` and written by one assignment, and each is valid on its own. A lock
+#: here would be taken under the storage coordinator lock (the control-record
+#: walk is), and a finalizer that the collector runs while it is held may need
+#: that lock: a cycle (ADR-126, 2026-11-28 night note).
 _pinned_ancestors: dict[str, tuple[int, float]] = {}
-_pinned_ancestors_lock = threading.Lock()
 
 
 def _pinned_walk_start(root: Path):
@@ -57,8 +60,7 @@ def _pinned_walk_start(root: Path):
 
 def _open_at_pin(root: Path, pinned, started: float, flags: int) -> int | None:
     """Open the pin a recent full walk went through, or None to walk in full."""
-    with _pinned_ancestors_lock:
-        known = _pinned_ancestors.get(pinned[0])
+    known = _pinned_ancestors.get(pinned[0])
     if (
         known is None
         or known[0] != pinned[2]
@@ -121,8 +123,7 @@ def pinned_directory(
             _visit(fd)
         if pinned is not None and not skipped:
             # This walk checked every folder above the pin.
-            with _pinned_ancestors_lock:
-                _pinned_ancestors[pinned[0]] = (pinned[2], started)
+            _pinned_ancestors[pinned[0]] = (pinned[2], started)
         yield fd
     finally:
         os.close(fd)

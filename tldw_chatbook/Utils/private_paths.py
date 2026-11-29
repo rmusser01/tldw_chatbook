@@ -440,8 +440,12 @@ def _trusted_directory_postcondition_holds(
 #: on every walk, as before. Values: pin path -> (pin release generation,
 #: time.monotonic() when the full walk began).
 _PINNED_ANCESTORS_SECONDS = 1.0
+#: No lock guards these stamps. Each is one immutable tuple, read by one
+#: ``get`` and written by one assignment, and each is valid on its own. A lock
+#: here would be taken under the storage coordinator lock (the control-record
+#: walk is), and a finalizer that the collector runs while it is held may need
+#: that lock: a cycle (ADR-126, 2026-11-28 night note).
 _pinned_ancestors: dict[str, tuple[int, float]] = {}
-_pinned_ancestors_lock = threading.Lock()
 
 
 def _pinned_walk_start(selected: Path):
@@ -496,8 +500,7 @@ def _pinned_directory_start(selected: Path):
 
 def _open_above_pin(selected: Path, pinned, started: float) -> int | None:
     """Open the folder holding the pin a recent full walk passed, or None."""
-    with _pinned_ancestors_lock:
-        known = _pinned_directory_walks.get(pinned[0])
+    known = _pinned_directory_walks.get(pinned[0])
     if (
         known is None
         or known[0] != pinned[2]
@@ -545,8 +548,7 @@ def _walk_verified_parent(
     current_fd = None
     skipped = 0
     if pinned is not None:
-        with _pinned_ancestors_lock:
-            known = _pinned_ancestors.get(pinned[0])
+        known = _pinned_ancestors.get(pinned[0])
         if (
             known is not None
             and known[0] == pinned[2]
@@ -694,8 +696,7 @@ def _walk_verified_parent(
             )
         if pinned is not None and not skipped and symlink_hops == 0:
             # This walk checked every folder above the pin.
-            with _pinned_ancestors_lock:
-                _pinned_ancestors[pinned[0]] = (pinned[2], started)
+            _pinned_ancestors[pinned[0]] = (pinned[2], started)
         return current_fd, parts[-1]
     except BaseException:
         close(current_fd)
@@ -2990,9 +2991,8 @@ def verify_trusted_directory(
             # walk's folders above the pin as well (never the other way round).
             # A SQLite connect makes this walk and then the files' walk: once
             # the window had run out it went from the drive root twice.
-            with _pinned_ancestors_lock:
-                _pinned_directory_walks[pinned[0]] = (pinned[2], started)
-                _pinned_ancestors[pinned[0]] = (pinned[2], started)
+            _pinned_directory_walks[pinned[0]] = (pinned[2], started)
+            _pinned_ancestors[pinned[0]] = (pinned[2], started)
         return PrivatePathResult(
             selected,
             PrivatePathStatus.TRUSTED_DIRECTORY,

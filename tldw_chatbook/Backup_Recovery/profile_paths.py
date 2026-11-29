@@ -6,6 +6,7 @@ is intentionally ignored: honoring it here would silently select a different pro
 
 from __future__ import annotations
 
+import itertools
 import re
 from pathlib import Path
 from typing import Mapping
@@ -47,6 +48,10 @@ DATA_ROOT_LOCK_NAME = ".tldw_cli-data-root.lock"
 #: and is used only while that is the current one. No lock joins a look's
 #: comparison with its store, so the stamp is what makes a late store
 #: harmless; the comparison only spares storing a look that is already dead.
+#: Two functions advance it, on any thread and with no lock, so each takes its
+#: value from a counter (``next`` is one step): every value is assigned once,
+#: and an old stamp can never become current again.
+_window_generations = itertools.count(1)
 _window_generation = 0
 
 
@@ -77,12 +82,12 @@ def forget_windows() -> None:
     default data root: the next read of each looks at the disk.
     """
     global _selected_data_dir, _posture_held, _data_dir_held, _window_generation
-    _window_generation += 1
+    _window_generation = next(_window_generations)
     _selected_data_dir = _posture_held = _data_dir_held = None
 
 
-#: Windows (TASK-40608 D1): (conventional root, selected root, time.monotonic())
-#: of the last selection. Each one costs two file opens and one Console turn
+#: Windows (TASK-40608 D1): (conventional root, selected root, time.monotonic(),
+#: generation) of the last selection. Each one costs two file opens and one Console turn
 #: asked several thousand times; a root that appears or disappears is seen
 #: within a second. Two callers must not rest a refusal on it:
 #: ``config_participants.selection`` drops it and decides again before it
@@ -137,7 +142,11 @@ def forget_selected_default_base_data_dir() -> bool:
         True when there was a kept selection, so the caller's next read
         observes the disk and may decide differently.
     """
-    global _selected_data_dir
+    global _selected_data_dir, _window_generation
+    # Advanced as well: a selection in flight would otherwise store its
+    # answer after this drop under the current stamp, and the caller's next
+    # read would not be of the disk.
+    _window_generation = next(_window_generations)
     known, _selected_data_dir = _selected_data_dir, None
     return known is not None
 
@@ -160,7 +169,7 @@ def _select_default_base_data_dir(conventional: Path) -> Path:
 
 
 #: Windows (TASK-40608 D1, owner decision O3): (settings, posture, path,
-#: time.monotonic()) of the last positive config posture check. One immutable
+#: time.monotonic(), generation) of the last positive config posture check. One immutable
 #: tuple, replaced whole, so any thread may read it.
 _posture_held = None
 _POSTURE_HELD_SECONDS = 1.0 if os.name == "nt" else 0.0
@@ -217,7 +226,7 @@ def posture_holds(config_path: Path, settings, posture: tuple, observe) -> bool:
 
 
 #: Windows (TASK-40608, owner decisions O1 and O3): (data-directory resolution
-#: memo, time.monotonic() when the look that confirmed it began). One immutable
+#: memo, time.monotonic() when the look that confirmed it began, generation). One immutable
 #: tuple, replaced whole, so any thread may read it.
 _data_dir_held = None
 _DATA_DIR_HELD_SECONDS = 1.0 if os.name == "nt" else 0.0

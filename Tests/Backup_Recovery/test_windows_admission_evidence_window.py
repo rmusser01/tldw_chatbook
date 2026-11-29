@@ -383,10 +383,8 @@ def test_a_local_pause_forgets_every_observation(local_scope, settled):  # noqa:
             # Nothing is kept while the pause lasts either.
             assert storage._observation_window() == 0.0
         finally:
-            # The startup lease stays in place, as in the running app.
-            with storage._changed:
-                storage._pause = None
-                storage._changed.notify_all()
-            del pause
+            # The startup lease stays in place, as in the running app. Ended
+            # with resume(), which also takes the folder pins again.
+            pause.resume()
     finally:
         startup.close()
