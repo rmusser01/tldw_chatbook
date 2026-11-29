@@ -582,10 +582,9 @@ def build_console_disabled_reason(
         return CONSOLE_EMERGENCY_STOP_SEND_REASON
     if send_blocked and dispatch_recovery_blocked:
         if dispatch_recovery_held_elsewhere:
-            return (
-                "Send blocked — this reply is still being written in another "
-                "Console window"
-            )
+            # TASK-33621.195: the strip holds 50 cells; the Send tooltip and
+            # the recovery card carry the full sentence.
+            return "Send blocked — another window is writing a reply"
         return "Send blocked — resolve response recovery first"
     if send_blocked and wake_turn_active:
         return "Send blocked — delivering a sub-agent result"

@@ -39,9 +39,7 @@ __all__ = ["databases"]  # the shared fixture
 
 KIND = ConsoleDispatchRecoveryKind
 STILL_WRITING = "This reply is still being written in another Console window."
-COMPOSER_STILL_WRITING = (
-    "Send blocked — this reply is still being written in another Console window"
-)
+COMPOSER_STILL_WRITING = "Send blocked — another window is writing a reply"
 
 
 def second_window(console, databases) -> CharactersRAGDB:
