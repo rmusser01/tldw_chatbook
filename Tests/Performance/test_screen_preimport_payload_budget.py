@@ -267,7 +267,7 @@ MAX_SINGLE_ROUTE_ADDED_LOC = 135_111
 #: remote-binding status read, the personal-context, plugin and project-index
 #: services, trace capture and the agent's local tool dispatch. They are now
 #: the last block of the list. Counted from app + chat this census reads
-#: 224: the 104 new entries bring 134 modules here, more than the 102
+#: 224: the 105 new entries bring 134 modules here, more than the 102
 #: measured live, because the census starts before the screen routes. Pinned
 #: exactly, no slack; the rule for every other entry is unchanged.
 #: 2026-11-27 (TASK-40608, rebased onto dev c0a999302f): lowered 224 -> 203.
@@ -275,8 +275,8 @@ MAX_SINGLE_ROUTE_ADDED_LOC = 135_111
 #: it imported as runtime growth, which must stay under ADR-198's compaction
 #: floor (50,000 objects); with the whole project-chat block it booked
 #: 53,988. The plugin services, trace capture, the profile tool provider and
-#: anyio left the block (22 entries; the first project message imports them,
-#: about 0.2 s there) and the warm-up books 44,322. Census: 203, pinned
+#: anyio left the block (21 entries; the first project message imports them,
+#: about 0.2 s there) and the warm-up books about 44,300. Census: 203, pinned
 #: exactly.
 MAX_FIRST_SEND_WARMUP_ADDED_MODULES = 203
 

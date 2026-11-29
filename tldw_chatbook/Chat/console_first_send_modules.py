@@ -204,7 +204,8 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     # tool provider and ``anyio``. They cost the most objects per second of
     # import; the two slow imports (``Personal_Context.recovery`` 0.57 s,
     # ``Tools.remote_binding_status`` 0.13 s) are light and stay. Measured
-    # 2026-11-27 on dev c0a999302f: 44,271 booked with this block.
+    # 2026-11-27 on dev c0a999302f: 44,271 booked with this block (44,322
+    # and 44,305 in two later measurements).
     "cryptography",
     "tldw_chatbook.Agents.tool_disclosure_diagnostics",
     "tldw_chatbook.Agents.run_webhooks",

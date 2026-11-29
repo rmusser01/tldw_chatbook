@@ -135,7 +135,8 @@ class _Overlapped(C.Structure):
 #: Names ``_component`` has accepted. Whether a name is one ordinary filename
 #: depends on its characters alone, and the app asks about the same few dozen
 #: names all day: one approved-edit turn split 7,656 paths and checked 108,960
-#: components, 2.4 us each by the character scans below, 0.23 s of the turn
+#: components, about 2.4 us each by the character scans below, about a quarter
+#: of a second of the turn
 #: (TASK-40608, counted 2026-11-26). An accepted name now costs one set lookup.
 #: Refused names are never remembered, and neither is a name longer than NTFS
 #: allows for one component, so the set is bounded in size as well as in

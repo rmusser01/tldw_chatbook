@@ -277,6 +277,7 @@ One trap cost a round: faulthandler dumps at most 100 threads, newest first. Wit
 - `sample <pid>` for the main thread once a worker has more than 100 threads.
 
 Then list each worker's tests that ran 250 s or more, from per-test start times, before calling anything a hang: a 0% CPU worker is usually a test waiting out pytest-timeout.
+
 ## A stack sampler that keeps frames alive makes the app fail (TASK-40608, 2026-11-21)
 
 **Incident.** The Windows journey was profiled with an in-process sampler thread that calls `sys._current_frames()` every 10 ms. Three sampled runs passed. A fourth failed at startup with `cannot commit transaction - SQL statements in progress` in the Media schema setup and at shutdown with `index_operation_retirement_unproven`; the same tree passed unsampled. The sampler kept each sample's frame dictionary until the next sample, so a returned frame's locals, a SQLite cursor among them, outlived the call by up to 10 ms. A widget census added to the same thread used `gc.get_objects()`, which holds a reference to every object while it runs.
@@ -26713,7 +26714,7 @@ and keep the first run and repeat beside the instrumented comparison.
 
 **Incident.** Every profile of the Console turn (a CPU sampler, an exact call tracer, a loop census) watched the app's own process. Each local file tool runs in a fresh `python -I -m tldw_chatbook.Tools.workspace_tool_worker` that serves one request and exits, and the app only waits for it. That wait was the "file tools" row of every per-action table for days, read as storage checks in the parent. The worker reports its own elapsed time (`elapsed_ms`: 93-125 ms for a file read), and replaying one saved request in a lone worker showed about 10 ms of work behind 106 module imports: `validate_path` fetched loguru's logger at its first line and recorded a metric, in a process whose closure is meant to be stdlib-only. The gate for that closure (`Tests/Tools/test_worker_import_closure.py`) checked what importing the worker loads, never what serving a request loads.
 
-**What to do.** List the processes a journey starts before profiling it, and time each from its own clock. For a one-shot helper, save a real request and replay it alone (`tools/replay_worker.py` in the TASK-40608 notes): once for the time, once with an import hook naming who imports what. A closure gate must cover a served request, not only the import.
+**What to do.** List the processes a journey starts before profiling it, and time each from its own clock. For a one-shot helper, save a real request and replay it alone (`tools/replay_worker.py`, a local script of the TASK-40608 work that is not in the repository): once for the time, once with an import hook naming who imports what. A closure gate must cover a served request, not only the import.
 
 ## A sampler credits waiting threads' CPU to the call that gave up the interpreter lock (TASK-40608, 2026-11-26)
 
@@ -26731,7 +26732,7 @@ and keep the first run and repeat beside the instrumented comparison.
 
 **Incident.** `tldw_chatbook/Tools/remote_worker_bundle.py` is generated from the tool worker's module closure and committed; `Tests/Tools/test_remote_worker_bundle.py` rebuilds it and compares, and `Tests/Architecture/test_module_size_ratchet.py` holds it to a line budget it was exactly at. Two changes to bundled modules (the spare-worker timing in `workspace_tool_worker.py`, a deny-set change in `local_tool_impls.py`) left the committed bundle stale for days: neither test file was in the regression lists, which were built by searching for the helpers each change touched. A third change then added 24 lines to a bundled module and failed the ratchet on the first rebuild.
 
-**What to do.** When a change touches a module, search for what is generated from it (`BUNDLE_MODULES`, census files, CSS bundles) and run that artifact's own check before anything else; `./scripts/preflight.sh` covers four such artifacts but not this one. Keep the artifact's tests in every regression list for the area. A change to a bundled module has to be line-neutral or smaller.
+**What to do.** When a change touches a module, search for what is generated from it (`BUNDLE_MODULES`, census files, CSS bundles) and run that artifact's own check before anything else; `./scripts/preflight.sh` checks several such artifacts (it runs thirteen checks at this head) but not this one. Keep the artifact's tests in every regression list for the area. A change to a bundled module has to be line-neutral or smaller.
 
 ## A hot pure-Python loop is as invisible to a sampler as a short callback (TASK-40608, 2026-11-26)
 
@@ -26782,62 +26783,86 @@ and keep the first run and repeat beside the instrumented comparison.
 
 **What to do.** After adding a reuse rule, count the calls of the thing it is meant to save, in the real journey, the same day: if the count has not dropped to what the rule implies, the rule is not in force and nothing has been verified about it. When a later change makes such a rule take effect, treat it as new behaviour: find the tests that pin the behaviour it replaces (here: every test with a real pause request) and run them before pushing, whatever else is still running.
 
-### A thread's name is not the thread (TASK-40608, 2026-11-27)
+## A thread's name is not the thread (TASK-40608, 2026-11-27)
 
 **Incident.** Counting SQLite connects by thread, the log showed `asyncio_0` connecting to the conversation database in one turn and again in the next, with its kept-open handle closed in between as "stale". For about an hour that read as a bug in the keep-open rule of 2026-11-21: one pool thread closing another's live handle. A two-thread probe with real stores showed the rule holding. The two `asyncio_0` were different threads: the per-turn model-call loop has its own default pool, whose first thread is also named `asyncio_0`, and it ends with the turn.
 
 **Rule.** When a measurement groups by thread, record the thread's identity (`threading.get_ident()` plus its start), not its name: asyncio names every loop's pool threads the same way. And before calling something a bug from a log, reproduce it in isolation; the probe took five minutes and the misreading had already shaped two paragraphs of a report.
 
-### A broken wake-up hangs the interpreter at exit, where no test timeout reaches (TASK-40608, 2026-11-27)
+## A broken wake-up hangs the interpreter at exit, where no test timeout reaches (TASK-40608, 2026-11-27)
 
 **Incident.** The negative controls for the new pool queue ran each deliberate breakage through the test file in turn. The breakage that drops a wake-up failed its two tests as intended, and then the run stopped for nine minutes: a pool thread was still asleep with its wake-up lost, and Python joins pool threads at exit. `pytest-timeout` had nothing to time, because the session was over.
 
-**Rule.** Run mutation controls for anything that parks threads under a process time limit (`regress.ps1 -FileTimeout`), not only a per-test one, and give a test's own sleeper threads `daemon=True` so that a failing test cannot hold the process.
+**Rule.** Run mutation controls for anything that parks threads under a process time limit (`regress.ps1 -FileTimeout`, the local per-file runner of the TASK-40608 work, not in the repository), not only a per-test one, and give a test's own sleeper threads `daemon=True` so that a failing test cannot hold the process.
 
-### Count the processors before dividing by them (TASK-40608, 2026-11-27)
+## Count the processors before dividing by them (TASK-40608, 2026-11-27)
 
 **Incident.** For a week this task's notes called the test machine a 12-processor one. It has 20 logical processors (six performance cores with two threads each and eight efficiency cores). Per-process CPU shares had been divided by 12, the loop's pool was described as 16 threads when it has 24, and a game using 40% of the machine was reported as using two thirds of it, in a pull request description, until `Win32_Processor` was read.
 
 **Rule.** Read `os.cpu_count()` and the core layout once, at the start of any performance work on a machine, and write them down with the first measurement.
 
-### What a skipped check does is more than what it checks (TASK-40608, 2026-11-27)
+## What a skipped check does is more than what it checks (TASK-40608, 2026-11-27)
 
-**Incident.** A SQLite connect on Windows re-checks the database's folder and files every time. I asked the owner whether a connect to a database the process already has open might skip that, and recommended yes on the strength of the 2026-11-21 argument for kept handles ("nothing a reopen would check can change"). The owner allowed it only if it did not compromise security. Reading the code that would be skipped showed two things the argument does not cover. It also repairs: it sets SQLite's own `-wal` and `-shm` files private (a probe in a folder others may read showed 0o644 before the second connect and 0o600 after). And an open handle freezes only the name-to-file association, not permissions, owners, links or new files. The skip was not made; it would have been worth about 0.08 s a turn.
+**Incident.** A SQLite connect on Windows re-checks the database's folder and files every time. I asked the owner whether a connect to a database the process already has open might skip that, and recommended yes on the strength of the argument for kept handles as `held_connections.py`'s docstring then put it ("nothing a reopen would check can change"). The owner allowed it only if it did not compromise security. Reading the code that would be skipped showed two things the argument does not cover. It also repairs: it sets SQLite's own `-wal` and `-shm` files private (a probe in a folder others may read showed 0o644 before the second connect and 0o600 after). And an open handle freezes only the name-to-file association, not permissions, owners, links or new files. The skip was not made; it would have been worth about 0.08 s a turn.
 
 **Rule.** Before proposing to skip, window or reuse a check, read all of the code that would no longer run and list what it does, repairs and creations included, not only what it verifies. Write down what the "it cannot change" argument actually covers, and probe the rest. Put that analysis in the question to the owner, and do not recommend an answer by analogy with an earlier decision.
 
-### A step's time on a worker thread is not its cost: record what the thread ran next to what passed (TASK-40608, 2026-11-27)
+## A step's time on a worker thread is not its cost: record what the thread ran next to what passed (TASK-40608, 2026-11-27)
 
 **Incident.** A file tool call spent 0.12 to 0.21 s before the tool's own code, and I set out to find the slow function. Recording every function's start and end gave a different slow function in each run: the agent thread's work before the tool's thread started took 127 ms in one run and 8 ms in the next; one `acquire_storage` took 52 ms. Adding each thread's processor cycles (`QueryThreadCycleTime` through `ctypes.PyDLL`, read at every recorded event) showed why: that `acquire_storage` had used 1.4 ms of processor and a root-authority check 0.4 ms of its 74 ms. The thread was waiting for the interpreter lock after a native call, behind the screen's thread or a collector pass. What was stable from run to run was the count of what each step does, not its time.
 
 **Rule.** For a step on a worker thread, record the processor time the thread ran next to the time that passed, and report them apart. A step that mostly waited is not made faster by doing less inside it; what it waits behind is the finding. Size the step itself by exact counts of what it does.
 
-### A recorder that allocates per event changes the collector it shares the process with (TASK-40608, 2026-11-27)
+## A recorder that allocates per event changes the collector it shares the process with (TASK-40608, 2026-11-27)
 
 **Incident.** I counted garbage-collector passes per turn in a run that also recorded 685,000 function events, one tuple each. Both turns showed exactly 691 young passes. The same journey with only the collector watcher on showed 306 and 308: more than half of the passes in the first run were caused by the recorder's own allocations.
 
 **Rule.** Measure the collector in a run that records nothing else. When two unrelated turns give the same count, suspect the instrument before the program.
 
-### A setting given to the wrong process shows nothing: find the process that runs the code first (TASK-40608, 2026-11-28)
+## A setting given to the wrong process shows nothing: find the process that runs the code first (TASK-40608, 2026-11-28)
 
-**Incident.** To learn why a Console turn ran at efficiency-core speed I gave the journey's process three scheduling requests in turn (High priority, power throttling off, performance-core CPU sets). None changed anything, and on 2026-11-23 I had already recorded that High priority "did not help". All four results were wrong tests: `private_profile_test` runs the test body in a child of the pytest process the runner starts, and a child inherits an affinity mask but not a priority class above Normal, not a power-throttling state and not CPU sets. The affinity run was the only one that had reached the app. Made inside the app's own process, two of the three requests halved the turn.
+**Incident.** To learn why a Console turn ran at efficiency-core speed I gave the journey's process three scheduling requests in turn (High priority, power throttling off, performance-core CPU sets). None changed anything, and on 2026-11-23 I had already recorded that High priority "did not help". (The table in ADR-126's 2026-11-28 note is from requests made in the right process, where the priority tried was Above Normal.) All four results were wrong tests: `private_profile_test` runs the test body in a child of the pytest process the runner starts, and a child inherits an affinity mask but not a priority class above Normal, not a power-throttling state and not CPU sets. The affinity run was the only one that had reached the app. Made inside the app's own process, two of the three requests halved the turn.
 
 **Rule.** Before testing a process-wide setting, find out which process runs the code under test, and confirm the setting from inside that process (here: the logical processor at each journey mark). A setting that "does nothing" has first to be shown to have arrived.
 
-### On a CPU with two kinds of core, know which kind ran the program before reading a timing (TASK-40608, 2026-11-28)
+## On a CPU with two kinds of core, know which kind ran the program before reading a timing (TASK-40608, 2026-11-28)
 
-**Incident.** A week of TASK-40608 timings on an i5-14500 under Windows 10 were compared as if the machine were one speed. Windows power-throttled the journey's process, and on that CPU throttled work runs on the efficiency cores: all 250 marks of two turns were on processors 12 to 19, and the same turns took 2.1 and 2.5 s once restricted to processors 0 to 11, against 4.4 and 5.5 s. The largest single factor in the turn's time was outside every profile I had taken, because a profile says where the time goes inside the program and not how fast the processor under it is.
+**Incident.** A week of TASK-40608 timings on an i5-14500 under Windows 10 were compared as if the machine were one speed. Windows power-throttled the journey's process, and on that CPU throttled work runs on the efficiency cores: all 250 marks of two turns were on processors 12 to 19, and the same turns took about 2.1 and 2.6 s once the process was on the performance cores, against 4.3 to 4.4 s and 4.9 to 5.8 s (the table in ADR-126's 2026-11-28 note). The largest single factor in the turn's time was outside every profile I had taken, because a profile says where the time goes inside the program and not how fast the processor under it is.
 
 **Rule.** On a mixed-core machine record the logical processor with the timing (`GetCurrentProcessorNumber` at each mark is enough), and try the run restricted to the fast cores once (an affinity mask is inherited by children). Do that before the first profile, not after the last.
 
-### The same test failing on both trees is not yet the same failure (TASK-40608, 2026-11-28)
+## The same test failing on both trees is not yet the same failure (TASK-40608, 2026-11-28)
 
 **Incident.** The comparison of 2026-11-27 matched failures by test id. `test_screen_leaks.py::test_departed_screens_are_collectable` failed on this branch with `PersonasScreen: 1/10 retained` and on clean `dev` with `WaitForScreenTimeout`, and was counted among the 689 failures "also on dev". This branch had that evening changed the very executor the test guards. The report sat unread for a day, until the same text appeared again after a rebase. It turned out not to be a leak (the screen was gone within 1.25 s), but that was found by measuring, a day late.
 
 **Rule.** "Also fails on the base" is a claim about the failure, not about the test's name. For every test that fails on both trees, compare what failed: the exception type and the assertion text. When they differ, the base has not reproduced this tree's failure, and the test goes on the list of things to explain.
 
-### A leak probe must not hold what it is looking for (TASK-40608, 2026-11-28)
+## A leak probe must not hold what it is looking for (TASK-40608, 2026-11-28)
 
 **Incident.** To learn what kept a departed screen alive I wrote a probe that listed the survivors and then collected forty more times over ten seconds to see whether the screen ever went away. It never did, and I reported a lasting pin. The probe's own loop, `for index, screen in alive:`, had left `screen` bound in the test's frame, and that variable was the pin. Rewritten to keep weak references only and to do every walk inside a helper function, the same probe showed the screen gone at the first or second collection.
 
 **Rule.** A probe for retention keeps weak references, dereferences them only inside a helper whose frame ends before the next measurement, and deletes every list of referrers it builds. Before believing "it never goes away", check that the probe's own frame is not among the referrers.
+
+## Two "one second" reuses on top of each other are two seconds (TASK-40608, 2026-11-28)
+
+**Incident.** The Windows file layer reuses a stat of a folder above a pinned folder for a second. The storage layer above it keeps "one checked stat per path" for a second too, and stamped each result with the time of its own call. For a folder above a pin that result could already be a second old, so a permission change there went unseen for up to two seconds, while the decision record and both code comments said one. Each layer's reuse had its own tests and each was correct alone; two reviewers found the sum by reading both layers.
+
+**Rule.** When a look is reused, find out what the look itself rests on. If the layer below may hand back an older answer, either make it look now for this caller or count its age into the bound. State the bound once, where the caller that relies on it will read it.
+
+## A switch that says "no window" has to reach every window (TASK-40608, 2026-11-28)
+
+**Incident.** `fresh_observation()` was written to give a gate a read with no reuse, and its docstring said "every evidence input". It turned off the reuse it was written next to. Seven other reused looks added over the following week read their own constants and ignored it, and four of them also survived the local pause that "discards every window". The gates that used it were safe only because the records they read happened to sit below a pinned folder.
+
+**Rule.** Give every reused look one function to ask ("is there a window for this thread now?") and one place that drops them all, and test both by listing the looks, not by testing the one that prompted the switch. A second, third and fourth reuse added later should fail a test until it asks.
+
+## A suite skipped on a platform says nothing about it, and its skip reason goes stale (TASK-40608, 2026-11-28)
+
+**Incident.** Two suites test evidence reuse and were skipped on Windows with the reason "evidence reuse is POSIX-only". This work turned reuse on for Windows and did not touch the skips, so the mechanism it enabled there had no test from those suites on the one platform it was built for. Run there for the first time, 17 of 87 tests failed, none through a product defect: eight need a POSIX mode bit, a symbolic link or a FIFO, two counted calls by code object where Windows serves two readers through one wrapper, three wrote a Windows path into a TOML basic string, and one expected an error where Windows hands the decision to the derivation. In the other direction, three tests of a rule that applied on every platform sat in a file that runs on Windows only.
+
+**Rule.** When a change makes a platform condition false, search for skips that quote it. Run the skipped suite before deciding it does not apply, and sort its failures into "cannot be made there" and "says something".
+
+## A geometry assertion in a harness without the app's stylesheet measures nothing (TASK-40608, 2026-11-28)
+
+**Incident.** A reviewer predicted that a running tool's elapsed time stays clipped past 10 s. My first test of it failed, as a failing test for a real bug should: `assert 100 == 101`. The 100 was the screen's width. The harness had not loaded the app's stylesheet, so the status was not as wide as its text and the test would have "failed" on a correct product too. With the stylesheet loaded it failed with `16 == 17`, the real defect.
+
+**Rule.** Before trusting a red test, read the numbers in its failure and ask whether they are the numbers the defect would produce. A test that fails for another reason will also pass for another reason.

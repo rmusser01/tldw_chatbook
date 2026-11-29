@@ -134,8 +134,8 @@ Status: **approved by the owner on 2026-11-21** ("Keep one spare").
 
 - Each process still serves exactly one request and exits. The one-shot rule, the pinned root, the job object or process group, the cleanup supervisor and the cleanup proof are unchanged and are applied to the taken process exactly as to a new one.
 - A spare is taken only when it was started with exactly this call's command and environment and is still running. Anything else starts a worker as before.
-- No spare is started before a first valid request for that environment has been dispatched, so a refused request still reaches no worker and starts none.
-- The spare is ended at interpreter exit, when storage pauses for a backup or restore (`storage_admission._pause_listeners`), and when a call needs another environment. If the app dies, the spare reads end-of-file and exits.
+- No spare is started before a worker for a first valid request for that environment has been taken or spawned (the start is requested then, before the request is written to that worker), so a refused request still reaches no worker and starts none.
+- The spare is ended at interpreter exit, when storage pauses for a backup or restore (`storage_admission._pause_listeners`), and when a call needs another environment (the environment is the same for every project folder unless `PATH` changed or has an entry inside one of them). If the app dies, the spare reads end-of-file and exits.
 - A test that replaces `subprocess.Popen` sees every spawn: no spare is started or taken through a replacement. `_SPARE_WORKERS = False` selects the per-call start.
 - The worker now times its exchange from the request's arrival, not from process start.
 
@@ -167,3 +167,9 @@ Status: **a defect fix, not yet reviewed by the owner.** It is its own commit an
 - [ADR-094](094-raw-and-virtual-cli-execution-boundaries.md)
 - [Microsoft SetCurrentDirectory](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setcurrentdirectory)
 - [Microsoft process inheritance](https://learn.microsoft.com/en-us/windows/win32/procthread/inheritance)
+
+## 2026-11-28 note (TASK-40608, review of the pull request): what a forked child must not keep
+
+- **POSIX.** The worker reads its request to end-of-file, and the app holds the write end of an idle worker's stdin for as long as it is idle. A child made by `fork` without `exec` (the ebook chapter matcher, a process pool) inherited that end, so the next tool call's worker saw no end-of-file until that child exited, and the call timed out. Before the idle worker existed the pipe was open only for the milliseconds of a call. An after-fork hook (`workspace_tool_executor._forget_spare_in_forked_child`) closes the child's copies of the three pipes and forgets the spare; it does not kill or wait for the worker, which belongs to the parent. A fork that lands while a worker is being spawned can still inherit that worker's pipes, as it always could during a call. Windows has no fork and its pipe ends are not inheritable.
+- A spare that cannot be started (no thread, a failed spawn) costs the call nothing and is tried again by the next call. The exit hook and the pause listener are registered before a spare can exist, each recorded only once it is in place.
+- Tested with stand-in processes, one rule each (`Tests/Tools/test_workspace_spare_worker.py`), and with real processes: the idle worker exits when the process that started it dies without running its exit hook. The POSIX fork test cannot run on the Windows machine this work was done on; CI runs it.
