@@ -3879,15 +3879,19 @@ class ConsoleCompactionPreflight:
             ),
         )
         try:
-            # TASK-33620.1.1: read the stop again right before the summary call,
-            # after the provider, auxiliary and hook awaits above: a stop that
-            # landed during them still holds it.
-            from tldw_chatbook.Chat.console_automatic_submission import (
-                emergency_stop_turn_refusal,
-            )
+            # TASK-33620.1.1: a manual compaction (compact_context_now) reads the
+            # stop again right before its summary call, after the provider,
+            # auxiliary and hook awaits above: a stop that landed during them
+            # still holds it. A send's fold does not: that send already passed
+            # the stop gate and is accepted, so refusing its fold here only
+            # wedged the turn (retained for recovery, reply pending).
+            if manual_action:
+                from tldw_chatbook.Chat.console_automatic_submission import (
+                    emergency_stop_turn_refusal,
+                )
 
-            if held := await emergency_stop_turn_refusal():
-                return provider_messages, blocked(held)
+                if held := await emergency_stop_turn_refusal():
+                    return provider_messages, blocked(held)
             transaction = await service.compact(
                 admission=admission,
                 branch_commit=branch_commit,
