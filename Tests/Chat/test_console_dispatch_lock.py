@@ -203,3 +203,116 @@ def test_an_in_memory_database_uses_a_process_local_registry(tmp_path) -> None:
     second.release_all()
     assert second.held_ids() == ()
     assert not (tmp_path / LOCK_DIRECTORY_NAME).exists()  # no files in memory
+
+
+# -- review round (2026-11-29): races, probes, fail-open --------------------
+
+
+def test_a_racer_that_locks_a_removed_file_retries_on_the_live_path(
+    tmp_path, monkeypatch
+) -> None:
+    """The holder releases (unlink-under-lock) between the racer's open and lock.
+
+    The racer then holds a lock on a file no longer at the path. Without the
+    post-lock inode re-check it would report the key held while a third
+    window creates a fresh file and takes the key too: two writers.
+    """
+    import portalocker
+
+    db = _db(tmp_path)
+    holder, racer, third = (ConsoleDispatchLocks(db) for _ in range(3))
+    assert holder.acquire(REPLY)
+    real_lock = portalocker.lock
+    raced: list[bool] = []
+
+    def lock_after_the_holder_lets_go(handle, flags):
+        # Only the racer's acquire opens for append ("a+b"); its first-use
+        # sweep probes the same file read-write ("r+b") and must not race.
+        if not raced and "a" in handle.mode and handle.name == str(_lock_path(tmp_path)):
+            raced.append(True)
+            holder.release(REPLY)  # removes the file the racer just opened
+        return real_lock(handle, flags)
+
+    monkeypatch.setattr(portalocker, "lock", lock_after_the_holder_lets_go)
+
+    assert racer.acquire(REPLY) is True
+    monkeypatch.setattr(portalocker, "lock", real_lock)
+
+    assert raced == [True]
+    assert _lock_path(tmp_path).exists()  # the racer's lock is on the live file
+    assert third.held_elsewhere(REPLY) is True
+    assert third.acquire(REPLY) is False
+    racer.release(REPLY)
+    assert _files(tmp_path) == []
+
+
+def test_a_stale_holder_never_removes_a_newer_holders_file(tmp_path) -> None:
+    """Someone deletes the file from outside; a new window takes the key.
+
+    The old holder's release must not unlink the new holder's file, or a
+    fourth window could create another and hold the key alongside it.
+    """
+    db = _db(tmp_path)
+    stale, newer, fourth = (ConsoleDispatchLocks(db) for _ in range(3))
+    assert stale.acquire(REPLY)
+    _lock_path(tmp_path).unlink()  # removed behind the holder's back
+    assert newer.acquire(REPLY) is True
+
+    stale.release(REPLY)
+
+    assert _lock_path(tmp_path).exists()
+    assert fourth.held_elsewhere(REPLY) is True
+    assert fourth.acquire(REPLY) is False
+    newer.release(REPLY)
+    assert _files(tmp_path) == []
+
+
+def test_a_probe_tries_once_and_never_sleeps(tmp_path, monkeypatch) -> None:
+    """The Console probes on the event loop (a 1 s poll, hydration, the sweep).
+
+    A held lock used to cost four attempts and three 10 ms sleeps per probe.
+    """
+    import time
+
+    import portalocker
+
+    db = _db(tmp_path)
+    holder, other = ConsoleDispatchLocks(db), ConsoleDispatchLocks(db)
+    assert holder.acquire(REPLY)
+    real_lock = portalocker.lock
+    attempts: list[int] = []
+    sleeps: list[float] = []
+    monkeypatch.setattr(
+        portalocker,
+        "lock",
+        lambda handle, flags: (attempts.append(1), real_lock(handle, flags))[1],
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+
+    assert other.held_elsewhere(REPLY) is True
+
+    assert (len(attempts), sleeps) == (1, [])
+    holder.release(REPLY)
+
+
+def test_failing_open_is_logged_once_with_the_exception_type_only(
+    tmp_path, monkeypatch
+) -> None:
+    """A broken mechanism still never refuses, but it is no longer silent."""
+    from loguru import logger
+
+    (tmp_path / LOCK_DIRECTORY_NAME).mkdir()
+    for key in (REPLY, "assistant-reply-2"):
+        _lock_path(tmp_path, key).mkdir()  # a directory where the file belongs
+    messages: list[str] = []
+    sink = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    try:
+        locks = ConsoleDispatchLocks(_db(tmp_path))
+        assert locks.acquire(REPLY) is True
+        assert locks.acquire("assistant-reply-2") is True
+    finally:
+        logger.remove(sink)
+
+    [line] = [m for m in messages if "Keyed liveness lock unavailable" in m]
+    assert "(IsADirectoryError)" in line or "(PermissionError)" in line
+    assert str(tmp_path) not in line and lock_file_name(REPLY) not in line

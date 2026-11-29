@@ -174,9 +174,10 @@ def _remove_locked(handle: BinaryIO, path: Path) -> None:
     """Remove ``path`` while ``handle`` holds its lock, then release it.
 
     POSIX removes the file before releasing the lock, so no other holder can
-    lock this file afterwards. Windows cannot delete an open file, so it
-    releases first and deletes best effort; a file another holder's probe holds
-    open stays, unlocked, for the next sweep.
+    lock this file afterwards. Windows (portalocker's ``msvcrt.locking``
+    locker) cannot delete an open file, so it releases first and deletes best
+    effort; a file another holder's probe holds open stays, unlocked, for the
+    next sweep.
     """
     if os.name != "nt" and _same_file(handle, path):
         try:
@@ -203,14 +204,19 @@ class KeyedLivenessLocks:
     left behind (a crash, or a Windows delete another holder's open probe
     refused). POSIX removes a file while still holding its lock, and an
     acquire re-checks that the file it locked is still the one at the path,
-    so a removal racing an acquire cannot leave two holders. Windows cannot
-    delete an open file, so it releases first and deletes best effort.
+    so a removal racing an acquire cannot leave two holders. On Windows
+    portalocker locks with ``msvcrt.locking`` (its default locker, not
+    ``LockFileEx``), and an open file cannot be deleted, so a release unlocks
+    first and deletes best effort.
 
     As ``acquire_profile_instance_lock`` does, a broken mechanism (an
     unsupported filesystem, permissions) never refuses: the caller is told it
-    holds the key, without an OS lock. A brief contention is retried, since
+    holds the key, without an OS lock, and the first such failure is logged
+    (exception type only). Only an acquire retries a brief contention, since
     another holder's probe or sweep holds a lock for microseconds and a real
-    holder for as long as its work.
+    holder for as long as its work. A probe tries once: it runs on the event
+    loop, and a probe that meets another's probe answers "held", which the
+    caller's next probe corrects.
 
     Args:
         directory: Where the lock files live, or ``None`` for an in-process
@@ -227,6 +233,7 @@ class KeyedLivenessLocks:
         self._held: dict[str, BinaryIO | None] = {}
         self._mutex = threading.RLock()
         self._swept = False
+        self._fail_open_logged = False
 
     @property
     def directory(self) -> Path | None:
@@ -269,7 +276,8 @@ class KeyedLivenessLocks:
                 try:
                     self._directory.mkdir(mode=0o700, exist_ok=True)
                     handle = open(path, "a+b")  # noqa: SIM115 -- held until release
-                except OSError:
+                except OSError as error:
+                    self._log_fail_open(error)
                     break
                 try:
                     portalocker.lock(handle, _KEYED_LOCK_FLAGS)
@@ -277,8 +285,9 @@ class KeyedLivenessLocks:
                     handle.close()
                     contended = True
                     continue
-                except Exception:  # noqa: BLE001 -- a broken mechanism fails open
+                except Exception as error:  # noqa: BLE001 -- a broken mechanism fails open
                     handle.close()
+                    self._log_fail_open(error)
                     break
                 contended = False
                 if _same_file(handle, path):
@@ -334,6 +343,16 @@ class KeyedLivenessLocks:
                 return holder is not None and holder is not self
             return self._probe(self._directory / keyed_lock_file_name(key))
 
+    def _log_fail_open(self, error: BaseException) -> None:
+        """Log, once per holder, that keys are held without an OS lock."""
+        if self._fail_open_logged:
+            return
+        self._fail_open_logged = True
+        logger.warning(
+            "Keyed liveness lock unavailable ({}); holding keys without an OS lock",
+            type(error).__name__,
+        )
+
     def _acquire_in_memory(self, key: str) -> bool:
         with _keyed_memory_mutex:
             try:
@@ -350,24 +369,21 @@ class KeyedLivenessLocks:
 
     @staticmethod
     def _probe(path: Path) -> bool:
-        for attempt in range(_KEYED_LOCK_ATTEMPTS):
-            if attempt:
-                time.sleep(_KEYED_LOCK_PAUSE_SECONDS)
-            try:
-                handle = open(path, "r+b")  # noqa: SIM115 -- closed below
-            except OSError:
-                return False
-            try:
-                portalocker.lock(handle, _KEYED_LOCK_FLAGS)
-            except portalocker.exceptions.AlreadyLocked:
-                handle.close()
-                continue
-            except Exception:  # noqa: BLE001 -- no liveness evidence: not held
-                handle.close()
-                return False
-            _remove_locked(handle, path)
+        """Whether another holder holds ``path``'s lock; one attempt, no wait."""
+        try:
+            handle = open(path, "r+b")  # noqa: SIM115 -- closed below
+        except OSError:
             return False
-        return True
+        try:
+            portalocker.lock(handle, _KEYED_LOCK_FLAGS)
+        except portalocker.exceptions.AlreadyLocked:
+            handle.close()
+            return True
+        except Exception:  # noqa: BLE001 -- no liveness evidence: not held
+            handle.close()
+            return False
+        _remove_locked(handle, path)
+        return False
 
     def _sweep_once(self) -> None:
         if self._swept or self._directory is None:
