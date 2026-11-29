@@ -1971,7 +1971,9 @@ _BUDGETS: dict[str, int] = {
     # TASK-38755, 2026-11-05 (same waiver): 4265 -> 4278 (+13). Fixed-region
     # lines refit on their own Resize when a child scrollbar narrows them.
     "tldw_chatbook/Widgets/Library/library_file_notes_git_panel.py": 4278,
-    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4174,
+    # 2026-11-29, TASK-41049 review r1 (owner rule 2026-10-04: raise by the
+    # change's own lines): the inspector answers for its Advanced payload: +8.
+    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4182,
     "tldw_chatbook/Dreams/track_service.py": 4061,
     # 2026-11-12, restack onto dev e0186fa10a (owner size waiver): dev's
     # 4,030 plus TASK-40132's +5 (the plugin registry owner), measured.

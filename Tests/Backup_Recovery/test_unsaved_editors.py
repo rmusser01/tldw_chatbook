@@ -1605,6 +1605,62 @@ async def test_ticked_models_count_until_added_shown_or_not(request, monkeypatch
         assert _checked(screen) == ()
 
 
+@pytest.mark.asyncio
+@private_profile_test
+async def test_mcp_advanced_payload_counts_only_once_edited(request):
+    """Picking a section or an action puts that action's template in the
+    payload; only text typed over a template is the user's."""
+    from textual.widgets import Select
+
+    from tldw_chatbook.UI.MCP_Modules.mcp_inspector import MCPInspector
+
+    class Service:
+        section = "overview"
+
+        async def load_section(self, section):
+            self.section = section
+            return {}
+
+        def available_actions(self):
+            if self.section == "overview":
+                return []
+            return [
+                {"name": name, "label": name, "payload_template": '{"a": "%s"}' % name}
+                for name in ("first", "second")
+            ]
+
+    host = _settings_host()
+    async with host.run_test(size=(211, 51)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "tools")
+        inspector = screen.query_one(MCPInspector)
+        await inspector._reveal_advanced()
+        inspector.set_service_context(
+            Service(), [("Overview", "overview"), ("Inventory", "inventory")]
+        )
+        await _settle(pilot)
+        assert _checked(screen) == ()
+        payload = screen.query_one("#mcp-adv-payload", TextArea)
+        for control, value, shown in (
+            ("section", "inventory", "first"),
+            ("action", "second", "second"),
+        ):
+            screen.query_one(f"#mcp-adv-{control}-select", Select).value = value
+            await pilot.pause()
+            await _settle(pilot)
+            assert payload.text == '{"a": "%s"}' % shown
+            assert _checked(screen) == (), control
+        payload.text = '{"a": "mine"}'
+        assert _checked(screen) == _UNSAVED
+        await pilot.pause()
+        assert _checked(screen) == _UNSAVED
+        screen.query_one("#mcp-adv-section-select", Select).value = "overview"
+        await pilot.pause()
+        await _settle(pilot)
+        assert payload.text == "{}"
+        assert _checked(screen) == ()
+
+
 # --- Settings panels that own their edits (TASK-41049) -------------------
 # SettingsScreen asks each for its own answer; nothing stages these edits.
 

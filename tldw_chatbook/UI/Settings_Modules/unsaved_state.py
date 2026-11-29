@@ -133,7 +133,8 @@ class Pane:
     """How a category's pane holds its edits; patterns match control ids."""
 
     #: The Changed handler stages it (or applies it at once): the screen's
-    #: drafts or the save in flight answer for it once that message arrived.
+    #: drafts, the save in flight or ``check`` answer for it once that message
+    #: arrived.
     staged: tuple[str, ...] = ()
     #: Read only when a button or Enter is pressed: compared with its build.
     form: tuple[str, ...] = ()
@@ -148,8 +149,6 @@ class Pane:
 
 #: The category search, on every pane.
 _SCREEN_VIEW = ("settings-category-search",)
-#: A form control the pane builds later than its region: what it opens with.
-_FORM_DEFAULTS = {"mcp-adv-payload": "{}"}
 
 
 def _overview_card(screen: SettingsScreen) -> bool:
@@ -230,6 +229,10 @@ def _capture_controls(screen: SettingsScreen) -> bool:
     )
 
 
+def _advanced_payload(screen: SettingsScreen) -> bool:
+    return screen.query_one("#mcp-hub-inspector").has_unsaved_payload()
+
+
 _C = SettingsCategoryId
 #: No category has an answer by default: one added without a row is unknown.
 PANES: dict[SettingsCategoryId, Pane] = {
@@ -291,8 +294,7 @@ PANES: dict[SettingsCategoryId, Pane] = {
         owners=("ProjectIndexBindingCard",),
     ),
     _C.TOOLS: Pane(
-        staged=("mcp-builtin-*",),
-        form=("mcp-adv-payload",),
+        staged=("mcp-builtin-*", "mcp-adv-payload"),
         view=(
             "mcp-rail-*",
             "mcp-tools-filter-*",
@@ -303,6 +305,7 @@ PANES: dict[SettingsCategoryId, Pane] = {
             "mcp-adv-action-select",
         ),
         owners=("#mcp-mode-canvas-tools",),
+        check=_advanced_payload,
     ),
     _C.PRIVACY_SECURITY: Pane(staged=("settings-canvas-*", "settings-raw-cli-permitted")),
     _C.NETWORK: Pane(staged=("settings-network-*",)),
@@ -475,9 +478,7 @@ def _form_changed(control: Widget) -> bool:
     from ..Screens.settings_screen import SettingsRegion
 
     [region, *_outer] = [n for n in control.ancestors if isinstance(n, SettingsRegion)]
-    if control.id in region.saved_values:
-        return value_of(control) != region.saved_values[control.id]
-    return value_of(control) != _FORM_DEFAULTS[control.id]
+    return value_of(control) != region.saved_values[control.id]
 
 
 def _pane_dirty(screen: SettingsScreen, pane: Pane) -> bool:
