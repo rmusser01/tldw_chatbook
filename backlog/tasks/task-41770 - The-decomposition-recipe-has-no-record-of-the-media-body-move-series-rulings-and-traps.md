@@ -1,8 +1,11 @@
 ---
 id: TASK-41770
 title: "The decomposition recipe has no record of the media body-move series' rulings and traps"
-status: To Do
+status: Done
+assignee:
+- '@claude'
 created_date: 2026-11-18 16:14
+updated_date: 2026-11-29 10:48
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -36,6 +39,24 @@ Its binding rulings and the traps it found live in two places only. One is the c
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The recipe has a section for the TASK-36952.3 series as landed, titled so it cannot be confused with §22's wave-7 media series: its rulings, its measured totals and the traps above, each with the slice that found it
-- [ ] #2 The section says which of these steps a future Phase A2 series must repeat
+- [x] #1 The recipe has a section for the TASK-36952.3 series as landed, titled so it cannot be confused with §22's wave-7 media series: its rulings, its measured totals and the traps above, each with the slice that found it
+- [x] #2 The section says which of these steps a future Phase A2 series must repeat
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Read the series' sources: the eight subtask files and their parent, and the coordinator's rulings, ledger and per-slice reports (outside the repository).
+2. Add §27 to `backlog/docs/library-decomposition-recipe.md`, titled so it cannot be read as §22's wave-7 series: the rulings, the measured totals, and each trap with the slice or rebase that found it (AC#1).
+3. Say which steps a future Phase A2 series must repeat (AC#2). Point the STATUS note at §27.
+4. Quote the owner only where the ledger records the owner's own words; mark paraphrases. Check every figure against a source, and that no email address or absolute home path is copied in.
+
+## Implementation Notes
+
+Docs only. `backlog/docs/library-decomposition-recipe.md` gains §27, "Phase A2, the media BODY moves (TASK-36952.3), as landed — not §22's wave-7 media series", and the STATUS note at the top points at it.
+
+- **AC#1.** §27 holds the rulings (R1 to R4, the retarget receiver, the controller-size rule), the measured totals and a per-slice table, and 13 numbered traps: the 12 in this task's description and one more, a dev hunk inside a body a slice had already moved (the third rebase). Each trap names the slice, review or rebase that found it. The per-slice totals of receiver-only edits (434) and in-assert sites (20) are sums of the eight reports' own counts.
+- **AC#2.** "What a future Phase A2 series must repeat" lists the steps in order, by trap number, and says what is not worth repeating.
+- **Sources.** The parent and the eight subtask files, plus the coordinator's rulings, ledger and per-slice reports, which are outside the repository. R1 to R4 are the coordinator's rulings and are labelled so. Owner decisions are quoted in the words the ledger records; the choice of option (a) for the second timing record is there only as a paraphrase and is marked as one. No email address or absolute home path was copied.
+- **Not in scope, linked:** §27 sends a row-open move to the probe rows §9 gained in TASK-41761.
+
+**Files.** `backlog/docs/library-decomposition-recipe.md`.

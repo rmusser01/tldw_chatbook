@@ -21,7 +21,10 @@ restatement of it.
 > reusable catalogues, and the phase-C handoff. **§26 is the phase-C MEDIA
 > graduation close** (2026-09-09) — the founding click-freeze, before and
 > after, for the first subsystem to graduate; read it if you are here to
-> graduate the next subsystem. If you are here to start a phase-C graduation,
+> graduate the next subsystem. **§27 is the later media BODY-move series**
+> (TASK-36952.3, 2026-11-18), which is not §22's wave-7 extraction; read it
+> if you are here to take Notes or Prompts bodies off the screen.
+> If you are here to start a phase-C graduation,
 > read §25's handoff and §26 first; if you are here to run a decomposition on
 > some other screen, read §3 (six census spellings, the bypass catalogue),
 > §7 (the four-rung disposition ladder) and §24 (evidence discipline), which
@@ -7605,3 +7608,210 @@ fresh** (notes has no row-geometry message, its own canvas-origin/deferred
 census must be taken from source, and its sync-storm shape differed from
 media's — notes' storm was a first-entry placeholder-layout collapse, not
 media's outgoing-canvas rebuild).
+
+## 27. Phase A2, the media BODY moves (TASK-36952.3), as landed — not §22's wave-7 media series
+
+§22 is the wave-7 extraction of 2026-09: it took 140 of 251 media candidates
+off the screen and left 111 exclusions behind. **This section is the later
+series that moved the excluded bodies**: TASK-36952.3, part of the
+architecture review's Phase A2 ("controllers without the screen",
+TASK-36952). Eight stacked slices, TASK-36952.3.1 to .3.8, merged on
+2026-11-18 as #3565, #3566, #3567, #3568, #3580, #3612, #3613 and #3614. The
+per-slice evidence is in those eight task files. This section holds what the
+next series needs.
+
+What differs from §1-§24's series:
+
+- The bodies were already classified as unmovable by §3 (unbound fakes,
+  instance patches, source censuses, membership checks), so every move
+  retargets tests in the same commit.
+- There is no state PR, controller PR and cleanup PR. Each slice moves its
+  bodies, removes the callbacks it makes dead, retargets the tests and
+  re-pins every ratchet in one commit; the blame-ignore line and the notes
+  follow in their own.
+- The slices are a stack: 3.N branches from 3.(N-1)'s reviewed head.
+
+### The rulings
+
+R1 to R4 are the series coordinator's, written down before 3.1 started and
+binding on every slice. They are not owner rulings; the owner's decisions are
+at the end. The coordinator's ledger, plan and reports are outside the
+repository, so this table is the only tracked copy besides the parent task's.
+
+| ruling | what it decides |
+|---|---|
+| **R1, asserts** | Inside an `assert`, only the receiver may change: `LibraryScreen.<m>(fake)` becomes `LibraryMediaController.<m>(fake)`, a `getsource` subject moves to the controller, `screen.<m>` becomes `screen._media_controller.<m>`. The proof is mechanical: undo each receiver substitution, and the changed def must be AST-equal to the base. Each slice lists its in-assert sites. |
+| **R2, body tokens** | A moved body is byte-for-byte except for an enumerated list of tokens, fixed in the plan: 4 `self in/not in <widget>.ancestors` checks (Form D) that resolve against the screen handle, 4 `LibraryScreen.<static>` calls, and 1 `self._media_controller` hop collapsed to `self`. rb3 added a tenth, another hop (below). Each Form-D site needs a test that goes red when the check is put back to the controller's `self`, because that shape fails silently: the check is simply False. |
+| **R3, the two names that differ** | `_sanitize_media_field` moves behind a static screen delegator, so the Prompts, Skills and Notes bindings keep working. `_toggle_library_media_reader_pane` stays on the screen: it is the reader-pane dispatcher for several subsystems. |
+| **R4, "no screen reference"** | Met by a typed host Protocol of framework services in place of `LibraryScreen`, with no callback to a media-named screen method. Shell, review-set, Notes and workspace callbacks are out of scope. |
+| **Retarget receiver** | `LibraryMediaController.<m>(fake)` counts as "retargeted to the media controller". |
+| **Controller size** | Each slice raises the controller's size row and lowers the screen's in the same commit, to the measured values. A pure move conserves lines, so a raised controller row is a re-pin, not a stall. |
+
+### Measured totals
+
+At 3.8's head against dev `45b1949ca3`, the base the stack sat on when it
+merged:
+
+| measure | before | after |
+|---|---|---|
+| media-named bodies on `LibraryScreen` | 143 | 1 (`_toggle_library_media_reader_pane`, R3) |
+| media-named callbacks in the controller's constructor | 44 | 0 |
+| `LibraryScreen` lines / methods | 38272 / 1379 | 32783 / 1287 |
+| `library_media_controller.py` modules row | 5313 | 11085 |
+| `_LIBRARY_INIT_LAMBDAS` | 416 | 397 |
+| `_LIBRARY_UNBOUND_TEST_CALLS` | 722 | 511 |
+
+| slice | bodies | delegators kept / pruned | callbacks removed | receiver-only test edits (in-assert) |
+|---|---|---|---|---|
+| 3.1 find, Escape label, viewer-back, Console handoff | 19 | 11 / 8 | 7 | 77 (12) |
+| 3.2 mutation interlock, delete, edit | 24 | 17 / 7 | 2 | 97 (1) |
+| 3.3 select mode, browse, type, take-note | 23 | 16 / 7 | 7 | 62 (3) |
+| 3.4 Trash | 19 | 11 / 8 | 6 | 44 (2) |
+| 3.5 analysis, bulk Analyze | 17 | 8 / 9 | 2 | 68 (0) |
+| 3.6 detail, reading progress, speaker rename | 16 | 8 / 8 | 8 | 43 (2) |
+| 3.7 return settlement, reader layout, review actions | 23 | 17 / 6 | 11 | 43 (0) |
+| 3.8 sanitizer, typed host, cleanup | 1 | 1 / 40 more from earlier slices and wave 7 | 1 | 0 |
+| **total** | **142** | | **44** | **434 (20)** |
+
+R2 tokens used: 1 in 3.1 (the planned hop), 1 in 3.3 (rb3's tenth), 4 in 3.4
+(the static calls, in two workers) and 4 in 3.7 (Form D). No other moved body
+differs from its base.
+
+**Timing (parent AC #4, 3.8 AC #5): not met, waived by the owner.** Two
+records, both in 3.8's notes. The second, whose rule was written down before
+it ran (n=12 per arm, base dev `45b1949ca3`), passed 11 of 13 rows. Two rows
+failed the modal rule, with both shapes present on both arms: teardown `media
+(switch-back)` and click `media (re-click same2)`. Every constant column held
+and every teardown median lay inside the base's range, though one moved
+against the head (`notes (re-click same)`, 49 to 82.5 ms).
+
+### The traps, and the slice that found each
+
+1. **The patch census covers every name a moved body CALLS that now resolves
+   on the controller, not only the moved names.** (3.1.) The plan's census
+   looked for patches of the 19 moved names and found one. A second patch,
+   `screen._library_media_editor_dirty = lambda: ""`, names nothing that
+   moved, but a moved body reads it. Left on the screen it is bypassed and
+   the test still passes; only making the stub return "dirty" showed it.
+2. **Build the A/B set from Pilot selectors and key presses as well as name
+   references.** (3.1.) `test_library_media_use_in_console_links*.py` drives
+   the moved handoff and names none of its bodies.
+3. **`RecoveryRequired` ids run under the private-profile marker on both
+   sides.** (3.1 review.) 419 of 3.1's 2,409 ids stopped at
+   `RecoveryRequired` on both arms, so a "same on both sides" A/B had not run
+   them. At least 50 drive moved paths.
+4. **Path-keyed source guards.** (3.1 review, 3.2.) A guard that reads
+   `library_screen.py` by `__file__` or path, or `getsource(<module>)`, or
+   attributes by frame file, stays green and checks nothing once its subject
+   moves: 3.1 took 11 of 21 anchors out of the screen-pump census in
+   `test_library_media_render_fixes.py`. Widen the guard to the controller's
+   file, and show it red on a violation planted THERE. 3.2 did the same for
+   the ADR-055 one-claim-site guard, whose regex then also counted the
+   controller's own docstring. A guard that is already red needs its failure
+   LIST compared, not its outcome (`lessons-testing-evidence.md`, 3.2's
+   entry).
+5. **Log-record name filters.** (3.2 review.)
+   `test_library_media_bulk_delete_real_db.py` kept records whose name ends
+   in `library_screen`. The moved warning came from the controller, and the
+   assert behind it was unreachable locally (trap 3), so only a probe showed
+   the break. Widen the filter; that is arrangement, not an assert edit.
+6. **Patched module globals.** (Coordinator, after 3.2; active in 3.4 and
+   3.5.) A test that patches a name on the `library_screen` MODULE misses a
+   moved body, which reads the controller module's global. 44 names were
+   patched that way; `_sync_library_canvas` (2 sites in 3.4) and
+   `chat_api_call`, `analysis_unavailable_reason` and
+   `resolve_ingest_analysis_provider` (17 sites in 3.5) had to follow the
+   bodies. Prove each patch still intercepts on every path that drives the
+   body.
+7. **Prune census: count the lambdas and attribute reads inside the screen's
+   OTHER controller constructors.** (3.3.) The plan marked
+   `_sync_library_media_browse_state` for pruning;
+   `LibraryMediaBrowseController(sync_view=lambda: self._sync_library_media_browse_state)`
+   keeps its delegator alive. 3.8 then found 40 delegators nothing reached,
+   so the census has to run again at the end, over `Docs/` as well.
+8. **A new binding can switch on a duck-typed seam for code that did NOT
+   move.** (3.3 review.) `canvas_sync` asks
+   `getattr(host, "_focus_library_list_entry_if_current", None)`. Binding
+   that name for a moved body turned the armed focus re-request on for 8
+   media syncs that were already on the controller. For every new binding,
+   grep the shared helpers for `getattr(..., "<name>"`, report each path it
+   switches on, and pin the effect.
+9. **A token inside a broad `except` fails as an ordinary failure.** (3.4.)
+   With the restore worker's summary token reverted, the `NameError` was
+   caught by the worker's own `except Exception` and shown as "Could not
+   restore". Only the real-database restore tests went red.
+10. **Form D needs its own red-first test per site.** (3.7.) Reverting sites
+    1 to 3 reddened existing tests. Reverting site 4 reddened nothing, so 3.7
+    added `test_failed_commit_restores_a_pre_focus_inside_the_screen`.
+11. **Varying probe rows.** (3.1, then 3.3.) Mounts, unmounts and nodes vary
+    within each arm on the development host. Swaps, recomposes and refreshes
+    must match on every run; the varying columns are judged by each row's
+    modal tuple at n=6, extended to n=12 when a mode splits and every shape
+    appears on both arms. A shape seen on one arm only is flagged. 3.8 showed
+    the limit of this: a modal rule at n=12 cannot tell a split from a small
+    shift, so write the judging rule down before the run
+    (`lessons-testing-evidence.md`, 3.8's entry).
+12. **Incoming dev tests.** (rb4, the fourth rebase.) Per-slice proofs see
+    only the defs a slice changed. Dev's TASK-40327 test called
+    `screen._toggle_library_media_find()`, which 3.1 had pruned; it raised
+    `AttributeError` on the stack, and rb3's 10-file A/B never ran that file.
+    After every rebase, census dev's added test lines since the stack's first
+    base for attribute and string reaches of moved names, and A/B the UNION
+    of the slices' file sets.
+13. **Dev edits a body after you moved it.** (rb3, the third rebase.) Map
+    each of dev's screen hunks to the method it sits in at the stack's old
+    base (ast), and port those inside a moved body into the controller copy.
+    rb3 mapped 15 hunks; one, TASK-40293's, sat in a body 3.3 had moved, and
+    porting it brought R2's tenth token.
+
+Two more from 3.7: editing a tree while its A/B arm runs fakes head-only
+`getsource` failures (`lessons-testing-evidence.md`), and a kept delegator
+must forward keyword arguments by keyword. The marker probe of trap 3 caught
+one that passed `focus_intent` positionally.
+
+### What a future Phase A2 series must repeat
+
+A series that takes Notes or Prompts bodies off the screen repeats these, in
+this order:
+
+1. **Before slice 1:** census the bodies left on the screen, and fix R1's and
+   R2's lists (every Form-D site, static call and hop) in the plan. A token
+   found later needs a ruling, not an edit.
+2. **Per slice, before the move:** the prune census (7), the patch census
+   (1), the module-globals census (6), the path-keyed guard and log-filter
+   sweeps (4, 5), and the duck-typed-seam grep for each new binding (8).
+3. **Per slice, with the move:** the byte-for-byte body proof, R1's AST proof
+   for every changed test def, a red-first test per Form-D site (10), a
+   red-first control per token inside a broad `except` (9), and every pin
+   re-measured in the same commit.
+4. **Per slice, after:** an A/B over name references AND Pilot drivers (2),
+   with the `RecoveryRequired` ids run under the marker on both arms (3); a
+   teardown-probe pair judged by 11's rule; and the row-open probe (§9) if
+   the slice moves anything on the row-open path.
+5. **After every rebase:** 12 and 13.
+6. **At the end:** the prune census again, the typed host (R4), and one
+   pre-registered timing comparison.
+
+Not worth repeating: the plan's first A/B sets (names only), and a timing
+criterion that asks for "identical row for row" on columns the base arm
+itself varies.
+
+### The owner's decisions
+
+Quoted as the coordinator's ledger records them; where it holds only a
+paraphrase, this says so.
+
+- **3.8's AC #5 after the second timing record (2026-11-18): "Waive, mark
+  Done".** The earlier choice of that record's shape, the same day, is
+  recorded only as a paraphrase: the owner chose option (a), an amended
+  criterion against dev `45b1949ca3` at n=12.
+- **Landing slices 3.1 to 3.4 while CI runners were starved (2026-11-15):
+  "Chain bypass".** The rest of the stack merged by the same owner-run
+  script; the ledger holds no separate quote for it.
+- **Stream TASK-36952's AC #1, after this series (2026-11-23): "Add a direct
+  test, then close (Recommended)"**, the wording of the option the owner
+  picked. TASK-36952.4 (#3740) is that test: it builds the controller on a
+  stand-in host.
+
+**What came after.** TASK-41757 (#3719) replaced the controller's remaining
+screen callbacks with typed protocols.
