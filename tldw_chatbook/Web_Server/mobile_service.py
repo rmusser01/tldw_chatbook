@@ -829,7 +829,7 @@ class MobileChatService:
           generation is below. The check is shared and never excludes here.
         - The task-16475 notice: the desktop toasts a provider swap under an
           unused chat. The phone has nowhere to show which provider a chat
-          uses yet (a filed follow-up), so the swap is logged instead.
+          uses yet (TASK-34100.5.3.2.8), so the swap is logged instead.
         """
         store = engine.store
         session = next((s for s in store.sessions() if s.id == session_id), None)
