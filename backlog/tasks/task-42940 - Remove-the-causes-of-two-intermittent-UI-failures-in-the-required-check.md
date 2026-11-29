@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-28 20:55'
-updated_date: '2026-11-28 23:42'
+updated_date: '2026-11-28 23:51'
 labels:
   - tests
   - flaky
@@ -67,7 +67,7 @@ The first commit on this branch recorded the dropped Click as CI's cause, from a
 - Picker file, final version: 40 of 40, 20 with 4 workers and 20 with 6.
 - Whole `test_console_response_rules.py`, 4 workers: 25 of 26. `[rebuild]` of `test_rule_phase_events_project_only_the_mounted_current_session` failed; run side by side it failed 3 of 4 times on unchanged dev and 3 of 4 here. An earlier run while a second run loaded the machine passed 22 of 26, the failures being TASK-39166's load-sensitive nodes. None of these runs a changed line.
 
-**One new way to fail.** The Library gives its source snapshot 5 s and replaces the Notes list when it overruns. The new wait covers that snapshot, so an overrun that starts as a picker closes now fails the picker wait, where dev's helper clicked first (one snapshot read held 6 s: both tests fail here and pass on dev). In the review's side-by-side run under 6 workers the same overrun also failed dev's file once, at its final tree check, while this branch's file passed 12 of 12 and dev's 8 of 12, three of its failures with CI's screen. Skipping the deadline workers did not remove the overrun failures there, so the wait stays.
+**One new way to fail.** The Library gives its source snapshot 5 s and replaces the Notes list when it overruns. The new wait covers that snapshot, so an overrun that starts as a picker closes now fails the picker wait, where dev's helper clicked first (one snapshot read held 6 s: both tests fail here and pass on dev). It has also happened with nothing forced: a separate, instrumented 6-worker run of this branch alone failed 2 of 12 tests this way, both at the picker wait. In principle any worker of the screen still running at 10 s would fail the wait too; only the snapshot has been seen to. In the review's side-by-side run under 6 workers the same overrun also failed dev's file once, at its final tree check, while this branch's file passed 12 of 12 and dev's 8 of 12, three of its failures with CI's screen. Skipping the deadline workers did not remove the overrun failures there, so the wait stays.
 
 **Seen, not changed.** In the running app the same two orderings can lose a user's click on a Notes list action; seen only under the test harness. `mounted_rules_console` still catches the retirement refusal around its own direct dispose. The folder-row click in the picker file's second test has the same shape; no failure of it is known. PR #3345 also rewrites `_open_picker`, so whichever merges second must keep this wait, and the `expected_position=` argument its `[pending-layout]` call passes.
 
