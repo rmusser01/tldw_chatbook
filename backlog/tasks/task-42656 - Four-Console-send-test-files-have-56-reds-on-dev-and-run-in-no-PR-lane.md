@@ -4,7 +4,7 @@ title: "Four Console send test files have 56 reds on dev and run in no PR lane"
 status: To Do
 assignee: []
 created_date: 2026-11-28 21:35
-updated_date: 2026-11-28 22:54
+updated_date: 2026-11-29 02:05
 labels:
 - follow-up
 - tests
@@ -37,7 +37,7 @@ The counts are from one run. `Tests/UI/test_console_prompt_queue.py`'s 4 is the 
 - `test_wired_queue_rejects_wrong_owner_before_draft_or_queue_mutation[busy]`, `[edit]` and `[race]`;
 - `test_dirty_queue_edit_vetoes_navigation_and_preserves_text`.
 
-Three of the 7 failed in all six runs (`freezes_view_source_filter[edit]`, `rejects_wrong_owner[busy]` and `dirty_queue_edit`); the other four are intermittent (`rejects_wrong_owner[edit]` and `[race]` 5 of 6, `freezes_view_source_filter[race]` 3, `[busy]` 2).
+Three of the 7 failed in all six runs (`freezes_view_source_filter[edit]`, `rejects_wrong_owner[busy]` and `dirty_queue_edit`); the other four are intermittent (`rejects_wrong_owner[edit]` and `[race]` 5 of 6, `freezes_view_source_filter[race]` 3, `[busy]` 2). A later run of that file on dev 9ab5622f3d (2026-11-29, `-n 4`, load 9) failed 8: those 7 and `test_navigation_confirmation_is_pure_and_preserves_manager_edit`, which is intermittent too.
 
 The sampled failures are of at least three kinds:
 - `AttributeError: 'ConsoleChatController' object has no attribute '_compose_local_provider_async'`: a test patches a method that no longer exists;

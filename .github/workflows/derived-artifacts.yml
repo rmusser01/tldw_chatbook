@@ -1307,8 +1307,12 @@ jobs:
       # it to about 26 at the median and 30 at the worst. Nor in
       # pr-fast-lane-admission-4 (22-33 of 35). This profile took 5.6-9.1
       # (median 7.5) over the same 28 runs. Serially with this step's flags at
-      # load 6-42: 710 passed in 672 s, the trace-recovery file (38 tests) 248 s
-      # of it and the nodes 5 s, so about 4-6 min more on CI, 10-15 of 35.
+      # head 6b1db25074: on macOS at load 6-42, 710 passed in 672 s, the
+      # trace-recovery file (38 tests) 248 s of it and the nodes 5 s; on
+      # ubuntu:24.04 (4 CPUs, python 3.12.3), 710 passed in 570.6 s. Completed
+      # CI runs took 1.40-1.46x such a container, so about 13-14 min a job with
+      # setup. The round 2 review fixes added six mounted tests to that file
+      # and six quick parameters to a node.
       - name: Run the sandboxed Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'sandboxed' }}
         run: |
@@ -1370,9 +1374,11 @@ jobs:
       # 2026-11-27. On ubuntu:24.04 with this job's install line and this
       # step's flags, serial: 241 passed in 521.2 s (the file 440.7 s of it;
       # alone, 182 passed in 524.0 s), so about 10.5-13 min a job on CI.
-      # TASK-33621.6 (round 29, 2026-11-28): the file's 39 Retry tests (199 s
-      # serially at load 5-10). With it this profile took 12.8-19.5 of 35 min
-      # over 28 CI runs, so about 16-24 with them.
+      # TASK-33621.6 (round 29, 2026-11-28): the file's Retry tests (39, 199 s
+      # serially on macOS at load 5-10; two more since). On ubuntu:24.04 (4
+      # CPUs, python 3.12.3, head 6b1db25074) this step took 777.6 s with them:
+      # 276 passed, and 4 failed in the registered-root file only, under that
+      # container's umask 002. At 1.40-1.46x that, about 18-20 min a job.
       - name: Run the restore Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'restore' }}
         run: |

@@ -1559,8 +1559,9 @@ def _redispatched_head_call(
     """The earlier failed first call whose rows a Retry reused (TASK-33621.6).
 
     The trace card's Retry answers in a later run of the same turn. That run
-    reuses the rows the turn's first call appended: the turn's own row (its
-    prompt mix-ins), its project-instruction rows, or both. The caller lets
+    reuses the rows the turn's first call appended: the turn's own transformed
+    row (``prompt_mixins``, or ``active_request`` after a chat dictionary or
+    another transform), its project-instruction rows, or both. The caller lets
     rows appended under the returned call name the earlier run; they still
     need that call's route and sequence 0 (ADR-337 amendment 2026-11-28).
 

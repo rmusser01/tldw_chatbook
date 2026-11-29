@@ -2186,6 +2186,11 @@ async def _retry_console(tmp_path, monkeypatch, shape, **kwargs):
     ) as app:
         if "mixins" in shape:
             select(app, monkeypatch, session_id=app.session.id)
+        if "dictionary" in shape:
+            # Applied once the chat is saved (turn 2).
+            app.controller._chat_dictionary_applier = lambda _chat, text, *_frozen: (
+                text.replace("Hello", "Howdy")
+            )
         yield app
 
 
@@ -2207,15 +2212,23 @@ def _fails(app, monkeypatch, nth):
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
-    ("shape", "turn"), [("agents_md", 1), ("agents_md", 2), ("mixins", 1)]
+    ("retried", "shape", "turn"),
+    [
+        *(
+            (retried, shape, turn)
+            for retried in _RETRIES
+            for shape, turn in (("agents_md", 1), ("agents_md", 2), ("mixins", 1))
+        ),
+        *(("one_card", shape, 2) for shape in ("dictionary", "agents_md+dictionary")),
+    ],
 )
-@pytest.mark.parametrize("retried", list(_RETRIES))
 async def test_a_recovered_retry_keeps_the_next_messages_captured(
     tmp_path, monkeypatch, retried, shape, turn
 ):
     """The Retry's run reuses the rows the failed first call appended: the
-    mix-in row, and the project-instruction rows of a chat with AGENTS.md and
-    no mix-in, where every later captured message was refused
+    turn's transformed row (a mix-in, a chat dictionary), and the
+    project-instruction rows of a chat with AGENTS.md and no mix-in, where
+    every later captured message was refused
     (``completed_tool_turn_lineage``)."""
     from Tests.UI.test_console_provider_error_copy import answer_http
 
@@ -2228,6 +2241,12 @@ async def test_a_recovered_retry_keeps_the_next_messages_captured(
             await _send(app, "Zero")
         await _send(app, "Hello")
         await _retry_the_card(app, cards)
+        if "dictionary" in shape:
+            with app.db.transaction() as cursor:
+                kinds = cursor.execute(
+                    "SELECT DISTINCT component_kind FROM console_trace_surface_nodes"
+                ).fetchall()
+            assert ("active_request",) in [tuple(kind) for kind in kinds]
         assert app.controller.run_state.status.value == (
             "failed" if retried == "failing_retry" else "completed"
         )
