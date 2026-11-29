@@ -53,6 +53,17 @@ def _unready_provider(monkeypatch) -> None:
     )
 
 
+def _run_settled(screen, *media_ids: str) -> bool:
+    """Whether the pressed run ended with an outcome for each of these ids.
+
+    "Not running" alone also holds before the press is handled (TASK-41772).
+    """
+    return (
+        screen._library_ingest_analyze_outcomes.keys() >= set(media_ids)
+        and screen._media_state.analyze_running is False
+    )
+
+
 # --- visibility gate (×2) -----------------------------------------------
 
 
@@ -190,7 +201,7 @@ async def test_analyze_skipped_run_paints_per_item_outcomes_on_their_own_rows(
 
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.analyze_running is False,
+            lambda: _run_settled(screen, "7", "9"),
             message="the run never settled",
         )
         await pilot.pause()
@@ -322,7 +333,7 @@ async def test_pressing_analyze_skipped_does_not_toggle_media_select_mode(
         await pilot.pause()
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.analyze_running is False,
+            lambda: _run_settled(screen, "7"),
             message="the run never settled",
         )
         assert screen._media_state.select_mode is False
@@ -384,7 +395,7 @@ async def test_press_over_a_mixed_set_auto_skips_already_analysed_and_notifies(
         await pilot.pause()
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.analyze_running is False,
+            lambda: _run_settled(screen, "7", "9"),
             message="the run never settled",
         )
         await pilot.pause()
@@ -485,7 +496,7 @@ async def test_analyze_outcome_reports_a_raised_exceptions_own_message(monkeypat
         await pilot.pause()
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.analyze_running is False,
+            lambda: _run_settled(screen, "7"),
             message="the run never settled",
         )
         await pilot.pause()
@@ -732,7 +743,7 @@ async def test_auto_skipped_ids_are_resolved_not_left_actionable_forever(
         await pilot.pause()
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.analyze_running is False,
+            lambda: _run_settled(screen, "7", "9"),
             message="the run never settled",
         )
         await pilot.pause()

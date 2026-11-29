@@ -141,10 +141,23 @@ Round 0's files also hold test functions that stop the same way but that no slic
 |---|---|---|
 | `test_automatic_entry_worker_...[skills-size0]` | stale 60x20 expectation | TASK-41774 |
 | `test_no_change_traversal_builds_no_preview_and_copies_no_content`, `test_image_item_traversal_wall_time_probe` | they released every detail fetch at once after the key presses, but the last row's fetch starts after the selection debounce, so nothing ever released it | wait for that fetch first (`_wait_for_detail_call`), as the t22207 sibling does |
-| `test_trash_status_fold_recaps_the_list_so_actions_stay_inside` | with no item open the Items pane takes the Reader's columns (task-32217), so at 235 the status is 132 wide and the 141-character copy fits two rows: nothing to fold | the copy is three times as long. TASK-34000.100 (open #3423) lists the same test |
+| `test_trash_status_fold_recaps_the_list_so_actions_stay_inside` | with no item open the Items pane takes the Reader's columns (task-32217), so at 235 the status is 132 wide and the 135-character copy (142 painted, with "· Retry") fits two rows: nothing to fold | the copy is three times as long. TASK-34000.100 (open #3423) lists the same test |
 | `test_contended_write_never_paints_a_success_receipt` | it held `transaction(immediate=True)` on the event loop's thread; storage admission is kept per thread and task, so the app's own config reads raised `RecoveryRequired('operation_provenance_invalid')` | the second instance holds the slot on its own thread (`_writer_slot_held`) |
 
-**Two more waits in `test_library_media_bulk_delete_real_db.py`.** Serial run 3 of the 63 failed `test_rail_media_count_returns_to_the_restored_total_after_undo` (`assert 1 == 0`, load 9-12): it waited for "no bulk delete in flight", which is also true before the Undo press is handled. `test_retry_paints_a_new_reason_every_time_the_refresh_fails` had the same shape ("not loading"). Both now wait for something only the handled press produces. With both presses planted 0.3 s late, the old waits failed both (the Undo one with the same assertion as run 3) and the new ones passed. A scan of the 63 found no third case.
+**Waits that held before the press was handled.** Serial run 3 of the 63 failed `test_rail_media_count_returns_to_the_restored_total_after_undo` (`assert 1 == 0`, load 9-12): it waited for "no bulk delete in flight", which is also true before the Undo press is handled. `test_retry_paints_a_new_reason_every_time_the_refresh_fails` had the same shape ("not loading"). Both now wait for something only the handled press produces. With both presses planted 0.3 s late, the old waits failed both (the Undo one with the same assertion as run 3) and the new ones passed.
+
+The first scan for more of these compared only adjacent statements, so it missed a press followed by one `pilot.pause()`. Review 1 found five in `test_library_ingest_analyze_skipped.py`: `..._paints_per_item_outcomes_on_their_own_rows`, `..._does_not_toggle_media_select_mode`, `..._over_a_mixed_set_auto_skips_already_analysed_and_notifies`, `..._reports_a_raised_exceptions_own_message` and `test_auto_skipped_ids_are_resolved_not_left_actionable_forever` waited for `analyze_running is False`. They now wait for the run's recorded outcomes as well (`_run_settled`). With the five presses dropped, all five go red ("the run never settled"); with the five presses 0.3 s late, the old waits failed four of the 14 tests (the fifth passed without its press) and the new file passes 14 of 14.
+
+**What the second scan covered.** All 84 cases with every `Button.press` planted 0.3 s late, and every `_wait_for_condition` and `_wait_for_selector` logged when it held on its first check within those 0.3 s. On the code before the fix it named those five waits and one helper, `_open_pending_viewer_return` (`test_library_media_return_settlement.py:702`, five tests); after it, only the helper, whose next line waits for the return settlement itself. It sees only presses made through `Button.press` and waits made through those two helpers.
+
+Nine of the 84 fail under that plant after the fix, and none is this shape:
+- five read after one `pilot.pause()` with no wait, so a late press can only fail them: `test_pressing_analyze_skipped_runs_the_worker_over_exactly_those_ids`, `test_press_over_an_entirely_already_analysed_set_notifies_and_runs_nothing`, `test_import_run_that_dies_with_the_screen_names_the_import_run`, `test_rows_still_open_while_the_page_sits_behind_the_stale_gate`, `test_media_type_filter_keeps_selected_id_in_step_with_the_canvas`. The first three are the rest of review 1's seven;
+- `test_resize_off_the_media_route_does_not_resolve_the_media_layout` is the same with two pauses;
+- in three the planted press or the next query meets a control that was replaced meanwhile: `test_clear_finished_prunes_the_stale_outcome_for_a_reused_media_id`, `test_bulk_delete_confirm_copy_wraps_in_the_real_items_pane_floor`, `test_media_trash_compact_pane_priority_survives_page_and_filter_refresh`.
+
+They are left as they are: `pilot.pause()` lets the widgets drain their queues, and all nine passed every unplanted run.
+
+**One more, seen under the same plant (load 24).** `test_rail_media_count_returns_to_the_restored_total_after_undo` read the rail's painted row at once and got `''` (`'Media (3)' in ''`): the row was between mounts. It passed in the other planted run with those reads, and in every unplanted one since the Undo fix. Its three painted reads now wait for the count (`_wait_for_painted_media_count`).
 
 **Negative controls** (temporary edits, reverted): without the re-cap call in `_update_status_fold`, the fold test goes red on `actions=... bottom 50 <= 49`; with `immediate=False` in the slot holder, the contended test goes red on `('local:media:2',) == ()`.
 
@@ -152,8 +165,8 @@ Round 0's files also hold test functions that stop the same way but that no slic
 
 The census gains 63 entries at the tail, one per function, and the floor goes from 2832 to 2895, the measured count. `test_automatic_entry_worker_composes_screen_once_and_routes_in_place` (18 cases, 35-41 s) is one entry, over the 30 s entry budget: its case ids come from a lambda, which the census checker refuses to list one by one. It sits on shard 25, the lightest.
 
-**Shard budget.** Replayed over nightly run 46130124918 (one run, all 42 UI logs), each new entry charged its slowest local time (203 s in all) and then 2.6 times that:
-- heaviest shard 16.7 pytest min before and after, under both charges (shard 20, +2 s of local time);
+**Shard budget.** Replayed over nightly run 46130124918 (one run, all 42 UI logs), each new entry charged its slowest time over the three serial runs (203 s in all; 231 s with the lane-venv run) and then 2.6 times that:
+- heaviest shard 16.7 pytest min before and after (shard 20, +2 s of local time), or 16.8 at 2.6 x 231 s;
 - shard 25 gains the most (5.8 to 6.6, or 8.0 at 2.6x); every other shard gains 0.0-0.4 min.
 
 Shards 4, 20, 26 and 32 are over the header's 13.0 min in that run without this change, so a re-deal is a separate decision.

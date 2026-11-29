@@ -409,6 +409,18 @@ def _painted_rail_media_count(host, screen) -> str:
     return " ".join(_painted_text(host, row.region).split())
 
 
+async def _wait_for_painted_media_count(host, screen, pilot, count: int) -> None:
+    """Wait until the rail paints this count; the row may be remounting."""
+    await _wait_for_condition(
+        pilot,
+        lambda: f"Media ({count})" in _painted_rail_media_count(host, screen),
+        message=lambda: (
+            f"The rail painted {_painted_rail_media_count(host, screen)!r}, "
+            f"not Media ({count})."
+        ),
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_rail_media_count_returns_to_the_restored_total_after_undo(tmp_path):
@@ -428,12 +440,12 @@ async def test_rail_media_count_returns_to_the_restored_total_after_undo(tmp_pat
             await _browse_media(screen, pilot)
             ids = screen_media_ids(screen)
             assert len(ids) == 3
-            assert "Media (3)" in _painted_rail_media_count(host, screen)
+            await _wait_for_painted_media_count(host, screen, pilot, 3)
 
             await _run_bulk_delete(screen, ids[:2])
             await pilot.pause()
             assert screen._media_state.delete_receipt_ids == ids[:2]
-            assert "Media (1)" in _painted_rail_media_count(host, screen)
+            await _wait_for_painted_media_count(host, screen, pilot, 1)
 
             screen.query_one("#library-media-bulk-delete-undo", Button).press()
             # The flag is also clear until the press is handled; only a
@@ -452,6 +464,6 @@ async def test_rail_media_count_returns_to_the_restored_total_after_undo(tmp_pat
             for media_id in ids[:2]:
                 assert _fresh_is_trash(db_path, _backing(media_id)) == 0
             # ...and the rail says so, without leaving the screen.
-            assert "Media (3)" in _painted_rail_media_count(host, screen)
+            await _wait_for_painted_media_count(host, screen, pilot, 3)
     finally:
         db.close_connection()
