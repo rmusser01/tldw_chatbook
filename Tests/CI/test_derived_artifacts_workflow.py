@@ -531,24 +531,26 @@ def _evaluate(expression: str, context: dict) -> object:
             return {"cancelled": False, "always": True}[token]
         return context.get(token)
 
-    def comparison():
-        left = primary()
-        while peek() in ("==", "!="):
-            operator, right = take(), primary()
-            left = equal(left, right) is (operator == "==")
-        return left
-
+    # GitHub's precedence, tightest first: `!`, then `==`/`!=`, `&&`, `||`. So
+    # `!a == b` is `(!a) == b` (review M8).
     def unary():
         if peek() == "!":
             take()
             return not truthy(unary())
-        return comparison()
+        return primary()
+
+    def comparison():
+        left = unary()
+        while peek() in ("==", "!="):
+            operator, right = take(), unary()
+            left = equal(left, right) is (operator == "==")
+        return left
 
     def both():
-        left = unary()
+        left = comparison()
         while peek() == "&&":
             take()
-            right = unary()
+            right = comparison()
             left = right if truthy(left) else left
         return left
 
@@ -629,6 +631,15 @@ def test_the_expression_reader_follows_github_semantics():
     assert _evaluate("x || 'fallback'", {}) == "fallback"
     assert _evaluate("inputs.pr != ''", {}) is False  # null equals '' as a number
     assert _evaluate("(a == 'true' || b == 'true') && c", {"b": "true", "c": "x"}) == "x"
+
+
+def test_not_binds_tighter_than_equality_as_in_github():
+    """Review M8: `!a == b` is `(!a) == b`, not `!(a == b)`."""
+    context = {"a": "", "b": "x"}
+    assert _evaluate("!a == b", context) is False  # true == 'x': 1 vs NaN
+    assert _evaluate("!(a == b)", context) is True
+    assert _evaluate("!a == b", {"a": "x", "b": False}) is True  # false == false
+    assert _evaluate("!a != b && !c", {"a": "", "b": "x", "c": ""}) is True
 
 
 def _pytest_step_targets() -> list[tuple[str, tuple[str, ...]]]:

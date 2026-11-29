@@ -160,8 +160,11 @@ planned activation record and the checklist for re-enabling it after a rollback.
    schedule/deduplication/retry, release SHA/tests/package dependencies,
    branch protection/admin enforcement and hosted runner selection.
    Enable `CI_TIERED_ENABLED=true` only after these checks pass. Verify normal
-   mapped-source PR selection, broad fallback and post-merge smoke; compare
-   measured wall time with the broad baseline. Clear the flag if cutover fails.
+   mapped-source PR selection; a former broad input staying light with its
+   `broad input` note, annotation and job summary; the UI lane on a UI-source
+   PR and not on others; `ci:full` selecting the full run; and post-merge
+   smoke. Compare measured wall time with the broad baseline. Clear the flag
+   if cutover fails.
 
 Clearing `CI_TIERED_ENABLED` restores broad dev PR gating and the former dev-push
 Library shell cadence. Existing runs keep their original selection. Keep nightly
