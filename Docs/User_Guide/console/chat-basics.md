@@ -100,9 +100,13 @@ button is disabled, with its reason, when the original request cannot be
 rebuilt exactly, because a retry rebuilds it from the saved messages alone. That
 is the case when the send used a response prefill (a pinned one or a one-shot
 `/prefill`), prompt mix-ins, Library evidence (staged, or found by Automatic
-Library search), or context a hook added, or when a skill, a chat dictionary or
-world info changed your message on its way out. Discard it and
-**Resend** your message instead, which uses the current settings. A retry that
+Library search), an `@file` reference, or context a hook added, or when a skill,
+a chat dictionary or world info changed your message on its way out. Discard it
+and **Resend** your message instead, which uses the current settings. **Retry
+response** stays enabled for any of these while Chatbook still holds the accepted
+request: until you close the chat or restart, it sends exactly that. If Chatbook
+cannot check how the message was sent, the retry says so and sends nothing; try
+it again. A retry that
 rebuilds the request is also refused, with a message, if the provider is not
 ready, the provider destination or the chat's Library access changed since the
 send, or the Automatic Library search it repeats fails. A retry streams

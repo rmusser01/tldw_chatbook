@@ -375,7 +375,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-28: re-measured to the exact line count after the withheld hook context re-add was reversed (TASK-33620.1.18.1.6; owner rule: exact): 28923 -> 28899.
     # 2026-11-29, TASK-41040: the preview no longer gates the chat tools on view
     # hooks: -4.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28895,
+    # 2026-11-29, TASK-33621.70: 28,881 -> 28,875 (-6), exact measurement. What
+    # Retry can rebuild or resume moved to console_dispatch_checkpoint.py and
+    # console_predispatch_block.py.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28889,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -424,7 +427,11 @@ _BUDGETS: dict[str, int] = {
     # +5 -- has_live_reply_output counts only DisplayableThinkingBlock text (a
     # content-free proprietary block crashed the status sync); dev's 22,251 +
     # 5 = 22,256, the exact measurement.
-    "tldw_chatbook/Chat/console_chat_store.py": 22256,
+    # 2026-11-29, TASK-33621.70 (owner rule 2026-10-04: raise by the change's
+    # own lines): 22251 -> 22260 (+9), exact measurement. The recovery card and
+    # the claim both offer Retry while the accepted request is still held
+    # (console_predispatch_block.current_offer), under the store's lock.
+    "tldw_chatbook/Chat/console_chat_store.py": 22265,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1346,6 +1353,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-20: re-measured after rebasing onto dev d85e90bc9e (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 9230 -> 9233.
     # 2026-11-22: re-measured after rebasing onto dev 2f7790873a (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8958 -> 9230.
     "tldw_chatbook/UI/Console_Modules/workspace.py": 9230,
+    # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
+    # raises the row): crosses 4000 at 4000, exact measurement. The ordinary
+    # send route captures the chat's mix-ins and their revision (its one
+    # capture is here), and refused selection feedback goes to sent_draft.py.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4000,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.

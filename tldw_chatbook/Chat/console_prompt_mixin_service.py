@@ -847,32 +847,6 @@ class ConsolePromptMixinService:
             raise MixinSnapshotUnavailableError("mixin_retry_unavailable")
         return result.snapshot
 
-    async def may_have_sent_mixins(
-        self, session_id: str, *, assistant_message_id: str
-    ) -> bool:
-        """Whether the reply's recorded attempt sent mix-ins, or may have.
-
-        Retry of an interrupted send rebuilds the saved rows without mix-ins
-        (TASK-33621.70). An unreadable record counts: nothing proves the send
-        had none.
-
-        Args:
-            session_id: The reply's session.
-            assistant_message_id: The reply's native message ID.
-
-        Returns:
-            False only when the record proves the send had no mix-ins.
-        """
-        from .console_prompt_mixins import MixinSnapshotUnavailableError
-
-        try:
-            snapshot = await self.retry_snapshot(
-                session_id, assistant_message_id=assistant_message_id
-            )
-        except MixinSnapshotUnavailableError:
-            return True
-        return bool(snapshot.items)
-
 
 @dataclass(frozen=True)
 class MixinPreferenceContribution:

@@ -4,10 +4,10 @@ The send goes out once, the provider answers HTTP 429, and the agent's
 in-place retry then cannot reserve its trace call, so it pauses on the
 "Trace capture blocked" card before anything else is sent. It also holds the
 ordinary send route's prompt mix-in tests (TASK-42655). Every test but the
-copy table's mounts the real ``ChatScreen`` with its real controller, store, agent loop, gateway,
-provider adapter and durable trace runtime on a file-backed database. Only
-the HTTP response is fake, and only the retry's reservation is made to fail,
-in one of the two ways it fails in the app:
+copy table's mounts the real ``ChatScreen`` with its real controller, store,
+agent loop, gateway, provider adapter and durable trace runtime on a
+file-backed database. Only the HTTP response is fake, and only the retry's
+reservation is made to fail, in one of the two ways it fails in the app:
 
 * ``unknown``: SQLite refuses the reservation transaction ("database is
   locked", reproduced live by holding a write lock across the retry). The
@@ -44,6 +44,7 @@ from Tests.UI.test_console_provider_error_copy import (
     real_provider_adapter,
 )
 from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_DISPATCH_UNREADABLE_REASON,
     CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
     ConsoleMessageRole,
     ConsoleRunStatus,
@@ -52,6 +53,7 @@ from tldw_chatbook.Chat.console_chat_models import (
 from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleDispatchCheckpointState,
 )
+from tldw_chatbook.Chat.console_prompt_queue import PromptQueueMode
 from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
 from tldw_chatbook.UI.Console_Modules.provider_continuation_recovery import (
@@ -416,6 +418,17 @@ def select_a_mixin(h, monkeypatch):
     return scope, scope.records[A.record_uuid]
 
 
+#: What a send can change on its way out, and its mark in the request.
+REQUEST_CHANGES = {
+    "mixin": "body A",
+    "mixin-ordinary-route": "body A",
+    "skill": "SKILL-BODY",
+    "chat-dictionary": "Name one shade",
+    "world-info": "WORLD-INFO",
+    "file-reference": "FILE-TEXT",
+}
+
+
 def _change_the_request(h, monkeypatch, how: str) -> None:
     """Make the next send change its rows on the way to the provider.
 
@@ -435,7 +448,7 @@ def _change_the_request(h, monkeypatch, how: str) -> None:
         h.controller._world_info_applier = lambda _chat, text, *_rest: (
             f"{text}\n\nWORLD-INFO"
         )
-    else:
+    elif how == "skill":
         apply = h.controller._apply_skill_substitution
 
         async def substituted(rows, *args, **kwargs):
@@ -447,26 +460,21 @@ def _change_the_request(h, monkeypatch, how: str) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("how", "marker"),
-    [
-        ("mixin", "body A"),
-        ("mixin-ordinary-route", "body A"),
-        ("skill", "SKILL-BODY"),
-        ("chat-dictionary", "Name one shade"),
-        ("world-info", "WORLD-INFO"),
-    ],
-)
+@pytest.mark.parametrize("how", list(REQUEST_CHANGES))
 async def test_retry_anyway_is_disabled_when_the_send_changed_its_rows(
-    tmp_path, monkeypatch, how, marker
+    tmp_path, monkeypatch, how
 ):
     """.70 (owner decision 2026-11-28): Retry is offered only for exact rebuilds.
 
     Retry rebuilds the saved rows alone, so it used to resend the turn without
-    its mix-ins, skill, chat dictionaries or world info. The button is now
-    disabled with its reason, for the never-sent card's Retry response too,
-    which a restart rebuilds the same way.
+    its mix-ins, skill, chat dictionaries, world info or ``@file``. The button
+    is now disabled with its reason, for the never-sent card's Retry response
+    too, which a restart rebuilds the same way.
     """
+    from tldw_chatbook.Tools.workspace_file_roots import run_file_sandbox
+
+    (tmp_path / "colors.txt").write_text("FILE-TEXT")
+    draft = f"{DRAFT} from @colors.txt" if how == "file-reference" else DRAFT
     async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
         posts: list[str] = []
         real_provider_adapter(h, monkeypatch)
@@ -480,8 +488,9 @@ async def test_retry_anyway_is_disabled_when_the_send_changed_its_rows(
         _change_the_request(h, monkeypatch, how)
         await h.pilot.pause(0.3)
         fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
-        await unknown_delivery(h)
-        assert marker in bodies[-1]
+        with run_file_sandbox(tmp_path):
+            await unknown_delivery(h, draft)
+        assert REQUEST_CHANGES[how] in bodies[-1]
         sent = len(posts)
 
         retry = h.console.query_one("#console-dispatch-recovery-retry_anyway", Button)
@@ -505,6 +514,99 @@ async def test_retry_anyway_is_disabled_when_the_send_changed_its_rows(
                 "SELECT reconstructability_json FROM console_dispatch_checkpoints"
             ).fetchone()[0]
         assert json.loads(saved_flags)["evidence_reconstructable"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("request_held", [True, False], ids=["held", "gone"])
+async def test_retry_response_resumes_the_request_the_app_still_holds(
+    tmp_path, monkeypatch, request_held
+):
+    """.70: Retry of a never-sent turn is exact while its request is held.
+
+    The turn was accepted and its dispatch failed to start, so nothing was
+    sent. The app still holds the request as it was accepted, mix-ins and all,
+    and Retry response sends that one. Once the request is gone (the chat was
+    closed, the app restarted) Retry would rebuild it, so it is disabled.
+    """
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        posts: list[str] = []
+        real_provider_adapter(h, monkeypatch)
+        answer_http(monkeypatch, [200], posts)
+        bodies = record_bodies(monkeypatch)
+        select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        repository = h.store.persistence.console_dispatch_repository
+        start = repository.cas_state
+        failures = [RuntimeError("dispatch did not start")]
+
+        def cas_state(*args, **kwargs):
+            if failures:
+                raise failures.pop()
+            return start(*args, **kwargs)
+
+        monkeypatch.setattr(repository, "cas_state", cas_state)
+        await unknown_delivery(h)
+        assert (posts, failures) == ([], [])
+        assert "Response accepted; waiting for dispatch." in visible_text(h)
+        recovery = h.store.dispatch_recovery_for_session(h.session.id)
+        if not request_held:
+            h.controller._retire_live_recovery_continuation(recovery)
+            await h.console._sync_native_console_chat_ui()
+            await h.pilot.pause(0.3)
+
+        retry = h.console.query_one("#console-dispatch-recovery-retry_response", Button)
+        assert retry.display and retry.disabled is not request_held, visible_text(h)
+        if not request_held:
+            assert str(retry.tooltip) == CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
+            result = await h.controller.retry_dispatch_recovery(h.session.id)
+            assert (result.accepted, result.visible_copy) == (
+                False,
+                CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
+            )
+            assert posts == []
+            return
+        retry.focus()
+        await h.pilot.pause(0.2)
+        await h.pilot.press("enter")
+        await _until_completed(h)
+
+        assert len(posts) == 1, posts
+        assert "body A" in bodies[0] and DRAFT in bodies[0]
+        assert _attempt_items(h) == [1]
+        assert h.store.dispatch_recovery_for_presentation(h.session.id) is None
+
+
+@pytest.mark.asyncio
+async def test_retry_anyway_can_be_tried_again_when_its_check_fails(
+    tmp_path, monkeypatch
+):
+    """.70: a record that cannot be read sends nothing and says to try again."""
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        posts: list[str] = []
+        real_provider_adapter(h, monkeypatch)
+        answer_http(monkeypatch, [429, 200], posts)
+        fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
+        await unknown_delivery(h)
+        h.session.prompt_mixin_attempts.clear()  # as after a restart
+        persistence = h.store.persistence
+        read = persistence.get_conversation_mixin_attempt
+
+        def locked(*_args, **_kwargs):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(persistence, "get_conversation_mixin_attempt", locked)
+        result = await h.controller.retry_dispatch_recovery(h.session.id)
+        assert (result.accepted, result.visible_copy) == (
+            False,
+            CONSOLE_DISPATCH_UNREADABLE_REASON,
+        )
+        assert "Try again" in result.visible_copy
+        assert len(posts) == 1, posts
+
+        monkeypatch.setattr(persistence, "get_conversation_mixin_attempt", read)
+        retried = await h.controller.retry_dispatch_recovery(h.session.id)
+        assert retried.accepted, retried.visible_copy
+        assert len(posts) == 2, posts
 
 
 @pytest.mark.asyncio
@@ -781,9 +883,9 @@ async def test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue(
     without its mix-ins. Here the mix-in is turned off after the prompt is
     queued: the drained prompt still sends the body it captured. The queue's
     admission publishes the layout it captured (the mix-in moved to ``after``
-    before the prompt was queued); the drain publishes nothing. A deferred
-    capture (cold skill trust) is the exception: its drain checks the chat's
-    mix-in choices, so nothing may change them, and no layout is published.
+    before the prompt was queued); the drain publishes nothing. With a cold
+    skill trust service the queued capture is deferred; its drain does not
+    require the mix-in choices the prompt already froze.
     """
     from tldw_chatbook.Chat.console_prompt_mixins import MixinPreferences
 
@@ -818,20 +920,19 @@ async def test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue(
                 what="the second send was not queued",
             )
             assert deferred[-1] is (trust == "cold")
-            if trust == "warm":
-                assert _layout(h) == (2, ["after"])
-                service = h.controller.prompt_mixin_service()
-                current = service.preferences(h.session.id)
-                service.replace_preferences(
-                    h.session.id,
-                    expected_revision=current.revision,
-                    value=MixinPreferences(
-                        entries=tuple(
-                            replace(row, enabled=False, placement="before")
-                            for row in current.entries
-                        )
-                    ),
-                )
+            assert _layout(h) == (2, ["after"])
+            service = h.controller.prompt_mixin_service()
+            current = service.preferences(h.session.id)
+            service.replace_preferences(
+                h.session.id,
+                expected_revision=current.revision,
+                value=MixinPreferences(
+                    entries=tuple(
+                        replace(row, enabled=False, placement="before")
+                        for row in current.entries
+                    )
+                ),
+            )
             chosen = _layout(h)
         finally:
             release.set()
@@ -1045,51 +1146,296 @@ def test_every_mixin_capture_refusal_reads_as_copy(error, code, copy):
     assert _preparation_refusal_detail(getattr(models, error)(code)) == copy
 
 
+FEEDBACK = "[Comment]\n> Blue.\nUse a warmer color"
+
+
+def _prompt_shelf(h, tmp_path, monkeypatch):
+    """Give the app its real Draft Shelf; return a reader of its rows."""
+    from tldw_chatbook.DB.Prompts_DB import PromptsDatabase
+    from tldw_chatbook.Prompt_Management.prompt_scope_service import (
+        LocalPromptService,
+        PromptScopeService,
+    )
+
+    database = PromptsDatabase(tmp_path / "prompts.sqlite", client_id="shelf")
+    shelf = PromptScopeService(
+        local_service=LocalPromptService(database), server_service=None
+    )
+    monkeypatch.setattr(h.console.app_instance, "prompt_scope_service", shelf)
+
+    def rows():
+        return [
+            row[0]
+            for row in database.get_connection()
+            .execute("SELECT content FROM LocalPromptDrafts ORDER BY rowid")
+            .fetchall()
+        ]
+
+    return shelf, rows
+
+
+async def _give_feedback(h, monkeypatch) -> None:
+    review = h.console._review_selection
+
+    async def comment(_action, _quote):
+        return "Use a warmer color"
+
+    monkeypatch.setattr(review, "_show_feedback_comment", comment)
+    await review._console_selection_feedback_flow("comment", "Blue.")
+    await h.pilot.pause(0.5)
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("held", ["empty-composer", "draft", "draft-and-full-shelf"])
-async def test_refused_review_feedback_keeps_its_text(tmp_path, monkeypatch, held):
+async def test_refused_review_feedback_becomes_the_empty_draft(tmp_path, monkeypatch):
     """TASK-42655: selection feedback is dispatched with no composer draft.
 
-    Its refusal said "draft kept" while the text was gone. The text goes into
-    an empty composer, and otherwise to the Draft Shelf with the composer's
-    draft left alone; a shelf that refuses it adds it to the chat's draft.
+    Its refusal said "draft kept" while the text was gone.
     """
     async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
         scope, _ = select_a_mixin(h, monkeypatch)
         await h.pilot.pause(0.3)
         scope.records.clear()
-        shelf: list[str] = []
-
-        def create_prompt_draft(content):
-            if held == "draft-and-full-shelf":
-                raise ValueError("Draft Shelf is full")
-            shelf.append(content)
-
-        scope.create_prompt_draft = create_prompt_draft
         real_provider_adapter(h, monkeypatch)
         posts: list[str] = []
         answer_http(monkeypatch, [200], posts)
         notices = _notices(h, monkeypatch)
-        composer = h.console._console_composer_or_none()
-        draft = "" if held == "empty-composer" else "My own draft"
-        composer.load_draft(draft)
-        review = h.console._review_selection
+        await _give_feedback(h, monkeypatch)
 
-        async def comment(_action, _quote):
-            return "Use a warmer color"
-
-        monkeypatch.setattr(review, "_show_feedback_comment", comment)
-        await review._console_selection_feedback_flow("comment", "Blue.")
-        await h.pilot.pause(0.5)
-
-        text = "[Comment]\n> Blue.\nUse a warmer color"
         assert "Mix-ins unavailable; draft kept." in notices, notices
-        if held == "draft":
-            assert shelf == [text]
-            assert composer.draft_text() == draft
-            assert any("Draft Shelf" in notice for notice in notices), notices
-        else:
-            assert shelf == []
-            kept = text if held == "empty-composer" else f"{draft}\n\n{text}"
-            assert composer.draft_text() == kept
+        assert h.console._console_composer_or_none().draft_text() == FEEDBACK
+        assert h.store.session_draft(h.session.id) == FEEDBACK
         _nothing_was_sent_or_saved(h, posts)
+
+
+@pytest.mark.asyncio
+async def test_review_feedback_the_queue_refuses_by_raising_keeps_its_text(
+    tmp_path, monkeypatch
+):
+    """TASK-42655: a queue refusal raises when no composer draft was captured.
+
+    Request changes and LGTM need a running reply, so they always queue. The
+    error lost the text and ended the app with ``WorkerFailed``.
+    """
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        release = threading.Event()
+        bodies = record_bodies(monkeypatch, hold=release)
+        notices = _notices(h, monkeypatch)
+        refused = "Original queued capture source is unavailable; send again. [/]"
+
+        async def queue_prompt(*_args, **_kwargs):
+            raise RuntimeError(refused)
+
+        try:
+            await _press_send(h, DRAFT)
+            await _until(
+                h.pilot,
+                lambda: len(bodies) == 1,
+                timeout=30.0,
+                what="the first send did not reach the provider",
+            )
+            monkeypatch.setattr(h.controller, "queue_prompt", queue_prompt)
+            await _give_feedback(h, monkeypatch)
+            assert refused in notices, notices
+            assert h.console._console_composer_or_none().draft_text() == FEEDBACK
+            assert not h.console._review_selection.selection_feedback_inflight
+        finally:
+            release.set()
+        await _until_completed(h)
+        assert len(posts) == 1, posts
+
+
+@pytest.mark.asyncio
+async def test_kept_feedback_never_splits_a_draft_or_saves_a_temporary_chat(
+    tmp_path, monkeypatch
+):
+    """TASK-42655: where refused text goes when the chat holds a draft."""
+    from tldw_chatbook.Prompt_Management import prompt_scope_service
+    from tldw_chatbook.UI.Console_Modules.sent_draft import _keep_refused_text
+
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        shelf, rows = _prompt_shelf(h, tmp_path, monkeypatch)
+        notices = _notices(h, monkeypatch)
+        copied: list[str] = []
+        monkeypatch.setattr(h.host, "copy_to_clipboard", copied.append)
+        composer = h.console._console_composer_or_none()
+        mine = "My own draft"
+        added = f"{mine}\n\n{FEEDBACK}"
+
+        async def keep(session_id=h.session.id):
+            await _keep_refused_text(h.console, FEEDBACK, session_id)
+            return composer.draft_text()
+
+        # A saved chat's draft is left alone; the text goes on the shelf.
+        composer.load_draft(mine)
+        assert await keep() == mine
+        assert rows() == [FEEDBACK]
+        assert "Draft Shelf" in notices[-1]
+
+        # A shelf that cannot take it: the text is added after the draft.
+        monkeypatch.setattr(prompt_scope_service, "PROMPT_DRAFT_SHELF_CAPACITY", 1)
+        composer.load_draft(mine)
+        composer.move_cursor_home()
+        assert await keep() == added
+        composer.load_draft(mine)
+        assert composer.select_all_draft()
+        assert await keep() == added
+        monkeypatch.setattr(h.console.app_instance, "prompt_scope_service", None)
+        composer.load_draft(mine)
+        assert await keep() == added
+        assert h.store.session_draft(h.session.id) == added
+        monkeypatch.setattr(h.console.app_instance, "prompt_scope_service", shelf)
+        monkeypatch.setattr(prompt_scope_service, "PROMPT_DRAFT_SHELF_CAPACITY", 100)
+
+        # A host command being typed takes nothing.
+        composer.load_draft("")
+        composer.focus()
+        await h.pilot.pause()
+        await h.pilot.press("exclamation_mark", "space", "l", "s")
+        assert composer._raw_cli_prefix_typed
+        assert await keep() == "! ls"
+        assert composer._raw_cli_prefix_typed
+        assert copied == [FEEDBACK]
+        assert "clipboard" in notices[-1]
+
+        # A hidden chat: its empty draft takes it, otherwise the shelf.
+        hidden = h.store.create_session(title="Hidden", activate=False)
+        await keep(hidden.id)
+        assert h.store.session_draft(hidden.id) == FEEDBACK
+        assert rows() == [FEEDBACK]
+        await keep(hidden.id)
+        assert h.store.session_draft(hidden.id) == FEEDBACK
+        assert rows() == [FEEDBACK, FEEDBACK]
+
+        # A temporary chat, shown or hidden, is never written to disk.
+        temporary = h.store.create_session(
+            title="Temporary", ephemeral=True, activate=False
+        )
+        h.store.set_session_draft(temporary.id, mine)
+        await keep(temporary.id)
+        assert h.store.session_draft(temporary.id) == added
+        monkeypatch.setattr(h.session, "ephemeral", True)
+        composer.load_draft(mine)
+        assert await keep() == added
+        # Nor is a chat closed meanwhile: whether it was temporary is gone.
+        await keep("closed-chat")
+        assert copied == [FEEDBACK, FEEDBACK]
+        assert rows() == [FEEDBACK, FEEDBACK]
+
+
+@pytest.mark.asyncio
+async def test_waiting_deferred_prompts_outlive_a_later_published_layout(
+    tmp_path, monkeypatch
+):
+    """ADR-286 rule 5: later mix-in changes are not a queued prompt's concern.
+
+    A prompt queued with a cold skill trust service is deferred, and its drain
+    checked the chat's mix-in revision. A later Send of the chat publishes the
+    layout it captured, which paused the queue with the prompt unsent.
+    """
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        _, source = select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        await _until(
+            h.pilot,
+            lambda: not _received_send_held(h),
+            timeout=30.0,
+            what="the emergency-stop arrival read did not land",
+        )
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        release = threading.Event()
+        bodies = record_bodies(monkeypatch, hold=release)
+        deferred = _captures(monkeypatch)
+        registry = h.controller.prompt_queue_registry
+        try:
+            with monkeypatch.context() as patch:
+                _ordinary_route(h, patch)
+                await _press_send(h, DRAFT)
+                await _until(
+                    h.pilot,
+                    lambda: len(bodies) == 1,
+                    timeout=30.0,
+                    what="the first send did not reach the provider",
+                )
+                _cold_skill_trust(h)
+                await _press_send(h, "Name another color")
+            await _until(
+                h.pilot,
+                lambda: registry.snapshot(h.session.id).total_count == 1,
+                timeout=10.0,
+                what="the second send was not queued",
+            )
+            assert deferred[-1] is True
+            source["prompt_definition"]["placement"] = "after"
+            await _press_send(h, "Name a third color")
+            await _until(
+                h.pilot,
+                lambda: registry.snapshot(h.session.id).total_count == 2,
+                timeout=10.0,
+                what="the third send was not queued",
+            )
+            assert _layout(h) == (2, ["after"])
+        finally:
+            release.set()
+        await _until(
+            h.pilot,
+            lambda: (
+                len(posts) == 3
+                and h.controller.run_state.status is ConsoleRunStatus.COMPLETED
+            ),
+            timeout=30.0,
+            what=f"the queue did not drain: {registry.snapshot(h.session.id)}",
+        )
+        assert "body A\\n\\nName another color" in bodies[1]
+        assert "Name a third color\\n\\nbody A" in bodies[2]
+
+
+@pytest.mark.asyncio
+async def test_a_deferred_prompt_is_not_drained_into_changed_settings(
+    tmp_path, monkeypatch
+):
+    """The control: a queued prompt still needs the chat it was captured in."""
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        _ordinary_route(h, monkeypatch)
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        release = threading.Event()
+        bodies = record_bodies(monkeypatch, hold=release)
+        registry = h.controller.prompt_queue_registry
+        try:
+            await _press_send(h, DRAFT)
+            await _until(
+                h.pilot,
+                lambda: len(bodies) == 1,
+                timeout=30.0,
+                what="the first send did not reach the provider",
+            )
+            _cold_skill_trust(h)
+            await _press_send(h, "Name another color")
+            await _until(
+                h.pilot,
+                lambda: registry.snapshot(h.session.id).total_count == 1,
+                timeout=10.0,
+                what="the second send was not queued",
+            )
+            settings = h.session.settings
+            h.store.replace_session_settings(
+                h.session.id, replace(settings, temperature=0.11)
+            )
+        finally:
+            release.set()
+        await _until(
+            h.pilot,
+            lambda: registry.snapshot(h.session.id).mode is PromptQueueMode.PAUSED,
+            timeout=30.0,
+            what=f"the queue was not paused: {registry.snapshot(h.session.id)}",
+        )
+        assert len(posts) == 1, posts
+        assert registry.snapshot(h.session.id).total_count == 1

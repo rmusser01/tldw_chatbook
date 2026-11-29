@@ -81,7 +81,6 @@ from tldw_chatbook.Chat.console_chat_models import (
     CONSOLE_CAP_REFUSAL_TITLE_LIMIT,
     CONSOLE_DEFAULT_MAX_PARALLEL_RUNS,
     CONSOLE_DISPATCH_DISCARDED_COPY,
-    CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
     CONSOLE_SESSION_CLOSE_RECOVERY_REFUSAL,
     CONSOLE_GLOBAL_WORKSPACE_ID,
     ConsoleChatMessage,
@@ -11565,13 +11564,15 @@ class ConsoleChatController:
                     frozen_authority=turn_context.library_authority,
                     resolved_destination=turn_context.resolved_destination,
                     reconstructability=send_reconstructability(
+                        preparation=preparation,
+                        echoed_user=echoed_user,
                         sent_messages=provider_messages,
                         saved_messages=trace_source_messages,
                         skill_bindings=skill_bindings,
                         mixins=turn_context.prompt_mixins.items,
                         prepared=prepared_continuation,
                         prefilled=prefill is not None or prefill_from_one_shot,
-                        preparation_id=preparation.preparation_id,
+                        hook_owner=hook_owner,
                     ),
                     runtime_active=True,
                 )
@@ -13765,7 +13766,10 @@ class ConsoleChatController:
             }
             else ConsoleDispatchRecoveryActionId.RETRY_RESPONSE
         )
-        from tldw_chatbook.Chat.console_predispatch_block import claim_offered_action
+        from tldw_chatbook.Chat.console_predispatch_block import (
+            claim_offered_action,
+            rebuild_refusal,
+        )
 
         # TASK-34100.5 review (F13): claim only what the presented card offers.
         claimed, refusal = claim_offered_action(self.store, session_id, recovery, action_id)
@@ -13793,10 +13797,10 @@ class ConsoleChatController:
                     session_id, claimed, result
                 )
                 return replace(result, queue_notice=notice)
-            if await self.prompt_mixin_service().may_have_sent_mixins(
-                session_id, assistant_message_id=claimed.assistant_message_id
+            if refusal := await rebuild_refusal(
+                self.prompt_mixin_service(), session_id, claimed
             ):
-                raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON)
+                raise _DispatchRecoveryRefusal(refusal)
             context = await self._resolve_dispatch_retry_context(session_id, claimed)
             thinking_block = self._thinking_persistence_preflight(
                 session_id=session_id,
@@ -13955,22 +13959,12 @@ class ConsoleChatController:
     ) -> bool:
         """Authenticate an accepted owner against its app-lifetime effect ledger."""
 
-        if recovery.kind is not ConsoleDispatchRecoveryKind.ACCEPTED:
+        from .console_predispatch_block import resumes_exactly
+
+        if not resumes_exactly(self.store, recovery):
             return False
         preparation_id = recovery.preparation_id
-        if preparation_id is None:
-            return False
         fingerprint = self.store.durable_acceptance_fingerprint_for(preparation_id)
-        if fingerprint is None:
-            # A process restart reconstructs from SQLite and has no live effect
-            # ledger. Its accepted owner follows the ordinary durable Retry path.
-            return False
-        effects = self.store.durable_postcommit_effects_for(
-            preparation_id,
-            fingerprint=fingerprint,
-        )
-        if effects is None or "checkpoint_transition" in effects.completed:
-            return False
         with self.store.durable_preparation_lock:
             continuation = self._durable_postcommit_continuations.get(preparation_id)
             if continuation is None:

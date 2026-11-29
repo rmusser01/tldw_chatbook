@@ -37,7 +37,10 @@ from dataclasses import replace
 from typing import Any
 
 from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_DISPATCH_UNREADABLE_REASON,
+    CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
     ConsoleDispatchRecoveryActionId,
+    ConsoleDispatchRecoveryKind,
     ConsoleDispatchRecoveryState,
 )
 
@@ -150,6 +153,93 @@ def presented_owner(
     return present_predispatch_block(recovery)
 
 
+def resumes_exactly(store: Any, recovery: ConsoleDispatchRecoveryState) -> bool:
+    """Whether Retry resumes the committed request instead of rebuilding it.
+
+    The app still holds an accepted turn whose dispatch was never started, and
+    its Retry sends that request as it was accepted, whatever the send changed
+    on the way (TASK-33621.70). Its effect ledger goes when the turn settles,
+    when its chat closes and on restart.
+
+    Args:
+        store: The Console chat store that owns the recovery.
+        recovery: The raw dispatch owner.
+
+    Returns:
+        True while the store holds the turn's unfinished effect ledger.
+    """
+    preparation_id = recovery.preparation_id
+    if recovery.kind is not ConsoleDispatchRecoveryKind.ACCEPTED or not preparation_id:
+        return False
+    with store.durable_preparation_lock:
+        fingerprint = store.durable_acceptance_fingerprint_for(preparation_id)
+        if fingerprint is None or store.durable_acceptance_retired(
+            preparation_id, fingerprint
+        ):
+            return False
+        effects = store.durable_postcommit_effects_for(
+            preparation_id, fingerprint=fingerprint
+        )
+    return effects is not None and "checkpoint_transition" not in effects.completed
+
+
+def current_offer(
+    store: Any, recovery: ConsoleDispatchRecoveryState
+) -> ConsoleDispatchRecoveryState:
+    """Return ``recovery`` with Retry offered as it can be honored now.
+
+    Args:
+        store: The Console chat store that owns the recovery.
+        recovery: The raw dispatch owner.
+
+    Returns:
+        The owner whose Retry response is enabled when it rebuilds the request
+        exactly or resumes the committed one; the same object when that is what
+        it already offers.
+    """
+    if recovery.in_flight or recovery.checkpoint is None or recovery.reconstructable:
+        return recovery
+    live = resumes_exactly(store, recovery)
+    reason = "" if live else CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
+    actions = tuple(
+        replace(action, enabled=live, disabled_reason=reason)
+        if action.action_id is ConsoleDispatchRecoveryActionId.RETRY_RESPONSE
+        else action
+        for action in recovery.actions
+    )
+    return recovery if actions == recovery.actions else replace(recovery, actions=actions)
+
+
+async def rebuild_refusal(
+    mixins: Any, session_id: str, recovery: ConsoleDispatchRecoveryState
+) -> str:
+    """Say why Retry may not rebuild an accepted send, or ``""`` when it may.
+
+    The checkpoint's flags decide. A checkpoint an earlier build saved may call
+    a send with prompt mix-ins rebuildable, so its recorded attempt is read too;
+    a read that fails sends nothing and can be tried again (TASK-33621.70).
+
+    Args:
+        mixins: The chat's prompt mix-in service.
+        session_id: The owner's session.
+        recovery: The claimed dispatch owner.
+
+    Returns:
+        The refusal shown to the user, or an empty string.
+    """
+    from tldw_chatbook.Chat.console_prompt_mixins import MixinSnapshotUnavailableError
+
+    if not recovery.reconstructable:
+        return CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
+    try:
+        snapshot = await mixins.retry_snapshot(
+            session_id, assistant_message_id=recovery.assistant_message_id
+        )
+    except MixinSnapshotUnavailableError:
+        return CONSOLE_DISPATCH_UNREADABLE_REASON
+    return CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON if snapshot.items else ""
+
+
 def claim_offered_action(
     store: Any,
     session_id: str,
@@ -171,6 +261,7 @@ def claim_offered_action(
         ``(claimed owner, "")``, or ``(None, why)`` where ``why`` is the
         presented action's disabled reason, else a generic refusal.
     """
+    recovery = current_offer(store, recovery)
     shown = presented_owner(recovery) or recovery
     action = next((a for a in shown.actions if a.action_id is action_id), None)
     claimed = (

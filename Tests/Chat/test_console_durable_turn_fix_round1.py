@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Barrier
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -53,6 +55,7 @@ from tldw_chatbook.Chat.console_turn_preparation import (
     ConsoleTurnPreparationState,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.Tools.workspace_file_roots import run_file_sandbox
 from tldw_chatbook.UI.Console_Modules import retrieval as retrieval_module
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.requires_cleanup]
@@ -457,24 +460,27 @@ async def test_explicit_frozen_evidence_makes_checkpoint_unreconstructable(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("hook", [False, True], ids=["plain", "hook-context"])
+@pytest.mark.parametrize(
+    "added", ["plain", "hook-context", "hook-rows", "hook-handoff", "file-reference"]
+)
 @pytest.mark.parametrize("ephemeral", [False, True], ids=["durable", "temporary"])
 async def test_frozen_nothing_staged_keeps_checkpoint_reconstructable(
     tmp_path,
     monkeypatch,
     owned_durable_controllers,
     ephemeral,
-    hook,
+    added,
 ) -> None:
     """TASK-33621.70: freezing "nothing staged" froze no evidence.
 
     Every composer send freezes its staged-evidence decision (TASK-34352).
     With nothing staged the request is rebuilt exactly, so neither the
     durable checkpoint nor a temporary chat's in-memory one may disable
-    Retry anyway the way staged evidence (above) does. Context a
-    UserPromptSubmit hook added is another matter: it reaches the provider
-    but is saved only as a system audit row the rebuild drops, so such a
-    send stays unreconstructable on both (the temporary chat's once missed).
+    Retry anyway the way staged evidence (above) does. What a hook adds is
+    another matter: the rebuild drops its context and its rows, and the rows a
+    pending handoff still holds are claimed only once the turn is accepted. So
+    is an ``@file``: the chat's live row keeps the typed text, which the
+    rebuild reads. Such a send stays unreconstructable on both.
     """
     state: dict[str, object] = {"launch": None, "released": []}
     retrieval = _real_retrieval_controller_for_launch(state)
@@ -514,19 +520,43 @@ async def test_frozen_nothing_staged_keeps_checkpoint_reconstructable(
         **_retrieval_evidence_owner(retrieval),
     )
     owned_durable_controllers(db, controller)
-    if hook:
 
-        async def hook_input(self, draft, session_id, hook_read=None):
+    async def hook_input(self, draft, session_id, hook_read=None):
+        if added == "hook-context":
             return SimpleNamespace(blocked=False, reason="", context="HOOK-CONTEXT")
+        return None
 
-        monkeypatch.setattr(
-            ConsoleChatController, "_legacy_submission_hook_input", hook_input
-        )
+    async def hook_rows(self, draft, origin, provider_messages=()):
+        return [{"role": "user", "content": "HOOK"}] if added == "hook-rows" else []
 
-    result = await controller.submit_draft("no evidence", session_id=session.id)
+    async def own_hooks(self, rows, session_id, turn_context=None):
+        if added == "hook-handoff":  # as a compaction hook leaves one
+            lifecycle = Mock(handoff_pending=True, wait=AsyncMock())
+            lifecycle.context.blocks.return_value = ()
+            lifecycle.claim_handoff.return_value = (
+                {"role": "user", "content": "HANDOFF"},
+            )
+            self._hooks_v2_submissions = {
+                asyncio.current_task(): (lifecycle, "scope", session_id)
+            }
+        return rows
+
+    for name, seam in (
+        ("_legacy_submission_hook_input", hook_input),
+        ("_submission_hook_input", hook_rows),
+        ("_apply_world_info", own_hooks),
+    ):
+        monkeypatch.setattr(ConsoleChatController, name, seam)
+    draft = "no evidence"
+    if added == "file-reference":
+        (tmp_path / "notes.txt").write_text("FILE-TEXT")
+        draft = "see @notes.txt"
+
+    with run_file_sandbox(tmp_path):
+        result = await controller.submit_draft(draft, session_id=session.id)
 
     assert result.accepted is True
-    assert captured == [not hook]
+    assert captured == [added == "plain"]
 
 
 @pytest.mark.asyncio

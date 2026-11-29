@@ -467,6 +467,10 @@ CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON = (
     "Retry is unavailable because the original request cannot be rebuilt exactly. "
     "Discard, then Resend the message."
 )
+CONSOLE_DISPATCH_UNREADABLE_REASON = (
+    "The original request could not be checked, so nothing was sent. Try again, "
+    "or Discard, then Resend the message."
+)
 CONSOLE_DISPATCH_IN_FLIGHT_REASON = "Recovery action is already in progress."
 CONSOLE_DISPATCH_DUPLICATE_WARNING = (
     "Retry anyway may send a duplicate request because delivery status is unknown."
@@ -578,6 +582,18 @@ class ConsoleDispatchRecoveryState:
         ):
             raise ValueError("recovery error_code is invalid")
 
+    @property
+    def reconstructable(self) -> bool:
+        """Whether a Retry rebuilds this owner's request exactly."""
+
+        truth = getattr(self.checkpoint, "reconstructability", None)
+        return bool(
+            truth is not None
+            and truth.attachments_reconstructable
+            and truth.evidence_reconstructable
+            and truth.prefill_reconstructable
+        )
+
     def with_in_flight(self, in_flight: bool) -> "ConsoleDispatchRecoveryState":
         """Return an exact action-disabled/enabled projection for one intent."""
 
@@ -594,16 +610,9 @@ class ConsoleDispatchRecoveryState:
             for action in self.actions
         )
         if not in_flight:
-            truth = getattr(self.checkpoint, "reconstructability", None)
-            reconstructable = bool(
-                truth is not None
-                and truth.attachments_reconstructable
-                and truth.evidence_reconstructable
-                and truth.prefill_reconstructable
-            )
             actions = _console_dispatch_actions(
                 self.kind,
-                reconstructable=reconstructable,
+                reconstructable=self.reconstructable,
                 in_flight=False,
             )
         return replace(self, actions=actions, in_flight=in_flight)

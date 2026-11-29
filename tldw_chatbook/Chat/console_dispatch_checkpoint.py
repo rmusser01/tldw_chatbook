@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import urlsplit
 
 from tldw_chatbook.Chat.message_metadata import AgentChatStartMetadata
@@ -165,13 +165,15 @@ class ConsoleDispatchReconstructability:
 
 def send_reconstructability(
     *,
+    preparation: Any,
+    echoed_user: Any,
     sent_messages: Sequence[Mapping[str, object]],
     saved_messages: Sequence[Mapping[str, object]],
     skill_bindings: Sequence[object],
     mixins: Sequence[object],
-    prepared: object | None,
+    prepared: Any | None,
     prefilled: bool,
-    preparation_id: str,
+    hook_owner: tuple[Any, ...] | None,
 ) -> ConsoleDispatchReconstructability:
     """Say what Retry can rebuild of one accepted send (TASK-33621.70).
 
@@ -179,9 +181,13 @@ def send_reconstructability(
     Anything the send changed on the way to the provider is lost, so it makes
     the request unreconstructable: prompt mix-ins, a skill, chat dictionaries,
     world info, Library evidence (staged, or found by Automatic search) and
-    hook context. A frozen "nothing staged" decision adds nothing.
+    hook context. So does an ``@file`` reference: the chat's live row keeps the
+    typed text, and only the request and the saved row hold the file. A frozen
+    "nothing staged" decision adds nothing.
 
     Args:
+        preparation: The accepted turn's preparation.
+        echoed_user: The turn's user row as the chat shows it.
         sent_messages: The request rows as accepted for dispatch.
         saved_messages: The saved rows those were built from.
         skill_bindings: Skills bound to the turn.
@@ -189,19 +195,23 @@ def send_reconstructability(
         prepared: The prepared send, whose ``staged_evidence`` is its carried
             evidence lease, or None.
         prefilled: Whether the send used a response prefill.
-        preparation_id: The send's preparation.
+        hook_owner: The submission's hook owner, whose lifecycle may still hold
+            rows for the turn to claim once it is accepted, or None.
 
     Returns:
         The checkpoint's reconstructability flags.
     """
+    lifecycle = hook_owner[0] if hook_owner else None
     return ConsoleDispatchReconstructability(
         attachments_reconstructable=True,
-        evidence_reconstructable=not skill_bindings
+        evidence_reconstructable=preparation.executed_draft == echoed_user.content
+        and not getattr(lifecycle, "handoff_pending", False)
+        and not skill_bindings
         and not mixins
         and getattr(prepared, "staged_evidence", None) is None
         and list(sent_messages) == list(saved_messages),
         prefill_reconstructable=not prefilled,
-        opaque_reference=f"opaque:{preparation_id}",
+        opaque_reference=f"opaque:{preparation.preparation_id}",
     )
 
 

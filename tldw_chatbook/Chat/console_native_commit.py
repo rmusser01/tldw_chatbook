@@ -728,13 +728,17 @@ async def _controller_accept_durable_turn(
         frozen_authority=turn_context.library_authority,
         resolved_destination=turn_context.resolved_destination,
         reconstructability=_source_controller.send_reconstructability(
+            preparation=preparation,
+            echoed_user=echoed_user,
             sent_messages=provider_messages,
             saved_messages=trace_source_messages,
             skill_bindings=skill_bindings,
             mixins=turn_context.prompt_mixins.items,
             prepared=prepared_continuation,
             prefilled=prefill is not None or prefill_from_one_shot,
-            preparation_id=preparation.preparation_id,
+            hook_owner=getattr(self, "_hooks_v2_submissions", {}).get(
+                asyncio.current_task()
+            ),
         ),
         contributions=contributions,
         continuation_receipt=self.prompt_queue_coordinator.continuation_receipt(

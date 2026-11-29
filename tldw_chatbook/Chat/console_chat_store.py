@@ -3464,10 +3464,16 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
     ) -> ConsoleDispatchRecoveryState | None:
         """Return only an owner that currently needs user recovery."""
 
-        recovery = self.dispatch_recovery_for_session(session_id)
-        if recovery is None or not recovery.recovery_needed:
-            return None
-        return recovery
+        from .console_predispatch_block import current_offer
+
+        with self._preparation_lock:
+            recovery = self.dispatch_recovery_for_session(session_id)
+            if recovery is None or not recovery.recovery_needed:
+                return None
+            # Keep one object per offer: the card compares it by identity.
+            offered = current_offer(self, recovery)
+            self._dispatch_recoveries_by_session[session_id] = offered
+            return offered
 
     def dispatch_recovery_blocks_submission(self, session_id: str | None) -> bool:
         """Return whether one UNRESOLVED source-local owner blocks the next send.
@@ -3658,10 +3664,13 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
 
         if not isinstance(action_id, ConsoleDispatchRecoveryActionId):
             raise TypeError("action_id must be a ConsoleDispatchRecoveryActionId")
+        from .console_predispatch_block import current_offer
+
         with self._preparation_lock:
             current = self._dispatch_recoveries_by_session.get(session_id)
             if current is None or current.in_flight or not current.recovery_needed:
                 return None
+            current = current_offer(self, current)
             action = next(
                 (item for item in current.actions if item.action_id is action_id),
                 None,
