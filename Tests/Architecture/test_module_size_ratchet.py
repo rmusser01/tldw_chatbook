@@ -414,7 +414,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-24, TASK-33621.30 (owner decision 2026-11-23, expand limits):
     # +9, a new send's durable owner replaces an inert checkpoint-free owner
     # instead of failing after its commit. Exact measurement: 22,251.
-    "tldw_chatbook/Chat/console_chat_store.py": 22251,
+    # 2026-11-28, owner decision 2026-10-04 (expand limits): TASK-34100.5.2.1
+    # +5 -- has_live_reply_output counts only DisplayableThinkingBlock text (a
+    # content-free proprietary block crashed the status sync); dev's 22,251 +
+    # 5 = 22,256, the exact measurement.
+    "tldw_chatbook/Chat/console_chat_store.py": 22256,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).

@@ -284,6 +284,7 @@ from tldw_chatbook.Provider_Contract.provider_continuation import (
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.Chat.rag_scope import RagScope, SessionScopeHolder, serialize_scope
 from tldw_chatbook.Provider_Contract.thinking_blocks import (
+    DisplayableThinkingBlock,
     ProprietaryThinkingBlock,
     ThinkingEnvelope,
     ThinkingHistoryPolicy,
@@ -12063,8 +12064,12 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                         chunk.strip()
                         for chunk in self._stream_chunks_by_message.get(message.id, ())
                     )
+                    # TASK-34100.5.2.1: only displayable reasoning is output.
+                    # A proprietary block is content-free (no ``text``), so
+                    # reading it here crashed the status sync mid-stream.
                     or any(
-                        block.text.strip()
+                        isinstance(block, DisplayableThinkingBlock)
+                        and block.text.strip()
                         for block in getattr(message.thinking, "blocks", ())
                     )
                 )
