@@ -579,7 +579,10 @@ class _BodyHandler(BaseHTTPRequestHandler):
 @contextmanager
 def _body_server(*replies: tuple[bytes, str]):
     server = _BodyServer(list(replies))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    # A short poll, so shutdown does not add half a second to every test.
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
     thread.start()
     try:
         yield server, f"http://127.0.0.1:{server.server_address[1]}/v1"
@@ -762,6 +765,64 @@ def test_every_cut_of_a_reply_reads_as_cut_short_and_no_whole_body_does() -> Non
         assert not _body_was_cut_short(unframed, whole), whole
     assert _body_was_cut_short(framed, b"")  # nothing arrived: cut off, framed or not
     assert _body_was_cut_short(framed, b" \r\n")
+
+
+# --- Code review (2026-11-28) -------------------------------------------------
+#
+# Item 1: the cut-short judgement runs on the send path, holding the GIL, on
+# every retry. A regex anchored at the end made it quadratic in a long bare
+# run (80k characters took 15.5 s and froze Textual). It must stay linear.
+
+_LONG_RUN = 200_000
+
+
+def _long_run_bodies() -> list:
+    return [
+        pytest.param(
+            json.dumps({"pad": "-" * _LONG_RUN, "n": 12345}).encode()[:-1],
+            True,
+            id="cut-after-a-long-run-in-a-string",
+        ),
+        pytest.param(
+            b"<html>" + b"a" * _LONG_RUN + b"</html>", False, id="whole-page-with-a-long-run"
+        ),
+        # A float, not an int: Python refuses ints past 4,300 digits even whole.
+        pytest.param(b'{"a": 1.' + b"7" * _LONG_RUN, True, id="cut-in-a-long-number"),
+    ]
+
+
+@pytest.mark.parametrize(("body", "cut_short"), _long_run_bodies())
+def test_a_long_bare_run_is_judged_in_linear_time(body: bytes, cut_short: bool) -> None:
+    import time
+
+    from requests.structures import CaseInsensitiveDict
+
+    from tldw_chatbook.LLM_Calls.hosted_chat import _body_was_cut_short
+
+    unframed = Mock(headers=CaseInsensitiveDict({"Content-Type": "application/json"}), raw=None)
+    started = time.perf_counter()
+    verdict = _body_was_cut_short(unframed, body)
+    elapsed = time.perf_counter() - started
+
+    assert verdict is cut_short
+    assert elapsed < 0.5, f"{len(body)} bytes took {elapsed:.2f} s"
+
+
+@pytest.mark.loopback_network
+@pytest.mark.parametrize("provider", _WRAPPERS)
+def test_a_cut_body_with_a_long_run_does_not_stall_the_send(provider: str) -> None:
+    import time
+
+    body = json.dumps({"pad": "-" * 60_000, "n": 1}).encode()[:-1]
+    with _body_server((body, "close")) as (server, base_url):
+        started = time.perf_counter()
+        with pytest.raises(ChatProviderError) as caught:
+            _send_to(provider, base_url)
+        elapsed = time.perf_counter() - started
+
+    _assert_cut_off(caught.value)
+    assert server.requests == 1
+    assert elapsed < 2.0, f"the send took {elapsed:.2f} s"
 
 
 # F4: the class is terminal for retry, but switching provider is the one

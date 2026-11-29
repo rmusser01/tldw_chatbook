@@ -1699,12 +1699,14 @@ def _best_effort_close(resource: object) -> None:
 
 
 #: One JSON string (group 1 is its closing quote, absent while it is still
-#: open where the text stops) or one bracket.
+#: open where the text stops) or one bracket. Linear: the string's two inner
+#: alternatives start on different characters, so nothing backtracks.
 _JSON_STRUCTURE_RE = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*(")?|[\[\]{}]', re.DOTALL)
-#: A ``\u`` escape cut before its four hex digits (its backslash not escaped).
-_OPEN_UNICODE_ESCAPE_RE = re.compile(r"(?<!\\)(?:\\\\)*\\u([0-9A-Fa-f]{0,3})\Z")
-#: The bare token (a number, ``true``, ``false`` or ``null``) the text stops in.
-_BARE_TAIL_RE = re.compile(r"[A-Za-z0-9.+\-]*\Z")
+#: Characters of a bare JSON token: a number, ``true``, ``false`` or ``null``.
+_BARE_TOKEN_CHARACTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.+-"
+)
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 
 
 def _body_was_cut_short(response: object, body: object) -> bool:
@@ -1744,6 +1746,8 @@ def _json_text_ends_early(text: str) -> bool:
     True only when an ending is found that makes ``text`` parse, so it is
     never true for a body that is whole but invalid (an HTML page, extra
     data after the object, a bracket that closes nothing).
+    Every step is linear in the text (code review, 2026-11-28: a regex
+    anchored at the end made it quadratic).
 
     Args:
         text: The decoded body.
@@ -1761,15 +1765,12 @@ def _json_text_ends_early(text: str) -> bool:
             if not closers or closers.pop() != token:
                 return False
         elif match.group(1) is None:  # a string still open where the text stops
-            escape = _OPEN_UNICODE_ESCAPE_RE.search(token)
-            if match.end() < len(text):  # the text stops after a lone backslash
-                ending = 'n"'
-            elif escape is not None:
-                ending = "0" * (4 - len(escape.group(1))) + '"'
-            else:
-                ending = '"'
+            ending = _open_string_ending(token, lone_backslash=match.end() < len(text))
     if ending is None:
-        bare = cast(re.Match[str], _BARE_TAIL_RE.search(text)).group()
+        start = len(text)
+        while start and text[start - 1] in _BARE_TOKEN_CHARACTERS:
+            start -= 1
+        bare = text[start:]
         ending = next(
             (
                 word[len(bare) :]
@@ -1788,6 +1789,31 @@ def _json_text_ends_early(text: str) -> bool:
             continue
         return True
     return False
+
+
+def _open_string_ending(token: str, *, lone_backslash: bool) -> str:
+    """The characters that close a JSON string the text stops inside.
+
+    Args:
+        token: The open string, from its opening quote.
+        lone_backslash: Whether the text stops after an unpaired backslash.
+
+    Returns:
+        A closing quote, after whatever finishes a cut escape.
+    """
+    if lone_backslash:
+        return 'n"'
+    digits = 0
+    while digits < 4 and digits < len(token) and token[-1 - digits] in _HEX_DIGITS:
+        digits += 1
+    head = len(token) - digits  # index just past the would-be ``u``
+    if digits < 4 and head >= 2 and token[head - 1] == "u":
+        slashes = 0
+        while slashes < head - 1 and token[head - 2 - slashes] == "\\":
+            slashes += 1
+        if slashes % 2:
+            return "0" * (4 - digits) + '"'  # a \u escape cut before its digits
+    return '"'
 
 
 def _transport_error(
