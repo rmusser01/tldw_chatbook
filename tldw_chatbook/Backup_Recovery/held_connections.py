@@ -97,7 +97,10 @@ def _close_held(connection: sqlite3.Connection, database: object | None) -> bool
         return _connection_closed(connection)
     registry = getattr(database, "_connection_quiescence", None)
     if registry is None:
-        # The store is gone: the handle still knows the registry it joined.
+        # The store is gone. A ChaChaNotes handle still knows the registry it
+        # joined. An AgentRuns or Workspace handle does not: its closed handle
+        # leaves its file's registry when that registry next prunes closed
+        # handles, at the next one registered.
         registry = getattr(connection, "_quiescence_registry", None)
     if registry is not None:
         registry.unregister(connection)
@@ -192,7 +195,16 @@ def retire_held_connections(database: object | None = None) -> bool:
     in the same coordinator-lock section as the idle test, and released after
     the close. An operation that starts there meanwhile is refused with
     ``core_connection_retiring`` instead of using a handle closed under it.
-    The native close itself stays off the coordinator lock.
+    The native close itself stays off the coordinator lock. No reservation is
+    taken while storage is paused: the pause already refuses every new
+    operation under the same lock, and with its own reason
+    (``storage_locally_paused``), which callers retry on.
+
+    An owner thread's own close of the same handle that overlaps this close
+    is refused for those few milliseconds (``participants.core_closing``
+    answers "not allowed" on a reserved thread), where before the reservation
+    the two closes ran unguarded. A caller that requires its close then
+    reports the store as not retired and can be asked again.
 
     Args:
         database: Limit the close to this store; None closes for every store.
@@ -232,7 +244,7 @@ def retire_held_connections(database: object | None = None) -> bool:
                         )
                     except sqlite3.ProgrammingError:
                         busy = False
-                    if not busy and retiring is not None:
+                    if not busy and retiring is not None and storage._pause is None:
                         retiring.add(thread)
                         reserved = retiring
                 if busy:
@@ -271,3 +283,15 @@ def held_connection_count() -> int:
     """Number of owned-call handles currently held open (diagnostics, tests)."""
     with _HELD_LOCK:
         return len(_held_connections)
+
+
+def any_held_connection() -> bool:
+    """Whether any owned-call handle is held, read without the lock.
+
+    For a caller on the event loop or the UI thread that is deciding whether
+    to hand a retire to another thread. ``_HELD_LOCK`` is held across native
+    closes, so waiting for it there is the wait the hand-off exists to avoid.
+    The answer may be a moment old: a handle held just after a False is
+    closed by its owner's next close, a pause or quit.
+    """
+    return bool(_held_connections)

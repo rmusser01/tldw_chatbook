@@ -132,11 +132,12 @@ def close_owned_runs_db(db: AgentRunsDB) -> None:
         db: The store to close; the caller must not use it afterwards.
     """
     from tldw_chatbook.Backup_Recovery.held_connections import (
-        held_connection_count,
+        any_held_connection,
         retire_held_connections,
     )
 
-    if held_connection_count():  # never on POSIX, where no handle is held
+    # Asked without the lock (this is the UI thread). Never on POSIX, where no handle is held.
+    if any_held_connection():
         try:
             threading.Thread(
                 target=retire_held_connections,

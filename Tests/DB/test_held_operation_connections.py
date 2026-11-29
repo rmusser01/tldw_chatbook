@@ -642,3 +642,127 @@ def test_the_project_index_still_proves_a_per_call_close(tmp_path, monkeypatch):
         executor.submit(operation).result(timeout=20)
     assert _closed(seen["connection"])
     assert held_connection_count() == 0
+
+
+@windows_only
+def test_a_handle_whose_thread_is_already_retiring_is_left_open(tmp_path):
+    """The fifth busy rule: an owner's own close holds the reservation, so the handle is not ours to close."""
+    db = WorkspaceDB(tmp_path / "retiring.sqlite", "retiring")
+    db.close()
+    seen = {}
+
+    def call():
+        with operation_owned_connection(db):
+            seen["connection"] = db._held_connection()
+            seen["thread"] = threading.current_thread()
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(call).result(timeout=20)
+            retiring = db._maintenance_participant.retiring_threads
+            with storage._lock:
+                retiring.add(seen["thread"])
+            try:
+                assert retire_held_connections(db) is False
+                assert not _closed(seen["connection"]), "a handle its own thread is closing was closed"
+                assert held_connection_count() == 1
+                with storage._lock:
+                    assert seen["thread"] in retiring, "another close's reservation was released"
+            finally:
+                with storage._changed:
+                    retiring.discard(seen["thread"])
+                    storage._changed.notify_all()
+            assert retire_held_connections(db) is True
+            assert _closed(seen["connection"])
+    finally:
+        _close(db)
+
+
+@windows_only
+def test_no_reservation_is_taken_while_storage_is_paused(tmp_path, monkeypatch):
+    """A pause refuses new operations itself, with the reason callers retry on."""
+    import time
+
+    db = WorkspaceDB(tmp_path / "paused.sqlite", "paused")
+    db.close()
+    seen, observed = {}, {}
+
+    def call():
+        with operation_owned_connection(db):
+            seen["connection"] = db._held_connection()
+            seen["thread"] = threading.current_thread()
+
+    real_close = held_connections._close_held
+
+    def closing(connection, owner):
+        with storage._lock:
+            observed["reserved"] = seen["thread"] in owner._maintenance_participant.retiring_threads
+        return real_close(connection, owner)
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(call).result(timeout=20)
+            pause = storage._begin_local_pause()
+            try:
+                monkeypatch.setattr(held_connections, "_close_held", closing)
+                assert retire_held_connections(db) is True
+                monkeypatch.setattr(held_connections, "_close_held", real_close)
+                assert observed == {"reserved": False}
+                assert _closed(seen["connection"])
+                assert pause.drain(time.monotonic() + 5)
+            finally:
+                pause.resume()
+    finally:
+        _close(db)
+
+
+def test_a_handle_whose_store_is_gone_leaves_the_registry_it_joined():
+    """The fallback of ``_close_held``: only a handle that carries its registry can leave it."""
+
+    class Registry:
+        def __init__(self):
+            self.left = []
+
+        def unregister(self, connection):
+            self.left.append(connection)
+
+    class Joined(sqlite3.Connection):
+        _quiescence_registry = None
+
+    registry = Registry()
+    joined = sqlite3.connect(":memory:", factory=Joined)
+    joined._quiescence_registry = registry
+    assert held_connections._close_held(joined, None) is True
+    assert registry.left == [joined] and _closed(joined)
+
+    plain = sqlite3.connect(":memory:")
+    assert held_connections._close_held(plain, None) is True
+    assert _closed(plain) and registry.left == [joined]
+
+
+def test_asking_whether_a_handle_is_held_never_waits_for_a_retire():
+    """The event loop and the UI thread ask before handing a retire to a thread."""
+    import inspect
+
+    from tldw_chatbook.Chat import console_activity_receipts
+    from tldw_chatbook.Widgets import settings_agents_panel
+
+    holding, release = threading.Event(), threading.Event()
+
+    def hold_the_lock():
+        with held_connections._HELD_LOCK:
+            holding.set()
+            release.wait(30)
+
+    holder = threading.Thread(target=hold_the_lock, name="test-held-lock", daemon=True)
+    holder.start()
+    try:
+        assert holding.wait(20)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            assert executor.submit(held_connections.any_held_connection).result(timeout=10) is False
+    finally:
+        release.set()
+        holder.join(20)
+    for module in (console_activity_receipts, settings_agents_panel):
+        source = inspect.getsource(module)
+        assert "any_held_connection" in source and "held_connection_count" not in source, module.__name__

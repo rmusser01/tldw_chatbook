@@ -1251,9 +1251,14 @@ def test_a_model_file_rewritten_while_it_is_hashed_is_refused(tmp_path, monkeypa
     On Windows no field of a path stat moves for it (the path's change time
     there is the creation time). The handle's change time does.
     """
+    import time
+
     from tldw_chatbook.LLM_Management import snapshot_admission
 
     model = _write(tmp_path / "model.gguf", b"model bytes")
+    # Longer than any clock tick (up to 15.6 ms on Windows, 4 ms on Linux), so
+    # the rewrite below is stamped later than the creation.
+    time.sleep(0.05)
     real_sha256 = hashlib.sha256
 
     class RewritingDigest:
@@ -1322,9 +1327,12 @@ def test_a_key_file_replaced_before_it_is_opened_is_refused(tmp_path, monkeypatc
 
 
 def test_a_key_file_rewritten_while_it_is_read_is_refused(tmp_path, monkeypatch) -> None:
+    import time
+
     from tldw_chatbook.LLM_Management import snapshot_admission
 
     key = _write(tmp_path / "key.txt", b"secret-key")
+    time.sleep(0.05)  # longer than any clock tick: see the model-file case above
     real_fdopen = snapshot_admission.os.fdopen
     rewritten: list[int] = []
 

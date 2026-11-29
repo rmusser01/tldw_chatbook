@@ -367,6 +367,11 @@ def test_a_same_size_rewrite_with_its_modified_time_put_back_is_read_again(
     reads = _count_reads(owner, monkeypatch)
     assert len(_settle_tool_calls(owner, reads)) == 1
 
+    import time
+
+    # Longer than any clock tick, so the rewrite is stamped later than the
+    # file's last change.
+    time.sleep(0.05)
     before = os.stat(hook_file)
     text = hook_file.read_text()
     assert text.count("timeout_s = 5") == 1
@@ -439,6 +444,9 @@ def test_without_the_reuse_every_tool_call_reads_in_full_and_keeps_nothing(
 ):
     """The POSIX rule: a tool call neither reuses a read nor keeps one.
 
+    A Console visit keeps its read on every platform, so the read a tool call
+    must not use is there to be used.
+
     Args:
         hook_file: The private profile's config with one hook defined.
         monkeypatch: Counts the owner's full reads with the reuse off.
@@ -449,14 +457,24 @@ def test_without_the_reuse_every_tool_call_reads_in_full_and_keeps_nothing(
     assert _approve(owner).ready
     reads = _count_reads(owner, monkeypatch)
     monkeypatch.setattr(hook_permissions, "_TOOL_CALL_REUSE", False)
-    with owner._cache_lock:
-        owner._visit_reuse = None
+    _settle(owner, reads)
+    kept = owner._visit_reuse
+    assert kept is not None, "the control: a visit kept its read"
+    stamps: list[int] = []
+    real_stamp = owner._visit_stamp
+
+    def counted_stamp(*args, **kwargs):
+        stamps.append(1)
+        return real_stamp(*args, **kwargs)
+
+    monkeypatch.setattr(owner, "_visit_stamp", counted_stamp)
     for event in ("PostToolUse", "PreToolUse", "UserPromptSubmit"):
         for _ in range(3):
             count = len(reads)
             owner.targets(event, None)
             assert len(reads) == count + 1, f"{event} did not run exactly one full read"
-    assert owner._visit_reuse is None, "a tool call kept its read for reuse"
+    assert stamps == [], "a tool call took a stamp of the files"
+    assert owner._visit_reuse is kept, "a tool call replaced the read a visit kept"
 
 
 def test_a_sealed_hook_is_not_served_from_a_warm_visit(hook_file, monkeypatch):

@@ -20,14 +20,14 @@ async def retire_agent_runs_db(database: Any) -> bool:
     try:
         if stock:
             from ..Backup_Recovery.held_connections import (
-                held_connection_count,
+                any_held_connection,
                 retire_held_connections,
             )
 
             # Idle owned-call handles (Windows). Off the event loop like the
             # close below: a native close can checkpoint. One still in use
             # stays open and is closed by a pause, quit or its next sweep.
-            if held_connection_count():
+            if any_held_connection():  # asked without the lock: this is the event loop
                 await asyncio.to_thread(retire_held_connections, database)
         if stock and not await asyncio.to_thread(database.close_idle_connections):
             return False
