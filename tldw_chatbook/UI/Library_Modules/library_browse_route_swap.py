@@ -431,6 +431,10 @@ async def _adopt_library_browse_canvas(
     )
     destination: Widget = resident
     if resident is None:
+        if route == LIBRARY_BROWSE_ROUTE_NOTES:
+            # TASK-41771: a resident repaint resolves this layout first; a first
+            # mount composed at width 0 and rebuilt itself once or twice for it.
+            screen._sync_library_notes_reader_layout_from_shell()
         destination = _build_library_browse_list_child(screen, route)
         # Only the two list canvases are resident; a loading/error child
         # keeps its pre-phase-C lifetime (mounted on entry, removed on exit).
