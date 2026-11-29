@@ -192,7 +192,7 @@ def current_offer(
     While the turn's effect ledger lives, Retry resumes the committed request,
     which only a controller that holds it can do. Otherwise it rebuilds the
     request, which only a reconstructable one allows. The app builds one
-    controller per store, so it always holds what the store's ledger says; a
+    controller per store, so in the app it holds every request the ledger names; a
     controller that does not refuses Discard too, which stays enabled as it was.
 
     Args:
