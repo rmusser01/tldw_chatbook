@@ -1,8 +1,11 @@
 ---
 id: TASK-41059
 title: "The headless-wake continuity probe sees the Console controller survive leaving the Console"
-status: To Do
+status: Done
+assignee:
+- '@claude'
 created_date: 2026-11-15 02:03
+updated_date: '2026-11-29 05:54'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -23,6 +26,37 @@ TASK-36947.4's review (2026-11-08) recorded it red at its base, alone and in bul
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The task notes say whether the product or the test is wrong, and name the commit
-- [ ] #2 The test passes on dev; a fixed product defect is shown red first
+- [x] #1 The task notes say whether the product or the test is wrong, and name the commit
+- [x] #2 The test passes on dev; a fixed product defect is shown red first
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Reproduce the red node under the bootstrap profile, and name the commit that made the product stop shutting the controller down.
+2. Decide product or test. If the test is wrong, retarget its lifecycle assertion to the current invariant and check that the rest of the probe runs.
+3. Show the retargeted assertion red under a temporary product edit.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**The test is wrong.** The file is task-15860's Task 0 probe (25bc081b2a, 2026-08-14), written before the app-owned Console runtime existed. Navigation then shut the controller down.
+
+- **Commit:** b7dd8e53f2 (2026-09-08, merged with PR #2504 as 1f3184655b) emptied `ConsoleChatController.leave_console`, which until then still set `_shutdown_requested` on unmount. Leaving Console now only detaches its view; `begin_shutdown` at app exit is the one place left that sets the event.
+- The triage named f09bb991d4. That commit kept the old lifetime on purpose (its message says so), so it did not cause this.
+- fed0b7257a (TASK-31520, reusable Console route) does not explain it either: the probe pushes its own uninstalled `ChatScreen`, which still unmounts.
+
+**Change:** the assertion now pins the current invariant, as `test_console_headless_approval.py` does: the app-owned controller outlives the screen, and its shutdown event is unset. The rest of the node runs and passes. The module docstring and the "screens are never cached" message say why they still hold. Its printed findings are unchanged (a raw out-of-band DB append is invisible to the store); the regression tests for a wake that ran while away are in `test_console_store_continuity.py`.
+
+**Deleting the file** was the alternative. It was kept because criterion 2 asks for the test to pass.
+
+**Evidence** (bootstrap-profile plugin, macOS, base c1eb4691ab):
+- Before: 1 failed, 2 passed, "leaving Console must shut the controller down".
+- After: 3 passed.
+- Negative control: with a temporary `_shutdown_requested.set()` in `ConsoleRuntime.detach_view`, the node fails on "leaving Console must not shut the controller down". Reverted.
+
+The file runs on no PR lane.
+
+Files: `Tests/UI/test_probe_headless_wake_p1_continuity.py`.
+<!-- SECTION:NOTES:END -->
