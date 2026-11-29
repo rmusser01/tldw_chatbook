@@ -10,8 +10,8 @@ class FakeResearchSearchClient:
     def __init__(self):
         self.calls = []
 
-    async def run_research_websearch(self, request_data):
-        self.calls.append(("run_research_websearch", request_data))
+    async def research_websearch(self, request_data):
+        self.calls.append(("research_websearch", request_data))
         return {
             "web_search_results_dict": {"results": [{"title": "One"}]},
             "sub_query_dict": {"queries": ["sync"]},
@@ -56,7 +56,7 @@ async def test_server_research_search_service_wraps_websearch_client():
 
     assert result["web_search_results_dict"]["results"][0]["title"] == "One"
     request_data = client.calls[0][1]
-    assert client.calls[0][0] == "run_research_websearch"
+    assert client.calls[0][0] == "research_websearch"
     assert (
         request_data.model_dump(exclude_none=True, mode="json")["query"]
         == "chatbook sync"
@@ -80,7 +80,7 @@ async def test_research_search_scope_service_routes_websearch_to_server_only():
     assert result["backend"] == "server"
     assert result["entity_kind"] == "research_websearch"
     assert result["web_search_results_dict"]["results"][0]["title"] == "One"
-    assert client.calls[0][0] == "run_research_websearch"
+    assert client.calls[0][0] == "research_websearch"
 
     with pytest.raises(ValueError, match="server-only"):
         await scope.websearch(mode="local", query="chatbook sync")

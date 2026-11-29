@@ -1,4 +1,7 @@
+import pytest
+
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.Study_Interop import StudyScopeService
 from tldw_chatbook.Study_Interop.local_study_service import LocalStudyService
 
 
@@ -501,3 +504,26 @@ def test_local_study_service_persists_flashcard_assets_against_chachanotes_db(tm
     assert asset["original_filename"] == "cell.png"
     assert content == b"fake-png"
     assert reopened_content == b"fake-png"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method_name", "kwargs"),
+    [
+        ("reset_flashcard_scheduling", {"card_id": "card-1", "expected_version": 1}),
+        ("list_flashcard_tag_suggestions", {"q": "bio", "limit": 10}),
+    ],
+)
+async def test_scope_service_passes_on_the_local_server_only_refusal(
+    tmp_path, method_name, kwargs
+):
+    """TASK-41043: the local learning repository has neither operation."""
+    db = CharactersRAGDB(tmp_path / "study.db", client_id="test_client")
+    scope = StudyScopeService(
+        local_service=LocalStudyService(db=db), server_service=None
+    )
+    try:
+        with pytest.raises(ValueError, match="server-only"):
+            await getattr(scope, method_name)(mode="local", **kwargs)
+    finally:
+        db.close()

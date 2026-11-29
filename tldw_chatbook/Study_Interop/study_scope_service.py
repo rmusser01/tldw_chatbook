@@ -64,7 +64,7 @@ _LOCAL_UNSUPPORTED_CAPABILITIES = [
         "source": "local",
         "supported": False,
         "reason_code": "remote_only_surface",
-        "user_message": "Server flashcard helpers such as assets, imports, exports, analytics, tag suggestions, assistant, generation, templates, and review-session discovery are unavailable in local/offline mode.",
+        "user_message": "Server flashcard helpers such as assets, imports, exports, analytics, assistant, generation, templates, and review-session discovery are unavailable in local/offline mode.",
         "affected_action_ids": [
             "study.flashcard.analytics.observe.local",
             "study.flashcard.assistant.detail.local",
@@ -82,6 +82,25 @@ _LOCAL_UNSUPPORTED_CAPABILITIES = [
             "study.flashcard.templates.list.local",
             "study.flashcard.templates.update.local",
         ],
+    },
+    # TASK-41043. No action ids, as for study.packs.local: the tag list id also
+    # gates get_flashcard_tags, which works locally, and the update id is the
+    # generic flashcard update.
+    {
+        "operation_id": "study.flashcard_scheduling_reset.local",
+        "source": "local",
+        "supported": False,
+        "reason_code": "remote_only_surface",
+        "user_message": "Resetting a flashcard's review schedule is server-only; local cards keep their schedule until reviewed.",
+        "affected_action_ids": [],
+    },
+    {
+        "operation_id": "study.flashcard_tag_suggestions.local",
+        "source": "local",
+        "supported": False,
+        "reason_code": "remote_only_surface",
+        "user_message": "Flashcard tag suggestions are server-only; local cards can still be tagged by hand.",
+        "affected_action_ids": [],
     },
 ]
 

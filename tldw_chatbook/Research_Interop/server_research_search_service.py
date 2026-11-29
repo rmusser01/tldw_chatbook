@@ -147,10 +147,7 @@ class ServerResearchSearchService:
             **kwargs,
         )
         client = self._require_client()
-        method = getattr(client, "run_research_websearch", None) or getattr(
-            client, "research_websearch"
-        )
-        return self._dump(await method(request))
+        return self._dump(await client.research_websearch(request))
 
     async def paper_search(self, *, endpoint: str, **params: Any) -> dict[str, Any]:
         # Deferred import: avoid module-scope tldw_api schema import (task-285 phase 2).
