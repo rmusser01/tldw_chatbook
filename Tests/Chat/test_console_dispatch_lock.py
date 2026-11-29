@@ -396,3 +396,32 @@ def test_a_finished_send_in_one_tab_keeps_another_tabs_live_lock(tmp_path) -> No
         [lock_file_name("reply-1"), lock_file_name("reply-3")]
     )
     store._console_dispatch_locks.release_all()
+
+
+def test_an_acquire_that_loses_every_inode_race_is_contention_not_fail_open(
+    tmp_path, monkeypatch
+) -> None:
+    """Every attempt locks a file another holder just removed.
+
+    It used to return True with no OS lock and log nothing, so another window
+    then saw the reply as not held. It is contention: refuse, as a held lock.
+    """
+    from loguru import logger
+
+    from tldw_chatbook.Utils import instance_lock
+
+    db = _db(tmp_path)
+    racer, other = ConsoleDispatchLocks(db), ConsoleDispatchLocks(db)
+    monkeypatch.setattr(instance_lock, "_same_file", lambda _handle, _path: False)
+    messages: list[str] = []
+    sink = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    try:
+        assert racer.acquire(REPLY) is False
+    finally:
+        logger.remove(sink)
+
+    assert not racer.holds(REPLY) and racer.held_ids() == ()
+    assert not [m for m in messages if "Keyed liveness lock unavailable" in m]
+    monkeypatch.undo()
+    assert other.acquire(REPLY) is True  # nothing was left held
+    other.release(REPLY)
