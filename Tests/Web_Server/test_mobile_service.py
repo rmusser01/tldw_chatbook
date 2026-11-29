@@ -3729,6 +3729,58 @@ async def test_an_unreadable_profile_does_not_move_an_unused_phone_chat(
         await _close(service, subscriber, gateway)
 
 
+async def test_the_phone_follow_rule_is_the_desktops_d1_predicate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Code review M1 (2026-11-28): the phone's follow rule IS the desktop's
+    ``follows_saved_defaults``, moved into ``Chat/console_chat_store`` and
+    re-exported where the desktop imported it, so a change to D1 reaches
+    both and a local copy cannot drift. The phone asks it about the chat it
+    is sending, with explicit-default generation 0, and obeys its answer.
+    """
+    from tldw_chatbook.Chat import console_chat_store
+    from tldw_chatbook.UI.Console_Modules import session as console_session
+
+    shared = console_chat_store.follows_saved_defaults
+    assert console_session.follows_saved_defaults is shared
+    assert mobile_service.follows_saved_defaults is shared
+
+    _set_profile(
+        {
+            "chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL},
+            "api_settings.anthropic": {"api_key": _ANTHROPIC_KEY},
+        }
+    )
+    asked: list[tuple[Any, ...]] = []
+
+    def refuse_to_follow(*args: Any, **kwargs: Any) -> bool:
+        asked.append((*args, kwargs))
+        return False
+
+    adapter = _RecordingAdapter()
+    gateway = _gateway(adapter)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    events: list[Any] = []
+    subscriber = asyncio.create_task(_subscribe(service, events))
+    try:
+        session = await service.create_session(title="unused")
+        monkeypatch.setattr(mobile_service, "follows_saved_defaults", refuse_to_follow)
+        _busy_process_config_readers(monkeypatch)
+        _write_profile_as_another_process(_make_openai, how="atomic_replace")
+        terminal = await _send_until_terminal(service, events, session["id"], "hi")
+        assert terminal.type == "run_completed", terminal.payload
+        # The predicate said no, so the unused chat did not follow.
+        assert {c["api_endpoint"] for c in adapter.calls} == {"anthropic"}
+        engine = service._require_engine()
+        [(store, asked_session, generation, kwargs)] = asked
+        assert store is engine.store
+        assert asked_session.id == session["id"]
+        assert generation == 0
+        assert kwargs == {}
+    finally:
+        await _close(service, subscriber, gateway)
+
+
 def test_profile_config_snapshot_is_fenced(monkeypatch: pytest.MonkeyPatch) -> None:
     """A config load that raises (e.g. the ADR-126 ``RecoveryRequired``
     fence) reads as an empty profile -- no provider, no key -- so a send is

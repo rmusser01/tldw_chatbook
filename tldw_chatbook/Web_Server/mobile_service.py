@@ -97,7 +97,10 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleRunStatus,
     ConsoleSubmissionOrigin,
 )
-from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+from tldw_chatbook.Chat.console_chat_store import (
+    ConsoleChatStore,
+    follows_saved_defaults,
+)
 from tldw_chatbook.Chat.console_conversation_hydration import (
     ConversationLoadFailed,
     ConversationServiceUnavailable,
@@ -186,6 +189,10 @@ TURN_IN_FLIGHT_REASON = (
     "This chat is still writing its reply. Wait for it to finish, or stop "
     "it, then send again."
 )
+
+#: The explicit-default generation the phone passes to
+#: ``follows_saved_defaults``: it has no Console "Make default for new chats".
+_PHONE_DEFAULT_GENERATION = 0
 
 #: ``profile_config_snapshot``'s record of the config file it last loaded
 #: fresh: ``_NEVER_LOADED`` until the first call, then the file's identity
@@ -734,26 +741,39 @@ class MobileChatService:
         chosen; an OpenAI key made it Ready) sent to OpenAI after setup in
         the desktop app had made the profile local-only.
 
-        The desktop's rule, run here before the send's readiness gate
-        (``follows_saved_defaults`` in ``UI/Console_Modules/session.py``,
-        ADR-095 D1 as amended 2026-09-26): a chat whose settings are still
-        the defaults it was created with (its ``canonical_settings_baseline``)
-        and that has no messages and no user work takes the defaults a new
-        phone chat would get now -- ``_new_session_settings``' resolution
-        over the same snapshot. Every other chat keeps its settings: one with
-        messages (a refused send leaves its draft and the refusal as
-        messages too), one whose settings are its own (a restored
-        conversation has no baseline), and any chat while the profile config
-        cannot be read, since an empty snapshot is not a choice.
+        The desktop's rule, run here before the send's readiness gate: the
+        one ``follows_saved_defaults`` predicate (``Chat/console_chat_store``,
+        ADR-095 D1 as amended 2026-09-26), which the desktop Console and
+        Settings call too. A chat whose settings are still the defaults it
+        was created with (its ``canonical_settings_baseline``) and that has
+        no messages and no user work takes the defaults a new phone chat
+        would get now -- ``_new_session_settings``' resolution over the same
+        snapshot. Every other chat keeps its settings: one with messages,
+        one whose settings are its own (a restored conversation has no
+        baseline), and any chat while the profile config cannot be read,
+        since an empty snapshot is not a choice.
+
+        Where the phone differs from the desktop's convergence, on purpose
+        (code review, 2026-11-28):
+
+        - A chat with no settings: the desktop's predicate follows it, and
+          the desktop gives it the saved defaults so it can show them. The
+          phone never makes one (``create_session`` and every restore give
+          settings), so a chat without settings is not one this service
+          created and has no creation defaults to compare; it is left alone.
+        - The explicit-default generation: the phone has no Console "Make
+          default for new chats", so it passes 0, which no chat's
+          generation is below. The check is shared and never excludes here.
+        - The task-16475 notice: the desktop toasts a provider swap under an
+          unused chat. The phone has nowhere to show which provider a chat
+          uses yet (a filed follow-up), so the swap is logged instead.
         """
         store = engine.store
         session = next((s for s in store.sessions() if s.id == session_id), None)
         if (
             session is None
             or session.settings is None
-            or session.has_user_work
-            or session.canonical_settings_baseline != session.settings
-            or store.has_messages(session_id)
+            or not follows_saved_defaults(store, session, _PHONE_DEFAULT_GENERATION)
         ):
             return
         config = profile_config_snapshot()
