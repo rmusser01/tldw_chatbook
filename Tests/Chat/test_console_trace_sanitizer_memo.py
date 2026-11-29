@@ -399,3 +399,240 @@ def test_deleting_a_conversation_drops_what_was_remembered(deleted):
     service = ChatConversationService(_DeletingDb(deleted))
     assert service.delete_conversation("conversation", expected_version=1) is deleted
     assert bool(redaction._sanitized_text) is not deleted
+
+
+# --- the idle rule and the clear (review of the pull request, pass 2) -------
+
+
+class _FakeTimer:
+    """Stands in for ``threading.Timer``: started and fired by the test."""
+
+    made: list["_FakeTimer"] = []
+    refuse_start = False
+
+    def __init__(self, delay, function):
+        self.delay = delay
+        self.function = function
+        self.alive = False
+        self.cancelled = False
+        self.daemon = False
+        self.name = ""
+        _FakeTimer.made.append(self)
+
+    def start(self):
+        if _FakeTimer.refuse_start:
+            raise RuntimeError("can't start new thread")
+        self.alive = True
+
+    def is_alive(self):
+        return self.alive
+
+    def cancel(self):
+        self.cancelled = True
+        self.alive = False
+
+    def fire(self):
+        self.function()
+        self.alive = False
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A clock the test moves, and timers the test fires."""
+    now = [1000.0]
+    _FakeTimer.made = []
+    _FakeTimer.refuse_start = False
+    monkeypatch.setattr(redaction, "_monotonic", lambda: now[0])
+    monkeypatch.setattr(redaction, "_Timer", _FakeTimer)
+    redaction.forget_sanitized_text()
+    yield now
+    redaction.forget_sanitized_text()
+
+
+def _outputs_held() -> int:
+    return sum(
+        entry[1] is not None
+        for table in (redaction._sanitized_text, redaction._sanitized_short_text)
+        for entry in table.values()
+    )
+
+
+def _unchanged_held() -> int:
+    return sum(
+        entry[1] is None
+        for table in (redaction._sanitized_text, redaction._sanitized_short_text)
+        for entry in table.values()
+    )
+
+
+SHORT_CHANGED = "https://example.com/a?token=abc"
+
+
+def test_outputs_are_dropped_once_the_filter_has_been_idle(clock):
+    """No caller has to say that a session was closed or a conversation deleted."""
+    sanitizer = CredentialSanitizer()
+    assert sanitizer._sanitize_text(_changed(1, 200)) != _changed(1, 200)
+    assert sanitizer._sanitize_text(SHORT_CHANGED) != SHORT_CHANGED
+    sanitizer._sanitize_text(CORPUS[0])
+    sanitizer._sanitize_text("short and plain")
+    assert _outputs_held() == 2 and _unchanged_held() == 2
+    assert [timer.delay for timer in _FakeTimer.made] == [redaction._SANITIZED_OUTPUT_IDLE_SECONDS]
+    first = _FakeTimer.made[0]
+    assert first.alive and first.daemon and first.name == "trace-filter-memory"
+    assert redaction._output_timer is first
+
+    # Fired early (the outputs were used meanwhile, or the clock was coarse):
+    # nothing goes, and a second timer waits out the rest.
+    clock[0] += redaction._SANITIZED_OUTPUT_IDLE_SECONDS - 0.25
+    first.fire()
+    assert _outputs_held() == 2
+    assert len(_FakeTimer.made) == 2
+    second = _FakeTimer.made[1]
+    assert second.delay == pytest.approx(0.25)
+    assert redaction._output_timer is second and second.alive
+
+    clock[0] += 0.25
+    second.fire()
+    assert _outputs_held() == 0, "an output outlived the idle time"
+    assert _unchanged_held() == 2, "entries without text are digests and stay"
+    assert redaction._sanitized_text_chars == 0
+    assert redaction._output_timer is None
+    assert len(_FakeTimer.made) == 2, "a timer was started with nothing to drop"
+
+    # The next changed string is filtered again, kept again, and timed again.
+    assert sanitizer._sanitize_text(_changed(1, 200)) != _changed(1, 200)
+    assert _outputs_held() == 1 and len(_FakeTimer.made) == 3
+
+
+def test_serving_an_output_keeps_the_outputs_for_another_idle_time(clock):
+    sanitizer = CredentialSanitizer()
+    sanitizer._sanitize_text(_changed(1, 200))
+    clock[0] += 20.0
+    sanitizer._sanitize_text(_changed(1, 200))  # served, not computed
+    clock[0] += 10.0
+    _FakeTimer.made[0].fire()
+    assert _outputs_held() == 1
+    assert _FakeTimer.made[1].delay == pytest.approx(20.0)
+
+
+def test_strings_without_text_in_the_memo_do_not_extend_the_idle_time(clock):
+    """Only a stored or served output counts as use: an unchanged string holds no text."""
+    sanitizer = CredentialSanitizer()
+    sanitizer._sanitize_text(_changed(1, 200))
+    clock[0] += 20.0
+    sanitizer._sanitize_text(CORPUS[0])
+    sanitizer._sanitize_text(CORPUS[0])
+    sanitizer._sanitize_text("short and plain")
+    sanitizer._sanitize_text("short and plain")
+    clock[0] += 10.0
+    _FakeTimer.made[0].fire()
+    assert _outputs_held() == 0
+    assert len(_FakeTimer.made) == 1
+
+
+def test_a_clear_cancels_the_timer_and_a_cancelled_timer_drops_nothing(clock):
+    sanitizer = CredentialSanitizer()
+    sanitizer._sanitize_text(_changed(1, 200))
+    stale = _FakeTimer.made[0]
+    redaction.forget_sanitized_text()
+    assert stale.cancelled and redaction._output_timer is None
+    assert _outputs_held() == 0
+
+    sanitizer._sanitize_text(_changed(2, 200))
+    current = _FakeTimer.made[1]
+    assert redaction._output_timer is current
+    clock[0] += 1000.0
+    stale.function()  # it had already fired when the clear cancelled it
+    assert _outputs_held() == 1, "a cancelled timer dropped another timer's outputs"
+    assert redaction._output_timer is current and len(_FakeTimer.made) == 2
+    current.fire()
+    assert _outputs_held() == 0
+
+
+def test_a_timer_that_is_no_longer_alive_is_replaced_at_the_next_output(clock):
+    """A timer thread does not survive a fork: the child starts its own."""
+    sanitizer = CredentialSanitizer()
+    sanitizer._sanitize_text(_changed(1, 200))
+    _FakeTimer.made[0].alive = False
+    sanitizer._sanitize_text(CORPUS[0])
+    assert len(_FakeTimer.made) == 1, "an unchanged string started a timer"
+    sanitizer._sanitize_text(_changed(2, 200))
+    assert len(_FakeTimer.made) == 2
+    assert redaction._output_timer is _FakeTimer.made[1]
+    clock[0] += redaction._SANITIZED_OUTPUT_IDLE_SECONDS
+    _FakeTimer.made[1].fire()
+    assert _outputs_held() == 0
+
+
+def test_a_timer_that_cannot_start_is_tried_again_at_the_next_output(clock):
+    sanitizer = CredentialSanitizer()
+    _FakeTimer.refuse_start = True
+    assert sanitizer._sanitize_text(_changed(1, 200)) != _changed(1, 200)
+    assert redaction._output_timer is None and _outputs_held() == 1
+    _FakeTimer.refuse_start = False
+    sanitizer._sanitize_text(_changed(2, 200))
+    assert redaction._output_timer is _FakeTimer.made[-1] and _FakeTimer.made[-1].alive
+    clock[0] += redaction._SANITIZED_OUTPUT_IDLE_SECONDS
+    _FakeTimer.made[-1].fire()
+    assert _outputs_held() == 0
+
+
+def test_a_result_computed_before_a_clear_is_not_stored_after_it(clock, monkeypatch):
+    """A pause or a delete that lands while a string is being filtered still wins."""
+    version = redaction.CREDENTIAL_FILTER_VERSION
+    real = redaction._CREDENTIAL_PROJECTIONS[version]
+    clearing = [True]
+
+    def cleared_meanwhile(value):
+        if clearing[0]:
+            redaction.forget_sanitized_text()
+        return real(value)
+
+    monkeypatch.setitem(redaction._CREDENTIAL_PROJECTIONS, version, cleared_meanwhile)
+    sanitizer = CredentialSanitizer()
+    expected = _fresh(sanitizer, _changed(1, 200))
+    for text in (_changed(1, 200), SHORT_CHANGED, CORPUS[0]):
+        sanitizer._sanitize_text(text)
+    assert sanitizer._sanitize_text(_changed(1, 200)) == expected
+    assert not redaction._sanitized_text and not redaction._sanitized_short_text
+    assert _FakeTimer.made == [], "a timer was started for an output that was not kept"
+
+    clearing[0] = False
+    assert sanitizer._sanitize_text(_changed(1, 200)) == expected
+    assert _outputs_held() == 1
+
+
+def test_a_key_answer_computed_before_a_clear_is_not_stored_after_it(clock, monkeypatch):
+    real = CredentialSanitizer._is_credential_key
+
+    def cleared_meanwhile(key):
+        redaction.forget_sanitized_text()
+        return real(key)
+
+    monkeypatch.setattr(CredentialSanitizer, "_is_credential_key", staticmethod(cleared_meanwhile))
+    assert real("api_key") is True and real("description") is False
+    assert CredentialSanitizer._credential_key("api_key") is True
+    assert CredentialSanitizer._credential_key("description") is False
+    assert not redaction._sanitized_text and not redaction._sanitized_short_text
+    assert _FakeTimer.made == []
+
+
+def test_the_real_timer_drops_the_outputs_and_ends(monkeypatch):
+    """The same rule on a real daemon timer thread."""
+    import threading
+    import time
+
+    monkeypatch.setattr(redaction, "_SANITIZED_OUTPUT_IDLE_SECONDS", 0.2)
+    sanitizer = CredentialSanitizer()
+    sanitizer._sanitize_text(_changed(1, 200))
+    sanitizer._sanitize_text(CORPUS[0])
+    timer = redaction._output_timer
+    assert isinstance(timer, threading.Timer) and timer.daemon and timer.is_alive()
+    deadline = time.monotonic() + 10.0
+    while _outputs_held() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert _outputs_held() == 0
+    assert _unchanged_held() == 1
+    timer.join(5.0)
+    assert not timer.is_alive()
+    assert redaction._output_timer is None

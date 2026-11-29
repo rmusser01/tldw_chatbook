@@ -312,7 +312,6 @@ from tldw_chatbook.Chat.console_trace_redaction import (
     PII_DETECTOR_UNAVAILABLE,
     PIIRedactionSpan,
     CredentialSanitizer,
-    forget_sanitized_text,
 )
 
 # `Chat.console_visual_transcript` (PIL-backed visual compaction) is imported
@@ -15008,9 +15007,6 @@ class ConsoleChatController:
         # Session-scoped grants die only after the close ticket is validated.
         self._chat_create_session_grants.pop(session_id, None)
         closed = self.store.close_session(session_id)
-        # The credential filter remembers its outputs for changed strings,
-        # and those are this session's text (TASK-40608).
-        forget_sanitized_text()
         self.prompt_queue_coordinator.remove_session(session_id)
         self._clear_project_instruction_delivery(session_id)
         new_active_id = self.store.active_session_id

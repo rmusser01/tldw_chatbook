@@ -534,8 +534,9 @@ class ChatConversationService:
         )
         if deleted:
             # The trace credential filter remembers outputs that are
-            # conversation text (TASK-40608). Looked up, not imported: a
-            # filter that was never loaded remembers nothing.
+            # conversation text (TASK-40608), and drops them by itself once
+            # idle; here they go at once. Looked up, not imported: a filter
+            # that was never loaded remembers nothing.
             redaction = sys.modules.get("tldw_chatbook.Chat.console_trace_redaction")
             if redaction is not None:
                 redaction.forget_sanitized_text()

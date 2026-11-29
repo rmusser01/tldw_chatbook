@@ -7,6 +7,7 @@ import math
 import re
 import sys
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -597,8 +598,9 @@ def apply_frozen_pii_masks(
 #: the filter's own output: the input with its credentials replaced, which is
 #: what traces store, and which is still conversation text. Those outputs are
 #: therefore bounded in size as well as in number (``_SANITIZED_TEXT_CHARS_MAX``,
-#: ``_SANITIZED_RESULT_CHARS_MAX``) and dropped when the text they came from
-#: goes away (``forget_sanitized_text``).
+#: ``_SANITIZED_RESULT_CHARS_MAX``) and in time: all of them are dropped once
+#: the filter has gone ``_SANITIZED_OUTPUT_IDLE_SECONDS`` without storing or
+#: serving one (``_drop_idle_outputs``), and at once by ``forget_sanitized_text``.
 #:
 #: Each entry also names the projection function that computed it, and is used
 #: only by a caller holding that same function. The version string alone is
@@ -632,6 +634,24 @@ _MISSING = object()
 #: Whether ``forget_sanitized_text`` is registered to run when storage pauses.
 _forgetting_on_pause = False
 _STORAGE_ADMISSION = "tldw_chatbook.Backup_Recovery.storage_admission"
+#: A remembered output is conversation text, so none is kept once the filter
+#: has gone this long without storing or serving one. The outputs of a closed
+#: session or a deleted conversation go this way, whichever code closed or
+#: deleted it: no caller has to tell the filter. Thirty seconds spans the
+#: requests of one turn and a short wait for an approval; the request after a
+#: longer gap filters its changed strings once more (about 0.4 ms per 1,000
+#: code points, measured 2026-11-28). While requests keep coming with no such
+#: gap, only the size limits above apply. Strings the filter left unchanged
+#: keep their entries: those are digests, not text.
+_SANITIZED_OUTPUT_IDLE_SECONDS = 30.0
+#: ``_monotonic()`` when an output was last stored or served.
+_output_used = 0.0
+#: The one timer that drops idle outputs; alive while any output is held.
+_output_timer: threading.Timer | None = None
+#: Counts the clears, so a result computed before one is not stored after it.
+_memo_generation = 0
+_monotonic = time.monotonic
+_Timer = threading.Timer
 
 
 def _text_digest(scope: bytes, value: str) -> bytes:
@@ -641,12 +661,15 @@ def _text_digest(scope: bytes, value: str) -> bytes:
 
 
 def _remembered(key: bytes, projection: object, *, short: bool = False) -> object:
+    global _output_used
     table = _sanitized_short_text if short else _sanitized_text
     with _sanitized_text_lock:
         found = table.get(key)
         if found is None or found[0] is not projection:
             return _MISSING
         table.move_to_end(key)
+        if found[1] is not None:
+            _output_used = _monotonic()
         return found[1]
 
 
@@ -667,18 +690,70 @@ def _forget_on_pause() -> None:
             _forgetting_on_pause = True
 
 
+def _start_output_timer(delay: float) -> None:
+    """Start the timer that drops idle outputs. Called with the lock held."""
+    global _output_timer
+    timer = _Timer(max(delay, 0.0), lambda: _drop_idle_outputs(timer))
+    timer.daemon = True
+    timer.name = "trace-filter-memory"
+    try:
+        timer.start()
+    except RuntimeError:
+        # No thread can be started (the interpreter is going down). The next
+        # stored output tries again.
+        _output_timer = None
+        return
+    _output_timer = timer
+
+
+def _drop_idle_outputs(timer: object) -> None:
+    """Drop every remembered output once none was stored or served for the idle time.
+
+    Run by ``timer``. A timer that a clear cancelled, or that another one has
+    replaced, drops nothing. One that fires before the idle time is over
+    starts its successor for the rest of it.
+    """
+    global _output_timer, _sanitized_text_chars
+    with _sanitized_text_lock:
+        if timer is not _output_timer:
+            return
+        _output_timer = None
+        left = _output_used + _SANITIZED_OUTPUT_IDLE_SECONDS - _monotonic()
+        if left > 0:
+            _start_output_timer(left)
+            return
+        for table in (_sanitized_text, _sanitized_short_text):
+            for key in [key for key, entry in table.items() if entry[1] is not None]:
+                del table[key]
+        _sanitized_text_chars = 0
+
+
 def _remember(
-    key: bytes, projection: object, result: str | None, *, short: bool = False
+    key: bytes,
+    projection: object,
+    result: str | None,
+    *,
+    began: int,
+    short: bool = False,
 ) -> None:
-    global _sanitized_text_chars
+    """Keep ``result``, computed since clear number ``began``. A clear made meanwhile wins."""
+    global _sanitized_text_chars, _output_used
     if result is not None and len(result) > _SANITIZED_RESULT_CHARS_MAX:
         return
     if not _forgetting_on_pause:
         _forget_on_pause()
     table = _sanitized_short_text if short else _sanitized_text
     with _sanitized_text_lock:
+        if began != _memo_generation:
+            return
         previous = table.pop(key, None)
         table[key] = (projection, result)
+        if result is not None:
+            _output_used = _monotonic()
+            # ``is_alive``: a timer does not survive a fork, and its thread
+            # may have failed to start.
+            if _output_timer is None or not _output_timer.is_alive():
+                _start_output_timer(_SANITIZED_OUTPUT_IDLE_SECONDS)
         if short:
             while len(table) > _SANITIZED_SHORT_TEXT_MAX:
                 table.popitem(last=False)
@@ -697,19 +772,27 @@ def _remember(
 
 
 def forget_sanitized_text() -> None:
-    """Drop every remembered result.
+    """Drop every remembered result at once.
 
-    Called when a Console session is closed, when a conversation is deleted
+    Called when a conversation is deleted through the conversation service
     and when storage pauses for a backup or restore: a remembered output is
-    conversation text with its credentials replaced, and must not outlive the
-    conversation it came from. Tests that replace a projection call it too.
-    The only cost is filtering the next request's strings once more.
+    conversation text with its credentials replaced. Every other way a
+    conversation goes away (a closed Console session, the Console's own
+    delete, an import, a character chat) is covered by the idle rule alone
+    (``_SANITIZED_OUTPUT_IDLE_SECONDS``). Tests that replace a projection
+    call it too. A result being computed while this runs is not stored
+    afterwards. The only cost is filtering the next request's strings once
+    more.
     """
-    global _sanitized_text_chars
+    global _sanitized_text_chars, _memo_generation, _output_timer
     with _sanitized_text_lock:
+        _memo_generation += 1
         _sanitized_text.clear()
         _sanitized_short_text.clear()
         _sanitized_text_chars = 0
+        timer, _output_timer = _output_timer, None
+    if timer is not None:
+        timer.cancel()
 
 
 class CredentialSanitizer:
@@ -911,10 +994,11 @@ class CredentialSanitizer:
         # same length rule as text, and never push a long string out.
         short = len(key) < _SANITIZED_TEXT_MIN_LENGTH
         digest = _text_digest(_CREDENTIAL_KEY_SCOPE, key)
+        began = _memo_generation
         found = _remembered(digest, None, short=short)
         if found is _MISSING:
             found = "key" if CredentialSanitizer._is_credential_key(key) else None
-            _remember(digest, None, found, short=short)
+            _remember(digest, None, found, short=short, began=began)
         return found is not None
 
     @staticmethod
@@ -941,13 +1025,18 @@ class CredentialSanitizer:
         # Read the projection once: the result is remembered for the function
         # that will compute it, and only that function's results are reused.
         projection = _CREDENTIAL_PROJECTIONS[self._version]
+        began = _memo_generation
         found = _remembered(digest, projection, short=short)
         if found is _MISSING:
             result = self._sanitize_text_now(
                 value, include_known=include_known, projection=projection
             )
             _remember(
-                digest, projection, None if result == value else result, short=short
+                digest,
+                projection,
+                None if result == value else result,
+                short=short,
+                began=began,
             )
             return result
         return value if found is None else found  # type: ignore[return-value]
