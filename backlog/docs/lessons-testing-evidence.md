@@ -73,6 +73,12 @@ gh run view <run-id> --json jobs --jq '.jobs[].steps[] | select(.conclusion=="sk
 
 **What to do.** Keep runners and their outputs in a directory only your group uses (for example `homes/<gid>-tests/`), with group-prefixed names. Have the runner check that `pwd` is your worktree before it starts pytest. When a result matters, check that the run's `ACTUAL_PROJECT_ROOT` log line names your worktree.
 
+## A new test file held every RED pin of two tasks and ran in no PR lane (TASK-34100.5.3.2.2 review r2, 2026-11-28)
+
+**Incident.** TASK-34100.5.3.2.2 and .4 put all their pins (phone sends reach the profile's provider, no-usable-provider refusals, the unknown-workspace 400) in a new `Tests/Web_Server/test_mobile_provider_resolution.py`. Dev PRs run only `derived-artifacts.yml`, and its lanes name files one by one: the Dreams and Guardian boundary step lists the sibling `test_mobile_service.py`, not the new file. Two review rounds passed with the gap. Round r1's notes even recorded it as "runs in nightly-deep and at release, the owner's call". The same wave's g02 review found the same gap. Round r2 moved the suite verbatim into `test_mobile_service.py` (81 tests, 201 s in that step), with no workflow edit.
+
+**What to do.** Before you create a test file outside `Tests/UI` (whose new files join the PR gate through `scripts/ui_pr_gate_census.txt`), run `grep -n '<dir>/' .github/workflows/derived-artifacts.yml` and look for a file in that area that a lane already runs. Put the pins there, in their own section. Time the file with the step's own flags, then record the new size in the lane census comment. A new file that no lane names never runs on a PR, however green it is locally.
+
 ## Ubuntu 24.04's Python 3.12.3 warns about `?1` placeholders that 3.12.4+ and 3.14 accept (TASK-42581, 2026-11-26)
 
 **Incident.** Round 27's Linux check (ubuntu:24.04, Python 3.12.3) logged about 468 `DeprecationWarning: Binding 1 ('?1') is a named parameter ... Starting with Python 3.14 an sqlite3.ProgrammingError will be raised`. TASK-42581 was filed as a 3.14 failure on the warning's own word. Measured: `SELECT ?1, ?1` bound to `(1,)` under `-W error::DeprecationWarning` warns on 3.12.3, but is accepted on 3.12.11, 3.13.13 and 3.14.7. CPython gh-117995 (3.12.4) stopped treating `?NNN` as named. Only `:name`, `@name` or `$name` bound to a sequence raises on 3.14. The new red test could not go red locally: it was red only in the 3.12.3 container.
