@@ -536,7 +536,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-24: rebased onto dev d51f7b8482 (#3441 merged at 16,942, not the
     # 16,938 the lines above count from); row set to the measurement at this
     # head (16,942 + 120 = 17,062).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17062,
+    # 2026-11-29, TASK-41036 (owner rule 2026-10-04: raise by the change's own
+    # lines): the reference image class is imported where it is built, and the
+    # pack load starts after the editor shows: +3 (17,062 -> 17,065).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17065,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
