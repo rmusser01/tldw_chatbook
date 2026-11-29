@@ -1565,8 +1565,9 @@ def _redispatched_head_call(
     rows appended under the returned call name the earlier run; they still
     need that call's route and sequence 0 (ADR-337 amendment 2026-11-28).
 
-    The call is returned only when it is the first call of another run and
-    every sent call of the turn in this segment before the origin's ended in
+    The call is returned only when it is the first call of another run, the
+    answered run's first call was recorded as dispatching the turn again
+    (TASK-33621.181), and every sent call of the turn in this segment before the origin's ended in
     error: the earlier run's own calls, its provider fallback chains and
     llama.cpp resends (each on a run id of its own), and the runs of the cards
     in between. So no call has to be placed in a run. A call with no call
@@ -1576,8 +1577,12 @@ def _redispatched_head_call(
     may have started a response (a stream cut mid-way); that is harmless here,
     because the reply that answered the turn still has to pass its own proof.
     """
+    from tldw_chatbook.Chat.console_trace_redispatch import redispatch_recorded
+
     head = next((row for row in rows if row[0] == origin_head.sequence), None)
     if head is None or head[4] == origin.run_id or head[7] != 0:
+        return None
+    if not redispatch_recorded(cursor, origin.call_id, origin.turn_id):
         return None
     calls = cursor.execute(
         """SELECT c.call_id, c.run_id, c.state, (

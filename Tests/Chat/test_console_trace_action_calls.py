@@ -2211,6 +2211,48 @@ def _fails(app, monkeypatch, nth):
     fail_the_retry_reservation(app, monkeypatch, "refused", nth)
 
 
+def _redispatch_records(app):
+    """The route of the call each re-dispatch record stands directly before."""
+    with app.db.transaction() as cursor:
+        return [
+            row[0]
+            for row in cursor.execute(
+                "SELECT c.route_identity FROM console_trace_events r "
+                "JOIN console_trace_events b ON b.segment_id = r.segment_id "
+                "AND b.sequence = r.sequence + 1 AND b.event_type = 'call_boundary' "
+                "JOIN console_trace_calls c ON c.call_id = b.call_id "
+                "AND c.turn_id = r.turn_id "
+                "WHERE r.event_type = 'turn_boundary' ORDER BY r.rowid"
+            ).fetchall()
+        ]
+
+
+def _redispatches_the_first_call(app):
+    """Whether the turn's latest first call reads as dispatching it again."""
+    from tldw_chatbook.DB.console_prompt_mixins import redispatches_bound_call
+
+    with app.db.transaction() as cursor:
+        (turn,) = cursor.execute(
+            "SELECT turn_id FROM console_trace_calls ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+        firsts = [
+            row[0]
+            for row in cursor.execute(
+                "SELECT call_id FROM console_trace_calls WHERE turn_id = ? "
+                "AND call_sequence = 0 ORDER BY rowid",
+                (turn,),
+            ).fetchall()
+        ]
+        assert len(firsts) > 1
+        return redispatches_bound_call(
+            cursor,
+            conversation_id=app.session.persisted_conversation_id,
+            turn_id=turn,
+            bound_call_id=firsts[0],
+            later_call_id=firsts[-1],
+        )
+
+
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
     ("retried", "shape", "turn"),
@@ -2241,7 +2283,10 @@ async def test_a_recovered_retry_keeps_the_next_messages_captured(
         if turn == 2:
             await _send(app, "Zero")
         await _send(app, "Hello")
+        # The send's own calls record nothing (TASK-33621.181).
+        assert _redispatch_records(app) == []
         await _retry_the_card(app, cards)
+        assert _redispatch_records(app) == ["agent_first"] * cards
         if "dictionary" in shape:
             with app.db.transaction() as cursor:
                 kinds = cursor.execute(
@@ -2514,10 +2559,13 @@ _PLACED_CALLS = {
 }
 
 
+@pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "unrecorded"])
 @pytest.mark.parametrize("calls", list(_PLACED_CALLS))
-def test_where_the_calls_of_a_recovered_turn_may_be(calls):
+def test_where_the_calls_of_a_recovered_turn_may_be(calls, recorded):
     """Pinned on the rule itself: events are append-only, so a chat's trace
-    cannot be forged to hold one of these. Every call here failed."""
+    cannot be forged to hold one of these. Every call here failed. None is
+    proved when the answer's reservation did not record that it dispatched
+    the turn again (TASK-33621.181)."""
     from types import SimpleNamespace
 
     from tldw_chatbook.Chat.console_trace_continuation import _redispatched_head_call
@@ -2529,8 +2577,13 @@ def test_where_the_calls_of_a_recovered_turn_may_be(calls):
         "run_id, state, route_identity, surface_node_id)"
     )
     database.execute(
-        "CREATE TABLE console_trace_events (call_id, event_type, sequence)"
+        "CREATE TABLE console_trace_events (call_id, event_type, sequence, "
+        "segment_id, turn_id)"
     )
+    if recorded:
+        database.execute(
+            "INSERT INTO console_trace_events VALUES (NULL, 'turn_boundary', 4, 's', 't')"
+        )
     placed = [("run-1", 1), ("answer-run", 5), *_PLACED_CALLS[calls]]
     for number, (run_id, sequence) in enumerate(placed):
         database.execute(
@@ -2538,7 +2591,7 @@ def test_where_the_calls_of_a_recovered_turn_may_be(calls):
             (number, run_id),
         )
         database.execute(
-            "INSERT INTO console_trace_events VALUES (?, 'call_boundary', ?)",
+            "INSERT INTO console_trace_events VALUES (?, 'call_boundary', ?, 's', NULL)",
             (number, sequence),
         )
     head = (9, "o", "s", "t", "run-1", "p", "agent_first", 0, "surface_append", "k", 0)
@@ -2546,14 +2599,17 @@ def test_where_the_calls_of_a_recovered_turn_may_be(calls):
         ConsoleTraceRepository,
         database.cursor(),
         (head,),
-        SimpleNamespace(run_id="answer-run", owner_id="o", segment_id="s", turn_id="t"),
+        SimpleNamespace(
+            call_id=1, run_id="answer-run", owner_id="o", segment_id="s", turn_id="t"
+        ),
         SimpleNamespace(sequence=9),
         5,
     )
     database.close()
     assert proved == (
         0
-        if calls in ("none", "a_failed_run_after_the_answer", "up_to_the_bound")
+        if recorded
+        and calls in ("none", "a_failed_run_after_the_answer", "up_to_the_bound")
         else None
     )
 
@@ -2585,11 +2641,12 @@ async def test_a_capture_off_regenerate_after_a_traced_one_refuses_the_next_mess
     tmp_path, monkeypatch, shape
 ):
     """A traced Regenerate's call is the first call of a later run of its turn
-    and binds no attempt, so ``redispatches_bound_call`` takes it for a Retry's
-    re-dispatch. The reply a Capture Off Regenerate then wrote is not that
-    run's: the send after an action's run refuses it (ADR-337 amendment
-    2026-11-26, point 5), and with that rule off the lineage rule does
-    (``completed_tool_turn_lineage``, measured 2026-11-28)."""
+    and binds no attempt, but nothing records it as dispatching the turn again
+    (TASK-33621.181): ``redispatches_bound_call`` took it for one before. The
+    reply a Capture Off Regenerate then wrote is not that run's: the send after
+    an action's run refuses it (ADR-337 amendment 2026-11-26, point 5), and
+    with that rule off the lineage rule does (``completed_tool_turn_lineage``,
+    measured 2026-11-28)."""
     async with _retry_console(tmp_path, monkeypatch, shape, hosted=True) as app:
         from Tests.UI.test_console_provider_error_copy import answer_http
 
@@ -2599,6 +2656,8 @@ async def test_a_capture_off_regenerate_after_a_traced_one_refuses_the_next_mess
         _one_time_capture(app, False)
         assert (await _act(app, "regenerate")).accepted
         assert [call[:2] for call in _calls(app)] == [("agent_first", "complete")] * 2
+        assert _redispatch_records(app) == []
+        assert not _redispatches_the_first_call(app)
         await _send(app, "And now?")
         assert app.reservation_errors == ["unsupported_surface_change"]
         assert app.controller.run_state.status.value == "blocked"

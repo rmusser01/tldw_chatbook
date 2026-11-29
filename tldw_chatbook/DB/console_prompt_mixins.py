@@ -490,21 +490,17 @@ def redispatches_bound_call(
     accepted attempt. Both calls are the first call (sequence 0) of their
     run, for ``turn_id`` under one owner of ``conversation_id``; the later
     run is a different run whose call boundary comes after the bound call's,
-    and no mix-in attempt is bound to it. The same equivalence admits the
-    re-dispatch at binding time and proves it when a later turn reads the
-    binding (``ConsoleTraceService.operational_replacement_attempt``).
+    its reservation recorded that it dispatches the turn again
+    (TASK-33621.181: the ``turn_boundary`` event directly before its
+    boundary), and no mix-in attempt is bound to it. The same equivalence
+    admits the re-dispatch at binding time and proves it when a later turn
+    reads the binding (``ConsoleTraceService.operational_replacement_attempt``).
 
     It is deliberately agnostic about the bound call's state: a later run
     after a COMPLETE first call (a re-dispatch of a still-unsettled
     checkpoint) is the same attempt sent again, not another attempt's send.
-    Another attempt's manual send is bound to that attempt, which the last
-    condition refuses. It does not refuse a traced Regenerate or Continue:
-    that action's first call binds no attempt, so this is True for it too
-    (TASK-33621.181). Callers must not take True alone as proof of a Retry.
-    The bind returns early for an action's call (its turn's dispatch
-    checkpoint is gone), and the send after one is refused by the action-run
-    rule (``after_action_call``) before the reader's answer counts, and by
-    the lineage rule without it (the action's rows replace the turn's).
+    A first call that is unbound for any other reason (a traced Regenerate or
+    Continue, a turn with no version-1 mix-in checkpoint) has no record.
     """
     return (
         cursor.execute(
@@ -519,6 +515,9 @@ def redispatches_bound_call(
             "AND bound.call_sequence=0 AND later.call_sequence=0 "
             "AND later.owner_id=bound.owner_id AND later.turn_id=bound.turn_id "
             "AND later.run_id<>bound.run_id AND le.sequence>be.sequence "
+            "AND EXISTS (SELECT 1 FROM console_trace_events r "
+            "WHERE r.segment_id=le.segment_id AND r.sequence=le.sequence-1 "
+            "AND r.event_type='turn_boundary' AND r.turn_id=later.turn_id) "
             "AND NOT EXISTS (SELECT 1 FROM console_prompt_mixin_attempts m "
             "WHERE m.conversation_id=o.conversation_id AND m.trace_call_id=later.call_id)",
             (later_call_id, bound_call_id, conversation_id, turn_id),

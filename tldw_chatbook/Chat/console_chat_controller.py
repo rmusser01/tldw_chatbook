@@ -13226,6 +13226,8 @@ class ConsoleChatController:
                         else None
                     ),
                 )
+            from .console_trace_redispatch import resumed_trace_request
+
             stream_result = await self._run_durable_postcommit_effect(
                 preparation_id,
                 "provider_entry",
@@ -13252,7 +13254,7 @@ class ConsoleChatController:
                     ),
                     capture_mode_override=effective_capture_mode,
                     trace_request=(
-                        continuation.trace_request
+                        resumed_trace_request(continuation.trace_request, existing_effects)
                         if effective_capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON
                         else None
                     ),

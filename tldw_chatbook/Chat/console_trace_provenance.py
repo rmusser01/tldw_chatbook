@@ -7,7 +7,7 @@ payload, authority, permission, or a durable copy/fingerprint of message text.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
@@ -524,6 +524,16 @@ _ACTION_CARRIER_ROUTES = frozenset(
 )
 
 
+#: First calls that may dispatch a turn again (TASK-33621.181).
+_REDISPATCH_ROUTES = frozenset(
+    {
+        ConsoleRequestRoute.FRESH,
+        ConsoleRequestRoute.AGENT_FIRST,
+        ConsoleRequestRoute.CONTINUE,
+    }
+)
+
+
 @dataclass(frozen=True, slots=True)
 class RequestRouteTraceProvenance:
     """Content-free logical route annotation outside value-parallel slots."""
@@ -539,10 +549,19 @@ class RequestRouteTraceProvenance:
     # (ADR-337 amendment 2026-11-26, TASK-42560). A direct call's own route
     # names its action instead.
     action: ConsoleRequestRoute | None = field(default=None, repr=False)
+    # The turn's accepted send, dispatched again in a new run (ADR-337
+    # amendment 2026-11-29, TASK-33621.181): the trace card's Retry, or a
+    # Resend. Not part of the route's identity: a recovered reservation is
+    # compared with the request that made it, marked or not.
+    redispatch: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if type(self.route) is not ConsoleRequestRoute:
             raise ValueError("route must be a ConsoleRequestRoute")
+        if type(self.redispatch) is not bool or (
+            self.redispatch and self.route not in _REDISPATCH_ROUTES
+        ):
+            raise TraceProvenanceAlignmentError("redispatch does not match route")
         if self.action is not None and (
             self.action not in TRACED_ACTION_ROUTES
             or self.route not in _ACTION_CARRIER_ROUTES
@@ -586,6 +605,7 @@ def request_route_provenance(
     chain_id: str | None = None,
     parent_revision_id: str | None = None,
     action: ConsoleRequestRoute | None = None,
+    redispatch: bool = False,
 ) -> RequestRouteTraceProvenance:
     """Build the structural route descriptor from the closed route census."""
 
@@ -599,6 +619,7 @@ def request_route_provenance(
         chain_id=chain_id,
         parent_revision_id=parent_revision_id,
         action=action,
+        redispatch=redispatch,
     )
 
 
@@ -607,6 +628,21 @@ def route_action(record: RequestRouteTraceProvenance) -> ConsoleRequestRoute | N
     if record.route in TRACED_ACTION_ROUTES:
         return record.route
     return record.action
+
+
+def route_redispatches(record: RequestRouteTraceProvenance) -> bool:
+    """Whether a call dispatches its turn again in a new run (TASK-33621.181)."""
+    return record.redispatch
+
+
+def carries_redispatch(
+    metadata: Iterable[object], route: ConsoleRequestRoute
+) -> bool:
+    """Whether a run's call on ``route`` carries its request's redispatch mark."""
+    return route is ConsoleRequestRoute.AGENT_FIRST and any(
+        type(item) is RequestRouteTraceProvenance and item.redispatch
+        for item in metadata
+    )
 
 
 def stream_fallback_route_provenance(

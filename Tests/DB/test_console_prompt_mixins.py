@@ -835,6 +835,9 @@ def test_mixin_indexes_service_real_lookup_and_message_cleanup_without_statistic
     "second",
     [
         "redispatch",
+        "unrecorded",
+        "recorded_for_another_turn",
+        "recorded_before_the_first_call",
         "same_run_tool_call",
         "other_turn",
         "attempt_missing",
@@ -850,7 +853,10 @@ def test_a_redispatched_attempt_keeps_its_first_trace_call(
     bound call (``mixin_trace_owner_unavailable`` rolled the whole trace
     reservation back, so Retry could never re-run capture). The schema keeps
     a bound call immutable, so the first call stays bound. Anything that is
-    not a later run's first call of the same turn is still refused.
+    not a later run's first call of the same turn, recorded as dispatching
+    it again (TASK-33621.181: the ``turn_boundary`` event directly before its
+    call boundary), is still refused: a traced Regenerate's first call is an
+    unrecorded one.
     """
     from Tests.Chat.test_console_trace_repository import _policy
     from Tests.Chat.test_console_transaction_contribution import _acceptance
@@ -874,8 +880,19 @@ def test_a_redispatched_attempt_keeps_its_first_trace_call(
         )
         policy = repository.ensure_policy(cursor, _policy())
 
-        def reserve(run_id, sequence, turn_id="user"):
-            # As the trace factory does: reserve, then record the call boundary.
+        def event(event_type, **fields):
+            tail = repository.get_event_tail(cursor, segment.segment_id)
+            repository.append_event(
+                cursor,
+                segment_id=segment.segment_id,
+                sequence=0 if tail is None else tail.sequence + 1,
+                event_type=event_type,
+                **fields,
+            )
+
+        def reserve(run_id, sequence, turn_id="user", again=None):
+            # As the trace factory does: reserve, record that the turn is
+            # dispatched again (``again`` is that turn), then the call boundary.
             call_id = repository.reserve_call(
                 cursor,
                 owner_id=owner.owner_id,
@@ -886,14 +903,9 @@ def test_a_redispatched_attempt_keeps_its_first_trace_call(
                 idempotency_key=f"{run_id}:{sequence}:{turn_id}",
                 policy_id=policy.policy_id,
             ).call_id
-            tail = repository.get_event_tail(cursor, segment.segment_id)
-            repository.append_event(
-                cursor,
-                segment_id=segment.segment_id,
-                sequence=0 if tail is None else tail.sequence + 1,
-                event_type="call_boundary",
-                call_id=call_id,
-            )
+            if again is not None:
+                event("turn_boundary", turn_id=again)
+            event("call_boundary", call_id=call_id)
             return call_id
 
         first = reserve("run-1", 0)
@@ -901,23 +913,33 @@ def test_a_redispatched_attempt_keeps_its_first_trace_call(
         bind_attempt_trace_call(cursor, call_id=first, **bind)
         bind_attempt_trace_call(cursor, call_id=first, **bind)  # idempotent
         if second == "redispatch":
-            bind_attempt_trace_call(cursor, call_id=reserve("run-2", 0), **bind)
+            later = reserve("run-2", 0, again="user")
+            bind_attempt_trace_call(cursor, call_id=later, **bind)
         else:
-            if second == "attempt_missing":
+            if second == "unrecorded":
+                later = reserve("run-2", 0)
+            elif second == "recorded_for_another_turn":
+                later = reserve("run-2", 0, again="another-turn")
+            elif second == "recorded_before_the_first_call":
+                # The record must be the event directly before the call's own.
+                event("turn_boundary", turn_id="user")
+                event("gap", omission_reason_code="forged")
+                later = reserve("run-2", 0)
+            elif second == "attempt_missing":
                 # The assistant anchor is gone (ON DELETE SET NULL): the
                 # checkpoint no longer names this attempt's owner.
-                later = reserve("run-2", 0)
+                later = reserve("run-2", 0, again="user")
                 cursor.execute(
                     "UPDATE console_prompt_mixin_attempts SET assistant_message_id=NULL "
                     "WHERE conversation_id=?",
                     (cid,),
                 )
             elif second == "same_run_tool_call":
-                later = reserve("run-1", 1)
+                later = reserve("run-1", 1, again="user")
             elif second == "later_bound_elsewhere":
                 # Another attempt's own traced run is not this attempt's
                 # re-dispatch (forged directly: no flow writes it today).
-                later = reserve("run-2", 0)
+                later = reserve("run-2", 0, again="user")
                 cursor.execute(
                     "DROP TRIGGER console_prompt_mixin_attempt_anchor_insert"
                 )
@@ -928,7 +950,7 @@ def test_a_redispatched_attempt_keeps_its_first_trace_call(
                     (cid, later),
                 )
             else:
-                later = reserve("run-2", 0, turn_id="another-turn")
+                later = reserve("run-2", 0, turn_id="another-turn", again="user")
             with pytest.raises(MixinSnapshotUnavailableError) as refused:
                 bind_attempt_trace_call(cursor, call_id=later, **bind)
             assert str(refused.value) == "mixin_trace_owner_unavailable"
