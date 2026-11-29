@@ -330,7 +330,10 @@ def review_lands_on_model(
     """Whether 'Review provider setup' should open Model, not Provider.
 
     Only the model is missing: a provider is staged, the Provider row is ✓,
-    the Default model row is not, and no check failed.
+    the Default model row is not, and no check failed. A resumed run reviews
+    from Provider (review r2-02, AC#1 amendment): the staged connection is
+    not kept across restarts, so Model would have nothing a pick could save;
+    Provider re-reads the saved key, and its Next reaches Model.
     """
     states = {row.label: row.state for row in rows}
     return bool(

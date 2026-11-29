@@ -226,8 +226,17 @@ async def test_a_resumed_summary_after_a_skip_still_names_the_saved_connection(
     connection, so quitting on Voice resumes on Voice. A resumed wizard has
     no staged draft in memory; the Summary read config alone and painted the
     false '✓ Provider — OpenAI' again for an Anthropic skip. The checkpoint's
-    own values (a provider chosen, Model left empty) now carry the skip."""
+    own values (a provider chosen, Model left empty) now carry the skip.
+
+    Review r2-02 (AC#1 amendment, 2026-11-28): Review on a resumed run opens
+    Provider, not Model. The staged connection is not kept across restarts
+    (keys never reach the checkpoint), so a Model visit there has nothing a
+    pick could save; Provider re-reads the saved key and its Next reaches
+    Model. The test presses Review and Next and asserts where each lands."""
+    from types import SimpleNamespace
+
     from tldw_chatbook import config as config_module
+    from tldw_chatbook.Chat import local_server_discovery
     from tldw_chatbook.UI.Wizards.first_run_setup_state import (
         SETUP_DRAFT_VERSION,
         STEP_WELCOME,
@@ -235,10 +244,19 @@ async def test_a_resumed_summary_after_a_skip_still_names_the_saved_connection(
         SetupDraft,
     )
     from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import FirstRunSetupWizard
+    from Tests.Wizards.model_skip_harness import listed, rows as model_rows
     from Tests.Wizards.provider_step_harness import app_instance
 
     for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(name, raising=False)
+
+    async def no_scan(_config, **_kwargs):
+        return ()
+
+    async def discover_models(**_kwargs):
+        return listed("anthropic", "claude-a", "claude-b")
+
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", no_scan)
     before = defaults()
     assert config_module.apply_settings_mutation_to_cli_config(
         {"api_settings.anthropic": {"api_key": TYPED_KEY, "credential_source": "stored"}}
@@ -254,13 +272,20 @@ async def test_a_resumed_summary_after_a_skip_still_names_the_saved_connection(
         },
     )
     wizard = FirstRunSetupWizard(app_instance(), resume_draft=draft)
+    wizard.app_instance.llm_provider_catalog_scope_service = SimpleNamespace(
+        discover_models=discover_models
+    )
     app = WizardHost(wizard)
     async with app.run_test(size=SIZE) as pilot:
         await wait_for_step(pilot, wizard, STEP_VOICE)
         rows = await _to_summary(pilot, wizard)
         assert "✓ Provider — Anthropic (connection saved)" in rows, rows
         assert "✓ Provider — OpenAI" not in rows
-        assert str(wizard.query_one("#setup-exit-chat", Button).label) == (
-            "Review provider setup"
-        )
+        review = wizard.query_one("#setup-exit-chat", Button)
+        assert str(review.label) == "Review provider setup"
+        review.press()
+        await wait_for_step(pilot, wizard, STEP_PROVIDER)
+        wizard.query_one("#wizard-next", Button).press()
+        await wait_for_step(pilot, wizard, STEP_MODEL)
+        await wait_until(pilot, lambda: len(model_rows(wizard)) == 2)
     assert defaults() == before

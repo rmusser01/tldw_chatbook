@@ -92,7 +92,10 @@ default. After a failed connection check
 the Provider row names the saved connection and what failed (for example "✗
 Provider — llama.cpp — saved, but the server couldn't be reached when models
 were checked"), and **Review provider setup** opens Provider. A Summary you
-resume after quitting reads the same way. A model you pick after going Back,
+resume after quitting reads the same way, but its **Review provider setup**
+opens Provider rather than Model: the connection held in the wizard is not
+kept when setup is interrupted, so Provider shows the saved key and its
+**Next →** brings you to Model. A model you pick after going Back,
 even from the Summary, is the one saved.
 
 When the Model step has no models to list, the list box shows one line of
