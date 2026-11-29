@@ -22,6 +22,13 @@ yaml = pytest.importorskip("yaml")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = PROJECT_ROOT / ".github" / "workflows" / "derived-artifacts.yml"
 LANES = "needs.preflight.outputs.full == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))"
+#: TASK-43230: the UI lane also runs for a light dev PR whose preflight says `ui`.
+UI_LANE = "(needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))"
+
+
+def _lane_condition(lane: str) -> str:
+    """The `if` a PR lane runs under, which its verdict step repeats."""
+    return UI_LANE if lane == "ui-fast-lane" else LANES
 CHECKERS = (
     "tldw_chatbook/css/check_bundle_sync.py",
     "scripts/check_canvas_mermaid_assets.py",
@@ -154,8 +161,13 @@ def test_required_aggregator_fails_when_either_lane_fails():
     for lane, step_name in VERDICTS.items():
         verdict = next(step for step in job["steps"] if step.get("name") == step_name)
         # Round 4: `!cancelled()` so one red lane cannot skip the next verdict.
+        # TASK-43230: the verdict repeats the lane's own `if`, so it checks the
+        # lane exactly when the tier runs it.
         assert verdict["if"] == (
-            f"${{{{ !cancelled() && ({LANES}) && needs.{lane}.result != 'success' }}}}"
+            f"${{{{ !cancelled() && ({_lane_condition(lane)}) && needs.{lane}.result != 'success' }}}}"
+        )
+        assert verdict["if"] == (
+            f"${{{{ !cancelled() && ({_workflow()['jobs'][lane]['if']}) && needs.{lane}.result != 'success' }}}}"
         )
         assert "exit 1" in verdict["run"]
 
@@ -176,7 +188,7 @@ def test_ui_fast_lane_runs_the_census_in_serial_round_robin_shards():
     """
     job = _workflow()["jobs"]["ui-fast-lane"]
 
-    assert job["if"] == LANES
+    assert job["if"] == UI_LANE
     strategy = job["strategy"]
     assert strategy["fail-fast"] is False  # one red shard must not hide another
     assert list(strategy["matrix"]) == ["shard"]
@@ -370,7 +382,7 @@ def test_preflight_must_pass_before_every_application_lane():
     for lane in VERDICTS:
         assert jobs[lane]["needs"] == ["preflight"]
         if lane not in {"dev-light", "release-qualification"}:
-            assert jobs[lane]["if"] == LANES
+            assert jobs[lane]["if"] == _lane_condition(lane)
     verdict = next(step for step in _job()["steps"] if step.get("name") == "Require successful preflight")
     assert verdict["if"] == "${{ !cancelled() && needs.preflight.result != 'success' }}"
     assert "exit 1" in verdict["run"]
@@ -454,7 +466,7 @@ def test_branch_dispatch_without_pr_runs_the_gate():
     """
     workflow = _workflow()
     for job_name in VERDICTS:
-        assert workflow["jobs"][job_name]["if"] == LANES
+        assert workflow["jobs"][job_name]["if"] == _lane_condition(job_name)
     for step_name in VERDICTS.values():
         step = next(
             step
@@ -462,6 +474,172 @@ def test_branch_dispatch_without_pr_runs_the_gate():
             if step.get("name") == step_name
         )
         assert "github.ref != 'refs/heads/dev'" in step["if"]
+
+
+def _evaluate(expression: str, context: dict) -> object:
+    """A GitHub Actions expression over `context` (dotted names; missing is
+    null), for the operators these conditions use: `!`, `&&`, `||`, `==`,
+    `!=`, parentheses, string literals, `cancelled()` and `always()`. `&&` and
+    `||` return an operand, and `==` compares strings case-insensitively and
+    other mixes as numbers, as GitHub does."""
+    import math
+    import re
+
+    text = expression.strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2]
+    tokens = re.findall(r"'[^']*'|==|!=|&&|\|\||[!()]|[A-Za-z_][\w.-]*", text)
+    assert "".join(tokens) == re.sub(r"\s+", "", text), f"untokenized: {text}"
+    position = 0
+
+    def peek():
+        return tokens[position] if position < len(tokens) else None
+
+    def take():
+        nonlocal position
+        position += 1
+        return tokens[position - 1]
+
+    def truthy(value):
+        return value not in (None, False, "", 0)
+
+    def number(value):
+        if value is None or value == "":
+            return 0.0
+        if isinstance(value, bool):
+            return float(value)
+        try:
+            return float(value)
+        except ValueError:
+            return math.nan
+
+    def equal(left, right):
+        if isinstance(left, str) and isinstance(right, str):
+            return left.lower() == right.lower()
+        return number(left) == number(right)
+
+    def primary():
+        token = take()
+        if token == "(":
+            value = either()
+            assert take() == ")"
+            return value
+        if token.startswith("'"):
+            return token[1:-1]
+        if peek() == "(":
+            take(), take()
+            return {"cancelled": False, "always": True}[token]
+        return context.get(token)
+
+    # GitHub's precedence, tightest first: `!`, then `==`/`!=`, `&&`, `||`. So
+    # `!a == b` is `(!a) == b` (review M8).
+    def unary():
+        if peek() == "!":
+            take()
+            return not truthy(unary())
+        return primary()
+
+    def comparison():
+        left = unary()
+        while peek() in ("==", "!="):
+            operator, right = take(), unary()
+            left = equal(left, right) is (operator == "==")
+        return left
+
+    def both():
+        left = comparison()
+        while peek() == "&&":
+            take()
+            right = comparison()
+            left = right if truthy(left) else left
+        return left
+
+    def either():
+        left = both()
+        while peek() == "||":
+            take()
+            right = both()
+            left = left if truthy(left) else right
+        return left
+
+    value = either()
+    assert position == len(tokens), f"trailing tokens in {text}"
+    return value
+
+
+#: Preflight's outputs and the event, for each kind of run (TASK-43230).
+_TIERS = {
+    "dev PR, no UI source": (
+        {"github.event_name": "pull_request", "github.ref": "refs/pull/1/merge"},
+        {"full": "false", "light": "true", "ui": "false"},
+        {"dev-light"},
+    ),
+    "dev PR, UI source": (
+        {"github.event_name": "pull_request", "github.ref": "refs/pull/1/merge"},
+        {"full": "false", "light": "true", "ui": "true"},
+        {"dev-light", "ui-fast-lane"},
+    ),
+    "main PR, or ci:full": (
+        {"github.event_name": "pull_request", "github.ref": "refs/pull/1/merge"},
+        {"full": "true", "light": "false", "ui": "false"},
+        set(VERDICTS),
+    ),
+    "push to dev": (
+        {"github.event_name": "push", "github.ref": "refs/heads/dev"},
+        {"full": "false", "light": "true", "ui": "false"},
+        {"dev-light"},
+    ),
+    "nightly dispatch": (
+        {"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/dev",
+         "inputs.nightly": True, "inputs.release": False, "inputs.pr": ""},
+        {"full": "true", "light": "true", "ui": "false"},
+        {"dev-light", *VERDICTS},
+    ),
+    "queue kick on dev": (
+        {"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/dev",
+         "inputs.nightly": False, "inputs.release": False, "inputs.pr": ""},
+        {"full": "true", "light": "false", "ui": "false"},
+        set(),
+    ),
+}
+
+
+@pytest.mark.parametrize("tier", list(_TIERS))
+def test_each_verdict_accepts_a_skip_only_when_its_tier_skips_the_lane(tier):
+    """TASK-43230: the required job always reports. A lane the tier skips may be
+    `skipped`; a lane it runs must succeed, so a failure, a cancellation or an
+    unexpected skip of that lane fails the required check."""
+    event, outputs, running = _TIERS[tier]
+    jobs = _workflow()["jobs"]
+    steps = {step.get("name"): step for step in jobs["derived-artifacts"]["steps"]}
+    verdicts = {**VERDICTS, "dev-light": "Require selected dev smoke tests"}
+    context = {**event, **{f"needs.preflight.outputs.{k}": v for k, v in outputs.items()}}
+    ran = set()
+    for lane, step_name in verdicts.items():
+        runs = bool(_evaluate(jobs[lane]["if"], context))
+        ran |= {lane} if runs else set()
+        for result in ("success", "failure", "cancelled", "skipped"):
+            fails = bool(
+                _evaluate(steps[step_name]["if"], {**context, f"needs.{lane}.result": result})
+            )
+            assert fails is (runs and result != "success"), (tier, lane, result)
+    assert ran == running
+
+
+def test_the_expression_reader_follows_github_semantics():
+    assert _evaluate("${{ !cancelled() && 'A' == 'a' }}", {}) is True
+    assert _evaluate("x || 'fallback'", {}) == "fallback"
+    assert _evaluate("inputs.pr != ''", {}) is False  # null equals '' as a number
+    assert _evaluate("(a == 'true' || b == 'true') && c", {"b": "true", "c": "x"}) == "x"
+
+
+def test_not_binds_tighter_than_equality_as_in_github():
+    """Review M8: `!a == b` is `(!a) == b`, not `!(a == b)`."""
+    context = {"a": "", "b": "x"}
+    assert _evaluate("!a == b", context) is False  # true == 'x': 1 vs NaN
+    assert _evaluate("!(a == b)", context) is True
+    assert _evaluate("!a == b", {"a": "x", "b": False}) is True  # false == false
+    assert _evaluate("!a != b && !c", {"a": "", "b": "x", "c": ""}) is True
 
 
 def _pytest_step_targets() -> list[tuple[str, tuple[str, ...]]]:

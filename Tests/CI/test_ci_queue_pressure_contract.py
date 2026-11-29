@@ -29,6 +29,8 @@ PR_TEST_RUNNER = (
 #: Dev regression jobs retain push cadence until the nightly tier is enabled.
 DEV_PUSH = "(github.event_name == 'push' && github.ref == 'refs/heads/dev' && vars.CI_TIERED_ENABLED != 'true') || (github.event_name == 'workflow_dispatch' && inputs.nightly)"
 LANES = "needs.preflight.outputs.full == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))"
+#: TASK-43230: the UI lane also runs for a light dev PR whose preflight says `ui`.
+UI_LANE = "(needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))"
 PLUGIN_RECOVERY_UI_TARGETS = (
     "Tests/UI/test_plugins_browse.py::test_restored_plugins_recover_from_the_plugins_screen",
     "Tests/UI/test_plugins_browse.py::test_reset_after_restore_sets_plugins_aside_and_kept_data_reattaches",
@@ -1608,7 +1610,7 @@ def _assert_required_aggregation(workflow: dict) -> None:
     ui_verdict = _named_step(required, "Require successful UI fast lane")
     assert not ui_verdict.get("continue-on-error", False)
     assert ui_verdict["if"] == (
-        f"${{{{ !cancelled() && ({LANES}) && needs.ui-fast-lane.result != 'success' }}}}"
+        f"${{{{ !cancelled() && ({UI_LANE}) && needs.ui-fast-lane.result != 'success' }}}}"
     )
     assert "needs.ui-fast-lane.result" in ui_verdict["run"]
     assert "exit 1" in ui_verdict["run"]

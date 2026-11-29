@@ -277,3 +277,58 @@ def test_concurrent_completion_is_harmless_but_other_errors_are_visible():
     result = _execute([_run()], readError={"at": 1, "status": 503})
     assert result["error"] == "read failed"
     assert result["cancelled"] == []
+
+
+def _expressions():
+    """The GitHub-expression reader the derived-artifacts contract tests use."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "derived_artifacts_contract", WORKFLOW.parent.parents[1]
+        / "Tests/CI/test_derived_artifacts_workflow.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module._evaluate
+
+
+@pytest.mark.parametrize(
+    "event,ref,cancels",
+    [
+        ("pull_request", "refs/pull/7/merge", False),
+        ("push", "refs/heads/dev", True),
+        ("push", "refs/heads/main", False),
+        ("workflow_dispatch", "refs/heads/dev", False),
+    ],
+)
+def test_derived_artifacts_leaves_pr_run_cancellation_to_this_job(event, ref, cancels):
+    """TASK-43230 (owner decision 2026-11-29): superseded PR runs are cancelled
+    here, never by cancel-in-progress on the Derived Artifacts workflow, which
+    would also cancel the old run's queue tick while it approves the new head
+    (see test_preserves_the_run_that_may_be_approving_replacement_ci). Its group
+    is already one per PR (`refs/pull/N/merge`): only cancel-in-progress decides."""
+    import re
+
+    evaluate = _expressions()
+    derived = (WORKFLOW.parent / "derived-artifacts.yml").read_text(encoding="utf-8")
+    concurrency = yaml.safe_load(derived)["concurrency"]
+
+    def context(ref):
+        return {"github.workflow": "Derived Artifacts", "github.event_name": event,
+                "github.ref": ref}
+
+    def group(ref):
+        return re.sub(
+            r"\$\{\{(.*?)\}\}",
+            lambda match: str(evaluate(match.group(1), context(ref)) or ""),
+            concurrency["group"],
+        )
+
+    assert evaluate(concurrency["cancel-in-progress"], context(ref)) is cancels
+    if event == "pull_request":
+        assert group(ref) == "Derived Artifacts-pull_request-refs/pull/7/merge"
+        assert group(ref) != group("refs/pull/8/merge")  # one group per PR
+    # The comment above the group says where PR runs are cancelled instead.
+    comment = derived.split("\nconcurrency:", 1)[0].rsplit("\n\n", 1)[-1]
+    assert "`cancel-superseded`" in comment and "merge-queue.yml" in comment
+    assert "a third run cancels the pending" in comment

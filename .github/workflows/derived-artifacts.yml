@@ -18,6 +18,14 @@ run-name: ${{ inputs.release && 'Release candidate qualification' || inputs.nigh
 # diagnostic inventory 20.17 s, backlog ids <0.5 s, chachanotes table allowlist
 # 0.10 s -- ~33 s of work, ~90 s with checkout and setup-python. That budget is
 # small enough to run on every PR, which makes it usable as a required check.
+#
+# TASK-43230 (owner decision 2026-11-29; ADR-366's third amendment): a PR into
+# dev is a sanity check. It runs preflight and the light job (dev-light), plus
+# the UI Fast Lane when it changes UI source (scripts/ci/tier_policy.py,
+# UI_SOURCE_PREFIXES, the `ui` output), and never the full lane set. PRs into
+# main, the nightly run, `ci:full`, and a manual dispatch with `release`,
+# `nightly` or `pr` (or off dev) run every lane; the merge queue's kick, a
+# dispatch on dev with none of them, runs no lane.
 
 on:
   pull_request:
@@ -70,20 +78,21 @@ on:
 # trigger types never cancel each other, and `main` is never cancelled so its
 # history stays complete.
 #
-# TASK-21250: pull_request runs are deliberately NOT cancelled. The original rule
-# reasoned that cancelling is safe because "the newest run is the one that reports
-# for HEAD" - true, but it assumed the newest run gets to FINISH. For a
-# pull_request event `github.ref` is `refs/pull/N/merge`, and GitHub recreates
-# that merge ref every time the BASE branch moves. On a repo absorbing 23-50
-# merges/day, every open PR's gate was therefore cancelled repeatedly without
-# anyone touching the PR, and because queue time for the shared pool runs
-# 4-59 minutes (vs ~33 s of actual work), the newest run rarely survived long
-# enough to report. Measured over 60 consecutive runs before this change:
-# 45 cancelled / 14 success / 1 failure - a 23% success rate for a REQUIRED
-# check, i.e. merges to `dev` were blocked at random for everyone.
+# A pull_request run's group is already one per PR (`github.ref` is
+# `refs/pull/N/merge`), but it gets no cancel-in-progress: TASK-21250 removed
+# that when the newest run rarely lived long enough to report (45 of 60 runs
+# cancelled). So a newer push's run waits, pending, for the PR's running one,
+# and GitHub keeps one pending run per group: a third run cancels the pending
+# one, never the running one.
 #
-# Same-head runs are still preserved. TASK-38413 adds a separate cleanup job
-# in merge-queue.yml that cancels only verified obsolete PR-head runs.
+# A superseded running PR run is cancelled instead by merge-queue.yml's
+# `cancel-superseded` job (TASK-38413): on each push to a dev PR it cancels
+# that PR's runs on older heads, but never one that has reached this
+# workflow's aggregate or queue tick, which may be the queue rebasing and
+# approving the new head (merge-queue spec, sections 6 and 7).
+# cancel-in-progress on pull_request runs would cancel that tick too.
+# Cancelling is safe again because a dev PR's run is now short (TASK-43230:
+# light job plus, for UI source, the UI lane), so the newest run finishes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ inputs.nightly && '-nightly' || inputs.release && '-release' || '' }}
   cancel-in-progress: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
@@ -99,6 +108,8 @@ jobs:
     outputs:
       full: ${{ steps.tier.outputs.full }}
       light: ${{ steps.tier.outputs.light }}
+      # TASK-43230: 'true' adds the UI Fast Lane to a light dev PR.
+      ui: ${{ steps.tier.outputs.ui }}
       targets: ${{ steps.tier.outputs.targets }}
     # Python 3.12.11 has no setup-python build for Ubuntu 26.04.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_CONTROL_RUNNER || 'ubuntu-24.04' }}
@@ -114,6 +125,8 @@ jobs:
           # generation. The small selector-test install needs no pip cache.
           python-version: '3.12.11'
 
+      # TASK-43230: it also annotates each broad input (a change the full run
+      # once covered on the PR) and writes the tier to the job summary.
       - name: Select CI tier
         if: ${{ !cancelled() }}
         id: tier
@@ -277,6 +290,8 @@ jobs:
     if: needs.preflight.outputs.light == 'true'
     runs-on: ubuntu-latest
     # TASK-42521: the light tier now also runs the PR's own changed test files.
+    # TASK-43230: every PR into dev runs here and never the full lanes, unless
+    # it carries `ci:full`.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -1065,8 +1080,14 @@ jobs:
     # At most 21 UI jobs run at once, so the 42 still run in two waves; two
     # more peak runners than at 19, and no timeout grows.
     # Complete duration rows let replay charge function selectors by node.
+    #
+    # TASK-43230 (owner decision 2026-11-29): the one lane a light dev PR may
+    # add. It runs with the full tier, or when preflight's `ui` output says the
+    # PR changed UI source or edited this job; the aggregate's UI verdict uses
+    # the same condition, so a legitimately skipped lane passes and a lane that
+    # should have run must succeed.
     name: UI Fast Lane
-    if: needs.preflight.outputs.full == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))
+    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     strategy:
@@ -2285,11 +2306,19 @@ jobs:
           NIGHTLY: ${{ inputs.nightly }}
           FULL: ${{ needs.preflight.outputs.full }}
           LIGHT: ${{ needs.preflight.outputs.light }}
+          UI: ${{ needs.preflight.outputs.ui }}
         run: |
           if ! { [ "$FULL" = true ] && [ "$LIGHT" = false ]; } &&
              ! { [ "$FULL" = false ] && [ "$LIGHT" = true ]; } &&
              ! { [ "$NIGHTLY" = true ] && [ "$FULL" = true ] && [ "$LIGHT" = true ]; }; then
             echo '::error::Missing or inconsistent test selection'
+            exit 1
+          fi
+          # TASK-43230: the UI lane is added only to the light tier (the full
+          # tier runs it anyway), and a missing output is never "no UI lane".
+          if ! [ "$UI" = false ] &&
+             ! { [ "$UI" = true ] && [ "$FULL" = false ] && [ "$LIGHT" = true ]; }; then
+            echo '::error::Missing or inconsistent UI lane selection'
             exit 1
           fi
 
@@ -2349,9 +2378,10 @@ jobs:
       # TASK-32908: same shape as the step above. Without it the new UI job
       # would report its own red square while the REQUIRED check stayed green,
       # which is the "guard nobody is gated on" failure this workflow exists to
-      # avoid.
+      # avoid. TASK-43230: its condition is the UI lane's own `if`, so a light
+      # dev PR with `ui` must pass the lane and one without may skip it.
       - name: Require successful UI fast lane
-        if: ${{ !cancelled() && (needs.preflight.outputs.full == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))) && needs.ui-fast-lane.result != 'success' }}
+        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))) && needs.ui-fast-lane.result != 'success' }}
         run: |
           echo "UI Fast Lane result: ${{ needs.ui-fast-lane.result }}"
           echo "::error::The required UI fast lane did not succeed."
@@ -2414,11 +2444,18 @@ jobs:
           exit 1
 
       # TASK-38100: diagnostics only; every verdict above remains fail-closed.
+      # TASK-43230 review M4: the warning budget follows the tier, so a
+      # UI-source dev PR (about 538 runner-minutes) does not warn every time.
       - name: Report qualification cost
         if: ${{ always() }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/github-script@v7
+        env:
+          CI_TIER_FULL: ${{ needs.preflight.outputs.full }}
+          CI_TIER_LIGHT: ${{ needs.preflight.outputs.light }}
+          CI_TIER_UI: ${{ needs.preflight.outputs.ui }}
+          CI_TIER_RELEASE: ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main') || (github.event_name == 'workflow_dispatch' && (inputs.release || (github.ref == 'refs/heads/main' && inputs.pr != ''))) }}
         with:
           script: |
             try {
@@ -2481,10 +2518,20 @@ jobs:
                  'Incomplete execution rows', 'Incomplete wait rows'],
                 row(`Attempt ${attempt}`, latest), row('All recorded attempts', cumulative)
               ]);
-              core.summary.addRaw('\nWarning budget: 500 cumulative observed runner-minutes; ' +
-                'audit median first attempt: 397. Missing data is not zero cost.\n');
-              if (cumulative.minutes > 500) {
-                core.warning(`CI runner-minute budget exceeded: ${cumulative.minutes.toFixed(1)} > 500.`);
+              // Per-tier budgets, above each tier's median at 2026-11-29: light 12.5,
+              // light with the UI lane 538, full 826, release qualification about 1,214
+              // runner-minutes. Unknown outputs read as light, the smallest budget.
+              const on = name => process.env[name] === 'true';
+              const [tier, budget] = on('CI_TIER_RELEASE') ? ['release qualification', 1500]
+                : on('CI_TIER_FULL') && on('CI_TIER_LIGHT') ? ['nightly', 1500]
+                : on('CI_TIER_FULL') ? ['full', 1000]
+                : on('CI_TIER_UI') ? ['light with the UI lane', 750]
+                : ['light', 60];
+              core.summary.addRaw(`\nWarning budget for the ${tier} tier: ${budget} cumulative ` +
+                'observed runner-minutes. Missing data is not zero cost.\n');
+              if (cumulative.minutes > budget) {
+                core.warning(`CI runner-minute budget exceeded for the ${tier} tier: ` +
+                  `${cumulative.minutes.toFixed(1)} > ${budget}.`);
               }
               await core.summary.write();
             } catch {

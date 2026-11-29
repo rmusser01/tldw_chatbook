@@ -32,6 +32,7 @@ const github = {rest: {actions: {listJobsForWorkflowRun: all,
 const core = {summary, warning(s) {warnings.push(s);}};
 const context = {repo: {owner: 'owner', repo: 'repo'}, runId: input.runId || 123};
 process.env.GITHUB_RUN_ATTEMPT = input.attempt || '1';
+Object.assign(process.env, input.env || {});
 (async () => {
   let error = null;
   try {await new (Object.getPrototypeOf(async function(){}).constructor)(
@@ -200,18 +201,65 @@ def test_empty_sample_is_unavailable():
     assert "0.0" not in text
 
 
-@pytest.mark.parametrize("minutes,warns", [(500, False), (501, True)])
-def test_budget_warns_only_above_500_cumulative_minutes(minutes, warns):
+#: TASK-43230 review M4: each tier's preflight outputs, and its warning budget.
+_TIERS = {
+    "light": ({"CI_TIER_FULL": "false", "CI_TIER_LIGHT": "true", "CI_TIER_UI": "false"}, 60),
+    "light with the UI lane": (
+        {"CI_TIER_FULL": "false", "CI_TIER_LIGHT": "true", "CI_TIER_UI": "true"},
+        750,
+    ),
+    "full": ({"CI_TIER_FULL": "true", "CI_TIER_LIGHT": "false", "CI_TIER_UI": "false"}, 1000),
+    "nightly": ({"CI_TIER_FULL": "true", "CI_TIER_LIGHT": "true", "CI_TIER_UI": "false"}, 1500),
+    "release qualification": (
+        {"CI_TIER_FULL": "true", "CI_TIER_LIGHT": "false", "CI_TIER_RELEASE": "true"},
+        1500,
+    ),
+    # Missing outputs (a failed preflight) read as light, the smallest budget.
+    "light (unknown)": ({}, 60),
+}
+
+
+@pytest.mark.parametrize("tier", list(_TIERS))
+@pytest.mark.parametrize("over", [0, 1])
+def test_budget_warns_only_above_its_tiers_cumulative_minutes(tier, over):
     from datetime import datetime, timedelta, timezone
 
+    env, budget = _TIERS[tier]
     start = datetime(2026, 10, 29, tzinfo=timezone.utc)
     old = _record(
         started_at=start.isoformat(),
-        completed_at=(start + timedelta(minutes=minutes)).isoformat(),
+        completed_at=(start + timedelta(minutes=budget + over)).isoformat(),
     )
-    result = _run([], [old], attempt="2")
-    assert any("budget" in warning for warning in result["warnings"]) is warns
+    result = _run([], [old], attempt="2", env=env)
+    warned = [warning for warning in result["warnings"] if "budget" in warning]
+    assert bool(warned) is bool(over), tier
+    name = tier.removesuffix(" (unknown)")
+    assert f"Warning budget for the {name} tier: {budget} cumulative" in _text(result)
+    if over:
+        assert warned == [
+            f"CI runner-minute budget exceeded for the {name} tier: {budget + 1:.1f} > {budget}."
+        ]
     assert result["error"] is None
+
+
+def test_a_ui_source_dev_pr_stays_under_its_budget():
+    """The light tier with the UI lane measured about 538 runner-minutes."""
+    assert 538 < _TIERS["light with the UI lane"][1]
+    assert 12.5 < _TIERS["light"][1] < 538
+
+
+def test_the_budget_reads_the_tier_from_preflight_outputs_only():
+    env = _report()["env"]
+    assert env["CI_TIER_FULL"] == "${{ needs.preflight.outputs.full }}"
+    assert env["CI_TIER_LIGHT"] == "${{ needs.preflight.outputs.light }}"
+    assert env["CI_TIER_UI"] == "${{ needs.preflight.outputs.ui }}"
+    # The release condition is the one that requires release qualification.
+    verdict = next(
+        step for step in _job()["steps"]
+        if step.get("name") == "Require complete release qualification"
+    )["if"]
+    condition = env["CI_TIER_RELEASE"].removeprefix("${{ ").removesuffix(" }}")
+    assert f"({condition})" in verdict
 
 
 @pytest.mark.parametrize("extra", [{"apiError": True}, {"summaryError": True}])
