@@ -48,6 +48,8 @@ NOT_SENT_COPY = (
     "Not sent — this message doesn't fit the selected model. Change a setting "
     "above, then Discard and Resend the message."
 )
+#: Retry of an accepted turn whose request the chat's controller does not hold.
+REQUEST_NOT_HELD = "Committed turn continuation is unavailable."
 RETRY_DISABLED_REASON = (
     "Retry resends to the same model and limit — Discard, then Resend"
 )
@@ -188,23 +190,31 @@ def current_offer(
 ) -> ConsoleDispatchRecoveryState:
     """Return ``recovery`` with Retry offered as it can be honored now.
 
+    While the turn's effect ledger lives, Retry resumes the committed request,
+    which only a controller that holds it can do. Otherwise it rebuilds the
+    request, which only a reconstructable one allows.
+
     Args:
         store: The Console chat store that owns the recovery.
         recovery: The raw dispatch owner.
 
     Returns:
-        The owner whose Retry response is enabled when it rebuilds the request
-        exactly or the store's current controller holds the committed one; the
-        same object when that is what it already offers.
+        The owner whose Retry response is enabled when the store's current
+        controller holds the committed request or, with no ledger, when it
+        rebuilds the request exactly; the same object when that is what it
+        already offers.
     """
-    if recovery.in_flight or recovery.checkpoint is None or recovery.reconstructable:
+    if recovery.in_flight or recovery.checkpoint is None:
         return recovery
-    live = resumes_exactly(store, recovery) and store.holds_accepted_request(
-        recovery.preparation_id
-    )
-    reason = "" if live else CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
+    if resumes_exactly(store, recovery):
+        held = store.holds_accepted_request(recovery.preparation_id)
+        reason = "" if held else REQUEST_NOT_HELD
+    elif recovery.reconstructable:
+        return recovery
+    else:
+        reason = CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
     actions = tuple(
-        replace(action, enabled=live, disabled_reason=reason)
+        replace(action, enabled=not reason, disabled_reason=reason)
         if action.action_id is ConsoleDispatchRecoveryActionId.RETRY_RESPONSE
         else action
         for action in recovery.actions

@@ -54,6 +54,7 @@ from tldw_chatbook.Chat.console_chat_models import (
 from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleDispatchCheckpointState,
 )
+from tldw_chatbook.Chat.console_predispatch_block import REQUEST_NOT_HELD
 from tldw_chatbook.Chat.console_prompt_queue import PromptQueueMode
 from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
@@ -652,9 +653,19 @@ async def test_retry_anyway_never_searches_for_what_a_send_does_not(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("request_is", ["held", "gone", "another controller's"])
+@pytest.mark.parametrize(
+    ("request_is", "mixin"),
+    [
+        ("held", True),
+        ("held", False),
+        ("gone", True),
+        ("another controller's", True),
+        ("another controller's", False),
+    ],
+    ids=["held", "plain-held", "gone", "elsewhere", "plain-elsewhere"],
+)
 async def test_retry_response_resumes_the_request_the_app_still_holds(
-    tmp_path, monkeypatch, request_is
+    tmp_path, monkeypatch, request_is, mixin
 ):
     """.70: Retry of a never-sent turn is exact while its request is held.
 
@@ -662,7 +673,8 @@ async def test_retry_response_resumes_the_request_the_app_still_holds(
     sent. The app still holds the request as it was accepted, mix-ins and all,
     and Retry response sends that one. Once the request is gone (the chat was
     closed, the app restarted) Retry would rebuild it, so it is disabled. So it
-    is when the chat's current controller is not the one that holds it.
+    is when the chat's current controller is not the one that holds it, even
+    for a plain send, which could be rebuilt: its Retry would be refused.
     """
     request_held = request_is == "held"
     async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
@@ -670,8 +682,9 @@ async def test_retry_response_resumes_the_request_the_app_still_holds(
         real_provider_adapter(h, monkeypatch)
         answer_http(monkeypatch, [200], posts)
         bodies = record_bodies(monkeypatch)
-        select_a_mixin(h, monkeypatch)
-        await h.pilot.pause(0.3)
+        if mixin:
+            select_a_mixin(h, monkeypatch)
+            await h.pilot.pause(0.3)
         repository = h.store.persistence.console_dispatch_repository
         start = repository.cas_state
         failures = [RuntimeError("dispatch did not start")]
@@ -700,13 +713,19 @@ async def test_retry_response_resumes_the_request_the_app_still_holds(
         retry = h.console.query_one("#console-dispatch-recovery-retry_response", Button)
         assert retry.display and retry.disabled is not request_held, visible_text(h)
         if not request_held:
-            assert str(retry.tooltip) == CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
-            result = await controller.retry_dispatch_recovery(h.session.id)
-            assert (result.accepted, result.visible_copy) == (
-                False,
-                CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
+            reason = (
+                CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
+                if request_is == "gone"
+                else REQUEST_NOT_HELD
             )
+            assert str(retry.tooltip) == reason
+            result = await controller.retry_dispatch_recovery(h.session.id)
+            assert (result.accepted, result.visible_copy) == (False, reason)
             assert posts == []
+            if request_is != "gone":  # the one that holds it still can
+                result = await h.controller.retry_dispatch_recovery(h.session.id)
+                assert result.accepted, result.visible_copy
+                assert len(posts) == 1, posts
             return
         retry.focus()
         await h.pilot.pause(0.2)
@@ -714,8 +733,8 @@ async def test_retry_response_resumes_the_request_the_app_still_holds(
         await _until_completed(h)
 
         assert len(posts) == 1, posts
-        assert "body A" in bodies[0] and DRAFT in bodies[0]
-        assert _attempt_items(h) == [1]
+        assert ("body A" in bodies[0]) is mixin and DRAFT in bodies[0]
+        assert _attempt_items(h) == [int(mixin)]
         assert h.store.dispatch_recovery_for_presentation(h.session.id) is None
 
 

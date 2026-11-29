@@ -13,6 +13,7 @@ trace factory; only provider HTTP (llama.cpp) or the hosted handler is faked.
 from __future__ import annotations
 
 import json
+import sqlite3
 from contextlib import asynccontextmanager
 
 import pytest
@@ -2364,6 +2365,197 @@ async def test_a_recovered_retry_is_refused_unless_every_earlier_call_failed(
         await _send(app, "And now?")
         assert app.reservation_errors == ["completed_tool_turn_lineage"]
         assert app.controller.run_state.status.value == "blocked"
+
+
+#: A further call of the recovered turn, forged beside its first failed call:
+#: (run id, columns that differ from that call's, boundary). The boundary takes
+#: the first call's outcome event (the slot between its boundary and the next
+#: call's), or is missing. ``run`` is that call's run id.
+_SETTLED = object()
+_RESEND = {"route_identity": "llama_fallback"}
+_NOT_STARTED = {"usage_json": None, "response_started_at": None}
+_REPLIED = {
+    "state": "complete",
+    "outcome": "complete",
+    "response_started_at": _SETTLED,
+}
+_UNBOUND = {
+    **_NOT_STARTED,
+    "surface_node_id": None,
+    "request_header_id": None,
+    "dispatch_started_at": None,
+    "outcome": None,
+}
+_RESERVED = {
+    **_UNBOUND,
+    "state": "reserved",
+    "provider_name": None,
+    "model_name": None,
+    "route_identity": None,
+    "settled_at": None,
+}
+_CHAIN = {"route_identity": "tool_loop", "model_name": "gpt-4.1-mini"}
+_STOPPED = {"state": "stopped", "outcome": "stopped", "response_started_at": _SETTLED}
+_UNKNOWN = {**_NOT_STARTED, "state": "dispatch_unknown", "outcome": None}
+_FORGED_CALLS = {
+    # Not proved: something the turn sent before its answer did not fail.
+    "chain_answered": ("{run}:forged", {**_CHAIN, **_REPLIED}, "slot"),
+    "resend_stopped": ("resend", {**_RESEND, **_STOPPED}, "slot"),
+    "resend_unknown": ("resend", {**_RESEND, **_UNKNOWN}, "slot"),
+    "resend_of_another_policy": (
+        "resend",
+        {**_RESEND, **_REPLIED, "policy_id": "forged-policy"},
+        "slot",
+    ),
+    # Nor what cannot be placed before the answer.
+    "resend_without_a_boundary": ("resend", {**_RESEND, **_REPLIED}, None),
+    "failed_call_without_a_boundary": ("other", {}, None),
+    # Proved: everything else the turn sent failed, or was never sent.
+    "chain_failed": ("{run}:forged", {**_CHAIN, **_NOT_STARTED}, "slot"),
+    "retry_never_sent": (
+        "{run}",
+        {**_UNBOUND, "call_sequence": 1, "state": "not_dispatched"},
+        "slot",
+    ),
+    "resend_reserved": ("resend", _RESERVED, "slot"),
+}
+_PROVED = ("chain_failed", "retry_never_sent", "resend_reserved")
+
+
+def _forge_a_call(app, first, forged):
+    run, fields, boundary = _FORGED_CALLS[forged]
+    with app.db.transaction() as cursor:
+        (run_id,) = cursor.execute(
+            "SELECT run_id FROM console_trace_calls WHERE call_id=?", (first,)
+        ).fetchone()
+        for trigger in ("calls_insert_reserved", "events_no_update"):
+            cursor.execute(f"DROP TRIGGER console_trace_{trigger}")
+        if "policy_id" in fields:
+            cursor.execute(
+                "INSERT INTO console_trace_policies (policy_id, "
+                "credential_filter_version, pii_redaction_enabled, "
+                "pii_ruleset_revision_id) SELECT ?, credential_filter_version, "
+                "pii_redaction_enabled, pii_ruleset_revision_id "
+                "FROM console_trace_policies p JOIN console_trace_calls c "
+                "USING (policy_id) WHERE c.call_id=?",
+                (fields["policy_id"], first),
+            )
+        values = {
+            "call_id": "forged-call",
+            "idempotency_key": "forged-call",
+            "run_id": run.format(run=run_id),
+            **fields,
+        }
+        columns = [
+            row[1] for row in cursor.execute("PRAGMA table_info(console_trace_calls)")
+        ]
+        selected = ", ".join(
+            name
+            if name not in values
+            else "settled_at"
+            if values[name] is _SETTLED
+            else "?"
+            for name in columns
+        )
+        cursor.execute(
+            f"INSERT INTO console_trace_calls ({', '.join(columns)}) "
+            f"SELECT {selected} FROM console_trace_calls WHERE call_id=?",
+            (
+                *(
+                    values[name]
+                    for name in columns
+                    if name in values and values[name] is not _SETTLED
+                ),
+                first,
+            ),
+        )
+        if boundary == "slot":
+            cursor.execute(
+                "UPDATE console_trace_events SET event_type='call_boundary', "
+                "call_id='forged-call' WHERE call_id=? AND event_type='call_outcome'",
+                (first,),
+            )
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("forged", "shape"),
+    [(forged, "mixins") for forged in _FORGED_CALLS]
+    + [("resend_stopped", "agents_md"), ("chain_failed", "agents_md")],
+)
+async def test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it(
+    tmp_path, monkeypatch, forged, shape
+):
+    """A resend or a fallback chain runs on a run id of its own, and the rule
+    reads every call of the turn, whichever run it belongs to (ported from the
+    PR's parallel rebase, 957fc4c769)."""
+    async with _retry_console(tmp_path, monkeypatch, shape, hosted=True) as app:
+        failed = await _recovered_turn(app, monkeypatch)
+        _forge_a_call(app, failed[0], forged)
+        await _send(app, "And now?")
+        proved = forged in _PROVED
+        assert app.reservation_errors == (
+            [] if proved else ["completed_tool_turn_lineage"]
+        )
+        assert app.controller.run_state.status.value == (
+            "completed" if proved else "blocked"
+        )
+
+
+#: Further calls of the turn: (run id, call boundary). The earlier run's one
+#: call is at 1, its answer's at 5; boundaries are the events' sequences.
+_PLACED_CALLS = {
+    "none": [],
+    "a_failed_run_after_the_answer": [("later-run", 7)],
+    "the_earlier_run_after_the_answer": [("run-1", 7)],
+    "a_middle_run_after_the_answer": [("middle-run", 3), ("middle-run", 7)],
+    "up_to_the_bound": [(f"later-{n}", 10 + n) for n in range(254)],
+    "past_the_bound": [(f"later-{n}", 10 + n) for n in range(255)],
+}
+
+
+@pytest.mark.parametrize("calls", list(_PLACED_CALLS))
+def test_where_the_calls_of_a_recovered_turn_may_be(calls):
+    """Pinned on the rule itself: events are append-only, so a chat's trace
+    cannot be forged to hold one of these. Every call here failed."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_trace_continuation import _redispatched_head_call
+    from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
+
+    database = sqlite3.connect(":memory:")
+    database.execute(
+        "CREATE TABLE console_trace_calls (call_id, owner_id, segment_id, turn_id, "
+        "run_id, state, route_identity, surface_node_id)"
+    )
+    database.execute(
+        "CREATE TABLE console_trace_events (call_id, event_type, sequence)"
+    )
+    placed = [("run-1", 1), ("answer-run", 5), *_PLACED_CALLS[calls]]
+    for number, (run_id, sequence) in enumerate(placed):
+        database.execute(
+            "INSERT INTO console_trace_calls VALUES (?, 'o', 's', 't', ?, 'error', 'r', 'n')",
+            (number, run_id),
+        )
+        database.execute(
+            "INSERT INTO console_trace_events VALUES (?, 'call_boundary', ?)",
+            (number, sequence),
+        )
+    head = (9, "o", "s", "t", "run-1", "p", "agent_first", 0, "surface_append", "k", 0)
+    proved = _redispatched_head_call(
+        ConsoleTraceRepository,
+        database.cursor(),
+        (head,),
+        SimpleNamespace(run_id="answer-run", owner_id="o", segment_id="s", turn_id="t"),
+        SimpleNamespace(sequence=9),
+        5,
+    )
+    database.close()
+    assert proved == (
+        0
+        if calls in ("none", "a_failed_run_after_the_answer", "up_to_the_bound")
+        else None
+    )
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")

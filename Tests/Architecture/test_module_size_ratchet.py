@@ -379,13 +379,13 @@ _BUDGETS: dict[str, int] = {
     # Retry can rebuild or resume moved to console_dispatch_checkpoint.py and
     # console_predispatch_block.py.
     # 2026-11-29, TASK-33621.70/.83 (owner rule 2026-10-04: raise by the
-    # change's own lines): 28,875 -> 28,901 (+26), exact measurement. An
+    # change's own lines): 28,875 -> 28,904 (+29), exact measurement. An
     # Automatic Library send sets its evidence aside for the Retry gate at both
     # acceptance sites, and Retry asks console_library_preparation.py whether
     # the turn was sent without the Library before it searches again.
     # acceptance sites, Retry asks console_library_preparation.py whether it
     # searches again, and the store learns which accepted requests it holds.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28915,
+    "tldw_chatbook/Chat/console_chat_controller.py": 28918,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1366,9 +1366,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-22: re-measured after rebasing onto dev 2f7790873a (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8958 -> 9230.
     "tldw_chatbook/UI/Console_Modules/workspace.py": 9230,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
-    # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement. The ordinary
-    # send route captures the chat's mix-ins and their revision (its one
-    # capture is here), and refused selection feedback goes to sent_draft.py.
+    # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
+    # The ordinary send route captures the chat's mix-ins and their revision
+    # (its one capture is here), and refused selection feedback goes to
+    # sent_draft.py.
     "tldw_chatbook/UI/Console_Modules/wiring.py": 4000,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).

@@ -3726,10 +3726,7 @@ class ConsoleChatController:
         self._durable_postcommit_continuations: dict[
             str, _DurablePostcommitContinuation
         ] = {}
-        # The Retry offer must match what this controller can resume.
-        self.store.holds_accepted_request = (
-            self._durable_postcommit_continuations.__contains__
-        )
+        self._answer_for_accepted_requests()
         self._trace_call_boundaries_by_preparation: dict[str, object] = {}
         #: TASK-33621.5: whether each trace-paused send reached the provider.
         self._trace_call_provider_contacts: dict[str, object] = {}
@@ -13797,6 +13794,7 @@ class ConsoleChatController:
             rebuild_refusal,
         )
 
+        self._answer_for_accepted_requests()
         # TASK-34100.5 review (F13): claim only what the presented card offers.
         claimed, refusal = claim_offered_action(self.store, session_id, recovery, action_id)
         if claimed is None:
@@ -13978,6 +13976,13 @@ class ConsoleChatController:
             assistant_message_version=before.assistant_message_version + 1,
         )
 
+    def _answer_for_accepted_requests(self) -> None:
+        """Make the store's Retry offer match what this controller can resume."""
+
+        self.store.holds_accepted_request = (
+            self._durable_postcommit_continuations.__contains__
+        )
+
     def _recovery_has_live_postcommit_continuation(
         self,
         session_id: str,
@@ -13985,7 +13990,7 @@ class ConsoleChatController:
     ) -> bool:
         """Authenticate an accepted owner against its app-lifetime effect ledger."""
 
-        from .console_predispatch_block import resumes_exactly
+        from .console_predispatch_block import REQUEST_NOT_HELD, resumes_exactly
 
         if not resumes_exactly(self.store, recovery):
             return False
@@ -13994,9 +13999,7 @@ class ConsoleChatController:
         with self.store.durable_preparation_lock:
             continuation = self._durable_postcommit_continuations.get(preparation_id)
             if continuation is None:
-                raise _DispatchRecoveryRefusal(
-                    "Committed turn continuation is unavailable."
-                )
+                raise _DispatchRecoveryRefusal(REQUEST_NOT_HELD)
             self.store.validate_durable_acceptance_fingerprint(continuation.fingerprint)
             if (
                 continuation.fingerprint != fingerprint

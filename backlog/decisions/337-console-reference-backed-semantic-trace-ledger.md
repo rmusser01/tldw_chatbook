@@ -1309,11 +1309,16 @@ A removed row may now have been appended under the earlier failed first call:
 - The answered run's first call re-dispatches it: same turn, same segment, with a
   later call boundary.
 - Every other sent call of the turn in that segment before the answered run's
-  first call ended in `error`: the earlier run's own calls, its llama.cpp resend
-  (which has its own run id), and the runs of any cards in between. One call that
-  is open, has an unknown delivery, or was answered refuses the next message. A
-  never-sent call (settled not dispatched before it bound any row; amendment
-  2026-11-26, point 5) is passed over.
+  first call ended in `error`: the earlier run's own calls, its provider fallback
+  chains and llama.cpp resends (each on a run id of its own), and the runs of any
+  cards in between. One call that is open, has an unknown delivery, was stopped or
+  was answered refuses the next message. A never-sent call (settled not dispatched
+  before it bound any row; amendment 2026-11-26, point 5) is passed over.
+- Ported on 2026-11-29 from the PR's parallel rebase (957fc4c769; the owner chose
+  this version, with the other's refusals ported): a call with no call boundary, a
+  call of one of those earlier runs after the answered run's first call, and a turn
+  of more than 256 calls refuse; another run's reserved call that has bound no
+  route yet is passed over, as a call that was never sent.
 
 The reply that answered the turn still passes its own proof, and the other rules
 of the transition (range, order, values, tool history, surface replacement,

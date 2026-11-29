@@ -1567,34 +1567,43 @@ def _redispatched_head_call(
 
     The call is returned only when it is the first call of another run and
     every sent call of the turn in this segment before the origin's ended in
-    error: the earlier run's own calls, its llama.cpp resend (which has its
-    own run id), and the runs of the cards in between. A never-sent call
-    (``NEVER_SENT_CALL``) reached no provider and is passed over. An error
-    call may have started a response (a stream cut mid-way); that is harmless
-    here, because the reply that answered the turn still has to pass its own
-    proof.
+    error: the earlier run's own calls, its provider fallback chains and
+    llama.cpp resends (each on a run id of its own), and the runs of the cards
+    in between. So no call has to be placed in a run. A call with no call
+    boundary, a call of one of those runs that is not before the origin's, and
+    a turn of more than 256 calls refuse. A never-sent call
+    (``NEVER_SENT_CALL``) reached no provider and is passed over, and so is
+    another run's reserved call that has no route yet: it binds before any
+    adapter may send it. An error call may have started a response (a stream
+    cut mid-way); that is harmless here, because the reply that answered the
+    turn still has to pass its own proof.
     """
     head = next((row for row in rows if row[0] == origin_head.sequence), None)
     if head is None or head[4] == origin.run_id or head[7] != 0:
         return None
-    earlier = [
-        call
-        for call in cursor.execute(
-            """SELECT c.call_id, c.state, (
-                          SELECT MAX(e.sequence) FROM console_trace_events e
-                           WHERE e.call_id = c.call_id
-                             AND e.event_type = 'call_boundary')
-                     FROM console_trace_calls c
-                    WHERE c.owner_id = ? AND c.segment_id = ? AND c.turn_id = ?
-                      AND NOT ("""
-            + repository.NEVER_SENT_CALL
-            + ")",
-            (origin.owner_id, origin.segment_id, origin.turn_id),
-        ).fetchall()
-        if call[2] is None or call[2] < origin_event_sequence
-    ]
-    if head[10] not in {call[0] for call in earlier} or any(
-        state != "error" or sequence is None for _, state, sequence in earlier
+    calls = cursor.execute(
+        """SELECT c.call_id, c.run_id, c.state, (
+                      SELECT MAX(e.sequence) FROM console_trace_events e
+                       WHERE e.call_id = c.call_id
+                         AND e.event_type = 'call_boundary')
+                 FROM console_trace_calls c
+                WHERE c.owner_id = ? AND c.segment_id = ? AND c.turn_id = ?
+                  AND NOT (c.run_id <> ? AND c.state = 'reserved'
+                           AND c.route_identity IS NULL
+                           AND c.surface_node_id IS NULL)
+                  AND NOT ("""
+        + repository.NEVER_SENT_CALL
+        + """)
+                LIMIT 257""",
+        (origin.owner_id, origin.segment_id, origin.turn_id, head[4]),
+    ).fetchall()
+    earlier = [row for row in calls if row[3] is None or row[3] < origin_event_sequence]
+    earlier_runs = {row[1] for row in earlier}
+    if (
+        len(calls) > 256
+        or head[10] not in {row[0] for row in earlier}
+        or any(row[2] != "error" or row[3] is None for row in earlier)
+        or any(row[1] in earlier_runs for row in calls if row not in earlier)
     ):
         return None
     return head[10]
