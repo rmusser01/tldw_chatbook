@@ -200,6 +200,9 @@ _PHONE_DEFAULT_GENERATION = 0
 _NEVER_LOADED: Any = object()
 _SNAPSHOT_LOCK = threading.Lock()
 _snapshot_loaded_from: Any = _NEVER_LOADED
+#: Whether the load recorded in ``_snapshot_loaded_from`` raised (code review
+#: M7): that file is then not loaded again until it changes.
+_snapshot_load_failed = False
 
 
 def _config_file_identity(path: Path) -> tuple[object, ...] | None:
@@ -208,6 +211,12 @@ def _config_file_identity(path: Path) -> tuple[object, ...] | None:
     Any write changes it: an in-place save changes the modification and
     change times (and usually the size), and an atomic replace also changes
     the inode. ``None`` when the file cannot be stat'ed.
+
+    Known limit, not engineered around (code review M7, 2026-11-28): on a
+    filesystem with coarse timestamps (exFAT's 2 s, some network mounts),
+    an in-place save that keeps the size inside one timestamp tick leaves
+    the identity unchanged, so that save is seen at the next change or a
+    restart. The profile lives under the user's home, normally APFS or ext4.
     """
     try:
         info = os.stat(path)
@@ -246,7 +255,11 @@ def profile_config_snapshot() -> Mapping[str, object]:
     Fenced exactly like ``console_runtime._provider_config_for_app``: a
     load that raises (e.g. the ADR-126 ``RecoveryRequired`` fence) yields
     an empty mapping -- no configured provider or key -- so the send is
-    refused with a reason rather than crashing the send path.
+    refused with a reason rather than crashing the send path. That failure
+    is remembered for the file (code review M7): the same file is not
+    loaded again until it changes, instead of a forced rebuild per call. So
+    a fence that clears while the file stays the same is seen at the file's
+    next change or a restart.
     """
     return _profile_config_read()[0]
 
@@ -268,21 +281,30 @@ def _profile_config_read() -> tuple[Mapping[str, object], bool]:
         returns, and ``False`` when the file moved during the load, was
         0 bytes, could not be stat'ed, or the load raised.
     """
-    global _snapshot_loaded_from
+    global _snapshot_loaded_from, _snapshot_load_failed
     try:
         from tldw_chatbook.config import get_cli_config_path, load_settings
 
         path = get_cli_config_path()
         identity = _config_file_identity(path)
-        with _SNAPSHOT_LOCK:
-            changed = identity != _snapshot_loaded_from
-        fresh = load_settings(force_reload=changed)
-        held = _config_file_identity(path) == identity
-        if changed and held:
-            with _SNAPSHOT_LOCK:
-                _snapshot_loaded_from = identity
     except Exception:  # noqa: BLE001 - fence mirror of _provider_config_for_app
         return {}, False
+    with _SNAPSHOT_LOCK:
+        changed = identity != _snapshot_loaded_from
+        if not changed and _snapshot_load_failed:
+            return {}, False
+    try:
+        fresh = load_settings(force_reload=changed)
+    except Exception:  # noqa: BLE001 - fence mirror of _provider_config_for_app
+        with _SNAPSHOT_LOCK:
+            _snapshot_loaded_from = identity
+            _snapshot_load_failed = True
+        return {}, False
+    held = _config_file_identity(path) == identity
+    if changed and held:
+        with _SNAPSHOT_LOCK:
+            _snapshot_loaded_from = identity
+            _snapshot_load_failed = False
     config = fresh if isinstance(fresh, Mapping) and fresh else {}
     # identity[3] is st_size: a 0-byte config is a save in progress.
     settled = held and identity is not None and identity[3] > 0

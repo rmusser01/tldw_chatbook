@@ -4125,11 +4125,74 @@ def test_profile_config_snapshot_is_fenced(monkeypatch: pytest.MonkeyPatch) -> N
     refused with a reason instead of crashing the send path."""
     from tldw_chatbook import config
 
+    _keep_the_snapshot_record(monkeypatch)
+
     def refuse(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         raise RuntimeError("config load refused")
 
     monkeypatch.setattr(config, "load_settings", refuse)
     assert mobile_service.profile_config_snapshot() == {}
+
+
+def _keep_the_snapshot_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Restore the snapshot's module-level record after a test that fails a
+    load on purpose, so a later test in this process starts from the state
+    this one found (a failed load is remembered until the file changes)."""
+    monkeypatch.setattr(
+        mobile_service, "_snapshot_loaded_from", mobile_service._snapshot_loaded_from
+    )
+    monkeypatch.setattr(
+        mobile_service, "_snapshot_load_failed", mobile_service._snapshot_load_failed
+    )
+
+
+def test_a_failed_config_load_is_not_retried_until_the_file_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Code review M7 (2026-11-28): a load that raises (e.g. the
+    ``RecoveryRequired`` fence) is remembered for that file. The snapshot
+    then answers ``{}`` without loading again, until the file changes; it
+    had retried the forced rebuild on every call, four gateway sites per
+    send, on the event-loop thread.
+
+    The flip side, pinned too: a fence that clears while the file stays the
+    same is seen at the file's next change (or a restart).
+
+    RED on a6c70920d8: every call loaded again.
+    """
+    from tldw_chatbook import config
+
+    _keep_the_snapshot_record(monkeypatch)
+    _set_profile({"chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL}})
+    real_load = config.load_settings
+    attempts: list[bool] = []
+
+    def refuse(*args: Any, force_reload: bool = False, **_kwargs: Any) -> Any:
+        attempts.append(force_reload)
+        raise RuntimeError("config load refused")
+
+    monkeypatch.setattr(config, "load_settings", refuse)
+    for _ in range(3):
+        assert mobile_service.profile_config_snapshot() == {}
+    assert attempts == [True], "the same file was loaded again"
+
+    def edit(model: str) -> None:
+        _write_profile_as_another_process(
+            lambda data: data["chat_defaults"].update(model=model), how="in_place"
+        )
+
+    edit("claude-opus-4-5")
+    for _ in range(3):
+        assert mobile_service.profile_config_snapshot() == {}
+    assert attempts == [True, True], "a changed file was not tried again"
+
+    monkeypatch.setattr(config, "load_settings", real_load)
+    assert mobile_service.profile_config_snapshot() == {}  # same file: not retried
+    edit("claude-sonnet-4-5")
+    fresh = mobile_service.profile_config_snapshot()
+    assert fresh["chat_defaults"]["model"] == "claude-sonnet-4-5"
+    # A good load clears the remembered failure: the warm read serves it.
+    assert mobile_service.profile_config_snapshot() is fresh
 
 
 @pytest.mark.parametrize("how", ["in_place", "atomic_replace"])
