@@ -3635,7 +3635,6 @@ import contextlib
 import os
 import queue
 import re
-import shutil
 import signal
 import subprocess
 import threading
@@ -3725,13 +3724,27 @@ def run_git(argv: list[str], *, cwd: Path | None=None, executable: Path | None=N
     result = _run_git_bytes(argv, cwd=cwd, executable=executable, own_process_group=own_process_group, timeout=timeout, max_output_bytes=max_output_bytes)
     return GitCommandResult(argv=list(argv), returncode=result.returncode, stdout=result.stdout.decode('utf-8', errors='replace') + (GIT_TRUNCATED_MARKER if result.truncated and result.stdout_truncated else ''), stderr=result.stderr.decode('utf-8', errors='replace') + (GIT_TRUNCATED_MARKER if result.truncated and result.stderr_truncated else ''), truncated=result.truncated)
 
+def _git_on_path() -> Path | None:
+    """Git from the fully qualified ``PATH`` entries, never the current directory.
+
+    On Windows ``shutil.which`` searches the current directory first, which in
+    the app process is the folder the app was launched from (TASK-43260). Only
+    callers that pass no ``executable`` reach this: the app process's own
+    repository preparation and review readers. The workspace worker, and so the
+    remote worker bundle, always passes one, so this lazy import never runs
+    there (inside the bundle it is rewritten into an ``ImportError`` raise).
+    """
+    raise ImportError("'tldw_chatbook.Utils.path_programs' (importing find_path_program) is not available inside the remote worker bundle")
+    found = find_path_program('git')
+    return Path(found) if found is not None else None
+
 def _run_git_bytes(argv: list[str], *, cwd: Path | None=None, executable: Path | None=None, own_process_group: bool=True, timeout: float=GIT_TIMEOUT_SECONDS, max_output_bytes: int=GIT_MAX_OUTPUT_BYTES, immutable_objects: bool=False) -> GitBytesResult:
     """Run host-built fixed argv, preserving bytes and bounded failure signals.
 
     Public callers enter through run_git's allowlist. Internal object readers
     construct every flag here themselves and validate their OIDs and paths.
     """
-    resolved_executable = executable or (Path(found) if (found := shutil.which('git')) is not None else None)
+    resolved_executable = executable or _git_on_path()
     if resolved_executable is None:
         raise LocalToolError('git is not available on this system')
     resolved_executable = resolved_executable.resolve()
@@ -4025,7 +4038,7 @@ def prepare_repository(workspace_root: Path, path: str='.', *, context: Sensitiv
     Returns:
         The resolved repository root path.
     """
-    if executable is None and shutil.which('git') is None:
+    if executable is None and _git_on_path() is None:
         raise LocalToolError('git is not available on this system')
     workspace_root = Path(workspace_root).resolve()
     target = _resolve_git_path(path, workspace_root, context=context, sensitive_exclusions=sensitive_exclusions)
@@ -5861,4 +5874,4 @@ REMOTE_SENSITIVE_PATHS: tuple[str, ...] = (
 #: ``build_remote_worker_bundle.expected_bundle_stamp``. The remote
 #: worker's ``ping`` echoes it so callers can confirm which bundle the
 #: remote actually executed.
-BUNDLE_SHA256 = _enter_worker_exchange("b094fdb766253adef504085824245bc6db3aecf1058928138ba324f34eb0e70d")
+BUNDLE_SHA256 = _enter_worker_exchange("22446ac3233a9e4c60190c169d6e4c554d7959a772c0589c58150e8ea294e9b5")

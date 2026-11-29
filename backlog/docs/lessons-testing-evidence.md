@@ -26662,3 +26662,12 @@ and keep the first run and repeat beside the instrumented comparison.
 - Before blaming a branch for a flake, run the two trees in strictly alternating pairs and count failures per arm, and run enough of them: six pairs still read 5 against 2. Sequential batches confound the tree with whatever the host was doing at the time.
 - Check whether the test can reach the changed code at all: a probe in the changed function settles it faster than more samples.
 - Record the dev rate in the follow-up task, so the next reader does not rediscover it as a regression.
+
+## Deferring a lookup does not take its module off the UI-ready census when the mount asks for the answer (TASK-43260, 2026-11-29)
+
+**Incident.** TASK-43260 moved the app's `git` lookups from `shutil.which` to a new stdlib-only module, `Utils/path_programs.py`. The UI-ready census (ADR-097) went from 1040 to 1041 against its limit of 1040 on this Windows machine and named the new module. Moving `ShadowRepoService`'s lookup from its constructor to first use changed nothing: 1041 again. An import tracer (a stack dump written to a file at module import, removed afterwards) showed why. The Console's mount asks `ChangeTurnTracker.available` (`console_runtime.py:4742`), so the lookup runs before ready wherever it lives. The same session found three Windows facts on Python 3.12.10:
+- a planted text file `git.cmd` is enough: `shutil.which("git")` returned `.\git.CMD`, and started by the absolute path made from that answer, it ran through `cmd.exe`;
+- `ntpath.isabs(r"\tools")` is `True`, although that path depends on the current drive (`ntpath.splitroot` shows no drive);
+- a profile launch does change the app process's own current directory (`cli.py:64` -> `isolated_restore.select_profile`, `os.chdir` at `:422`), so "the app never changes its current directory" holds only for an ordinary launch.
+
+**What to do.** Before deferring a new module to stay inside a census, trace who imports it before ready: one `traceback.format_stack()` written to a file at import time names the caller in a single census run (about 70 s here). If the mount itself needs the answer, deferral cannot help; the choice is shedding elsewhere or an owner exception. In a test for a program lookup on Windows, plant a `.cmd` text stand-in as well as an `.exe` one (`Tests/windows_program_planting.py`).
