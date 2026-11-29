@@ -392,7 +392,7 @@ async def test_a_stream_whose_bytes_stop_arriving_is_still_a_transient_failure(
         ):
             seen.append(item)
 
-    assert not isinstance(caught.value, _unreadable_reply_class())
+    assert not isinstance(caught.value, _shared_class_or_none())
     assert caught.value.status_code == 502
     assert is_transient_model_error(caught.value)
 
