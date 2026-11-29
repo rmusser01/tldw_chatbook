@@ -315,3 +315,291 @@ async def test_a_window_opened_before_the_other_reply_started_is_refused_too(
     assert (await finish(console, task)).accepted
     assert row(console.db, reply)["content"] == REPLY
     assert checkpoints(console.db) == [] and lock_files(console.db) == []
+
+
+# -- review round (2026-11-29): the gap before the provider call -------------
+
+
+def hold_before_the_swap(console) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold window A after its checkpoint committed, just before its CAS.
+
+    Everything a reply waits for before its provider call (memory preflight,
+    run hooks, trace maintenance, plugin admission) runs in this gap, with the
+    reply's ``accepted`` checkpoint already in SQLite.
+    """
+    reached, release = asyncio.Event(), asyncio.Event()
+    real = console.controller._run_durable_db_call
+
+    async def gated(operation, *args, **kwargs):
+        if getattr(operation, "__name__", "") == "cas_state" and not release.is_set():
+            reached.set()
+            await release.wait()
+        return await real(operation, *args, **kwargs)
+
+    console.controller._run_durable_db_call = gated
+    return reached, release
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["send", "regenerate"])
+async def test_a_reply_waiting_before_its_provider_call_is_still_being_written(
+    tmp_path, databases, route
+) -> None:
+    """AC#9 before the provider: the lock is taken before the checkpoint commits.
+
+    Red before this round (the lock was taken at the CAS): B read A's
+    ``accepted`` checkpoint unlocked and offered "Retry response" and
+    Discard, and B's Discard turned A's reply into "Response discarded."
+    """
+    console = window(tmp_path, databases)
+    _user_id, reply_id = await first_turn(console)
+    reached, release = hold_before_the_swap(console)
+    action = (
+        (lambda: console.controller.submit_draft("second question"))
+        if route == "send"
+        else (lambda: console.controller.regenerate_message(reply_id))
+    )
+    task = asyncio.create_task(action())
+    await asyncio.wait_for(reached.wait(), 10)
+    [(reply, state, _user, _origin, revision, _rebuild)] = checkpoints(console.db)
+    assert state == "accepted" and console.gateway.calls == 1  # the first turn only
+    assert len(lock_files(console.db)) == 1
+
+    other = await relaunch(second_window(console, databases), conversation_of(console))
+    shown = other.store.dispatch_recovery_for_presentation(other.session_id)
+
+    assert shown is not None and shown.assistant_message_id == reply
+    assert shown.kind is KIND.ACCEPTED
+    assert shown.visible_copy == STILL_WRITING
+    assert [(a.label, a.enabled, a.disabled_reason) for a in shown.actions] == [
+        ("Retry response", False, STILL_WRITING),
+        ("Discard", False, STILL_WRITING),
+    ]
+    assert other.controller.send_refusal_copy(other.session_id) == STILL_WRITING
+    discarded = await other.controller.discard_dispatch_recovery(other.session_id)
+    retried = await other.controller.retry_dispatch_recovery(other.session_id)
+
+    assert (discarded.accepted, discarded.visible_copy) == (False, STILL_WRITING)
+    assert (retried.accepted, retried.visible_copy) == (False, STILL_WRITING)
+    assert other.gateway.calls == 0
+    assert checkpoints(console.db) == [
+        (reply, "accepted", _user, _origin, revision, _rebuild)
+    ]
+
+    release.set()
+    result = await finish(console, task)
+
+    assert result.accepted, result.visible_copy
+    assert row(console.db, reply)["content"] == REPLY  # A's reply, intact
+    assert row(console.db, reply)["assistant_generation_state"] == "complete"
+    assert console.store.dispatch_recovery_for_session(console.session_id) is None
+    assert checkpoints(console.db) == [] and lock_files(console.db) == []
+
+
+def hold_after_the_commit(console, route: str):
+    """Hold window A's save thread just after its checkpoint row committed.
+
+    The owner is not published yet: only the lock taken before the commit
+    can tell another window that this reply is being written.
+    """
+    import threading
+
+    committed, release = threading.Event(), threading.Event()
+    owner, name = (
+        (console.store, "commit_durable_turn")
+        if route == "send"
+        else (console.store.persistence, "save_conversation_mixin_attempt")
+    )
+    real = getattr(owner, name)
+
+    def held(*args, **kwargs):
+        result = real(*args, **kwargs)
+        committed.set()
+        release.wait(10)
+        return result
+
+    setattr(owner, name, held)
+    return committed, release
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["send", "regenerate"])
+async def test_a_checkpoint_is_locked_from_the_moment_it_commits(
+    tmp_path, databases, route
+) -> None:
+    """The lock is reserved before the row commits, not when the owner publishes."""
+    console = window(tmp_path, databases)
+    _user_id, reply_id = await first_turn(console)
+    committed, release = hold_after_the_commit(console, route)
+    action = (
+        (lambda: console.controller.submit_draft("second question"))
+        if route == "send"
+        else (lambda: console.controller.regenerate_message(reply_id))
+    )
+    task = asyncio.create_task(action())
+    try:
+        assert await asyncio.to_thread(committed.wait, 10)
+        [(reply, state, *_rest)] = checkpoints(console.db)
+        assert state == "accepted"
+
+        other = await relaunch(
+            second_window(console, databases), conversation_of(console)
+        )
+        shown = other.store.dispatch_recovery_for_presentation(other.session_id)
+
+        assert shown is not None and shown.assistant_message_id == reply
+        assert shown.visible_copy == STILL_WRITING
+        assert not any(a.enabled for a in shown.actions)
+    finally:
+        release.set()
+    result = await finish(console, task)
+    assert result.accepted, result.visible_copy
+    assert row(console.db, reply)["content"] == REPLY
+    assert checkpoints(console.db) == [] and lock_files(console.db) == []
+
+
+@pytest.mark.asyncio
+async def test_a_stop_whose_settlement_fails_hands_the_reply_to_recovery(
+    tmp_path, databases, monkeypatch
+) -> None:
+    """Stop during the turn commit; the stopped settlement then fails.
+
+    The reply is kept for recovery in this window, so its lock must go: the
+    other window offers recovery instead of "still being written".
+    """
+    console = window(tmp_path, databases)
+    await first_turn(console)
+    committed, release = hold_after_the_commit(console, "send")
+    monkeypatch.setattr(
+        console.store, "_settle_dispatch_recovery", lambda *_a, **_k: False
+    )
+    task = asyncio.create_task(console.controller.submit_draft("second question"))
+    try:
+        assert await asyncio.to_thread(committed.wait, 10)
+        assert console.controller.stop_active_run() is True
+    finally:
+        release.set()
+    await asyncio.wait_for(task, 10)
+
+    [(reply, state, *_rest)] = checkpoints(console.db)
+    assert state == "accepted" and console.gateway.calls == 1
+    owner = console.store.dispatch_recovery_for_session(console.session_id)
+    assert owner is not None and owner.recovery_needed
+    assert lock_files(console.db) == []
+    other = await relaunch(second_window(console, databases), conversation_of(console))
+    shown = other.store.dispatch_recovery_for_presentation(other.session_id)
+    assert shown is not None and shown.assistant_message_id == reply
+    assert shown.visible_copy != STILL_WRITING
+    assert [a.label for a in shown.actions if a.enabled] == ["Retry response", "Discard"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_turn_commit_leaves_no_lock_behind(
+    tmp_path, databases, monkeypatch
+) -> None:
+    """The reservation is released when the checkpoint never commits."""
+    console = window(tmp_path, databases)
+    await first_turn(console)
+
+    def refuse(_acceptance):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(console.store, "commit_durable_turn", refuse)
+
+    result = await console.controller.submit_draft("second question")
+
+    assert result.accepted is False
+    assert console.gateway.calls == 1
+    assert lock_files(console.db) == []
+    assert console.store._console_dispatch_lock_pins == set()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_streaming_regenerate_hands_its_reply_to_recovery(
+    tmp_path, databases
+) -> None:
+    """A worker cancelled outright mid-stream (not Stop) leaves no live lock.
+
+    Red before this round: the owner stayed in flight with its lock file, and
+    every other window was told the reply was still being written.
+    """
+    console = window(tmp_path, databases)
+    _user_id, reply_id = await first_turn(console)
+    task, reply = await start_hanging(
+        console, lambda: console.controller.regenerate_message(reply_id)
+    )
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 10)
+
+    assert lock_files(console.db) == []
+    owner = console.store.dispatch_recovery_for_session(console.session_id)
+    assert owner is not None and owner.assistant_message_id == reply
+    assert owner.recovery_needed and not owner.in_flight
+    other = await relaunch(second_window(console, databases), conversation_of(console))
+    shown = other.store.dispatch_recovery_for_presentation(other.session_id)
+    assert shown is not None and shown.visible_copy != STILL_WRITING
+    assert [a.label for a in shown.actions if a.enabled] == ["Retry anyway", "Discard"]
+
+
+@pytest.mark.asyncio
+async def test_a_regenerate_cancelled_during_its_save_hands_its_reply_to_recovery(
+    tmp_path, databases
+) -> None:
+    """Cancelled while its reply row and checkpoint are being saved.
+
+    The save finishes (it is shielded) and publishes the owner in flight;
+    nothing will send it now, so it goes to recovery and its lock is released.
+    """
+    console = window(tmp_path, databases)
+    _user_id, reply_id = await first_turn(console)
+    committed, release = hold_after_the_commit(console, "regenerate")
+    task = asyncio.create_task(console.controller.regenerate_message(reply_id))
+    try:
+        assert await asyncio.to_thread(committed.wait, 10)
+        task.cancel()
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 10)
+
+    [(reply, state, *_rest)] = checkpoints(console.db)
+    assert state == "accepted" and console.gateway.calls == 1
+    owner = console.store.dispatch_recovery_for_session(console.session_id)
+    assert owner is not None and owner.assistant_message_id == reply
+    assert owner.recovery_needed and not owner.in_flight
+    assert lock_files(console.db) == []
+    other = await relaunch(second_window(console, databases), conversation_of(console))
+    shown = other.store.dispatch_recovery_for_presentation(other.session_id)
+    assert [a.label for a in shown.actions if a.enabled] == ["Retry response", "Discard"]
+
+
+@pytest.mark.asyncio
+async def test_a_finished_send_in_another_tab_keeps_this_tabs_reply_locked(
+    tmp_path, databases
+) -> None:
+    """Two tabs in one window: tab 2's send ends while tab 1's reply is written.
+
+    Tab 2's stream end releases the locks no live owner holds; tab 1's live
+    reply must keep its lock, so another window still sees it being written.
+    """
+    console = window(tmp_path, databases)
+    _user_id, reply_id = await first_turn(console)
+    task, reply = await start_hanging(
+        console, lambda: console.controller.regenerate_message(reply_id)
+    )
+    console.gateway.hang = False  # tab 1 stays parked; tab 2 streams through
+    tab_2 = console.store.create_session(title="Second tab")
+
+    second = await console.controller.submit_draft("tab two", session_id=tab_2.id)
+
+    assert second.accepted, second.visible_copy
+    assert len(lock_files(console.db)) == 1
+    other = await relaunch(second_window(console, databases), conversation_of(console))
+    shown = other.store.dispatch_recovery_for_presentation(other.session_id)
+    assert shown is not None and shown.visible_copy == STILL_WRITING
+    assert (await finish(console, task)).accepted
+    assert row(console.db, reply)["content"] == REPLY
+    assert lock_files(console.db) == []

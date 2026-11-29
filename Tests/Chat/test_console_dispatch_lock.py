@@ -316,3 +316,83 @@ def test_failing_open_is_logged_once_with_the_exception_type_only(
     [line] = [m for m in messages if "Keyed liveness lock unavailable" in m]
     assert "(IsADirectoryError)" in line or "(PermissionError)" in line
     assert str(tmp_path) not in line and lock_file_name(REPLY) not in line
+
+
+def test_one_store_builds_one_lock_registry_across_threads(
+    tmp_path, monkeypatch
+) -> None:
+    """Two threads ask a fresh store for its locks at once: one registry."""
+    import threading
+    import time
+
+    from tldw_chatbook.Chat import console_dispatch_repository as repository
+
+    built: list[object] = []
+
+    class SlowLocks(KeyedLivenessLocks):
+        def __init__(self, directory, scope) -> None:
+            built.append(self)
+            time.sleep(0.05)  # widen the window an unguarded check-then-set has
+            super().__init__(directory, scope)
+
+    monkeypatch.setattr(repository, "KeyedLivenessLocks", SlowLocks)
+    store = SimpleNamespace(
+        persistence=SimpleNamespace(db=_db(tmp_path)),
+        _preparation_lock=threading.RLock(),
+    )
+    seen: list[object] = []
+    threads = [
+        threading.Thread(target=lambda: seen.append(repository.dispatch_locks_for(store)))
+        for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+
+    assert len(built) == 1
+    assert seen == [store._console_dispatch_locks] * 2
+
+
+def test_a_finished_send_in_one_tab_keeps_another_tabs_live_lock(tmp_path) -> None:
+    """``release_unowned_dispatch_locks`` releases only what no live owner holds.
+
+    Tab 1's reply is still being written (a live owner), tab 3's reply is
+    reserved while its checkpoint commits; tab 2's send just settled (its
+    owner is gone). Tab 2's stream end must release tab 2's lock only.
+    """
+    import threading
+
+    from tldw_chatbook.Chat.console_dispatch_repository import (
+        acquire_dispatch_lock,
+        release_unowned_dispatch_locks,
+        reserve_dispatch_lock,
+    )
+
+    db = _db(tmp_path)
+    store = SimpleNamespace(
+        persistence=SimpleNamespace(db=db),
+        _preparation_lock=threading.RLock(),
+        _dispatch_recoveries_by_session={
+            "tab-1": SimpleNamespace(
+                assistant_message_id="reply-1",
+                in_flight=False,
+                runtime_active=True,
+                recovery_needed=False,
+            ),
+        },
+    )
+    assert acquire_dispatch_lock(store, "reply-1")
+    assert acquire_dispatch_lock(store, "reply-2")  # tab 2's settled send
+    assert reserve_dispatch_lock(store, "reply-3") is True
+
+    release_unowned_dispatch_locks(store)
+
+    other = ConsoleDispatchLocks(db)
+    assert other.held_elsewhere("reply-1") is True
+    assert other.held_elsewhere("reply-3") is True
+    assert other.held_elsewhere("reply-2") is False
+    assert _files(tmp_path) == sorted(
+        [lock_file_name("reply-1"), lock_file_name("reply-3")]
+    )
+    store._console_dispatch_locks.release_all()
