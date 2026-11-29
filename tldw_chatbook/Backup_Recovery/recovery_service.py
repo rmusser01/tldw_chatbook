@@ -148,6 +148,7 @@ _OWNER_LABELS = {
     "research.paste_staging": "Research paste scratch files",
     "runtime.chatbook_scratch": "Chatbook scratch files",
     "runtime.config_lock": "Settings lock file",
+    "runtime.console_dispatch_locks": "Console reply locks",
     "runtime.crash_forensics": "Crash log",
     "runtime.event_state": "Event history",
     "runtime.instance_lock": "App instance lock",

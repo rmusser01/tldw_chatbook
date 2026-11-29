@@ -285,6 +285,11 @@ def claim_offered_action(
     )
     if claimed is not None:
         return claimed, ""
+    from tldw_chatbook.Chat.console_dispatch_repository import dispatch_claim_refusal
+
+    held = dispatch_claim_refusal(store, session_id)  # TASK-33621.195: lock taken
+    if held is not None:
+        return None, held
     if action is not None and action.disabled_reason:
         return None, action.disabled_reason
     return None, "That response recovery action is unavailable."
