@@ -50,6 +50,9 @@ def test_validate_custom_ca_requires_existing_readable_file(tmp_path):
     assert validate_network_tls(SettingsNetworkTLS("verify")).valid
     assert validate_network_tls(SettingsNetworkTLS("off")).valid
     assert not validate_network_tls(SettingsNetworkTLS("invalid", raw="x")).valid
+    for path in ("~nosuchuser/ca.pem", "~no\x00such/ca.pem", "a" * 5000):
+        unprobeable = validate_network_tls(SettingsNetworkTLS("custom-ca", path))
+        assert not unprobeable.valid and "CA bundle" in unprobeable.message
 
 
 def test_build_sections_round_trip(tmp_path):

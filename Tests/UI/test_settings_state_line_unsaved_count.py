@@ -8,7 +8,9 @@ the number of fields that differ from their saved values.
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from textual.widgets import Button, Input, Select, Static
@@ -712,6 +714,101 @@ async def test_network_with_an_invalid_ssl_verify_shows_no_mode_and_one_pick_sta
 def _saved_ssl_verify():
     """``[network] ssl_verify`` as written to this private profile's config."""
     return SettingsConfigAdapter().load(force_reload=True)["network"]["ssl_verify"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ssl_verify",
+    [
+        "/var/root/ca.pem",  # unreadable: the patched probe raises PermissionError
+        "~nosuchuser/ca.pem",  # expanduser raises RuntimeError
+        "a" * 5000,  # is_file raises OSError (name too long)
+        "~no\x00such/ca.pem",  # expanduser raises ValueError
+        "/certs/a\x00b.pem",  # is_file answers False
+    ],
+    ids=["unreadable", "no-such-user", "too-long", "nul-user", "nul"],
+)
+@private_profile_test
+async def test_network_with_an_unprobeable_ca_path_reads_as_invalid(
+    request, monkeypatch, ssl_verify
+) -> None:
+    """TASK-41050 review I1: a saved CA path the loader could not probe raised
+    while the rail composed, so the whole Settings screen failed to load. It is
+    an invalid value: no mode is shown, and Custom CA refuses it on ``s``."""
+    probe = Path.is_file
+
+    def is_file(path, *args, **kwargs):
+        if str(path) == "/var/root/ca.pem":
+            raise PermissionError(13, "Permission denied", str(path))
+        return probe(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    # Hand-edited: the app's own writer cannot put a NUL in the file.
+    assert SettingsConfigAdapter().save_sections({"network": {"ssl_verify": "edit-me"}})
+    config_path = config_module._get_effective_config_path()
+    text = config_path.read_text(encoding="utf-8")
+    assert text.count('"edit-me"') == 1
+    config_path.write_text(
+        text.replace('"edit-me"', json.dumps(ssl_verify)), encoding="utf-8"
+    )
+    config_module.load_settings(force_reload=True)
+    app = _build_test_app()
+    assert app.app_config["network"]["ssl_verify"] == ssl_verify
+    host = DestinationHarness(app, "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        await _settle_settings(pilot)
+        screen = _active_destination_screen(host)
+        assert screen.query("#settings-category-network"), "Settings failed to load"
+        await _click_settings_category(pilot, "network")
+        toasts = _capture_toasts(screen, monkeypatch)
+        select = screen.query_one("#settings-network-ssl-mode", Select)
+        assert select.selection is None  # neither Verify nor Disable
+        assert screen.query_one("#settings-network-invalid-row", Static)
+        assert NETWORK_PANEL.effective_values(screen).mode == "invalid"
+        assert screen._category_has_unsaved_changes(_NETWORK) is False
+
+        select.value = "custom-ca"  # keeps the saved path
+        await pilot.pause()
+        screen.action_settings_save_category()
+        assert [severity for _, severity in toasts] == ["error"]
+        assert _saved_ssl_verify() == ssl_verify
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ssl_verify, toast",
+    [
+        ("/nope/ca.pem", "ssl_verify value is invalid — choose a mode and save."),
+        (
+            True,
+            "The CA bundle path applies only to Custom CA bundle — choose that "
+            "mode and save.",
+        ),
+    ],
+    ids=["invalid", "verify"],
+)
+@private_profile_test
+async def test_network_s_with_only_a_typed_ca_path_says_to_choose_a_mode(
+    request, monkeypatch, ssl_verify, toast
+) -> None:
+    """TASK-41050 review M2: a moved CA file is the usual invalid value, and
+    typing its new path then ``s`` answered "No Settings changes to save."."""
+    assert SettingsConfigAdapter().save_sections({"network": {"ssl_verify": ssl_verify}})
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_network(host, pilot)
+        toasts = _capture_toasts(screen, monkeypatch)
+        path = screen.query_one("#settings-network-ca-path", Input)
+        path.value = "/new/ca.pem"
+        await pilot.pause()
+        screen.action_settings_save_category()
+        assert toasts == [(toast, "error")]
+        assert _saved_ssl_verify() == ssl_verify
+
+        path.value = ""  # typed back: nothing is edited
+        await pilot.pause()
+        screen.action_settings_save_category()
+        assert toasts[1:] == [("No Settings changes to save.", "information")]
 
 
 @pytest.mark.asyncio

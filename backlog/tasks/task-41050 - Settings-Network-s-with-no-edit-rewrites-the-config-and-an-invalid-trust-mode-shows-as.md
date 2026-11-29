@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-15 02:03
-updated_date: '2026-11-29 06:18'
+updated_date: '2026-11-29 08:05'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -52,12 +52,12 @@ Three Network problems, re-read on dev ecad404bd4 (2026-11-15):
 - **Guide (AC 3):** the bullet is at `Docs/User_Guide/settings.md:2278` (the task said :2028). It now lists the categories `_category_action_supported(category, "save")` accepts: the nine in `GUIDED_SETTINGS_MUTATION_CATEGORIES` and Network. Network's badge row says what an unusable saved value looks like.
 
 **A third change the criteria needed: `load_settings()` dropped `[network]`.** The live check found it: with `ssl_verify = "/nope/corp-ca.pem"` in the scratch config, Network still showed "Verify certificates". The panel reads `app_config`, which is `load_settings()`, and that dict never carried `[network]`. The tests hid it by writing the table into `app_config` directly. Two consequences:
-- AC 2 could not be met in the app.
+- AC 2 could not be met at app start. (`_adopt_config` installs the full TOML after an Advanced Config apply or a Diagnostics reload, so the row could show later in a session.)
 - AC 1 alone would have been a security regression: after a restart with verification saved off, Network showed Verify, and the only one-step way back was the **s** that AC 1 turns into a no-op.
 
-`config.py` now carries the table. Only Settings reads `app_config["network"]`; every outbound client reads `[network] ssl_verify` through `get_cli_setting`, so no TLS behaviour changes. The four plain table copies share one comprehension because config.py is at its size ceiling (9263, unchanged). The `network` row left `PRE_EXISTING_DROPS` in `Tests/test_config_load_settings_table_guard.py`. **TASK-34000.53 owns that register and lists `network`; it was not edited.** Its owner should know the row is gone and that a test now covers a non-default `ssl_verify` read from disk.
+`config.py` now carries the table. Only Settings reads `app_config["network"]`; every client that honours `[network] ssl_verify` reads it through `get_cli_setting` (subscription checks use their own per-subscription flag), so no TLS behaviour changes. The four plain table copies share one comprehension because config.py is at its size ceiling (9263, unchanged). The `network` row left `PRE_EXISTING_DROPS` in `Tests/test_config_load_settings_table_guard.py`. **TASK-34000.53 owns that register and lists `network`; it was not edited.** A dated note there says the row is gone. The new disk test covers what Settings shows and saves, not effective trust, so TASK-34000.53's end-to-end criterion is still open.
 
-**`markup=False` on the invalid-value row.** Carrying the table made that row reachable from a hand-edited config. It interpolates the raw value into a markup Static: "[network]" was not shown, and `ssl_verify = "[/x]"` raised `MarkupError` while opening Network.
+**`markup=False` on the invalid-value row.** Carrying the table made that row reachable at app start from a hand-edited config. It interpolates the raw value into a markup Static: "[network]" was not shown, and `ssl_verify = "[/x]"` raised `MarkupError` while opening Network.
 
 **Red, then green** (`Tests/UI/test_settings_state_line_unsaved_count.py`, a whole-file census entry; `-n 4`, base c1eb4691ab)
 - `test_network_s_with_no_edit_writes_nothing_and_says_so[valid|invalid]`: red `[{'network': {'ssl_verify': True}}] == []` and `[('ssl_verify value is invalid…', 'error')] == [('No Settings changes to save.', 'information')]`.
@@ -72,5 +72,15 @@ Three Network problems, re-read on dev ecad404bd4 (2026-11-15):
 
 **Left as it was:** after a good mode is saved, the "Config has an invalid…" row stays until the category is reopened, because a save does not rebuild the pane.
 
-Files: `tldw_chatbook/UI/Settings_Modules/category_panels.py`, `tldw_chatbook/config.py`, `Tests/UI/test_settings_state_line_unsaved_count.py`, `Tests/test_config_load_settings_table_guard.py`, `Docs/User_Guide/settings.md`.
+**Fix round 1 (review)**
+- **I1:** `load_network_tls` probed the saved path unguarded, and the rail calls it for every category, so a saved path that cannot be probed took the whole Settings screen down. The two calls now sit in one `try` in that function: `OSError` (a directory that cannot be searched, an over-long name), `RuntimeError` (an unknown `~user`) and `ValueError` (a NUL in the `~user`). The path then reads as invalid: the prompt and the invalid row, never Verify and never Disable.
+  - `validate_network_tls` had the same unguarded `expanduser`. The fix made it reachable (pick Custom CA over a saved `~nosuchuser/ca.pem`, press **s**), so its existing `try` covers it now and it answers "CA bundle path invalid: …".
+  - Tests: `test_network_with_an_unprobeable_ca_path_reads_as_invalid[unreadable|no-such-user|too-long|nul-user|nul]`, through the real load from a hand-edited file. The unreadable case raises from a patched `Path.is_file`, so it needs no permissions. Red: 4 of 5 "Settings failed to load" (`PermissionError`, `RuntimeError`, `OSError`, `ValueError`); the plain NUL path already read as invalid on Python 3.12 and is kept as a case. The validator's three cases in `test_validate_custom_ca_requires_existing_readable_file`: red `RuntimeError`.
+- **M2:** typing a CA path over an invalid saved value and pressing **s** asks for a mode again, as base did. "No Settings changes to save." is now only for nothing edited: a path typed while Verify or Disable is the mode gets "The CA bundle path applies only to Custom CA bundle — choose that mode and save.". `test_network_s_with_only_a_typed_ca_path_says_to_choose_a_mode[invalid|verify]`: both red `[('No Setting…` at the previous head.
+- **M3:** the stale counts and lists on the guide page are gone: the Scope Inspector row, the badge table and the category map (Hooks and Network were missing), the Agents paragraph and the **s** and **r** key rows. **r** also names Advanced Config's and Image Gen's drafts, which it reverts. An untruncated search for number words beside "categor" or "draft" finds no other count in `Docs/User_Guide`.
+- **M4:** two sentences above were corrected (at app start; every client that honours it).
+- **Live check** (vfa.sh, scratch HOME): with `ssl_verify = "/var/root/ca.pem"` and with a 5000-character value, Settings opens with the invalid row and the prompt. A typed path plus **s** answered "ssl_verify value is invalid — choose a mode and save." and left the file's hash unchanged. `~nosuchuser/ca.pem` was loaded with Diagnostics ▸ Reload Config: the prompt and the row; Custom CA plus **s** answered "CA bundle path invalid: Could not determine home directory." and wrote nothing.
+- **Not fixed, and worse than the review's note:** with `~nosuchuser/ca.pem` saved, the app does not start at all. `Utils/tls_trust.tls_verify_setting` calls `expanduser` outside its `try`, and startup reaches it through `httpx_verify`. That file is unchanged since base.
+
+Files: `tldw_chatbook/UI/Screens/settings_network_defaults.py`, `Tests/UI/test_settings_network_defaults.py`, `tldw_chatbook/UI/Settings_Modules/category_panels.py`, `tldw_chatbook/config.py`, `Tests/UI/test_settings_state_line_unsaved_count.py`, `Tests/test_config_load_settings_table_guard.py`, `Docs/User_Guide/settings.md`.
 <!-- SECTION:NOTES:END -->
