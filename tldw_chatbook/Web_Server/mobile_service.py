@@ -243,28 +243,53 @@ def profile_config_snapshot() -> Mapping[str, object]:
     gets there first. So each call stats the file and, when it changed
     since the last fresh load here, forces a reload (one rebuild per
     change, ~20 ms); otherwise it is ``load_settings``'s warm hit. The
-    identity is read before the load, so a write landing during the load
-    is caught by the next call.
+    identity is read before the load and again after it, and a load the
+    file moved under is not recorded, so the next call loads again.
 
     Fenced exactly like ``console_runtime._provider_config_for_app``: a
     load that raises (e.g. the ADR-126 ``RecoveryRequired`` fence) yields
     an empty mapping -- no configured provider or key -- so the send is
     refused with a reason rather than crashing the send path.
     """
+    return _profile_config_read()[0]
+
+
+def _profile_config_read() -> tuple[Mapping[str, object], bool]:
+    """``profile_config_snapshot``'s read, and whether it is settled.
+
+    Code review M2 (probe E3, 2026-11-28): another process saving the file
+    in place truncates it and then writes it. A load in that window reads
+    an empty file or a valid prefix such as ``[general]``, both of which
+    parse as the built-in defaults (the template's OpenAI). Such a read is
+    still what the gateway gets, as before, but it is not settled, and the
+    follow rule (``_follow_profile_defaults``) does not act on it. A read is
+    settled when the file's identity was the same before and after the load
+    and the file was not empty; the next read of the finished file is.
+
+    Returns:
+        ``(config, settled)``: the mapping ``profile_config_snapshot``
+        returns, and ``False`` when the file moved during the load, was
+        0 bytes, could not be stat'ed, or the load raised.
+    """
     global _snapshot_loaded_from
     try:
         from tldw_chatbook.config import get_cli_config_path, load_settings
 
-        identity = _config_file_identity(get_cli_config_path())
+        path = get_cli_config_path()
+        identity = _config_file_identity(path)
         with _SNAPSHOT_LOCK:
             changed = identity != _snapshot_loaded_from
         fresh = load_settings(force_reload=changed)
-        if changed:
+        held = _config_file_identity(path) == identity
+        if changed and held:
             with _SNAPSHOT_LOCK:
                 _snapshot_loaded_from = identity
     except Exception:  # noqa: BLE001 - fence mirror of _provider_config_for_app
-        return {}
-    return fresh if isinstance(fresh, Mapping) and fresh else {}
+        return {}, False
+    config = fresh if isinstance(fresh, Mapping) and fresh else {}
+    # identity[3] is st_size: a 0-byte config is a save in progress.
+    settled = held and identity is not None and identity[3] > 0
+    return config, settled
 
 
 def _wire_safe(value: Any) -> Any:
@@ -754,7 +779,8 @@ class MobileChatService:
         snapshot. Every other chat keeps its settings: one with an accepted
         turn, one whose settings are its own (a restored conversation has no
         baseline), and any chat while the profile config cannot be read,
-        since an empty snapshot is not a choice.
+        since an empty snapshot is not a choice, or was read mid-save (a
+        read that is not settled, code review M2).
 
         Where the phone differs from the desktop's convergence, on purpose
         (code review, 2026-11-28):
@@ -790,8 +816,8 @@ class MobileChatService:
             )
         ):
             return
-        config = profile_config_snapshot()
-        if not config:
+        config, settled = _profile_config_read()
+        if not config or not settled:
             return
         current = default_console_session_settings(config)
         if current == session.settings:
