@@ -164,8 +164,16 @@ def workspace_worker_environment(workspace_root: Path) -> dict[str, str]:
 # A spare is only taken when it was started with exactly this call's command
 # and environment and is still running; anything else starts a worker as
 # before. It is ended at interpreter exit, when storage pauses for a backup or
-# restore, and when a call needs a different environment (another project
-# folder or PATH). If this process dies, the spare reads end-of-file and exits.
+# restore, and when a call needs a different environment. The environment is
+# the same for every project folder unless PATH changed or has an entry inside
+# one of them (``workspace_worker_environment`` drops those). If this process
+# dies, the spare reads end-of-file and exits.
+#
+# POSIX: a child made by fork without exec inherits this process's end of the
+# idle worker's pipes, and the worker reads its request to end-of-file. The
+# child drops its copies at once (``_forget_spare_in_forked_child``). A fork
+# that lands while a worker is being spawned can still inherit that worker's
+# pipes, as it always could during a call.
 
 #: The real constructor. Tests that replace ``subprocess.Popen`` observe every
 #: spawn; no spare is started or taken through a replacement.
@@ -177,7 +185,10 @@ _spare_lock = threading.Lock()
 _spare: tuple[tuple, subprocess.Popen[bytes]] | None = None
 #: Keys with a background start in flight (at most one start per key).
 _spare_starting: set[tuple] = set()
-_spare_hooks_installed = False
+#: Set only after the hook is registered; both are checked before every start.
+_spare_exit_hook = False
+_spare_pause_hook = False
+_STORAGE_ADMISSION = "tldw_chatbook.Backup_Recovery.storage_admission"
 
 
 def _worker_argv() -> list[str]:
@@ -205,7 +216,7 @@ def _spares_usable() -> bool:
     """Whether a spare may be started or taken right now."""
     if not _SPARE_WORKERS or subprocess.Popen is not _REAL_POPEN:
         return False
-    storage = sys.modules.get("tldw_chatbook.Backup_Recovery.storage_admission")
+    storage = sys.modules.get(_STORAGE_ADMISSION)
     return storage is None or storage._pause is None
 
 
@@ -256,24 +267,65 @@ def _take_spare(key: tuple) -> subprocess.Popen[bytes] | None:
 
 
 def _install_spare_hooks() -> None:
-    global _spare_hooks_installed
-    with _spare_lock:
-        if _spare_hooks_installed:
-            return
-        _spare_hooks_installed = True
+    """Register what ends the idle worker: interpreter exit and a storage pause.
+
+    Called before every start, and each flag is set only once its hook is
+    registered, so no spare is installed before the hooks exist. A pause hook
+    that could not be registered is tried again by the next start; until then
+    a pause still stops new spares (``_spares_usable``).
+    """
+    global _spare_exit_hook, _spare_pause_hook
+    if _spare_exit_hook and _spare_pause_hook:
+        return
     import atexit
+    import importlib
 
-    atexit.register(retire_spare_worker)
     try:
-        from tldw_chatbook.Backup_Recovery import storage_admission
+        storage_admission = importlib.import_module(_STORAGE_ADMISSION)
+    except Exception:  # noqa: BLE001 - tried again by the next start
+        storage_admission = None
+    with _spare_lock:
+        if not _spare_exit_hook:
+            atexit.register(retire_spare_worker)
+            _spare_exit_hook = True
+        if not _spare_pause_hook and storage_admission is not None:
+            storage_admission._pause_listeners.append(retire_spare_worker)
+            _spare_pause_hook = True
 
-        storage_admission._pause_listeners.append(retire_spare_worker)
-    except Exception:  # noqa: BLE001 - without the hook a pause still stops new spares
-        pass
+
+def _forget_spare_in_forked_child() -> None:
+    """After ``fork``: drop this process's copies of the idle worker's pipes.
+
+    The worker reads its request to end-of-file. A forked child that kept the
+    write end of its stdin open would hold the next tool call until that
+    child exits. The worker belongs to the parent: it is neither killed nor
+    waited for here, and the lock (which a thread of the parent may have held
+    at the fork) is replaced, never taken.
+    """
+    global _spare, _spare_lock
+    held, _spare = _spare, None
+    _spare_lock = threading.Lock()
+    _spare_starting.clear()
+    if held is None:
+        return
+    for stream in (held[1].stdin, held[1].stdout, held[1].stderr):
+        try:
+            if stream is not None:
+                stream.close()
+        except OSError:
+            pass
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forget_spare_in_forked_child)
 
 
 def _start_spare(key: tuple, environment: dict[str, str]) -> None:
-    """Start the next idle worker for ``key`` in the background."""
+    """Start the next idle worker for ``key`` in the background.
+
+    Never raises: the caller already has its worker, and a spare is an
+    optimisation only.
+    """
     with _spare_lock:
         if (_spare is not None and _spare[0] == key) or key in _spare_starting:
             return
@@ -303,7 +355,11 @@ def _start_spare(key: tuple, environment: dict[str, str]) -> None:
             if process is not None:
                 _end_idle_worker(process)
 
-    threading.Thread(target=start, name="workspace-worker-spare", daemon=True).start()
+    try:
+        threading.Thread(target=start, name="workspace-worker-spare", daemon=True).start()
+    except Exception:  # noqa: BLE001 - no thread, no spare; the call goes on
+        with _spare_lock:
+            _spare_starting.discard(key)
 
 
 class WorkspaceToolExecutor:

@@ -882,6 +882,72 @@ def test_one_spare_worker_serves_the_next_call_and_is_ended_on_demand(
         assert f"path: {name}" in result and f"size: {size}" in result
 
 
+_ORPHANED_SPARE_HARNESS = """
+import site
+import sys
+for folder in [value for value in sys.path if value.endswith("site-packages")]:
+    site.addsitedir(folder)
+from Tests import network_guard
+network_guard.install()
+import os
+import time
+from pathlib import Path
+import psutil
+from tldw_chatbook.Tools import workspace_tool_executor as executor_module
+from tldw_chatbook.Tools.workspace_tool_executor import WorkspaceToolExecutor
+
+WorkspaceToolExecutor(Path(sys.argv[1])).execute("stat_path", {"path": "note.txt"}, intent="read")
+deadline = time.monotonic() + 20
+while executor_module.spare_worker_pid() is None and time.monotonic() < deadline:
+    time.sleep(0.02)
+pid = executor_module.spare_worker_pid()
+print(pid, repr(psutil.Process(pid).create_time()), flush=True)
+os._exit(0)  # no exit hook runs, as when the app is killed
+"""
+
+
+def test_the_idle_worker_exits_when_the_process_that_started_it_dies(
+    tmp_path: Path, isolated_runtime_python: Path
+) -> None:
+    """TASK-40608: a killed app leaves no idle worker behind.
+
+    The exit hook ends the idle worker on an ordinary quit. A process that
+    dies without running it closes its end of the worker's stdin; the worker
+    reads end-of-file, finds no request, and exits.
+
+    Args:
+        tmp_path: Holds the workspace.
+        isolated_runtime_python: Interpreter that imports this checkout under ``-I``.
+    """
+    psutil = pytest.importorskip("psutil")
+    workspace = tmp_path / "real-workspace"
+    workspace.mkdir()
+    (workspace / "note.txt").write_text("hello", encoding="utf-8")
+    completed = subprocess.run(
+        [str(isolated_runtime_python), "-I", "-c", _ORPHANED_SPARE_HARNESS, str(workspace)],
+        env=_isolated_harness_environment()
+        | {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR") if name in os.environ},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    pid_text, created_text = completed.stdout.splitlines()[-1].split()
+    pid, created = int(pid_text), float(created_text)
+
+    def still_running() -> bool:
+        try:
+            return psutil.Process(pid).create_time() == created
+        except psutil.Error:
+            return False
+
+    deadline = time.monotonic() + 30
+    while still_running() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not still_running(), "the idle worker outlived the process that started it"
+
+
 @pytest.mark.parametrize(
     ("response", "code"),
     [
