@@ -623,7 +623,7 @@ def _restored_generations(plugins_root: Path, *, approve: bool = False):
     owner existed has nothing for plugin recovery to approve.
     """
     from tldw_chatbook.Backup_Recovery.activation import ActivationStore
-    from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses
+    from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses_now as _witnesses
     from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
 
     pending = []

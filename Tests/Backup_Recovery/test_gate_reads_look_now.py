@@ -1,0 +1,210 @@
+"""Which gates may answer from a look up to a second old, and which must look now.
+
+On Windows ``generation_witnesses._witnesses`` may answer from a look up to a
+second old (TASK-40608, owner decision O3). The owner accepted that for the
+gates a Console turn runs hundreds of times, by name: MCP and rollback, and
+later the next item of an admitted response stream. The code had given the
+window to nine more gate families the owner was never asked about (recovery
+service, recovered media, Notes, Personal Context, Plugins, Skills, Sync, RAG
+activation, RAG model recovery). None of them runs in a Console turn, so they
+read with no window again (``_witnesses_now``), which also keeps their
+before/after pairs of reads able to see a change made between the two.
+
+The first test is the list: a module that reads the witnesses with the window
+must be named here, so a new gate looks now unless someone decides otherwise.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from tldw_chatbook.Backup_Recovery import bootstrap, config_participants, profile_paths
+from tldw_chatbook.Backup_Recovery import raw_participants as raw
+from tldw_chatbook.Backup_Recovery import storage_admission as storage
+
+PACKAGE = Path(storage.__file__).resolve().parents[1]
+WITNESSES = "tldw_chatbook.Backup_Recovery.generation_witnesses"
+
+#: The only modules that may import ``_witnesses`` itself (the read that may
+#: use the window), and why.
+MAY_USE_THE_WINDOW = {
+    "MCP/activation.py": "MCP gate (owner decision O3, 2026-11-22)",
+    "MCP/recovery_activation.py": "MCP gate (owner decision O3, 2026-11-22)",
+    "Backup_Recovery/later_rollback.py": "rollback gate (owner decision O3, 2026-11-22)",
+    "LLM_Calls/recovery_review.py": "chooses per call: only the next stream item uses the window",
+    "Backup_Recovery/generation_witnesses.py": "defines both reads",
+}
+#: The gate families that read with no window.
+LOOK_NOW = {
+    "Backup_Recovery/recovery_service.py",
+    "Backup_Recovery/recovered_media_messages.py",
+    "Notes/recovery_review.py",
+    "Personal_Context/recovery.py",
+    "Plugins/backup.py",
+    "Skills_Interop/recovery_activation.py",
+    "Sync_Interop/recovery.py",
+    "RAG_Search/generation.py",
+}
+
+
+def _witness_imports() -> dict[str, set[tuple[str, str | None]]]:
+    """Every ``from ...generation_witnesses import`` in the package, by module."""
+    found: dict[str, set[tuple[str, str | None]]] = {}
+    for path in sorted(PACKAGE.rglob("*.py")):
+        relative = path.relative_to(PACKAGE).as_posix()
+        if relative == "Tools/remote_worker_bundle.py":
+            continue  # generated text of other modules
+        source = path.read_text(encoding="utf-8")
+        if "generation_witnesses" not in source:
+            continue
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.ImportFrom) or not node.module:
+                continue
+            module = node.module
+            if node.level:
+                parents = ("tldw_chatbook", *path.relative_to(PACKAGE).parts[:-1])
+                base = ".".join(parents[: len(parents) - node.level + 1])
+                module = f"{base}.{module}"
+            if module != WITNESSES:
+                continue
+            for alias in node.names:
+                found.setdefault(relative, set()).add((alias.name, alias.asname))
+    return found
+
+
+def test_only_the_named_gates_read_the_witnesses_with_the_window():
+    imports = _witness_imports()
+    windowed = {
+        module
+        for module, names in imports.items()
+        if any(name == "_witnesses" for name, _ in names)
+    }
+    assert windowed <= set(MAY_USE_THE_WINDOW), (
+        "a module reads the witnesses with the one-second window without being "
+        f"named in MAY_USE_THE_WINDOW: {sorted(windowed - set(MAY_USE_THE_WINDOW))}"
+    )
+    for module in sorted(LOOK_NOW):
+        assert imports.get(module) == {("_witnesses_now", "_witnesses")}, (
+            f"{module} must read the witnesses with no window: {imports.get(module)}"
+        )
+    assert not LOOK_NOW & set(MAY_USE_THE_WINDOW)
+
+
+def test_every_reader_of_the_witnesses_is_on_one_of_the_two_lists():
+    """A new gate cannot appear without being placed."""
+    readers = {
+        module
+        for module, names in _witness_imports().items()
+        if any(name in {"_witnesses", "_witnesses_now"} for name, _ in names)
+    }
+    assert readers == (set(MAY_USE_THE_WINDOW) - {"Backup_Recovery/generation_witnesses.py"}) | LOOK_NOW
+
+
+# --- the default data-root selection ----------------------------------------------
+
+
+@pytest.fixture
+def window_on(monkeypatch):
+    monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 30.0)
+    monkeypatch.setattr(storage, "_EVIDENCE_REUSE", True)
+    monkeypatch.setattr(profile_paths, "_SELECTED_DATA_DIR_SECONDS", 30.0)
+    assert storage._pause is None
+
+
+@pytest.mark.parametrize(
+    ("reason", "attempts", "dropped"),
+    [
+        ("config_directory_selection_changed", 2, True),
+        ("config_directory_selection_unavailable", 1, False),
+        ("raw_source_selection_changed", 1, False),
+        ("raw_source_not_supported", 1, False),
+    ],
+)
+def test_only_a_changed_selection_is_decided_once_more(
+    monkeypatch, tmp_path, reason, attempts, dropped
+):
+    """The kept default root can only cause the refusal that compares the directory.
+
+    ``selection`` dropped the kept root and decided again after every
+    refusal, which threw the kept answer away for all threads each time.
+    """
+    kept = (tmp_path, tmp_path, 0.0)
+    monkeypatch.setattr(profile_paths, "_selected_data_dir", kept)
+    calls = []
+
+    def refuse(source, route, target):
+        calls.append(route)
+        raise bootstrap.RecoveryRequired(reason)
+
+    monkeypatch.setattr(config_participants, "_selection_now", refuse)
+    with pytest.raises(bootstrap.RecoveryRequired, match=reason):
+        config_participants.selection(object(), "config_data", tmp_path)
+    assert len(calls) == attempts
+    assert (profile_paths._selected_data_dir is None) is dropped
+
+
+def test_a_changed_selection_with_nothing_kept_is_refused_at_once(monkeypatch, tmp_path):
+    monkeypatch.setattr(profile_paths, "_selected_data_dir", None)
+    calls = []
+
+    def refuse(source, route, target):
+        calls.append(route)
+        raise bootstrap.RecoveryRequired("config_directory_selection_changed")
+
+    monkeypatch.setattr(config_participants, "_selection_now", refuse)
+    with pytest.raises(bootstrap.RecoveryRequired):
+        config_participants.selection(object(), "config_data", tmp_path)
+    assert len(calls) == 1
+
+
+def _verified_directory_case(monkeypatch, tmp_path, answers):
+    """Stand-ins for a bound config operation whose data directory is ``selected``."""
+    selected = tmp_path / "data" / "default_user"
+    selected.mkdir(parents=True)
+    selector = tmp_path / "config.toml"
+    source = SimpleNamespace(_CONFIG_CACHE_SOURCE=selector, _CONFIG_CACHE={"general": {}})
+    state = SimpleNamespace(
+        source=source,
+        companion_guard=object(),
+        selected=selector,
+        companion_roots=(selected,),
+    )
+    windows = []
+
+    def user_data_dir(config):
+        windows.append(storage._observation_window())
+        return answers(selected, len(windows))
+
+    monkeypatch.setattr(raw._local, "operation", object(), raising=False)
+    monkeypatch.setattr(raw, "check", lambda operation: state)
+    monkeypatch.setattr(profile_paths, "user_data_dir", user_data_dir)
+    return source, selected, windows
+
+
+def test_both_edges_of_the_data_directory_check_read_the_selection_now(
+    monkeypatch, tmp_path, window_on
+):
+    """The second read used to repeat the kept first one, so it saw no switch."""
+    source, selected, windows = _verified_directory_case(
+        monkeypatch, tmp_path, lambda selected, read: selected
+    )
+    assert config_participants.verified_user_data_directory(source) == selected
+    assert windows == [0.0, 0.0]
+    assert storage._observation_window() == 30.0
+
+
+def test_a_selection_that_changes_between_the_edges_is_refused(
+    monkeypatch, tmp_path, window_on
+):
+    source, _, windows = _verified_directory_case(
+        monkeypatch,
+        tmp_path,
+        lambda selected, read: selected if read == 1 else selected.with_name("moved"),
+    )
+    with pytest.raises(bootstrap.RecoveryRequired, match="config_directory_selection_changed"):
+        config_participants.verified_user_data_directory(source)
+    assert windows == [0.0, 0.0]

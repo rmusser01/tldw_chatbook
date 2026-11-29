@@ -42,7 +42,7 @@ def _recovered_profile_source(selected, lease):
     import tomllib
 
     from . import bootstrap
-    from .generation_witnesses import _witnesses
+    from .generation_witnesses import _witnesses_now as _witnesses
     from .profile_paths import user_data_dir
     from .storage_admission import _read_recovery_file
 
@@ -1299,7 +1299,7 @@ class RecoveryService:
         """Present current paired owner state independently of historical copies."""
         from . import bootstrap
         from .activation import ActivationStore
-        from .generation_witnesses import _witnesses
+        from .generation_witnesses import _witnesses_now as _witnesses
         from .storage_admission import acquire_storage
 
         selected = bootstrap.effective_config_path()
@@ -1373,7 +1373,7 @@ class RecoveryService:
         recovery restored."""
         from . import bootstrap
         from .activation import ActivationStore
-        from .generation_witnesses import _witnesses
+        from .generation_witnesses import _witnesses_now as _witnesses
         from .storage_admission import acquire_storage
 
         selected = bootstrap.effective_config_path()

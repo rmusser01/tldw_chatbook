@@ -17,18 +17,34 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Iterable
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
-
-from loguru import logger
 
 from tldw_chatbook.Utils.platform_files import os
 
-from . import bootstrap, control_records
+from . import bootstrap, control_records, profile_paths, qualification
 from .admission import Admission, AdmissionCancelled, _local
 from .control_records import UNBOUND_NAMESPACE, admission_authority
 from .profile_paths import effective_config_path, lexical_path
 from .qualification import qualified_for
+
+if sys.platform == "win32":
+    from tldw_chatbook.Utils.windows_files import (
+        fresh_stats as _native_looks_now,
+        is_pinned_root,
+        pinned_start,
+        volume_read_only,
+    )
+else:
+    _native_looks_now = nullcontext
+
+    def pinned_start(path):
+        """No folder is pinned off Windows."""
+        return None
+
+    def is_pinned_root(path) -> bool:
+        """No folder is pinned off Windows."""
+        return False
 
 _lock = threading.RLock()
 _holds: dict[tuple[int, str], "_Hold"] = {}
@@ -92,12 +108,17 @@ _RESOLUTIONS_MAX = 1024
 #: entry, so a file many entries depend on is read once per window.
 _observed_stats: dict[Path, tuple[float, object]] = {}
 _OBSERVED_STATS_MAX = 4096
+#: Advanced (under _lock) whenever every window is discarded. A look that
+#: began before that is not kept afterwards: a backup or restore may have
+#: changed what it saw.
+_observation_generation = 0
+#: ``verified_at`` of evidence no look has confirmed since it was published
+#: or since the windows were last discarded.
+_NEVER = float("-inf")
 
 
 def _in_pinned_folder(path: Path) -> bool:
     """Whether ``path`` is in (or is) a folder this process holds pinned (Windows)."""
-    from tldw_chatbook.Utils.windows_files import pinned_start
-
     try:
         return pinned_start(path) is not None
     except (OSError, ValueError):
@@ -126,20 +147,23 @@ def _resolved(path: Path) -> Path:
     inside the evidence observation window (TASK-40608 D1): each one opens the
     file to read its final path, and one Console turn asked for the same few
     paths thousands of times. A path outside the pinned folders resolves on
-    every call, as before.
+    every call, as before, and so does every path where there is no window
+    (``_observation_window``).
     """
-    window = _EVIDENCE_OBSERVATION_SECONDS
+    window = _observation_window()
     if window and _in_pinned_folder(path):
         started = time.monotonic()
         with _lock:
             known = _resolutions.get(path)
             if known is not None and started - known[0] < window:
                 return known[1]
+            generation = _observation_generation
         resolved = path.resolve()
         with _lock:
-            if len(_resolutions) >= _RESOLUTIONS_MAX:
-                _resolutions.clear()
-            _resolutions[path] = (started, resolved)
+            if generation == _observation_generation:
+                if len(_resolutions) >= _RESOLUTIONS_MAX:
+                    _resolutions.clear()
+                _resolutions[path] = (started, resolved)
         return resolved
     if _NOFOLLOW_ANY:
         text = str(path)
@@ -230,16 +254,14 @@ def _parent_stat(parent: Path):
     A pinned profile folder cannot be renamed or replaced while its pin is
     held, so for it the comparison can only repeat itself, and on Windows each
     repeat is a security read (TASK-40608 D1). Any other parent is read on
-    every check, so a replaced folder is still refused at once.
+    every check, so a replaced folder is still refused at once, and so is a
+    pinned one where there is no window (``_observation_window``).
     """
-    window = _EVIDENCE_OBSERVATION_SECONDS
-    if window:
-        from tldw_chatbook.Utils.windows_files import is_pinned_root
-
-        if is_pinned_root(parent):
-            _, info = _observed_stat(parent, time.monotonic(), window)
-            if info is not None:
-                return info
+    window = _observation_window()
+    if window and is_pinned_root(parent):
+        _, info = _observed_stat(parent, time.monotonic(), window)
+        if info is not None:
+            return info
     return os.stat(parent)
 
 
@@ -571,6 +593,8 @@ def pin_profile_roots() -> None:
             bootstrap.default_bootstrap_root(),
         ))
     except Exception as error:  # noqa: BLE001 - pins only speed up checked walks
+        from loguru import logger
+
         logger.info("profile folder pins unavailable; error_type={}", type(error).__name__)
 
 
@@ -583,6 +607,8 @@ def unpin_profile_roots() -> None:
 
         set_pinned_roots(())
     except Exception as error:  # noqa: BLE001 - shutdown continues either way
+        from loguru import logger
+
         logger.info("profile folder pin release failed; error_type={}", type(error).__name__)
 
 
@@ -595,6 +621,8 @@ def _release_folder_pins() -> None:
 
         release_pinned_roots()
     except Exception as error:  # noqa: BLE001 - a held pin only refuses renames
+        from loguru import logger
+
         logger.info("profile folder pin release failed; error_type={}", type(error).__name__)
 
 
@@ -607,6 +635,8 @@ def _restore_folder_pins() -> None:
 
         restore_pinned_roots()
     except Exception as error:  # noqa: BLE001 - pins only speed up checked walks
+        from loguru import logger
+
         logger.info("profile folder pins not restored; error_type={}", type(error).__name__)
 
 
@@ -614,8 +644,9 @@ def _restore_folder_pins() -> None:
 #: idle helpers and remembered text outside storage can end or drop them
 #: before backup or restore work starts (TASK-40608: the spare workspace tool
 #: worker; the trace credential filter's remembered outputs). A listener must
-#: not take storage and must not raise; a failure is ignored, the pause
-#: proceeds.
+#: not take storage, must not raise (a failure is ignored, the pause proceeds)
+#: and must return promptly: the pause owner waits for it. The spare worker's
+#: listener kills its process first, so its bounded wait only reaps it.
 _pause_listeners: list = []
 
 
@@ -637,12 +668,22 @@ def _begin_local_pause() -> _LocalPause:
         _changed.notify_all()
     # Native handle closes stay off the coordinator lock; the pause owner only
     # starts backup or restore work after this returns.
-    _release_folder_pins()
-    for listener in tuple(_pause_listeners):
-        try:
-            listener()
-        except Exception:  # noqa: BLE001 - see _pause_listeners
-            pass
+    try:
+        _release_folder_pins()
+        for listener in tuple(_pause_listeners):
+            try:
+                listener()
+            except Exception:  # noqa: BLE001 - see _pause_listeners
+                pass
+    except BaseException:
+        # Nothing was handed to a caller yet (an interrupt in a listener, for
+        # example): a pause with no owner would refuse storage for good.
+        with _changed:
+            if _pause is pause:
+                _pause = None
+            _changed.notify_all()
+        _restore_folder_pins()
+        raise
     return pause
 
 
@@ -1168,20 +1209,28 @@ def _content(path: Path) -> tuple | None:
 
 
 def _observed_stat(path: Path, now: float, window: float) -> tuple[float, object]:
-    """One checked stat per path per observation window: ``(began, result)``."""
+    """One checked stat per path per observation window: ``(began, result)``.
+
+    The stat is taken now by the native layer too (``_native_looks_now``):
+    that layer would otherwise hand back a look at a folder above a pin up to
+    a second old, and this window on top of it would make two seconds.
+    """
     with _lock:
         known = _observed_stats.get(path)
         if known is not None and now - known[0] < window:
             return known
+        generation = _observation_generation
     began = time.monotonic()
     try:
-        info = os.stat(path, follow_symlinks=False)
+        with _native_looks_now():
+            info = os.stat(path, follow_symlinks=False)
     except FileNotFoundError:
         info = None
     with _lock:
-        if len(_observed_stats) >= _OBSERVED_STATS_MAX:
-            _observed_stats.clear()
-        _observed_stats[path] = (began, info)
+        if generation == _observation_generation:
+            if len(_observed_stats) >= _OBSERVED_STATS_MAX:
+                _observed_stats.clear()
+            _observed_stats[path] = (began, info)
     return began, info
 
 
@@ -1203,7 +1252,7 @@ class _Evidence:
         self.confirmed = False
         # time.monotonic() of the last observation that matched these stamps;
         # read and written under _lock (see _current_stamps).
-        self.verified_at = 0.0
+        self.verified_at = _NEVER
 
     def dependencies(self) -> tuple:
         return (
@@ -1234,34 +1283,50 @@ _observing_now = threading.local()
 
 @contextmanager
 def fresh_observation():
-    """Read every evidence input now on this thread, with no observation window.
+    """On this thread, look now: no window of any kind inside this block.
 
-    For a read that decides whether a provider may be reached after a
-    restore (``LLM_Calls.recovery_review._history``: the OpenAI reconnect
-    review, recording its approval, and its per-request gate). Inside the
-    window a record deleted or rewritten by anything but this process's own
-    writers stays invisible for up to a second, and all three accepted an
-    activation record that had just been removed (TASK-40608, found
-    2026-11-22 by ``Tests/Backup_Recovery/test_activation_openai_reconnect.py``).
-    Here ``_current_stamps`` observes each input and ``_control_snapshot``
-    reads the files, as POSIX always does.
+    For a read that decides something that must not rest on a look up to a
+    second old. Inside a window a record deleted or rewritten by anything but
+    this process's own writers stays invisible for up to a second, and the
+    OpenAI reconnect review, its approval and its per-request gate all
+    accepted an activation record that had just been removed (TASK-40608,
+    found 2026-11-22 by ``Tests/Backup_Recovery/test_activation_openai_reconnect.py``).
 
-    Every other caller of the paired witnesses keeps the window (owner
-    decision O3): observing them on every gate cost a Console turn 4-6 s on
-    Windows (README 7.7 -> 11.5 s, approved edit 8.1 -> 14.6 s, measured
-    2026-11-22).
+    Inside the block ``_observation_window()`` is 0, which every reused look
+    of the storage layer asks (evidence stamps, control-record reads, path
+    resolution, a pinned parent's identity, the volume's writable state, the
+    qualification file, and the config posture, data-directory and
+    default-root looks of ``profile_paths``), and the native layer stats the
+    folders above a pin now and walks from the drive root
+    (``windows_files.fresh_stats``). POSIX has no window to turn off.
+
+    Who reads here: ``LLM_Calls.recovery_review._history`` (review, approval,
+    each request), ``RAG_Search.generation.query_scope``, every caller of
+    ``generation_witnesses._witnesses_now`` and
+    ``config_participants.verified_user_data_directory``. The MCP and
+    rollback gates and the next item of an admitted response stream keep the
+    window (owner decision O3): observing them on every gate cost a Console
+    turn 4-6 s on Windows (README 7.7 -> 11.5 s, approved edit 8.1 -> 14.6 s,
+    measured 2026-11-22).
     """
     depth = getattr(_observing_now, "depth", 0)
     _observing_now.depth = depth + 1
     try:
-        yield
+        with _native_looks_now():
+            yield
     finally:
         _observing_now.depth = depth
 
 
 def _observation_window() -> float:
-    """The evidence observation window for this thread now (0: observe now)."""
-    if getattr(_observing_now, "depth", 0):
+    """The window for a reused look on this thread now (0: look now).
+
+    The one switch every reused look of the storage layer asks. There is no
+    window inside ``fresh_observation()``, while a local pause is active (a
+    backup or restore may be changing what a look would see), or with
+    evidence reuse switched off (``_EVIDENCE_REUSE``, the kill switch).
+    """
+    if getattr(_observing_now, "depth", 0) or _pause is not None or not _EVIDENCE_REUSE:
         return 0.0
     return _EVIDENCE_OBSERVATION_SECONDS
 
@@ -1283,6 +1348,7 @@ def _current_stamps(entry: _Evidence) -> tuple:
     with _lock:
         if started - entry.verified_at < window:
             return entry.stamps()
+        generation = _observation_generation
     # Entries share inputs (the registry, the records, the ancestor chain), so
     # each path is read once per window. The entry is only as fresh as the
     # oldest read it used.
@@ -1299,7 +1365,7 @@ def _current_stamps(entry: _Evidence) -> tuple:
     observed = (tuple(posture), tuple(content))
     if observed == entry.stamps():
         with _lock:
-            if oldest > entry.verified_at:
+            if generation == _observation_generation and oldest > entry.verified_at:
                 entry.verified_at = oldest
     return observed
 
@@ -1309,17 +1375,28 @@ _writable_volumes: dict[str, float] = {}
 
 
 def _forget_observations() -> None:
-    """Make all held evidence observe again on its next use (call under _lock)."""
+    """Discard every window: each reused look is taken again on its next use.
+
+    Call under _lock. Covers the storage layer's own tables and evidence, the
+    config posture, data-directory and default-root looks (``profile_paths``)
+    and the qualification file's. The native layer's are discarded with the
+    folder pins. A look that began before this call is not kept after it
+    (``_observation_generation``).
+    """
+    global _observation_generation
+    _observation_generation += 1
     _writable_volumes.clear()
     _observed_stats.clear()
     _resolutions.clear()
+    profile_paths.forget_windows()
+    qualification.forget_window()
     for hold in (*_holds.values(), *_retiring_holds):
         for entry in hold.evidence.values():
-            entry.verified_at = 0.0
+            entry.verified_at = _NEVER
         for entry in hold.path_evidence.values():
-            entry.verified_at = 0.0
+            entry.verified_at = _NEVER
         for entry, _ in hold.derived_evidence.values():
-            entry.verified_at = 0.0
+            entry.verified_at = _NEVER
 
 
 def _no_links(evidence: _Evidence) -> bool:
@@ -1424,7 +1501,7 @@ def _control_snapshot(root: Path, key: tuple, read):
         return read()
     try:
         current = _current_stamps(evidence) == evidence.stamps()
-    except OSError:
+    except (OSError, ValueError):
         current = False
     if not current:
         return read()
@@ -1468,16 +1545,16 @@ def _hold_serving(hold) -> bool:
 def _mount_read_only(path: Path) -> bool:
     """Qualification refuses a read-only mount; the reuse path must too."""
     if os.name == "nt":
-        from tldw_chatbook.Utils.windows_files import volume_read_only
-
         # One drive-root open; reused inside the observation window like any
         # other positive stamp (a volume is not remounted under open handles).
         key = Path(path).anchor
+        window = _observation_window()
         started = time.monotonic()
         with _lock:
             known = _writable_volumes.get(key)
-            if known is not None and started - known < _EVIDENCE_OBSERVATION_SECONDS:
+            if known is not None and started - known < window:
                 return False
+            generation = _observation_generation
         try:
             read_only = volume_read_only(path)
         except (OSError, ValueError):
@@ -1485,7 +1562,7 @@ def _mount_read_only(path: Path) -> bool:
         with _lock:
             if read_only:
                 _writable_volumes.pop(key, None)
-            else:
+            elif window and generation == _observation_generation:
                 _writable_volumes[key] = started
         return read_only
     statvfs = getattr(os, "statvfs", None)
@@ -1736,7 +1813,7 @@ def _reuse_evidence(root, selector, path, related_paths, check, execution_select
     for item in fresh_children:
         try:
             entry = _path_evidence(hold.names, item)
-        except OSError:
+        except (OSError, ValueError):
             if os.name != "nt":
                 raise
             # A checked Windows stat refuses what lstat merely reports (a
@@ -1772,7 +1849,7 @@ def _reuse_evidence(root, selector, path, related_paths, check, execution_select
         )
     except BaseException as error:
         token.close()  # as the derivation does: a counted lease never leaks
-        if os.name == "nt" and isinstance(error, OSError):
+        if os.name == "nt" and isinstance(error, (OSError, ValueError)):
             return None  # the derivation is the only source of refusals
         raise
     if not unchanged:
@@ -1803,7 +1880,7 @@ def _observe_candidates(root, selector, path, related_paths):
             for name, entry in wanted.items()
             if entry is not None
         }
-    except OSError:
+    except (OSError, ValueError):
         if os.name != "nt":
             raise
         return epoch, {}  # nothing observed: this derivation confirms nothing
@@ -2078,11 +2155,11 @@ def _acquire_storage(
                     hold, root, selector, path, related_paths, names,
                     attempt.scope_roots, before,
                 )
-            except OSError:
+            except (OSError, ValueError):
                 if os.name != "nt":
                     raise
                 # Stamps are optional evidence. A checked Windows stat that
-                # refuses (reparse point, non-NTFS) publishes none.
+                # refuses (reparse point, non-NTFS, a path shape) publishes none.
         return token
     except BaseException:
         token.close()

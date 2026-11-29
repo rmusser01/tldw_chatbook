@@ -14,7 +14,7 @@ from tldw_chatbook.Backup_Recovery.activation import (
     ActivationStore,
     _private,
 )
-from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses
+from tldw_chatbook.Backup_Recovery.generation_witnesses import _witnesses_now as _witnesses
 from tldw_chatbook.Backup_Recovery.rag_projection_lifetime import participant
 from tldw_chatbook.Backup_Recovery.storage_admission import (
     acquire_storage,

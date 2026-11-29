@@ -281,6 +281,13 @@ def _observation_window() -> float:
     return window() if window is not None else 0.0
 
 
+def forget_window() -> None:
+    """End the confirming look's window (a local pause begins): look again next time."""
+    global _EVIDENCE_OBSERVED
+    with _EVIDENCE_CACHE_LOCK:
+        _EVIDENCE_OBSERVED = float("-inf")
+
+
 def _load_evidence() -> _Evidence:
     """Reuse parsing only while the same installed evidence generation remains."""
     global _EVIDENCE_CACHE, _EVIDENCE_OBSERVED
@@ -296,6 +303,10 @@ def _load_evidence() -> _Evidence:
             and began - _EVIDENCE_OBSERVED < window
         ):
             return cached[2]
+        # Looking now: an earlier confirming look stops standing. If this look
+        # fails or finds another file, no caller in the rest of that second
+        # is served the old answer.
+        _EVIDENCE_OBSERVED = float("-inf")
         stamp = _evidence_stamp(os.stat(path, follow_symlinks=False))
         if cached is not None and cached[:2] == (path, stamp):
             _EVIDENCE_OBSERVED = began

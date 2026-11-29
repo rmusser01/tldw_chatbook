@@ -4,6 +4,7 @@ import hashlib
 import inspect
 import json
 import stat
+import sys
 import threading
 import tomllib
 from collections.abc import Callable, Iterator
@@ -522,6 +523,10 @@ def _identity():
 
 
 _current = ContextVar("openai_connection", default=None)
+#: Whether a wrapper entry skips the history read its own line before just
+#: made (``_using(just_read=True)``). Windows only, like every skipped check
+#: of TASK-40608 that the record does not name as applying everywhere.
+_SKIP_REPEATED_ENTRY_READ = sys.platform == "win32"
 
 
 @contextmanager
@@ -534,10 +539,12 @@ def _using(operation, *, fresh=True, just_read=False):
     the active one). Reading it again here asked the same question of the same
     moment, and each such read observes every evidence input: half of the
     fresh reads of a provider request (TASK-40608, counted 2026-11-23, removed
-    2026-11-26). The operation's own state is still checked, and
-    ``check_request`` still reads the history when the request is sent.
+    2026-11-26). Windows only (``_SKIP_REPEATED_ENTRY_READ``): elsewhere the
+    read is cheap and the entry reads the history again, as before. The
+    operation's own state is still checked, and ``check_request`` still reads
+    the history when the request is sent.
     """
-    if just_read:
+    if just_read and _SKIP_REPEATED_ENTRY_READ:
         operation.check(fresh=fresh, history=False)
     else:
         operation.check(fresh=fresh)

@@ -39,6 +39,23 @@ def _witnesses(path, lease):
     return result
 
 
+def _witnesses_now(path, lease):
+    """``_witnesses`` with no observation window: every input is looked at now.
+
+    The rule for a gate. On Windows ``_witnesses`` may answer from a look up
+    to a second old (owner decision O3, ADR-126), and the owner accepted
+    that for the gates a Console turn runs hundreds of times: the MCP gates,
+    rollback, and the next item of an admitted response stream. Every other
+    gate reads here, so a pairing record changed by another process is seen
+    on the same call, and a before/after pair of reads can see a change made
+    between them. Off Windows the two are the same read.
+    """
+    from . import storage_admission as storage
+
+    with storage.fresh_observation():
+        return _witnesses(path, lease)
+
+
 def _paired_witnesses(path, root, names, selected):
     """Read paired local control metadata; this grants no storage admission."""
     if not bootstrap.startup_permission(selected, root)[0]:

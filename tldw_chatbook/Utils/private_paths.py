@@ -451,9 +451,10 @@ def _pinned_walk_start(selected: Path):
         ``(pin path, components covered, release generation)`` when a held pin
         is the parent or an ancestor of it under the same spelling, else None.
     """
-    from .windows_files import pinned_start
+    from .windows_files import pinned_walk_start
 
-    found = pinned_start(selected.parent)
+    # None where this thread must look now (``windows_files.fresh_stats``).
+    found = pinned_walk_start(selected.parent)
     if found is None:
         return None
     pin_path, covered, generation = found
@@ -481,9 +482,10 @@ def _pinned_directory_start(selected: Path):
         below the drive root's own folders is ``selected`` or a folder above
         it under the same spelling, else None.
     """
-    from .windows_files import pinned_start
+    from .windows_files import pinned_walk_start
 
-    found = pinned_start(selected)
+    # None where this thread must look now (``windows_files.fresh_stats``).
+    found = pinned_walk_start(selected)
     if found is None:
         return None
     pin_path, covered, generation = found
@@ -555,6 +557,13 @@ def _walk_verified_parent(
                 skipped = len(pinned[1])
             except OSError:
                 current_fd = None  # walk from the drive root as before
+            # The pin must still be held, as in ``_open_above_pin`` and
+            # ``native_files._open_at_pin``: the folders above it stay put
+            # only while it is, and a released pin was just opened by name,
+            # unchecked.
+            if current_fd is not None and _pinned_walk_start(selected) != pinned:
+                _native_close(current_fd)
+                current_fd, skipped = None, 0
     if current_fd is None:
         current_fd = (_open or _native_open)(
             selected.anchor, _DIRECTORY_OPEN_FLAGS | _NOFOLLOW

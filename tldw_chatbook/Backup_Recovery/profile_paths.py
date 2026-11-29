@@ -42,33 +42,70 @@ DEFAULT_DATA_FALLBACK_DIRECTORY = ".tldw_cli-data"
 DATA_ROOT_LOCK_NAME = ".tldw_cli-data-root.lock"
 
 
+#: Advanced by ``forget_windows``. A look that began before it is not kept
+#: afterwards.
+_window_generation = 0
+
+
+def _window(seconds: float) -> float:
+    """``seconds``, or 0 where this thread must look now.
+
+    Asks the storage layer's one switch (``storage_admission._observation_window``:
+    no window inside ``fresh_observation()``, during a local pause, with the
+    storage window at 0 or with evidence reuse off). Read through
+    ``sys.modules``: the storage layer imports this module, and before it is
+    loaded there is nothing that could ask for a look now.
+    """
+    if not seconds:
+        return 0.0
+    import sys
+
+    storage = sys.modules.get("tldw_chatbook.Backup_Recovery.storage_admission")
+    current = getattr(storage, "_observation_window", None)
+    if current is not None and not current():
+        return 0.0
+    return seconds
+
+
+def forget_windows() -> None:
+    """Drop every kept look of this module (a local pause begins).
+
+    A backup or restore may replace the config file, the data folder or the
+    default data root: the next read of each looks at the disk.
+    """
+    global _selected_data_dir, _posture_held, _data_dir_held, _window_generation
+    _window_generation += 1
+    _selected_data_dir = _posture_held = _data_dir_held = None
+
+
 #: Windows (TASK-40608 D1): (conventional root, selected root, time.monotonic())
 #: of the last selection. Each one costs two file opens and one Console turn
 #: asked several thousand times; a root that appears or disappears is seen
-#: within a second. A refusal never rests on it: ``config_participants.selection``
-#: drops it and decides again before it refuses. One immutable tuple, replaced
-#: whole.
+#: within a second. Two callers must not rest a refusal on it:
+#: ``config_participants.selection`` drops it and decides again before it
+#: refuses a changed selection, and
+#: ``config_participants.verified_user_data_directory`` reads with no window.
+#: One immutable tuple, replaced whole.
 _selected_data_dir = None
-_SELECTED_DATA_DIR_SECONDS = 1.0
+_SELECTED_DATA_DIR_SECONDS = 1.0 if os.name == "nt" else 0.0
 
 
 def selected_default_base_data_dir() -> Path:
     """Observe ADR-127's durable fallback without creating or resolving paths."""
     global _selected_data_dir
     conventional = default_base_data_dir()
-    if os.name == "nt":
+    window = _window(_SELECTED_DATA_DIR_SECONDS)
+    if window:
         import time
 
         now = time.monotonic()
         known = _selected_data_dir
-        if (
-            known is not None
-            and known[0] == conventional
-            and now - known[2] < _SELECTED_DATA_DIR_SECONDS
-        ):
+        if known is not None and known[0] == conventional and now - known[2] < window:
             return known[1]
+        generation = _window_generation
         selected = _select_default_base_data_dir(conventional)
-        _selected_data_dir = (conventional, selected, now)
+        if generation == _window_generation:
+            _selected_data_dir = (conventional, selected, now)
         return selected
     return _select_default_base_data_dir(conventional)
 
@@ -106,7 +143,7 @@ def _select_default_base_data_dir(conventional: Path) -> Path:
 #: time.monotonic()) of the last positive config posture check. One immutable
 #: tuple, replaced whole, so any thread may read it.
 _posture_held = None
-_POSTURE_HELD_SECONDS = 1.0
+_POSTURE_HELD_SECONDS = 1.0 if os.name == "nt" else 0.0
 
 
 def posture_holds(config_path: Path, settings, posture: tuple, observe) -> bool:
@@ -118,7 +155,8 @@ def posture_holds(config_path: Path, settings, posture: tuple, observe) -> bool:
     UI-thread time across two turns). On Windows every component costs a file
     open, so there one positive check covers all threads for a second; a
     rebuild or a write installs a new settings object, which never matches.
-    Other platforms check every time.
+    Other platforms check every time, and so does Windows where there is no
+    window (``_window``).
 
     Args:
         config_path: The config path the warm hit is for.
@@ -127,7 +165,8 @@ def posture_holds(config_path: Path, settings, posture: tuple, observe) -> bool:
         observe: ``config._config_file_posture``.
     """
     global _posture_held
-    if os.name != "nt":
+    window = _window(_POSTURE_HELD_SECONDS)
+    if not window:
         return observe(config_path) == posture
     import time
 
@@ -138,13 +177,15 @@ def posture_holds(config_path: Path, settings, posture: tuple, observe) -> bool:
         and held[0] is settings
         and held[1] is posture
         and held[2] == config_path
-        and now - held[3] < _POSTURE_HELD_SECONDS
+        and now - held[3] < window
     ):
         return True
+    generation = _window_generation
     if observe(config_path) != posture:
         _posture_held = None
         return False
-    _posture_held = (settings, posture, config_path, now)
+    if generation == _window_generation:
+        _posture_held = (settings, posture, config_path, now)
     return True
 
 
@@ -165,8 +206,8 @@ def data_dir_holds(memo: tuple, paths: tuple, observe) -> bool:
     there one positive look covers every thread for a second, as for the
     config path above. A changed setting, environment or config generation
     makes the caller compare another memo, which never matches. There is no
-    window inside ``storage_admission.fresh_observation()`` or while the
-    storage layer's own window is off. Other platforms look on every call.
+    window where the storage layer has none (``_window``). Other platforms
+    look on every call.
 
     Args:
         memo: ``config._USER_DATA_DIR_MEMO``: (key, stamps, directory).
@@ -177,23 +218,18 @@ def data_dir_holds(memo: tuple, paths: tuple, observe) -> bool:
         True while the components have the stamped posture.
     """
     global _data_dir_held
-    import sys
     import time
 
-    window = _DATA_DIR_HELD_SECONDS
-    if window:
-        storage = sys.modules.get("tldw_chatbook.Backup_Recovery.storage_admission")
-        current = getattr(storage, "_observation_window", None)
-        if current is not None and not current():
-            window = 0.0
+    window = _window(_DATA_DIR_HELD_SECONDS)
     began = time.monotonic()
     held = _data_dir_held
     if window and held is not None and held[0] is memo and began - held[1] < window:
         return True
+    generation = _window_generation
     if memo[1] != observe(paths):
         _data_dir_held = None
         return False
-    if window:
+    if window and generation == _window_generation:
         _data_dir_held = (memo, began)
     return True
 

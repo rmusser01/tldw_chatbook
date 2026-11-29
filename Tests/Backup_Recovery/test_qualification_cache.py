@@ -277,6 +277,45 @@ def test_a_fresh_observation_looks_whatever_the_window(evidence_file, monkeypatc
     assert refused == (False, "qualification_evidence_invalid")
 
 
+def test_a_look_that_fails_with_no_window_ends_the_earlier_confirmation(
+    evidence_file, monkeypatch
+):
+    """Once a look made now has failed, nobody is served the older answer.
+
+    A gate inside ``fresh_observation()`` found the evidence file gone. The
+    confirmation from before it stayed in place, so a caller with the window
+    was still told "qualified" for the rest of that second.
+    """
+    monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 30.0)
+    assert qualification._qualified_identity("admission", IDENTITY)[0]
+    evidence_file.unlink()
+
+    with storage.fresh_observation():
+        assert qualification._qualified_identity("admission", IDENTITY) == (
+            False,
+            "qualification_unavailable",
+        )
+
+    assert qualification._qualified_identity("admission", IDENTITY) == (
+        False,
+        "qualification_unavailable",
+    ), "a caller with the window was served the confirmation the failed look ended"
+
+
+def test_forgetting_the_window_makes_the_next_call_look(evidence_file, monkeypatch):
+    """A local pause ends the confirming look's window (``forget_window``)."""
+    monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 30.0)
+    assert qualification._qualified_identity("admission", IDENTITY)[0]
+    looks = _count_looks(monkeypatch)
+    assert qualification._qualified_identity("admission", IDENTITY)[0]
+    assert not looks, "the control: inside the window nothing looks"
+
+    qualification.forget_window()
+
+    assert qualification._qualified_identity("admission", IDENTITY)[0]
+    assert looks, "the window survived being forgotten"
+
+
 def test_a_failed_look_is_not_remembered_as_a_confirmation(evidence_file, monkeypatch):
     monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 0.2)
     assert qualification._qualified_identity("admission", IDENTITY)[0]

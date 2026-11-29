@@ -43,9 +43,10 @@ def _pinned_walk_start(root: Path):
     """
     if sys.platform != "win32":
         return None
-    from tldw_chatbook.Utils.windows_files import pinned_start
+    from tldw_chatbook.Utils.windows_files import pinned_walk_start
 
-    found = pinned_start(root)
+    # None where this thread must look now (``windows_files.fresh_stats``).
+    found = pinned_walk_start(root)
     if found is None:
         return None
     pin_path, covered, generation = found

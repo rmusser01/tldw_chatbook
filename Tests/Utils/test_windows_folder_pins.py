@@ -1051,3 +1051,196 @@ def test_a_refused_directory_verification_does_not_stand_for_the_files_walk(
         verify(target.parent)
     unsafe.clear()
     assert len(walk(target)) == len(target.parent.parts)
+
+
+# --- look now on this thread (review of PR #3575) ---
+# ``storage_admission.fresh_observation()`` promised a read with no window, and
+# the evidence layer keeps a one-second window of its own. Neither reached the
+# native layer: a stat of a folder above a pin could be a second old inside
+# both, and the three checked walks started at the pin on the strength of an
+# earlier walk. ``windows_files.fresh_stats()`` is the switch they now enter.
+
+
+def test_inside_fresh_stats_an_ancestor_is_stat_now(windows_files, profile, monkeypatch):
+    checked = windows_files.WindowsOS()
+    monkeypatch.setattr(windows_files, "_PINNED_STAT_SECONDS", 3600.0)
+    windows_files.set_pinned_roots([profile])
+    first = checked.stat(profile.parent)
+    assert checked.stat(profile.parent) is first  # the control: reused outside
+
+    with windows_files.fresh_stats():
+        looked = checked.stat(profile.parent)
+        assert looked is not first
+        with windows_files.fresh_stats():
+            again = checked.stat(profile.parent)
+            assert again is not looked
+        assert checked.stat(profile.parent) is not again  # still inside the outer block
+
+    # A look made now is kept for the callers that may reuse one.
+    kept = checked.stat(profile.parent)
+    assert kept is not first and checked.stat(profile.parent) is kept
+
+
+def test_fresh_stats_is_for_the_calling_thread_only(windows_files, profile, monkeypatch):
+    import threading
+
+    checked = windows_files.WindowsOS()
+    monkeypatch.setattr(windows_files, "_PINNED_STAT_SECONDS", 3600.0)
+    windows_files.set_pinned_roots([profile])
+    first = checked.stat(profile.parent)
+    seen = []
+    with windows_files.fresh_stats():
+        other = threading.Thread(target=lambda: seen.append(checked.stat(profile.parent)))
+        other.start()
+        other.join(20)
+    assert seen == [first] and seen[0] is first
+
+
+def test_inside_fresh_stats_no_walk_starts_at_a_pin(windows_files, profile):
+    windows_files.set_pinned_roots([profile])
+    assert windows_files.pinned_walk_start(profile / "data") == windows_files.pinned_start(
+        profile / "data"
+    )
+    with windows_files.fresh_stats():
+        assert windows_files.pinned_walk_start(profile / "data") is None
+        assert windows_files.pinned_start(profile / "data") is not None  # identity still known
+
+
+def test_inside_fresh_stats_the_trusted_folder_walk_is_full(
+    windows_files, profile, trusted_walk
+):
+    native_files, checked, _ = trusted_walk
+    windows_files.set_pinned_roots([profile])
+    target = profile / "data"
+    depth = len(target.parts)
+
+    def walk():
+        del checked[:]
+        with native_files.pinned_directory(target):
+            return len(checked)
+
+    assert walk() == depth
+    assert walk() == 2  # the control: the stamp stands outside
+    with windows_files.fresh_stats():
+        assert walk() == depth
+        assert walk() == depth
+    assert walk() == 2
+
+
+def test_inside_fresh_stats_the_files_walk_is_full(windows_files, profile, files_walk):
+    _, walk, _, _ = files_walk
+    windows_files.set_pinned_roots([profile])
+    target = profile / "data" / "notes.db"
+    depth = len(target.parent.parts)
+
+    assert len(walk(target)) == depth
+    assert len(walk(target)) == 2
+    with windows_files.fresh_stats():
+        assert len(walk(target)) == depth
+        assert len(walk(target)) == depth
+    assert len(walk(target)) == 2
+
+
+def test_inside_fresh_stats_the_directory_verification_is_full(
+    windows_files, profile, verified_walk
+):
+    _, verify, _ = verified_walk
+    windows_files.set_pinned_roots([profile])
+    target = profile / "data"
+    depth = len(target.parts)
+
+    assert len(verify(target)) == depth
+    assert len(verify(target)) == 3
+    with windows_files.fresh_stats():
+        assert len(verify(target)) == depth
+        assert len(verify(target)) == depth
+    assert len(verify(target)) == 3
+
+
+def _release_pins_during_the_open_of(monkeypatch, windows_files, native_files, folder):
+    """Release every pin right after the next checked open of ``folder`` returns.
+
+    The interleaving of a pause that begins between a walk's stamp check and
+    its open of the pin: the handle the walk then holds was opened by name,
+    with no owner or permission check on the folders above it.
+    """
+    opened = []
+    original = native_files.os.open
+
+    def opening(path, *args, **kwargs):
+        fd = original(path, *args, **kwargs)
+        if not opened and os.path.normcase(os.fspath(path)) == os.path.normcase(str(folder)):
+            opened.append(fd)
+            windows_files.release_pinned_roots()
+        return fd
+
+    # WindowsOS binds its methods onto the instance: replace it there.
+    monkeypatch.setattr(native_files.os, "open", opening)
+    return opened
+
+
+def test_a_pin_released_while_the_trusted_walk_opens_it_falls_back_to_the_full_walk(
+    windows_files, profile, trusted_walk, monkeypatch
+):
+    native_files, checked, _ = trusted_walk
+    windows_files.set_pinned_roots([profile])
+    target = profile / "data"
+    depth = len(target.parts)
+
+    def walk():
+        del checked[:]
+        with native_files.pinned_directory(target):
+            return len(checked)
+
+    assert walk() == depth
+    assert walk() == 2
+    opened = _release_pins_during_the_open_of(monkeypatch, windows_files, native_files, profile)
+    assert walk() == depth, "a walk went on from a pin that was released under it"
+    assert opened, "the control: the walk did open the pin first"
+
+
+def test_a_pin_released_while_the_files_walk_opens_it_falls_back_to_the_full_walk(
+    windows_files, profile, files_walk, trusted_walk, monkeypatch
+):
+    """The walk behind every private file open had no re-check; its two siblings did."""
+    native_files, _, _ = trusted_walk
+    _, walk, _, _ = files_walk
+    windows_files.set_pinned_roots([profile])
+    target = profile / "data" / "notes.db"
+    depth = len(target.parent.parts)
+
+    assert len(walk(target)) == depth
+    assert len(walk(target)) == 2
+    opened = _release_pins_during_the_open_of(monkeypatch, windows_files, native_files, profile)
+    assert len(walk(target)) == depth, "a walk went on from a pin that was released under it"
+    assert opened, "the control: the walk did open the pin first"
+
+
+def test_a_pin_released_while_the_verification_opens_its_holder_falls_back_to_the_full_walk(
+    windows_files, profile, verified_walk, trusted_walk, monkeypatch
+):
+    native_files, _, _ = trusted_walk
+    _, verify, _ = verified_walk
+    windows_files.set_pinned_roots([profile])
+    target = profile / "data"
+    depth = len(target.parts)
+
+    assert len(verify(target)) == depth
+    assert len(verify(target)) == 3
+    opened = _release_pins_during_the_open_of(
+        monkeypatch, windows_files, native_files, profile.parent
+    )
+    assert len(verify(target)) == depth, "a walk went on beside a pin that was released"
+    assert opened, "the control: the walk did open the pin's holder first"
+
+
+def test_a_name_longer_than_a_component_can_be_is_never_remembered(windows_files):
+    """The accepted-name memo is bounded in size as well as in count."""
+    windows_files._ACCEPTED_COMPONENTS.clear()
+    ordinary, oversized = "notes.db", "n" * 256
+    assert windows_files._component(ordinary) == ordinary
+    assert windows_files._component(oversized) == oversized  # still accepted as a name
+    assert windows_files._component("n" * 255) == "n" * 255
+    assert ordinary in windows_files._ACCEPTED_COMPONENTS
+    assert "n" * 255 in windows_files._ACCEPTED_COMPONENTS
+    assert oversized not in windows_files._ACCEPTED_COMPONENTS

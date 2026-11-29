@@ -137,10 +137,12 @@ class _Overlapped(C.Structure):
 #: names all day: one approved-edit turn split 7,656 paths and checked 108,960
 #: components, 2.4 us each by the character scans below, 0.23 s of the turn
 #: (TASK-40608, counted 2026-11-26). An accepted name now costs one set lookup.
-#: Refused names are never remembered. Emptied when full: refilling costs one
-#: scan a name.
+#: Refused names are never remembered, and neither is a name longer than NTFS
+#: allows for one component, so the set is bounded in size as well as in
+#: count. Emptied when full: refilling costs one scan a name.
 _ACCEPTED_COMPONENTS: set[str] = set()
 _ACCEPTED_COMPONENTS_LIMIT = 4096
+_COMPONENT_MAX_LENGTH = 255
 
 
 def _component(name: str) -> str:
@@ -162,7 +164,7 @@ def _component(name: str) -> str:
         len(base) == 4 and base[:3] in {"COM", "LPT"} and base[3] in "123456789¹²³"
     ):
         raise ValueError("reserved_windows_component")
-    if type(name) is str:
+    if type(name) is str and len(name) <= _COMPONENT_MAX_LENGTH:
         if len(_ACCEPTED_COMPONENTS) >= _ACCEPTED_COMPONENTS_LIMIT:
             _ACCEPTED_COMPONENTS.clear()
         _ACCEPTED_COMPONENTS.add(name)
@@ -836,7 +838,8 @@ def _pinned_stat(path, compute):
 
     A pinned folder is stat'ed through its pin handle on every call (no open,
     always fresh). A strict ancestor of a pinned folder reuses its last full
-    walk for up to ``_PINNED_STAT_SECONDS``.
+    walk for up to ``_PINNED_STAT_SECONDS``, except inside ``fresh_stats()``,
+    where it is stat'ed now (and that result kept for later callers).
 
     Returns None when ``path`` is neither, so the caller runs its ordinary walk.
     """
@@ -857,7 +860,11 @@ def _pinned_stat(path, compute):
             if not _covers_strictly_locked(key):
                 return None
             cached = _pinned_stats.get(key)
-            if cached is not None and now - cached[0] < _PINNED_STAT_SECONDS:
+            if (
+                cached is not None
+                and now - cached[0] < _PINNED_STAT_SECONDS
+                and not getattr(_fresh, "depth", 0)
+            ):
                 return cached[1]
             generation = _pin_generation
     if exact is not None:
@@ -1000,6 +1007,44 @@ def pinned_start(path):
                 covered = tuple(parts[:depth])
                 return drive + "\\" + "\\".join(covered), covered, _pin_generation
     return None
+
+
+#: Threads that must look now: no reuse of a recent look at the folders above
+#: a pin (see ``fresh_stats``).
+_fresh = threading.local()
+
+
+@contextlib.contextmanager
+def fresh_stats():
+    """On this thread, reuse no recent look at the folders above a pin.
+
+    Inside it a stat of a folder above a pin is taken now (``_pinned_stat``),
+    and a checked walk does not start at a pin on the strength of an earlier
+    walk (``pinned_walk_start``), so the folders above the pin are opened and
+    checked again. ``storage_admission.fresh_observation()`` enters it, and so
+    does the evidence layer for its own stats: that layer keeps its own
+    one-second window, and a reused stat under it would make two seconds.
+    Walks and opens still go through the held pin handles themselves, which
+    is identity, not a look that can go stale.
+    """
+    depth = getattr(_fresh, "depth", 0)
+    _fresh.depth = depth + 1
+    try:
+        yield
+    finally:
+        _fresh.depth = depth
+
+
+def pinned_walk_start(path):
+    """``pinned_start`` for a walk that would skip the folders above the pin.
+
+    Returns:
+        What ``pinned_start`` returns, or None inside ``fresh_stats()``, where
+        the caller must walk from the drive root and check every folder.
+    """
+    if getattr(_fresh, "depth", 0):
+        return None
+    return pinned_start(path)
 
 
 def is_pinned_root(path) -> bool:
