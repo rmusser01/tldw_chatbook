@@ -3779,7 +3779,214 @@ async def test_the_phone_follow_rule_is_the_desktops_d1_predicate(
         assert store is engine.store
         assert asked_session.id == session["id"]
         assert generation == 0
-        assert kwargs == {}
+        assert kwargs == {"refused_drafts_count_as_untouched": True}
+    finally:
+        await _close(service, subscriber, gateway)
+
+
+@pytest.mark.parametrize(
+    ("state", "desktop", "phone"),
+    [
+        pytest.param("empty", True, True, id="empty"),
+        pytest.param("refused", False, True, id="refused-draft"),
+        pytest.param("refused-twice", False, True, id="two-refused-drafts"),
+        pytest.param("accepted-user", False, False, id="accepted-user-row"),
+        pytest.param("refused-then-accepted", False, False, id="refused-then-accepted"),
+        pytest.param("assistant", False, False, id="assistant-row"),
+        pytest.param("tool", False, False, id="tool-row"),
+        pytest.param("settings-chosen", False, False, id="settings-chosen"),
+        pytest.param("user-work", False, False, id="user-work"),
+        pytest.param("older-generation", False, False, id="older-generation"),
+        pytest.param("no-settings", True, True, id="no-settings"),
+    ],
+)
+def test_follows_saved_defaults_in_desktop_and_phone_modes(
+    state: str, desktop: bool, phone: bool
+) -> None:
+    """Code review I1/M1 (2026-11-28): the one D1 predicate in both callers'
+    modes. The desktop's answer is unchanged (a refused draft is a message,
+    so that chat keeps its settings); only the phone's
+    ``refused_drafts_count_as_untouched`` also lets a chat whose rows are
+    refused drafts and SYSTEM rows follow. A real store, no engine."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_chat_store import (
+        ConsoleChatStore,
+        follows_saved_defaults,
+    )
+    from tldw_chatbook.Chat.console_session_settings import (
+        default_console_session_settings,
+    )
+
+    store = ConsoleChatStore()
+    defaults = default_console_session_settings({})
+    if state == "no-settings":
+        session = store.create_session(title="chat")
+    else:
+        session = store.create_session(
+            title="chat", settings=defaults, canonical_settings_baseline=defaults
+        )
+
+    def refuse(text: str) -> None:
+        draft = store.append_message(session.id, role=ConsoleMessageRole.USER, content=text)
+        store.mark_message_send_blocked(draft.id)
+        store.append_message(
+            session.id, role=ConsoleMessageRole.SYSTEM, content="not ready"
+        )
+
+    if state in {"refused", "refused-twice", "refused-then-accepted"}:
+        refuse("one")
+    if state == "refused-twice":
+        refuse("two")
+    if state in {"accepted-user", "refused-then-accepted"}:
+        store.append_message(session.id, role=ConsoleMessageRole.USER, content="sent")
+    if state == "assistant":
+        store.append_message(session.id, role=ConsoleMessageRole.ASSISTANT, content="Hi")
+    if state == "tool":
+        store.append_message(session.id, role=ConsoleMessageRole.TOOL, content="result")
+    if state == "settings-chosen":
+        store.replace_session_settings(session.id, replace(defaults, temperature=0.1))
+    if state == "user-work":
+        session.has_user_work = True
+    generation = 1 if state == "older-generation" else 0
+
+    assert follows_saved_defaults(store, session, generation) is desktop
+    assert (
+        follows_saved_defaults(
+            store, session, generation, refused_drafts_count_as_untouched=True
+        )
+        is phone
+    )
+
+
+class _FailingOnceAdapter(_RecordingAdapter):
+    """The adapter seam failing its first call as a rejected key does (401)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._failed = False
+
+    def __call__(self, **kwargs: Any) -> dict[str, Any]:
+        reply = super().__call__(**kwargs)
+        if not self._failed:
+            from tldw_chatbook.Provider_Contract import ChatAuthenticationError
+
+            self._failed = True
+            raise ChatAuthenticationError("Incorrect API key provided.", provider="x")
+        return reply
+
+
+async def test_a_phone_chat_refused_before_setup_follows_the_provider_chosen_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Code review I1 (probe E1, 2026-11-28): the first-run flow. Try on the
+    phone and be refused, run setup on the desktop, try again in the same
+    chat: the retry goes to setup's provider.
+
+    A refused send leaves the draft as a failed USER row and the refusal as
+    a SYSTEM row, so the chat has messages, but none of them reached a
+    provider. The phone has neither the desktop's provider chip nor its "Use
+    saved defaults", so such a chat counts as unused (TASK-34100.5.3.2.2's
+    dated decision).
+
+    RED on 060c3c1d72: the retry was refused again with the OpenAI sentence
+    and the adapter was never called.
+    """
+    _set_profile({"chat_defaults": dict(_TEMPLATE_DEFAULT)})
+    adapter = _RecordingAdapter()
+    gateway = _gateway(adapter)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    events: list[Any] = []
+    subscriber = asyncio.create_task(_subscribe(service, events))
+    try:
+        session = await service.create_session(title="tried before setup")
+        refused = await _send_until_terminal(service, events, session["id"], "hi")
+        assert refused.type == "run_failed", refused.payload
+        assert refused.payload["status"] == "send_refused"
+        assert "openai" in refused.payload["reason"].lower(), refused.payload
+        assert adapter.calls == []
+        rows = (await service.session_messages(session["id"]))["messages"]
+        assert [(m["role"], m["status"]) for m in rows] == [
+            ("user", "failed"),
+            ("system", "complete"),
+        ]
+
+        _busy_process_config_readers(monkeypatch)
+        _write_profile_as_another_process(_make_anthropic, how="atomic_replace")
+        retry = await _send_until_terminal(service, events, session["id"], "again")
+        assert retry.type == "run_completed", retry.payload
+        assert {(c["api_endpoint"], c["model"]) for c in adapter.calls} == {
+            ("anthropic", _PROFILE_MODEL)
+        }
+        assert _session_provider(service, session["id"]) == "anthropic"
+    finally:
+        await _close(service, subscriber, gateway)
+
+
+@pytest.mark.parametrize(
+    "history",
+    ["provider-failed-after-acceptance", "accepted-draft-without-reply", "assistant-row"],
+)
+async def test_a_phone_chat_with_an_accepted_turn_keeps_its_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, history: str
+) -> None:
+    """Code review I1: only refused drafts and app-written SYSTEM rows count
+    as unused. A turn the engine accepted keeps the chat's provider when the
+    profile changes, even when the provider then failed it (a USER row left
+    complete, a failed ASSISTANT row and the error as a SYSTEM row), and so
+    does any ASSISTANT row. ``test_a_phone_chat_with_messages_keeps_its_
+    provider`` covers an accepted turn that was answered.
+
+    The last two histories are written through the store (an accepted draft
+    whose reply never came; an assistant row such as a greeting), so each
+    half of the row rule has a pin of its own.
+    """
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+
+    _set_profile(
+        {
+            "chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL},
+            "api_settings.anthropic": {"api_key": _ANTHROPIC_KEY},
+        }
+    )
+    adapter = (
+        _FailingOnceAdapter()
+        if history == "provider-failed-after-acceptance"
+        else _RecordingAdapter()
+    )
+    gateway = _gateway(adapter)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    events: list[Any] = []
+    subscriber = asyncio.create_task(_subscribe(service, events))
+    try:
+        session = await service.create_session(title=history)
+        engine = service._require_engine()
+        if history == "provider-failed-after-acceptance":
+            failed = await _send_until_terminal(service, events, session["id"], "one")
+            assert failed.type == "run_failed", failed.payload
+            assert failed.payload["status"] != "send_refused", failed.payload
+            rows = (await service.session_messages(session["id"]))["messages"]
+            assert ("user", "complete") in [(m["role"], m["status"]) for m in rows]
+            assert {c["api_endpoint"] for c in adapter.calls} == {"anthropic"}
+        elif history == "accepted-draft-without-reply":
+            engine.store.append_message(
+                session["id"], role=ConsoleMessageRole.USER, content="accepted"
+            )
+        else:
+            engine.store.append_message(
+                session["id"], role=ConsoleMessageRole.ASSISTANT, content="Hello!"
+            )
+
+        _busy_process_config_readers(monkeypatch)
+        _write_profile_as_another_process(_make_openai, how="atomic_replace")
+        adapter.calls.clear()
+        terminal = await _send_until_terminal(service, events, session["id"], "two")
+        assert terminal.type == "run_completed", terminal.payload
+        assert {(c["api_endpoint"], c["model"]) for c in adapter.calls} == {
+            ("anthropic", _PROFILE_MODEL)
+        }
+        assert _session_provider(service, session["id"]) == "anthropic"
     finally:
         await _close(service, subscriber, gateway)
 

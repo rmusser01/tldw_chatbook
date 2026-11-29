@@ -751,14 +751,20 @@ class MobileChatService:
         was created with (its ``canonical_settings_baseline``) and that has
         no messages and no user work takes the defaults a new phone chat
         would get now -- ``_new_session_settings``' resolution over the same
-        snapshot. Every other chat keeps its settings: one with messages,
-        one whose settings are its own (a restored conversation has no
+        snapshot. Every other chat keeps its settings: one with an accepted
+        turn, one whose settings are its own (a restored conversation has no
         baseline), and any chat while the profile config cannot be read,
         since an empty snapshot is not a choice.
 
         Where the phone differs from the desktop's convergence, on purpose
         (code review, 2026-11-28):
 
+        - Refused drafts (I1): a chat whose only rows are drafts refused
+          before any provider call and their refusal rows counts as unused
+          (``refused_drafts_count_as_untouched``). The first-run flow is to
+          try on the phone, be refused, run setup on the desktop and try
+          again; the desktop's chip and "Use saved defaults" let a refused
+          chat change provider there, and the phone has neither.
         - A chat with no settings: the desktop's predicate follows it, and
           the desktop gives it the saved defaults so it can show them. The
           phone never makes one (``create_session`` and every restore give
@@ -776,7 +782,12 @@ class MobileChatService:
         if (
             session is None
             or session.settings is None
-            or not follows_saved_defaults(store, session, _PHONE_DEFAULT_GENERATION)
+            or not follows_saved_defaults(
+                store,
+                session,
+                _PHONE_DEFAULT_GENERATION,
+                refused_drafts_count_as_untouched=True,
+            )
         ):
             return
         config = profile_config_snapshot()
