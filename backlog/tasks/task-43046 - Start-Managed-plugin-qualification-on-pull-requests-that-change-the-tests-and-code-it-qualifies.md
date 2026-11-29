@@ -3,7 +3,7 @@ id: TASK-43046
 title: >-
   Start Managed plugin qualification on pull requests that change the tests and
   code it qualifies
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-29T07:40:00Z'
@@ -33,7 +33,7 @@ references:
 - [x] #3 A pull request that changes `tldw_chatbook/Tool_Packs/`, `tldw_chatbook/DB/private_sqlite.py` or `tldw_chatbook/Agents/run_hooks.py` starts the workflow
 - [x] #4 A CI test fails, naming the file, when a test file in the pytest list or a step-imported `Tests` module is not covered by `paths:`; the test is shown to fail on the old filter
 - [x] #5 The filter stays narrow: `tldw_chatbook/app.py` and the shared Chat/MCP/DB modules do not start it, and the workflow comment says why
-- [ ] #6 This PR's own `pull_request` run starts the workflow, and the `Tests/CI` pins pass
+- [x] #6 This PR's own `pull_request` run starts the workflow, and the `Tests/CI` pins pass
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -79,6 +79,11 @@ references:
 - ruff 0.16.6 `check` and `format --check`: clean.
 - `scripts/preflight.sh`: 12 of 13 checks pass. "Canvas Mermaid generated assets" needs Python 3.12.11 exactly and this machine has 3.12.10; nothing under Canvas changed.
 - Linux and macOS: not run locally; see the PR's own run.
+
+**CI on PR #3823** (head 13b371bde4, the first push):
+- Its `pull_request` event started "Managed plugin qualification" (run 46239855675). ubuntu-latest and macos-latest passed. windows-latest failed only `test_tool_pack_implementation_imports_only_in_deferred_worker` (1 failed, 326 passed, 511 skipped): the stale Windows test that TASK-43010 (#3822) fixes. The new paths made this workflow run the test, which is what this task set out to do.
+- PR Fast Lane ran `Tests/CI/test_plugin_qualification_workflow.py`: 6 passed (job 141276679607).
+- The required check failed through UI Fast Lane (23): `Tests/UI/test_console_inspector_navigation.py::test_persistent_malformed_owner_drains_recovery_with_outer_fallback` timed out. That is a flake in an unrelated Console test, which also failed on another branch the day before. TASK-43140 fixes it in this PR as a separate commit.
 
 **Merge queue.** No open PR into dev touches this workflow or its test; #3579, #3475 and #3246 do, but they target `main`. If dev changes `plugin-qualification.yml` before this lands, the queue evicts the PR (`evict-workflow-file`); rebase it by hand.
 <!-- SECTION:NOTES:END -->
