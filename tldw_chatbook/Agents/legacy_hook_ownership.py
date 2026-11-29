@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from threading import Condition, Lock, RLock
 
+from loguru import logger
+
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeFootprint
 
 from .activation import execution, selected_sources
@@ -314,11 +316,22 @@ class _EventCustody:
             # Inside a turn the event borrows the turn's owner and claim. Mark
             # that member never durable before the host return below lets a
             # target finish: finished first, the owner could drain and settle
-            # the turn's claim as if the write had succeeded. A mark that
-            # raises leaves the host return unpublished, holding everything.
-            # Only the tool slot returns; the claim stays held until restart
-            # (owner decision 2026-11-29, TASK-33620.1.18.1.7).
-            self.source.ordinary_tree.required_write_failed(self.owner)
+            # the turn's claim as if the write had succeeded. Only the tool
+            # slot returns; the claim stays held until restart (owner decision
+            # 2026-11-29, TASK-33620.1.18.1.7).
+            try:
+                self.source.ordinary_tree.required_write_failed(self.owner)
+            except Exception as error:  # noqa: BLE001 - fail closed, never hang
+                # Unmarked, the owner's drain must not count as proven: the
+                # turn then never settles and disposal leaves it (TASK-40716).
+                # The host return is still published, so neither disposal nor
+                # the failed commit's own handling waits on this event.
+                self.owner.mark_cleanup_unproven()
+                logger.error(
+                    "Failed required write could not mark its turn; its cleanup "
+                    "is unproven (exception_type={})",
+                    type(error).__name__,
+                )
         if first:
             with self._lock:
                 self.failed_write = not required_write_ok

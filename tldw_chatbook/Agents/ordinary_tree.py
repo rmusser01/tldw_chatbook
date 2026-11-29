@@ -950,8 +950,8 @@ class OrdinaryTurn:
             owner: The member's execution owner, as ``borrow`` returned it.
 
         Raises:
-            KeyError: ``owner`` is not a member. The caller then never
-                finishes the work's operation, so nothing settles.
+            KeyError: ``owner`` is not a member. The caller then marks the
+                owner's cleanup unproven, so nothing settles.
         """
         with self.lock:
             member = self.members[owner]

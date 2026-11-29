@@ -76,59 +76,6 @@ def silent_prompt_hook(hook_file, tmp_path):
     return ran
 
 
-@pytest.mark.parametrize("finish", ["retry", "discard", "close"])
-async def test_original_failed_publication_retains_hook_until_retry_or_shutdown(
-    tmp_path, monkeypatch, owned_console_databases, saved_prompt_hook, finish
-):
-    db, store, controller, _gateway = _controller(tmp_path)
-    owned_console_databases(db, controller)
-    runtime = published_runtime()
-    runtime.set_chat_store(store)
-    runtime.set_chat_controller(controller)
-    controller._ensure_run_hooks = runtime.ensure_run_hooks
-    controller._hook_permissions_accessor = runtime.ensure_hook_permissions
-    _approve(runtime.ensure_hook_permissions())
-    original = store.persist_message_if_needed
-    calls = []
-    fail = True
-
-    def held_publication(message_id):
-        if str(message_id).startswith("hook-"):
-            calls.append(message_id)
-            assert runtime.execution_capacity.snapshot().tool_workers == 1
-            assert opaque_busy(runtime)
-            if fail:
-                raise RuntimeError("actual optional audit publication failed")
-        return original(message_id)
-
-    monkeypatch.setattr(store, "persist_message_if_needed", held_publication)
-    try:
-        result = await controller.submit_draft("hello", session_id="session-1")
-        assert result.accepted and not result.provider_started
-        assert len(calls) == 1
-        assert opaque_busy(runtime), "failed host publication retired the event"
-        assert runtime.execution_capacity.snapshot().tool_workers == 1
-        assert len(controller._durable_postcommit_continuations) == 1
-        if finish == "retry":
-            fail = False
-            again = await controller.resume_durable_postcommit(result.preparation_id)
-            assert again.accepted and again.provider_started
-            assert len(calls) == 2
-        elif finish == "discard":
-            fail = False
-            discarded = await controller.discard_dispatch_recovery("session-1")
-            assert discarded.accepted and not discarded.provider_started
-            assert not controller._durable_postcommit_continuations
-        else:
-            await asyncio.wait_for(runtime.dispose(timeout_seconds=0), 5)
-            assert not controller._durable_postcommit_continuations
-        assert not opaque_busy(runtime)
-        assert not runtime.execution_capacity.snapshot().executions
-    finally:
-        fail = False
-        await runtime.dispose()
-
-
 #: Seconds any one await below may take on a loaded machine before it fails.
 BOUND_SECONDS = 30
 BUSY_COPY = "Workspace activity is busy; retry after it finishes."
@@ -167,7 +114,7 @@ async def _within(runtime, awaitable):
 
     Runtime disposal absorbs cancellation (ADR-285), so ``asyncio.wait_for``
     cannot bound it: it waits for the cancelled task to end. On a timeout this
-    frees the failed-write hook targets, lets the awaited task unwind, and fails.
+    frees the held hook targets, lets the awaited task unwind, and fails.
     """
     task = asyncio.ensure_future(awaitable)
     done, _pending = await asyncio.wait({task}, timeout=BOUND_SECONDS)
@@ -175,8 +122,9 @@ async def _within(runtime, awaitable):
         _free_failed_write_targets(runtime)
         await asyncio.wait({task}, timeout=BOUND_SECONDS)
         pytest.fail(
-            f"still waiting after {BOUND_SECONDS}s: a failed-write hook event "
-            "kept the runtime from disposing (TASK-33620.1.18.1.7)"
+            f"still waiting after {BOUND_SECONDS}s: a held hook event kept "
+            "the Send or the runtime's disposal from returning "
+            "(TASK-33620.1.18.1.7)"
         )
     return task.result()
 
@@ -191,6 +139,65 @@ def _hooked_runtime(tmp_path, owned_console_databases):
     controller._hook_permissions_accessor = runtime.ensure_hook_permissions
     _approve(runtime.ensure_hook_permissions())
     return store, controller, runtime
+
+
+@pytest.mark.parametrize("finish", ["retry", "discard", "close"])
+async def test_original_failed_publication_retains_hook_until_retry_or_shutdown(
+    tmp_path, monkeypatch, owned_console_databases, saved_prompt_hook, finish
+):
+    db, store, controller, _gateway = _controller(tmp_path)
+    owned_console_databases(db, controller)
+    runtime = published_runtime()
+    runtime.set_chat_store(store)
+    runtime.set_chat_controller(controller)
+    controller._ensure_run_hooks = runtime.ensure_run_hooks
+    controller._hook_permissions_accessor = runtime.ensure_hook_permissions
+    _approve(runtime.ensure_hook_permissions())
+    original = store.persist_message_if_needed
+    calls = []
+    fail = True
+
+    def held_publication(message_id):
+        if str(message_id).startswith("hook-"):
+            calls.append(message_id)
+            assert runtime.execution_capacity.snapshot().tool_workers == 1
+            assert opaque_busy(runtime)
+            if fail:
+                raise RuntimeError("actual optional audit publication failed")
+        return original(message_id)
+
+    monkeypatch.setattr(store, "persist_message_if_needed", held_publication)
+    try:
+        result = await _within(
+            runtime, controller.submit_draft("hello", session_id="session-1")
+        )
+        assert result.accepted and not result.provider_started
+        assert len(calls) == 1
+        assert opaque_busy(runtime), "failed host publication retired the event"
+        assert runtime.execution_capacity.snapshot().tool_workers == 1
+        assert len(controller._durable_postcommit_continuations) == 1
+        if finish == "retry":
+            fail = False
+            again = await _within(
+                runtime, controller.resume_durable_postcommit(result.preparation_id)
+            )
+            assert again.accepted and again.provider_started
+            assert len(calls) == 2
+        elif finish == "discard":
+            fail = False
+            discarded = await _within(
+                runtime, controller.discard_dispatch_recovery("session-1")
+            )
+            assert discarded.accepted and not discarded.provider_started
+            assert not controller._durable_postcommit_continuations
+        else:
+            await _within(runtime, runtime.dispose(timeout_seconds=0))
+            assert not controller._durable_postcommit_continuations
+        assert not opaque_busy(runtime)
+        assert not runtime.execution_capacity.snapshot().executions
+    finally:
+        fail = False
+        await _within(runtime, runtime.dispose())
 
 
 async def test_failed_required_native_commit_never_settles_hook_as_empty_obligation(
@@ -387,12 +394,12 @@ async def test_silent_hook_then_failed_write_outside_a_turn_releases_its_claim(
 async def test_a_mark_that_cannot_be_recorded_holds_everything(
     tmp_path, monkeypatch, owned_console_databases, saved_prompt_hook
 ):
-    """A failed mark never lets the hook's operation finish: nothing settles.
+    """A mark that raises still fails closed, without the disposal hang.
 
-    The event's host return is published only after the turn's member is
-    marked, so a mark that raises leaves the tool slot, the claim and the turn
-    held (fail closed). Disposal would then wait on that operation, so the test
-    frees it itself before disposing.
+    The event marks the turn's owner cleanup-unproven instead and still
+    publishes its host return, so the owner drains unproven: the claim stays
+    held, the turn never settles, disposal leaves it (TASK-40716), and the Send
+    gets the usual failed-commit result.
     """
     from tldw_chatbook.Agents.ordinary_tree import OrdinaryTurn
 
@@ -403,16 +410,27 @@ async def test_a_mark_that_cannot_be_recorded_holds_everything(
     monkeypatch.setattr(OrdinaryTurn, "required_write_failed", refuse)
     monkeypatch.setattr(store, "commit_durable_turn", _failed_save)
     try:
-        with pytest.raises(RuntimeError, match="mark unavailable"):
-            await _within(
-                runtime, controller.submit_draft("hello", session_id="session-1")
-            )
+        result = await _within(
+            runtime, controller.submit_draft("hello", session_id="session-1")
+        )
+        assert not result.accepted
+        assert result.visible_copy == "Couldn't save the prepared turn. Retry or cancel."
         assert opaque_busy(runtime), "a failed mark released the workspace"
         (turn,) = _held_turns(runtime)
         assert not turn.settled and not turn.retired.done()
-        assert runtime.execution_capacity.snapshot().tool_workers == 1
+        assert turn.owner.cleanup_unproven
+        assert runtime.execution_capacity.snapshot().tool_workers == 0
+        store.create_session(session_id="session-2", title="Chat 2")
+        again = await _within(
+            runtime, controller.submit_draft("again", session_id="session-2")
+        )
+        assert not again.accepted and again.visible_copy == (
+            "Workspace activity is held by a cleanup that could not be proven; "
+            "restart Chatbook to clear it."
+        )
+        await _within(runtime, runtime.dispose(timeout_seconds=0))
+        assert opaque_busy(runtime) and not turn.settled
     finally:
-        _free_failed_write_targets(runtime)
         await _within(runtime, runtime.dispose())
 
 
@@ -442,7 +460,9 @@ async def test_unpublished_continuation_does_not_orphan_original_hook_handoff(
     )
     try:
         with pytest.raises(RuntimeError, match="continuation construction interrupted"):
-            await controller.submit_draft("hello", session_id="session-1")
+            await _within(
+                runtime, controller.submit_draft("hello", session_id="session-1")
+            )
         assert unpublished and not controller._durable_postcommit_continuations
         assert not opaque_busy(runtime), (
             "unpublished continuation orphaned original host"
@@ -453,4 +473,4 @@ async def test_unpublished_continuation_does_not_orphan_original_hook_handoff(
         for continuation in unpublished:
             if continuation.hook_handoff is not None:
                 continuation.hook_handoff.complete()
-        await runtime.dispose()
+        await _within(runtime, runtime.dispose())

@@ -92,6 +92,13 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 1,
+      "diagnostic_digest": "fefea927c2284a29b39c",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Agents/legacy_hook_ownership.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 3,
       "diagnostic_digest": "1da8e63bff29cc4744fb",
       "owner": "TASK-494",
