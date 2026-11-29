@@ -69,6 +69,6 @@ The first version asked only whether the item's text view was laid out. A contro
 
 On all 24 opens: `recmp` 0, `full` 0 (a row open paints by partial update), `wrcmp` 1, `mnt` 19; `nodes` 180 on each run's first open and 155 after. `maxgap` is 20-32 ms, except 122-129 ms on the first open of each run and on three later opens of the first run, one of which holds its 166 ms `paint`; the median stays. (Before the isolation, at load 7.4 to 7.9: 58 and 67 ms, then 53 and 57 ms, no such gaps.)
 
-**Proposed follow-up.** The sibling probes that import `Tests.UI.app_factory` without this isolation have the hole this one had: run by hand, they open the caller's own profile. They are `library_switch_teardown_probe.py` and `library_restyle_attribution_probe.py`.
+**Follow-up, filed as TASK-43104.** The sibling probes that import `Tests.UI.app_factory` without this isolation have the hole this one had: run by hand, they open the caller's own profile. They are `library_switch_teardown_probe.py` and `library_restyle_attribution_probe.py`.
 
 **Files.** `Helper_Scripts/library_click_probe.py`, `backlog/docs/library-decomposition-recipe.md`.

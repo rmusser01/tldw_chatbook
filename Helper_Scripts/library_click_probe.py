@@ -39,6 +39,7 @@ import collections
 import os
 import statistics
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -64,6 +65,7 @@ for _name in (
     "TLDW_TEST_CONFIG_ROOT",
     "TLDW_TEST_CONFIG_ROOT_OWNER",
     "PYTEST_XDIST_WORKER",
+    "TLDW_TEST_REAL_KEYRING",
     "XDG_CACHE_HOME",
     "XDG_STATE_HOME",
 ):
@@ -72,6 +74,8 @@ import Tests.conftest  # noqa: E402,F401
 from tldw_chatbook.Backup_Recovery import profile_paths  # noqa: E402
 
 _SANDBOX = Path(os.environ["TLDW_TEST_CONFIG_ROOT"]).resolve()
+# The test app's own mkdtemp folders go with the sandbox.
+tempfile.tempdir = str(_SANDBOX)
 for _path in (
     Path.home(),
     profile_paths.effective_config_path(),
