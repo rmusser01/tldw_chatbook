@@ -50,7 +50,7 @@ Invalid entries fail loud: a warning is logged and that hook is disabled; a non-
 ## Legacy execution mechanics
 
 - **Payload**: JSON on stdin — `{hook_event, session_id, run_id, timestamp, cwd, data}`. `cwd` defaults to `[console] workspace_root`, else the app cwd, overridable per fire. Tool arguments are summarized for notification events (never `str()`-coerced); guard events receive arguments verbatim.
-- **Process model**: `subprocess_exec` argv with `start_new_session=True` (process group); timeout kills the whole group (`killpg` SIGKILL; `taskkill /F /T` on Windows), then a bounded 5 s reap. Escaped descendants are outside the guarantee.
+- **Process model**: `subprocess_exec` argv with `start_new_session=True` (process group); timeout kills the whole group (`killpg` SIGKILL; `taskkill /F /T` on Windows, reached only by a standalone engine, because the app's attached engine refuses to launch there, see below), then a bounded 5 s reap. Escaped descendants are outside the guarantee.
 - **Capture**: both pipes drained continuously with bounded prefixes (~4000 chars per stream); truncation markers appended. PreToolUse stdout overflow itself denies — incomplete decision JSON must never look like a clean pass.
 - **Concurrency**: a dedicated 4-worker pool for blocking events (never shared), a 1-worker notify coordinator plus a separate notification pool; first-deny-wins reduce (remaining processes run out and are discarded). Notify admission is bounded (64 slots; oversized payloads dropped whole with diagnostics).
 - **Logging**: every execution is a structured loguru record with session/run ids and a SHA-256 command fingerprint.
@@ -81,10 +81,29 @@ work until retry/discard. Runtime shutdown permanently retires non-resumable hos
 continuations and joins original callbacks before disposing storage, even when a
 shutdown waiter is cancelled. An expired process/group proof remains explicitly
 unresolved; no new poller or executor claims later success.
-Native attachment requires the metadata-only `native_workflow_qualified()` POSIX
-group capability in `Chat/console_workflow_runs.py`. Unqualified platforms,
-including Windows, retain ordinary granted app hooks and existing shutdown limits
-without native attachment. The same predicate refuses actual workflow authority
+Native attachment has no platform condition: `ensure_run_hooks()` attaches the
+source whenever the runtime is the app's published one
+(`read_console_runtime(app) is self`), which the shipped app always is. Native
+launch then requires POSIX process groups (`supports_native_process_groups()` in
+`Utils/platform_files.py`). Where they are missing, which includes Windows,
+`_capture_hook` refuses every attached hook before it starts a process
+("native hook group proof unavailable"): a `PreToolUse` fire denies the call
+("hook raised; failing closed"), so every tool call is refused while any
+`PreToolUse` hook is configured and approved, and other events do not run
+their hooks. The refusal is reported only as a log line. This is the owner's
+decision of 2026-11-29 (TASK-43190, amending ADR-285): without process groups
+there is no proof that a hook's processes are gone, so the app does not start
+them. Before that, this document said Windows kept ordinary hooks without
+attachment; that was true until 39231aac3e (2026-11-07) replaced the
+`native_workflow_qualified()` attachment condition with the published-runtime
+check. A standalone `RunHooksEngine`, or a runtime not published on an app,
+stays unattached and still launches hooks with the ordinary shutdown limits;
+the app never takes that path for its Console runtime.
+`test_unqualified_published_runtime_refuses_legacy_hooks_before_launch` in
+`Tests/Chat/test_workflow_platform_qualification.py` holds this.
+
+The same `native_workflow_qualified()` predicate (in `Agents/workflow_phase.py`,
+re-exported by `Chat/console_workflow_runs.py`) refuses actual workflow authority
 before phase acceptance, regardless of the workflow feature flag. Passive saved
 workflow history/storage stays available. Future public planning, Start and Resume
 must reuse it before billable preparation; Task 9 will surface the reason. Policy

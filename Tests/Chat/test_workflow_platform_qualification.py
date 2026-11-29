@@ -2,6 +2,7 @@
 
 import json
 import sys
+from types import SimpleNamespace
 
 import pytest
 import toml
@@ -10,7 +11,9 @@ from Tests.Agents.test_hook_permissions import _approve
 from Tests.Agents.test_hook_permissions import hook_file as _hook_file
 from Tests.Agents.workflow_support import make_workflow_request, plan_data
 from Tests.Chat.test_console_first_send_atomicity import _controller
+from tldw_chatbook.Agents.agent_models import ToolCall
 from tldw_chatbook.Chat import console_workflow_runs
+from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Utils import platform_files
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 
@@ -18,46 +21,112 @@ hook_file = _hook_file
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
 
+def _marker_hook(hook_id, event, marker):
+    return {
+        "id": hook_id,
+        "event": event,
+        "command": [
+            sys.executable,
+            "-c",
+            f"from pathlib import Path; Path({str(marker)!r}).write_text('ran')",
+        ],
+        "timeout_s": 10,
+    }
+
+
+def _drain_notifications(engine):
+    # The notify coordinator hands each notification to the notification pool;
+    # waiting on both, in that order, settles a notify() without cancelling it.
+    engine._notify_worker.shutdown(wait=True)
+    engine._notification_pool.shutdown(wait=True)
+
+
 @pytest.mark.parametrize("enabled", [False, True])
-async def test_unqualified_policy_keeps_actual_granted_ordinary_hooks(
+async def test_unqualified_published_runtime_refuses_legacy_hooks_before_launch(
     tmp_path, monkeypatch, hook_file, enabled
 ):
+    """Owner decision 2026-11-29 (TASK-43190): Windows refuses legacy hooks.
+
+    The runtime is published on its app object, as ``TldwCli.__init__`` does,
+    so it attaches native custody on every platform. Without native process
+    groups custody refuses to launch: the PreToolUse guard denies the call and
+    the Stop hook does not run. The workflow flag changes neither.
+    """
+    group_checks = []
+
+    def no_process_groups():
+        group_checks.append(True)
+        return False
+
     monkeypatch.setattr(
-        platform_files, "supports_native_process_groups", lambda: False
+        platform_files, "supports_native_process_groups", no_process_groups
     )
-    marker = tmp_path / "ordinary-ran"
+    guard_ran = tmp_path / "guard-ran"
+    stop_ran = tmp_path / "stop-ran"
     raw = toml.loads(hook_file.read_text())
     raw.setdefault("agents", {})["workflow_runs_enabled"] = enabled
     raw["hooks"] = {
+        "enabled": True,
         "hook": [
-            {
-                "id": "ordinary",
-                "event": "PreToolUse",
-                "command": [
-                    sys.executable,
-                    "-c",
-                    f"from pathlib import Path; Path({str(marker)!r}).write_text('ran')",
-                ],
-            }
-        ]
+            _marker_hook("guard", "PreToolUse", guard_ran),
+            _marker_hook("stop", "Stop", stop_ran),
+        ],
     }
     hook_file.write_text(toml.dumps(raw))
-    runtime = ConsoleRuntime(None)
+
+    store = ConsoleChatStore()
+    session = store.create_session(ephemeral=True)
+    app = SimpleNamespace(app_config={})
+    runtime = ConsoleRuntime(app)
+    app.console_runtime = runtime
+    runtime.set_chat_store(store)
     engine = runtime.ensure_run_hooks()
     _approve(runtime.ensure_hook_permissions())
+    inner_calls = []
     try:
-        result = engine.fire("PreToolUse", session_id="", cwd=str(tmp_path))
-        assert not result.blocked and marker.read_text() == "ran"
-        assert not engine._native_attached, (
-            "unqualified ordinary hook acquired native custody"
+        assert engine._native_attached, "published runtime did not attach custody"
+        review = engine.wrap_review(
+            lambda calls, run_id: inner_calls.append(calls) or {},
+            session_id=session.id,
         )
-        assert (
-            runtime._execution_capacity is None and runtime._worktree_activity is None
+        verdicts = review([ToolCall("read_file", {}, call_id="c1")], "run-1")
+        assert verdicts == {"c1": "hook: hook raised; failing closed"}
+        assert inner_calls == [], "a refused call reached permission review"
+        assert group_checks, "refusal did not come from the process-group check"
+        assert not guard_ran.exists(), "PreToolUse hook launched without groups"
+
+        checks_before_stop = len(group_checks)
+        engine.notify(
+            "Stop",
+            session_id=session.id,
+            data={"status": "completed"},
+            cwd=str(tmp_path),
         )
-        engine.close()
-        assert engine.fire("PreToolUse", session_id="", cwd=str(tmp_path)).blocked
+        _drain_notifications(engine)
+        assert len(group_checks) > checks_before_stop, "Stop never reached launch"
+        assert not stop_ran.exists(), "Stop hook launched without groups"
     finally:
+        engine.close()
         await runtime.dispose()
+
+    # Control: the same approved hooks launch from a standalone engine (no
+    # published runtime, so no custody), so the refusal above is custody's.
+    standalone = ConsoleRuntime(None)
+    control = standalone.ensure_run_hooks()
+    try:
+        assert not control._native_attached
+        outcome = control.fire(
+            "PreToolUse",
+            session_id="",
+            data={"tool_name": "read_file", "tool_args": {}},
+            cwd=str(tmp_path),
+        )
+        assert not outcome.blocked and guard_ran.read_text() == "ran"
+        control.close()
+        assert control.fire("PreToolUse", session_id="", cwd=str(tmp_path)).blocked
+    finally:
+        control.close()
+        await standalone.dispose()
 
 
 async def test_enabled_flag_cannot_accept_unqualified_native_authority_but_history_reads(
