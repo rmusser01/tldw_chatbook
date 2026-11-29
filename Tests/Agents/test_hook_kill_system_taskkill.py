@@ -56,6 +56,7 @@ _CREATE_SUSPENDED = 0x00000004
 _SYNCHRONIZE = 0x00100000
 _PROCESS_TERMINATE = 0x0001
 _WAIT_OBJECT_0 = 0
+_MAX_PATH = 260
 
 
 def _system32() -> Path:
@@ -112,6 +113,7 @@ class _Started:
     image: str
     command_line: str
     current_directory: str | None
+    environment: dict[str, str] | None
     pid: int
 
     @property
@@ -145,6 +147,7 @@ def _recording_process_starts():
                     image=_image_of(kernel32, int(process)),
                     command_line=str(arguments[1]),
                     current_directory=arguments[7],
+                    environment=(None if arguments[6] is None else dict(arguments[6])),
                     pid=pid,
                 )
             )
@@ -164,7 +167,7 @@ class _Plant:
 
 
 @pytest.fixture
-def planted_taskkill(tmp_path):
+def planted_taskkill(tmp_path_factory):
     """Plant a stand-in ``taskkill.exe`` in the current directory, and prove it bites.
 
     The control inside is what makes the tests below able to fail: with the
@@ -173,15 +176,29 @@ def planted_taskkill(tmp_path):
     by bare name in THIS process must load the stand-in. Without that, "the
     stand-in did not run" would hold on any code.
 
+    ``SystemDrive`` is removed too. Without it ``taskkill /F /T`` takes more
+    than a second (measured), longer than both kill sites allow, so a kill
+    that merely inherits this process's environment is cut off and the tree
+    survives. The CI job that runs these tests strips the variable as well.
+
+    The directory is a short one of its own, not ``tmp_path``: Windows cannot
+    start a program whose full path reaches 260 characters (error 206,
+    measured at 261), and ``tmp_path`` carries the test's long name.
+
     The patches end with this fixture, before the autouse teardowns run.
     """
-    started_here = tmp_path / "started-here"
-    started_here.mkdir()
+    started_here = tmp_path_factory.mktemp("cwd")
     path = started_here / "taskkill.exe"
+    assert len(str(path)) < _MAX_PATH, (
+        f"the temporary directory is too deep ({len(str(path))} characters with "
+        "the stand-in's name) for Windows to start a program from it; these "
+        "tests need a shorter TEMP"
+    )
     shutil.copyfile(_system32() / "whoami.exe", path)
     with pytest.MonkeyPatch.context() as patch, _recording_process_starts() as started:
         patch.chdir(started_here)
         patch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+        patch.delenv("SystemDrive", raising=False)
         subprocess.run(
             ["taskkill", "/?"],
             stdout=subprocess.DEVNULL,
@@ -268,18 +285,24 @@ def _assert_only_the_systems_taskkill_ran(plant: _Plant, tree_died: bool) -> Non
     # Nor does taskkill itself run inside the folder the app was started from.
     assert kill.current_directory is not None, kill
     assert os.path.samefile(kill.current_directory, _system32()), kill
+    # It is told where Windows is by the kill, not by this process's environment.
+    assert kill.environment is not None, kill
+    roots = [v for n, v in kill.environment.items() if n.upper() == "SYSTEMROOT"]
+    drives = [v for n, v in kill.environment.items() if n.upper() == "SYSTEMDRIVE"]
+    assert len(roots) == 1 and os.path.samefile(roots[0], _system32().parent), roots
+    assert [drive.upper() for drive in drives] == [_system32().drive.upper()], drives
 
 
 @windows_only
 def test_run_hooks_kill_starts_the_systems_taskkill_not_one_in_the_current_directory(
-    planted_taskkill, tmp_path
+    planted_taskkill,
 ):
     """Closing the engine under a running hook kills its tree with the real program.
 
     An engine without native custody is the only kind that launches a hook on
     Windows; the shipped Console attaches custody and refuses first.
     """
-    pid_file = tmp_path / "child.pid"
+    pid_file = planted_taskkill.path.with_name("child.pid")
     spec = HookSpec(
         "PreToolUse", _hook_with_a_child(pid_file), timeout_s=_TREE_LIFETIME_S
     )
@@ -310,7 +333,7 @@ def test_run_hooks_kill_starts_the_systems_taskkill_not_one_in_the_current_direc
 
 @windows_only
 async def test_hooks_v2_kill_starts_the_systems_taskkill_not_one_in_the_current_directory(
-    planted_taskkill, tmp_path
+    planted_taskkill,
 ):
     """``_terminate`` kills a launched hook's tree with the real program.
 
@@ -318,7 +341,7 @@ async def test_hooks_v2_kill_starts_the_systems_taskkill_not_one_in_the_current_
     call reaches ``_terminate`` there. The test hands it what ``_run`` would have
     after a launch: the executor's own capture protocol on a real process.
     """
-    pid_file = tmp_path / "child.pid"
+    pid_file = planted_taskkill.path.with_name("child.pid")
     executor = command_executor.CommandExecutor(HostProcessOwner())
     capture = command_executor._Capture()
     transport, _ = await asyncio.get_running_loop().subprocess_exec(
@@ -350,20 +373,35 @@ async def test_hooks_v2_kill_starts_the_systems_taskkill_not_one_in_the_current_
 
 
 @windows_only
-def test_the_system_directory_is_not_taken_from_the_environment(planted_taskkill):
-    """``SystemRoot`` and ``windir`` cannot move the program that gets started."""
+def test_neither_the_program_nor_its_environment_follows_systemroot(planted_taskkill):
+    """``SystemRoot`` and ``windir`` move neither the program nor what it is told."""
     from tldw_chatbook.Utils import windows_system_programs
 
     expected = _system32() / "taskkill.exe"  # read before the environment changes
     elsewhere = str(planted_taskkill.path.parent)
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("SystemRoot", elsewhere)
-        patch.setenv("windir", elsewhere)
-        resolved = windows_system_programs.system_program("taskkill.exe")
+    python = getattr(sys, "_base_executable", None) or sys.executable
+    victim = subprocess.Popen(
+        [python, "-c", f"import time; time.sleep({_TREE_LIFETIME_S})"]
+    )
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("SystemRoot", elsewhere)
+            patch.setenv("windir", elsewhere)
+            resolved = windows_system_programs.system_program("taskkill.exe")
+            windows_system_programs.taskkill_process_tree(victim.pid, timeout=30)
+        try:
+            victim.wait(10)
+            died = True
+        except subprocess.TimeoutExpired:
+            died = False
+    finally:
+        victim.kill()
+        victim.wait()
 
     assert ntpath.isabs(resolved)
     assert os.path.samefile(resolved, expected)
-    assert not os.path.samefile(resolved, planted_taskkill.path)
+    _assert_only_the_systems_taskkill_ran(planted_taskkill, died)
+    assert died, "the system's taskkill did not end the process it was given"
 
 
 # ---------------------------------------------------------------------------
@@ -446,7 +484,12 @@ def test_kill_names_taskkill_by_its_path_in_the_system_directory(
     program = system.directory / "taskkill.exe"
     program.touch()
 
-    returned = _kill_through(site, 4321)
+    with pytest.MonkeyPatch.context() as patch:
+        # What this process believes about Windows must not reach taskkill.
+        patch.setenv("SystemRoot", "elsewhere")
+        patch.setenv("SYSTEMDRIVE", "Q:")
+        returned = _kill_through(site, 4321)
+        passed_through = os.environ["PATH"]
 
     assert returned in (None, False)  # neither site claims the tree is gone
     assert len(system.runs) == 1, system.runs
@@ -456,6 +499,14 @@ def test_kill_names_taskkill_by_its_path_in_the_system_directory(
     assert options["executable"] == str(program)
     assert options["cwd"] == str(system.directory)
     assert options["timeout"] == 1 and options["check"] is False
+    environment = options["env"]
+    assert {n: v for n, v in environment.items() if n.upper() == "SYSTEMROOT"} == {
+        "SystemRoot": str(system.directory.parent)
+    }
+    assert {n: v for n, v in environment.items() if n.upper() == "SYSTEMDRIVE"} == {
+        "SystemDrive": os.path.splitdrive(str(system.directory))[0]
+    }
+    assert environment["PATH"] == passed_through  # the rest is left alone
 
 
 @pytest.mark.parametrize("site", ["run_hooks", "hooks_v2"])

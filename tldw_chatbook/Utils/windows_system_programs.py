@@ -99,14 +99,41 @@ def system_program(name: str) -> str:
     return path
 
 
+def _environment_for_system_programs(system_directory: str) -> dict[str, str]:
+    """Return this process's environment with Windows' own locations restored.
+
+    ``SystemRoot`` and ``SystemDrive`` are derived from the system directory,
+    whatever this process's environment says or lacks. They are not decoration:
+    without ``SystemDrive``, ``taskkill /F /T`` took 1.1 to 1.5 s instead of
+    0.15 to 0.2 s (measured 2026-11-29), which is longer than the one second
+    both callers allow, so the kill was cut off and the tree survived.
+
+    Args:
+        system_directory: The Windows system directory.
+
+    Returns:
+        A new mapping; every other variable is passed through unchanged.
+    """
+    restored = {"SYSTEMROOT", "SYSTEMDRIVE"}  # names are case-insensitive
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name.upper() not in restored
+    }
+    environment["SystemRoot"] = os.path.dirname(system_directory)
+    environment["SystemDrive"] = os.path.splitdrive(system_directory)[0]
+    return environment
+
+
 def taskkill_process_tree(pid: int, *, timeout: float = 1.0) -> None:
     """Ask Windows' own ``taskkill.exe`` to end ``pid`` and its descendants.
 
     The program is started by its absolute path, with the system directory as
-    its current directory, so neither the search for it nor the program itself
-    runs in the folder the app was started from. Its exit status is not
-    examined: an attempted kill is not proof that the tree is gone, and both
-    callers establish that separately.
+    its current directory and with ``SystemRoot`` and ``SystemDrive`` set from
+    that directory, so neither the search for it nor the program itself depends
+    on the folder the app was started from or on those two variables. Its exit
+    status is not examined: an attempted kill is not proof that the tree is
+    gone, and both callers establish that separately.
 
     Args:
         pid: The root process of the tree.
@@ -117,10 +144,12 @@ def taskkill_process_tree(pid: int, *, timeout: float = 1.0) -> None:
         subprocess.TimeoutExpired: It did not finish within ``timeout``.
     """
     program = system_program("taskkill.exe")
+    directory = os.path.dirname(program)
     subprocess.run(
         [program, "/F", "/T", "/PID", str(int(pid))],
         executable=program,
-        cwd=os.path.dirname(program),
+        cwd=directory,
+        env=_environment_for_system_programs(directory),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
