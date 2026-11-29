@@ -533,6 +533,7 @@ async def test_a_reply_whose_owner_cannot_be_published_is_refused_and_retired(
     assert result.visible_copy == NOT_SENT and not result.provider_started
     assert console.gateway.calls == 2  # the first turn and the first regenerate
     assert checkpoints(console.db) == []
+    assert lock_files(console.db) == []  # the lock taken before the save is let go
     rows = console.db.get_messages_for_conversation(conversation_of(console), limit=50)
     assert not any(r["assistant_generation_state"] == "accepted" for r in rows)
 

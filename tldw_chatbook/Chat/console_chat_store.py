@@ -3610,6 +3610,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     message
                 )
             self._dispatch_recoveries_by_session[session_id] = recovery
+        from .console_dispatch_repository import adopt_dispatch_lock
+
+        adopt_dispatch_lock(self, recovery)  # TASK-33621.195: held till it settles
         return recovery
 
     def register_ephemeral_dispatch_recovery(
@@ -3831,6 +3834,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 and checkpoint.queue_entry_id is not None
             ):
                 self._dispatch_recovery_queue_hydration_pending.add(session_id)
+        from .console_dispatch_repository import release_unowned_dispatch_locks
+
+        release_unowned_dispatch_locks(self)  # TASK-33621.195: handed to recovery
         return released or current.recovery_needed is False
 
     @_fork_session_transition

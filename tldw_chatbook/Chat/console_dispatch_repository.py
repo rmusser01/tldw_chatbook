@@ -7,6 +7,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Mapping
+from contextlib import nullcontext
 from os import PathLike
 from pathlib import Path
 from typing import Any
@@ -2211,6 +2212,10 @@ class ConsoleDispatchRepository:
 # here because this module is already loaded wherever they run (the UI-ready
 # census and the first-send warm-up list admit no new module):
 #
+# * a reply's lock is taken before its checkpoint row commits (the turn commit,
+#   or the mix-in save of a pre-provider reply row), so no window ever reads an
+#   unlocked checkpoint that this window is still preparing to send; until the
+#   owner is published the lock is pinned against the release below;
 # * a restored owner whose lock another window holds is presented as still being
 #   written there: Retry and Discard disabled, the card and the composer saying
 #   why, and a new send refused (AC#2, AC#8, AC#9);
@@ -2218,7 +2223,7 @@ class ConsoleDispatchRepository:
 #   on one reply; the checkpoint compare-and-swap stays the single-dispatch guard
 #   behind it (AC#1);
 # * a lock lives as long as a live owner holds it, and is released when the reply
-#   settles, its claim is released, or its stream ends;
+#   settles, is handed to recovery, its claim is released, or its stream ends;
 # * the Console screen re-probes a still-being-written owner, and once the writer
 #   lets go re-reads it from SQLite: the card clears (or offers Retry after a
 #   crash) and the reply row shows what the writer saved.
@@ -2232,6 +2237,8 @@ def dispatch_lock_directory(db: object) -> Path | None:
 
     An in-memory database is private to its process, so its windows (stores
     sharing one database object) use the locks' in-process registry instead.
+    The backup owner ``runtime.console_dispatch_locks`` names the profile data
+    directory's copy of this directory instead; its docstring says why.
     """
     path = getattr(db, "db_path", None)
     if getattr(db, "is_memory_db", False) or not isinstance(path, (str, PathLike)):
@@ -2248,17 +2255,27 @@ _LOCKED_KINDS = frozenset(
 _TERMINAL_STATES = frozenset({"complete", "stopped", "failed", "discarded"})
 
 
+def _store_guard(store: Any) -> Any:
+    """The store's state lock (an RLock), or no lock for a lock-free fake."""
+    guard = getattr(store, "_preparation_lock", None)
+    return nullcontext() if guard is None else guard
+
+
 def dispatch_locks_for(store: Any) -> KeyedLivenessLocks | None:
     """Return this window's dispatch locks for the store's database, if any."""
     database = getattr(getattr(store, "persistence", None), "db", None)
     if database is None:
         return None
-    locks = getattr(store, "_console_dispatch_locks", None)
-    if locks is None or not locks.bound_to(database):
-        if locks is not None:
-            locks.release_all()  # the store moved to another database
-        locks = KeyedLivenessLocks(dispatch_lock_directory(database), database)
-        store._console_dispatch_locks = locks
+    stale = None
+    with _store_guard(store):  # one registry per store, even across threads
+        locks = getattr(store, "_console_dispatch_locks", None)
+        if locks is None or not locks.bound_to(database):
+            stale = locks  # the store moved to another database
+            locks = KeyedLivenessLocks(dispatch_lock_directory(database), database)
+            store._console_dispatch_locks = locks
+            store._console_dispatch_lock_pins = set()
+    if stale is not None:
+        stale.release_all()
     return locks
 
 
@@ -2293,14 +2310,64 @@ def release_dispatch_lock(store: Any, assistant_message_id: str) -> None:
     """Release a reply's lock if this window holds it."""
     locks = getattr(store, "_console_dispatch_locks", None)
     if locks is not None:
+        with _store_guard(store):
+            getattr(store, "_console_dispatch_lock_pins", set()).discard(
+                assistant_message_id
+            )
         locks.release(assistant_message_id)
+
+
+def reserve_dispatch_lock(store: Any, assistant_message_id: str) -> bool | None:
+    """Take a reply's lock before its checkpoint row commits; pin it till published.
+
+    Returns:
+        ``None`` when another window holds the reply's lock; otherwise whether
+        this call took it (``False``: this window already held it, and a
+        failure here must not release it).
+    """
+    locks = dispatch_locks_for(store)
+    if locks is None:
+        return True
+    if locks.holds(assistant_message_id):
+        return False  # its owner (or reservation) already governs its release
+    with _store_guard(store):
+        store._console_dispatch_lock_pins.add(assistant_message_id)
+    if locks.acquire(assistant_message_id):
+        return True
+    with _store_guard(store):
+        store._console_dispatch_lock_pins.discard(assistant_message_id)
+    return None
+
+
+def end_dispatch_lock_reservation(store: Any, assistant_message_id: str) -> None:
+    """Release a reservation whose owner was never published (nothing to write)."""
+    with _store_guard(store):
+        pins = getattr(store, "_console_dispatch_lock_pins", set())
+        reserved = assistant_message_id in pins
+        pins.discard(assistant_message_id)
+    if reserved:
+        release_dispatch_lock(store, assistant_message_id)
+
+
+def adopt_dispatch_lock(
+    store: Any, recovery: ConsoleDispatchRecoveryState | None
+) -> None:
+    """Hold a just-published local owner's lock (re-entrant) and unpin it."""
+    if not dispatch_lockable(recovery):
+        return
+    acquire_dispatch_lock(store, recovery.assistant_message_id)
+    with _store_guard(store):
+        getattr(store, "_console_dispatch_lock_pins", set()).discard(
+            recovery.assistant_message_id
+        )
 
 
 def release_unowned_dispatch_locks(store: Any) -> None:
     """Release every lock no live owner of this window still holds.
 
-    A live owner is in flight (a claim, or a reply past its compare-and-swap)
-    or a live turn this window accepted and has not handed to recovery.
+    A live owner is in flight (a claim, or a reply past its compare-and-swap),
+    a live turn this window accepted and has not handed to recovery, or a
+    reservation whose checkpoint is committing and not yet published.
     """
     locks = getattr(store, "_console_dispatch_locks", None)
     if locks is None:
@@ -2311,7 +2378,7 @@ def release_unowned_dispatch_locks(store: Any) -> None:
             for recovery in store._dispatch_recoveries_by_session.values()
             if recovery.in_flight
             or (recovery.runtime_active and not recovery.recovery_needed)
-        }
+        } | set(getattr(store, "_console_dispatch_lock_pins", ()))
     for assistant_message_id in locks.held_ids():
         if assistant_message_id not in live:
             locks.release(assistant_message_id)
@@ -2321,6 +2388,8 @@ def release_all_dispatch_locks(store: Any) -> None:
     """Release every lock this window holds (window teardown)."""
     locks = getattr(store, "_console_dispatch_locks", None)
     if locks is not None:
+        with _store_guard(store):
+            getattr(store, "_console_dispatch_lock_pins", set()).clear()
         locks.release_all()
 
 

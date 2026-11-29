@@ -202,8 +202,33 @@ async def commit_durable_turn_owned(
     binding = _ConsoleNativeBinding(store, acceptance, persistence, database)
     with durable_commit_window(store):
         return ConsoleNativeCommitCompletion(
-            *await _run_owned_native_call(binding, lambda: callback(acceptance))
+            *await _run_owned_native_call(
+                binding, lambda: locked_durable_commit(store, callback, acceptance)
+            )
         )
+
+
+def locked_durable_commit(store, callback, acceptance):
+    """Take the reply's dispatch lock, then commit its checkpoint (TASK-33621.195).
+
+    Another window must never read this turn's ``accepted`` checkpoint unlocked
+    while this window still prepares to send it; a failed commit releases it.
+    """
+    from .console_dispatch_repository import (
+        end_dispatch_lock_reservation,
+        reserve_dispatch_lock,
+    )
+
+    reply_id = acceptance.assistant_message_id
+    reserved = reserve_dispatch_lock(store, reply_id)
+    if reserved is None:
+        raise RuntimeError("Another window is writing this reply.")
+    try:
+        return callback(acceptance)
+    except BaseException:
+        if reserved:  # never a lock an earlier save of this turn still holds
+            end_dispatch_lock_reservation(store, reply_id)
+        raise
 
 
 async def settle_accepted_durable_turn_owned(
@@ -793,10 +818,16 @@ async def _controller_accept_durable_turn(
                 owned_store = chat_start_authorization.store
                 owned_database = owned_store.persistence.db
                 async def commit_owned_start():
+                    # TASK-33621.195: the reply's lock, then its checkpoint.
+                    callback = owned_store.commit_durable_turn
                     if getattr(owned_database, "is_memory_db", False):
-                        return owned_store.commit_durable_turn(acceptance)
+                        return locked_durable_commit(owned_store, callback, acceptance)
                     return await run_owned_db_call(
-                        owned_database, owned_store.commit_durable_turn, acceptance
+                        owned_database,
+                        locked_durable_commit,
+                        owned_store,
+                        callback,
+                        acceptance,
                     )
                 chat_start_authorization.commit_worker = _source_controller.asyncio.create_task(
                     commit_owned_start()
