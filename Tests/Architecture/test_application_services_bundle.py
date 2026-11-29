@@ -37,6 +37,7 @@ import subprocess
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -885,35 +886,47 @@ def test_no_narrowly_built_service_holds_or_returns_the_app(request) -> None:
     app = _build_test_app()
     app.chachanotes_db = object()  # the factory app opens none, so has no study/quiz
     app._wire_study_services()
-    services = [
-        app.local_study_service,
-        app.local_quiz_service,
-        app.local_research_service,
-        app.daily_report_demo_service,
-        app.scheduling_service,
-        app._get_automation_definition_handler(),
-        app._briefing_job_handler,
-        app.scheduler_loop.handlers["reminder"],
-    ]
+    scheduling, handler = app.scheduling_service, app._get_automation_definition_handler()
+    toasts = {  # service -> the attribute that holds its toast callable
+        app.local_study_service: "notify",
+        app.local_quiz_service: "notify",
+        app.local_research_service: "notify",
+        app.daily_report_demo_service: "_toast",
+        handler: "notify",
+        app._briefing_job_handler: "_notify",
+        app.scheduler_loop.handlers["reminder"]: "notify",
+    }
+    services = [scheduling, *toasts]
     assert {type(service).__name__ for service in services} == NARROWLY_BUILT
+
+    def holds(value) -> bool:
+        if isinstance(value, partial):
+            return any(holds(part) for part in (*value.args, *value.keywords.values()))
+        return value is app
+
     offenders = {
         f"{type(service).__name__}.{name}"
         for service in services
         for name, value in vars(service).items()
-        if value is app
-        or (name.endswith("_getter") and value is not None and value() is app)
+        if holds(value)
+        or (name.endswith("_getter") and value is not None and holds(value()))
     }
     assert not offenders, f"hold or return the app: {sorted(offenders)}"
 
     # What they receive instead still reaches the app's own members.
     from tldw_chatbook.Scheduling.automation_health import compute_local_health
 
-    scheduling, handler = app.scheduling_service, app._get_automation_definition_handler()
+    wrong = {
+        type(service).__name__
+        for service, name in toasts.items()
+        if getattr(service, name) != app.notify
+    }
+    assert not wrong, f"their toast is not app.notify: {sorted(wrong)}"
+    assert scheduling.local_health == app._local_automation_health
     row = {"family": "recurring_question", "config": {}}
     assert scheduling.local_health(row) == compute_local_health(app, row)
     assert scheduling.local_health(row) != compute_local_health(None, row)
     assert handler.rag_search_service_getter() is app.library_rag_search_service
-    assert app.local_study_service.notify == app.notify
 
 
 @private_profile_test
