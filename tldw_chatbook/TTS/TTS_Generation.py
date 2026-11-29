@@ -3846,11 +3846,14 @@ class TTSService:
                 *publication_tasks,
                 *lifecycle_tasks,
             )
-            results = await asyncio.gather(
-                *terminal_shutdown_tasks,
-                *late_operation_tasks,
-                return_exceptions=True,
-            )
+            joined_tasks = (*terminal_shutdown_tasks, *late_operation_tasks)
+            try:
+                results = await asyncio.gather(*joined_tasks, return_exceptions=True)
+            except asyncio.CancelledError as error:
+                # A cancelled gather has cancelled and settled every task: read
+                # their results, then run the remaining steps (TASK-41034).
+                failures.append(error)
+                results = await asyncio.gather(*joined_tasks, return_exceptions=True)
             for publication_lease in tuple(self._settings_publication_leases):
                 try:
                     await publication_lease.release()
@@ -3892,6 +3895,16 @@ class TTSService:
                     await supervisor.wait_closed()
                 except BaseException as error:
                     failures.append(error)
+        shutdown_task = asyncio.current_task()
+        if shutdown_task is not None and shutdown_task.cancelling():
+            # Joins shield this retained task, so its canceller (the loop's own
+            # teardown) asked for the cancellation its steps saw. It ends
+            # cancelled; a real failure beside it is recorded (TASK-41034).
+            cancellation = asyncio.CancelledError()
+            for error in failures:
+                if not isinstance(error, asyncio.CancelledError):
+                    _record_cleanup_failure(cancellation, error)
+            raise cancellation
         if failures:
             raise _sanitized_shutdown_error(*failures) from None
 

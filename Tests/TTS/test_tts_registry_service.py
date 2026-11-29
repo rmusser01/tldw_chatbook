@@ -3102,6 +3102,142 @@ async def test_bound_shutdown_sanitizes_adapter_close_failure(
         await get_tts_service()
 
 
+class _ShutdownSteps:
+    """Stand in for the two owners ``_complete_shutdown`` closes last."""
+
+    def __init__(self, supervisor_error: Exception | None = None) -> None:
+        self.calls: list[str] = []
+        self._supervisor_error = supervisor_error
+
+    def seal(self) -> None:
+        self.calls.append("materializer.seal")
+
+    async def close(self) -> None:
+        self.calls.append("materializer.close")
+
+    def supervisor(self) -> AudioCppSupervisor:
+        steps = self
+
+        class Supervisor:
+            async def close(self) -> None:
+                steps.calls.append("supervisor.close")
+                if steps._supervisor_error is not None:
+                    raise steps._supervisor_error
+
+            async def wait_closed(self) -> None:
+                steps.calls.append("supervisor.wait_closed")
+
+        return cast(AudioCppSupervisor, Supervisor())
+
+
+async def _cancel_held_shutdown(
+    step: str,
+    steps: _ShutdownSteps,
+    cancelled_step_error: Exception | None = None,
+) -> asyncio.Task[None]:
+    """Cancel a service's shutdown while ``registry.<step>`` holds it."""
+    entered = asyncio.Event()
+
+    async def held(registry: TTSAdapterRegistry) -> None:
+        del registry
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            if cancelled_step_error is not None:
+                raise cancelled_step_error from None
+            raise
+
+    service = TTSService(
+        registry_for_adapter(
+            FakeAdapter("openai"),
+            registry_type=type("HeldRegistry", (TTSAdapterRegistry,), {step: held}),
+        ),
+        audio_cpp_supervisor=steps.supervisor(),
+        clone_materializer=cast(Any, steps),
+    )
+    closing = asyncio.create_task(service.close())
+    try:
+        async with asyncio.timeout(_TEST_WAIT_SECONDS):
+            await entered.wait()
+            # The shutdown task reaches the held step's await first.
+            await asyncio.sleep(0)
+            assert service._shutdown_task is not None
+            service._shutdown_task.cancel()
+            await asyncio.wait({service._shutdown_task})
+    finally:
+        assert service._registry_close_task is not None
+        service._registry_close_task.cancel()
+        await asyncio.gather(closing, return_exceptions=True)
+    return service._shutdown_task
+
+
+_ALL_SHUTDOWN_STEPS = [
+    "materializer.seal",
+    "materializer.close",
+    "supervisor.close",
+    "supervisor.wait_closed",
+]
+
+
+@pytest.mark.parametrize("step", ["close", "wait_closed"])
+@pytest.mark.asyncio
+async def test_cancelled_shutdown_finishes_cleanup_and_stays_cancelled(
+    step: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """TASK-41034: a cancelled shutdown is cancelled, not a cleanup failure."""
+    steps = _ShutdownSteps()
+    caplog.set_level(logging.WARNING, logger="tldw_chatbook.TTS.TTS_Generation")
+
+    shutdown_task = await _cancel_held_shutdown(step, steps)
+
+    assert shutdown_task.cancelled(), repr(shutdown_task)
+    assert steps.calls == _ALL_SHUTDOWN_STEPS
+    assert "TTS cleanup failed" not in caplog.text
+
+
+@pytest.mark.parametrize("failing", ["held step", "supervisor"])
+@pytest.mark.asyncio
+async def test_cancelled_shutdown_still_reports_a_real_cleanup_failure(
+    failing: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret = "SENSITIVE_CANCELLED_SHUTDOWN_5be0"
+    error = OSError(f"cleanup exposed {secret}")
+    steps = _ShutdownSteps(error if failing == "supervisor" else None)
+    caplog.set_level(logging.WARNING, logger="tldw_chatbook.TTS.TTS_Generation")
+
+    shutdown_task = await _cancel_held_shutdown(
+        "wait_closed", steps, error if failing == "held step" else None
+    )
+
+    assert shutdown_task.cancelled(), repr(shutdown_task)
+    assert steps.calls == _ALL_SHUTDOWN_STEPS
+    assert (
+        "TTS cleanup failed while preserving an earlier error: OSError" in caplog.text
+    )
+    assert secret not in caplog.text
+
+
+def test_loop_teardown_during_shutdown_reports_no_unhandled_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The Backup_Recovery children's case: closed, never joined, loop ends."""
+
+    async def main() -> None:
+        adapter = FakeAdapter("openai")
+        service = service_for_adapter(adapter)
+        response = await service.synthesize(tts_request())
+        await response.aclose()
+        await service.close()
+        assert service._shutdown_task is not None
+        assert not service._shutdown_task.done()
+
+    caplog.set_level(logging.ERROR, logger="asyncio")
+    asyncio.run(main())
+
+    assert "unhandled exception during asyncio.run() shutdown" not in caplog.text
+
+
 @pytest.mark.asyncio
 async def test_close_resources_is_idempotent_and_clears_binding() -> None:
     adapter = FakeAdapter("openai")
