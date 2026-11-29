@@ -520,7 +520,8 @@ async def stream_action(
             return _fail_unsent(controller, session_id, assistant_id, kept_copy)
         return _refused(controller, session_id, snapshot, assistant_id, undo, exc)
     except BaseException:
-        _use_up_next_send_choice(controller, session_id, snapshot)
+        if _since(controller, undo, dispatched=True):  # nothing sent keeps it
+            _use_up_next_send_choice(controller, session_id, snapshot)
         raise
     finally:
         _settle_hook_row(controller, hook_row, result)
@@ -688,11 +689,7 @@ def _refused(
         except Exception:  # noqa: BLE001 -- fail it where it is
             pass
         return _fail_unsent(controller, session_id, assistant_id, undo.kept_copy)
-    for note_id in undo.note_ids[:1]:  # each note hangs off the one before
-        try:
-            controller.store.delete_message(note_id)
-        except Exception as error:  # noqa: BLE001 -- the note stays off the branch
-            logger.bind(error_type=type(error).__name__).warning("action_note_kept")
+    _drop_notes(controller, undo.note_ids)
     controller._set_run_state(ConsoleRunState.blocked(undo.copy), session_id=session_id)
     return ConsoleSubmitResult(
         False,
@@ -701,6 +698,17 @@ def _refused(
         session_id=session_id,
         terminal_status=ConsoleRunStatus.BLOCKED,
     )
+
+
+def _drop_notes(controller: ConsoleChatController, note_ids: tuple[str, ...]) -> None:
+    """Remove the skipped-skill notes of an action that was not sent."""
+    from loguru import logger
+
+    for note_id in note_ids[:1]:  # each note hangs off the one before
+        try:
+            controller.store.delete_message(note_id)
+        except Exception as error:  # noqa: BLE001 -- the note stays off the branch
+            logger.bind(error_type=type(error).__name__).warning("action_note_kept")
 
 
 def take_original_attempts(
@@ -763,8 +771,14 @@ def _fail_unsent(
     session_id: str,
     assistant_id: str,
     copy: str = TRACE_REFUSED_COPY,
+    *,
+    recovering: bool = False,
 ) -> ConsoleSubmitResult:
-    """Keep and fail the reply of an action the trace refused."""
+    """Keep and fail the reply of an action the trace refused.
+
+    ``recovering``: a recovery card owns the reply, so a failure that cannot
+    be saved is raised and the card comes back.
+    """
     from loguru import logger
 
     from tldw_chatbook.Chat.console_chat_controller import (
@@ -781,6 +795,8 @@ def _fail_unsent(
         if not any(row.id == session_id for row in controller.store.sessions()):
             return controller._session_closed_result(session_id=session_id)
     except Exception as error:  # noqa: BLE001
+        if recovering:
+            raise
         logger.bind(error_type=type(error).__name__).warning("action_reply_not_failed")
     try:
         controller._append_failure_system_row(session_id, copy)
@@ -790,7 +806,9 @@ def _fail_unsent(
         ConsoleRunState(ConsoleRunStatus.FAILED, copy),
         session_id=session_id,
     )
-    return ConsoleSubmitResult(True, False, copy)
+    return ConsoleSubmitResult(
+        True, False, copy, terminal_status=ConsoleRunStatus.FAILED
+    )
 
 
 __all__ = [

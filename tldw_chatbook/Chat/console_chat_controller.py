@@ -13795,7 +13795,7 @@ class ConsoleChatController:
             claim_offered_action,
             rebuild_refusal,
         )
-        from .console_retry_capture import retry_capture_refusal, stream_retry
+        from .console_retry_capture import freeze_retry_capture, stream_retry
 
         # TASK-34100.5 review (F13): claim only what the presented card offers.
         claimed, refusal = claim_offered_action(self.store, session_id, recovery, action_id)
@@ -13842,9 +13842,10 @@ class ConsoleChatController:
                 raise _DispatchRecoveryRefusal(
                     "Dispatch recovery checkpoint is unavailable."
                 )
-            if refusal := retry_capture_refusal(
+            capture, refusal = freeze_retry_capture(
                 self, session_id, claimed.assistant_message_id
-            ):
+            )
+            if refusal:
                 raise _DispatchRecoveryRefusal(refusal)  # TASK-33621.171
             authority = context.authority
             retry_attempt_id = authority.attempt_id
@@ -13873,6 +13874,7 @@ class ConsoleChatController:
             with manual_work_scope():
                 result = await stream_retry(
                     self,
+                    capture=capture,
                     route=ConsoleRequestRoute.RETRY,
                     resolution=context.resolution,
                     provider_messages=context.provider_messages,
@@ -18282,12 +18284,13 @@ class ConsoleChatController:
         )
         if thinking_block is not None:
             return thinking_block
-        from .console_retry_capture import retry_capture_refusal, stream_retry
+        from .console_retry_capture import freeze_retry_capture, stream_retry
 
         prefill = self._pinned_prefill_for_session(session_id)
-        if refusal := retry_capture_refusal(
+        capture, refusal = freeze_retry_capture(
             self, session_id, message_id, prefill=prefill, hook_rows=hook_rows
-        ):
+        )
+        if refusal:
             return self._block(session_id, refusal)  # TASK-42555
 
         provider_messages = self._provider_messages_for_session(
@@ -18309,12 +18312,14 @@ class ConsoleChatController:
         ) = await self._apply_skill_substitution(provider_messages, turn_context)
         if refuse is not None:
             return self._block(session_id, refuse)
-        for note in skill_notes:
+        notes = tuple(
             # An embedded skipped-skill note is never an abort: append the
             # same system-row copy `_block` would, then let the turn proceed.
             self.store.append_message(
                 session_id, role=ConsoleMessageRole.SYSTEM, content=note
-            )
+            ).id
+            for note in skill_notes
+        )
         provider_messages = await self._apply_chat_dictionaries(
             provider_messages, session_id, turn_context
         )
@@ -18331,7 +18336,9 @@ class ConsoleChatController:
             return refusal  # TASK-33621.4: no new attempt to fail
         return await stream_retry(
             self,
+            capture=capture,
             trace_source_messages=trace_source,
+            note_ids=notes,
             route=ConsoleRequestRoute.RETRY,
             mixin_anchor_id=mixin_anchor_id,
             resolution=resolution,

@@ -385,12 +385,13 @@ _BUDGETS: dict[str, int] = {
     # learns which accepted requests it holds. Dev's 28,895 + 12 = 28,907,
     # exact measurement.
     # 2026-11-29, TASK-42555, TASK-33621.171 and .181 (owner-approved ADR-337
-    # amendment; owner rule 2026-10-04: raise by the change's own lines): +21,
-    # exact measurement. Retry and Retry anyway refuse what
-    # the trace cannot record, keep the saved rows they read and stream through
-    # Chat/console_retry_capture.py, whose refusal copy Retry anyway reports; a
-    # resumed send and a Resend mark their turn as dispatched again.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28928,
+    # amendment; owner rule 2026-10-04: raise by the change's own lines): +27,
+    # exact measurement. Retry and Retry anyway freeze their capture mode, refuse
+    # what the trace cannot record, keep the saved rows they read and the notes
+    # they add, and stream through Chat/console_retry_capture.py, whose refusal
+    # copy Retry anyway reports; a resumed send and a Resend mark their turn as
+    # dispatched again.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28934,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +

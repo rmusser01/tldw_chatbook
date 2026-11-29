@@ -6,8 +6,9 @@ Off whatever the chat's policy, and later captured messages could stop at the
 trace card. It is now traced as a new run of its turn: it freezes the
 Capture-On request an action does (:mod:`console_action_capture`), on the RETRY
 route. A shape the trace cannot record is refused with copy before anything
-changes; a refusal before dispatch sends nothing and leaves the failed reply,
-or the recovery card, as it was.
+changes; a refusal before dispatch sends nothing, leaves the failed reply as it
+was and brings a recovery card back (a Retry response's as Retry anyway,
+TASK-33621.209).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from tldw_chatbook.Chat.console_action_capture import (
     HookContextRow,
     _capture_mode,
     _dispatch_may_have_started,
+    _drop_notes,
     _fail_unsent,
     _freeze_request,
     _settle_hook_row,
@@ -48,15 +50,15 @@ if TYPE_CHECKING:
     )
 
 
-def retry_capture_refusal(
+def freeze_retry_capture(
     controller: ConsoleChatController,
     session_id: str,
     assistant_message_id: str,
     *,
     prefill: str | None = None,
     hook_rows: Sequence[object] = (),
-) -> str | None:
-    """Return refusal copy for a Retry the trace cannot record, if any.
+) -> tuple[tuple[ConsoleTraceCaptureMode, Any], str | None]:
+    """Freeze a Retry's capture mode at its press and check its shape.
 
     Args:
         controller: The Console controller.
@@ -67,15 +69,17 @@ def retry_capture_refusal(
             UserPromptSubmit hook's context is withheld instead.
 
     Returns:
-        None when the Retry may be sent: with Capture Off, or captured.
+        The frozen mode, which :func:`stream_retry` dispatches with, and
+        refusal copy when the trace cannot record the Retry. The copy is None
+        when it may be sent: with Capture Off, or captured.
     """
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 
-    mode, _snapshot = _capture_mode(controller, session_id)
-    if mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
-        return None
+    capture = _capture_mode(controller, session_id)
+    if capture[0] is ConsoleTraceCaptureMode.CAPTURE_OFF:
+        return capture, None
     if controller.store.session_is_ephemeral(session_id):
-        return TEMPORARY_CAPTURE_COPY
+        return capture, TEMPORARY_CAPTURE_COPY
     rows = controller.store.messages_for_session(session_id)
     position = next(i for i, row in enumerate(rows) if row.id == assistant_message_id)
     if (
@@ -89,8 +93,8 @@ def retry_capture_refusal(
         # A plugin hook's input rows, which a new send cannot trace either.
         or any(not isinstance(row, HookContextRow) for row in hook_rows)
     ):
-        return ACTION_NOT_SENT_COPY
-    return None
+        return capture, ACTION_NOT_SENT_COPY
+    return capture, None
 
 
 def _close_replaced_calls(
@@ -115,9 +119,13 @@ def _close_replaced_calls(
 
 
 def _keep_failed_reply(
-    controller: ConsoleChatController, session_id: str, before: Any
+    controller: ConsoleChatController,
+    session_id: str,
+    before: Any,
+    note_ids: tuple[str, ...],
 ) -> ConsoleSubmitResult:
-    """Put back the failed reply of a Retry that was not sent."""
+    """Put back the failed reply of a Retry that was not sent, without the
+    notes it added."""
     from loguru import logger
 
     from tldw_chatbook.Chat.console_chat_controller import (
@@ -140,6 +148,7 @@ def _keep_failed_reply(
         return controller._session_closed_result(session_id=session_id)
     except Exception as error:  # noqa: BLE001 -- settle the run whatever failed
         logger.bind(error_type=type(error).__name__).warning("retry_reply_not_restored")
+    _drop_notes(controller, note_ids)
     controller._set_run_state(
         ConsoleRunState.blocked(ACTION_NOT_SENT_COPY), session_id=session_id
     )
@@ -155,17 +164,22 @@ def _keep_failed_reply(
 async def stream_retry(
     controller: ConsoleChatController,
     *,
+    capture: tuple[ConsoleTraceCaptureMode, Any],
     trace_source_messages: Sequence[Any] | None = None,
+    note_ids: tuple[str, ...] = (),
     **stream: Any,
 ) -> ConsoleSubmitResult:
     """Stream a Retry's reply, traced under Capture On as a run of its turn.
 
     Args:
         controller: The Console controller dispatching the Retry.
+        capture: The capture mode frozen at the press, as a send freezes its
+            own, so a policy changed while the Retry prepares does not count.
         trace_source_messages: The saved rows a Retry of a failed reply read,
             before transforms. None for Retry anyway or a rebuilt Retry
             response, whose saved rows are read here: their request may
             already carry what its Library search found.
+        note_ids: Transcript-only skipped-skill notes the Retry added.
         **stream: The Retry's ``_stream_assistant_response`` arguments.
 
     Returns:
@@ -184,7 +198,7 @@ async def stream_retry(
     turn_context = stream["turn_context"]
     session_id = turn_context.session_id
     assistant_id = stream["assistant_message_id"]
-    mode, snapshot = _capture_mode(controller, session_id)
+    mode, snapshot = capture
     if mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
         # It follows the chat's capture mode, so it uses up a one-time choice.
         _use_up_next_send_choice(controller, session_id, snapshot)
@@ -207,7 +221,13 @@ async def stream_retry(
 
     def fail_stopped() -> ConsoleSubmitResult:
         _use_up_next_send_choice(controller, session_id, snapshot)
-        return _fail_unsent(controller, session_id, assistant_id, undo.kept_copy)
+        return _fail_unsent(
+            controller,
+            session_id,
+            assistant_id,
+            undo.kept_copy,
+            recovering=recovering,
+        )
 
     def refused(exc: Exception | None = None) -> ConsoleSubmitResult:
         _settle_refused_call(controller, undo, exc)
@@ -217,7 +237,7 @@ async def stream_retry(
         if recovering:
             controller._preflight_block_copies[assistant_id] = undo.copy
             raise exc or TraceCallPersistenceError(reservation_status="not_established")
-        unsent = _keep_failed_reply(controller, session_id, before)
+        unsent = _keep_failed_reply(controller, session_id, before, note_ids)
         _settle_hook_row(controller, hook_row, unsent)
         return unsent
 
@@ -250,6 +270,7 @@ async def stream_retry(
         )
     except MixinSnapshotUnavailableError:
         # As the reply path refuses its own composition; nothing was sent.
+        _drop_notes(controller, note_ids)
         return controller._block_context_preflight(
             session_id=session_id,
             assistant_message_id=assistant_id,
@@ -279,7 +300,8 @@ async def stream_retry(
             raise  # its delivery is unknown: the card stays
         return fail_stopped()
     except BaseException:
-        _use_up_next_send_choice(controller, session_id, snapshot)
+        if _since(controller, undo, dispatched=True):  # nothing sent keeps it
+            _use_up_next_send_choice(controller, session_id, snapshot)
         raise
     finally:
         _settle_hook_row(controller, hook_row, result)
@@ -287,4 +309,4 @@ async def stream_retry(
     return result
 
 
-__all__ = ["retry_capture_refusal", "stream_retry"]
+__all__ = ["freeze_retry_capture", "stream_retry"]

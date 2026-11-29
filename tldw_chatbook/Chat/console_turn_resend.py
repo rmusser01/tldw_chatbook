@@ -173,16 +173,17 @@ async def _resend_turn(
         in_place = reply is not None and reply.status == "failed"
         anchor_id = reply.id if in_place else message_id
         if in_place:
-            from .console_retry_capture import retry_capture_refusal
+            from .console_retry_capture import freeze_retry_capture
 
             # Before the rows after the reply go (TASK-42555).
-            if refusal := retry_capture_refusal(
+            _capture, refusal = freeze_retry_capture(
                 controller,
                 session_id,
                 reply.id,
                 prefill=controller._pinned_prefill_for_session(session_id),
                 hook_rows=hook_rows,
-            ):
+            )
+            if refusal:
                 return controller._block(session_id, refusal)
         refusal = _delete_rows_after(store, session_id, anchor_id)
         if refusal:
