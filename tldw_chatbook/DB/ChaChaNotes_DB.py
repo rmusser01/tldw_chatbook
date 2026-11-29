@@ -750,7 +750,7 @@ class CharactersRAGDB:
     """
 
     _CURRENT_SCHEMA_VERSION = (
-        90  # TASK-42857: index provider-call chains by run_id.
+        91  # TASK-42130: replacement lineage decided from stored sequences.
     )
     _SCHEMA_NAME = "rag_char_chat_schema"  # Used for the db_schema_version table
     _ALLOWED_CONVERSATION_STATES = ("in-progress", "resolved", "backlog", "non-viable")
@@ -8143,6 +8143,12 @@ DELETE FROM keywords
                 f"{type(exc).__name__}"
             ) from exc
 
+    def _migrate_from_v90_to_v91(self, conn: sqlite3.Connection) -> None:
+        """Decide trace replacement lineage from stored sequences, not a chain walk."""
+        self._require_migration_entry_version(conn, 90, "V90→V91")
+        from tldw_chatbook.DB.chachanotes_sql_steps import run_sql_version_step  # migration-only; off the boot import path
+        run_sql_version_step(self, conn, 90, Path(__file__).parent / "migrations" / "chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql")
+
     def _migrate_from_v89_to_v90(self, conn: sqlite3.Connection) -> None:
         """Index provider-call chains by run_id (TASK-42857)."""
         self._require_migration_entry_version(conn, 89, "V89→V90")
@@ -8735,6 +8741,7 @@ DELETE FROM keywords
                     87: self._migrate_from_v87_to_v88,
                     88: self._migrate_from_v88_to_v89,
                     89: self._migrate_from_v89_to_v90,
+                    90: self._migrate_from_v90_to_v91,
                 }
 
                 if current_db_version == 0:

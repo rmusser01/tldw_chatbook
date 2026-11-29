@@ -484,9 +484,9 @@ def test_legacy_native76_upgrade_preserves_exact_receipts(
 ):
     path = tmp_path / "legacy.sqlite"
     before = _legacy_native76(path, dictionary=dictionary, subscriptions=subscriptions)
-    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V90_SCHEMAS
+    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V91_SCHEMAS
     from tldw_chatbook.DB.recovery_operations import (
-        _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS,
+        _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS,
     )
 
     # The current lineage lists the two repaired-77 catalogs, then the two
@@ -496,9 +496,9 @@ def test_legacy_native76_upgrade_preserves_exact_receipts(
     catalog = tuple(
         (sql,)
         for sql in (
-            _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS[2 * native]
+            _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS[2 * native]
             if subscriptions
-            else CHACHANOTES_V90_SCHEMAS[native]
+            else CHACHANOTES_V91_SCHEMAS[native]
         )
     )
     for _ in range(2):
@@ -576,12 +576,12 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
 ):
     import hashlib
     from tldw_chatbook.DB.recovery_core_schema import (
-        CHACHANOTES_V90_SCHEMAS,
+        CHACHANOTES_V91_SCHEMAS,
         _CHAT_DICTIONARIES_INITIAL_TRIGGER,
         _CHAT_DICTIONARIES_UPDATED_TRIGGER,
     )
     from tldw_chatbook.DB.recovery_operations import (
-        _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS,
+        _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS,
     )
 
     path = tmp_path / "capture.sqlite"
@@ -605,9 +605,9 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
         # A fresh shared file pairs the current primary catalog with the
         # Subscriptions catalog that has idx_subscriptions_source (task-34399).
         expected = (
-            _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS[1]
+            _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS[1]
             if subscriptions
-            else CHACHANOTES_V90_SCHEMAS[0]
+            else CHACHANOTES_V91_SCHEMAS[0]
         )
         if dictionary:
             expected = tuple(
