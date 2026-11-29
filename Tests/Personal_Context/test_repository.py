@@ -4,6 +4,8 @@ import hashlib
 import os
 import re
 import sqlite3
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -1566,6 +1568,44 @@ def _bootstrap_status(db_path, backend):
     return bootstrap_personal_context_service(
         db_path=db_path, key_protector=KeyringProfileKeyProtector(backend)
     ).status()
+
+
+@pytest.mark.parametrize("reason", [None, "personal_context_key_not_in_backup"])
+def test_null_keyring_bootstrap_does_not_load_installed_sqlite_catalogs(
+    tmp_path, record_factory, reason
+) -> None:
+    db_path = tmp_path / "personal-context.db"
+    if reason:
+        _profile(db_path, SecureKeyring(), record_factory)
+        _set_stored_account(db_path, "recovery:setup_required:" + reason)
+    before = db_path.read_bytes() if reason else None
+    script = """
+import sys
+from pathlib import Path
+
+from tldw_chatbook.Personal_Context.bootstrap import bootstrap_personal_context_service
+
+db_path = Path(sys.argv[1])
+status = bootstrap_personal_context_service(db_path=db_path).status()
+assert status.locked and status.reason_code == sys.argv[2], status
+assert status.profile_present is db_path.exists(), status
+assert "tldw_chatbook.DB.recovery_operations" not in sys.modules, "installed recovery catalogs loaded"
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(db_path), reason or "profile_locked"],
+        cwd=Path(__file__).resolve().parents[2],
+        env={
+            **os.environ,
+            "HOME": str(tmp_path),
+            "USERPROFILE": str(tmp_path),
+            "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (db_path.read_bytes() if db_path.exists() else None) == before
 
 
 @pytest.mark.parametrize(
