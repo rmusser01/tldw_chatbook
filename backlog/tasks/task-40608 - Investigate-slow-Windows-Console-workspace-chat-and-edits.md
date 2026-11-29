@@ -312,6 +312,8 @@ This file and the plan [`2026-11-20-task-40608-console-check-once-redesign.md`](
 
 - 2026-11-29: the branch was rebased onto `dev` `f25b733e25` after a conflict in the UI-ready module snapshot (both sides had refreshed it; the list is `dev`'s plus this branch's three modules, 1,042). CI on the head before the rebase had failed two UI tests this branch had not edited. One is `dev`'s file-note restore, which shows the restored file before its bytes are written; it is not fixed here. The other is the Console send-window reflow test, whose record could start before its own draft load had settled on a slow machine; the test now waits for that (`_draft_load_settled`), and its measured window is unchanged. Evidence, counts and what was not established are in ADR-126's 2026-11-29 note.
 
+- 2026-11-29, later: on the rebased head the required check failed once through a UI shard that ran out of its 20 minutes with no failing test (green on a re-run), and the Windows qualification job failed two tests that do not depend on this branch. Both are corrected here, in the tests: pull request #3822's change to the Tool Pack start-up test, unaltered, and the hook-close test's allowance, which is now the engine's own bound. Rebased onto `dev` `3b7af8cd64` without conflict. ADR-126's 2026-11-29 note has the figures.
+
 **Files.** The pull request's description lists them by commit.
 
 <!-- SECTION:NOTES:END -->
