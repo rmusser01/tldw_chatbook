@@ -9,7 +9,8 @@ ran a SECOND full ``find_content_matches`` and rebuilt the whole Rich
 line's highlight from ``reverse`` to ``reverse bold``.
 
 The probes below count the document passes at ``find_content_matches``
-(imported by both the media controller and the content widget) and pin the
+(in its three importers: the media controller, the content widget and the
+viewer) and pin the
 mounted ``Static``'s renderable OBJECT IDENTITY across clicks, which is
 what "patched, not rebuilt" actually means. No wall-clock thresholds are
 asserted (the 15457 probe rule); the multi-megabyte probe prints its
@@ -28,6 +29,7 @@ from textual.widgets import Button, Input, Markdown, Static
 
 import tldw_chatbook.UI.Library_Modules.library_media_controller as library_media_controller_module
 import tldw_chatbook.Widgets.Library.library_media_content as media_content_module
+import tldw_chatbook.Widgets.Library.library_media_viewer as media_viewer_module
 from Tests.UI.test_library_media_reader_flow import (
     _flow_app,
     _row_identity,
@@ -85,12 +87,14 @@ def _document(lines: int = 400) -> str:
 def _count_document_passes():
     """Count every O(document) pass the match-navigation path can take.
 
-    Two seams, both module globals (never ``@on`` handlers, so class-free
+    Three seams, all module globals (never ``@on`` handlers, so class-free
     monkeypatching is dispatch-safe), counted apart so a caller can show
     each wrap is live (``_assert_wraps_live``):
 
     * ``find_content_matches`` as the media controller imported it,
-    * ``find_content_matches`` as the content widget imported it.
+    * ``find_content_matches`` as the content widget imported it,
+    * ``find_content_matches`` as the viewer imported it (the Find bar's own
+      scan when it mounts, and a Reader recompose).
 
     The content widget's renderable and highlight-plan builders were deleted
     by TASK-22500 (the virtualized view styles per row instead of rebuilding
@@ -98,7 +102,7 @@ def _count_document_passes():
     ``AttributeError`` (TASK-41765): a wrap that silently wrapped nothing
     would read like coverage.
     """
-    counts = {"controller": 0, "widget": 0}
+    counts = {"controller": 0, "widget": 0, "viewer": 0}
     originals: list[tuple[object, str, object]] = []
 
     def _wrap(module: object, name: str, key: str) -> None:
@@ -114,6 +118,7 @@ def _count_document_passes():
     try:
         _wrap(library_media_controller_module, "find_content_matches", "controller")
         _wrap(media_content_module, "find_content_matches", "widget")
+        _wrap(media_viewer_module, "find_content_matches", "viewer")
         yield counts
     finally:
         for module, name, original in originals:

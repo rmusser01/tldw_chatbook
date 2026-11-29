@@ -41,6 +41,8 @@ Two Media tests can pass even when their patch never takes effect.
 
 ## Implementation Plan
 
+(Written with the notes, after the work; the rules ask for it before.)
+
 1. Queued-grip test: record each run of the patched reset and assert at least one before the landing assertions.
 2. t22209: let `_wrap` raise on a missing name, count the two seams apart, and submit the query inside the counted block so each wrap is seen to run before the zero-per-click assertions.
 3. Show both red with their patch inert, and green as committed.
@@ -49,7 +51,7 @@ Two Media tests can pass even when their patch never takes effect.
 
 Both tests now fail when their patch does nothing.
 
-- **Queued-grip test.** `reset_then_park_on_grip` records its run, and the test asserts the record before its landing checks. The census entry is unchanged, so it stays on its lane.
+- **Queued-grip test.** `reset_then_park_on_grip` records its run, and the test asserts the record between its two landing checks. The census entry is unchanged, so it stays on its lane.
 - **t22209.** `_wrap` uses a plain `getattr`, so a missing name raises `AttributeError`; the two wraps sit inside the `try`, so a failed second wrap still restores the first. The counts are kept per seam (`controller`, `widget`; the dead `renderable` and `plan` keys are gone), the query is submitted inside the counted block, and `_assert_wraps_live` requires each wrapped scan to have run by then. The zero-per-click counts are differences, so the submit's own passes do not change them.
 
 **Evidence** (macOS, `run.sh`, `-n 4`, load 17-24; the two t22209 tests carry TASK-41772's marker, which is the next commit):
@@ -58,6 +60,7 @@ Both tests now fail when their patch does nothing.
 - a missing name in `_wrap`: red on `AttributeError: ... has no attribute 'find_content_matches_gone'`, both tests;
 - a wrap on a module the product does not call through: red on "A wrapped scan never ran: {'controller': 1, 'widget': 0}.", both tests.
 
-**Not changed.** `Widgets/Library/library_media_viewer.py` also imports `find_content_matches` (`:37`, used at `:760`, `:1276`, `:1467`), and t22209 does not wrap that import. It is reported as a follow-up.
+**Third seam (review 1, 2026-11-29).** `Widgets/Library/library_media_viewer.py` also imports `find_content_matches` (`:37`, used at `:760`, `:1276`, `:1467`). t22209 now wraps it too, and `_assert_wraps_live` requires it: the Find bar's mount runs it on a submitted query. The zero-per-click counts did not change. With the viewer's import renamed (temporary edit) both tests go red on `AttributeError: ... has no attribute 'find_content_matches'`.
+
 
 Files: `Tests/UI/test_library_media_side_by_side.py`, `Tests/UI/test_library_media_reader_match_nav_t22209.py`.
