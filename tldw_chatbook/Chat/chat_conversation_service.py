@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import sys
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -528,7 +529,17 @@ class ChatConversationService:
     def delete_conversation(
         self, conversation_id: str, *, expected_version: int
     ) -> bool:
-        return bool(self.db.soft_delete_conversation(conversation_id, expected_version))
+        deleted = bool(
+            self.db.soft_delete_conversation(conversation_id, expected_version)
+        )
+        if deleted:
+            # The trace credential filter remembers outputs that are
+            # conversation text (TASK-40608). Looked up, not imported: a
+            # filter that was never loaded remembers nothing.
+            redaction = sys.modules.get("tldw_chatbook.Chat.console_trace_redaction")
+            if redaction is not None:
+                redaction.forget_sanitized_text()
+        return deleted
 
     def restore_conversation(
         self, conversation_id: str, *, expected_version: int

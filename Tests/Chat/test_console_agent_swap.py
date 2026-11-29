@@ -132,6 +132,32 @@ def test_close_session_tombstones_scratch_before_store_removal(tmp_path):
     assert scratch_spaces.wait_for_cleanup(timeout_seconds=2.0)
 
 
+def test_closing_a_session_drops_the_remembered_trace_text(tmp_path):
+    """TASK-40608: the credential filter's remembered outputs go with the session.
+
+    For a string the filter changes it remembers its own output, which is
+    conversation text with the credentials replaced. Nothing cleared it, so a
+    closed conversation's text stayed in memory for the life of the app.
+    """
+    from tldw_chatbook.Chat import console_trace_redaction as redaction
+
+    store = ConsoleChatStore()
+    session = store.create_session()
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=_Gateway([]),
+        scratch_spaces=ConsoleScratchSpaceManager(temp_parent=tmp_path),
+    )
+    redaction.forget_sanitized_text()
+    text = "see https://example.com/path?token=abc for the notes of this session. " * 3
+    assert redaction.CredentialSanitizer()._sanitize_text(text) != text
+    assert redaction._sanitized_text, "the control: an output was remembered"
+
+    close_controller_session(controller, session.id)
+
+    assert not redaction._sanitized_text and not redaction._sanitized_short_text
+
+
 @pytest.fixture(autouse=True)
 def _disable_project_instructions_for_legacy_agent_swap_tests(monkeypatch):
     """Keep pre-AGENTS agent-loop fixtures focused on their original boundary."""

@@ -611,9 +611,11 @@ def _restore_folder_pins() -> None:
 
 
 #: Called (off the coordinator lock) when a local pause begins, so owners of
-#: idle helpers outside storage can end them before backup or restore work
-#: starts (TASK-40608: the spare workspace tool worker). A listener must not
-#: take storage and must not raise; a failure is ignored, the pause proceeds.
+#: idle helpers and remembered text outside storage can end or drop them
+#: before backup or restore work starts (TASK-40608: the spare workspace tool
+#: worker; the trace credential filter's remembered outputs). A listener must
+#: not take storage and must not raise; a failure is ignored, the pause
+#: proceeds.
 _pause_listeners: list = []
 
 

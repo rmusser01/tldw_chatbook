@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import sys
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
@@ -590,10 +591,14 @@ def apply_frozen_pii_masks(
 #: Sanitized strings by content digest (TASK-40608). Every provider request
 #: re-sanitizes the whole conversation and tool list, twice, and all but the
 #: newest strings are the ones the previous request already sanitized: 0.47
-#: CPU-seconds in a four-request turn, growing with the conversation. An entry
-#: holds no input text: the key is a keyed-scope BLAKE2b-256 digest, the value
-#: is ``None`` for a string the filter left unchanged and otherwise the
-#: filter's own output, which is what traces store.
+#: CPU-seconds in a four-request turn, growing with the conversation. The key
+#: is a keyed-scope BLAKE2b-256 digest, never text. The value is ``None`` for
+#: a string the filter left unchanged. For a string it changed, the value is
+#: the filter's own output: the input with its credentials replaced, which is
+#: what traces store, and which is still conversation text. Those outputs are
+#: therefore bounded in size as well as in number (``_SANITIZED_TEXT_CHARS_MAX``,
+#: ``_SANITIZED_RESULT_CHARS_MAX``) and dropped when the text they came from
+#: goes away (``forget_sanitized_text``).
 #:
 #: Each entry also names the projection function that computed it, and is used
 #: only by a caller holding that same function. The version string alone is
@@ -603,19 +608,30 @@ def apply_frozen_pii_masks(
 #: trace does exactly that; it kept a bare key unmasked before this rule).
 _SANITIZED_TEXT_MAX = 8192
 _SANITIZED_TEXT_MIN_LENGTH = 48
+#: Code points of changed outputs the long table may hold in all (the oldest
+#: entries go first), and the longest single output it remembers; a longer
+#: one is filtered again on every request.
+_SANITIZED_TEXT_CHARS_MAX = 4_000_000
+_SANITIZED_RESULT_CHARS_MAX = 262_144
 _sanitized_text: OrderedDict[bytes, tuple[object, str | None]] = OrderedDict()
+#: Code points of the outputs now held in ``_sanitized_text``.
+_sanitized_text_chars = 0
 #: Strings shorter than ``_SANITIZED_TEXT_MIN_LENGTH``, in a table of their own
 #: (TASK-40608, measured 2026-11-26). They were left out as cheap and never
 #: repeated. A provider request's tool list is thousands of them (schema keys
 #: and one-word values), filtered again for every request: 22,101 short strings
 #: in a six-request turn at about 13 microseconds each, against about 2 to find
 #: a remembered answer. Their own table, because a response stream's one-off
-#: chunks must never push out the long strings above. Same rules for an entry:
-#: a digest key and the filter's output, never the text.
+#: chunks must never push out the long strings above. Same rules for an entry.
+#: Its outputs come from inputs under 48 code points, so the entry limit
+#: bounds its size too.
 _SANITIZED_SHORT_TEXT_MAX = 4096
 _sanitized_short_text: OrderedDict[bytes, tuple[object, str | None]] = OrderedDict()
 _sanitized_text_lock = threading.Lock()
 _MISSING = object()
+#: Whether ``forget_sanitized_text`` is registered to run when storage pauses.
+_forgetting_on_pause = False
+_STORAGE_ADMISSION = "tldw_chatbook.Backup_Recovery.storage_admission"
 
 
 def _text_digest(scope: bytes, value: str) -> bytes:
@@ -634,22 +650,66 @@ def _remembered(key: bytes, projection: object, *, short: bool = False) -> objec
         return found[1]
 
 
+def _forget_on_pause() -> None:
+    """Register the clear with a storage pause, once the storage layer is loaded.
+
+    A backup or restore may replace the conversations the remembered outputs
+    came from. Looked up, never imported: without the storage layer in the
+    process there is no pause to hear about.
+    """
+    global _forgetting_on_pause
+    storage = sys.modules.get(_STORAGE_ADMISSION)
+    if storage is None:
+        return
+    with _sanitized_text_lock:
+        if not _forgetting_on_pause:
+            storage._pause_listeners.append(forget_sanitized_text)
+            _forgetting_on_pause = True
+
+
 def _remember(
     key: bytes, projection: object, result: str | None, *, short: bool = False
 ) -> None:
+    global _sanitized_text_chars
+    if result is not None and len(result) > _SANITIZED_RESULT_CHARS_MAX:
+        return
+    if not _forgetting_on_pause:
+        _forget_on_pause()
     table = _sanitized_short_text if short else _sanitized_text
     with _sanitized_text_lock:
+        previous = table.pop(key, None)
         table[key] = (projection, result)
-        limit = _SANITIZED_SHORT_TEXT_MAX if short else _SANITIZED_TEXT_MAX
-        while len(table) > limit:
-            table.popitem(last=False)
+        if short:
+            while len(table) > _SANITIZED_SHORT_TEXT_MAX:
+                table.popitem(last=False)
+            return
+        if previous is not None and previous[1] is not None:
+            _sanitized_text_chars -= len(previous[1])
+        if result is not None:
+            _sanitized_text_chars += len(result)
+        while table and (
+            len(table) > _SANITIZED_TEXT_MAX
+            or _sanitized_text_chars > _SANITIZED_TEXT_CHARS_MAX
+        ):
+            _, (_, dropped) = table.popitem(last=False)
+            if dropped is not None:
+                _sanitized_text_chars -= len(dropped)
 
 
 def forget_sanitized_text() -> None:
-    """Drop every remembered result (tests that replace a projection)."""
+    """Drop every remembered result.
+
+    Called when a Console session is closed, when a conversation is deleted
+    and when storage pauses for a backup or restore: a remembered output is
+    conversation text with its credentials replaced, and must not outlive the
+    conversation it came from. Tests that replace a projection call it too.
+    The only cost is filtering the next request's strings once more.
+    """
+    global _sanitized_text_chars
     with _sanitized_text_lock:
         _sanitized_text.clear()
         _sanitized_short_text.clear()
+        _sanitized_text_chars = 0
 
 
 class CredentialSanitizer:
@@ -710,11 +770,13 @@ class CredentialSanitizer:
         # One digest key per (version, known values, with or without known
         # values): results are only shared between sanitizers that would
         # compute the same thing, and the known values are not kept in a key.
+        # Each part is length-prefixed, so no two lists of values spell the
+        # same scope (("ab", "cd") against a single value with a separator).
         scope = hashlib.blake2b(digest_size=32)
-        scope.update(version.encode("utf-8"))
-        for credential in filtered_credentials:
-            scope.update(b"\x00")
-            scope.update(credential.encode("utf-8", "surrogatepass"))
+        for part in (version, *filtered_credentials):
+            encoded = part.encode("utf-8", "surrogatepass")
+            scope.update(len(encoded).to_bytes(8, "big"))
+            scope.update(encoded)
         without_known = hashlib.blake2b(
             b"text:" + version.encode("utf-8"), digest_size=32
         ).digest()
@@ -845,11 +907,14 @@ class CredentialSanitizer:
     def _credential_key(key: str) -> bool:
         if "://" in key:
             return False
+        # Mapping keys are mostly one word: they go to the short table, by the
+        # same length rule as text, and never push a long string out.
+        short = len(key) < _SANITIZED_TEXT_MIN_LENGTH
         digest = _text_digest(_CREDENTIAL_KEY_SCOPE, key)
-        found = _remembered(digest, None)
+        found = _remembered(digest, None, short=short)
         if found is _MISSING:
             found = "key" if CredentialSanitizer._is_credential_key(key) else None
-            _remember(digest, None, found)
+            _remember(digest, None, found, short=short)
         return found is not None
 
     @staticmethod
