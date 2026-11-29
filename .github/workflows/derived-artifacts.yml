@@ -1313,8 +1313,8 @@ jobs:
       # CI runs took 1.40-1.46x such a container, so about 13-14 min a job with
       # setup. Re-measured on ubuntu:24.04 (umask 022) at head a9485c264c with
       # the tests of review round 2 and the Automatic Library round
-      # (TASK-33621.70/.83): 740 passed in 567.6 s. Round 3 added four mounted
-      # tests.
+      # (TASK-33621.70/.83): 740 passed in 567.6 s. Rounds 3 and 4 added six
+      # mounted tests.
       - name: Run the sandboxed Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'sandboxed' }}
         run: |
@@ -1378,8 +1378,9 @@ jobs:
       # step's flags, serial: 241 passed in 521.2 s (the file 440.7 s of it;
       # alone, 182 passed in 524.0 s), so about 10.5-13 min a job on CI.
       # TASK-33621.6 (round 29, 2026-11-28): the file's Retry tests (39, 199 s
-      # serially on macOS at load 5-10; two more since). On ubuntu:24.04 (4
-      # CPUs, python 3.12.3) this step took 777.6 s with them at head 6b1db25074
+      # serially on macOS at load 5-10; two more since, and the 17 of review
+      # round 4, about 50 s there at load 10-14, not in the Linux times). On
+      # ubuntu:24.04 (4 CPUs, python 3.12.3) this step took 777.6 s with them at head 6b1db25074
       # and 695.3 s at a9485c264c: 276 and 278 passed. The four red were
       # registered-root tests, red for the container, not the step: first its
       # umask 002, then its overlay filesystem (operation_not_qualified); with

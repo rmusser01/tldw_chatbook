@@ -113,8 +113,10 @@ or has no text), is not searched for on a retry either.
 With capture on, a **Retry anyway** is not recorded in the trace yet, so later
 messages can stop at the trace card. In a chat with project instructions
 (`AGENTS.md`) every later message stops. In a chat without them, only the next
-one does, and only when the first request carried Automatic Library evidence.
-**Send without capture** sends a stopped message.
+one does, and only when the first request carried Automatic Library evidence, or
+the interrupted reply had already used a tool. **Send without capture** sends a
+stopped message. Regenerate the latest reply with capture on and later messages
+are captured again.
 
 While Chatbook still holds a request that was accepted but never sent (until you
 close the chat or restart), **Retry response** stays enabled whatever the message
