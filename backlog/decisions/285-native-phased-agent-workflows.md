@@ -271,9 +271,25 @@ Native workflow execution requires the presently qualified POSIX process-group
 custody capability. One metadata-only qualification predicate governs native hook
 attachment and the process-local phase authority factory, which refuses before
 phase acceptance or attributable work on unqualified platforms. Enabling the
-workflow setting cannot bypass this boundary. Ordinary Windows hooks retain their
+workflow setting cannot bypass this boundary. ~~Ordinary Windows hooks retain their
 existing granted execution path and its limits, without new native custody or an
-invented cleanup guarantee; passive workflow storage/history remains portable.
+invented cleanup guarantee;~~ (superseded 2026-11-29, see the amendment below)
+passive workflow storage/history remains portable.
+
+**Amendment, owner decision 2026-11-29 (TASK-43190).** Legacy run hooks do not
+run on unqualified platforms, including Windows. The app's published Console
+runtime attaches native legacy-hook custody on every platform (since 39231aac3e,
+2026-11-07, which replaced the qualification condition on attachment without
+recording a reason), and custody refuses to launch without POSIX process groups:
+`PreToolUse` fails closed, so every tool call is refused while one is configured
+and approved, and other events skip their hooks. Asked on 2026-11-29 whether to
+restore the sentence struck above or keep the refusal, and told that this
+sentence and the 2026-11-04 D2B1 review's finding I1 both called the refusal a
+regression, the owner chose to keep the refusal: without process groups there is
+no proof that a hook's processes are gone, and the app does not start what it
+cannot prove it stopped. This is a platform capability boundary, not a setting;
+it gives up Windows hooks rather than weakening cleanup proof. The refusal reaches
+the user only as a `run-hooks` log warning and the tool-call refusal text.
 Future public planning, Start and Resume must use the same qualification before
 billable preparation or acceptance. Task 9 will surface the refusal reason. This
 is a platform capability boundary, not a new user setting or permission grant.
