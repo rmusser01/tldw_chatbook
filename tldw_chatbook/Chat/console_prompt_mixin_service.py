@@ -693,20 +693,20 @@ class ConsolePromptMixinService:
         ``accepted`` it reopens as a reply still waiting for dispatch. Best
         effort: the turn is refused either way.
         """
+        from functools import partial
+
         from loguru import logger
 
         repository = getattr(self.persistence, "console_dispatch_repository", None)
         retire = getattr(repository, "retire_pending_reply_checkpoint", None)
-
-        def discard() -> None:
-            # TASK-33621.195: its never-dispatched owner goes first, or the
-            # tombstoned row would reopen as quarantined ownership.
-            if callable(retire):
-                retire(message_id)
-            self.persistence.delete_message_subtree(message_id=message_id)
-
         try:
-            await self._run_owned_save(discard)
+            if callable(retire):
+                # TASK-33621.195: its never-dispatched owner goes first, or the
+                # tombstoned row would reopen as quarantined ownership.
+                await self._run_owned_save(partial(retire, message_id))
+            await self._run_owned_save(
+                partial(self.persistence.delete_message_subtree, message_id=message_id)
+            )
         except Exception:  # noqa: BLE001 - best effort; the turn is refused anyway.
             logger.warning("Console refused reply row could not be discarded")
 
