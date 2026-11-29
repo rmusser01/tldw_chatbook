@@ -165,6 +165,47 @@ def test_file_notes_checks_live_body_before_changed_message(state, body, blocked
     assert owner._editor_widget.text == body
 
 
+@pytest.mark.parametrize(
+    "state,text,answer",
+    [
+        ("idle", "", ()),
+        ("idle", "typed", (("File Notes", "needs-user-save-discard"),)),
+        ("conflict", "", (("File Notes", "needs-user-save-discard"),)),
+        ("error", "", (("File Notes", "needs-user-save-discard"),)),
+        ("saving", "", (("File Notes", "needs-user-save-discard"),)),
+        ("paused", "", (("Editor", "unknown-editor-state"),)),
+    ],
+)
+def test_file_notes_without_an_open_file(state, text, answer):
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
+
+    owner = object.__new__(LibraryFileNotesWorkspace)
+    owner._save_state = state
+    owner._opened = None
+    owner._editor_widget = TextArea(text)
+    issues = probe_unsaved_editors(editors=(owner,))
+    assert tuple((i.label, i.reason) for i in issues) == answer
+
+
+@pytest.mark.parametrize("busy,dirty", [(True, True), (True, False), (False, True)])
+def test_library_names_a_prompt_mutation_before_a_dirty_note(busy, dirty):
+    """A mutation in flight is unknown under its own label, as it was."""
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
+    from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+
+    screen = LibraryScreen(SimpleNamespace(app_config={}, file_notes_session_owner=None))
+    screen._library_note_session = SimpleNamespace(
+        snapshot=SimpleNamespace(dirty=dirty, saving=False, in_conflict=False)
+    )
+    screen._prompts_state.mutation_in_flight = busy
+    issues = probe_unsaved_editors(editors=(screen,))
+    assert [(i.label, i.reason) for i in issues] == [
+        ("Library prompts", "unknown-editor-state")
+        if busy
+        else ("Database Notes", "needs-user-save-discard")
+    ]
+
+
 @pytest.mark.parametrize("location", ["clean", "visible", "transition", "pending"])
 def test_console_transition_and_send_stashes_are_not_reconciled(location):
     from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors

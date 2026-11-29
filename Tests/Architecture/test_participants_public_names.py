@@ -315,6 +315,7 @@ def test_registration_table_is_built_once_not_per_connection_access(tmp_path):
 PROBED_OWNERS = {
     "ChatScreen": ("UI/Screens/chat_screen.py", "ChatScreen"),
     "SettingsScreen": ("UI/Screens/settings_screen.py", "SettingsScreen"),
+    "LibraryScreen": ("UI/Screens/library_screen.py", "LibraryScreen"),
 }
 
 

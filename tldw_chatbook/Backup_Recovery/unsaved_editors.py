@@ -387,7 +387,7 @@ def _library_snapshot(state) -> None:
 
             if (
                 value is not None
-                and LibraryScreen._restore_library_continue_receipt(value) != value
+                and LibraryScreen.restore_library_continue_receipt(value) != value
             ):
                 raise TypeError("unknown retained Library continuation")
         elif key == "conversation_archive_scope":
@@ -561,13 +561,9 @@ def _editor(owner: object) -> list[UnsavedEditor]:
     elif _exact(owner, "Widgets.Console.console_composer_bar", "ConsoleComposerBar"):
         label, dirty = "Console composer", _text(owner.draft_text())
     elif _exact(owner, "UI.Screens.library_screen", "LibraryScreen"):
-        label = "Database Notes"
-        snapshot = owner._library_note_session.snapshot
-        if snapshot is not None:
-            dirty = snapshot.dirty or snapshot.saving or snapshot.in_conflict
-        # Library also owns prompt/recipe authoring. That editor has no installed
-        # read-only dirty baseline here, so an active authoring canvas refuses.
-        if owner._prompts_state.mutation_in_flight:
+        label, dirty = "Database Notes", owner.has_unsaved_editor_state()
+        if dirty is None:
+            # Prompt/recipe authoring has no read-only dirty baseline.
             return [UnsavedEditor("Library prompts", "unknown-editor-state")]
     elif _exact(owner, "Widgets.Library.library_notes_canvas", "LibraryNotesCanvas") or _exact(
         owner, "Widgets.Library.library_note_work_pane", "LibraryNoteWorkPane"
@@ -593,21 +589,7 @@ def _editor(owner: object) -> list[UnsavedEditor]:
         "Widgets.Library.library_file_notes_workspace",
         "LibraryFileNotesWorkspace",
     ):
-        label = "File Notes"
-        if owner.save_state not in {
-            "idle",
-            "dirty",
-            "saving",
-            "saved",
-            "conflict",
-            "error",
-        }:
-            raise TypeError("unknown file notes state")
-        dirty = owner.save_state in {"dirty", "saving", "conflict", "error"}
-        if owner._opened is not None:
-            dirty = owner._editor_widget.text != owner._opened.body or dirty
-        else:
-            dirty = _text(owner._editor_widget.text) or dirty
+        label, dirty = "File Notes", owner.has_unsaved_editor_state()
     elif _exact(owner, "UI.Evals.bench_editor", "BenchEditor") or _exact(
         owner, "UI.Evals.character_bench_editor", "CharacterBenchEditor"
     ):
