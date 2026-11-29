@@ -582,6 +582,28 @@ async def test_controller_bridge_turn_child_write_visible_confirmation(
 async def test_controller_previews_match_live_worktree_schemas(
     work, monkeypatch, surface, inbox_state, fleet_size, chat_create_hooks
 ):
+    await _assert_previews_match_send(
+        work, monkeypatch, surface, inbox_state, fleet_size, chat_create_hooks
+    )
+
+
+@pytest.mark.asyncio
+async def test_temporary_chat_previews_match_the_send(work, monkeypatch):
+    """A temporary chat's run opens its inbox after it plans (a fleet of one)."""
+    await _assert_previews_match_send(
+        work, monkeypatch, True, "unopened", 1, (True, True), temporary=True
+    )
+
+
+async def _assert_previews_match_send(
+    work,
+    monkeypatch,
+    surface,
+    inbox_state,
+    fleet_size,
+    chat_create_hooks,
+    temporary=False,
+):
     import asyncio
     from types import SimpleNamespace
 
@@ -658,7 +680,9 @@ async def test_controller_previews_match_live_worktree_schemas(
     store = persisted_console_store(
         db_path=Path(db.db_path_str).parent / "chat.db", workspace_registry=registry
     )
-    session = store.create_session(title="Child confirmation", workspace_id="workspace")
+    session = store.create_session(
+        title="Child confirmation", workspace_id="workspace", ephemeral=temporary
+    )
     binding = WorkspaceRuntimeBinding(
         workspace_id="workspace",
         binding_id="binding",

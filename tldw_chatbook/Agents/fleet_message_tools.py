@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from pydantic import (
@@ -27,6 +27,7 @@ from .agent_models import (
 )
 
 if TYPE_CHECKING:
+    from .agent_models import AgentConfig
     from .fleet_coordinator import PeerMessenger
     from .fleet_messages import MessageReader, MessageSender
 
@@ -65,6 +66,30 @@ READ_AGENT_MESSAGES_SCHEMA = ToolSchema(
     ),
     parameters={"type": "object", "properties": {}, "additionalProperties": False},
 )
+
+
+
+def takes_late_progress(
+    runtime_schemas: list, active_schemas: object, input_budget_tokens: int | None
+) -> bool:
+    """Whether a planned request still takes the progress tools.
+
+    A plain fallback was costed without schemas or progress guidance: it must
+    not turn back into a tool-bearing request.
+    """
+    return bool(runtime_schemas or active_schemas) and input_budget_tokens is None
+
+
+def offer_progress_reader(config: AgentConfig, runtime_schemas: list) -> AgentConfig:
+    """Add the reader and its instructions to a primary's request, once each."""
+    if READ_AGENT_MESSAGES_SCHEMA not in runtime_schemas:
+        runtime_schemas.append(READ_AGENT_MESSAGES_SCHEMA)
+    if READ_INSTRUCTIONS in config.system_prompt:
+        return config
+    return replace(
+        config, system_prompt=config.system_prompt + "\n\n" + READ_INSTRUCTIONS
+    )
+
 
 PEER_INSTRUCTIONS = (
     "Discover live siblings with list_peer_agents and send bounded findings with "

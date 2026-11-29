@@ -5551,10 +5551,11 @@ class AgentService:
             progress_inbox = self._message_inbox or (
                 fleet.message_inbox if fleet is not None else None
             )
-        # A plain fallback was costed without schemas or progress guidance.
-        # Do not silently turn it back into a tool-bearing request.
-        plan_has_tools = bool(runtime_schemas or active)
-        late_progress = plan_has_tools and schema_plan.schema_input_budget_tokens is None
+        from .fleet_message_tools import offer_progress_reader, takes_late_progress
+
+        late_progress = takes_late_progress(
+            runtime_schemas, active, schema_plan.schema_input_budget_tokens
+        )
         if progress_sender is not None and late_progress:
             from .fleet_message_tools import (
                 REPORT_TO_SUPERVISOR_SCHEMA,
@@ -5584,18 +5585,7 @@ class AgentService:
                     system_prompt=config.system_prompt + "\n\n" + PEER_INSTRUCTIONS,
                 )
         if progress_inbox is not None and late_progress:
-            from .fleet_message_tools import (
-                READ_AGENT_MESSAGES_SCHEMA,
-                READ_INSTRUCTIONS,
-            )
-
-            if READ_AGENT_MESSAGES_SCHEMA not in runtime_schemas:
-                runtime_schemas.append(READ_AGENT_MESSAGES_SCHEMA)
-            if READ_INSTRUCTIONS not in config.system_prompt:
-                config = dataclasses.replace(
-                    config,
-                    system_prompt=config.system_prompt + "\n\n" + READ_INSTRUCTIONS,
-                )
+            config = offer_progress_reader(config, runtime_schemas)
 
         # search_run_log (7th runtime tool): primary agent only, like
         # install_skill above -- a depth-1 child's max_subagents is always

@@ -3,7 +3,7 @@ id: TASK-41040
 title: "Console worktree-recovery preview tests are red on dev: the previewed tools no longer match the live request"
 status: Done
 created_date: 2026-11-15 02:03
-updated_date: 2026-11-29 08:51
+updated_date: 2026-11-29 10:24
 assignee: ['@claude']
 labels:
 - follow-up
@@ -50,12 +50,12 @@ If the product is wrong, the tool list the Console previews for a recovered work
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Every node of `Tests/UI/test_console_worktree_recovery.py` passes at `-n 4` (61 passed). The reds had five causes: three are product defects, two are the test's. Without a profile marker the file stops at RecoveryRequired (TASK-32908), so it now carries `bootstrap_profile`. With the marker alone the base was 45 failed, 16 passed.
+Every node of `Tests/UI/test_console_worktree_recovery.py` passes at `-n 4` (62 passed; 61 before the review added a node). The reds had five causes: three are product defects, two are the test's. Without a profile marker the file stops at RecoveryRequired (TASK-32908), so it now carries `bootstrap_profile`. With the marker alone the base was 45 failed, 16 passed.
 
 **Product defects**
 1. **An isolated child could not use a file tool** (both `test_controller_bridge_turn_child_write_visible_confirmation` params; the task filed them as a missing file). The live request path is wrong, since 11d71e5db5 (2026-11-02). It checks that the provider's per-alias handler maps are the ones captured at bind time, and counts them. Admitting a child's worktree adds that child's alias, so from then on every path tool on the provider, the child's and the parent's, was refused with "ordinary local handler source changed". The same function already handles child roots two lines later, for a bounded claim only. The check now leaves out the aliases the provider itself admitted for children. A swapped handler on a static alias is still refused, and the workflow check (which admits no child root) is unchanged.
 2. **The previews missed `fork_chat`/`new_chat` without view hooks.** The previews are wrong. 3176bebc22 (2026-10-03, ADR-219) made the live send pass both closures always: UI completion is an observer, and a remembered grant works with the view detached. The two previews still gated on the view hooks. With a Console view attached both sides agree, so no user saw this in the viewer.
-3. **The previews missed `read_agent_messages` on a saved chat with a fleet of one.** The previews are wrong. 7212692c8b (2026-09-29, ADR-199) binds a saved chat's durable inbox before the run plans. The previews looked only for an inbox that is already bound. They now ask whether the send will bind one (a send saves the chat first; a temporary chat needs one already bound), and still bind nothing.
+3. **The previews missed `read_agent_messages` on a saved chat with a fleet of one.** The previews are wrong. 7212692c8b (2026-09-29, ADR-199) binds a saved chat's durable inbox before the run plans. The previews looked only for an inbox that is already bound. They now ask whether the send will bind one (a send saves the chat first), and still bind nothing. A temporary chat's run plans without an inbox unless one is bound, opens it after planning, and then adds the reader to the request. The request preview now does that too, by asking the two predicates the run asks (`_run_opens_fleet`, `takes_late_progress`); the review found it missing. `test_temporary_chat_previews_match_the_send` was red on `request.tools` first, and is red again when the saved-chat condition drops `not ephemeral`.
 
 **Test faults**
 4. The 16 `queued` params (`assert 2 == 3`): the fixture filled a live queue on a chat that was never saved. Since 7212692c8b a saved chat's queue is bound from SQLite and never replaced by a live one, so the run was refused ("unavailable") before it planned. Production cannot reach that state: an ordinary send saves the chat first, and a temporary chat's Save copies its reports. The fixture now saves the chat and opens its saved queue.
@@ -72,5 +72,7 @@ The test's own expectation that the chat tools follow the hooks is replaced by A
 
 **Live check:** the app boots and the Console opens with a scratch profile, with no traceback in the log. A sub-agent's worktree and the send itself need a provider, so they were not driven.
 
-**Files:** `Agents/ordinary_tree.py`, `Chat/console_agent_bridge.py`, `Chat/console_chat_controller.py`, `Chat/console_personal_context.py`, `Chat/console_runtime.py` (note text only), the test files above, and three size rows (+9, -4, -1).
+**Files:** `Agents/ordinary_tree.py`, `Chat/console_agent_bridge.py`, `Chat/console_chat_controller.py`, `Chat/console_personal_context.py`, `Chat/console_runtime.py` (note text only), the test files above, `Agents/fleet_message_tools.py`, `Agents/agent_service.py` and `Chat/console_agent_preparation.py` (the shared predicates), and the size rows of the modules that changed size.
+
+**Lane.** The child-write test is in the UI census. The unit test and the rest of the file are on no pull-request lane.
 <!-- SECTION:NOTES:END -->

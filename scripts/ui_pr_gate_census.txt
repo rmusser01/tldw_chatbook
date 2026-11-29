@@ -4153,3 +4153,6 @@ Tests/UI/test_personas_expression_generate.py::test_character_save_reconciliatio
 Tests/UI/test_personas_expression_generate.py::test_character_save_fetch_failure_clears_handler_without_detached_reload
 Tests/UI/test_personas_expression_generate.py::test_generate_all_restores_missing_canonical_asset_and_direction
 Tests/UI/test_personas_expression_generate.py::test_provider_failure_notifies_once_without_private_detail
+# TASK-41040: an isolated child's file write through the real controller and bridge
+# (about 8 s for its two cases); nothing on a lane saw it broken for 27 days.
+Tests/UI/test_console_worktree_recovery.py::test_controller_bridge_turn_child_write_visible_confirmation

@@ -4676,6 +4676,11 @@ def _compose_first_request_catalog(
     return registry, allowed_tools, builtin_names, local_names, skill_names
 
 
+def _run_opens_fleet(schemas: Any, light_surface: bool) -> bool:
+    """Whether a run on this plan opens a fleet, and with it a progress inbox."""
+    return not light_surface and bool(schemas.runtime_schemas or schemas.active_schemas)
+
+
 def build_console_first_request_plan(
     *,
     shared_registry: ToolCatalogRegistry,
@@ -5996,6 +6001,9 @@ class ConsoleAgentBridge:
         runtime_definitions, fleet_max_live = _console_first_request_runtime_context(
             self._db, run_budget
         )
+        light_surface = self.light_surface_for(
+            turn_skill_bindings, session_id=session_id
+        )
         plan = build_console_first_request_plan(
             shared_registry=self._registry,
             shared_allowed_tools=self._allowed_tools,
@@ -6035,9 +6043,7 @@ class ConsoleAgentBridge:
             profile_context_service=profile_context_service,
             personal_context_snapshot=personal_context_snapshot,
             progress_inbox_exists=self._send_binds_progress_inbox(session_id, ephemeral),
-            light_surface=self.light_surface_for(
-                turn_skill_bindings, session_id=session_id
-            ),
+            light_surface=light_surface,
         )
         if plan.run_log.requested:
             # A disposable preview cannot bind a real run-log writer, so it
@@ -6055,11 +6061,24 @@ class ConsoleAgentBridge:
             chat_call=no_provider_call,
             run_log_request_plan=plan.run_log,
         )
+        from tldw_chatbook.Agents.fleet_message_tools import (
+            offer_progress_reader,
+            takes_late_progress,
+        )
+
+        config, runtime_schemas = plan.config, list(plan.schemas.runtime_schemas)
+        if _run_opens_fleet(plan.schemas, light_surface) and takes_late_progress(
+            runtime_schemas,
+            plan.schemas.active_schemas,
+            plan.schemas.schema_input_budget_tokens,
+        ):
+            # As the run itself: a temporary chat's inbox opens after it plans.
+            config = offer_progress_reader(config, runtime_schemas)
         request, snapshot = service.build_project_instruction_request(
             candidate=candidate,
-            config=plan.config,
+            config=config,
             api_endpoint=plan.api_endpoint,
-            runtime_schemas=list(plan.schemas.runtime_schemas),
+            runtime_schemas=runtime_schemas,
             messages=list(plan.messages),
             active_schemas=plan.schemas.active_schemas,
             input_budget_tokens=plan.schemas.schema_input_budget_tokens,
@@ -7473,7 +7492,9 @@ class ConsoleAgentBridge:
         """Whether a send's run plans with a progress inbox; binds nothing.
 
         A run on a saved chat binds its inbox before it plans (ADR-199), and a
-        send saves the chat first. A temporary chat needs one already bound.
+        send saves the chat first. A temporary chat's run plans with one only if
+        it is already bound: otherwise the run opens it after planning and adds
+        the reader to the request (``takes_late_progress``).
         """
         if session_id is None or self._store is None:
             return False
