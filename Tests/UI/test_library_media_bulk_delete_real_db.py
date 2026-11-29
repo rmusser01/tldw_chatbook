@@ -385,7 +385,7 @@ async def test_retry_paints_a_new_reason_every_time_the_refresh_fails(tmp_path):
                 # Not loading until the press is handled, too (TASK-41772).
                 await _wait_for_condition(
                     pilot,
-                    lambda: len(outages) == attempt and not controller.loading,
+                    lambda n=attempt: len(outages) == n and not controller.loading,
                     message="The failed retry never settled.",
                 )
                 await pilot.pause()
