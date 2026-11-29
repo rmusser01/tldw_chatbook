@@ -735,9 +735,11 @@ def test_every_cut_of_a_reply_reads_as_cut_short_and_no_whole_body_does() -> Non
 
     from tldw_chatbook.LLM_Calls.hosted_chat import _body_was_cut_short
 
-    unframed = Mock(headers=CaseInsensitiveDict({"Content-Type": "application/json"}))
-    framed = Mock(headers=CaseInsensitiveDict({"Content-Length": "9"}))
-    chunked = Mock(headers=CaseInsensitiveDict({"Transfer-Encoding": "chunked"}))
+    def response(**headers: str) -> Mock:
+        return Mock(headers=CaseInsensitiveDict(headers), raw=None)  # no wire count
+
+    unframed = response(**{"Content-Type": "application/json"})
+    chunked = response(**{"Transfer-Encoding": "chunked"})
     awkward = {
         "text": 'é😀 \\ "q" ሴ',
         "numbers": [-12.5e-3, 0, 17e+2],
@@ -752,8 +754,11 @@ def test_every_cut_of_a_reply_reads_as_cut_short_and_no_whole_body_does() -> Non
     for raw in replies:
         missed = [len(cut) for cut in _every_cut(raw) if not _body_was_cut_short(unframed, cut)]
         assert not missed, f"cuts at {missed[:5]} read as whole"
-        assert not _body_was_cut_short(framed, raw[: len(raw) // 2])
-        assert not _body_was_cut_short(chunked, raw[: len(raw) // 2])
+        half = raw[: len(raw) // 2]
+        framed = response(**{"Content-Length": str(len(half))})
+        assert not _body_was_cut_short(framed, half)  # all it declared arrived
+        assert _body_was_cut_short(response(**{"Content-Length": str(len(raw))}), half)
+        assert not _body_was_cut_short(chunked, half)
     for whole in [
         b"<html><body>Bad Gateway</body></html>",
         b"Bad Gateway",
@@ -767,6 +772,7 @@ def test_every_cut_of_a_reply_reads_as_cut_short_and_no_whole_body_does() -> Non
         b'\xef\xbb\xbf{"a": 1}',  # and so is one behind a BOM
     ]:
         assert not _body_was_cut_short(unframed, whole), whole
+    framed = response(**{"Content-Length": "9"})
     assert _body_was_cut_short(framed, b"")  # nothing arrived: cut off, framed or not
     assert _body_was_cut_short(framed, b" \r\n")
 
@@ -897,6 +903,101 @@ def test_a_cut_body_requests_cannot_decode_is_still_a_transient_failure(
 
     _assert_cut_off(caught.value)
     assert server.requests == 1
+
+
+# Item 4: urllib3 1.26 returns a body shorter than its Content-Length without
+# an error, so the framing is checked against the bytes that came over the
+# wire, not trusted to the transport.
+
+
+@pytest.fixture
+def unenforced_content_length(monkeypatch: pytest.MonkeyPatch) -> None:
+    """urllib3 1.26's default: a body shorter than its Content-Length reads
+    without an error. urllib3 2.x takes the same setting per request."""
+    from urllib3.connectionpool import HTTPConnectionPool
+
+    real_urlopen = HTTPConnectionPool.urlopen
+
+    def urlopen(self, *args, **kwargs):
+        kwargs.setdefault("enforce_content_length", False)
+        return real_urlopen(self, *args, **kwargs)
+
+    monkeypatch.setattr(HTTPConnectionPool, "urlopen", urlopen)
+
+
+def _gzip(raw: bytes) -> bytes:
+    import gzip
+
+    return gzip.compress(raw)
+
+
+#: Compresses far below its own length, so a length check on the decoded
+#: bytes would wrongly call a short gzip body whole.
+_PADDED_CUT = json.dumps({"pad": "a" * 20_000, "n": 1}).encode()[:-1]
+
+
+@pytest.mark.loopback_network
+@pytest.mark.usefixtures("unenforced_content_length")
+@pytest.mark.parametrize("kind", ["short-length", "gzip-short-length"])
+@pytest.mark.parametrize("provider", _WRAPPERS)
+def test_a_body_shorter_than_its_length_is_cut_off_even_if_the_transport_allows_it(
+    provider: str, kind: str
+) -> None:
+    """Item 4: with enforcement off the transport returns the short body, so
+    only the wire count against Content-Length shows that it was cut."""
+    reply = (
+        (_cut(provider, "half"), "short-length")
+        if kind == "short-length"
+        else (_gzip(_PADDED_CUT), "short-length", {"Content-Encoding": "gzip"})
+    )
+    with _body_server(reply) as (server, base_url):
+        with pytest.raises(ChatProviderError) as caught:
+            _send_to(provider, base_url)
+
+    _assert_cut_off(caught.value)
+    assert server.requests == 1
+
+
+@pytest.mark.loopback_network
+@pytest.mark.usefixtures("unenforced_content_length")
+@pytest.mark.parametrize("provider", _WRAPPERS)
+def test_a_gzip_body_that_arrived_whole_is_judged_by_its_wire_length(provider: str) -> None:
+    """Item 4: a gzip body as long as its Content-Length on the wire arrived
+    whole, though it decodes to short JSON, so it is unreadable."""
+    reply = (_gzip(_PADDED_CUT), "length", {"Content-Encoding": "gzip"})
+    with _body_server(reply) as (server, base_url):
+        with pytest.raises(ChatProviderError) as caught:
+            _send_to(provider, base_url)
+
+    _assert_unreadable_reply(caught.value, provider)
+    assert server.requests == 1
+
+
+def test_an_encoded_body_with_no_wire_count_is_judged_by_its_json() -> None:
+    """Item 4: without urllib3's ``tell()``, an encoded body's decoded length
+    says nothing about its Content-Length, so its JSON decides."""
+    from requests.structures import CaseInsensitiveDict
+
+    from tldw_chatbook.LLM_Calls.hosted_chat import _body_was_cut_short
+
+    headers = CaseInsensitiveDict({"Content-Length": "100", "Content-Encoding": "gzip"})
+    response = Mock(headers=headers, raw=None)
+
+    assert len(_PADDED_CUT) > 100
+    assert _body_was_cut_short(response, _PADDED_CUT)
+    assert not _body_was_cut_short(response, b'{"a": 1}x')
+
+
+@pytest.mark.loopback_network
+@pytest.mark.usefixtures("unenforced_content_length")
+def test_the_unenforced_transport_really_returns_a_short_body() -> None:
+    """The precondition of the two tests above: without it they would pass
+    on the transport's own IncompleteRead."""
+    with _body_server((b'{"a": 1', "short-length")) as (_server, base_url):
+        response = requests.post(f"{base_url}/chat/completions", json={}, timeout=10)
+
+    assert response.content == b'{"a": 1'
+    assert int(response.headers["Content-Length"]) > len(response.content)
 
 
 # F4: the class is terminal for retry, but switching provider is the one
