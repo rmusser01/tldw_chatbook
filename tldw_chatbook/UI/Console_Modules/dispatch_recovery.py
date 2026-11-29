@@ -12,7 +12,10 @@ from textual.css.query import NoMatches
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
-from tldw_chatbook.Chat.console_chat_models import ConsoleDispatchRecoveryState
+from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
+    ConsoleDispatchRecoveryState,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +44,18 @@ class ConsoleDispatchRecoveryPresentation:
 
 
 DISPATCH_RECOVERY_BUSY_COPY = "Working… actions are disabled until it finishes."
+#: TASK-34100.3.1 review r2 F4: what the panel draws for the model's
+#: Retry-response reason. The model copy ("one-shot prefill or transient
+#: evidence cannot be reconstructed exactly") stays the action's tooltip, as
+#: dev pins it, but drawn on every accepted panel it read as jargon, and it is
+#: false for an ordinary composer send, which staged nothing (TASK-33621.70).
+#: Same words as the delivery-unknown panel's reason, plus the way out.
+DISPATCH_RECOVERY_RETRY_RESPONSE_REASON = (
+    "Retry response: can't resend exactly. Discard, then Resend."
+)
+_PANEL_REASONS = {
+    CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON: DISPATCH_RECOVERY_RETRY_RESPONSE_REASON,
+}
 
 
 def derive_dispatch_recovery_presentation(
@@ -60,7 +75,7 @@ def derive_dispatch_recovery_presentation(
         if recovery.in_flight
         else " ".join(
             dict.fromkeys(
-                action.disabled_reason
+                _PANEL_REASONS.get(action.disabled_reason, action.disabled_reason)
                 for action in recovery.actions
                 if not action.enabled and action.disabled_reason
             )

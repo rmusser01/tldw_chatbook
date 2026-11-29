@@ -48,11 +48,16 @@ from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
     ConsoleDispatchRecoveryRegion,
 )
 
-#: The accepted owner's reason is dev's model copy, unchanged.
+#: The accepted owner's model reason is dev's copy, unchanged; it stays the
+#: button's tooltip.
 RETRY_RESPONSE_REASON = (
     "Retry response is unavailable because one-shot prefill or transient "
     "evidence cannot be reconstructed exactly."
 )
+#: What the accepted panel draws instead (review r2 F4): the model copy on
+#: every accepted panel was jargon, and false for an ordinary composer send
+#: (TASK-33621.70, live ``g04v6-v2o/16``).
+RETRY_RESPONSE_PANEL_REASON = "Retry response: can't resend exactly. Discard, then Resend."
 #: Plain words that fit on the buttons' row at 80 columns (review r1): the
 #: earlier "Retry anyway is unavailable because one-shot prefill or transient
 #: evidence cannot be reconstructed exactly." wrapped to three lines there and
@@ -145,7 +150,9 @@ async def test_a_panel_without_a_warning_says_why_on_its_warning_line(
     tmp_path,
 ) -> None:
     """An accepted turn's panel has no warning, so the reason takes that
-    line instead of the buttons' row, and it is back once an action ends."""
+    line instead of the buttons' row, and it is back once an action ends. It
+    is drawn in plain words with the way out; the button's tooltip keeps the
+    model's copy (review r2 F4)."""
     recovery = _relaunched_owner(tmp_path, started=False, reconstructable=False)
     intents: list = []
     host = _Host(recovery, intents)
@@ -153,10 +160,11 @@ async def test_a_panel_without_a_warning_says_why_on_its_warning_line(
         await pilot.pause()
         region = host.query_one(ConsoleDispatchRecoveryRegion)
         warning = region.query_one("#console-dispatch-recovery-warning", Static)
-        assert region.query_one(
-            "#console-dispatch-recovery-retry_response", Button
-        ).disabled
-        assert str(warning.render()) == RETRY_RESPONSE_REASON
+        retry = region.query_one("#console-dispatch-recovery-retry_response", Button)
+        assert retry.disabled
+        assert retry.tooltip == RETRY_RESPONSE_REASON
+        assert str(warning.render()) == RETRY_RESPONSE_PANEL_REASON
+        assert "one-shot prefill" not in " ".join(_texts(region))
         assert not region.query("#console-dispatch-recovery-reason")
 
         region.query_one("#console-dispatch-recovery-discard", Button).press()
@@ -164,7 +172,7 @@ async def test_a_panel_without_a_warning_says_why_on_its_warning_line(
         assert str(warning.render()) == "Discarding…"
         intents[0][3]()  # the outcome arrived
         await pilot.pause()
-        assert str(warning.render()) == RETRY_RESPONSE_REASON
+        assert str(warning.render()) == RETRY_RESPONSE_PANEL_REASON
 
 
 @pytest.mark.asyncio
@@ -288,7 +296,7 @@ async def test_the_whole_reason_and_both_buttons_are_painted(
         note_predispatch_block(checkpoint.assistant_message_id)
     expected_reason = {
         "dispatch-started": RETRY_ANYWAY_REASON,
-        "accepted": RETRY_RESPONSE_REASON,
+        "accepted": RETRY_RESPONSE_PANEL_REASON,
         "not-sent": PREDISPATCH_RETRY_DISABLED_REASON,
     }[kind]
     store, session_id = _restored_store(db, conversation_id)
