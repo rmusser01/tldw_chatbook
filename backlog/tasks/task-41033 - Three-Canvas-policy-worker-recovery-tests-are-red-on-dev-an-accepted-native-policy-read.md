@@ -1,9 +1,9 @@
 ---
 id: TASK-41033
 title: "Three Canvas policy-worker recovery tests are red on dev: an accepted native policy read is not retained through backup or disposal"
-status: In Progress
+status: Done
 created_date: 2026-11-15 02:03
-updated_date: 2026-11-29 08:52
+updated_date: 2026-11-29 08:57
 assignee: ['@claude']
 labels:
 - follow-up
@@ -31,9 +31,9 @@ If the product is wrong rather than the tests, a backup can start while a Canvas
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The task notes say whether the product or the tests are wrong, and name the commit that changed the behaviour
-- [ ] #2 All four params of test_backup_and_disposal_retain_accepted_native_policy_read and test_cancelled_watcher_reuses_pending_native_read_when_restarted pass on dev, and a fixed product defect is shown red first
-- [ ] #3 These nodes run on a PR lane (through TASK-40307's Backup_Recovery lane work), or the task notes say why not
+- [x] #1 The task notes say whether the product or the tests are wrong, and name the commit that changed the behaviour
+- [x] #2 All four params of test_backup_and_disposal_retain_accepted_native_policy_read and test_cancelled_watcher_reuses_pending_native_read_when_restarted pass on dev, and a fixed product defect is shown red first
+- [x] #3 These nodes run on a PR lane (through TASK-40307's Backup_Recovery lane work), or the task notes say why not
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -44,3 +44,26 @@ If the product is wrong rather than the tests, a backup can start while a Canvas
 3. Make the test hold a read that is really in flight (the same way for all params, so the passing two stop passing for another reason), and show each assertion red with the retention code temporarily disabled.
 4. Run the file serially and at `-n 4`, and the other Canvas policy suites. AC #3: no workflow edit; list the nodes if no lane file fits.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**The tests are wrong, not the product.** They hold an accepted policy read by keeping the config write lock in another thread. Since 5e56aac410 (2026-09-19, TASK-32804.1), three days after the tests were written (b5251e9a6e, 2026-09-16), a warm config read is served from the cache without the admission handshake, so it takes no lock and is over at once. Nothing was in flight, so drain, dispose and the restart had nothing to retain. `[maintenance]` and `[drain_cancel]` passed only because the watcher itself was still asleep between polls, and the UI-responsiveness test passed with nothing held.
+
+**Evidence.** With only that bypass disabled (`_warm_config_cache_hit` returning None), all 10 nodes pass on the unchanged tests. A backup therefore does not start over a read in flight: a warm read has finished, and a read that does wait is retained (below).
+
+**Fix.** The test's writer now also drops the config caches inside the held lock, as a real write does between its file replace and its republish. Reads then miss and wait for the lock, so every case holds a real read in flight. One change, in the script the three test functions share. No product change.
+
+**Each assertion can fail** (one product edit at a time, reverted after):
+- drain ignoring the read: `[watcher_cancel]` and `[dispose_cancel]` red, "accepted native read was not retained";
+- dispose not waiting for the read: `[dispose_cancel]` and the responsiveness test red;
+- resume ignoring the read: `[watcher_cancel]` and `[dispose_cancel]` red, "backup resumed before native policy read completed";
+- a restarted watcher always starting a new read: the restart test red;
+- the poll run on the event loop: the responsiveness test and all four params red.
+
+**Result.** 10 passed serially and 10 passed at `-n 4`. `test_canvas_policy_maintenance.py`, whose setup script this file shares, has five reds that are dev's (the same five with this change reverted); they are not in this task.
+
+**AC #3.** The five nodes are on no PR lane. TASK-40307's Backup_Recovery lane (push to dev) does not list this file, and `derived-artifacts.yml` lists three other nodes of it by id, so a lane needs a workflow edit, which this batch does not make. The coordinator has the node ids.
+
+**Files:** `Tests/Backup_Recovery/test_canvas_policy_worker.py`.
+<!-- SECTION:NOTES:END -->

@@ -92,6 +92,9 @@ watchdog_fired=[];writer_errors=[]
 def writer():
  try:
   with config._config_write_lock(selected):
+   # As a real write between its replace and its republish: reads miss the
+   # cache and wait for this lock. A warm read takes no lock (TASK-32804.1).
+   config._invalidate_config_caches()
    held.set()
    assert release.wait(20)
  except BaseException as error:writer_errors.append(type(error).__name__)
