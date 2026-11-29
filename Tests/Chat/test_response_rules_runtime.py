@@ -1047,3 +1047,46 @@ async def test_a_reply_finishing_during_the_emergency_stop_gets_no_judge_call(
     assert row is not None, "the unverified assessment was not saved"
     saved = {check["rule_id"]: check for check in json.loads(row[0])["checks"]}
     assert saved["judged"]["reason"] == "emergency_stop"
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_during_the_stop_read_does_not_leave_checking_shown(
+    native, monkeypatch
+):
+    """TASK-33620.1.1: the stop is read before the check is shown, so a
+    cancellation that lands during that read (a session or profile teardown)
+    cannot leave the chip on "Checking rules"."""
+    from tldw_chatbook.Chat import console_automatic_submission
+
+    runtime, rules, _chats, session, gateway, _controller = native
+    activate_semantic_and_deterministic(native)
+    gateway.reply = "Evidence: this is a scripted result"
+    entered = asyncio.Event()
+
+    async def stop_read_that_never_returns():
+        import inspect
+
+        # Only the rule check's read hangs; every other reader (the send's own
+        # gate, the queue) sees no stop.
+        if not any(
+            frame.filename.endswith("response_rules/runtime.py")
+            for frame in inspect.stack()
+        ):
+            return None
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(
+        console_automatic_submission,
+        "emergency_stop_turn_refusal",
+        stop_read_that_never_returns,
+    )
+    turn = runtime.accept_turn(request(native))
+    async with asyncio.timeout(15):
+        await entered.wait()
+    # The owned check task is what a Stop or a teardown cancels.
+    rules._tasks[session.id].cancel()
+    async with asyncio.timeout(15):
+        await runtime.wait_for_turn(turn)
+
+    assert rules.state(session.id).phase != "checking"
