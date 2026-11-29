@@ -3,7 +3,7 @@ id: TASK-41040
 title: "Console worktree-recovery preview tests are red on dev: the previewed tools no longer match the live request"
 status: Done
 created_date: 2026-11-15 02:03
-updated_date: 2026-11-29 10:24
+updated_date: 2026-11-29 11:01
 assignee: ['@claude']
 labels:
 - follow-up
@@ -74,5 +74,5 @@ The test's own expectation that the chat tools follow the hooks is replaced by A
 
 **Files:** `Agents/ordinary_tree.py`, `Chat/console_agent_bridge.py`, `Chat/console_chat_controller.py`, `Chat/console_personal_context.py`, `Chat/console_runtime.py` (note text only), the test files above, `Agents/fleet_message_tools.py`, `Agents/agent_service.py` and `Chat/console_agent_preparation.py` (the shared predicates), and the size rows of the modules that changed size.
 
-**Lane.** The child-write test is in the UI census. The unit test and the rest of the file are on no pull-request lane.
+**Lane.** The whole file is in the UI census: one entry per test function, and the 48 preview cases by parameter, since they run over 30 s as one entry. With one node laned, the light tier had stopped running the rest. Run serially with the lane's flags: 62 passed in 131 s, the slowest entry 11.1 s. Replayed over one nightly's 42 shard logs with each entry at that time, no shard gains more than 0.23 min. The unit test is on no pull-request lane.
 <!-- SECTION:NOTES:END -->

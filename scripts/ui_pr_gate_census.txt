@@ -4153,6 +4153,60 @@ Tests/UI/test_personas_expression_generate.py::test_character_save_reconciliatio
 Tests/UI/test_personas_expression_generate.py::test_character_save_fetch_failure_clears_handler_without_detached_reload
 Tests/UI/test_personas_expression_generate.py::test_generate_all_restores_missing_canonical_asset_and_direction
 Tests/UI/test_personas_expression_generate.py::test_provider_failure_notifies_once_without_private_detail
-# TASK-41040: an isolated child's file write through the real controller and bridge
-# (about 8 s for its two cases); nothing on a lane saw it broken for 27 days.
+# TASK-41040: the worktree-recovery file, on no lane before: one node id per test
+# function, and the preview matrix by parameter (over 30 s as one entry). Nothing on
+# a lane saw an isolated child's file write broken for 27 days.
 Tests/UI/test_console_worktree_recovery.py::test_controller_bridge_turn_child_write_visible_confirmation
+Tests/UI/test_console_worktree_recovery.py::test_card_plain_text_and_immutable_old_button
+Tests/UI/test_console_worktree_recovery.py::test_worktree_payload_is_never_serialized_or_restored
+Tests/UI/test_console_worktree_recovery.py::test_recovery_row_copy_preserves_uncertainty
+Tests/UI/test_console_worktree_recovery.py::test_reopened_record_manual_action_uses_real_controller_card_and_git
+Tests/UI/test_console_worktree_recovery.py::test_temporary_chat_previews_match_the_send
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-off-1-unopened-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-off-1-unopened-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-off-1-empty-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-off-1-empty-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-off-1-queued-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-off-1-queued-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-off-3-unopened-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-off-3-unopened-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-off-3-empty-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-off-3-empty-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-off-3-queued-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-off-3-queued-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-view-only-1-unopened-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-view-only-1-unopened-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-view-only-1-empty-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-view-only-1-empty-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-view-only-1-queued-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-view-only-1-queued-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-view-only-3-unopened-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-view-only-3-unopened-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-view-only-3-empty-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-view-only-3-empty-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-view-only-3-queued-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-view-only-3-queued-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-complete-only-1-unopened-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-complete-only-1-unopened-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-complete-only-1-empty-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-complete-only-1-empty-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-complete-only-1-queued-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-complete-only-1-queued-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-complete-only-3-unopened-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-complete-only-3-unopened-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-complete-only-3-empty-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-complete-only-3-empty-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-complete-only-3-queued-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-complete-only-3-queued-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-ready-1-unopened-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-ready-1-unopened-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-ready-1-empty-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-ready-1-empty-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-ready-1-queued-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-ready-1-queued-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-ready-3-unopened-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-ready-3-unopened-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-ready-3-empty-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-ready-3-empty-False]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-ready-3-queued-True]
+Tests/UI/test_console_worktree_recovery.py::test_controller_previews_match_live_worktree_schemas[chat-ready-3-queued-False]
