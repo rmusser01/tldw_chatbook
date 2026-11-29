@@ -129,3 +129,69 @@ def test_a_keyed_provider_is_asked_about_by_name() -> None:
     assert modal.scope == scope
     assert callback is host._handle_model_catalog_consent
     host._show_pending_env_key_notice.assert_not_called()
+
+
+# Review r2 (g02-r2-01): the launch holds its .SKILLS offer while the question
+# is open. A push that finds no keyed provider asks nothing, so it must make
+# the held offer itself, or a keyless, unconsented profile never sees it.
+
+
+@pytest.mark.parametrize(
+    ("after_setup_completion", "held"),
+    [(False, True), (True, False)],
+    ids=["the-launch-holds-it", "a-setup-release-does-not"],
+)
+def test_only_the_launch_call_holds_the_skills_offer(
+    monkeypatch, after_setup_completion, held
+) -> None:
+    """A setup that finishes later never makes the launch's offer mid-session."""
+    monkeypatch.setattr("tldw_chatbook.app_feature_glue.load_settings", lambda: {})
+    host = MagicMock(
+        app_config={"first_run": {"setup_completed": True}},
+        _startup_model_catalog_refresh_scheduled=False,
+    )
+
+    assert TldwCli._schedule_startup_model_catalog_refresh(
+        host, after_setup_completion=after_setup_completion, environ={}
+    )
+
+    host.call_after_refresh.assert_called_once_with(
+        host._push_model_catalog_consent_modal
+    )
+    assert host._startup_skills_offer_held is held
+
+
+def test_with_nothing_to_ask_the_push_makes_the_held_offer_once() -> None:
+    host = _PushHost({})
+    host._startup_skills_offer_held = True
+    host._maybe_offer_project_skills_import = MagicMock()
+
+    TldwCli._push_model_catalog_consent_modal(host)
+
+    host.push_screen.assert_not_called()
+    host._maybe_offer_project_skills_import.assert_called_once_with()
+    assert host._startup_skills_offer_held is False
+    # A later keyless release this session (setup finished, still no key).
+    TldwCli._push_model_catalog_consent_modal(host)
+    host._maybe_offer_project_skills_import.assert_called_once_with()
+
+
+def test_a_push_the_launch_held_nothing_for_makes_no_offer() -> None:
+    host = _PushHost({})
+    host._maybe_offer_project_skills_import = MagicMock()
+
+    TldwCli._push_model_catalog_consent_modal(host)
+
+    host._maybe_offer_project_skills_import.assert_not_called()
+
+
+def test_a_keyed_push_asks_and_the_offer_waits_a_launch() -> None:
+    """One modal per launch: the question owns it, as before."""
+    host = _PushHost({"OPENAI_API_KEY": "sk-test"})
+    host._startup_skills_offer_held = True
+    host._maybe_offer_project_skills_import = MagicMock()
+
+    TldwCli._push_model_catalog_consent_modal(host)
+
+    host.push_screen.assert_called_once()
+    host._maybe_offer_project_skills_import.assert_not_called()

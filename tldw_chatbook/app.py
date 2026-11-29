@@ -3806,9 +3806,9 @@ class TldwCli(
     # ``app_env_key_notice``, imported only once a notice is held or shown, so
     # a normal launch never loads it (ADR-097; round-24 port, no boot raise).
     def _schedule_catalog_refresh_then_env_key_notice(self) -> bool:
-        """AC#11 (R2-5): schedule the catalog pass, then show the held notice
-        unless it opened the consent question, whose answer flushes it.
-        Returns whether that question is still open."""
+        """AC#11 (R2-5): schedule the catalog pass, then show the held notice unless a
+        consent push is due. Returns whether one is; it asks only about providers with
+        a key, and with none shows the notice and makes the held .SKILLS offer (AC#7)."""
         self._schedule_startup_model_catalog_refresh()
         consent_pending = getattr(self, "_startup_model_catalog_consent_required", False)
         if self.is_headless or not consent_pending:  # headless: no modal to wait on
@@ -4350,7 +4350,7 @@ class TldwCli(
             logger.error(f"Second-instance warning failed: {e}")
 
         # Schedule after splash and the initial screen, before optional startup
-        # offers; ADR-020 consent owns this launch when it is still required.
+        # offers; consent holds .SKILLS (a push with nothing to ask releases it).
         consent_pending = self._schedule_catalog_refresh_then_env_key_notice()
         if not wizard_offered and not consent_pending:
             # Spec 2026-08-17 §5.4: wizard wins; .SKILLS offer defers to next launch.

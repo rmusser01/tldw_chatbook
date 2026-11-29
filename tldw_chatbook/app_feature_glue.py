@@ -654,6 +654,9 @@ class FeatureGlueMixin:
         ):
             self._startup_model_catalog_refresh_scheduled = True
             self._startup_model_catalog_consent_required = True
+            # The launch's own call (no setup offer owns that launch, see the
+            # gate above) holds its .SKILLS offer for the answer (app.py).
+            self._startup_skills_offer_held = not after_setup_completion
             self.call_after_refresh(self._push_model_catalog_consent_modal)
             return True
 
@@ -671,7 +674,8 @@ class FeatureGlueMixin:
 
         TASK-34100.10 AC#7: it names only the providers the pass would reach
         with a key. With none there is nothing to ask: no check runs, a later
-        release may ask again, and the held env-key notice shows now.
+        release may ask again, and what the launch held for the answer (the
+        env-key notice, the .SKILLS offer) happens now (review r2).
         """
         if self.is_headless:
             # Headless/embedded runs have no user to answer a modal; stay
@@ -694,6 +698,9 @@ class FeatureGlueMixin:
             self._startup_model_catalog_consent_required = False
             self._startup_model_catalog_refresh_scheduled = False
             self._show_pending_env_key_notice()
+            if getattr(self, "_startup_skills_offer_held", False):
+                self._startup_skills_offer_held = False
+                self._maybe_offer_project_skills_import()
             return
         self.push_screen(ModelCatalogConsentModal(scope), self._handle_model_catalog_consent)
 
