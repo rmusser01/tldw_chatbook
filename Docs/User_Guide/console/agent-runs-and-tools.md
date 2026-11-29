@@ -962,11 +962,12 @@ restrictions, never permissions.
   **Retry** and **Resend** of a failed reply, and
   **Continue** from an earlier message, run the hook again and always send
   with capture off, so their requests carry its context. **Continue** of the
-  latest reply, and a **Resend** that starts again from your message, follow
-  the Capture setting. While Capture is On, and the hook prints context, they
-  currently stop with "Not sent: trace capture could not start"; turn Capture
-  off for that action. (Trace capture cannot yet record a turn that carries
-  hook context; that support is planned.)
+  latest reply, **Regenerate**, **Edit & resend**, and a **Resend** that starts
+  again from your message, follow the Capture setting. While Capture is On, and
+  the hook prints context, they currently stop with "Not sent: trace capture
+  could not start" (Regenerate and Edit & resend from the chat's second message
+  on); turn Capture off for that action. (Trace capture cannot yet record a
+  turn that carries hook context; that support is planned.)
   After consent succeeds, execution failures for this event **fail open**:
   a broken hook logs a warning and the send proceeds. Missing or changed consent
   is a separate refusal and always keeps the Send blocked. If the hook

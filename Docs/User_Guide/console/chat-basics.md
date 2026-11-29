@@ -102,7 +102,10 @@ is the case when the send used a response prefill (a pinned one or a one-shot
 `/prefill`), prompt mix-ins, staged Library evidence, an `@file` reference, or
 context a hook added to the request, or when a skill, a chat dictionary or
 world info changed your message on its way out. Discard it and **Resend** your
-message instead, which uses the current settings.
+message instead, which uses the current settings. With capture on, if Chatbook
+closed or crashed while the request was out, that Resend is refused ("Not sent:
+trace capture could not start…"): use **Edit & resend** on the message instead
+(its text can stay the same), or choose Capture off for the next send first.
 
 Evidence an **Automatic** Library search found does not disable it. The request
 is rebuilt from the saved messages; in an Automatic Library chat it searches the
@@ -110,13 +113,19 @@ Library again, so the evidence may differ. A message you sent with **Send once
 without Library**, or one that is never searched for (it starts with `/` or `$`,
 or has no text), is not searched for on a retry either.
 
-With capture on, a **Retry anyway** is not recorded in the trace yet, so later
-messages can stop at the trace card. In a chat with project instructions
-(`AGENTS.md`) every later message stops. In a chat without them, only the next
-one does, and only when the first request carried Automatic Library evidence, or
-the interrupted reply had already used a tool. **Send without capture** sends a
-stopped message. Regenerate the latest reply with capture on and later messages
-are captured again.
+With capture on, a **Retry anyway** (or a **Retry response** after a restart)
+is not recorded in the trace yet, so later messages can stop at the trace
+card. In a chat that sends project instructions (`AGENTS.md`) every later
+message stops. In a chat without them, only the next one can, when the first
+request carried Automatic Library evidence or the interrupted reply had
+already used a tool. **Send without capture** sends a stopped message. To have
+later messages captured again, do one of these with capture on: **Edit &
+resend** the message you retried (its text can stay the same), or send a
+message with **Send without capture** and then **Regenerate** its reply.
+Regenerating the retried reply itself can be refused ("Not sent: trace capture
+could not start…"); that changes nothing in the chat. If a run hook adds
+context to your messages, these actions can be refused too; see [Run
+hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points).
 
 While Chatbook still holds a request that was accepted but never sent (until you
 close the chat or restart), **Retry response** stays enabled whatever the message

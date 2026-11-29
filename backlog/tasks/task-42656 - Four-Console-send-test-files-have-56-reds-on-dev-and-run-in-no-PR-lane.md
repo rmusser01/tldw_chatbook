@@ -41,6 +41,8 @@ Three of the 7 failed in all six runs (`freezes_view_source_filter[edit]`, `reje
 
 TASK-42680 (filed by PR #3769, merged after this task was written) also covers `Tests/UI/test_console_prompt_queue.py`, with five of those nodes red in CI's light tier. Do that file there and keep the other three here; close the two together if one change fixes both.
 
+Also red on dev and on no PR lane: `Tests/UI/test_console_restored_dispatch_recovery.py::test_restored_recovery_can_discard_after_refusal[retry_anyway]` (2026-11-29, 6 of 6 runs of the file at `-n 4` on dev f25b733e25, and 6 of 6 on PR #3717; 2 of 3 alone): `gateway.resolve_calls` stays 0 after the press, also when the test waits 5 seconds for it, so the cause is not the test's single pause.
+
 The sampled failures are of at least three kinds:
 - `AttributeError: 'ConsoleChatController' object has no attribute '_compose_local_provider_async'`: a test patches a method that no longer exists;
 - `RuntimeError: Console preparation source unavailable; Send again.`;
@@ -55,5 +57,5 @@ None of the four files is a whole-file PR-lane target. Only four `send_draft_sna
 <!-- AC:BEGIN -->
 - [ ] #1 Every red node is classified with evidence as a stale test, a local-environment trap or a product defect
 - [ ] #2 Stale tests are updated to the current API with their assertions kept or explicitly retired with the commit that changed what they pinned; product defects are fixed or filed
-- [ ] #3 The four files pass on dev under the scratch-profile wrapper, and each runs in a PR lane
+- [ ] #3 The four files and the restored-recovery node pass on dev under the scratch-profile wrapper, and each runs in a PR lane
 <!-- AC:END -->
