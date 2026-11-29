@@ -55,8 +55,11 @@ from tldw_chatbook.Utils.sensitive_llm_logging import sensitive_llm_request
 # profile as test_openrouter_response_extras.py does.
 pytestmark = pytest.mark.bootstrap_profile
 
-_STATUS_LESS_COPY = "the app could not build the request or read the reply"
 _CATEGORY = "the app could not read the reply"
+#: describe_stream_failure's summary; the same words as the category (code
+#: review, 2026-11-28: it borrowed the configuration error's "could not build
+#: the request or read the reply").
+_UNREADABLE_COPY = "the app could not read the reply"
 _UNKNOWN_KEY = "x_field_no_allowance_knows"
 
 _RECORDED = json.loads(
@@ -179,7 +182,7 @@ def _assert_unreadable_reply(exc: BaseException, provider: str) -> None:
     assert exc.provider == provider
     assert exc.status_code is None, f"an unreadable reply carried HTTP {exc.status_code}"
     assert not is_transient_model_error(exc), "an unreadable reply is retried"
-    assert describe_stream_failure(exc).startswith(_STATUS_LESS_COPY)
+    assert describe_stream_failure(exc).startswith(_UNREADABLE_COPY)
     assert provider_error_category(exc) == _CATEGORY
     assert isinstance(exc, _unreadable_reply_class())
 
@@ -317,7 +320,20 @@ def test_console_copy_names_the_unreadable_reply_not_an_outage() -> None:
 
     assert copy_line == "Provider error from OpenRouter: the app could not read the reply."
     assert describe_stream_failure(exc) == (
-        f"{_STATUS_LESS_COPY} (OpenRouter's reply could not be read)"
+        f"{_UNREADABLE_COPY} (OpenRouter's reply could not be read)"
+    )
+    assert describe_stream_failure(exc).startswith(provider_error_category(exc))
+
+
+def test_a_status_less_configuration_error_keeps_its_own_copy() -> None:
+    """Code review 2026-11-28: the unreadable reply has its own summary now;
+    the configuration error it used to share one with keeps dev's."""
+    exc = Provider_Contract.ChatConfigurationError(
+        provider="openrouter", message="No key.", status_code=None
+    )
+
+    assert describe_stream_failure(exc).startswith(
+        "the app could not build the request or read the reply"
     )
 
 
@@ -1102,6 +1118,6 @@ def test_the_diagnostic_names_the_reply_not_a_malformed_provider(
     exc = unreadable_reply_error(provider, label)
 
     assert describe_stream_failure(exc) == (
-        f"{_STATUS_LESS_COPY} ({label}'s reply could not be read)"
+        f"{_UNREADABLE_COPY} ({label}'s reply could not be read)"
     )
     assert "malformed" not in str(exc)

@@ -140,14 +140,16 @@ def describe_stream_failure(exc: BaseException) -> str:
         summary = "connection refused - is the provider server running?"
     elif isinstance(exc, ConnectionError) or "connect" in lowered_name:
         summary = "could not connect to the provider"
-    elif isinstance(exc, ChatUnreadableReplyError) or (
-        isinstance(exc, ChatConfigurationError) and status_code is None
-    ):
+    elif isinstance(exc, ChatUnreadableReplyError):
+        # TASK-34100.5.2: the provider answered and the app could not read
+        # the reply. Worded as provider_error_reason.UNREADABLE_REPLY_CATEGORY
+        # (not imported: this module stays off that one's import closure).
+        summary = "the app could not read the reply"
+    elif isinstance(exc, ChatConfigurationError) and status_code is None:
         # task-32342: a status-less configuration error never reached the
         # provider -- either the request could not be built or its reply
         # could not be read. Calling either a "provider error" blames the
-        # wrong party for a client-side bug. TASK-34100.5.2: a successful
-        # reply the parser refused is the second half, said the same way.
+        # wrong party for a client-side bug.
         summary = "the app could not build the request or read the reply"
     elif status_code is not None:
         summary = f"provider returned HTTP {status_code}"
