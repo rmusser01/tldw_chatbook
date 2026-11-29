@@ -39,6 +39,9 @@ from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
 from Tests.Chat.test_console_fleet_wake import _RecordingWakeGateway
 
+# The app factory reads the config that collection bound (TASK-32908).
+pytestmark = pytest.mark.bootstrap_profile
+
 HEADLESS_SYSTEM = "HEADLESS-SYSTEM-ROW-P1"
 HEADLESS_ASSISTANT = "HEADLESS-ASSISTANT-ROW-P1"
 

@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-15 02:03
-updated_date: '2026-11-29 05:54'
+updated_date: '2026-11-29 09:22'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -55,6 +55,8 @@ TASK-36947.4's review (2026-11-08) recorded it red at its base, alone and in bul
 - Before: 1 failed, 2 passed, "leaving Console must shut the controller down".
 - After: 3 passed.
 - Negative control: with a temporary `_shutdown_requested.set()` in `ConsoleRuntime.detach_view`, the node fails on "leaving Console must not shut the controller down". Reverted.
+
+**Marker (review N4).** Run plainly, the file stopped at `RecoveryRequired: raw_source_selection_changed` before reaching the probe: the app factory reads the config that collection bound, and the per-test sandbox redirects it. It now has `pytestmark = pytest.mark.bootstrap_profile`, like the other tests that mount the app. Plain run: 3 failed before, 3 passed after. Criterion 2 no longer needs a plugin.
 
 The file runs on no PR lane.
 
