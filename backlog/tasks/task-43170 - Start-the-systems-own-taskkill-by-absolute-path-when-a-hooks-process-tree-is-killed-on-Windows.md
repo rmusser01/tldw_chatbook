@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-29T18:14:00Z'
-updated_date: '2026-11-29T18:47:00Z'
+updated_date: '2026-11-29T20:15:00Z'
 labels:
   - security
   - agents
@@ -33,6 +33,8 @@ The kill has to start the system's own program, whatever the current directory o
 - [x] #4 Which of the two sites the shipped app can reach on Windows is established from the code, and by a test where that is safe, and recorded in the notes
 - [x] #5 Other programs started by bare name under `tldw_chatbook/` are listed in the pull request with a one-line assessment each
 - [x] #6 The existing hook tests in `Tests/Agents/` still pass and `./scripts/preflight.sh` passes
+- [x] #7 The kill is not cut off by its own time allowance when the process environment lacks `SystemDrive` or carries a wrong `SystemRoot`: `taskkill.exe` is told both from the Windows system directory
+- [x] #8 The Windows leg of the plugin qualification workflow runs the planting tests, and a change to either kill site, the helper or the test file triggers that workflow
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -74,4 +76,16 @@ Both Windows kill paths now start the system's own `taskkill.exe` by absolute pa
 **Other bare-name starts (AC #5).** Listed in the pull request. Only the two `taskkill` sites changed: none of the others is a program in the system directory started the same way. The larger finding is that `shutil.which` on Windows returns a match in the current directory first, also with an explicit `path=`, and that `os.path.abspath` on the result is not a check.
 
 **Files.** `tldw_chatbook/Utils/windows_system_programs.py` (new), `tldw_chatbook/Agents/run_hooks.py`, `tldw_chatbook/Agents/hooks_v2/command_executor.py`, `Tests/Agents/test_hook_kill_system_taskkill.py` (new), `Docs/Architecture/console-run-hooks.md`, `backlog/docs/lessons-testing-evidence.md`.
+
+**Added after the first push (2026-11-29, owner asked for the planting tests in the Windows CI job).**
+
+- A dry run of the tests inside the workflow's own guarded child process (its environment allowlist, guards and default owner, reproduced locally) failed where the direct run passed: the right program was started, but the hook's child outlived the kill. An existing test, `test_run_hooks.py::TestEngineHardening::test_close_stops_live_process_and_refuses_new_guards`, failed there the same way, on the bare name too.
+- Cause, measured: `taskkill /F /T` takes 1.1 to 1.5 s when the process environment has no `SystemDrive`, against 0.13 to 0.2 s with it. The workflow's allowlist does not pass `SystemDrive`. Both kill sites allow taskkill one second, so the kill was cut off and the tree survived. The bare name was exactly as slow, so this predates the change. Without `/T` the kill took 0.15 s; the tree walk is the slow part.
+- Fix: the helper now passes taskkill this process's environment with `SystemRoot` and `SystemDrive` replaced by values derived from the system directory (duplicates under another letter case removed). Measured in a stripped environment: 0.17 to 0.22 s. With only those two variables it also worked (0.14 to 0.21 s); the rest of the environment is still passed through, to change as little as possible.
+- The planting fixture now also removes `SystemDrive` from the test process, so the tests fail if the kill merely inherits the environment (fifth mutation control: red). The third Windows test now runs a real kill under a wrong `SystemRoot` and `windir`.
+- A second trap from the same dry run: Windows cannot start a program whose full path reaches 260 characters (error 206, measured at 261). The stand-in is now planted in a short directory of its own, and the fixture fails with a clear message if the temporary root is too deep.
+- `.github/workflows/plugin-qualification.yml`: the new test file is in the job's list, and `Utils/windows_system_programs.py` and the test file are in its `paths:`. `hooks_v2/**` already was, and so is `Agents/run_hooks.py` since TASK-43046 landed on `dev` (2026-12-04, before this change merged; this branch's own line for it was dropped as a duplicate).
+- The same TASK-43046 added a guard, `Tests/CI/test_plugin_qualification_workflow.py`, that pins the code behind each listed test's platform assertions. This test file has a row there now (`_PLATFORM_CODE_BEHIND`: the helper and both kill sites), so removing one of them from `paths:` turns that guard red.
+- Local results with these changes: the new file, `test_run_hooks.py`, `test_hooks_v2_execution.py` and `Tests/CI/test_plugin_qualification_workflow.py`: 138 passed, 38 skipped. The new file plus `test_run_hooks.py` inside the workflow's guarded child (no `SystemDrive`): 113 passed, 3 skipped. Five mutation controls red.
+- Not verified when this was written: the GitHub Windows runner itself. Since then the pull request's `qualify (windows-latest)` job has run this file on the four heads pushed from 2026-11-29 to 2026-12-04, and none of its cases failed. The first of those runs was red only through `dev`'s own Tool Pack test (TASK-43010); the other three were green whole (350 passed, 511 skipped).
 <!-- SECTION:NOTES:END -->
