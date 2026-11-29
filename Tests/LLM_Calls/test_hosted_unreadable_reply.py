@@ -862,6 +862,24 @@ def test_the_judgement_stops_at_the_parser_depth_limit() -> None:
     assert not _json_text_ends_early("[" * 50_000)
 
 
+def test_a_probe_that_still_recurses_too_deep_reads_as_not_cut_short(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Item 2, the second guard: within the depth limit a probe should never
+    recurse too far, but if one does the judgement answers, it never raises
+    out of owned_json_post."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.LLM_Calls import hosted_chat
+
+    def too_deep(_text: str) -> object:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(hosted_chat, "json", SimpleNamespace(loads=too_deep))
+
+    assert not hosted_chat._json_text_ends_early('{"a": [1, 2')
+
+
 # Item 3: a complete document requests could not decode (behind a BOM, or
 # under a wrong charset label) read as cut short, though it arrived whole.
 
