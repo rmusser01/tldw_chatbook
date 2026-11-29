@@ -116,7 +116,7 @@
     try {
       response = await fetch(path, init);
     } catch (networkError) {
-      throw "network_error";
+      throw apiError("network_error", "");
     }
     let data = null;
     try {
@@ -126,9 +126,17 @@
     }
     if (!response.ok) {
       const code = data && typeof data.error === "string" ? data.error : null;
-      throw refusalText(data, code || "http_" + response.status);
+      throw apiError(code || "http_" + response.status, refusalText(data, ""));
     }
     return data;
+  }
+
+  // What a failed API call throws (TASK-34100.5.3.2.4 code review M5): the
+  // server's error code, which callers branch on, and apart from it the
+  // sentence the server gave the user ("" when it gave none). A branch on
+  // the code must never see a sentence.
+  function apiError(code, reason) {
+    return { code: code, reason: reason };
   }
 
   // What a refusal tells the user (TASK-34100.5.3.2.4): the server's reason
@@ -140,8 +148,14 @@
     return reason || code;
   }
 
-  function showError(code) {
-    els.statusLine.textContent = "Error: " + String(code);
+  // ``error`` is a bare code, or an ``apiError``: shown by its reason when
+  // the server gave one, else by its code.
+  function showError(error) {
+    const text =
+      error && typeof error === "object" && typeof error.code === "string"
+        ? refusalText(error, error.code)
+        : error;
+    els.statusLine.textContent = "Error: " + String(text);
     els.statusLine.hidden = false;
     clearTimeout(state.statusTimer);
     state.statusTimer = setTimeout(() => {
@@ -180,8 +194,8 @@
     let data;
     try {
       data = await api("GET", API_BASE + "/conversations");
-    } catch (code) {
-      showError(code);
+    } catch (error) {
+      showError(error);
       return;
     }
     // The conversations route answers the paginated envelope
@@ -218,8 +232,8 @@
       data = await api("POST", API_BASE + "/conversations", {
         title: title || undefined,
       });
-    } catch (code) {
-      showError(code);
+    } catch (error) {
+      showError(error);
       return;
     }
     els.newChatForm.hidden = true;
@@ -339,8 +353,8 @@
     let data;
     try {
       data = await api("GET", sessionUrl(sessionId, "/messages"));
-    } catch (code) {
-      showError(code);
+    } catch (error) {
+      showError(error);
       return;
     }
     state.messages = [];
@@ -363,8 +377,8 @@
     let data;
     try {
       data = await api("GET", sessionUrl(sessionId, "/messages", query));
-    } catch (code) {
-      if (code !== "invalid_cursor") showError(code);
+    } catch (error) {
+      if (error.code !== "invalid_cursor") showError(error);
       return; // a vanished cursor falls back to the next full load
     }
     mergeMessages(Array.isArray(data.messages) ? data.messages : []);
@@ -421,8 +435,8 @@
     if (!sessionId || !text || state.activeRuns.has(sessionId)) return;
     try {
       await api("POST", sessionUrl(sessionId, "/messages"), { text });
-    } catch (code) {
-      showError(code);
+    } catch (error) {
+      showError(error);
       return;
     }
     els.composerInput.value = "";
@@ -439,8 +453,8 @@
     if (!sessionId) return;
     try {
       await api("POST", sessionUrl(sessionId, "/cancel"));
-    } catch (code) {
-      showError(code);
+    } catch (error) {
+      showError(error);
     }
   }
 
@@ -486,8 +500,8 @@
     let data;
     try {
       data = await api("GET", API_BASE + "/notes?page=" + nextPage);
-    } catch (code) {
-      showError(code);
+    } catch (error) {
+      showError(error);
       return;
     }
     state.notesPage = typeof data.page === "number" ? data.page : nextPage;
@@ -520,8 +534,8 @@
     let data;
     try {
       data = await api("GET", API_BASE + "/library?page=" + nextPage);
-    } catch (code) {
-      showError(code);
+    } catch (error) {
+      showError(error);
       return;
     }
     state.mediaPage = typeof data.page === "number" ? data.page : nextPage;
@@ -574,8 +588,8 @@
         "GET",
         API_BASE + "/notes/" + encodeURIComponent(String(note.id))
       );
-    } catch (code) {
-      showError(code);
+    } catch (error) {
+      showError(error);
       return;
     }
     const detail = (data && data.note) || {};
@@ -599,8 +613,8 @@
         "GET",
         API_BASE + "/library/" + encodeURIComponent(String(item.media_id))
       );
-    } catch (code) {
-      showError(code);
+    } catch (error) {
+      showError(error);
       return;
     }
     const detail = (data && data.item) || {};
@@ -637,8 +651,8 @@
     let data;
     try {
       data = await api("GET", API_BASE + "/approvals");
-    } catch (code) {
-      showError(code);
+    } catch (error) {
+      showError(error);
       return;
     }
     state.approvals = Array.isArray(data.approvals) ? data.approvals : [];
@@ -760,8 +774,8 @@
         API_BASE + "/approvals/" + encodeURIComponent(String(round.round_id)),
         body
       );
-    } catch (code) {
-      showError(code);
+    } catch (error) {
+      showError(error);
       return;
     }
     if (result && result.ok) {
