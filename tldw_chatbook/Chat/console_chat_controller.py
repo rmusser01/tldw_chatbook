@@ -3726,6 +3726,10 @@ class ConsoleChatController:
         self._durable_postcommit_continuations: dict[
             str, _DurablePostcommitContinuation
         ] = {}
+        # The Retry offer must match what this controller can resume.
+        self.store.holds_accepted_request = (
+            self._durable_postcommit_continuations.__contains__
+        )
         self._trace_call_boundaries_by_preparation: dict[str, object] = {}
         #: TASK-33621.5: whether each trace-paused send reached the provider.
         self._trace_call_provider_contacts: dict[str, object] = {}
@@ -13678,12 +13682,11 @@ class ConsoleChatController:
             annotate_ids=True,
             turn_context=turn_context,
         )
-        from .console_library_preparation import sent_once_without_library
+        from .console_library_preparation import retry_searches_library
 
         if (
             authority.policy.auto_retrieve is ConsoleAutoRetrieve.AUTOMATIC
-            # TASK-33621.83: "Send once without Library" holds for its Retry.
-            and not await sent_once_without_library(self, session_id, recovery)
+            and await retry_searches_library(self, session_id, recovery)
         ):
             user = self.store.get_message(checkpoint.user_message_id)
             request = LibraryRagSearchRequest(

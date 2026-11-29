@@ -52,7 +52,9 @@ def answer_http(monkeypatch, statuses: list[int | str], posts: list[str]) -> Non
     def send(self, request, **_kwargs):
         posts.append(request.url)
         answer = statuses[min(len(posts), len(statuses)) - 1]
-        status, reply = (200, answer) if isinstance(answer, str) else (answer, HTTP_REPLY)
+        status, reply = (
+            (200, answer) if isinstance(answer, str) else (answer, HTTP_REPLY)
+        )
         response = requests.Response()
         response.status_code = status
         # This socket-edge replacement makes exactly one physical request.

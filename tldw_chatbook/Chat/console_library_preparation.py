@@ -95,16 +95,19 @@ def bypass_contribution(
     )
 
 
-async def sent_once_without_library(
+async def retry_searches_library(
     controller: ConsoleChatController,
     session_id: str,
     recovery: ConsoleDispatchRecoveryState,
 ) -> bool:
-    """Whether a turn went out by "Send once without Library" (TASK-33621.83).
+    """Whether the Retry of an Automatic turn searches, as the send could.
 
-    A saved turn's acceptance wrote its choice; a temporary chat's checkpoint
-    holds it. A choice that cannot be read refuses the Retry, which must never
-    search against it.
+    A send never searches for a message that starts with ``/`` or ``$``, or for
+    one with no text, so its Retry does not either. Nor does the Retry of a turn
+    sent by "Send once without Library" (TASK-33621.83): a saved turn's
+    acceptance wrote that choice; a temporary chat's checkpoint holds it. A
+    choice that cannot be read refuses the Retry, which must never search
+    against it.
 
     Args:
         controller: The Console chat controller retrying the turn.
@@ -112,7 +115,7 @@ async def sent_once_without_library(
         recovery: The turn's claimed dispatch owner.
 
     Returns:
-        True when the turn's Retry must not search the Library.
+        True when the turn's Retry searches the Library.
 
     Raises:
         _DispatchRecoveryRefusal: The turn's record could not be read.
@@ -122,19 +125,26 @@ async def sent_once_without_library(
     from .console_chat_models import (
         CONSOLE_DISPATCH_UNREADABLE_REASON,
         ConsoleDispatchRecoveryKind,
+        ConsoleSubmissionOrigin,
     )
     from .console_preparation_reads import run_preparation_read
 
     checkpoint = recovery.checkpoint
+    if not controller._ordinary_library_text(
+        controller.store.get_message(checkpoint.user_message_id).content,
+        ConsoleSubmissionOrigin(checkpoint.origin),
+        has_pending_attachment=False,  # decides nothing: only text is searched
+    ):
+        return False
     if recovery.kind in {
         ConsoleDispatchRecoveryKind.EPHEMERAL_ACCEPTED,
         ConsoleDispatchRecoveryKind.EPHEMERAL_DISPATCH_STARTED,
     }:
-        return checkpoint.library_bypassed
+        return not checkpoint.library_bypassed
     database = getattr(controller.store.persistence, "db", None)
 
     def read() -> bool:
-        return any(
+        return not any(
             decode_library_preparation_event(row.payload_json).outcome == "bypassed"
             for row in database.get_trajectory_rows(checkpoint.conversation_id)
             if row.event_kind == LIBRARY_PREPARATION_EVENT_KIND

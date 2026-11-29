@@ -61,6 +61,8 @@ REFUSED_FOR_OTHER_CHAT = (
     "Not sent: your message in “{chat}” is still being sent. This text stays "
     "in the composer; send it again in a moment."
 )
+#: Refused feedback kept in the draft of a chat that is not on screen.
+FEEDBACK_KEPT_IN = "Not sent. Your feedback is in “{chat}”'s draft."
 #: How much of a chat's title a notice names.
 _LABEL_CHARACTERS = 60
 
@@ -136,7 +138,9 @@ async def _keep_refused_text(screen: Any, text: str, session_id: str | None) -> 
         if composer is not None:
             composer.load_draft(text)
         store.set_session_draft(session_id, text)
-        return
+        if visible:
+            return
+        notice = FEEDBACK_KEPT_IN.format(chat=chat_label(store, session_id))
     elif not session.ephemeral and await _shelved(screen, text):
         notice = "Not sent. Your feedback is on the Draft Shelf (in Prompts)."
     else:
@@ -147,7 +151,11 @@ async def _keep_refused_text(screen: Any, text: str, session_id: str | None) -> 
         else:
             draft = f"{draft}\n\n{text}"
         store.set_session_draft(session_id, draft)
-        notice = "Not sent. Your feedback was added after this chat's draft."
+        notice = (
+            "Not sent. Your feedback was added after this chat's draft."
+            if visible
+            else FEEDBACK_KEPT_IN.format(chat=chat_label(store, session_id))
+        )
     screen.app_instance.notify(notice, severity="warning")
 
 

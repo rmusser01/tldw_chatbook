@@ -127,6 +127,7 @@ async def test_dispatch_retry_uses_the_same_bounded_initialization(
         assistant_message_id="assistant-retry",
         checkpoint=SimpleNamespace(
             library_bypassed=False,
+            origin="manual",
             user_message_id=user.id,
             frozen_authority=context.library_authority,
             resolved_destination=context.resolved_destination,

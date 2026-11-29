@@ -194,12 +194,14 @@ def current_offer(
 
     Returns:
         The owner whose Retry response is enabled when it rebuilds the request
-        exactly or resumes the committed one; the same object when that is what
-        it already offers.
+        exactly or the store's current controller holds the committed one; the
+        same object when that is what it already offers.
     """
     if recovery.in_flight or recovery.checkpoint is None or recovery.reconstructable:
         return recovery
-    live = resumes_exactly(store, recovery)
+    live = resumes_exactly(store, recovery) and store.holds_accepted_request(
+        recovery.preparation_id
+    )
     reason = "" if live else CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
     actions = tuple(
         replace(action, enabled=live, disabled_reason=reason)
@@ -207,7 +209,9 @@ def current_offer(
         else action
         for action in recovery.actions
     )
-    return recovery if actions == recovery.actions else replace(recovery, actions=actions)
+    if actions == recovery.actions:
+        return recovery
+    return replace(recovery, actions=actions)
 
 
 async def rebuild_refusal(

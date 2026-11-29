@@ -43,6 +43,7 @@ from Tests.UI.test_console_provider_error_copy import (
     answer_http,
     real_provider_adapter,
 )
+from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import (
     CONSOLE_DISPATCH_UNREADABLE_REASON,
     CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
@@ -601,17 +602,69 @@ async def test_retry_anyway_searches_an_automatic_library_again(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("request_held", [True, False], ids=["held", "gone"])
+@pytest.mark.parametrize(
+    "draft",
+    ["/notacommand hi", "$x costs", ""],
+    ids=["slash", "skill-sigil", "image-only"],
+)
+async def test_retry_anyway_never_searches_for_what_a_send_does_not(
+    tmp_path, monkeypatch, draft
+):
+    """.70: a message starting with ``/`` or ``$``, or with no text, is never
+    searched for in an Automatic chat, so its Retry does not search either.
+
+    (The control, plain text that is searched for again, is the test above.)
+    """
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        posts: list[str] = []
+        real_provider_adapter(h, monkeypatch)
+        answer_http(monkeypatch, [429, 200], posts)
+        bodies = record_bodies(monkeypatch)
+        queries = search_automatically(h, "EVIDENCE", "EVIDENCE")
+        fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
+        if not draft:
+            from Tests.Chat.test_console_automatic_library_preparation import (
+                _pending_image,
+            )
+            from Tests.UI.test_console_library_stop_received_send import _one_pixel_png
+            from tldw_chatbook.Chat import (
+                console_chat_controller,
+                console_configuration_capture,
+            )
+
+            for module in (console_chat_controller, console_configuration_capture):
+                monkeypatch.setattr(module, "is_vision_capable", lambda *_args: True)
+            image = _pending_image("photo.png", _one_pixel_png())
+            assert h.store.add_pending_attachment(h.session.id, image)
+        await h.controller.submit_draft(draft, session_id=h.session.id)
+        await h.console._sync_native_console_chat_ui()
+        await h.pilot.pause(0.3)
+        assert (queries, len(posts)) == ([], 1)
+
+        retry = h.console.query_one("#console-dispatch-recovery-retry_anyway", Button)
+        assert retry.display and not retry.disabled, visible_text(h)
+        result = await h.controller.retry_dispatch_recovery(h.session.id)
+
+        assert result.accepted, result.visible_copy
+        assert (queries, len(posts)) == ([], 2)
+        assert "EVIDENCE" not in bodies[1]
+        assert _request(bodies[1]) == _request(bodies[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("request_is", ["held", "gone", "another controller's"])
 async def test_retry_response_resumes_the_request_the_app_still_holds(
-    tmp_path, monkeypatch, request_held
+    tmp_path, monkeypatch, request_is
 ):
     """.70: Retry of a never-sent turn is exact while its request is held.
 
     The turn was accepted and its dispatch failed to start, so nothing was
     sent. The app still holds the request as it was accepted, mix-ins and all,
     and Retry response sends that one. Once the request is gone (the chat was
-    closed, the app restarted) Retry would rebuild it, so it is disabled.
+    closed, the app restarted) Retry would rebuild it, so it is disabled. So it
+    is when the chat's current controller is not the one that holds it.
     """
+    request_held = request_is == "held"
     async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
         posts: list[str] = []
         real_provider_adapter(h, monkeypatch)
@@ -633,8 +686,14 @@ async def test_retry_response_resumes_the_request_the_app_still_holds(
         assert (posts, failures) == ([], [])
         assert "Response accepted; waiting for dispatch." in visible_text(h)
         recovery = h.store.dispatch_recovery_for_session(h.session.id)
+        controller = h.controller
+        if request_is == "gone":
+            controller._retire_live_recovery_continuation(recovery)
+        elif not request_held:
+            controller = ConsoleChatController(
+                store=h.store, provider_gateway=controller.provider_gateway
+            )
         if not request_held:
-            h.controller._retire_live_recovery_continuation(recovery)
             await h.console._sync_native_console_chat_ui()
             await h.pilot.pause(0.3)
 
@@ -642,7 +701,7 @@ async def test_retry_response_resumes_the_request_the_app_still_holds(
         assert retry.display and retry.disabled is not request_held, visible_text(h)
         if not request_held:
             assert str(retry.tooltip) == CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
-            result = await h.controller.retry_dispatch_recovery(h.session.id)
+            result = await controller.retry_dispatch_recovery(h.session.id)
             assert (result.accepted, result.visible_copy) == (
                 False,
                 CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
@@ -1352,6 +1411,11 @@ async def test_kept_feedback_never_splits_a_draft_or_saves_a_temporary_chat(
             await _keep_refused_text(h.console, FEEDBACK, session_id)
             return composer.draft_text()
 
+        # The shown chat's empty draft shows it: nothing to say.
+        composer.load_draft("")
+        assert await keep() == FEEDBACK
+        assert notices == []
+
         # A saved chat's draft is left alone; the text goes on the shelf.
         composer.load_draft(mine)
         assert await keep() == mine
@@ -1385,9 +1449,10 @@ async def test_kept_feedback_never_splits_a_draft_or_saves_a_temporary_chat(
         assert "clipboard" in notices[-1]
 
         # A hidden chat: its empty draft takes it, otherwise the shelf.
-        hidden = h.store.create_session(title="Hidden", activate=False)
+        hidden = h.store.create_session(title="Hidden [/]", activate=False)
         await keep(hidden.id)
         assert h.store.session_draft(hidden.id) == FEEDBACK
+        assert notices[-1] == "Not sent. Your feedback is in “Hidden \\[/]”'s draft."
         assert rows() == [FEEDBACK]
         await keep(hidden.id)
         assert h.store.session_draft(hidden.id) == FEEDBACK
@@ -1400,6 +1465,7 @@ async def test_kept_feedback_never_splits_a_draft_or_saves_a_temporary_chat(
         h.store.set_session_draft(temporary.id, mine)
         await keep(temporary.id)
         assert h.store.session_draft(temporary.id) == added
+        assert notices[-1] == "Not sent. Your feedback is in “Temporary”'s draft."
         monkeypatch.setattr(h.session, "ephemeral", True)
         composer.load_draft(mine)
         assert await keep() == added
