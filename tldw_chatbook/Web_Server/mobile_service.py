@@ -55,13 +55,16 @@ over the profile config as it is on disk — the resolution ``ConsoleRuntime``
 hands the desktop controller), so a phone send goes to the provider and
 model the profile chose, including a choice another process saved after
 ``tldw-serve`` started, and a profile with no usable provider is refused by
-the engine's own readiness gate before any request. There is no fixed cloud
-fallback: a profile with no provider at all gets what a desktop Console send
-gets from the shared selection builder, its default local llama.cpp.
+the engine's own readiness gate before any request. A chat that is still
+unused when the profile changes follows it at its first send, as an
+untouched desktop Console chat does (review round r2). There is no fixed
+cloud fallback: a profile with no provider at all gets what a desktop
+Console send gets from the shared selection builder, its default local
+llama.cpp.
 
-Logging discipline (ADR-234): session ids, run statuses, and event types
-only — plus a refused send's engine-authored reason, redacted and bounded —
-never message content, never credentials.
+Logging discipline (ADR-234): session ids, run statuses, event types and
+provider keys only — plus a refused send's engine-authored reason, redacted
+and bounded — never message content, never credentials.
 """
 
 from __future__ import annotations
@@ -109,6 +112,7 @@ from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
     default_console_session_settings,
 )
+from tldw_chatbook.Chat.provider_readiness import provider_config_key
 from tldw_chatbook.Utils.log_sanitizer import redact_log_line
 from tldw_chatbook.app_services import ProfileStorage, open_profile_storage
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
@@ -718,9 +722,63 @@ class MobileChatService:
         ``profile_config_snapshot``, which sees the file on disk, so a
         provider chosen in setup or Settings while the companion runs --
         from this process or another (the desktop app, the served browser
-        TUI) -- applies to the next new session.
+        TUI) -- applies to the next new session, and to a still-unused one
+        at its first send (``_follow_profile_defaults``).
         """
         return default_console_session_settings(profile_config_snapshot())
+
+    @staticmethod
+    def _follow_profile_defaults(engine: _Engine, session_id: str) -> None:
+        """Move a still-unused phone chat onto the profile's current defaults.
+
+        Review round r2 (TASK-34100.5.3.2.2, F-r2-1): a chat opened before
+        the profile's provider changed kept the old provider for its first
+        send. Live, a chat opened on the template's OpenAI default (never
+        chosen; an OpenAI key made it Ready) sent to OpenAI after setup in
+        the desktop app had made the profile local-only.
+
+        The desktop's rule, run here before the send's readiness gate
+        (``follows_saved_defaults`` in ``UI/Console_Modules/session.py``,
+        ADR-095 D1 as amended 2026-09-26): a chat whose settings are still
+        the defaults it was created with (its ``canonical_settings_baseline``)
+        and that has no messages and no user work takes the defaults a new
+        phone chat would get now -- ``_new_session_settings``' resolution
+        over the same snapshot. Every other chat keeps its settings: one with
+        messages (a refused send leaves its draft and the refusal as
+        messages too), one whose settings are its own (a restored
+        conversation has no baseline), and any chat while the profile config
+        cannot be read, since an empty snapshot is not a choice.
+        """
+        store = engine.store
+        session = next((s for s in store.sessions() if s.id == session_id), None)
+        if (
+            session is None
+            or session.settings is None
+            or session.has_user_work
+            or session.canonical_settings_baseline != session.settings
+            or store.has_messages(session_id)
+        ):
+            return
+        config = profile_config_snapshot()
+        if not config:
+            return
+        current = default_console_session_settings(config)
+        if current == session.settings:
+            return
+        previous_provider = provider_config_key(session.settings.provider)
+        store.replace_session_settings(
+            session_id,
+            current,
+            mark_user_work=False,
+            canonical_settings_baseline=current,
+        )
+        logger.info(
+            "mobile session follows the profile defaults session_id=%s "
+            "provider=%s->%s",
+            session_id,
+            previous_provider,
+            provider_config_key(current.provider),
+        )
 
     @staticmethod
     def _require_known_workspace(
@@ -1292,10 +1350,14 @@ class MobileChatService:
         """
         engine = await self._ensure_started()
         workspace_id = self._require_known_workspace(engine, workspace_id)
+        settings = self._new_session_settings()
         session = engine.store.create_session(
             title=title,
             workspace_id=workspace_id,
-            settings=self._new_session_settings(),
+            settings=settings,
+            # Review round r2: the provenance ``_follow_profile_defaults``
+            # reads, as the desktop stamps a blank Console chat's.
+            canonical_settings_baseline=settings,
         )
         # Mobile v1: a workspace-bound chat WITHOUT project-instruction
         # dispatch — the startup AGENTS.md flow wants UI confirm callbacks
@@ -1395,6 +1457,9 @@ class MobileChatService:
         async with lock:
             self._activate_session(engine, session_id)
             self._state.pending_terminal.add(session_id)
+            # Before the submit's readiness gate (review round r2): an
+            # unused chat sends to the profile's provider as it is now.
+            self._follow_profile_defaults(engine, session_id)
             try:
                 result = await engine.controller.submit_draft(
                     draft,

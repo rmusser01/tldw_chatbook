@@ -620,6 +620,234 @@ async def test_a_key_added_in_another_process_lets_the_next_phone_send_through(
         await _close(service, subscriber, gateway)
 
 
+#: The template's own default (review round r2's live repro): OpenAI, which
+#: an OpenAI key from the environment or the profile reads as Ready.
+_TEMPLATE_DEFAULT = {"provider": "OpenAI", "model": "gpt-5.6-terra"}
+_LOCAL_URL = "http://127.0.0.1:9"
+
+
+def _make_anthropic(data: dict[str, Any]) -> None:
+    data["chat_defaults"].update(provider="Anthropic", model=_PROFILE_MODEL)
+    data.setdefault("api_settings", {}).setdefault("anthropic", {}).update(
+        api_key=_ANTHROPIC_KEY
+    )
+
+
+def _make_local_only(data: dict[str, Any]) -> None:
+    data["chat_defaults"].update(provider="llama_cpp", model="")
+    data.setdefault("api_settings", {}).setdefault("llama_cpp", {}).update(
+        api_url=_LOCAL_URL
+    )
+
+
+def _make_openai(data: dict[str, Any]) -> None:
+    data["chat_defaults"].update(**_TEMPLATE_DEFAULT)
+    data.setdefault("api_settings", {}).setdefault("openai", {}).update(
+        api_key=_OPENAI_KEY
+    )
+
+
+def _session_provider(service: MobileChatService, session_id: str) -> str:
+    from tldw_chatbook.Chat.provider_readiness import provider_config_key
+
+    settings = service._require_engine().store.session_settings(session_id)
+    assert settings is not None
+    return provider_config_key(settings.provider)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(_make_anthropic, id="to-anthropic"),
+        pytest.param(_make_local_only, id="to-local-only"),
+    ],
+)
+async def test_an_unused_phone_chat_follows_a_provider_chosen_in_another_process(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[dict[str, Any]], None],
+) -> None:
+    """Review round r2 (F-r2-1): a phone chat with no messages yet sends to
+    the provider the profile has NOW, not the one it had when the chat was
+    opened.
+
+    The reviewer's live repro: a phone chat opened while the profile still
+    had the template's OpenAI default (never chosen; an OpenAI key made it
+    Ready), then setup in the desktop app made the profile local-only, and
+    the first send in that untouched chat went to api.openai.com. The
+    desktop moves an untouched Console chat to setup's choice (ADR-095 D1,
+    ``test_saving_setup_exit_moves_an_untouched_console_chat_to_setup_
+    choice``); the phone now does the same before the readiness gate.
+
+    RED on 3cf01033c9: the send goes to OpenAI in both cases.
+    """
+    _set_profile(
+        {
+            "chat_defaults": dict(_TEMPLATE_DEFAULT),
+            "api_settings.openai": {"api_key": _OPENAI_KEY},
+        }
+    )
+    adapter = _RecordingAdapter()
+    transport = _RefusingTransport()
+    gateway = _gateway(adapter, transport)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    events: list[Any] = []
+    subscriber = asyncio.create_task(_subscribe(service, events))
+    try:
+        session = await service.create_session(title="opened on the template")
+        assert _session_provider(service, session["id"]) == "openai"
+
+        _busy_process_config_readers(monkeypatch)
+        _write_profile_as_another_process(change, how="atomic_replace")
+        terminal = await _send_until_terminal(service, events, session["id"], "hi")
+
+        assert all(c["api_endpoint"] != "openai" for c in adapter.calls), adapter.calls
+        if change is _make_anthropic:
+            assert terminal.type == "run_completed", terminal.payload
+            assert {(c["api_endpoint"], c["model"]) for c in adapter.calls} == {
+                ("anthropic", _PROFILE_MODEL)
+            }
+            assert _session_provider(service, session["id"]) == "anthropic"
+            return
+        # Local-only, server not running: refused after probing the
+        # profile's own local server, and nothing went anywhere else.
+        assert adapter.calls == []
+        assert terminal.type == "run_failed", terminal.payload
+        assert "llama.cpp" in terminal.payload["reason"].lower(), terminal.payload
+        probed = {url.split("/v1/")[0] for _m, url in transport.requests}
+        assert probed == {_LOCAL_URL}, transport.requests
+        assert _session_provider(service, session["id"]) == "llama_cpp"
+    finally:
+        await _close(service, subscriber, gateway)
+
+
+async def test_a_phone_chat_with_messages_keeps_its_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round r2 (F-r2-1), desktop parity: once a chat has messages it
+    keeps its provider when the profile changes; only a new or still-unused
+    chat follows the profile (ADR-095 D1)."""
+    _set_profile(
+        {
+            "chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL},
+            "api_settings.anthropic": {"api_key": _ANTHROPIC_KEY},
+        }
+    )
+    adapter = _RecordingAdapter()
+    gateway = _gateway(adapter)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    events: list[Any] = []
+    subscriber = asyncio.create_task(_subscribe(service, events))
+    try:
+        used = await service.create_session(title="used before the change")
+        first = await _send_until_terminal(service, events, used["id"], "one")
+        assert first.type == "run_completed", first.payload
+
+        _busy_process_config_readers(monkeypatch)
+        _write_profile_as_another_process(_make_openai, how="atomic_replace")
+        adapter.calls.clear()
+        again = await _send_until_terminal(service, events, used["id"], "two")
+        assert again.type == "run_completed", again.payload
+        assert {(c["api_endpoint"], c["model"]) for c in adapter.calls} == {
+            ("anthropic", _PROFILE_MODEL)
+        }
+
+        # The change itself was seen: a new chat takes it.
+        adapter.calls.clear()
+        fresh = await service.create_session(title="after the change")
+        third = await _send_until_terminal(service, events, fresh["id"], "three")
+        assert third.type == "run_completed", third.payload
+        assert {c["api_endpoint"] for c in adapter.calls} == {"openai"}
+    finally:
+        await _close(service, subscriber, gateway)
+
+
+@pytest.mark.parametrize("why", ["settings-of-its-own", "user-work"])
+async def test_a_phone_chat_without_default_provenance_keeps_its_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    """Review round r2 (F-r2-1): the follow rule is the desktop's, so a chat
+    with no messages still keeps its settings when they are not the
+    defaults it was created with (a restored or source-owned session, built
+    here through the store with no baseline) or the store has marked user
+    work on it. The phone has no per-chat provider choice or rename today,
+    so the user-work flag is set directly, as any of the store's seams
+    (title, prompt mixins, endpoint adoption) would set it."""
+    from tldw_chatbook.Chat.console_project_instructions import (
+        ProjectInstructionControlState,
+    )
+
+    _set_profile(
+        {
+            "chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL},
+            "api_settings.anthropic": {"api_key": _ANTHROPIC_KEY},
+        }
+    )
+    adapter = _RecordingAdapter()
+    gateway = _gateway(adapter)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    events: list[Any] = []
+    subscriber = asyncio.create_task(_subscribe(service, events))
+    try:
+        engine = await service._ensure_started()
+        if why == "settings-of-its-own":
+            own = engine.store.create_session(
+                title="settings of its own",
+                settings=MobileChatService._new_session_settings(),
+            )
+            engine.store.set_session_project_instruction_state(
+                own.id, ProjectInstructionControlState.legacy_disabled()
+            )
+            session_id = own.id
+        else:
+            session_id = (await service.create_session(title="user work"))["id"]
+            next(
+                s for s in engine.store.sessions() if s.id == session_id
+            ).has_user_work = True
+
+        _busy_process_config_readers(monkeypatch)
+        _write_profile_as_another_process(_make_openai, how="atomic_replace")
+        terminal = await _send_until_terminal(service, events, session_id, "hi")
+        assert terminal.type == "run_completed", terminal.payload
+        assert {(c["api_endpoint"], c["model"]) for c in adapter.calls} == {
+            ("anthropic", _PROFILE_MODEL)
+        }
+    finally:
+        await _close(service, subscriber, gateway)
+
+
+async def test_an_unreadable_profile_does_not_move_an_unused_phone_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round r2 (F-r2-1): a config read that fails (the snapshot's
+    fence gives ``{}``) is not a new choice. An unused chat keeps its
+    provider instead of taking an empty config's defaults (the local
+    llama.cpp default endpoint, which the user never chose)."""
+    _set_profile(
+        {
+            "chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL},
+            "api_settings.anthropic": {"api_key": _ANTHROPIC_KEY},
+        }
+    )
+    adapter = _RecordingAdapter()
+    transport = _RefusingTransport()
+    gateway = _gateway(adapter, transport)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    events: list[Any] = []
+    subscriber = asyncio.create_task(_subscribe(service, events))
+    try:
+        session = await service.create_session(title="config unreadable")
+        monkeypatch.setattr(mobile_service, "profile_config_snapshot", lambda: {})
+        terminal = await _send_until_terminal(service, events, session["id"], "hi")
+        assert terminal.type == "run_completed", terminal.payload
+        assert {(c["api_endpoint"], c["model"]) for c in adapter.calls} == {
+            ("anthropic", _PROFILE_MODEL)
+        }
+        assert transport.requests == []
+    finally:
+        await _close(service, subscriber, gateway)
+
+
 def test_profile_config_snapshot_is_fenced(monkeypatch: pytest.MonkeyPatch) -> None:
     """A config load that raises (e.g. the ADR-126 ``RecoveryRequired``
     fence) reads as an empty profile -- no provider, no key -- so a send is
