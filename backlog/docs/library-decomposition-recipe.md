@@ -7639,8 +7639,8 @@ What differs from §1-§24's series:
 
 ### The rulings
 
-R1 to R4 are the series coordinator's, written down before 3.1 started and
-binding on every slice. They are not owner rulings; the owner's decisions are
+All of these are the series coordinator's, written down before 3.1 started
+and binding on every slice. They are not owner rulings; the owner's decisions are
 at the end. The coordinator's ledger, plan and reports are outside the
 repository, so this table is the only tracked copy besides the parent task's.
 
@@ -7649,7 +7649,8 @@ repository, so this table is the only tracked copy besides the parent task's.
 | **R1, asserts** | Inside an `assert`, only the receiver may change: `LibraryScreen.<m>(fake)` becomes `LibraryMediaController.<m>(fake)`, a `getsource` subject moves to the controller, `screen.<m>` becomes `screen._media_controller.<m>`. The proof is mechanical: undo each receiver substitution, and the changed def must be AST-equal to the base. Each slice lists its in-assert sites. |
 | **R2, body tokens** | A moved body is byte-for-byte except for an enumerated list of tokens, fixed in the plan: 4 `self in/not in <widget>.ancestors` checks (Form D) that resolve against the screen handle, 4 `LibraryScreen.<static>` calls, and 1 `self._media_controller` hop collapsed to `self`. rb3 added a tenth, another hop (below). Each Form-D site needs a test that goes red when the check is put back to the controller's `self`, because that shape fails silently: the check is simply False. |
 | **R3, the two names that differ** | `_sanitize_media_field` moves behind a static screen delegator, so the Prompts, Skills and Notes bindings keep working. `_toggle_library_media_reader_pane` stays on the screen: it is the reader-pane dispatcher for several subsystems. |
-| **R4, "no screen reference"** | Met by a typed host Protocol of framework services in place of `LibraryScreen`, with no callback to a media-named screen method. Shell, review-set, Notes and workspace callbacks are out of scope. |
+| **R4, "no screen reference"** | Met by a typed host Protocol of framework and shell services in place of `LibraryScreen`, with no callback to a media-named screen method. Shell, review-set, Notes and workspace callbacks are out of scope. (What 3.8 landed is framework services only, 19 members; the shell services came with TASK-41757.) Its named cost: the owner may want the controller to hold no screen object at all. |
+| **AC #4, timing** | The recipe's own probes (§26) as written, n=6 per arm at load 5 or less, as a paired base and head run in one session, in 3.8. Its named cost: the probes never open a media row, so "a media-row click regression goes unmeasured". That cost is why TASK-41761 gave §9's probe its row-open rows. |
 | **Retarget receiver** | `LibraryMediaController.<m>(fake)` counts as "retargeted to the media controller". |
 | **Controller size** | Each slice raises the controller's size row and lowers the screen's in the same commit, to the measured values. A pure move conserves lines, so a raised controller row is a re-pin, not a stall. |
 
@@ -7669,19 +7670,25 @@ merged:
 
 | slice | bodies | delegators kept / pruned | callbacks removed | receiver-only test edits (in-assert) |
 |---|---|---|---|---|
-| 3.1 find, Escape label, viewer-back, Console handoff | 19 | 11 / 8 | 7 | 77 (12) |
+| 3.1 find, Escape label, viewer-back, Console handoff | 19 | 11 / 8 | 7 | 79 (12) |
 | 3.2 mutation interlock, delete, edit | 24 | 17 / 7 | 2 | 97 (1) |
-| 3.3 select mode, browse, type, take-note | 23 | 16 / 7 | 7 | 62 (3) |
+| 3.3 select mode, browse, type, take-note | 23 | 16 / 7 | 7 | 66 (3) |
 | 3.4 Trash | 19 | 11 / 8 | 6 | 44 (2) |
 | 3.5 analysis, bulk Analyze | 17 | 8 / 9 | 2 | 68 (0) |
 | 3.6 detail, reading progress, speaker rename | 16 | 8 / 8 | 8 | 43 (2) |
 | 3.7 return settlement, reader layout, review actions | 23 | 17 / 6 | 11 | 43 (0) |
-| 3.8 sanitizer, typed host, cleanup | 1 | 1 / 40 more from earlier slices and wave 7 | 1 | 0 |
-| **total** | **142** | | **44** | **434 (20)** |
+| 3.8 sanitizer, typed host, cleanup | 1 | 1 / 40 more from earlier slices and wave 7 | 1 | 0 (and 1 in a `Docs/` script) |
+| **total** | **142** | | **44** | **440 (20)** |
 
 R2 tokens used: 1 in 3.1 (the planned hop), 1 in 3.3 (rb3's tenth), 4 in 3.4
 (the static calls, in two workers) and 4 in 3.7 (Form D). No other moved body
 differs from its base.
+
+The per-slice table and the token counts are measured from git, each slice's
+merge against its first parent: what landed, after every fix round and
+rebase. (3.1's and 3.3's first records say 77 and 62 edits. 3.1 gained 2 at rb4,
+and 3.3 gained 2 at rb3 and 2 in the review of that rebase, all for dev tests
+that arrived after the move.)
 
 **Timing (parent AC #4, 3.8 AC #5): not met, waived by the owner.** Two
 records, both in 3.8's notes. The second, whose rule was written down before
@@ -7723,8 +7730,9 @@ against the head (`notes (re-click same)`, 49 to 82.5 ms).
    the break. Widen the filter; that is arrangement, not an assert edit.
 6. **Patched module globals.** (Coordinator, after 3.2; active in 3.4 and
    3.5.) A test that patches a name on the `library_screen` MODULE misses a
-   moved body, which reads the controller module's global. 44 names were
-   patched that way; `_sync_library_canvas` (2 sites in 3.4) and
+   moved body, which reads the controller module's global. The ruling put the
+   names patched that way at about 44; the slices' censuses count 30.
+   `_sync_library_canvas` (2 sites in 3.4) and
    `chat_api_call`, `analysis_unavailable_reason` and
    `resolve_ingest_analysis_provider` (17 sites in 3.5) had to follow the
    bodies. Prove each patch still intercepts on every path that drives the
@@ -7767,8 +7775,9 @@ against the head (`notes (re-click same)`, 49 to 82.5 ms).
 13. **Dev edits a body after you moved it.** (rb3, the third rebase.) Map
     each of dev's screen hunks to the method it sits in at the stack's old
     base (ast), and port those inside a moved body into the controller copy.
-    rb3 mapped 15 hunks; one, TASK-40293's, sat in a body 3.3 had moved, and
-    porting it brought R2's tenth token.
+    rb3 mapped 27 hunks to 14 methods or blocks and one new method; one,
+    TASK-40293's, sat in a body 3.3 had moved, and porting it brought R2's
+    tenth token.
 
 Two more from 3.7: editing a tree while its A/B arm runs fakes head-only
 `getsource` failures (`lessons-testing-evidence.md`), and a kept delegator
@@ -7814,6 +7823,14 @@ paraphrase, this says so.
 - **Landing slices 3.1 to 3.4 while CI runners were starved (2026-11-15):
   "Chain bypass".** The rest of the stack merged by the same owner-run
   script; the ledger holds no separate quote for it.
+- **What replaces the remaining callbacks, after this series (2026-11-22):**
+  "**The screen implements protocols.** Extend the existing
+  `LibraryMediaHost` pattern: replace the 43 callbacks with a few typed
+  `Protocol`s ... that `LibraryScreen` implements, and have the controller
+  call them on the host object it already receives. The controller still
+  holds the screen object; that is accepted. Do not build separate service
+  objects." Quoted from TASK-41757's notes; the ledger holds a paraphrase. It
+  settles R4's named cost, and the next series meets it first.
 - **Stream TASK-36952's AC #1, after this series (2026-11-23): "Add a direct
   test, then close (Recommended)"**, the wording of the option the owner
   picked. TASK-36952.4 (#3740) is that test: it builds the controller on a
