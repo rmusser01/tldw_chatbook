@@ -3,7 +3,10 @@
 from types import SimpleNamespace
 
 import pytest
+from textual.screen import ModalScreen, Screen
+from textual.widgets import Checkbox, Input, Static, TextArea
 
+from Tests.private_profile import private_profile_test
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
 from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
@@ -1138,3 +1141,498 @@ def test_exact_type_names_point_at_their_defining_modules():
         if getattr(cls, "__module__", None) != full:
             wrong.append((module, name, getattr(cls, "__module__", None)))
     assert not wrong, f"_exact() names a module that does not define the class: {wrong}"
+
+
+# --- Settings as mounted (TASK-41049); more in
+# Tests/UI/test_settings_state_line_unsaved_count.py and, for every untouched
+# category, Tests/UI/test_settings_category_sweep.py.
+
+
+def _settings_host():
+    from Tests.UI.test_destination_shells import DestinationHarness, _build_test_app
+
+    return DestinationHarness(_build_test_app(), "settings")
+
+
+async def _settle(pilot):
+    """Let the workers and their refreshes end; a load that was superseded
+    (cancelled) has ended too."""
+    from textual.worker import WorkerCancelled
+
+    try:
+        await pilot.app.workers.wait_for_complete()
+    except WorkerCancelled:
+        pass
+    await pilot.pause()
+
+
+async def _open_settings(host, pilot):
+    from Tests.UI.test_destination_shells import _active_destination_screen
+
+    await _settle(pilot)
+    return _active_destination_screen(host)
+
+
+async def _open_category(pilot, category):
+    from Tests.UI.test_settings_category_sweep import _wait_for
+
+    screen = pilot.app.screen
+    screen._select_category(category)
+    assert await _wait_for(
+        pilot,
+        lambda: (
+            screen.active_category == category
+            and not screen._category_pane_swap_pending
+        ),
+    ), category
+    await _settle(pilot)
+
+
+async def _reads(pilot, screen, expected):
+    """Whether the check comes to ``expected`` once a save's report lands."""
+    from Tests.UI.test_settings_category_sweep import _wait_for
+
+    return await _wait_for(pilot, lambda: _checked(screen) == expected)
+
+
+def _checked(screen):
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
+
+    return tuple((i.label, i.reason) for i in probe_unsaved_editors(editors=(screen,)))
+
+
+_UNKNOWN = (("Editor", "unknown-editor-state"),)
+_UNSAVED = (("Settings", "needs-user-save-discard"),)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_hidden_raw_toml_and_snapshot_preferences_count(request):
+    """Neither is a SettingsDraft; the check used to call Overview clean over
+    both, though a restart would lose them."""
+    host = _settings_host()
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "advanced-config")
+        editor = screen.query_one("#settings-advanced-config-editor", TextArea)
+        editor.insert("# edited\n")
+        assert _checked(screen) == _UNSAVED
+        await pilot.pause()
+        await _open_category(pilot, "overview")
+        assert _checked(screen) == _UNSAVED
+        raw = screen._advanced_config_settings.state
+        raw.text = raw.baseline_text
+        assert _checked(screen) == ()
+
+        await _open_category(pilot, "providers-models")
+        keep = screen.query_one("#settings-snapshot-keep", Input)
+        keep.value = "23"
+        assert _checked(screen) == _UNSAVED
+        await pilot.pause()
+        await _open_category(pilot, "overview")
+        assert _checked(screen) == _UNSAVED
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_dialog_with_fields_over_settings_is_unknown(request):
+    """Its text is its own (a prompt, a rule, a name); one without fields, and
+    the Backup & Restore screen itself, change no answer."""
+
+    class NameDialog(ModalScreen[None]):
+        def compose(self):
+            yield Input()
+
+    class Question(ModalScreen[None]):
+        def compose(self):
+            yield Static("Sure?")
+
+    host = _settings_host()
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        for above, answer in (
+            (NameDialog(), _UNKNOWN),
+            (Question(), ()),
+            (Screen(), ()),
+        ):
+            await host.push_screen(above)
+            assert _checked(screen) == answer, above
+            await host.pop_screen()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_settings_form_nothing_stages_counts_until_it_is_saved(request):
+    """Dreams' model and region save on Enter; the quit summary's duration
+    when its field is submitted or left."""
+    host = _settings_host()
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "dreams")
+        model = screen.query_one("#settings-dreams-model", Input)
+        model.value = "typed-model"
+        await pilot.pause()
+        assert _checked(screen) == _UNSAVED
+        await model.action_submit()
+        assert await _reads(pilot, screen, ())
+        region = screen.query_one("#settings-dreams-region", Input)
+        region.value = "North coast"
+        await pilot.pause()
+        assert _checked(screen) == _UNSAVED
+        region.value = ""
+        await pilot.pause()
+        assert _checked(screen) == ()
+
+        await _open_category(pilot, "providers-models")
+        duration = screen.query_one("#settings-session-summary-duration", Input)
+        saved, duration.value = duration.value, "9"
+        await pilot.pause()
+        assert _checked(screen) == _UNSAVED
+        await duration.action_submit()
+        assert await _reads(pilot, screen, ())
+        assert duration.value == "9" != saved
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_console_capture_choices_count_until_applied(request):
+    """Exchange capture waits for its own Apply; no draft holds a choice."""
+    host = _settings_host()
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "console-behavior")
+        box = screen.query_one("#settings-console-trace-pii-redaction", Checkbox)
+        box.value = not box.value
+        await pilot.pause()
+        assert _checked(screen) == _UNSAVED
+        box.value = not box.value
+        await pilot.pause()
+        assert _checked(screen) == ()
+
+
+# --- Settings panels that own their edits (TASK-41049) -------------------
+# SettingsScreen asks each for its own answer; nothing stages these edits.
+
+
+def _panel_host(panel):
+    from textual.app import App
+
+    class Host(App[None]):
+        def compose(self):
+            yield panel
+
+    return Host()
+
+
+@pytest.mark.asyncio
+async def test_agents_panel_forms_count_until_saved_or_reloaded(tmp_path):
+    from textual.widgets import Button, Input, Select
+
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from tldw_chatbook.Widgets.settings_agents_panel import AgentsSettingsPanel
+
+    database = AgentRunsDB(tmp_path / "agent_runs.db", client_id="test")
+    panel = AgentsSettingsPanel(app_instance=None, runs_db=database)
+    try:
+        async with _panel_host(panel).run_test(size=(160, 50)) as pilot:
+            await pilot.pause(0.2)
+            assert panel.has_unsaved_editor_state() is False
+            name = panel.query_one("#agents-name-input", Input)
+            name.value = "reader"
+            assert panel.has_unsaved_editor_state() is True
+            panel.query_one("#agents-new-button", Button).press()
+            await pilot.pause(0.1)
+            assert panel.has_unsaved_editor_state() is False
+            panel.query_one("#agents-load-preset-button", Button).press()
+            await pilot.pause(0.1)
+            assert panel.has_unsaved_editor_state() is True  # not created yet
+            panel.query_one("#agents-save-button", Button).press()
+            await pilot.pause(0.3)
+            assert panel.has_unsaved_editor_state() is False
+            panel.query_one("#agents-default-model-input", Input).value = "m"
+            assert panel.has_unsaved_editor_state() is True
+            panel._load_routing_controls()
+            assert panel.has_unsaved_editor_state() is False
+            focus = panel.query_one("#agents-review-focus", Input)
+            focus.value = "security"
+            assert panel.has_unsaved_editor_state() is True
+            row = database.list_agent_definitions()[0]["id"]
+            panel.query_one("#agents-review-preset", Select).value = row
+            # Apply with no reviewer row in the team puts it nowhere.
+            panel.query_one("#agents-review-apply", Button).press()
+            await pilot.pause(0.2)
+            assert panel._review_team == panel._saved_review_team
+            assert panel.has_unsaved_editor_state() is True
+            panel.query_one("#agents-review-add", Button).press()
+            await pilot.pause(0.2)
+            assert panel._review_team.reviewers
+            assert panel.has_unsaved_editor_state() is True  # in the team, unsaved
+            panel.query_one("#agents-review-cancel", Button).press()
+            await pilot.pause(0.2)
+            assert panel.has_unsaved_editor_state() is False
+            panel._saved_forms.pop("routing")
+            with pytest.raises(KeyError):  # not loaded: the check says unknown
+                panel.has_unsaved_editor_state()
+    finally:
+        database.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_splash_fields_count_until_enter_saves_them(request, monkeypatch):
+    from textual.widgets import Input
+
+    from tldw_chatbook.config import ConfigMutationResult
+    from tldw_chatbook.Widgets import settings_splash_screen_viewer as module
+
+    monkeypatch.setattr(
+        module,
+        "apply_settings_mutation_to_cli_config",
+        lambda _sections: ConfigMutationResult(True, True, None),
+    )
+    viewer = module.SettingsSplashScreenViewer()
+    async with _panel_host(viewer).run_test(size=(160, 50)) as pilot:
+        await pilot.pause(0.2)
+        assert viewer.has_unsaved_editor_state() is False
+        duration = viewer.query_one("#settings-splash-duration", Input)
+        duration.value = "4.5"
+        assert viewer.has_unsaved_editor_state() is True
+        await duration.action_submit()
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert viewer.has_unsaved_editor_state() is False
+        viewer._pending_values["duration"] = 1.0
+        with pytest.raises(TypeError):
+            viewer.has_unsaved_editor_state()
+
+
+@pytest.mark.asyncio
+async def test_project_index_choices_count_until_applied():
+    from textual.widgets import Input
+
+    from tldw_chatbook.Widgets.Settings_Widgets.project_index_binding_card import (
+        ProjectIndexBindingCard,
+    )
+
+    card = ProjectIndexBindingCard(
+        "binding", workspace_id="workspace", root="/synthetic", available=False
+    )
+    card.reload_status = lambda: None
+    async with _panel_host(card).run_test() as pilot:
+        await pilot.pause()
+        assert card.has_unsaved_editor_state() is False
+        card.query_one(".project-index-prefixes", Input).value = "src"
+        assert card.has_unsaved_editor_state() is True
+
+
+@pytest.mark.asyncio
+async def test_mcp_tool_root_counts_until_saved():
+    from textual.widgets import Input
+
+    from tldw_chatbook.UI.MCP_Modules.mcp_tools_mode import MCPToolsMode
+
+    mode = MCPToolsMode()
+    async with _panel_host(mode).run_test(size=(160, 50)) as pilot:
+        await pilot.pause()
+        mode.update_local_config(enabled=True, workspace_root="/root", visible=True)
+        assert mode.has_unsaved_editor_state() is False
+        mode.query_one("#mcp-tools-workspace-root", Input).value = "/elsewhere"
+        assert mode.has_unsaved_editor_state() is True
+        mode._workspace_root_pending = True
+        with pytest.raises(TypeError):
+            mode.has_unsaved_editor_state()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_theme_and_hooks_fields_count_before_their_handlers_run(request):
+    from textual.widgets import Checkbox, Input
+
+    host = _settings_host()
+    async with host.run_test(size=(160, 50)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "theme")
+        colour = screen.query_one("#settings-theme-color-primary", Input)
+        saved, colour.value = colour.value, "#zzz"  # refused: no palette change
+        await pilot.pause()
+        assert screen.theme_editor_modified is False
+        assert _checked(screen) == _UNSAVED
+        colour.value = saved
+        await pilot.pause()
+        assert _checked(screen) == ()
+
+        await _open_category(pilot, "hooks")
+        box = screen.query_one("#settings-hooks-enabled", Checkbox)
+        box.value = not box.value
+        assert _checked(screen) == _UNSAVED
+        box.value = not box.value
+        await pilot.pause()
+        assert _checked(screen) == ()
+
+        await _open_category(pilot, "personal-context")
+        assert _checked(screen) == ()
+        panel = screen.query_one("#personal-context-settings-panel")
+        panel.set_reactive(type(panel).editor_mode, "add")
+        assert _checked(screen) == _UNKNOWN
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_workspace_card_forms_and_picks_count_until_applied(request):
+    from textual.widgets import Button, Input
+
+    from Tests.UI.test_destination_shells import _wait_for_selector
+
+    host = _settings_host()
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = await _open_settings(host, pilot)
+        workspace = screen.app_instance.workspace_registry_service.create_workspace(
+            workspace_id="client-x", name="Client X"
+        )
+        await _open_category(pilot, "workspaces")
+        screen.query_one(
+            f"#settings-workspace-row-{workspace.workspace_id}", Button
+        ).press()
+        await _wait_for_selector(screen, pilot, "#settings-workspace-rename-input")
+        await _settle(pilot)
+        assert _checked(screen) == ()
+        for name, text in (("rename-input", "Client Y"), ("folder-path", "~/x")):
+            field = screen.query_one(f"#settings-workspace-{name}", Input)
+            opened, field.value = field.value, text
+            await pilot.pause()
+            assert _checked(screen) == _UNSAVED, name
+            field.value = opened
+            await pilot.pause()
+            assert _checked(screen) == (), name
+        screen._settings_workspace_assistant_pending = {"persona_id": "p"}
+        assert _checked(screen) == _UNSAVED
+
+
+#: Settings controls that write at once, so a delivered edit is already saved
+#: (or in flight); the rest of a pane's controls keep theirs until a Save.
+_SETTINGS_INSTANT = (
+    "settings-mc-*",
+    "settings-model-catalog-*",
+    "settings-session-summary-enabled",
+    "settings-permission-summary-*",
+    "settings-console-show-model-thinking",
+    "settings-console-status-row-position-toggle",
+    "settings-console-remote-images-toggle",
+    "settings-splash-default-select",
+    "settings-splash-enabled",
+    "settings-splash-show-progress",
+    "settings-splash-skip-on-keypress",
+    "settings-dreams-provider",
+    "mcp-*",
+    # Network keeps a CA path only with Custom CA chosen (ADR-303 value compare).
+    "settings-network-ca-path",
+)
+
+
+def _other_value(control):
+    """A value the control does not show, or None when it offers no other."""
+    from textual.widgets import Input, Select, TextArea
+
+    if isinstance(control, TextArea):
+        return control.text + "z"
+    if isinstance(control, Select):
+        values = [value for _label, value in control._options]
+        return next(
+            (v for v in reversed(values) if v not in (control.value, Select.NULL)), None
+        )
+    if isinstance(control, Input):
+        if control.value == "7":
+            return "8"
+        return "7" if control.restrict else control.value + "7"
+    return not control.value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group", range(6))
+@private_profile_test
+async def test_no_edited_settings_control_reads_clean(request, group):
+    """Every enabled control in every pane: its edit is never clean before its
+    handler runs, nor after, unless it is one that writes at once. A control
+    matched by a staged row that nothing stages fails here."""
+    from fnmatch import fnmatchcase
+
+    from textual.widgets import SelectionList, TextArea
+
+    from tldw_chatbook.state.settings_config_models import SettingsCategoryId
+    from tldw_chatbook.UI.Settings_Modules.unsaved_state import EDITABLE, PANES
+
+    def answer():
+        try:
+            return screen.has_unsaved_editor_state()
+        except TypeError as error:
+            return error
+
+    def clean():
+        return answer() is False
+
+    def write(control, value):
+        if isinstance(control, TextArea):
+            control.text = value
+        else:
+            control.value = value
+
+    async def reset():
+        """Every edit gone: drafts, kept sessions and the pane itself."""
+        screen._settings_drafts.clear()
+        screen._category_panel_states.clear()
+        screen._speech_tts_draft_snapshot = screen._speech_tts_draft_state = None
+        screen._speech_tts_original_state = None
+        screen._web_search_settings = screen._advanced_config_settings = None
+        loaded = screen._snapshot_preferences_loaded
+        if loaded is not None:
+            screen._snapshot_preferences_raw = (loaded.enabled, str(loaded.keep_count))
+        await _open_category(pilot, "about")
+        await _open_category(pilot, category.value)
+
+    failures = []
+    host = _settings_host()
+    async with host.run_test(size=(211, 44)) as pilot:
+        screen = await _open_settings(host, pilot)
+        screen._speech_tts_leave_bypass = screen._theme_leave_bypass = True
+        for category in list(SettingsCategoryId)[group::6]:
+            await _open_category(pilot, category.value)
+            views = (*PANES[category].view, "settings-category-search")
+            names = [
+                control.id
+                for control in screen.query("#settings-detail-pane *").results(EDITABLE)
+                if control.id
+                and not control.disabled
+                and not isinstance(control, SelectionList)
+                and not any(fnmatchcase(control.id, view) for view in views)
+            ]
+            # The catalog has a pair per provider, all alike.
+            for name in [n for n in names if "settings-mc-" not in n or "openai" in n]:
+                found = screen.query(f"#{name}")
+                if not found or found.first().disabled:
+                    continue
+                if not clean():
+                    failures.append(f"{category}: {name} began as {answer()!r}")
+                    await reset()
+                    break
+                control = found.first()
+                value = _other_value(control)
+                if value is None:
+                    continue
+                shown = control.text if isinstance(control, TextArea) else control.value
+                write(control, value)
+                if clean():
+                    failures.append(f"{category}: {name} before its handler")
+                await pilot.pause()
+                instant = any(fnmatchcase(name, p) for p in _SETTINGS_INSTANT)
+                if not instant and clean():
+                    failures.append(f"{category}: {name} after its handler")
+                if host.screen is not screen:  # a dialog the choice opened
+                    await host.pop_screen()
+                if control.is_attached:
+                    write(control, shown)  # typed back is no edit either
+                await pilot.pause()
+                await _settle(pilot)
+                if not clean():
+                    await reset()
+    assert not failures, "\n".join(failures)

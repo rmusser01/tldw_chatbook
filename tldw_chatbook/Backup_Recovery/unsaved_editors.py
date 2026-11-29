@@ -3,8 +3,6 @@
 import sys
 from dataclasses import dataclass, fields
 
-from textual.containers import Vertical
-from textual.css.query import QueryError
 from textual.widgets import Input, TextArea
 
 
@@ -29,7 +27,7 @@ def _text(value: object) -> bool:
     return len(value) != 0
 
 
-def _settings_drafts_dirty(drafts) -> bool:
+def settings_drafts_dirty(drafts) -> bool:
     from tldw_chatbook.state.settings_config_models import (
         SettingsCategoryId,
         SettingsDraft,
@@ -52,7 +50,7 @@ def _settings_drafts_dirty(drafts) -> bool:
     return dirty
 
 
-def _speech_snapshot_dirty(snapshot) -> bool:
+def speech_snapshot_dirty(snapshot) -> bool:
     if snapshot is None:
         return False
     if not _exact(
@@ -77,38 +75,6 @@ def _speech_snapshot_dirty(snapshot) -> bool:
     if values:
         raise TypeError("unknown speech settings snapshot")
     return dirty
-
-
-def _clean_settings_form(owner) -> bool:
-    """Qualify only source-backed Overview/Storage forms, without UI sync."""
-    if owner._category_pane_swap_pending is not False:
-        raise TypeError("settings pane transition unresolved")
-    if owner._speech_tts_draft_snapshot is None and (
-        owner._speech_tts_draft_state is not None
-        or owner._speech_tts_original_state is not None
-    ):
-        raise TypeError("unqualified cached speech draft")
-    if owner.active_category == "overview":
-        if type(owner.query_one("#settings-overview-card", Vertical)) is not Vertical:
-            raise TypeError("unknown overview control")
-        return True
-    if owner.active_category == "storage":
-        from tldw_chatbook.UI.Screens.settings_storage_defaults import (
-            STORAGE_FIELD_LABELS,
-        )
-
-        values = type(owner)._storage_loaded_values(owner)
-        if set(values) != set(STORAGE_FIELD_LABELS):
-            raise TypeError("unknown storage form")
-        for key, value in values.items():
-            selector = type(owner)._storage_field_selector(owner, key)
-            control = owner.query_one(selector, Input)
-            if type(control) is not Input:
-                raise TypeError("unknown storage control")
-            if control.value != str(value):
-                return False
-        return True
-    raise TypeError("unqualified settings form")
 
 
 def _console_snapshot_dirty(state) -> bool:
@@ -213,7 +179,7 @@ SETTINGS_SNAPSHOT_KEYS = frozenset(
 )
 
 
-def _is_panel_state(category, values) -> bool:
+def is_settings_panel_state(category, values) -> bool:
     from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 
     return (
@@ -221,16 +187,6 @@ def _is_panel_state(category, values) -> bool:
         and type(values) is dict
         and all(type(key) is str and type(value) is str for key, value in values.items())
     )
-
-
-def _settings_panels_dirty(owner) -> bool:
-    """A registered panel's staged edit, answered as the screen answers it."""
-    states = owner._category_panel_states
-    if type(states) is not dict or any(
-        not _is_panel_state(category, values) for category, values in states.items()
-    ):
-        raise TypeError("unknown settings panel state")
-    return any(type(owner)._category_has_unsaved_changes(owner, c) for c in states)
 
 
 def _settings_snapshot_dirty(state: dict) -> bool:
@@ -268,12 +224,12 @@ def _settings_snapshot_dirty(state: dict) -> bool:
         raise TypeError("unknown retained discovered pick")
     panel_states = state.get("category_panel_states", {})
     if type(panel_states) is not dict or any(
-        not _is_panel_state(category, values)
+        not is_settings_panel_state(category, values)
         for category, values in panel_states.items()
     ):
         raise TypeError("unknown retained Settings panel state")
-    dirty = _settings_drafts_dirty(state.get("settings_drafts", {}))
-    dirty = _speech_snapshot_dirty(state.get("speech_tts_panel_draft")) or dirty
+    dirty = settings_drafts_dirty(state.get("settings_drafts", {}))
+    dirty = speech_snapshot_dirty(state.get("speech_tts_panel_draft")) or dirty
     if "web_search_session" in state:
         from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 
@@ -281,7 +237,7 @@ def _settings_snapshot_dirty(state: dict) -> bool:
         if not _exact(session, "UI.Settings_Modules.settings_web_search", "WebSearchSettings"):
             raise TypeError("unknown retained web search session")
         drafts = {SettingsCategoryId.WEB_SEARCH: session.draft}
-        dirty = _settings_drafts_dirty(drafts) or dirty
+        dirty = settings_drafts_dirty(drafts) or dirty
     if "raw_config_session" in state:
         session = state["raw_config_session"]
         module = "UI.Settings_Modules.settings_advanced_config"
@@ -657,12 +613,8 @@ def _editor(owner: object) -> list[UnsavedEditor]:
     ):
         label, dirty = "Evaluation bench", owner.is_dirty()
     elif _exact(owner, "UI.Screens.settings_screen", "SettingsScreen"):
-        label = "Settings"
-        dirty = _settings_drafts_dirty(owner._settings_drafts)
-        dirty = _speech_snapshot_dirty(owner._speech_tts_draft_snapshot) or dirty
-        dirty = _settings_panels_dirty(owner) or dirty
-        if not dirty:
-            dirty = not _clean_settings_form(owner)
+        # Every category answers, showing or not; what it cannot prove raises.
+        label, dirty = "Settings", owner.has_unsaved_editor_state()
     elif _exact(owner, "UI.Screens.personas_screen", "PersonasScreen"):
         label = "Personas"
         dirty = (
@@ -781,23 +733,25 @@ def probe_unsaved_editors(
 
     The app coordinator supplies authoring screens AND their mounted controls;
     this function does not discover/open screens or claim enumeration coverage.
-    Unknown/custom owner types and unavailable controls refuse conservatively.
+    Unknown/custom owner types and unavailable controls refuse conservatively,
+    and so does an owner that raises or has no answer: whatever it raised, it
+    is unknown here, never clean.
     No user text, source path, or attachment bytes are returned.
     """
     issues = []
     if screen_state_store is not None:
         try:
             issues.extend(_retained_editors(screen_state_store))
-        except (AttributeError, TypeError, KeyError, RuntimeError):
+        except Exception:  # noqa: BLE001 - an owner that fails has not answered
             issues.append(UnsavedEditor("Retained screens", "unknown-editor-state"))
     if console_runtime is not None:
         try:
             issues.extend(_console(console_runtime))
-        except (AttributeError, TypeError, KeyError, QueryError):
+        except Exception:  # noqa: BLE001 - an owner that fails has not answered
             issues.append(UnsavedEditor("Console", "unknown-editor-state"))
     for owner in editors:
         try:
             issues.extend(_editor(owner))
-        except (AttributeError, TypeError, KeyError, QueryError):
+        except Exception:  # noqa: BLE001 - an owner that fails has not answered
             issues.append(UnsavedEditor("Editor", "unknown-editor-state"))
     return tuple(dict.fromkeys(issues))

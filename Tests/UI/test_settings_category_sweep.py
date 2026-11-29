@@ -83,6 +83,14 @@ async def _wait_for(pilot, predicate, timeout: float = 10.0) -> bool:
     return bool(predicate())
 
 
+def _answer(screen):
+    """The backup check's answer for Settings, or why it has none."""
+    try:
+        return screen.has_unsaved_editor_state()
+    except Exception as error:  # noqa: BLE001 - the probe reads any raise as unknown
+        return error
+
+
 async def _click_settings_category(pilot, category_value: str) -> None:
     """Press the category's real rail button, wait for the switch, settle.
 
@@ -160,6 +168,12 @@ async def test_every_settings_category_renders_and_restores_focus(size, group, r
             )
             assert focused.id == expected, (
                 f"Expected focus on {expected}, got {focused!r} at {size}"
+            )
+
+            # TASK-41049: opening a category is no edit, whatever it loads
+            # once mounted; the backup's unsaved-work check says so.
+            assert await _wait_for(pilot, lambda screen=screen: _answer(screen) is False), (
+                f"{category_value}: {_answer(screen)}"
             )
 
 

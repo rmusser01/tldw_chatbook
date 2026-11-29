@@ -1036,3 +1036,184 @@ async def test_revert_category_refuses_a_category_its_panel_serves(request) -> N
                 refused = False
             assert refused, category
             assert screen._settings_drafts.get(category) is draft, category
+
+
+# --- The backup's unsaved-work check (TASK-41049) ------------------------
+# Every category answers it, showing or not. A category or control nobody
+# classified, a save in flight and a dialog's fields are unknown, never clean.
+
+_UNKNOWN = (UnsavedEditor("Editor", "unknown-editor-state"),)
+_UNSAVED = (UnsavedEditor("Settings", "needs-user-save-discard"),)
+
+
+def _checked(screen) -> tuple[UnsavedEditor, ...]:
+    return probe_unsaved_editors(editors=(screen,))
+
+
+async def _open_settings(host, pilot) -> SettingsScreen:
+    await _settle_settings(pilot)
+    return _active_destination_screen(host)
+
+
+def test_every_settings_category_has_an_unsaved_answer() -> None:
+    """A category added without a row in ``PANES`` fails here, and until it
+    has one the check answers unknown for it (next test)."""
+    from tldw_chatbook.UI.Settings_Modules import unsaved_state
+
+    assert set(unsaved_state.PANES) == set(SettingsCategoryId)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_category_or_control_without_an_answer_is_unknown(
+    request, monkeypatch
+) -> None:
+    from tldw_chatbook.UI.Settings_Modules import unsaved_state
+
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _click_settings_category(pilot, "about")
+        assert _checked(screen) == ()
+        with monkeypatch.context() as patch:
+            patch.delitem(unsaved_state.PANES, SettingsCategoryId.ABOUT)
+            assert _checked(screen) == _UNKNOWN
+        patched = Input(id="settings-about-nickname")
+        await screen.query_one("#settings-about-card").mount(patched)
+        assert _checked(screen) == _UNKNOWN
+        await patched.remove()
+        assert _checked(screen) == ()
+
+
+#: Every worker group settings_screen.py names that only reads, loads or asks.
+#: A new group goes here or in ``unsaved_state.SAVE_WORKER_GROUPS``.
+_READ_ONLY_WORKER_GROUPS = {
+    "project-index-cleanup",
+    "settings-category-panes",
+    "settings-diagnostics-validate-reload",
+    "settings-endpoint-probe",
+    "settings-hooks-load",
+    "settings-hooks-review",
+    "settings-imagegen-key-source",
+    "settings-imagegen-load",
+    "settings-local-model-preview",
+    "settings-manual-sync-preview",
+    "settings-manual-sync-run",  # sends saved Notes and Chat rows
+    "settings-model-discovery",
+    "settings-openai-reconnect-preview",
+    "settings-privacy-check",
+    "settings-prompt-summary",
+    "settings-rag-backfill",  # rebuilds an index from saved rows
+    "settings-rag-index-status",
+    "settings-rag-recovery-review",
+    "settings-skill-trust-status",
+    "settings-speech-category-leave",
+    "settings-speech-profile-choices",
+    "settings-ssh-probe",
+    "settings-storage-check",
+    "settings-sync-rows-refresh",
+    "settings-theme-back",
+    "settings-theme-category-leave",
+    "settings-tool-pack-composition-wait",
+    "settings-tool-profiles-list",
+    "settings-tool-profiles-render",
+    "settings-videogen-key-source",
+    "settings-videogen-load",
+}
+
+
+def test_every_settings_worker_group_is_a_save_or_read_only() -> None:
+    import re
+    from pathlib import Path
+
+    from tldw_chatbook.UI.Settings_Modules import unsaved_state
+
+    source = Path(settings_screen_module.__file__).read_text(encoding="utf-8")
+    groups = set(re.findall(r'group="([^"]+)"', source))
+    saves = unsaved_state.SAVE_WORKER_GROUPS
+    assert groups - saves == _READ_ONLY_WORKER_GROUPS
+    assert not saves & _READ_ONLY_WORKER_GROUPS
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_drafts_of_hidden_categories_count_until_saved_or_reverted(
+    request,
+) -> None:
+    """Two categories are staged; each stays unsaved from any other category,
+    and only a landed Save and a confirmed Revert clear them."""
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _click_settings_category(pilot, "console-behavior")
+        runs = screen.query_one("#settings-console-max-parallel-runs", Input)
+        runs.value = "7"
+        assert _checked(screen) == _UNKNOWN  # not delivered to the draft yet
+        await pilot.pause()
+        assert _checked(screen) == _UNSAVED
+        await _click_settings_category(pilot, "appearance")
+        screen.query_one("#settings-appearance-font-size", Input).value = "21"
+        await pilot.pause()
+        await _click_settings_category(pilot, "about")
+        assert _checked(screen) == _UNSAVED
+
+        await _click_settings_category(pilot, "console-behavior")
+        screen.action_settings_save_category(allow_text_entry_focus=True)
+        await _settle_settings(pilot)
+        assert not screen._category_has_unsaved_changes(
+            SettingsCategoryId.CONSOLE_BEHAVIOR
+        )
+        assert _checked(screen) == _UNSAVED  # Appearance still is
+
+        await _click_settings_category(pilot, "appearance")
+        screen.action_settings_revert_category(allow_text_entry_focus=True)
+        await pilot.pause(0.2)
+        assert _checked(screen) == _UNSAVED  # the question alone reverts nothing
+        await pilot.click("#confirm-button")
+        await _settle_settings(pilot)
+        assert _checked(screen) == ()
+        await _click_settings_category(pilot, "console-behavior")
+        assert _checked(screen) == ()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_settings_save_in_flight_is_unknown(request, monkeypatch) -> None:
+    import asyncio
+
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        assert _checked(screen) == ()
+        for name in (
+            "_hooks_saving",
+            "_raw_cli_save_pending",
+            "_snapshot_preferences_saving",
+            "_model_catalog_save_running",
+            "_rag_reindex_confirm_in_flight",
+            "_category_pane_swap_pending",
+        ):
+            with monkeypatch.context() as patch:
+                patch.setattr(screen, name, True)
+                assert _checked(screen) == _UNKNOWN, name
+        for name in ("_session_summary_pending_save", "_rag_profile_pending_activate"):
+            with monkeypatch.context() as patch:
+                patch.setattr(screen, name, "pending")
+                assert _checked(screen) == _UNKNOWN, name
+        with monkeypatch.context() as patch:
+            patch.setattr(screen._permission_summary_write, "running", True)
+            assert _checked(screen) == _UNKNOWN
+        release = asyncio.Event()
+        worker = screen.run_worker(release.wait, group="settings-dreams")
+        await pilot.pause()
+        assert _checked(screen) == _UNKNOWN
+        release.set()
+        await worker.wait()
+        assert _checked(screen) == ()
+        # What a save refused or failed to write is the user's, not in flight.
+        with monkeypatch.context() as patch:
+            patch.setattr(screen._permission_summary_write, "failed", True)
+            assert _checked(screen) == _UNSAVED
+        with monkeypatch.context() as patch:
+            patch.setattr(screen, "_model_catalog_form_values", {"model_catalog": {}})
+            assert _checked(screen) == _UNSAVED

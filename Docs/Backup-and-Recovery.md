@@ -144,7 +144,8 @@ bytes: this does not register, migrate, or open a working profile.
 
 Choose **Replace selected stored data** and identify the existing local profile
 configuration. From the normal application, **Continue in recovery mode** closes
-Chatbook before replacement review. Enter passwords and inspect the archive again
+Chatbook before replacement review, once no screen holds unsaved work; Settings
+counts an unsaved edit in any of its categories, shown or not. Enter passwords and inspect the archive again
 in the fresh recovery screen; approval does not carry across the restart.
 
 Selected groups replace their current data; individual records are not merged.

@@ -338,6 +338,19 @@ class SettingsSplashScreenViewer(Vertical):
             message += " Press Enter to save your newer value."
         self._update_status(message)
 
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether a field that applies on Enter holds other text (TASK-41049).
+
+        Raises:
+            TypeError: A save has not landed.
+        """
+        if self._pending_values:
+            raise TypeError("a splash setting save is in flight")
+        return any(
+            self._control_for_key(key).value != str(self._config[key])
+            for key in ("duration", "animation_speed")
+        )
+
     def _float_or_default(self, raw: str, default: float) -> float:
         raw = raw.strip()
         if not raw:

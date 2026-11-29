@@ -179,6 +179,15 @@ blocked; with nothing pending, the buttons read **Save (s) — no changes** and
 unless you explicitly run a network action, such as Manual sync from Overview
 or **Test saved settings** in Web Search.
 
+A backup of this installation, and **Continue in recovery mode**, wait for every
+category, not only the one you are on: they ask you to save or discard first
+while any category holds an unsaved edit, including text in a field that saves
+on **Enter** or by its own button (a Dreams model, a workspace name, an agent
+definition) and a theme colour that is not valid yet. They also wait while a
+Settings save is still running, or while a dialog with fields or a My Profile
+record editor is open: finish or close it and try again. Filters and search
+boxes never count.
+
 ### Web Search: first setup and additional backends
 
 Open **F4 → Web Search** under **Core**, or filter categories by a provider
