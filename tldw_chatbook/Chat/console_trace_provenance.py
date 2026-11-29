@@ -549,10 +549,11 @@ class RequestRouteTraceProvenance:
     # (ADR-337 amendment 2026-11-26, TASK-42560). A direct call's own route
     # names its action instead.
     action: ConsoleRequestRoute | None = field(default=None, repr=False)
-    # The turn's accepted send, dispatched again in a new run (ADR-337
-    # amendment 2026-11-29, TASK-33621.181): the trace card's Retry, or a
-    # Resend. Not part of the route's identity: a recovered reservation is
-    # compared with the request that made it, marked or not.
+    # A first call that dispatches its turn again when the turn already holds
+    # a call (ADR-337 amendment 2026-11-29, TASK-33621.181): an accepted
+    # send's (the trace card's Retry), or a Resend's. Not part of the route's
+    # identity: a recovered reservation is compared with the request that made
+    # it, marked or not.
     redispatch: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -633,6 +634,12 @@ def route_action(record: RequestRouteTraceProvenance) -> ConsoleRequestRoute | N
 def mark_redispatch(request: Any) -> Any:
     """Mark a frozen Capture-On request as dispatching its turn again.
 
+    Every send's accepted request passes here on the UI loop: a trace card's
+    Retry, or a Retry response that still holds its request, dispatches it
+    again, and the reservation records that only when the turn already holds
+    a call. A route that cannot re-dispatch a turn (a direct prefill) keeps
+    its descriptor.
+
     Args:
         request: The frozen ``PreparedConsoleRequest``, or None.
 
@@ -648,32 +655,12 @@ def mark_redispatch(request: Any) -> Any:
             metadata=tuple(
                 replace(item, redispatch=True)
                 if type(item) is RequestRouteTraceProvenance
+                and item.route in _REDISPATCH_ROUTES
                 else item
                 for item in request.provenance.metadata
             ),
         ),
     )
-
-
-def resumed_trace_request(request: Any, effects: Any) -> Any:
-    """Return an accepted send's request as a resume dispatches it.
-
-    Every send passes here on the UI loop, so this stays in a module the
-    controller loads anyway (TASK-33620.15.5).
-
-    Args:
-        request: The accepted send's frozen Capture-On request, or None.
-        effects: The send's postcommit effects before this run, or None.
-
-    Returns:
-        The request, marked as a re-dispatch when an earlier run of the send
-        began: the trace card's Retry, or a Retry response that resumes the
-        held request. The reservation records it only when that run left a
-        call.
-    """
-    if effects is None or not effects.completed:
-        return request
-    return mark_redispatch(request)
 
 
 def route_redispatches(record: RequestRouteTraceProvenance) -> bool:

@@ -289,7 +289,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceTransformKind,
     admit_message_provenance,
     compaction_transform_provenance,
-    resumed_trace_request,
+    mark_redispatch,
     current_turn_source_revision_id as current_turn_source_revision_id,  # noqa: PLC0414 - retained live trace patch seam
     frozen_policy_from_provenance,
 )
@@ -13253,7 +13253,7 @@ class ConsoleChatController:
                     ),
                     capture_mode_override=effective_capture_mode,
                     trace_request=(
-                        resumed_trace_request(continuation.trace_request, existing_effects)
+                        mark_redispatch(continuation.trace_request)
                         if effective_capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON
                         else None
                     ),
