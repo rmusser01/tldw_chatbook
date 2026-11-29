@@ -693,3 +693,141 @@ def test_resume_reads_the_branch_point_from_the_restored_tree(
             assert _owner_of(result, error_text) == expected_owner
     finally:
         db.close_connection()
+
+
+FOUR_TURN_PATH = (
+    *THREE_TURN_PATH,
+    ("u4", "turn 4"),
+    ("a4", "reply 4"),
+)
+SEND_WITHOUT_CAPTURE_ROW = "⚙ calculator → 4"
+
+
+def test_an_answering_null_run_stays_with_the_attempt_it_answered() -> None:
+    """Review r2 F5: turn 3 blocked (a NULL attempt), Send without capture
+    answered it but never recorded its reply id (a ``done`` NULL run, seen
+    live with TASK-34100.3.1.1's crash), then turn 4 was answered. The
+    answering run's rows were drawn under reply 4."""
+    blocks = [
+        ("a1", []),
+        ("a2", []),
+        (None, [_marker(ERROR_ROW)]),
+        (None, [_marker(SEND_WITHOUT_CAPTURE_ROW)]),
+        ("a4", []),
+    ]
+
+    result = inject_resume_agent_markers(
+        _on_path(*FOUR_TURN_PATH), blocks, answering_null_runs={3}
+    )
+
+    contents = [message.content for message in result]
+    assert contents[contents.index("reply 3") : contents.index("turn 4")] == [
+        "reply 3",
+        ERROR_ROW,
+        SEND_WITHOUT_CAPTURE_ROW,
+    ]
+
+
+def test_a_second_blocked_attempt_is_its_own_turn() -> None:
+    """Control for F5: turn 3 blocked and was cancelled (failed placeholder),
+    then turn 4 blocked too and Send without capture answered it (a4). The
+    second attempt did not answer anything: its row goes on turn 4."""
+    second_error = "⚠ trace capture could not be saved (turn 4)"
+    blocks = [
+        ("a1", []),
+        ("a2", []),
+        (None, [_marker(ERROR_ROW)]),
+        (None, [_marker(second_error)]),
+        ("a4", []),
+    ]
+
+    result = inject_resume_agent_markers(_on_path(*FOUR_TURN_PATH, failed="a3"), blocks)
+
+    assert _owner_of(result, ERROR_ROW) == "reply 3"
+    assert _owner_of(result, second_error) == "reply 4"
+
+
+def test_an_answering_run_after_a_hidden_attempt_is_hidden_too() -> None:
+    """The attempt's turn left the path (reply 2 was regenerated and kept),
+    so the run that answered it is hidden with it, not drawn on r2': it
+    shares the attempt's window, which cannot hold a turn."""
+    messages = _on_path(
+        ("u1", "turn 1"), ("a1", "reply 1"), ("u2", "turn 2"), ("a2r", "reply 2 regenerated")
+    )
+    blocks = [
+        ("a1", []),
+        ("a2", []),
+        (None, [_marker(ERROR_ROW)]),
+        (None, [_marker(SEND_WITHOUT_CAPTURE_ROW)]),
+        ("a2r", []),
+    ]
+
+    result = inject_resume_agent_markers(
+        messages,
+        blocks,
+        persisted_parents=_tree(messages, {"a2": "u2", "u3": "a2", "a3": "u3"}),
+        answering_null_runs={3},
+    )
+
+    contents = [message.content for message in result]
+    assert ERROR_ROW not in contents
+    assert SEND_WITHOUT_CAPTURE_ROW not in contents
+
+
+def test_the_bridge_marks_a_finished_null_run_as_answering(tmp_path) -> None:
+    """Through the real AgentRunsDB, bridge and the Console's resume seam:
+    the blocked attempt ended ``error``, the unanchored Send without capture
+    ended ``done`` (the live shape in ``g04v6-vk/14``), and its tool row
+    lands on turn 3 with the attempt."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Agents.agent_models import STEP_TOOL_RESULT
+    from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
+
+    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    conversation = "answering-null"
+    for anchor in ("a1", "a2"):
+        run_id = db.create_run(
+            conversation_id=conversation, agent_kind="primary", assistant_message_id=anchor
+        )
+        db.set_status(run_id, "done")
+    blocked = db.create_run(conversation_id=conversation, agent_kind="primary")
+    db.append_steps(
+        blocked,
+        [
+            {
+                "index": 0,
+                "kind": "error",
+                "summary": "trace capture could not be saved, so this request was not sent",
+            }
+        ],
+    )
+    db.set_status(blocked, "error")
+    answered = db.create_run(conversation_id=conversation, agent_kind="primary")
+    db.append_steps(
+        answered,
+        [{"index": 0, "kind": STEP_TOOL_RESULT, "tool_name": "calculator", "result": "4"}],
+    )
+    db.set_status(answered, "done")
+    run_id = db.create_run(
+        conversation_id=conversation, agent_kind="primary", assistant_message_id="a4"
+    )
+    db.set_status(run_id, "done")
+    bridge = ConsoleAgentBridge(agent_runs_db=db, store=None, provider_gateway=None)
+
+    groups = bridge.resume_marker_block_groups(conversation)
+    result = ConsoleAgentController._inject_resume_agent_markers(
+        SimpleNamespace(_ensure_console_agent_bridge=lambda: bridge),
+        _on_path(*FOUR_TURN_PATH),
+        conversation,
+    )
+
+    assert groups.answering_null_runs == {3}
+    tool_row = next(
+        marker.content for marker in groups.primary[3][1] if marker.content.startswith("⚙")
+    )
+    contents = [message.content for message in result]
+    assert contents.index(tool_row) < contents.index("turn 4")
+    assert _owner_of(result, tool_row) == "reply 3"

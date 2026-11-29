@@ -3545,15 +3545,16 @@ class ConsoleAgentController:
         # The (anchor_id, block) pairs inject_resume_agent_markers expects;
         # local commands go apart, so they never claim or bound a reply
         # (TASK-34100.3.1 review r1).
-        primary, local = bridge.resume_marker_block_groups(
+        groups = bridge.resume_marker_block_groups(
             conversation_id,
             thinking_round_ordinals_by_assistant_message_id=thinking_rounds_by_owner,
         )
         return inject_resume_agent_markers(
             messages,
-            primary,
-            local_command_blocks=local,
+            groups.primary,
+            local_command_blocks=groups.local,
             persisted_parents=_resume_persisted_parents(
-                getattr(self, "_ensure_console_chat_store", None), messages, primary
+                getattr(self, "_ensure_console_chat_store", None), messages, groups.primary
             ),
+            answering_null_runs=groups.answering_null_runs,
         )

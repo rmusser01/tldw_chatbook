@@ -1795,6 +1795,24 @@ def format_question_marker(
 TRANSCRIPT_START_MARKER_ANCHOR = ""
 
 
+@dataclass(frozen=True)
+class ResumeMarkerBlockGroups:
+    """What ``ConsoleAgentBridge.resume_marker_block_groups`` returns.
+
+    Attributes:
+        primary: One ``(assistant_message_id, block)`` pair per primary run,
+            oldest first (``inject_resume_agent_markers``'s
+            ``anchored_blocks``).
+        local: One ``(anchor, block)`` pair per local-command run.
+        answering_null_runs: Positions in ``primary`` of runs that finished
+            (``done``) without recording their reply id.
+    """
+
+    primary: list[tuple[str | None, list[ConsoleChatMessage]]]
+    local: list[tuple[str, list[ConsoleChatMessage]]]
+    answering_null_runs: frozenset[int] = frozenset()
+
+
 def _off_path_branch_points(
     messages: Sequence[ConsoleChatMessage],
     by_persisted: Mapping[str, int],
@@ -1835,6 +1853,7 @@ def inject_resume_agent_markers(
     *,
     local_command_blocks: Sequence[tuple[str, list[ConsoleChatMessage]]] = (),
     persisted_parents: Mapping[str, str | None] | None = None,
+    answering_null_runs: AbstractSet[int] = frozenset(),
 ) -> list[ConsoleChatMessage]:
     """Interleave AgentRunsDB-derived TOOL marker blocks into a resumed transcript.
 
@@ -1865,7 +1884,12 @@ def inject_resume_agent_markers(
       on-path id-anchored run listed before it, up to the reply of the next
       one listed after it. It takes the oldest assistant message in the
       window not yet claimed, else that next run's reply (the run that
-      answered the same turn). Off-path id-anchored runs listed between it and those bounds tell
+      answered the same turn). A NULL run in ``answering_null_runs`` (it
+      finished, so it answered a turn without recording its reply) goes
+      with the NULL attempt listed just before it instead: Send without
+      capture answering a blocked turn (review r2 F5). A NULL attempt after
+      another attempt is a new turn and keeps the rule above.
+      Off-path id-anchored runs listed between it and those bounds tell
       where its turn can be (review r2 F2): one listed before it ran on a
       branch that left the path at some message, so the NULL run's turn
       comes after that message (a regenerate the user swiped back from
@@ -1912,6 +1936,9 @@ def inject_resume_agent_markers(
             the conversation's whole tree, off-path branches included. Only
             read for off-path anchors, to find where each one's branch left
             the active path; without an entry the branch point is unknown.
+        answering_null_runs: Positions in ``anchored_blocks`` of NULL-anchored
+            runs that finished (``done``), so they answered a turn (see
+            ``ResumeMarkerBlockGroups``).
 
     Returns:
         A new list with marker blocks interleaved; ``messages`` itself is
@@ -2029,8 +2056,14 @@ def inject_resume_agent_markers(
     )
     leftover_positions: list[int] = []
     cursor = 0  # into assistant_indexes; the lower bound only rises
+    # The reply the latest NULL attempt took; a NULL run that answered
+    # (``answering_null_runs``) right after it goes with it. Any id-anchored
+    # run in between ends that pairing.
+    attempt_reply: int | None = None
     for position, (anchor_id, _block) in enumerate(anchored_blocks):
         if anchor_id is not None:
+            if run_anchor[position]:
+                attempt_reply = None
             continue
         lower, start, upper = lower_at[position], start_at[position], next_on[position]
         if upper is not None and upper <= lower:  # anchors out of order
@@ -2043,22 +2076,33 @@ def inject_resume_agent_markers(
                 None,
             )
         in_window = seen_at[position]
-        if in_window and (start is None or (upper is not None and upper <= start)):
-            continue  # its turn cannot lie in the window: it left the path
-        while cursor < len(assistant_indexes) and (
-            assistant_indexes[cursor] <= lower or assistant_indexes[cursor] in claimed
-        ):
-            cursor += 1
-        probe = cursor
-        while probe < len(assistant_indexes) and (
-            assistant_indexes[probe] <= start or assistant_indexes[probe] in claimed
-        ):
-            probe += 1
-        free = probe < len(assistant_indexes) and (
-            upper is None or assistant_indexes[probe] < upper
-        )
-        target: int | None = assistant_indexes[probe] if free else upper
-        if in_window and _branch_left_in_window(position, start, target):
+        answers = in_window and position in answering_null_runs
+        # Its turn cannot lie in the window: it left the path.
+        hidden = in_window and (start is None or (upper is not None and upper <= start))
+        target: int | None = None
+        free = False
+        if not hidden:
+            while cursor < len(assistant_indexes) and (
+                assistant_indexes[cursor] <= lower or assistant_indexes[cursor] in claimed
+            ):
+                cursor += 1
+            probe = cursor
+            while probe < len(assistant_indexes) and (
+                assistant_indexes[probe] <= start or assistant_indexes[probe] in claimed
+            ):
+                probe += 1
+            follows = answers and attempt_reply is not None
+            free = not follows and probe < len(assistant_indexes) and (
+                upper is None or assistant_indexes[probe] < upper
+            )
+            if follows:
+                target = attempt_reply
+            else:
+                target = assistant_indexes[probe] if free else upper
+            hidden = in_window and _branch_left_in_window(position, start, target)
+        if not answers:
+            attempt_reply = None if hidden else target
+        if hidden:
             continue
         if target is None:
             if not in_window or last_row > start:
@@ -9170,13 +9214,13 @@ class ConsoleAgentBridge:
         | None = None,
     ) -> list[tuple[str | None, list[ConsoleChatMessage]]]:
         """``resume_marker_block_groups``'s two lists, primary runs first."""
-        primary, local = self.resume_marker_block_groups(
+        groups = self.resume_marker_block_groups(
             conversation_id,
             thinking_round_ordinals_by_assistant_message_id=(
                 thinking_round_ordinals_by_assistant_message_id
             ),
         )
-        return [*primary, *local]
+        return [*groups.primary, *groups.local]
 
     def resume_marker_block_groups(
         self,
@@ -9184,10 +9228,7 @@ class ConsoleAgentBridge:
         *,
         thinking_round_ordinals_by_assistant_message_id: Mapping[str, AbstractSet[int]]
         | None = None,
-    ) -> tuple[
-        list[tuple[str | None, list[ConsoleChatMessage]]],
-        list[tuple[str, list[ConsoleChatMessage]]],
-    ]:
+    ) -> ResumeMarkerBlockGroups:
         """Re-derive transcript TOOL marker messages from ``AgentRunsDB`` for resume.
 
         Plan-B final-review Medium-1: the rail (``historical_snapshot``) and
@@ -9237,6 +9278,10 @@ class ConsoleAgentBridge:
         healer for the live seam's stamp-then-append: if the live append
         never happened (e.g. it raised after the stamp landed), resume
         still surfaces the row from the DB.
+
+        ``answering_null_runs`` lists the primary positions whose run
+        finished (``done``) with no reply id recorded: it answered a turn,
+        so placement keeps it with the attempt it answered (review r2 F5).
 
         Placement of the returned blocks into a transcript is the caller's
         job -- see ``inject_resume_agent_markers``.
@@ -9294,7 +9339,13 @@ class ConsoleAgentBridge:
             except Exception:  # noqa: BLE001 -- resume must not die on this
                 disclosure_batches = {}
             blocks: list[tuple[str | None, list[ConsoleChatMessage]]] = []
+            answering: set[int] = set()
             for record in records:
+                if (
+                    record.get("assistant_message_id") is None
+                    and record.get("status") == RUN_DONE
+                ):
+                    answering.add(len(blocks))
                 block: list[ConsoleChatMessage] = []
                 steps = record.get("steps") or []
                 planning_deriver = _PendingPrimaryPlanningDeriver()
@@ -9398,7 +9449,7 @@ class ConsoleAgentBridge:
                             [marker],
                         )
                     )
-            return blocks, local_blocks
+            return ResumeMarkerBlockGroups(blocks, local_blocks, frozenset(answering))
 
     def append_todo_marker(
         self, session_id: str, tasks: list[dict[str, object]]
