@@ -1747,7 +1747,9 @@ def _json_text_ends_early(text: str) -> bool:
     never true for a body that is whole but invalid (an HTML page, extra
     data after the object, a bracket that closes nothing).
     Every step is linear in the text (code review, 2026-11-28: a regex
-    anchored at the end made it quadratic).
+    anchored at the end made it quadratic). A text nested deeper than the
+    hosted parser accepts (``_MAX_JSON_DEPTH``) is not judged: even whole,
+    that reply could not be read.
 
     Args:
         text: The decoded body.
@@ -1761,6 +1763,8 @@ def _json_text_ends_early(text: str) -> bool:
         token = match.group()
         if token in ("{", "["):
             closers.append("}" if token == "{" else "]")
+            if len(closers) > _MAX_JSON_DEPTH:
+                return False
         elif token in ("}", "]"):
             if not closers or closers.pop() != token:
                 return False
@@ -1785,7 +1789,7 @@ def _json_text_ends_early(text: str) -> bool:
     for filler in ("", "null", ":null", '"":null'):
         try:
             json.loads(text + ending + filler + closing)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         return True
     return False

@@ -825,6 +825,33 @@ def test_a_cut_body_with_a_long_run_does_not_stall_the_send(provider: str) -> No
     assert elapsed < 2.0, f"the send took {elapsed:.2f} s"
 
 
+# Item 2: a body nested deeper than the hosted parser accepts raised
+# RecursionError out of the judgement; chat_api_call reported an internal 500.
+
+
+@pytest.mark.loopback_network
+@pytest.mark.parametrize("provider", _WRAPPERS)
+def test_a_body_nested_past_the_parser_limit_is_unreadable_not_an_internal_error(
+    provider: str,
+) -> None:
+    """Item 2. Even whole, a reply nested deeper than the hosted parser's
+    limit could not be read, so it is the unreadable reply, not a 500."""
+    with _body_server((b"[" * 50_000, "close")) as (server, base_url):
+        with pytest.raises(ChatProviderError) as caught:
+            _send_to(provider, base_url)
+
+    _assert_unreadable_reply(caught.value, provider)
+    assert server.requests == 1
+
+
+def test_the_judgement_stops_at_the_parser_depth_limit() -> None:
+    from tldw_chatbook.LLM_Calls.hosted_chat import _MAX_JSON_DEPTH, _json_text_ends_early
+
+    assert _json_text_ends_early("[" * _MAX_JSON_DEPTH)
+    assert not _json_text_ends_early("[" * (_MAX_JSON_DEPTH + 1))
+    assert not _json_text_ends_early("[" * 50_000)
+
+
 # F4: the class is terminal for retry, but switching provider is the one
 # recovery that can help, and dev's 502 reached the fallback chain.
 
