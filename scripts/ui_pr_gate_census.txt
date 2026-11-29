@@ -4356,3 +4356,7 @@ Tests/UI/test_library_media_return_settlement.py::test_live_user_row_focus_fence
 Tests/UI/test_library_entry_compose_once.py::test_automatic_entry_worker_composes_screen_once_and_routes_in_place
 Tests/UI/test_library_ingest_analyze_skipped.py::test_analyze_skipped_action_appears_with_skipped_items_and_ready_provider
 Tests/UI/test_library_media_reader_no_change_sync_t22208.py::test_image_item_traversal_wall_time_probe
+# TASK-41769 (2026-11-29): the phase-C census that classifies every media @on
+# row on LibraryScreen (red on dev for four unclassified rows while no lane ran
+# it). Source reads only, under 1 s.
+Tests/UI/test_library_phase_c_region_ownership.py::test_the_census_covers_every_media_row_on_the_screen_exactly_once
