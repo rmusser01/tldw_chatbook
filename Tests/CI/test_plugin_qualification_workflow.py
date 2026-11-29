@@ -223,14 +223,43 @@ def _allowed_environment(tree: ast.Module) -> tuple[str, ...]:
     )
 
 
-#: Every non-Python ``run:`` step of the job, verbatim and in order. Shell
-#: steps are where a package install would go; pinning them whole catches
-#: every installer's spelling. If one changes, list the files it installs
-#: from or reads in pull_request.paths, then update this tuple.
-_SHELL_STEP_RUNS = (
-    "git config --global core.longpaths true",
-    'python -m pip install -e ".[dev]"',
+#: Every non-Python step of the job, whole except ``name`` and ``if``, in
+#: order. These are where a package install would go, and every key on them
+#: can change what the install reads (``env: PIP_CONSTRAINT``,
+#: ``working-directory``, setup-python's ``with:``). Pinning them whole
+#: catches every installer's spelling. If one changes, list the files it
+#: installs from or reads in pull_request.paths, then update this tuple.
+_NON_PYTHON_STEPS = (
+    {"shell": "pwsh", "run": "git config --global core.longpaths true"},
+    {"uses": "actions/checkout@v4"},
+    {
+        "uses": "actions/setup-python@v5",
+        "with": {"python-version": "3.12", "cache": "pip"},
+    },
+    {"run": 'python -m pip install -e ".[dev]"'},
+    {
+        "uses": "actions/upload-artifact@v4",
+        "with": {
+            "name": "plugin-qualification-${{ matrix.os }}",
+            "path": (
+                "qualification-identity.json\n"
+                "plugin-qualification.xml\n"
+                "plugin-collected-nodes.json\n"
+            ),
+            "if-no-files-found": "warn",
+        },
+    },
 )
+
+#: The job's own environment, whole: a ``PIP_*`` or ``UV_*`` variable here
+#: would change what the install reads.
+_JOB_ENV = {
+    "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+    "TLDW_TEST_MODE": "1",
+    "HF_HUB_OFFLINE": "1",
+    "TLDW_TEST_GC_EVERY": "1",
+    "PLUGIN_COLLECTION_ARTIFACT": "plugin-collected-nodes.json",
+}
 
 #: Modules the job's ``shell: python`` steps may import. None of them can
 #: install a package or start a process on its own; check a new one for
@@ -253,21 +282,40 @@ _PYTHON_STEP_IMPORTS = frozenset(
     }
 )
 
-#: Attributes that start a process or import or run code by name.
+#: Attributes (or from-imported names) that start a process or import or
+#: run code by name.
 _PROCESS_OR_DYNAMIC_ATTRIBUTE = re.compile(
-    r"(system|popen|startfile|fork|forkpty|run_path|import_module"
-    r"|exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?)\Z"
+    r"(system|popen|startfile|fork|forkpty|run_path|run_module|import_module"
+    r"|exec([lv]p?e?)?|spawn[lv]p?e?|posix_spawnp?|eval|compile|__import__)\Z"
+)
+
+#: Names a step may not use: each reaches code by a computed name.
+_DYNAMIC_NAMES = frozenset(
+    {"exec", "eval", "compile", "__import__", "getattr", "__builtins__"}
 )
 
 
 def _python_step_problems(name: str, source: str) -> list[str]:
-    """Ways a ``shell: python`` step could install packages or run other code."""
+    """Ways a ``shell: python`` step could install packages or run other code.
+
+    This catches the ordinary spellings, not a determined author: a
+    ``sys.modules`` lookup, ``importlib.__import__``, an attribute chain into
+    a product module, ``entry_points().load()`` or a ``.pth``/``PYTHONPATH``
+    write that runs at the next interpreter start all pass. Each would be a
+    deliberate, odd edit to this job, visible in review.
+    """
     problems = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             modules = [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
             modules = [node.module or "."]
+            # ``from os import system`` and ``from runpy import run_module``.
+            problems += [
+                f"{name}: imports {alias.name} from {node.module}"
+                for alias in node.names
+                if _PROCESS_OR_DYNAMIC_ATTRIBUTE.match(alias.name)
+            ]
         else:
             modules = []
         problems += [
@@ -278,14 +326,18 @@ def _python_step_problems(name: str, source: str) -> list[str]:
         if isinstance(node, ast.Attribute) and _PROCESS_OR_DYNAMIC_ATTRIBUTE.match(
             node.attr
         ):
-            problems.append(f"{name}: uses .{node.attr}")
-        if isinstance(node, ast.Name) and node.id in {
-            "exec",
-            "eval",
-            "compile",
-            "__import__",
-        }:
-            problems.append(f"{name}: calls {node.id}")
+            # ``runpy.run_module("pytest")`` is checked below instead.
+            if node.attr != "run_module":
+                problems.append(f"{name}: uses .{node.attr}")
+        if isinstance(node, ast.Name) and node.id in _DYNAMIC_NAMES:
+            problems.append(f"{name}: uses {node.id}")
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value.upper().startswith("PYTEST_")
+        ):
+            # PYTEST_ADDOPTS / PYTEST_PLUGINS set after the env is cleared.
+            problems.append(f"{name}: names {node.value}")
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
@@ -395,6 +447,16 @@ def test_qualified_argv_names_only_files_the_guard_can_check():
     )
 
 
+def test_the_workflow_has_only_the_job_these_guards_check():
+    # Every guard here reads jobs.qualify. A second job could install and run
+    # anything on any runner with none of them looking.
+    jobs = list(_workflow()["jobs"])
+    assert jobs == ["qualify"], (
+        "the workflow gained a job; extend these guards to it before adding "
+        "it: " + ", ".join(jobs)
+    )
+
+
 def test_every_qualified_test_file_starts_the_workflow():
     workflow = _workflow()
     files = _qualified_test_files(workflow)
@@ -452,8 +514,17 @@ def test_python_step_check_refuses_installs_processes_and_dynamic_code():
         ("import os\nos.execvp('uvx', ['uvx'])", "uses .execvp"),
         ("import runpy\nrunpy.run_module('pip')", "runpy.run_module of something"),
         ("import runpy\nrunpy.run_path('setup.py')", "uses .run_path"),
-        ("__import__('pip')", "calls __import__"),
-        ("exec('import pip')", "calls exec"),
+        ("__import__('pip')", "uses __import__"),
+        ("exec('import pip')", "uses exec"),
+        ("from os import system", "imports system from os"),
+        ("from os import system as run", "imports system from os"),
+        ("from runpy import run_module", "imports run_module from runpy"),
+        ("import os\ngetattr(os, 'sys' + 'tem')('x')", "uses getattr"),
+        ("__builtins__.exec('import pip')", "uses __builtins__"),
+        ("__builtins__.exec('import pip')", "uses .exec"),
+        ("__builtins__.__dict__['ex' + 'ec']('x')", "uses __builtins__"),
+        ("import os\nos.environ['PYTEST_ADDOPTS'] = 'x'", "names PYTEST_ADDOPTS"),
+        ("import os\nos.environ['pytest_plugins'] = 'x'", "names pytest_plugins"),
     ):
         problems = _python_step_problems("probe", source)
         assert any(problem in found for found in problems), (source, problems)
@@ -461,22 +532,41 @@ def test_python_step_check_refuses_installs_processes_and_dynamic_code():
 
 def test_the_job_installs_only_from_pyproject_and_no_step_installs_more():
     workflow = _workflow()
-    steps = workflow["jobs"]["qualify"]["steps"]
+    job = workflow["jobs"]["qualify"]
+    steps = job["steps"]
     # pyproject.toml declares the one install and holds the pytest
     # configuration. Any other install would bring files pull_request.paths
-    # does not list, so no step may add one.
-    shell_runs = [
-        step["run"] for step in steps if "run" in step and step.get("shell") != "python"
-    ]
-    assert shell_runs == list(_SHELL_STEP_RUNS), (
-        "a shell step changed; list the files it installs from or reads in "
-        "pull_request.paths, then update _SHELL_STEP_RUNS"
+    # does not list, so no step may add one, and nothing around the steps
+    # (``defaults``, ``env``, ``services``, ``container``) may change them.
+    assert sorted(workflow, key=str) == sorted(
+        ["name", True, "permissions", "jobs"], key=str
+    ), "the workflow gained a top-level key (defaults? env?); extend these guards"
+    assert list(job) == ["strategy", "runs-on", "timeout-minutes", "env", "steps"], (
+        "the qualify job gained a key (defaults? services? container?); extend "
+        "these guards"
     )
-    assert sorted(step["uses"] for step in steps if "uses" in step) == [
-        "actions/checkout@v4",
-        "actions/setup-python@v5",
-        "actions/upload-artifact@v4",
+    assert job["env"] == _JOB_ENV, (
+        "the job's env changed; check what the install and the tests read, "
+        "then update _JOB_ENV"
+    )
+    non_python = [
+        {key: value for key, value in step.items() if key not in {"name", "if"}}
+        for step in steps
+        if step.get("shell") != "python"
     ]
+    assert non_python == list(_NON_PYTHON_STEPS), (
+        "a non-Python step changed; list the files it installs from or reads "
+        "in pull_request.paths, then update _NON_PYTHON_STEPS"
+    )
+    extra_keys = [
+        f"{step['name']}: {sorted(set(step) - {'name', 'run', 'shell'})}"
+        for step in steps
+        if step.get("shell") == "python" and set(step) != {"name", "run", "shell"}
+    ]
+    assert extra_keys == [], (
+        "a Python step has a key these guards do not check (env? "
+        "working-directory?): " + "; ".join(extra_keys)
+    )
     problems = [
         problem
         for step in steps
