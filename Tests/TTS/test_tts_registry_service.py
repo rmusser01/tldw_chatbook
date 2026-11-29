@@ -3454,6 +3454,42 @@ def test_loop_teardown_while_the_app_joins_shutdown_is_no_cleanup_failure(
     assert [r for r in caplog.records if r.name == "asyncio"] == []
 
 
+@pytest.mark.parametrize("failing", [False, True])
+def test_loop_teardown_during_resource_release_logs_the_response_failure(
+    failing: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The response's own close failed, then the loop ended on the lease release."""
+    secret = "/private/response.wav"
+
+    async def fail() -> None:
+        raise OSError(secret)
+
+    async def main() -> None:
+        entered = asyncio.Event()
+
+        async def held() -> None:
+            entered.set()
+            await asyncio.Event().wait()
+
+        response = await service_for_adapter(FakeAdapter("openai")).synthesize(
+            tts_request()
+        )
+        if failing:
+            response.add_cleanup(fail)
+        response._resources._lease.release = held
+        closers.append(asyncio.create_task(response.aclose()))
+        await entered.wait()
+        await asyncio.sleep(0)
+
+    closers: list[asyncio.Task[None]] = []
+    caplog.set_level(logging.WARNING)
+    asyncio.run(main())
+
+    assert closers[0].cancelled()
+    assert _logged_cleanup_failures(caplog) == (["OSError"] if failing else [])
+    assert secret not in caplog.text
+
+
 @pytest.mark.asyncio
 async def test_close_resources_is_idempotent_and_clears_binding() -> None:
     adapter = FakeAdapter("openai")

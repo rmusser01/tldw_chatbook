@@ -770,7 +770,12 @@ class _ManagedAudioResponse(TTSAudioResponse):
             try:
                 await self._response.aclose()
             except BaseException as error:
-                await _cleanup_preserving_primary(self._resources.close, error)
+                try:
+                    await _cleanup_preserving_primary(self._resources.close, error)
+                except asyncio.CancelledError as cancellation:
+                    if not isinstance(error, asyncio.CancelledError):
+                        _record_cleanup_failure(cancellation, error)
+                    raise
                 raise
             else:
                 await self._resources.close()
