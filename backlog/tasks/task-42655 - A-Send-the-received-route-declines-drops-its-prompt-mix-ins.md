@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-28 20:18
-updated_date: 2026-11-29 05:28
+updated_date: 2026-11-29 07:39
 labels:
 - follow-up
 - console
@@ -52,7 +52,7 @@ The ordinary route is taken whenever the received route declines. One trigger is
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Built on branch `fu/r29-p3717` (PR #3717) on 2026-11-28, on dev 9ab5622f3d; rebased onto dev c1eb4691ab on 2026-11-29 UTC.
+Built on branch `fu/r29-p3717` (PR #3717) on 2026-11-28, on dev 9ab5622f3d; rebased onto dev on 2026-11-29 UTC.
 
 **Cause, with evidence.**
 - Temporary probes (removed afterwards) were added to the trace-recovery file's mix-in tests at `-n 4`, load 5 to 14. Failure rates: 1 in 36, 2 in 40, 1 in 40, 0 in 3×48.
