@@ -146,6 +146,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     MessageAttachment,
     RawCliPresentation,
     console_dispatch_recovery_from_checkpoint,
+    console_dispatch_recovery_held_elsewhere,
     copy_console_message,
 )
 from tldw_chatbook.Chat.console_context_policy import ConsoleContextPolicyOverrides
@@ -3517,6 +3518,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     actions=(),
                     error_code="checkpoint_read_error",
                 )
+            from .console_dispatch_repository import present_dispatch_liveness
+
+            recovery = present_dispatch_liveness(self, recovery)  # TASK-33621.195
             if recovery is None or not recovery.recovery_needed:
                 self._dispatch_recoveries_by_session.pop(session_id, None)
                 self._dispatch_recovery_message_baselines.pop(session_id, None)
@@ -3629,6 +3633,18 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             ConsoleDispatchRecoveryKind.EPHEMERAL_DISPATCH_STARTED,
             ConsoleDispatchRecoveryKind.QUARANTINED,
         }
+
+    def dispatch_recovery_held_elsewhere(self, session_id: str | None) -> bool:
+        """Whether another window is still writing the presented owner's reply."""
+        from .console_dispatch_repository import dispatch_held_elsewhere
+
+        return dispatch_held_elsewhere(self, session_id)
+
+    def refresh_dispatch_recovery_liveness(self, session_id: str) -> bool:
+        """Re-read an owner once the window writing it lets go (TASK-33621.195)."""
+        from .console_dispatch_repository import refresh_dispatch_liveness
+
+        return refresh_dispatch_liveness(self, session_id)
 
     def dispatch_recovery_needs_queue_hydration(self, session_id: str) -> bool:
         """Return whether restore published a queued owner not yet projected."""
@@ -3776,6 +3792,18 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             message = nodes.get(current.assistant_message_id)
             if message is None:
                 return None
+            from .console_dispatch_repository import (
+                acquire_dispatch_lock,
+                dispatch_lockable,
+            )
+
+            if dispatch_lockable(current) and not acquire_dispatch_lock(
+                self, current.assistant_message_id
+            ):  # TASK-33621.195: another window is writing this reply.
+                self._dispatch_recoveries_by_session[session_id] = (
+                    console_dispatch_recovery_held_elsewhere(current)
+                )
+                return None
             self._dispatch_recovery_message_baselines[session_id] = self._snapshot(
                 message
             )
@@ -3793,11 +3821,15 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         """Re-enable one failed in-flight intent without changing ownership."""
 
         with self._generation_owner_scope(assistant_message_id):
-            return self._release_dispatch_recovery_action(
+            released = self._release_dispatch_recovery_action(
                 session_id,
                 assistant_message_id,
                 generation_token=generation_token,
             )
+        from .console_dispatch_repository import release_unowned_dispatch_locks
+
+        release_unowned_dispatch_locks(self)  # TASK-33621.195
+        return released
 
     def _release_dispatch_recovery_action(
         self,
@@ -21914,12 +21946,16 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         )
         registered: list[ConsoleChatMessage] = []
         persisted_to_native: dict[str, str] = {}
+        from .console_dispatch_repository import unconfirmed_row_copy
+
+        row_copy = unconfirmed_row_copy(recovery)  # TASK-33621.195 AC#6
         for node in all_nodes:
             restored = replace(
                 node,
                 id=node.persisted_message_id
                 if node.persisted_message_id in owner_ids
                 else node.id,
+                dispatch_row_copy=row_copy.get(node.persisted_message_id),
                 citation_presentation=None,
                 evidence_source_count=None,
                 activity_presentation=None,

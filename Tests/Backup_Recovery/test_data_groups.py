@@ -343,6 +343,7 @@ def test_every_durable_installed_adapter_has_a_named_selectable_group():
         "collections.archives",
         "runtime.crash_forensics",
         "runtime.scheduler_heartbeat",
+        "runtime.console_dispatch_locks",  # TASK-33621.195: liveness only
         "notes.sync_state",
         "diagnostics.logs",
         # TASK-39110: the project-index cache is an installed exclusion (this

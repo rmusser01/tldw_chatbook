@@ -870,7 +870,14 @@ On another device or after import, `accepted` renders
 2026-11-24, TASK-33621.30: this device writes checkpoint-free `accepted`
 rows too, so the copy is now device-neutral:
 `Response was accepted but its delivery wasn't confirmed. Send a new message to continue.`
-and `Response delivery status is unknown; it may have reached the provider. Send a new message to continue.`)
+and `Response delivery status is unknown; it may have reached the provider. Send a new message to continue.`
+Amended 2026-11-29, TASK-33621.195: a Regenerate, Edit & resend or Continue
+reply row is now saved with its own device-local checkpoint, and every
+checkpointed reply is written under a per-reply OS lock until it settles, so
+only synced and imported rows, and wake or goal reply rows, stay
+checkpoint-free here. Another window sees a locked reply as
+`This reply is still being written in another Console window.`, with Retry
+and Discard disabled.)
 These states are
 inert: they cannot expose source-device Retry/Discard. An explicit **Retry as a
 new response** may create a sibling assistant variant without mutating or

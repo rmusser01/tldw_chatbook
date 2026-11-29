@@ -244,6 +244,23 @@ class ConsoleDispatchCheckpoint:
 
 
 @dataclass(frozen=True, slots=True)
+class ConsolePendingReplyCheckpoint:
+    """The checkpoint a pre-provider reply row is saved with (TASK-33621.195).
+
+    Regenerate, Edit & resend and Continue save an empty ``accepted`` reply row
+    before the provider is called. This is its device-local recovery owner,
+    written in the same transaction: the turn's frozen Library authority and
+    destination, and whether Retry can rebuild its request.
+    """
+
+    preparation_id: str
+    attempt_id: str
+    frozen_authority: ConsoleTurnLibraryAuthority
+    resolved_destination: ConsoleResolvedDestination
+    reconstructability: ConsoleDispatchReconstructability
+
+
+@dataclass(frozen=True, slots=True)
 class ConsoleDurableTurnAcceptance:
     """Inputs committed for one accepted durable manual or queued turn."""
 

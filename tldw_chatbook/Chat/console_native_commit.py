@@ -1561,4 +1561,7 @@ def _store_settle_dispatch_recovery(
         self._dispatch_recovery_message_baselines.pop(session_id, None)
         self._dispatch_recovery_generation_tokens.pop(session_id, None)
         self._dispatch_recovery_queue_hydration_pending.discard(session_id)
+    from .console_dispatch_repository import release_dispatch_lock
+
+    release_dispatch_lock(self, assistant_message_id)  # TASK-33621.195: settled
     return True
