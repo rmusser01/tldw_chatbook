@@ -316,6 +316,7 @@ PROBED_OWNERS = {
     "ChatScreen": ("UI/Screens/chat_screen.py", "ChatScreen"),
     "SettingsScreen": ("UI/Screens/settings_screen.py", "SettingsScreen"),
     "LibraryScreen": ("UI/Screens/library_screen.py", "LibraryScreen"),
+    "PersonasScreen": ("UI/Screens/personas_screen.py", "PersonasScreen"),
 }
 
 

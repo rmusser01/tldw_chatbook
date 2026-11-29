@@ -623,7 +623,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-41036 (owner rule 2026-10-04: raise by the change's own
     # lines): the reference image class is imported where it is built, and the
     # pack load starts after the editor shows: +3 (17,062 -> 17,065).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17065,
+    # 2026-11-29, TASK-41049 (same rule): the screen answers the backup check:
+    # +13 (17,065 -> 17,078).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17078,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

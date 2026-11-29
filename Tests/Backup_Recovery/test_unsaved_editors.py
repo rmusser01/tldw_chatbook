@@ -206,6 +206,34 @@ def test_library_names_a_prompt_mutation_before_a_dirty_note(busy, dirty):
     ]
 
 
+@pytest.mark.parametrize("where", [None, "workbench", "persona", "identity", "text"])
+def test_personas_is_unsaved_or_unknown_never_clean(where, monkeypatch):
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
+    from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+
+    screen = object.__new__(PersonasScreen)
+    monkeypatch.setattr(
+        PersonasScreen,
+        "state",
+        SimpleNamespace(
+            has_unsaved_changes={"workbench": True, "text": "yes"}.get(where, False)
+        ),
+        raising=False,
+    )
+    for name, source in (
+        ("_persona_visual_has_unsaved_authoring", "persona"),
+        ("_visual_identity_has_unsaved_authoring", "identity"),
+    ):
+        monkeypatch.setattr(PersonasScreen, name, lambda self, s=source: s == where)
+    issues = probe_unsaved_editors(editors=(screen,))
+    assert [(i.label, i.reason) for i in issues] == [
+        {
+            None: ("Personas", "unknown-editor-state"),
+            "text": ("Editor", "unknown-editor-state"),
+        }.get(where, ("Personas", "needs-user-save-discard"))
+    ]
+
+
 @pytest.mark.parametrize("location", ["clean", "visible", "transition", "pending"])
 def test_console_transition_and_send_stashes_are_not_reconciled(location):
     from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors

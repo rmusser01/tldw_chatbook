@@ -598,13 +598,8 @@ def _editor(owner: object) -> list[UnsavedEditor]:
         # Every category answers, showing or not; what it cannot prove raises.
         label, dirty = "Settings", owner.has_unsaved_editor_state()
     elif _exact(owner, "UI.Screens.personas_screen", "PersonasScreen"):
-        label = "Personas"
-        dirty = (
-            owner.state.has_unsaved_changes
-            or owner._persona_visual_has_unsaved_authoring()
-            or owner._visual_identity_has_unsaved_authoring()
-        )
-        if not dirty:
+        label, dirty = "Personas", owner.has_unsaved_editor_state()
+        if not dirty:  # it never proves itself clean
             return [UnsavedEditor(label, "unknown-editor-state")]
     elif _exact(owner, "UI.Screens.stts_screen", "STTSScreen"):
         if not _exact(owner.stts_window, "UI.STTS_Window", "STTSWindow"):
