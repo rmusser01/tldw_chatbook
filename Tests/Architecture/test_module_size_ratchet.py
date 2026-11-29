@@ -451,7 +451,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-33621.70 (review round 3): +3. The Retry offer asks the
     # store's current controller whether it holds the accepted request
     # (holds_accepted_request). Dev's 22,256 + 14 = 22,270, exact measurement.
-    "tldw_chatbook/Chat/console_chat_store.py": 22270,
+    # 2026-11-29, TASK-33621.70: +8. A Retry anyway that stopped before its
+    # reply keeps its saved attempt's marker when its recovery card comes back.
+    "tldw_chatbook/Chat/console_chat_store.py": 22278,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).

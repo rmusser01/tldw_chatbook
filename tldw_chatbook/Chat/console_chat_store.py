@@ -3747,11 +3747,19 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 message = self._message_or_raise(assistant_message_id)
             except KeyError:
                 return current.in_flight
+            saved = message.metadata
             for message_field in fields(message):
                 setattr(
                     message,
                     message_field.name,
                     getattr(baseline, message_field.name),
+                )
+            if saved is not None and saved.mixin_attempt_id:
+                # A retry saves its attempt on the row before the provider.
+                message.metadata = replace(
+                    message.metadata or MessageMetadata(),
+                    mixin_attempt_id=saved.mixin_attempt_id,
+                    mixin_snapshot_schema_version=saved.mixin_snapshot_schema_version,
                 )
             self._stream_chunks_by_message.pop(message.id, None)
             self._stream_materialized_counts.pop(message.id, None)

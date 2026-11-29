@@ -785,6 +785,100 @@ async def test_retry_anyway_can_be_tried_again_when_its_check_fails(
 
 
 @pytest.mark.asyncio
+async def test_a_retry_anyway_that_stopped_before_its_reply_can_be_pressed_again(
+    tmp_path, monkeypatch
+):
+    """.70: a Retry anyway that fails after it saved its attempt, with no reply.
+
+    The retry's attempt is saved on the reply's row before the provider is
+    entered. Putting the recovery card back restored the row's old attempt in
+    memory, so the next press refused ("The original request could not be
+    checked") until the chat was reopened. Capture is off and no mix-in is
+    selected: neither the trace nor a mix-in is involved.
+    """
+    from tldw_chatbook.Chat.console_chat_store import ConsoleDispatchSettlementError
+
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        posts: list[str] = []
+        real_provider_adapter(h, monkeypatch)
+        answer_http(monkeypatch, [200], posts)
+        h.store.replace_session_trace_privacy_override(
+            h.session.id,
+            capture_enabled=False,
+            pii_redaction_enabled=None,
+            expected_policy_revision=h.controller.capture_policy_snapshot(
+                h.session.id
+            ).policy_revision,
+        )
+        run_agent_reply = h.controller._run_agent_reply
+        failures = ["the send", "the retry"]
+
+        async def stop_before_the_reply(*args, **kwargs):
+            if not failures:
+                return await run_agent_reply(*args, **kwargs)
+            if failures.pop(0) == "the send":
+                await kwargs["before_provider_dispatch"]()  # delivery now unknown
+            else:
+                # What the failed attempt changed on the row does not outlive it.
+                row = h.store._message_or_raise(kwargs["assistant_message_id"])
+                row.metadata = replace(row.metadata, engine="leaked")
+                row.evidence_source_count = 7
+            raise ConsoleDispatchSettlementError("settlement failed")
+
+        monkeypatch.setattr(h.controller, "_run_agent_reply", stop_before_the_reply)
+        await unknown_delivery(h)
+        recovery = h.store.dispatch_recovery_for_session(h.session.id)
+        reply_id = recovery.assistant_message_id
+        before = h.store.get_message(reply_id)
+        first = before.metadata.mixin_attempt_id
+        assert (first, failures) == (recovery.checkpoint.attempt_id, ["the retry"])
+
+        async def press_retry_anyway():
+            retry = h.console.query_one(
+                "#console-dispatch-recovery-retry_anyway", Button
+            )
+            assert retry.display and not retry.disabled, visible_text(h)
+            retry.focus()
+            await h.pilot.pause(0.2)
+            await h.pilot.press("enter")
+
+        await press_retry_anyway()
+        await _until(
+            h.pilot, lambda: not failures, timeout=30.0, what="the retry did not start"
+        )
+        await _settle_workers(h)
+        await h.console._sync_native_console_chat_ui()
+        await h.pilot.pause(0.3)
+
+        # The card is back, and the row is as it was but for its saved attempt.
+        assert "delivery status is unknown" in visible_text(h)
+        after = h.store.get_message(reply_id)
+        retried = after.metadata.mixin_attempt_id
+        assert after == replace(
+            before, metadata=replace(before.metadata, mixin_attempt_id=retried)
+        )
+        with h.database.transaction() as cursor:
+            saved = cursor.execute(
+                "SELECT metadata_json FROM messages WHERE id = ?", (reply_id,)
+            ).fetchone()[0]
+        assert retried == json.loads(saved)["mixin_attempt_id"] != first
+        assert posts == []
+
+        await press_retry_anyway()
+        await _until_completed(h)
+
+        assert len(posts) == 1, posts
+        assert _assistant_texts(h) == [HTTP_REPLY]
+        assert h.store.dispatch_recovery_for_presentation(h.session.id) is None
+        with h.database.transaction() as cursor:  # each replaces the one before it
+            attempts = cursor.execute(
+                "SELECT retry_of_attempt_id FROM console_prompt_mixin_attempts "
+                "ORDER BY rowid"
+            ).fetchall()
+        assert [row[0] for row in attempts] == [None, first, retried]
+
+
+@pytest.mark.asyncio
 async def test_a_checkpoint_that_calls_a_mixin_send_rebuildable_is_not_retried(
     tmp_path, monkeypatch
 ):
