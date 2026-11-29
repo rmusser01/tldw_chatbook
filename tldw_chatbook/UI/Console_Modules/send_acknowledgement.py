@@ -61,6 +61,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
     ConsoleRunMarker,
+    message_dom_token,
 )
 from tldw_chatbook.UI.Console_Modules.provider_continuation_recovery import (
     blocked_turn_reason,
@@ -998,7 +999,7 @@ def _acknowledgement_laid_out(screen: Any, session_id: str) -> bool:
     if row_id is None:
         return True
     try:
-        if not screen.query_one(f"#console-message-{row_id}").region.area:
+        if not screen.query_one(f"#console-message-{message_dom_token(row_id)}").region.area:
             return False
         chips = screen.query_one("#console-status-chips")
         line = chips.query_one("#console-status-text")

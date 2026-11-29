@@ -46,6 +46,8 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
     ConsoleThinkingActivityRef,
     console_activity_status_word,
+    message_dom_token,
+    message_id_from_dom_token,
 )
 from tldw_chatbook.Chat.console_context_compaction import (
     EffectiveMemoryKind as EffectiveMemoryKind,  # noqa: PLC0414 -- retain the original module export.
@@ -1383,7 +1385,7 @@ class ConsoleMessageHeader(TranscriptCompositionMixin, Horizontal):
         if markdown:
             classes.append("console-markdown-header")
         super().__init__(
-            id=f"console-message-header-{message.id}",
+            id=f"console-message-header-{message_dom_token(message.id)}",
             classes=" ".join(classes),
         )
 
@@ -1450,13 +1452,13 @@ class ConsoleMessageHeader(TranscriptCompositionMixin, Horizontal):
         assert speech.action is not None
         status = Static(
             speech.status_label,
-            id=f"console-message-speech-status-{self._message.id}",
+            id=f"console-message-speech-status-{message_dom_token(self._message.id)}",
             classes="console-message-speech-status",
             markup=False,
         )
         action = Button(
             speech.action.label,
-            id=f"console-message-speech-action-{self._message.id}",
+            id=f"console-message-speech-action-{message_dom_token(self._message.id)}",
             classes="console-message-speech-action",
             compact=True,
             disabled=not speech.action.enabled,
@@ -1470,7 +1472,7 @@ class ConsoleMessageHeader(TranscriptCompositionMixin, Horizontal):
         return Horizontal(
             status,
             action,
-            id=f"console-message-speech-presentation-{self._message.id}",
+            id=f"console-message-speech-presentation-{message_dom_token(self._message.id)}",
             classes="console-message-speech-presentation",
         )
 
@@ -1580,7 +1582,7 @@ class ConsoleMarkdownMessage(TranscriptCompositionMixin, Vertical):
                 message, self._presentation, selected=selected, markdown=True
             )
         )
-        super().__init__(id=f"console-message-{message.id}", classes=classes)
+        super().__init__(id=f"console-message-{message_dom_token(message.id)}", classes=classes)
         self._message = message
         self._speech_state = speech_state
         self._show_header = show_header
@@ -1976,7 +1978,7 @@ class ConsoleTranscriptMessage(TranscriptCompositionMixin, Vertical):
         # corrupt selection offsets and copied quotes.
         self._body_render_cache: Content | None = None
         super().__init__(
-            id=f"console-message-{message.id}",
+            id=f"console-message-{message_dom_token(message.id)}",
             classes=" ".join(
                 _message_row_classes(
                     message,
@@ -2238,7 +2240,7 @@ class ConsoleToolDiffRow(Vertical):
         self._selection_range: tuple[int, int] | None = None
         self._display_text: str | None = None
         super().__init__(
-            id=f"console-tool-diff-{message_id}",
+            id=f"console-tool-diff-{message_dom_token(message_id)}",
             classes="console-transcript-tool-diff",
         )
 
@@ -5351,7 +5353,7 @@ class ConsoleTranscript(VerticalScroll):
             return False
         try:
             row = self.query_one(
-                f"#console-message-{self.selected_message_id}",
+                f"#console-message-{message_dom_token(self.selected_message_id)}",
                 (ConsoleTranscriptMessage, ConsoleMarkdownMessage, ConsoleToolDiffRow),
             )
         except QueryError:
@@ -5604,7 +5606,7 @@ class ConsoleTranscript(VerticalScroll):
         Returns:
             True if the button was found and pressed, False otherwise.
         """
-        selector = f"#console-message-action-{action_id}-{message_id}"
+        selector = f"#console-message-action-{action_id}-{message_dom_token(message_id)}"
         try:
             button = self.query_one(selector, Button)
         except NoMatches:
@@ -5617,7 +5619,7 @@ class ConsoleTranscript(VerticalScroll):
                 return False
             try:
                 button = self.query_one(
-                    f"#console-message-speech-action-{message_id}",
+                    f"#console-message-speech-action-{message_dom_token(message_id)}",
                     Button,
                 )
             except NoMatches:
@@ -7406,14 +7408,14 @@ class ConsoleTranscript(VerticalScroll):
         if row.kind == "library-outcome" and row.message is not None:
             return Static(
                 row.renderable,
-                id=f"console-library-outcome-{row.message.id}",
+                id=f"console-library-outcome-{message_dom_token(row.message.id)}",
                 classes="console-transcript-library-outcome",
                 markup=False,
             )
         if row.kind == "original-attempt" and row.message is not None:
             return Static(
                 row.renderable,
-                id=f"console-original-attempt-{row.message.id}",
+                id=f"console-original-attempt-{message_dom_token(row.message.id)}",
                 classes="console-transcript-original-attempt",
             )
         if row.kind == "assistant-turn":
@@ -7444,13 +7446,13 @@ class ConsoleTranscript(VerticalScroll):
             return ConsoleAnnotationMarker(
                 row.renderable,
                 anchor_message_id=row.message.id,
-                id=f"console-annotations-{row.message.id}",
+                id=f"console-annotations-{message_dom_token(row.message.id)}",
                 classes="console-transcript-annotations",
             )
         if row.kind == "citations" and row.message is not None:
             button = Button(
                 row.renderable,
-                id=f"console-citation-sources-{row.message.id}",
+                id=f"console-citation-sources-{message_dom_token(row.message.id)}",
                 classes="console-transcript-citation-sources",
             )
             button.native_message_id = row.message.id
@@ -7458,7 +7460,7 @@ class ConsoleTranscript(VerticalScroll):
         if row.kind == "library-activity" and row.message is not None:
             button = Button(
                 row.renderable,
-                id=f"console-library-activity-{row.message.id}",
+                id=f"console-library-activity-{message_dom_token(row.message.id)}",
                 classes="console-transcript-library-activity",
             )
             button.native_message_id = row.message.id
@@ -7510,7 +7512,7 @@ class ConsoleTranscript(VerticalScroll):
                 self._change_review_provider_factory,
                 message_id=message.id,
                 selected=selected,
-                id=f"console-turn-file-card-{message.id}",
+                id=f"console-turn-file-card-{message_dom_token(message.id)}",
             )
         presentation = self._message_presentation(message)
         if (
@@ -7546,7 +7548,7 @@ class ConsoleTranscript(VerticalScroll):
                 (
                     Static(
                         Content(detail),
-                        id=f"console-thinking-detail-{activity_id}",
+                        id=f"console-thinking-detail-{message_dom_token(activity_id)}",
                         classes="console-thinking-detail",
                         markup=False,
                     ),
@@ -7580,7 +7582,7 @@ class ConsoleTranscript(VerticalScroll):
             detail_widgets.append(
                 Static(
                     Content(detail),
-                    id=f"console-tool-detail-{activity.id}",
+                    id=f"console-tool-detail-{message_dom_token(activity.id)}",
                     classes="console-tool-detail",
                     markup=False,
                 )
@@ -7869,7 +7871,7 @@ class ConsoleTranscript(VerticalScroll):
             try:
                 from textual_image.widget import Image as _GraphicsImage
 
-                widget = _GraphicsImage(spec.pil, id=f"console-image-{spec.message_id}")
+                widget = _GraphicsImage(spec.pil, id=f"console-image-{message_dom_token(spec.message_id)}")
                 # Explicit fitted cell size, not just max-width/max-height:
                 # textual_image's "auto" sizing resolves its render region
                 # from the parent's settled layout, and mounting a tick before
@@ -7909,7 +7911,7 @@ class ConsoleTranscript(VerticalScroll):
                 pixels = Pixels.from_image(scaled)
             widget = Static(
                 pixels if pixels is not None else "",
-                id=f"console-image-{spec.message_id}",
+                id=f"console-image-{message_dom_token(spec.message_id)}",
             )
             # Pixels render at their baked half-block size; a max cap is safe
             # here (no textual_image auto-sizing race).
@@ -7996,7 +7998,8 @@ class ConsoleTranscript(VerticalScroll):
 
     @staticmethod
     def _row_widget_id(row: _TranscriptRow) -> str:
-        return "console-transcript-row-" + row.key.replace(":", "-")
+        kind, _, message_id = row.key.partition(":")  # "<kind>:<message id>"
+        return f"console-transcript-row-{kind}-{message_dom_token(message_id)}"
 
     def _message_signature_token(
         self, message: ConsoleChatMessage, *, selected: bool
@@ -8215,7 +8218,8 @@ class ConsoleTranscript(VerticalScroll):
         if button_id.startswith(more_prefix):
             event.stop()
             await self._open_message_more_menu(
-                button_id.removeprefix(more_prefix), event.button
+                message_id_from_dom_token(button_id.removeprefix(more_prefix)),
+                event.button,
             )
             return
         await self.dismiss_message_more_menu(restore_focus=False)
@@ -8225,7 +8229,9 @@ class ConsoleTranscript(VerticalScroll):
         tool_prefix = "console-message-action-tool-output-"
         if button_id.startswith(tool_prefix):
             event.stop()
-            self.toggle_tool_output(button_id.removeprefix(tool_prefix))
+            self.toggle_tool_output(
+                message_id_from_dom_token(button_id.removeprefix(tool_prefix))
+            )
 
     @on(ConsoleActivityActivated)
     @guard_transcript_action
@@ -8468,7 +8474,7 @@ class ConsoleTranscript(VerticalScroll):
             buttons.append(self._action_button(message, action))
         return Horizontal(
             *buttons,
-            id=f"console-message-actions-{message.id}",
+            id=f"console-message-actions-{message_dom_token(message.id)}",
             classes="console-transcript-action-row",
         )
 
@@ -8500,7 +8506,7 @@ class ConsoleTranscript(VerticalScroll):
     ) -> Button:
         button = ConsoleTranscriptActionButton(
             action.label,
-            id=f"console-message-action-{action.action_id}-{message.id}",
+            id=f"console-message-action-{action.action_id}-{message_dom_token(message.id)}",
             # A pending delete's confirm reads as danger (bundle utility class).
             classes="console-transcript-action-button"
             + (" ds-text-error" if action.action_id == "delete-confirm" else ""),
@@ -8523,7 +8529,8 @@ class ConsoleTranscript(VerticalScroll):
     def _focus_action_button(self, message_id: str, action_id: str) -> None:
         try:
             button = self.query_one(
-                f"#console-message-action-{action_id}-{message_id}", Button
+                f"#console-message-action-{action_id}-{message_dom_token(message_id)}",
+                Button,
             )
         except Exception:
             return

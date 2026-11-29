@@ -32,7 +32,10 @@ from textual.containers import Horizontal, Vertical
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
-from tldw_chatbook.Chat.console_chat_models import GenerationVariantMeta
+from tldw_chatbook.Chat.console_chat_models import (
+    GenerationVariantMeta,
+    message_dom_token,
+)
 from tldw_chatbook.Chat.console_message_actions import ConsoleMessageAction
 from tldw_chatbook.Chat.console_image_view import (
     PIXELS_MAX_COLS,
@@ -220,7 +223,7 @@ def _generation_card_image_widget(spec: ConsoleGenerationCardSpec) -> Widget:
             from textual_image.widget import Image as _GraphicsImage
 
             widget = _GraphicsImage(
-                spec.pil, id=f"console-generation-card-image-{spec.message_id}"
+                spec.pil, id=f"console-generation-card-image-{message_dom_token(spec.message_id)}"
             )
             w_cells, h_cells = fit_image_cell_size(
                 spec.pil.width, spec.pil.height, PIXELS_MAX_COLS, PIXELS_MAX_LINES
@@ -249,12 +252,12 @@ def _generation_card_image_widget(spec: ConsoleGenerationCardSpec) -> Widget:
             # placeholder line rather than crashing.
             widget = Static(
                 "(image not loaded)",
-                id=f"console-generation-card-image-{spec.message_id}",
+                id=f"console-generation-card-image-{message_dom_token(spec.message_id)}",
                 classes="console-generation-card-image-placeholder",
             )
         else:
             widget = Static(
-                pixels, id=f"console-generation-card-image-{spec.message_id}"
+                pixels, id=f"console-generation-card-image-{message_dom_token(spec.message_id)}"
             )
             widget.styles.max_width = PIXELS_MAX_COLS
             widget.styles.max_height = PIXELS_MAX_LINES
@@ -281,7 +284,7 @@ class ConsoleGenerationCard(Vertical):
         actions: tuple[ConsoleMessageAction, ...] | None = None,
     ) -> None:
         super().__init__(
-            id=f"console-generation-card-{spec.message_id}",
+            id=f"console-generation-card-{message_dom_token(spec.message_id)}",
             classes="console-generation-card",
         )
         self.spec = spec
@@ -305,7 +308,7 @@ class ConsoleGenerationCard(Vertical):
             yield _generation_card_image_widget(self.spec)
             yield Static(
                 generation_card_details_table(self.spec),
-                id=f"console-generation-card-details-{self.spec.message_id}",
+                id=f"console-generation-card-details-{message_dom_token(self.spec.message_id)}",
                 classes="console-generation-card-details",
             )
         if self.actions:
@@ -313,7 +316,7 @@ class ConsoleGenerationCard(Vertical):
             for action in self.actions:
                 button = Button(
                     _CARD_ACTION_LABELS.get(action.action_id, action.label),
-                    id=f"console-message-action-{action.action_id}-{self.spec.message_id}",
+                    id=f"console-message-action-{action.action_id}-{message_dom_token(self.spec.message_id)}",
                     classes="console-media-card-action",
                     disabled=not action.enabled,
                 )

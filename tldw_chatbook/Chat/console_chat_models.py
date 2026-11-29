@@ -1238,6 +1238,65 @@ class GenerationVariantMeta:
         )
 
 
+#: Leads every escaped message-id token (see ``message_dom_token``).
+MESSAGE_DOM_TOKEN_ESCAPE = "_x"
+#: Characters a Textual identifier may hold after its first one
+#: (``textual.css.tokenize.IDENTIFIER``). A token always follows a literal
+#: prefix such as ``console-message-``, so a leading digit (a uuid) is fine.
+_DOM_TOKEN_SAFE = re.compile(r"[A-Za-z0-9_-]+")
+_DOM_TOKEN_HEX = re.compile(r"(?:[0-9a-f]{2})*")
+
+
+def message_dom_token(message_id: str) -> str:
+    """Return the token the transcript puts in widget ids for ``message_id``.
+
+    Every Console widget id and ``#...`` selector derived from a message id
+    goes through this one mapping (TASK-33620.1.18.1.5): rows persisted with
+    ``hook:<preparation id>`` ids crashed reopen with Textual's BadIdentifier.
+
+    An id made only of ``[A-Za-z0-9_-]`` that does not start with
+    ``MESSAGE_DOM_TOKEN_ESCAPE`` is returned byte-identical, so every uuid,
+    ``hook-<uuid>`` and ``raw-cli-run-<n>`` id, and every selector, test and
+    style written against one, is unchanged. Any other id becomes the escape
+    marker followed by the lowercase hex of its UTF-8 bytes. A valid id that
+    starts with the marker is escaped too, so the unchanged ids and the
+    escaped ids never overlap and two distinct ids never share a token
+    (``hook:abc`` and ``hook-abc`` stay apart). The mapping never raises.
+
+    Args:
+        message_id: A Console message id, any string.
+
+    Returns:
+        A token that is a valid Textual identifier after any letter-led prefix.
+    """
+    if _DOM_TOKEN_SAFE.fullmatch(message_id) and not message_id.startswith(
+        MESSAGE_DOM_TOKEN_ESCAPE
+    ):
+        return message_id
+    return MESSAGE_DOM_TOKEN_ESCAPE + message_id.encode("utf-8", "surrogatepass").hex()
+
+
+def message_id_from_dom_token(token: str) -> str:
+    """Invert ``message_dom_token``, for code that reads an id out of a widget id.
+
+    Args:
+        token: The part of a widget id after its literal prefix.
+
+    Returns:
+        The message id that ``message_dom_token`` mapped to ``token``. A
+        marker-led token the mapping never mints is returned unchanged.
+    """
+    if not token.startswith(MESSAGE_DOM_TOKEN_ESCAPE):
+        return token
+    body = token[len(MESSAGE_DOM_TOKEN_ESCAPE) :]
+    if not _DOM_TOKEN_HEX.fullmatch(body):
+        return token
+    try:
+        return bytes.fromhex(body).decode("utf-8", "surrogatepass")
+    except UnicodeDecodeError:
+        return token
+
+
 @dataclass
 class ConsoleChatMessage:
     """A native Console transcript message."""

@@ -12,6 +12,8 @@ from textual.containers import Vertical
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
+from tldw_chatbook.Chat.console_chat_models import message_dom_token
+
 RELEASED_COPY = (
     "Tool slot released. The workspace stays held until you restart the app."
 )
@@ -25,7 +27,7 @@ class ConsoleCleanupReleaseButton(Button):
     ) -> None:
         super().__init__(
             "Release tool slot",
-            id=f"console-cleanup-release-{message_id}",
+            id=f"console-cleanup-release-{message_dom_token(message_id)}",
             classes="console-transcript-cleanup-release",
             tooltip=(
                 "A tool's cleanup could not be proven. Frees its tool slot "
@@ -72,7 +74,7 @@ def cleanup_release_widget(
     if released:
         action: Widget = Static(
             RELEASED_COPY,
-            id=f"console-cleanup-release-{message_id}",
+            id=f"console-cleanup-release-{message_dom_token(message_id)}",
             classes="console-transcript-cleanup-released",
             markup=False,
         )

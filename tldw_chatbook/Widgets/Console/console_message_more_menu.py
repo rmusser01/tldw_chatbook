@@ -15,6 +15,7 @@ from textual.geometry import Offset
 from textual.widget import Widget
 from textual.widgets import Button
 
+from tldw_chatbook.Chat.console_chat_models import message_dom_token
 from tldw_chatbook.Chat.console_message_actions import ConsoleMessageAction
 from tldw_chatbook.UI.Navigation.surface_swap_guard import finish_removal
 
@@ -75,7 +76,9 @@ def restore_message_action_focus(
                 transcript_focus(owner, opener, scroll_visible=False)
                 return
     if owner.selected_message_id:
-        for row in owner.query(f"#console-message-{owner.selected_message_id}"):
+        for row in owner.query(
+            f"#console-message-{message_dom_token(owner.selected_message_id)}"
+        ):
             if row.is_mounted:
                 row.scroll_visible(animate=False)
                 transcript_focus(owner, owner, scroll_visible=False)
@@ -148,7 +151,9 @@ def dispatch_captured_message_action(
         if source_session_id is not None and source_session_id == owner._session_identity and owner._message_by_id(message_id) is not None:
             owner.post_message(ConsoleTraceCopyRequested(source_session_id, message_id=message_id))
         return
-    button = Button("", id=f"console-message-action-{action_id}-{message_id}")
+    button = Button(
+        "", id=f"console-message-action-{action_id}-{message_dom_token(message_id)}"
+    )
     button.console_action_id = action_id
     button.console_message_id = message_id
     owner.post_message(Button.Pressed(button).set_sender(owner))

@@ -127,7 +127,10 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/Widgets/Console/console_selection.py": 379,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 244 -> 257 (+13), TASK-38585 renders labels literally, not as markup.
-    "tldw_chatbook/Widgets/Console/console_canvas_card.py": 257,
+    # 2026-11-29 (TASK-33620.1.18.1.5; owner decision 2026-10-04, expand
+    # limits): 257 -> 259 (+2, exact), the message_dom_token import that keeps
+    # a non-identifier message id from crashing the card's widget ids.
+    "tldw_chatbook/Widgets/Console/console_canvas_card.py": 259,
     "tldw_chatbook/UI/MCP_Modules/mcp_permissions_mode.py": 1680,
     "tldw_chatbook/tldw_api/exceptions.py": 139,
     "tldw_chatbook/tldw_api/utils.py": 175,
