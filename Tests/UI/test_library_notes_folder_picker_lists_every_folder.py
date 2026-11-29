@@ -279,7 +279,8 @@ async def _open_picker(host, pilot, button_id: str) -> LibraryNoteFolderTargetDi
         clickable,
         lambda: (
             f"{button_id} on screen, enabled and settled "
-            f"(pending: {_unsettled(host, library)}): {_painted(host)}"
+            f"(found {len(library.query(button_id))}, "
+            f"pending: {_unsettled(host, library)}): {_painted(host)}"
         ),
     )
     await pilot.click(button_id)

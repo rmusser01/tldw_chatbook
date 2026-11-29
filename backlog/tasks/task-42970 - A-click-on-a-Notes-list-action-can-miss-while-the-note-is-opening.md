@@ -26,6 +26,6 @@ Opening a note in Library ▸ Notes shows the list's actions enabled while the n
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 While a note is opening, a Notes list action shown as enabled stays where it was shown, or is not shown as enabled until it will
+- [ ] #1 While a note is opening, a Notes list action shown as enabled stays where it was shown, or is not shown as enabled until it will stay there
 - [ ] #2 A click on a Notes list action made as the list repaints still runs that action
 <!-- AC:END -->

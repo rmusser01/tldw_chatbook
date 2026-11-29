@@ -6017,13 +6017,16 @@ button being removed, and `pilot.click` still returns True (it reports the
 widget under the pointer at its first event). Before such a click, wait until
 nothing in flight can move or replace the target: no worker of the screen
 running, no open app batch (a layout pass waits for it), no pending or running
-recompose, and the same widget in the same region on two polls. A widget's
-`region` and a hit test agree with each other while a layout pass is still due,
-so neither shows it. To force the first ordering, hold the layout pass (an app
-batch) from the state your wait observes and release it after Pilot has read the
-cells. A terminal can lose a click on a replaced button too: when the repaint
-falls between press and release, or when both arrive while the closing button is
-still in the pointer map.
+recompose of the screen or the target's canvas, and the same widget in the same
+region on two polls. A widget's `region` and a hit test agree with each other
+while a layout pass is still due, so neither shows it. To force the first
+ordering, hold both the layout pass (an app batch) and the list's repaint, so
+the old button stays mounted in its old cells, from the state your wait
+observes, and release them once Pilot has read the cells. With the batch alone
+the repainted button reads an empty region and most runs wait and pass. A
+terminal can lose a click on a replaced button too: when the repaint falls
+between press and release, or when both arrive while the closing button is still
+in the pointer map.
 
 ---
 
