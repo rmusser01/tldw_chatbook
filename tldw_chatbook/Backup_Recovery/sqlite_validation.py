@@ -116,6 +116,8 @@ class _Restrictions:
         self.locator_indexes = {}
         # TASK-42544 v88->v89: the one index name -> table it drops.
         self.dropped_indexes = {}
+        # TASK-42130 v89->v90: trigger name -> table it drops and recreates.
+        self.recreated_triggers = {}
         self.canvas_sibling_migration = False
         self.portrait_migration = None
         self.archive_chronology_migration = False
@@ -749,6 +751,22 @@ class _Restrictions:
                         and second == "rootpage"
                     )
                 )
+                # TASK-42130 v89->v90: drop and recreate exactly the
+                # replacement lineage trigger and the owner guard, on their
+                # own table. DROP TRIGGER deletes its sqlite_master row and
+                # CREATE TRIGGER inserts one.
+                allowed |= (
+                    bool(self.recreated_triggers)
+                    and database == "main"
+                    and source is None
+                    and (
+                        action
+                        in {sqlite3.SQLITE_DROP_TRIGGER, sqlite3.SQLITE_CREATE_TRIGGER}
+                        and self.recreated_triggers.get(first) == second
+                        or action in {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE}
+                        and first == "sqlite_master"
+                    )
+                )
                 # ADR-224 v78->v79: the two normalization UPDATEs, the two
                 # new indexes, and the two conversations triggers the
                 # migration drops and recreates verbatim (sync update;
@@ -1307,6 +1325,7 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         CHACHANOTES_V88_SCHEMAS,
         CHACHANOTES_V89_SCHEMAS,
         CHACHANOTES_V90_SCHEMAS,
+        CHACHANOTES_V91_SCHEMAS,
         CORE_SCHEMAS,
     )
 
@@ -1338,6 +1357,7 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         *CHACHANOTES_V88_SCHEMAS,
         *CHACHANOTES_V89_SCHEMAS,
         *CHACHANOTES_V90_SCHEMAS,
+        *CHACHANOTES_V91_SCHEMAS,
         *(sql for _, sql in _SUBSCRIPTIONS_SCHEMA),
     )
     if schema not in frozen:
@@ -1618,6 +1638,8 @@ def _validate_candidate(
                         CHACHANOTES_V89_DROPPED_INDEXES,
                         CHACHANOTES_V89_SCHEMAS,
                         CHACHANOTES_V90_RUN_INDEXES,
+                        CHACHANOTES_V90_SCHEMAS,
+                        CHACHANOTES_V91_RECREATED_TRIGGERS,
                     )
 
                     actual_sql = tuple(
@@ -1656,6 +1678,8 @@ def _validate_candidate(
                         and actual_sql in CHACHANOTES_V88_SCHEMAS
                         or version == 89
                         and actual_sql in CHACHANOTES_V89_SCHEMAS
+                        or version == 90
+                        and actual_sql in CHACHANOTES_V90_SCHEMAS
                     ):
                         return (("unsupported_schema_migration",), None)
                     shipped_checkpoint = actual_sql in CHACHANOTES_V76_SHIPPED_SCHEMAS
@@ -1698,14 +1722,16 @@ def _validate_candidate(
                                 shipped_checkpoint
                                 and version == 76
                                 or installed.owner_id == "db.chachanotes.primary"
-                                and version in (77, 78, 79, 80, 81, 84, 85, 86, 87, 88, 89)
+                                and version in (77, 78, 79, 80, 81, 84, 85, 86, 87, 88, 89, 90)
                             ):
                                 migration = (
                                     Path(__file__).resolve().parents[1]
                                     / "DB"
                                     / "migrations"
                                     / (
-                                        "chachanotes_v89_to_v90_trace_call_run_index.sql"
+                                        "chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql"
+                                        if version == 90
+                                        else "chachanotes_v89_to_v90_trace_call_run_index.sql"
                                         if version == 89
                                         else "chachanotes_v88_to_v89_drop_superseded_response_revision_index.sql"
                                         if version == 88
@@ -1751,6 +1777,11 @@ def _validate_candidate(
                                     if version == 88
                                     else {}
                                 )
+                                restrictions.recreated_triggers = (
+                                    CHACHANOTES_V91_RECREATED_TRIGGERS
+                                    if version == 90
+                                    else {}
+                                )
                                 try:
                                     pending = ""
                                     for line in migration.read_text(
@@ -1790,6 +1821,7 @@ def _validate_candidate(
                                     restrictions.child_segments_migration = False
                                     restrictions.locator_indexes = {}
                                     restrictions.dropped_indexes = {}
+                                    restrictions.recreated_triggers = {}
                             restrictions.portrait_migration = (
                                 version
                                 if installed.owner_id == "db.chachanotes.primary"
