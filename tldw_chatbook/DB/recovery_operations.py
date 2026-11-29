@@ -7,7 +7,6 @@ Imported history stays inert; activation consumers must allocate fresh live clai
 
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 from typing import Mapping
@@ -20,7 +19,11 @@ from tldw_chatbook.Backup_Recovery.models import (
     storage_logical_id,
 )
 from tldw_chatbook.Backup_Recovery.profile_paths import database_path, user_data_dir
-from tldw_chatbook.DB.recovery_sqlite import _checked_capture, _validate_sqlite
+from tldw_chatbook.DB.recovery_sqlite import (
+    _SQLiteDeclaration,
+    _checked_capture,
+    _validate_sqlite,
+)
 from tldw_chatbook.DB.recovery_workflow_schema import (
     WORKFLOW_MIGRATION,
     workflow_catalog,
@@ -65,59 +68,35 @@ def _sqlite_inventory_status(
     return "unused"
 
 
-@dataclass(frozen=True)
-class _SQLiteDeclaration:
-    owner_id: str
-    setting_name: str | None
-    leaf: str
-    versions: tuple[int, ...]
-    schemas: tuple[tuple[int, tuple[str, ...]], ...]
-    dependencies: tuple[str, ...] = ()
-    activation_required: bool = True
-    optional_default: bool = False
-
-    def discover(self, config: Mapping[str, object]) -> tuple[StorageItem, ...]:
-        context = discovery_context(config)
-        if self.setting_name:
-            path = database_path(config, self.setting_name)
-        elif self.owner_id == "db.agent_runs":
-            path = database_path(config, "chachanotes_db_path").parent / self.leaf
-        else:
-            path = user_data_dir(config) / self.leaf
-        status = _sqlite_inventory_status(
-            config,
+def _discover_sqlite_declaration(
+    declaration: _SQLiteDeclaration, config: Mapping[str, object]
+) -> tuple[StorageItem, ...]:
+    context = discovery_context(config)
+    if declaration.setting_name:
+        path = database_path(config, declaration.setting_name)
+    elif declaration.owner_id == "db.agent_runs":
+        path = database_path(config, "chachanotes_db_path").parent / declaration.leaf
+    else:
+        path = user_data_dir(config) / declaration.leaf
+    status = _sqlite_inventory_status(
+        config,
+        path,
+        owner=declaration.owner_id,
+        setting_name=declaration.setting_name,
+        optional_default=declaration.optional_default,
+    )
+    return (
+        StorageItem(
+            declaration.owner_id,
+            storage_logical_id(context, declaration.owner_id),
             path,
-            owner=self.owner_id,
-            setting_name=self.setting_name,
-            optional_default=self.optional_default,
-        )
-        return (
-            StorageItem(
-                self.owner_id,
-                storage_logical_id(context, self.owner_id),
-                path,
-                status,
-                tuple(
-                    storage_logical_id(context, owner)
-                    for owner in ("config",) + self.dependencies
-                ),
+            status,
+            tuple(
+                storage_logical_id(context, owner)
+                for owner in ("config",) + declaration.dependencies
             ),
-        )
-
-    def schema_policy(self) -> SchemaPolicy:
-        return SchemaPolicy(self.owner_id, self.versions, self.schemas, ())
-
-    def relocate(self, candidate: Path, mapping: Mapping[str, Path]) -> None:
-        """Validate immutable historical bytes, granting no execution authority.
-
-        Historical IDs, leases, pending states and paths are evidence, not local
-        claims. Staged restore and the durable activation ledger (tasks17/20/21)
-        own fresh local identities and reviewed bindings; this method never
-        starts a runtime constructor or rewrites history to look locally approved.
-        """
-        issues = self.validate(candidate)
-        if issues:
-            raise ValueError(issues[0])
+        ),
+    )
 
 
 _WORKSPACES_SCHEMA = (

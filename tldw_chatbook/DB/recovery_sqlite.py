@@ -1,4 +1,4 @@
-"""Shared checks for literal, installed recovery SQLite call sites.
+"""Shared declarations and checks for literal, installed recovery SQLite call sites.
 
 These helpers neither choose an authority nor open/copy a database. Each owner
 retains its statically qualified private-SQLite calls and exact schema policy.
@@ -7,10 +7,46 @@ retains its statically qualified private-SQLite calls and exact schema policy.
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
+from typing import Mapping
 
-from tldw_chatbook.Backup_Recovery.models import StorageItem
+from tldw_chatbook.Backup_Recovery.models import SchemaPolicy, StorageItem
+
+
+@dataclass(frozen=True)
+class _SQLiteDeclaration:
+    owner_id: str
+    setting_name: str | None
+    leaf: str
+    versions: tuple[int, ...]
+    schemas: tuple[tuple[int, tuple[str, ...]], ...]
+    dependencies: tuple[str, ...] = ()
+    activation_required: bool = True
+    optional_default: bool = False
+
+    def discover(self, config: Mapping[str, object]) -> tuple[StorageItem, ...]:
+        # Only backup discovery needs the installed catalogs and path policy.
+        from tldw_chatbook.DB.recovery_operations import _discover_sqlite_declaration
+
+        return _discover_sqlite_declaration(self, config)
+
+    def schema_policy(self) -> SchemaPolicy:
+        return SchemaPolicy(self.owner_id, self.versions, self.schemas, ())
+
+    def relocate(self, candidate: Path, mapping: Mapping[str, Path]) -> None:
+        """Validate immutable historical bytes, granting no execution authority.
+
+        Historical IDs, leases, pending states and paths are evidence, not local
+        claims. Staged restore and the durable activation ledger (tasks17/20/21)
+        own fresh local identities and reviewed bindings; this method never
+        starts a runtime constructor or rewrites history to look locally approved.
+        """
+        issues = self.validate(candidate)
+        if issues:
+            raise ValueError(issues[0])
+
 
 _STATISTICS = {
     ("table", name, name, f"CREATE TABLE {name}({','.join(columns)})"): (
