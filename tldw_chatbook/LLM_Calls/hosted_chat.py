@@ -1735,17 +1735,21 @@ def _body_was_cut_short(response: object, body: object) -> bool:
     framed = headers.get("Content-Length") is not None or (
         "chunked" in str(headers.get("Transfer-Encoding", "")).casefold()
     )
-    return not framed and _json_text_ends_early(
-        bytes(body).decode("utf-8-sig", errors="replace")
-    )
+    if framed:
+        return False
+    raw = bytes(body)
+    # Decode by the bytes, as RFC 8259 and requests' own guess do, not by a
+    # charset label that may be wrong; a BOM is stripped.
+    encoding = requests.utils.guess_json_utf(raw) or "utf-8"
+    return _json_text_ends_early(raw.decode(encoding, errors="replace"))
 
 
 def _json_text_ends_early(text: str) -> bool:
     """Whether ``text`` stops partway through a JSON value.
 
-    True only when an ending is found that makes ``text`` parse, so it is
-    never true for a body that is whole but invalid (an HTML page, extra
-    data after the object, a bracket that closes nothing).
+    True only when a non-empty ending makes ``text`` parse, so it is never
+    true for a body that is whole, valid or not (an HTML page, extra data
+    after the object, a bracket that closes nothing, a complete document).
     Every step is linear in the text (code review, 2026-11-28: a regex
     anchored at the end made it quadratic). A text nested deeper than the
     hosted parser accepts (``_MAX_JSON_DEPTH``) is not judged: even whole,
@@ -1787,8 +1791,11 @@ def _json_text_ends_early(text: str) -> bool:
             ending = "0"  # a number cut after its sign, point or exponent
     closing = "".join(reversed(closers))
     for filler in ("", "null", ":null", '"":null'):
+        completion = ending + filler + closing
+        if not completion:
+            continue  # the text is already whole, so it is not cut short
         try:
-            json.loads(text + ending + filler + closing)
+            json.loads(text + completion)
         except (ValueError, RecursionError):
             continue
         return True
