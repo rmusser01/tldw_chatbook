@@ -75,13 +75,16 @@ def test_with_no_window_every_call_looks(monkeypatch):
 
 
 def test_a_changed_posture_is_refused_once_the_window_ends(monkeypatch):
-    monkeypatch.setattr(profile_paths, "_DATA_DIR_HELD_SECONDS", 0.2)
+    # Long while the test is inside the window, short only to end it: the
+    # "inside" check must not depend on how busy the machine is.
+    monkeypatch.setattr(profile_paths, "_DATA_DIR_HELD_SECONDS", 30.0)
     memo, posture = _memo(), _Posture()
     assert profile_paths.data_dir_holds(memo, PATHS, posture)
     posture.stamps = ((1, 2, 3, 0o755, 5), STAMPS[1])  # a repermissioned component
     assert profile_paths.data_dir_holds(memo, PATHS, posture)  # inside the window
 
-    time.sleep(0.25)
+    monkeypatch.setattr(profile_paths, "_DATA_DIR_HELD_SECONDS", 0.05)
+    time.sleep(0.1)
 
     assert not profile_paths.data_dir_holds(memo, PATHS, posture)
 

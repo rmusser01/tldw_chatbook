@@ -230,13 +230,16 @@ def test_with_the_window_off_every_call_looks(evidence_file, monkeypatch):
 
 @pytest.mark.parametrize("replace", [False, True], ids=["in-place", "replacement"])
 def test_a_change_is_refused_once_the_window_ends(evidence_file, monkeypatch, replace):
-    monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 0.2)
+    # Long while the test is inside the window, short only to end it: the
+    # "inside" check must not depend on how busy the machine is.
+    monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 30.0)
     assert qualification._qualified_identity("admission", IDENTITY)[0]
     _invalidate(evidence_file, replace=replace)
     # Inside the window the look that confirmed the evidence still stands.
     assert qualification._qualified_identity("admission", IDENTITY)[0]
 
-    time.sleep(0.25)
+    monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 0.05)
+    time.sleep(0.1)
 
     assert qualification._qualified_identity("admission", IDENTITY) == (
         False,

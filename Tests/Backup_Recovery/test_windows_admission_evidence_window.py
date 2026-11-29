@@ -152,6 +152,9 @@ def test_a_change_from_outside_is_refused_once_the_window_ends(
     target = data / "store.db"
     startup = storage.acquire_storage()
     try:
+        # Long while the test is inside the window, short only to end it:
+        # the "inside" check must not depend on how busy the machine is.
+        monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 30.0)
         for _ in range(3):
             assert _verdict(target)[0] == "allowed"
         # No in-process hook sees this write: only the stamps can.
@@ -238,6 +241,7 @@ def test_a_permission_change_above_the_profile_is_seen_like_the_derivation_sees_
     target = data / "store.db"
     startup = storage.acquire_storage()
     try:
+        monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 30.0)
         for _ in range(3):
             assert _verdict(target)[0] == "allowed"
         before = storage._posture(tmp_path)

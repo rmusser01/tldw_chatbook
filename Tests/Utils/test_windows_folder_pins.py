@@ -1244,3 +1244,24 @@ def test_a_name_longer_than_a_component_can_be_is_never_remembered(windows_files
     assert ordinary in windows_files._ACCEPTED_COMPONENTS
     assert "n" * 255 in windows_files._ACCEPTED_COMPONENTS
     assert oversized not in windows_files._ACCEPTED_COMPONENTS
+
+
+def test_the_rename_that_ignores_open_handles_is_refused_too(windows_files, profile):
+    """Windows has a second rename, with POSIX semantics, for open targets.
+
+    Everything a pin stands for rests on a held folder, and every folder
+    above it, staying where it is. The ordinary rename is refused (the first
+    test of this file); this is the other one (``replace_open_target``).
+    """
+    checked = windows_files.WindowsOS()
+    windows_files.set_pinned_roots([profile])
+    with pytest.raises(OSError):
+        checked.replace_open_target(profile, profile.with_name("moved"))
+    with pytest.raises(OSError):
+        checked.replace_open_target(profile.parent, profile.parent.with_name("home-moved"))
+    assert profile.is_dir() and not profile.with_name("moved").exists()
+    assert not profile.parent.with_name("home-moved").exists()
+
+    windows_files.release_pinned_roots()
+    checked.replace_open_target(profile, profile.with_name("moved"))
+    assert profile.with_name("moved").is_dir() and not profile.exists()

@@ -486,7 +486,9 @@ def test_the_windows_posture_window_shares_one_stamp_then_expires(
     path = config_module._get_effective_config_path()
     if not path.exists():
         pytest.skip("no config file to swap in this environment")
-    monkeypatch.setattr(profile_paths, "_POSTURE_HELD_SECONDS", 0.5)
+    # Long while the test is inside the window, short only to end it: the
+    # "inside" check must not depend on how busy the machine is.
+    monkeypatch.setattr(profile_paths, "_POSTURE_HELD_SECONDS", 30.0)
     real_posture = config_module._config_file_posture
     stamps = [0]
 
@@ -508,7 +510,8 @@ def test_the_windows_posture_window_shares_one_stamp_then_expires(
     try:
         os.replace(target, path)
         assert config_module.load_settings() is warm[0]  # still inside the window
-        time.sleep(0.6)
+        monkeypatch.setattr(profile_paths, "_POSTURE_HELD_SECONDS", 0.05)
+        time.sleep(0.1)
         assert config_module.load_settings() is marker
     finally:
         if path.exists():

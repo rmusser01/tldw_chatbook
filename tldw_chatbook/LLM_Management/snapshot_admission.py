@@ -726,8 +726,12 @@ def _resolve_executable(value: str, env: Mapping[str, str]) -> Path:
 #: handle's last change time (measured on 3.12.10), so the two differ for every
 #: file changed after it was created. A path stat is compared with a handle
 #: stat on the fields that mean the same thing in both; change time is compared
-#: only between two path stats, and that is the one kept in ``FileIdentity``,
-#: because ``revalidate_files`` compares it with a later path stat.
+#: only between two path stats or between two handle stats. The path's is the
+#: one kept in ``FileIdentity``, because ``revalidate_files`` compares it with
+#: a later path stat. The handle's is what shows a rewrite made while the file
+#: was being read (a same-size rewrite that puts the modified time back leaves
+#: every field of a Windows path stat as it was), so each read is bracketed by
+#: two handle stats compared on all five fields.
 _HANDLE_CTIME_IS_PATH_CTIME = os.name != "nt"
 
 
@@ -747,6 +751,7 @@ def _hash_regular_file(path: Path) -> FileIdentity:
         raise ValueError("not regular")
     digest = hashlib.sha256()
     with resolved.open("rb") as handle:
+        held = os.fstat(handle.fileno())
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
         opened = os.fstat(handle.fileno())
@@ -754,6 +759,7 @@ def _hash_regular_file(path: Path) -> FileIdentity:
     if (
         _named_identity(before) != _named_identity(after)
         or _held_identity(before) != _held_identity(opened)
+        or _named_identity(held) != _named_identity(opened)
     ):
         raise ValueError("file changed")
     return FileIdentity(
@@ -853,6 +859,8 @@ def _read_key_file(value: str) -> str:
             payload = handle.read(MAX_API_KEY_FILE_BYTES + 1)
         if len(payload) > MAX_API_KEY_FILE_BYTES:
             raise ValueError("key file")
+        if _named_identity(os.fstat(descriptor)) != _named_identity(opened):
+            raise ValueError("key file")  # rewritten while it was read
         text = payload.decode("utf-8")
     except (OSError, UnicodeError, ValueError):
         raise ValueError("key file") from None

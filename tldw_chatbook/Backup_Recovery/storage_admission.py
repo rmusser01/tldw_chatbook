@@ -627,7 +627,14 @@ def _release_folder_pins() -> None:
 
 
 def _restore_folder_pins() -> None:
-    """Take the configured Windows folder pins again after a pause ends."""
+    """Take the configured Windows folder pins again after a pause ends.
+
+    The same paths as before the pause. If a restore moved the data folder,
+    the new folder is not pinned until the app starts again: walks to it are
+    made in full (slower, nothing unchecked), and the old folder, if it still
+    exists, is held open again. Asking the configuration for the folder here
+    would run a storage admission from inside the resume itself.
+    """
     if sys.platform != "win32":
         return
     try:
