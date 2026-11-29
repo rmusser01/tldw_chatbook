@@ -7127,6 +7127,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             ):
                 self._first_identity_reservations.pop(session_id, None)
             self._evict_durable_tombstones_locked()
+        from .console_dispatch_repository import release_unowned_dispatch_locks
+
+        release_unowned_dispatch_locks(self)  # TASK-33621.195: a lock it left unowned
 
     def _evict_durable_tombstones_locked(self) -> None:
         """Hold the cap while preserving retirement proof still in use.
