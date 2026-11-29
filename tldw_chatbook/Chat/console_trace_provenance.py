@@ -506,9 +506,11 @@ class SavedRevisionTraceProvenance:
         SemanticRevisionRef(self.revision_id)
 
 
-#: Actions traced as their own calls (ADR-337 amendment 2026-11-26).
+#: Actions traced as their own calls (ADR-337 amendment 2026-11-26; Retry since
+#: the amendment of 2026-11-29).
 TRACED_ACTION_ROUTES = frozenset(
     {
+        ConsoleRequestRoute.RETRY,
         ConsoleRequestRoute.EDIT,
         ConsoleRequestRoute.REGENERATE,
         ConsoleRequestRoute.CONTINUE,
@@ -631,8 +633,15 @@ def route_action(record: RequestRouteTraceProvenance) -> ConsoleRequestRoute | N
 
 
 def route_redispatches(record: RequestRouteTraceProvenance) -> bool:
-    """Whether a call dispatches its turn again in a new run (TASK-33621.181)."""
-    return record.redispatch
+    """Whether a call dispatches its turn again in a new run (TASK-33621.181).
+
+    A marked first call does, and so does a Retry's own first call.
+    """
+    return record.redispatch or (
+        route_action(record) is ConsoleRequestRoute.RETRY
+        and record.route
+        in {ConsoleRequestRoute.RETRY, ConsoleRequestRoute.AGENT_FIRST}
+    )
 
 
 def carries_redispatch(

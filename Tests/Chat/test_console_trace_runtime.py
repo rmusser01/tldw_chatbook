@@ -85,12 +85,14 @@ def _saved_message(
     content: str,
     *,
     sender: str = "user",
+    parent: str | None = None,
 ) -> tuple[str, SavedRevisionTraceProvenance]:
     message_id = database.add_message(
         {
             "conversation_id": conversation_id,
             "sender": sender,
             "content": content,
+            "parent_message_id": parent,
         }
     )
     assert message_id is not None
@@ -336,7 +338,15 @@ async def test_completed_tool_turn_compound_admission_checks_durable_proof(
     database = make_database(tmp_path / "completed-tool.sqlite", "completed-tool")
     conversation = database.add_conversation({"title": "completed tool"})
     user_id, user = _saved_message(database, conversation, "calculate")
-    answer_id, answer = _saved_message(database, conversation, "42", sender="assistant")
+    # A Retry re-records its turn, which must hang off the row before it.
+    linked = scenario == "postcommit_fresh"
+    answer_id, answer = _saved_message(
+        database,
+        conversation,
+        "42",
+        sender="assistant",
+        parent=user_id if linked else None,
+    )
     # Split at the prefix so no line holds a contiguous key shape.
     bare_key = "sk" + "_live_" + "DONOTUSEEXAMPLEONLY" + "a1B2c3D4e5" * 2
     next_text = (
@@ -346,7 +356,9 @@ async def test_completed_tool_turn_compound_admission_checks_durable_proof(
         if scenario == "upgraded_policy"
         else "next"
     )
-    _, next_user = _saved_message(database, conversation, next_text)
+    _, next_user = _saved_message(
+        database, conversation, next_text, parent=answer_id if linked else None
+    )
     policy = FrozenTracePolicy(
         new_opaque_id(), "credentials-v1", False,
         new_opaque_id() if scenario == "wrong_pii_enabled" else None,

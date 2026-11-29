@@ -1521,14 +1521,18 @@ async def test_the_undo_reads_only_the_actions_own_turn(tmp_path, monkeypatch):
 
 
 def test_the_undo_and_the_turn_boundary_reads_use_their_indexes(tmp_path):
-    """Both reads run on the UI loop or on every send's planning, so each
+    """These reads run on the UI loop or on every send's planning, so each
     must search an index on a database that never ran ANALYZE (CLAUDE.md):
     the turn's calls through the owner (idx_console_trace_calls_owner_order)
     and the latest boundary by segment (idx_console_trace_events_segment_
     order) with a correlated call lookup by primary key. Negative control:
     the earlier forms scan console_trace_calls."""
     from tldw_chatbook.Chat.console_action_capture import TURN_CALLS_SQL
+    from tldw_chatbook.Chat.console_trace_redispatch import _APPENDED_UNDER_SQL
     from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
+    from tldw_chatbook.Chat.console_trace_settlement import (
+        ConsoleTraceSettlementCoordinator,
+    )
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
     database = CharactersRAGDB(tmp_path / "plans.sqlite", "plans")
@@ -1548,12 +1552,27 @@ def test_the_undo_and_the_turn_boundary_reads_use_their_indexes(tmp_path):
             )
 
         turn = plan(TURN_CALLS_SQL + " AND c.dispatch_started_at IS NOT NULL", ("a", "b"))
+        unresolved = plan(
+            ConsoleTraceRepository.UNRESOLVED_CALL_SQL, ("o", "t", "a", "b", "c", "d")
+        )
+        appended = plan(_APPENDED_UNDER_SQL, ("s", 1, 9))
+        unknown = plan(
+            ConsoleTraceSettlementCoordinator.UNKNOWN_DELIVERIES_SQL, ("a", "b")
+        )
         boundary = plan(
             ConsoleTraceRepository.latest_sent_call_boundary_sql(), ("s", None, None)
         )
 
         assert "idx_console_trace_calls_owner_order (owner_id=? AND turn_id=?)" in turn
         assert "SCAN" not in turn
+        # A Retry's reads (ADR-337 amendment 2026-11-29).
+        for read in (unresolved, unknown):
+            assert (
+                "idx_console_trace_calls_owner_order (owner_id=? AND turn_id=?)"
+                in read
+            )
+        assert "SCAN" not in unresolved + appended + unknown
+        assert "idx_console_trace_events_segment_order (segment_id=?" in appended
         assert "idx_console_trace_events_segment_order (segment_id=?)" in boundary
         assert "CORRELATED" in boundary
         assert "SCAN console_trace_calls" not in boundary
@@ -1911,6 +1930,226 @@ async def test_a_continue_step_back_needs_its_action_and_instruction(
     assert len(ledger.asked) == asked
 
 
+@pytest.mark.parametrize("shape", ["own_run", "later_turn", "two_links"])
+async def test_a_retry_replaces_only_its_own_turns_rows(ledger, monkeypatch, shape):
+    """A Retry re-records its turn over rows its own runs appended, in one
+    link. A later turn's rows, or a range over the link bound, refuse it
+    before the provider is asked; the same rows sent by a Regenerate, which
+    may remove later turns, are admitted."""
+    from tldw_chatbook.Chat import console_trace_service
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleRequestRoute
+
+    hello_id, hello = ledger.message("hello")
+    rows = [({"role": "user", "content": "hello"}, hello)]
+    await ledger.send(ConsoleRequestRoute.FRESH, rows)
+    reply_id, reply = ledger.message("partial", sender="assistant", parent=hello_id)
+    replied = [*rows, ({"role": "assistant", "content": "partial"}, reply)]
+    if shape == "later_turn":
+        _, later = ledger.message("later", parent=reply_id)
+        replied.append(({"role": "user", "content": "later"}, later))
+        await ledger.send(ConsoleRequestRoute.FRESH, replied)
+    else:
+        replied.append(ledger.instruction())
+        await ledger.send(ConsoleRequestRoute.CONTINUE, replied)
+    if shape == "two_links":
+        monkeypatch.setattr(console_trace_service, "MAX_SURFACE_REPLACEMENT_SPAN", 2)
+    asked = len(ledger.asked)
+
+    if shape == "own_run":
+        assert await ledger.send(ConsoleRequestRoute.RETRY, rows) == ["answered"]
+        assert ledger.calls()[-1] == "retry"
+        return
+    with pytest.raises(TraceCallPersistenceError):
+        await ledger.send(ConsoleRequestRoute.RETRY, rows)
+    assert ledger.refusals == ["unsupported_surface_change"]
+    assert len(ledger.asked) == asked
+    assert await ledger.send(ConsoleRequestRoute.REGENERATE, rows) == ["answered"]
+
+
+_OWN, _LATER = ("owner", "turn"), ("owner", "later")
+#: (call the row was appended under, None when inherited; row), oldest first.
+_REMOVED = {
+    "nothing": ([], True),
+    "the_turns_rows": ([(_OWN, "own_user"), (_OWN, "artifact")], True),
+    "history_before_the_turn": (
+        [(_LATER, "user"), (_LATER, "artifact"), (_OWN, "own_user")],
+        True,
+    ),
+    "inherited_history": ([(None, "user"), (None, "user"), (_OWN, "own_user")], True),
+    "inherited_row_after_the_turn": ([(_OWN, "own_user"), (None, "artifact")], True),
+    "a_row_of_another_turn": ([(_OWN, "own_user"), (_LATER, "artifact")], False),
+    "another_owners_row": (
+        [(_OWN, "own_user"), (("other", "turn"), "artifact")],
+        False,
+    ),
+    "another_turns_user": ([(_OWN, "own_user"), (_OWN, "user")], False),
+    "an_unknown_revision": ([(_OWN, "own_user"), (_OWN, "gone")], False),
+}
+
+
+@pytest.mark.parametrize("rows", list(_REMOVED))
+def test_which_rows_a_retry_may_remove(rows):
+    """From its turn's own first row on, a Retry removes only rows appended
+    under calls of its turn (or inherited), and no other turn's user row."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_trace_redispatch import removes_only_its_turn
+
+    removed, admitted = _REMOVED[rows]
+    revisions = {
+        "own_user": SimpleNamespace(normalized_role="user", source_message_id="turn"),
+        "user": SimpleNamespace(normalized_role="user", source_message_id="later"),
+    }
+    repository = SimpleNamespace(
+        get_semantic_revision=lambda _cursor, key: revisions.get(key)
+    )
+    appended = [
+        (index, *under)
+        for index, (under, _row) in enumerate(removed)
+        if under is not None
+    ]
+    cursor = SimpleNamespace(
+        execute=lambda *_args: SimpleNamespace(fetchall=lambda: appended)
+    )
+
+    assert (
+        removes_only_its_turn(
+            repository,
+            cursor,
+            owner_id="owner",
+            segment_id="segment",
+            turn_id="turn",
+            removed=[
+                (
+                    index,
+                    index,
+                    ("message", "artifact" if row == "artifact" else "revision", row),
+                )
+                for index, (_under, row) in enumerate(removed)
+            ],
+            links=[(0, len(removed))],
+        )
+        is admitted
+    )
+
+
+@pytest.mark.parametrize("action", ["regenerate", "continue", "fresh"])
+@pytest.mark.parametrize("retried", [True, False], ids=["retried", "not_retried"])
+async def test_a_call_from_before_a_retry_no_longer_blocks_its_turn(
+    ledger, retried, action
+):
+    """A killed call blocks its turn's first calls. A Retry is the user's own
+    decision to send again: it goes ahead, records the re-dispatch, and the
+    calls before that record block nothing later. Negative control: without
+    the Retry every first call is refused before the provider is asked."""
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleRequestRoute
+
+    hello_id, hello = ledger.message("hello")
+    rows = [({"role": "user", "content": "hello"}, hello)]
+    await ledger.send(ConsoleRequestRoute.FRESH, rows)
+    (killed,) = ledger.database.get_connection().execute(
+        "SELECT call_id FROM console_trace_calls"
+    ).fetchone()
+    _kill(ledger.database, killed)
+    if retried:
+        assert await ledger.send(ConsoleRequestRoute.RETRY, rows) == ["answered"]
+    _, reply = ledger.message("partial", sender="assistant", parent=hello_id)
+    if action == "continue":
+        rows = [
+            *rows,
+            ({"role": "assistant", "content": "partial"}, reply),
+            ledger.instruction(),
+        ]
+    asked = len(ledger.asked)
+
+    if retried:
+        assert await ledger.send(ConsoleRequestRoute(action), rows) == ["answered"]
+    else:
+        with pytest.raises(TraceCallPersistenceError):
+            await ledger.send(ConsoleRequestRoute(action), rows)
+        assert ledger.refusals == ["trace_fresh_turn_requires_owned_recovery"]
+        assert len(ledger.asked) == asked
+    with ledger.database.transaction() as cursor:
+        records = cursor.execute(
+            "SELECT r.turn_id, c.route_identity, b.sequence - r.sequence "
+            "FROM console_trace_events r JOIN console_trace_events b "
+            "ON b.segment_id = r.segment_id AND b.event_type = 'call_boundary' "
+            "JOIN console_trace_calls c ON c.call_id = b.call_id "
+            "WHERE r.event_type = 'turn_boundary' AND c.route_identity = 'retry'"
+        ).fetchall()
+    assert [tuple(row) for row in records] == (
+        [(hello_id, "retry", 1)] if retried else []
+    )
+
+
+@pytest.mark.parametrize(
+    "call",
+    ["dispatched", "reserved", "answering", "another_turns", "a_childs"],
+)
+async def test_a_retry_anyway_closes_only_its_own_turns_unknown_calls(ledger, call):
+    """Only a dispatched call of the retried turn without a response is closed
+    (as delivery unknown, with its outcome event). A reservation and a call
+    whose response started have their own settlement, and another turn's or a
+    spawned child's call is not the one the user confirmed."""
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleRequestRoute
+    from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
+    from tldw_chatbook.Chat.console_trace_settlement import (
+        ConsoleTraceSettlementCoordinator,
+    )
+
+    hello_id, hello = ledger.message("hello")
+    other_id, _other = ledger.message("elsewhere")
+    await ledger.send(
+        ConsoleRequestRoute.FRESH, [({"role": "user", "content": "hello"}, hello)]
+    )
+    connection = ledger.database.get_connection()
+    call_id, owner_id, segment_id = connection.execute(
+        "SELECT call_id, owner_id, segment_id FROM console_trace_calls"
+    ).fetchone()
+    _forge_call(
+        ledger.database,
+        call_id,
+        "outcome=NULL, usage_json=NULL, settled_at=NULL, "
+        + {
+            "reserved": "state='reserved', dispatch_started_at=NULL, "
+            "response_started_at=NULL",
+            "answering": "state='response_started'",
+        }.get(call, "state='dispatch_started', response_started_at=NULL"),
+    )
+    if call == "a_childs":
+        with ledger.database.transaction() as cursor:
+            cursor.execute("DROP TRIGGER console_trace_child_segments_insert_guard")
+            cursor.execute(
+                "INSERT INTO console_trace_child_segments"
+                "(segment_id, owner_id, turn_id, run_id) VALUES (?, ?, ?, 'child')",
+                (segment_id, owner_id, hello_id),
+            )
+
+    closed = ConsoleTraceSettlementCoordinator(
+        ConsoleTraceRepository()
+    ).close_unknown_deliveries(
+        ledger.database,
+        conversation_id=ledger.conversation,
+        turn_id=other_id if call == "another_turns" else hello_id,
+        occurred_at="2026-11-29T00:00:00Z",
+    )
+
+    closes = call == "dispatched"
+    assert [row.call_id for row in closed] == [call_id] * closes
+    (state,) = connection.execute(
+        "SELECT state FROM console_trace_calls"
+    ).fetchone()
+    assert (state == "dispatch_unknown") is closes
+    (outcomes,) = connection.execute(
+        "SELECT COUNT(*) FROM console_trace_events "
+        "WHERE event_type = 'call_outcome' AND call_id = ?",
+        (call_id,),
+    ).fetchone()
+    assert outcomes == 1 + closes
+
+
 def test_the_trace_rule_names_the_controllers_continue_instruction():
     from tldw_chatbook.Chat.console_chat_controller import (
         CONSOLE_CONTINUE_INSTRUCTION,
@@ -1967,15 +2206,16 @@ async def test_an_edit_replaces_only_a_branch_off_its_retained_rows(
     "fields",
     [
         {"route": "fresh", "action": "edit"},
-        {"route": "agent_first", "action": "retry"},
+        {"route": "retry", "action": "retry"},
         {"route": "agent_first", "action": "impersonate"},
         {"route": "edit", "action": "edit"},
     ],
     ids=lambda fields: f"{fields['route']}-{fields['action']}",
 )
 def test_only_an_agent_or_resend_route_names_an_action(fields):
-    """The route descriptor names Edit & resend, Regenerate or Continue only,
-    and only on a call of an action's run (agent loop or llama.cpp resend)."""
+    """The route descriptor names Edit & resend, Regenerate, Continue or Retry
+    only, and only on a call of an action's run (agent loop or llama.cpp
+    resend)."""
     from tldw_chatbook.Chat.console_trace_models import new_opaque_id
     from tldw_chatbook.Chat.console_trace_provenance import (
         ConsoleRequestRoute,
@@ -1993,15 +2233,16 @@ def test_only_an_agent_or_resend_route_names_an_action(fields):
         request_route_provenance(
             route, action=ConsoleRequestRoute(fields["action"]), **actor
         )
-    assert (
-        request_route_provenance(
-            ConsoleRequestRoute.AGENT_FIRST,
-            actor_id=new_opaque_id(),
-            chain_id=new_opaque_id(),
-            action=ConsoleRequestRoute.CONTINUE,
-        ).action
-        is ConsoleRequestRoute.CONTINUE
-    )
+    for action in (ConsoleRequestRoute.CONTINUE, ConsoleRequestRoute.RETRY):
+        assert (
+            request_route_provenance(
+                ConsoleRequestRoute.AGENT_FIRST,
+                actor_id=new_opaque_id(),
+                chain_id=new_opaque_id(),
+                action=action,
+            ).action
+            is action
+        )
 
 
 def test_a_rewritten_tail_of_an_ordinary_send_never_ends_with_project_context():
@@ -2374,12 +2615,26 @@ _FORGED = {
 
 
 def _forge(app, call_id, state):
-    with app.db.transaction() as cursor:
+    _forge_call(app.db, call_id, state)
+
+
+def _forge_call(database, call_id, state):
+    with database.transaction() as cursor:
         for guard in ("lifecycle", "terminal", "immutable", "set_once"):
             cursor.execute(f"DROP TRIGGER console_trace_calls_{guard}_guard")
         cursor.execute(
             f"UPDATE console_trace_calls SET {state} WHERE call_id=?", (call_id,)
         )
+
+
+def _kill(database, call_id):
+    """The call was dispatched and the app ended before any response."""
+    _forge_call(
+        database,
+        call_id,
+        "state='dispatch_started', outcome=NULL, usage_json=NULL, "
+        "response_started_at=NULL, settled_at=NULL",
+    )
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")

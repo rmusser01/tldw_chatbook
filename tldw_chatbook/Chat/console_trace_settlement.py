@@ -392,21 +392,79 @@ class ConsoleTraceSettlementCoordinator:
                 }.get(existing.state)
                 if target is None:
                     continue
-                recovered_call = self.repository.advance_call_state(
-                    cursor,
-                    call_id=existing.call_id,
-                    target=target,
-                    occurred_at=occurred_at,
-                    integrity_state=existing.integrity_state,
-                    omission_reason_code=existing.omission_reason_code,
+                recovered.append(
+                    self._recover_call(cursor, existing, target, occurred_at)
                 )
-                self._append_event(
-                    cursor,
-                    recovered_call,
-                    "call_outcome",
-                )
-                recovered.append(recovered_call)
         return tuple(recovered)
+
+    def _recover_call(
+        self,
+        cursor: sqlite3.Cursor,
+        existing: TraceCallRecord,
+        target: TraceCallState,
+        occurred_at: str,
+    ) -> TraceCallRecord:
+        """Close one call process death left open, with its outcome event."""
+        recovered = self.repository.advance_call_state(
+            cursor,
+            call_id=existing.call_id,
+            target=target,
+            occurred_at=occurred_at,
+            integrity_state=existing.integrity_state,
+            omission_reason_code=existing.omission_reason_code,
+        )
+        self._append_event(cursor, recovered, "call_outcome")
+        return recovered
+
+    #: A turn's own dispatched calls without a response, through the owner
+    #: (``idx_console_trace_calls_owner_order``).
+    UNKNOWN_DELIVERIES_SQL = """SELECT c.call_id FROM console_trace_owners o
+         JOIN console_trace_calls c ON c.owner_id = o.owner_id
+        WHERE o.conversation_id = ? AND c.turn_id = ?
+          AND c.state = 'dispatch_started'
+          AND NOT EXISTS (
+            SELECT 1 FROM console_trace_child_segments AS link
+             WHERE link.segment_id = c.segment_id)
+        ORDER BY c.rowid"""
+
+    def close_unknown_deliveries(
+        self,
+        database: object,
+        *,
+        conversation_id: str,
+        turn_id: str,
+        occurred_at: str,
+    ) -> tuple[TraceCallRecord, ...]:
+        """Close a turn's killed calls because the user sends the turn again.
+
+        As :meth:`recover_open_calls`, without its grace period, for the
+        dispatched calls of one turn (ADR-337 amendment 2026-11-29, point 7).
+        A reservation, a call whose response started and a spawned child's
+        call are left to their own settlement or to startup recovery.
+
+        Args:
+            database: Trace database that owns the turn.
+            conversation_id: The turn's conversation.
+            turn_id: The turn's saved user message.
+            occurred_at: Timestamp recorded on the closed calls.
+
+        Returns:
+            The calls closed as ``dispatch_unknown``.
+        """
+        with database.transaction(immediate=True) as cursor:  # type: ignore[attr-defined]
+            calls = [
+                self.repository.get_call(cursor, str(row[0]))
+                for row in cursor.execute(
+                    self.UNKNOWN_DELIVERIES_SQL, (conversation_id, turn_id)
+                ).fetchall()
+            ]
+            return tuple(
+                self._recover_call(
+                    cursor, call, TraceCallState.DISPATCH_UNKNOWN, occurred_at
+                )
+                for call in calls
+                if call is not None
+            )
 
     def _prepare(self, request: TraceSettlementRequest) -> _PreparedSettlement:
         if type(request) is not TraceSettlementRequest:

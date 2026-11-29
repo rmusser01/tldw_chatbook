@@ -2523,6 +2523,7 @@ class ConsoleTraceService:
         fallback_parent: TraceCallRecord | None = None,
         action_user_index: int | None = None,
         after_action: object | None = None,
+        retry: bool = False,
     ) -> tuple[SurfaceDeltaAdmission, object]:
         """Plan an append, no-op, or one-item bounded surface replacement.
 
@@ -2550,11 +2551,13 @@ class ConsoleTraceService:
             known_credentials: Transient runtime secrets used only to compare
                 original provider artifacts with their filtered durable values.
                 They are never stored in the admission or trace ledger.
-            action_user_index: For the call of Edit & resend, Regenerate or
-                Continue, its turn's user row: the call re-records its turn
-                from there (ADR-337 amendment 2026-11-26). None otherwise.
+            action_user_index: For the call of Edit & resend, Regenerate,
+                Continue or Retry, its turn's user row: the call re-records its
+                turn from there (ADR-337 amendment 2026-11-26). None otherwise.
             after_action: For the send after such a call's run, the run's
                 evidence (``AfterActionCall``); its rows may be replaced.
+            retry: The action is a Retry, which removes only its own turn's
+                rows, in one link (ADR-337 amendment 2026-11-29).
 
         Returns:
             The admitted surface delta and its verification boundary.
@@ -2836,7 +2839,13 @@ class ConsoleTraceService:
         prefix = 0
         while prefix < min(len(active), len(descriptors)) and matches(prefix, prefix):
             prefix += 1
-        if action_user_index is not None:
+        if action_user_index is not None and not (
+            # A Retry's unchanged request over provider continuations, which
+            # no re-record can span, appends nothing (ADR-337 2026-11-29).
+            retry
+            and "provider_continuations" in domains
+            and prefix == len(active) == len(descriptors)
+        ):
             # An action's call re-records its turn (TASK-42560).
             prefix = min(prefix, action_user_index)
         if fallback_parent is not None and not prefix == len(active) == len(descriptors):
@@ -3067,6 +3076,16 @@ class ConsoleTraceService:
                 )
                 else None
             )
+            if retry and not _redispatches().removes_only_its_turn(
+                self.repository,
+                cursor,
+                owner_id=owner_id,
+                segment_id=segment_id,
+                turn_id=current_turn_id,
+                removed=active[prefix:],
+                links=links,
+            ):
+                rewritten = None
             if (
                 incoming_changed >= 1
                 and active_changed == 0
@@ -6843,6 +6862,13 @@ def _rewritten_tails():
     from tldw_chatbook.Chat import console_trace_rewritten_tail
 
     return console_trace_rewritten_tail
+
+
+def _redispatches():
+    """Load the re-dispatch rules only when a Retry needs them."""
+    from tldw_chatbook.Chat import console_trace_redispatch
+
+    return console_trace_redispatch
 
 
 def _replacement_links(

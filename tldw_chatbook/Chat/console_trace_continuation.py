@@ -889,7 +889,11 @@ def validate_completed_tool_turn(
 ) -> None:
     """Recheck bounded run evidence; a response link alone grants nothing."""
     from tldw_chatbook.Chat import console_trace_service as trace
+    from tldw_chatbook.Chat.console_trace_action_calls import ACTION_ROUTE_IDENTITIES
 
+    # A plain-path action that appended its turn is that turn's first call
+    # (ADR-337 amendment 2026-11-29, point 6).
+    first_routes = {"fresh", "agent_first", *ACTION_ROUTE_IDENTITIES}
     restoring_source = witness.source_revision_id is not None
     source_after_failure = restoring_source and witness.assistant_revision_id is None
     discarded = witness.discarded_assistant_message_id is not None
@@ -1026,12 +1030,12 @@ def validate_completed_tool_turn(
             and not (
                 (project_transition or restoring_source)
                 and chain_terminal == origin
-                and chain_terminal.route_identity in {"agent_first", "fresh"}
+                and chain_terminal.route_identity in first_routes
             )
         )
         or origin.route_identity
         not in (
-            {"fresh", "agent_first"}
+            first_routes
             if restoring_source or project_transition
             else {"agent_first"}
         )
@@ -1567,12 +1571,12 @@ def _redispatched_head_call(
 
     The call is returned only when it is the first call of another run, the
     answered run's first call was recorded as dispatching the turn again
-    (TASK-33621.181), and every sent call of the turn in this segment before the origin's ended in
-    error: the earlier run's own calls, its provider fallback chains and
-    llama.cpp resends (each on a run id of its own), and the runs of the cards
-    in between. So no call has to be placed in a run. A call with no call
-    boundary, a call of one of those runs that is not before the origin's, and
-    a turn of more than 256 calls refuse. A never-sent call
+    (TASK-33621.181), and every sent call of the turn in this segment before
+    the origin's ended in error: the earlier run's own calls, its provider
+    fallback chains and llama.cpp resends (each on a run id of its own), and
+    the runs of the cards in between. So no call has to be placed in a run. A
+    call with no call boundary, a call of one of those runs that is not before
+    the origin's, and a turn of more than 256 calls refuse. A never-sent call
     (``NEVER_SENT_CALL``) reached no provider and is passed over. An error call
     may have started a response (a stream cut mid-way); that is harmless here,
     because the reply that answered the turn still has to pass its own proof.

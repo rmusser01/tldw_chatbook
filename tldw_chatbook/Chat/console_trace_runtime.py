@@ -444,8 +444,9 @@ class ConsoleTraceBoundaryFactory:
             ):
                 raise ValueError("trace_turn_unavailable")
         # ADR-337 amendment 2026-11-26 (TASK-42560): an action's call names
-        # its action. A Continue ends with an instruction after the saved
-        # reply it extends; the call belongs to the user that reply answers.
+        # its action (Retry's since 2026-11-29). A Continue ends with an
+        # instruction after the saved reply it extends; the call belongs to
+        # the user that reply answers.
         action = route_action(route_record)
         first_action_call = action is not None and route_record.route in {
             ConsoleRequestRoute.AGENT_FIRST,
@@ -626,6 +627,9 @@ class ConsoleTraceBoundaryFactory:
                         }
                         or first_action_call
                     )
+                    # A Retry or a Resend is the user's own decision to send
+                    # the turn again (ADR-337 amendment 2026-11-29, point 8).
+                    and not (first_action_call and route_redispatches(route_record))
                     and self.repository.has_unresolved_call_for_turn(
                         cursor, owner_id=owner.owner_id, turn_id=turn_id
                     )
@@ -1014,6 +1018,10 @@ class ConsoleTraceBoundaryFactory:
                                 active_descriptor_index if first_action_call else None
                             ),
                             after_action=after_action,
+                            retry=(
+                                first_action_call
+                                and action is ConsoleRequestRoute.RETRY
+                            ),
                         )
                     )
                 except ValueError as exc:

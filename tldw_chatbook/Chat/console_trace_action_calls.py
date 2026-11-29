@@ -1,8 +1,9 @@
-"""Trace rules for the calls of Edit & resend, Regenerate and Continue.
+"""Trace rules for the calls of Edit & resend, Regenerate, Continue and Retry.
 
-ADR-337 amendment 2026-11-26 (owner-approved, TASK-42560). These actions
-used to dispatch with Capture Off, and the next captured send in a chat with
-project instructions was refused. Each is now traced as a call of its turn:
+ADR-337 amendments 2026-11-26 (owner-approved, TASK-42560) and 2026-11-29
+(Retry, TASK-42555 and TASK-33621.171). These actions used to dispatch with
+Capture Off, and the next captured send in a chat with project instructions
+was refused. Each is now traced as a call of its turn:
 
 - the call's request names its action (its route on the direct path; on the
   agent path the run's route descriptor carries it);
@@ -45,9 +46,13 @@ _MAX_RUN_CALLS = 256
 #: ``CONSOLE_CONTINUE_INSTRUCTION`` (a test pins them equal).
 CONTINUE_INSTRUCTION = "Continue and extend the selected message."
 #: The actions whose request ends with that instruction: a Continue, and a
-#: Regenerate of a continued reply.
+#: Regenerate or Retry of a continued reply.
 _CONTINUING_ACTIONS = frozenset(
-    {ConsoleRequestRoute.CONTINUE, ConsoleRequestRoute.REGENERATE}
+    {
+        ConsoleRequestRoute.CONTINUE,
+        ConsoleRequestRoute.REGENERATE,
+        ConsoleRequestRoute.RETRY,
+    }
 )
 
 
@@ -67,7 +72,7 @@ def continued_turn_index(
 ) -> int | None:
     """Return the saved user a continuation instruction at ``index`` answers.
 
-    A Continue (and a Regenerate of a continued reply) ends its rows with
+    A Continue (and a Regenerate or Retry of a continued reply) ends its rows with
     Console's provider-only instruction after one or more saved assistant
     replies; the call belongs to the saved user turn those replies answer.
 

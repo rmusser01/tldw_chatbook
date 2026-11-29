@@ -27,7 +27,7 @@ actor chain in its provenance; that route is covered end to end by
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from types import SimpleNamespace
 
@@ -524,6 +524,64 @@ def test_sends_outside_the_amendment_keep_the_existing_rules(
             _plan(service, cursor, chat, provenance, values, **scope(chat))
 
     assert _node_count(chat) == before
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        "unchanged",
+        "changed_message",
+        "changed_checkpoint",
+        "dropped_checkpoint",
+        "one_more_checkpoint",
+        "regenerate",
+    ],
+)
+def test_a_retry_of_an_unchanged_kimi_request_appends_nothing(
+    db, repository, request_
+) -> None:
+    """ADR-337 amendment 2026-11-29: a Retry whose request is exactly the
+    recorded one is admitted over provider continuations, which no re-record
+    can span, and appends nothing. A request that changed, and the same
+    request of any other action, are refused as before."""
+    chat, _ = _three_traced_turns(db, repository)
+    # Turn 3's send was the last one traced; its request is sent again.
+    chat.messages, chat.checkpoints = chat.messages[:5], chat.checkpoints[:2]
+    if request_ == "changed_message":
+        chat.messages[4] = (chat.messages[2][0], *chat.messages[4][1:])
+    if request_ == "changed_checkpoint":
+        chat.checkpoints[1] = (3, _checkpoint(2, "other reasoning"))
+    if request_ == "dropped_checkpoint":
+        chat.checkpoints = chat.checkpoints[:1]
+    if request_ == "one_more_checkpoint":
+        chat.checkpoints = [*chat.checkpoints, (3, _checkpoint(2, "one more"))]
+    service = ConsoleTraceService(repository)
+    before = _node_count(chat)
+    provenance, values = chat.request()
+    route = ConsoleRequestRoute(
+        "regenerate" if request_ == "regenerate" else "retry"
+    )
+    provenance = replace(provenance, metadata=(request_route_provenance(route),))
+    kwargs = {
+        "route_identity": route.value,
+        "action_user_index": 4,
+        "current_turn_id": chat.messages[4][2],
+        "current_policy_id": chat.policy.policy_id,
+        "retry": route is ConsoleRequestRoute.RETRY,
+    }
+
+    if request_ != "unchanged":
+        with pytest.raises(ValueError, match=REFUSED):
+            with db.transaction() as cursor:
+                _plan(service, cursor, chat, provenance, values, **kwargs)
+        assert _node_count(chat) == before
+        return
+    with db.transaction() as cursor:
+        admission, boundary = _plan(service, cursor, chat, provenance, values, **kwargs)
+        persisted = _persist(service, cursor, chat, admission, boundary)
+    assert admission.replacement_range is None
+    assert _node_count(chat) == before
+    assert _read_back(chat, persisted) == chat.sent()
 
 
 def test_a_completed_tool_turn_that_changed_nothing_appends_exactly(
