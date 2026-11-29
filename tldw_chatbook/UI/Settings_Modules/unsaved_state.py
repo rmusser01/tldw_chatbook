@@ -192,15 +192,24 @@ def _profile_panel(screen: SettingsScreen) -> bool:
 
 
 def _provider_rows(screen: SettingsScreen) -> bool:
-    """Snapshot preferences as shown, and models ticked but not added."""
-    snapshot = (
+    """Snapshot preferences as shown."""
+    return (
         screen.query_one("#settings-snapshot-enabled", Checkbox).value,
         screen.query_one("#settings-snapshot-keep", Input).value,
-    )
-    return (
-        bool(screen._model_discovery_selected_model_ids)
-        or snapshot != screen._snapshot_preferences_raw
-    )
+    ) != screen._snapshot_preferences_raw
+
+
+def _models_to_add(screen: SettingsScreen) -> bool:
+    """Discovered models ticked and not in the saved list yet."""
+    ticked = screen._model_discovery_selected_model_ids
+    if not ticked:
+        return False
+    saved = screen._provider_saved_model_ids(screen._provider_widget_value())
+    return not ticked <= {
+        model.model_id.strip()
+        for model in screen._model_discovery_models
+        if screen._discovered_model_is_saved(model, saved)
+    }
 
 
 def _capture_controls(screen: SettingsScreen) -> bool:
@@ -409,6 +418,7 @@ def _kept_edits(screen: SettingsScreen) -> bool:
             and not screen._model_catalog_save_running
         )
         or (summary.failed and not summary.running)
+        or _models_to_add(screen)
         # A persona or profile picked for a workspace and not applied yet.
         or screen._settings_workspace_assistant_pending is not None
     )

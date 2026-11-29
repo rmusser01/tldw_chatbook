@@ -1550,6 +1550,61 @@ async def test_console_capture_choices_count_until_applied(request):
         assert _checked(screen) == ()
 
 
+@pytest.mark.asyncio
+@private_profile_test
+async def test_ticked_models_count_until_added_shown_or_not(request, monkeypatch):
+    """A tick stays on the screen until Add to model list saves it, so it
+    counts in any category; one whose model is in the list has nothing to save."""
+    from textual.widgets import SelectionList
+
+    from tldw_chatbook.LLM_Provider_Catalog import model_discovery_persistence
+
+    async def persist(**kwargs):
+        return SimpleNamespace(
+            status="saved", message="", saved_model_ids=tuple(kwargs["model_ids"])
+        )
+
+    host = _settings_host()
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = await _open_settings(host, pilot)
+        app = screen.app_instance
+        await _open_category(pilot, "providers-models")
+        screen._model_discovery_models = tuple(
+            SimpleNamespace(model_id=name) for name in ("m-one", "m-two")
+        )
+        screen._refresh_model_discovery_widgets()
+        await pilot.pause()
+        assert _checked(screen) == ()
+        screen.query_one("#settings-discovered-models-list", SelectionList).select(
+            "m-one"
+        )
+        await pilot.pause()
+        assert screen._model_discovery_selected_model_ids == {"m-one"}
+        assert _checked(screen) == _UNSAVED
+        await _open_category(pilot, "about")
+        assert _checked(screen) == _UNSAVED
+        await _open_category(pilot, "providers-models")
+        assert _checked(screen) == _UNSAVED
+
+        monkeypatch.setattr(
+            model_discovery_persistence,
+            "refresh_providers_models",
+            lambda app, **_: app.providers_models.update(OpenAI=["m-one"]),
+        )
+        monkeypatch.setattr(
+            app,
+            "llm_provider_catalog_scope_service",
+            SimpleNamespace(persist_discovered_models_to_settings=persist),
+        )
+        await screen._save_selected_discovered_provider_models()
+        await _settle(pilot)
+        assert screen._model_discovery_status.startswith("Added m-one")
+        assert screen._model_discovery_selected_model_ids == {"m-one"}  # still ticked
+        assert _checked(screen) == ()
+        await _open_category(pilot, "about")
+        assert _checked(screen) == ()
+
+
 # --- Settings panels that own their edits (TASK-41049) -------------------
 # SettingsScreen asks each for its own answer; nothing stages these edits.
 
