@@ -38,6 +38,7 @@ from textual.widgets import Button
 
 from Tests.ChaChaNotesDB.note_trace_census import note_traces
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.library_notes_bulk_support import until_settled
 from Tests.UI.library_quit_guard_support import _record_toasts
 from Tests.UI.test_library_notes_trash_pages_and_purges import (
     COMPACT,
@@ -451,11 +452,23 @@ async def test_delete_forever_names_the_note_and_leaves_no_trace(
                 lambda: "Recently deleted (25)" in _painted(host),
                 lambda: f"the list after Escape: {_painted(host)}",
             )
-            row = next(
-                row
-                for row in screen.query(".library-notes-tree-note-row").results(Button)
-                if "Ideas inbox" in str(row.label)
+
+            def ideas_rows() -> list[Button]:
+                return [
+                    row
+                    for row in screen.query(".library-notes-tree-note-row").results(Button)
+                    if "Ideas inbox" in str(row.label)
+                ]
+
+            # The row is looked up on a settled Notes screen: Escape's tree
+            # reload re-composes the list, and a row looked up before that
+            # lands is pruned, so focus never rests on it (PR #3423 rebase 27,
+            # a census run at load ~37: "timed out waiting for a live note row
+            # to take focus").
+            await until_settled(
+                pilot, screen, lambda: bool(ideas_rows()), "a settled Ideas inbox row"
             )
+            row = ideas_rows()[0]
             screen.set_focus(row)
             await _settled_on(
                 pilot,
