@@ -336,7 +336,10 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.10 review r2 +7
     # (2026-11-28) -- with no keyed provider to ask about, the push also makes
     # the .SKILLS offer the launch held for the answer: 757 -> 764, exact.
-    "tldw_chatbook/app_feature_glue.py": 764,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.10 code review +5
+    # (2026-11-28) -- a consent modal that cannot load releases the held
+    # notice and offer too, through one release step: 764 -> 769, exact.
+    "tldw_chatbook/app_feature_glue.py": 769,
     # TASK-35190: the rebaser's endpoint choice moved to
     # console_settings_apply.rebased_endpoint: 29,182 -> 29,150.
     # Rebased onto dev 0fef489ece, whose TASK-35444 Console refresh deferral is +1: 29,151.

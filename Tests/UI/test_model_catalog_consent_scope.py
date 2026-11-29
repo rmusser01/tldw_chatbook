@@ -73,6 +73,8 @@ class _PushHost:
     """
 
     is_headless = False
+    # The real release step, as TldwCli has it through FeatureGlueMixin.
+    _release_what_the_launch_held = TldwCli._release_what_the_launch_held
 
     def __init__(self, environ: dict[str, str]) -> None:
         self.local_llm_provider_catalog_service = _service({}, [], environ=environ)
@@ -195,3 +197,28 @@ def test_a_keyed_push_asks_and_the_offer_waits_a_launch() -> None:
 
     host.push_screen.assert_called_once()
     host._maybe_offer_project_skills_import.assert_not_called()
+
+
+def test_a_modal_that_cannot_load_still_releases_what_the_launch_held(
+    monkeypatch,
+) -> None:
+    """Code review 2026-11-28: the import-failure return stranded the offer.
+
+    With the modal's module unimportable nothing is asked this launch, as
+    with no keyed provider, so the held notice and offer happen now.
+    """
+    import sys
+
+    monkeypatch.setitem(
+        sys.modules, "tldw_chatbook.UI.Screens.model_catalog_consent", None
+    )
+    host = _PushHost({"OPENAI_API_KEY": "sk-test"})
+    host._startup_skills_offer_held = True
+    host._maybe_offer_project_skills_import = MagicMock()
+
+    TldwCli._push_model_catalog_consent_modal(host)
+
+    host.push_screen.assert_not_called()
+    host._show_pending_env_key_notice.assert_called_once_with()
+    host._maybe_offer_project_skills_import.assert_called_once_with()
+    assert host._startup_skills_offer_held is False
