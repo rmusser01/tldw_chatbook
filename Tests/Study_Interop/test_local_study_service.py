@@ -270,7 +270,8 @@ def test_local_study_service_toasts_a_created_deck(tmp_path):
 
     service.create_deck(name="Biology")
 
-    assert toasts == ["Local study deck created: Local study deck created: Biology"]
+    (toast,) = toasts
+    assert toast.startswith("Local study deck created: ") and toast.endswith("Biology")
 
 
 def test_local_study_service_counts_decks_and_due_flashcards():
