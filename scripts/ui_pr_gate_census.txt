@@ -4370,3 +4370,13 @@ Tests/UI/test_buddy_conversation_modal.py::test_buddy_dictation_retry_explains_r
 Tests/UI/test_buddy_conversation_modal.py::test_buddy_dictation_start_keeps_other_errors_private
 # TASK-33621.190 review: Cancel during first construction shares one controller.
 Tests/UI/test_console_dictation_firstrun.py::test_cancel_during_first_controller_construction_prevents_capture
+# TASK-34100.10 review r2 (2026-11-28): setup's Skip answer and landing, the
+# model-list question's keyed-only scope, a launch with nothing to ask still
+# making its .SKILLS offer (three real-app boots), and a Speech re-run reading
+# the saved [transcription]. Moved from Tests/Wizards and
+# Tests/LLM_Provider_Catalog, which no PR lane runs; 6-15 s each locally.
+Tests/UI/test_setup_skip_outcome.py
+Tests/UI/test_model_catalog_consent_scope.py
+Tests/UI/test_startup_refresh_scope.py
+Tests/UI/test_first_run_speech_saved_transcription.py
+Tests/UI/test_model_catalog_consent_launch.py
