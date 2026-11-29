@@ -23,7 +23,7 @@ During the 2026-08-30 Console review a first-run setup completed for a local pro
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 Completing the provider step for a local provider writes an api_settings entry that can reach that provider
+- [x] #1 Completing the provider step for a local provider writes an api_settings entry that can reach that provider (amended 2026-11-28, TASK-34100.7 review r1-07: the entry is written when the user leaves the Model step, by picking a model or by skipping it; leaving setup between Provider and Model still writes nothing, by design, and the finish-later message says so)
 - [x] #2 A successful connection test cannot be followed by a summary reporting the same provider as unconfigured
 - [x] #3 The conditions under which provider commit is skipped are covered by a test
 <!-- AC:END -->
@@ -66,4 +66,6 @@ Closed by TASK-34100.7 AC#1 (group g01, 2026-11-28, branch `fix/task-34100.7-mod
 - Live against a real llama-server on 127.0.0.1:8182: Test connection passed ("✓ Connected — llama.cpp returned 2 models"), the skip saved `api_url = http://127.0.0.1:8182`, and the Summary showed the provider as saved (`setup-wizard-ux-qa/evidence/g01v6-repick-llama/03`, `10`, `12`).
 - AC#3: `test_the_model_commit_writes_nothing_the_connection_or_both` pins each condition on real config. Nothing is staged: nothing is written. A connection and no model: the connection alone. A connection and a model: the connection and the default. It is red on base.
 - One state still writes nothing, on purpose: leaving setup after Provider and before Model (finish later, Esc, quit). The finish-later message says the connection "is staged only in this wizard and has not been saved", and the checkpoint never keeps secrets.
+
+**Review round r1 (2026-11-28).** r1-07 (nit) taken: AC#1 now says, with a dated amendment, that the entry is written when the user leaves Model (a pick or a skip), and that leaving setup between Provider and Model still writes nothing, by design. AC#2 was not fully true before this round: after a skip for a provider other than the default's, the Summary read "✓ Provider — OpenAI" (F1), and after a failed check plus a skip it read "✗ Provider — no credentials or saved endpoint" over the saved address (found live, `setup-wizard-ux-qa/evidence/g01v6-r1-skip-server-down/07-summary.txt`). Both now name the saved connection: "✓ Provider — Anthropic (connection saved)", "✗ Provider — llama.cpp — saved, but the server couldn't be reached when models were checked" (`…/g01v6-r1-skip-anthropic/07`, `…/g01v6-r1-skip-server-down/13`), and so does a Summary resumed after quitting (`…/g01v6-r1-skip-anthropic/09`). Details in TASK-34100.7's "Review round r1".
 <!-- SECTION:NOTES:END -->
