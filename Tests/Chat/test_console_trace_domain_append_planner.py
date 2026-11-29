@@ -1037,11 +1037,14 @@ def test_a_retry_with_no_saved_user_turn_is_refused(monkeypatch):
 
     from tldw_chatbook.Chat.console_action_capture import ACTION_NOT_SENT_COPY
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat import console_action_capture
     from tldw_chatbook.Chat import console_retry_capture as retry
     from tldw_chatbook.Chat.console_trace_provenance import ConsoleTraceCaptureMode
 
     def refusal(*roles, mode=ConsoleTraceCaptureMode.CAPTURE_ON):
-        monkeypatch.setattr(retry, "_capture_mode", lambda *_args: (mode, None))
+        monkeypatch.setattr(
+            console_action_capture, "_capture_mode", lambda *_args: (mode, None)
+        )
         rows = [
             SimpleNamespace(id=str(index), role=role) for index, role in enumerate(roles)
         ]

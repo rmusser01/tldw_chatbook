@@ -16,13 +16,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from tldw_chatbook.Chat import console_action_capture
 from tldw_chatbook.Chat.console_action_capture import (
     ACTION_NOT_SENT_COPY,
     MIXIN_UNAVAILABLE_COPY,
     TEMPORARY_CAPTURE_COPY,
     TRACE_REFUSED_COPY,
     HookContextRow,
-    _capture_mode,
     _dispatch_may_have_started,
     _drop_notes,
     _fail_unsent,
@@ -75,7 +75,7 @@ def freeze_retry_capture(
     """
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 
-    capture = _capture_mode(controller, session_id)
+    capture = console_action_capture._capture_mode(controller, session_id)
     if capture[0] is ConsoleTraceCaptureMode.CAPTURE_OFF:
         return capture, None
     if controller.store.session_is_ephemeral(session_id):
