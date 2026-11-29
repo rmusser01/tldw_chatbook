@@ -1,7 +1,7 @@
 ---
 id: TASK-41030
 title: "Test helper processes outlive pytest: control-peer servers and fake MCP stdio servers are orphaned to launchd"
-status: In Progress
+status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-15 02:03
@@ -39,7 +39,7 @@ Why medium, not high: a GitHub Actions runner kills a job's leftover processes w
 <!-- AC:BEGIN -->
 - [x] #1 After either file runs, whether it passes, fails or is interrupted, no process it started is still running
 - [x] #2 A case that fails or times out still stops its helper process, shown by forcing one failure
-- [ ] #3 The task notes list any other test helper found that starts a detached or new-session process, and each one is fixed or filed
+- [x] #3 The task notes list any other test helper found that starts a detached or new-session process, and each one is fixed or filed
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -90,8 +90,8 @@ Why medium, not high: a GitHub Actions runner kills a job's leftover processes w
   - `Tests/Audio/test_audiotap_helper_macos.py` (opt-in): the sound loop runs only while pytest is alive. The loop was checked with a silent stand-in; the test itself needs an audio grant and was not run.
   - A forked child that blocks would outlive a parent that is killed alone. `signal.alarm(60)` in `Tests/Backup_Recovery/test_bootstrap.py:449`, `Tests/TTS/test_profile_first_use_maintenance.py:65`, `Tests/Plugins/test_runtime_owner.py:196` and (fix round 1) `Tests/Tools/test_remote_session_serve.py:289`, each a fork inside a child Python that `subprocess.run`'s timeout kills, where SIGALRM keeps its default action; and in `Tests/DB/test_private_sqlite_process.py:524` and (fix round 1) `Tests/Tools/test_workspace_worker_test_support.py:113`, forks of pytest itself. Those two inherit pytest-timeout's SIGALRM handler, which raises, and the child's own `except BaseException` or `finally` then exits it. Blocks forced with a 2 s alarm (a 3 s one in the review): the two fix-round sites and `test_private_sqlite_process.py` end at the alarm. In the workspace fork the alarm lasts until `arm_watchdog` replaces it with its own.
 - **Not a test helper:** `Tests/fixtures/longtail/capture_local.py` (2) is a capture script run by hand. It stops its server in `finally`; a SIGKILLed capture leaves a real llama-server or ollama running.
-- **Proposed follow-ups:**
-  - `Tests/ProductionApp/test_backup_restore_end_to_end.py:438` (`CREATE_NEW_CONSOLE`, Windows only, so it could not be run here): killed in `finally`, but nothing ends its UI child when pytest is killed. The wider grep matches it and the first pass missed it. It is the one site of this criterion that is neither fixed nor filed, so AC#3 stays unticked until the coordinator files it.
+- **Follow-ups, filed as TASK-43103** (the reds below are TASK-43105)**:**
+  - `Tests/ProductionApp/test_backup_restore_end_to_end.py:438` (`CREATE_NEW_CONSOLE`, Windows only, so it could not be run here): killed in `finally`, but nothing ends its UI child when pytest is killed. The wider grep matches it and the first pass missed it. Filed as TASK-43103.
   - Not detached by the test, but with the filed shape: `Tests/TTS/fixtures/fake_audiocpp_server.py`'s server loops until it is stopped, with stdin at `/dev/null`, so a killed pytest leaves it running; `Tests/Workspaces/test_project_index_recovery.py`'s child loops on a release file that a killed pytest never writes.
   - `Tests/LLM_Management/test_server_process_groups.py`'s fixture teardown runs `os.kill(worker_pid, 9)` on a bare recorded PID, after the test has already killed that worker. It predates this task and is left as it is.
 
