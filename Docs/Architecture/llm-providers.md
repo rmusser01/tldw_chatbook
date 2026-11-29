@@ -119,7 +119,7 @@ OpenRouter, Groq, Mistral, Moonshot and Z.ai raise the shared
 `ChatUnreadableReplyError` (a `ChatProviderError` that cannot carry a status)
 for a body or stream their hosted parser refuses, through
 `hosted_chat.unreadable_reply_error`; they used to raise a retryable 502. That
-covers a 200 body read whole that is not a JSON object (`owned_json_post`'s
+covers a 200 body that arrived whole but is not a JSON object (`owned_json_post`'s
 `refused_body_protocol_error`, which only these five pass), an event the
 parser rejects, bytes the SSE decoder rejects, and a `[DONE]` sent before the
 finish metadata. It keeps its class across `project_provider_error` and the
@@ -128,10 +128,14 @@ read the reply" (TASK-34100.5.2). It is never retried in place, but a
 configured fallback chain (ADR-110, or a preset's ADR-200 targets) is still
 consulted, as it was for dev's 502. A reply that was cut off is not one: a
 stream whose bytes stop arriving, or whose body ends before its terminal
-record (a server or proxy closing it early, even after content), and a body
-whose read fails. The engine marks the stream case
-`HostedChatProtocolError.cut_off` and the wrappers leave it raw, so it stays a
-retried 502. DeepSeek's validator error above and the engine presets'
+record (a server or proxy closing it early, even after content); a body whose
+read fails; an empty body; and a body with neither `Content-Length` nor
+chunked framing that stops partway through its JSON, which `requests` reads
+without an error because the close is what ends it
+(`hosted_chat._body_was_cut_short`). The engine marks the stream case
+`HostedChatProtocolError.cut_off` and the wrappers leave it raw, and
+`owned_json_post` raises the body cases as its own transport 502, so each
+stays a retried 502. DeepSeek's validator error above and the engine presets'
 "malformed successful response" 502 are unchanged.
 DeepSeek `length`/`content_filter` turns may have no final text; their finish state
 and usage survive normalization. They cannot carry executable tool calls, and an
