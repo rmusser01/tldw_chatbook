@@ -521,7 +521,9 @@ def test_warm_bound_history_keeps_fresh_temporary_authority(bound_config, monkey
 @pytest.mark.parametrize(
     "mutation",
     [
-        "ancestor_mode",
+        # ``chmod`` changes no access control on Windows: reuse and derivation
+        # would agree there without anything having been tested.
+        pytest.param("ancestor_mode", marks=pytest.mark.skipif(os.name == "nt", reason="needs a POSIX mode bit")),
         "ancestor_replace",
         pytest.param("child_collision", marks=pytest.mark.skipif(os.name == "nt", reason="needs a POSIX mode bit or a symbolic link")),
     ],

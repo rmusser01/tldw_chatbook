@@ -19,6 +19,7 @@ default is no window.
 
 from __future__ import annotations
 
+import os
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -169,9 +170,10 @@ def test_the_evidence_stat_is_taken_now_by_the_native_layer_too(tmp_path, monkey
         yield
 
     monkeypatch.setattr(storage, "_native_looks_now", native)
-    began, info = storage._observed_stat(tmp_path, time.monotonic(), WINDOW)
+    generation = storage._observation_generation
+    began, info = storage._observed_stat(tmp_path, time.monotonic(), WINDOW, generation)
     assert entered == [1] and info is not None
-    assert storage._observed_stat(tmp_path, time.monotonic(), WINDOW) == (began, info)
+    assert storage._observed_stat(tmp_path, time.monotonic(), WINDOW, generation) == (began, info)
     assert entered == [1], "a stat served from this layer's table looked again"
 
 
@@ -188,13 +190,15 @@ def _discarding_look(monkeypatch):
 
 
 def test_a_stat_begun_before_a_discard_is_not_kept_after_it(tmp_path, monkeypatch):
-    storage._observed_stat(tmp_path, time.monotonic(), WINDOW)
+    storage._observed_stat(tmp_path, time.monotonic(), WINDOW, storage._observation_generation)
     assert tmp_path in storage._observed_stats, "the control: a look is kept"
     with storage._lock:
         storage._forget_observations()
     _discarding_look(monkeypatch)
 
-    _, info = storage._observed_stat(tmp_path, time.monotonic(), WINDOW)
+    _, info = storage._observed_stat(
+        tmp_path, time.monotonic(), WINDOW, storage._observation_generation
+    )
 
     assert info is not None
     assert tmp_path not in storage._observed_stats
@@ -320,23 +324,32 @@ def test_the_default_root_selection_is_kept_only_where_there_is_a_window(
     tmp_path, monkeypatch
 ):
     selections = []
+    answer = [tmp_path / "selected"]
 
     def select(conventional):
         selections.append(conventional)
-        return tmp_path / f"selected-{len(selections)}"
+        return answer[0]
 
     monkeypatch.setattr(profile_paths, "_select_default_base_data_dir", select)
     first = profile_paths.selected_default_base_data_dir()
     assert profile_paths.selected_default_base_data_dir() == first
     assert len(selections) == 1
+    kept = profile_paths._selected_data_dir
     for name, state in _no_window_states(monkeypatch).items():
         with state():
             before = len(selections)
             fresh = profile_paths.selected_default_base_data_dir()
-            assert len(selections) == before + 1 and fresh != first, name
-    assert profile_paths.selected_default_base_data_dir() == first, (
-        "a look made now replaced the kept selection"
-    )
+            assert len(selections) == before + 1 and fresh == first, name
+    assert profile_paths._selected_data_dir is kept, "a look made now replaced the kept selection"
+
+    # A look made now that finds another root ends the kept answer for everyone.
+    answer[0] = tmp_path / "moved"
+    with storage.fresh_observation():
+        assert profile_paths.selected_default_base_data_dir() == tmp_path / "moved"
+    assert profile_paths._selected_data_dir is None
+    before = len(selections)
+    assert profile_paths.selected_default_base_data_dir() == tmp_path / "moved"
+    assert len(selections) == before + 1
 
 
 def test_the_config_posture_is_kept_only_where_there_is_a_window(tmp_path, monkeypatch):
@@ -355,6 +368,26 @@ def test_the_config_posture_is_kept_only_where_there_is_a_window(tmp_path, monke
             before = len(observed)
             assert profile_paths.posture_holds(tmp_path, settings, posture, observe)
             assert len(observed) == before + 1, name
+
+
+def test_a_failed_posture_look_made_now_ends_the_kept_confirmation(tmp_path):
+    settings, posture = object(), ("posture",)
+    answer = [posture]
+
+    def observe(path):
+        return answer[0]
+
+    assert profile_paths.posture_holds(tmp_path, settings, posture, observe)
+    kept = profile_paths._posture_held
+    assert kept is not None, "the control: a confirmation is kept"
+    with storage.fresh_observation():
+        assert profile_paths.posture_holds(tmp_path, settings, posture, observe)
+    assert profile_paths._posture_held is kept, "a look made now replaced the kept one"
+
+    answer[0] = ("changed",)
+    with storage.fresh_observation():
+        assert not profile_paths.posture_holds(tmp_path, settings, posture, observe)
+    assert profile_paths._posture_held is None
 
 
 def test_a_posture_look_begun_before_a_discard_is_not_kept_after_it(tmp_path):
@@ -531,3 +564,148 @@ def test_the_kept_control_reads_of_a_hold_are_bounded(served_root, monkeypatch):
         _snapshot(served_root, ("records", (("option", index),)))
     assert len(served_root.hold.control_reads) == 3
     assert list(served_root.hold.control_reads)[-1] == ("records", (("option", 6),))
+
+
+# --- a discard that lands after the window was read (review, pass 2) ----------
+# A pause can begin between a look's read of its window and its read of the
+# generation. Read in that order, the look took the new generation and was
+# kept during the pause. Each look now reads the generation first.
+
+
+def _discard_right_after_the_window_is_read(monkeypatch):
+    """Every read of the window is followed at once by a discard of all windows."""
+    real = storage._observation_window
+
+    def window_then_discard():
+        window = real()
+        with storage._lock:
+            storage._forget_observations()
+        return window
+
+    monkeypatch.setattr(storage, "_observation_window", window_then_discard)
+
+
+def test_a_resolution_is_not_kept_when_a_discard_follows_the_window_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "_in_pinned_folder", lambda path: True)
+    path = tmp_path / "store.db"
+    assert storage._resolved(path) == path.resolve()
+    assert path in storage._resolutions, "the control: a resolution is kept"
+    with storage._lock:
+        storage._forget_observations()
+    _discard_right_after_the_window_is_read(monkeypatch)
+    assert storage._resolved(path) == path.resolve()
+    assert path not in storage._resolutions
+
+
+def test_evidence_is_not_confirmed_when_a_discard_follows_the_window_read(tmp_path, monkeypatch):
+    entry = storage._Evidence(("fixture",), (tmp_path,), ())
+    _discard_right_after_the_window_is_read(monkeypatch)
+    assert storage._current_stamps(entry) == entry.stamps()
+    assert entry.verified_at == storage._NEVER
+    assert tmp_path not in storage._observed_stats
+
+
+def test_no_profile_look_is_kept_when_a_discard_follows_the_window_read(tmp_path, monkeypatch):
+    settings, posture = object(), ("posture",)
+    memo = ("key", ("stamps",), "directory")
+    monkeypatch.setattr(profile_paths, "_select_default_base_data_dir", lambda conventional: tmp_path)
+    assert profile_paths.posture_holds(tmp_path, settings, posture, lambda path: posture)
+    assert profile_paths.data_dir_holds(memo, (), lambda paths: memo[1])
+    assert profile_paths.selected_default_base_data_dir() == tmp_path
+    assert None not in (
+        profile_paths._posture_held,
+        profile_paths._data_dir_held,
+        profile_paths._selected_data_dir,
+    ), "the control: each look is kept"
+    with storage._lock:
+        storage._forget_observations()
+
+    _discard_right_after_the_window_is_read(monkeypatch)
+    assert profile_paths.posture_holds(tmp_path, settings, posture, lambda path: posture)
+    assert profile_paths._posture_held is None
+    assert profile_paths.data_dir_holds(memo, (), lambda paths: memo[1])
+    assert profile_paths._data_dir_held is None
+    assert profile_paths.selected_default_base_data_dir() == tmp_path
+    assert profile_paths._selected_data_dir is None
+
+
+# --- the volume-writable look (review, pass 2: it had no test) -----------------
+
+windows_only = pytest.mark.skipif(os.name != "nt", reason="the volume look is kept on Windows only")
+
+
+@windows_only
+def test_the_volume_look_is_kept_only_where_there_is_a_window(tmp_path, monkeypatch):
+    looks = []
+    monkeypatch.setattr(storage, "volume_read_only", lambda path: looks.append(path) or False)
+    key = Path(tmp_path).anchor
+
+    for name, state in _no_window_states(monkeypatch).items():
+        with state():
+            assert storage._mount_read_only(tmp_path) is False, name
+            assert key not in storage._writable_volumes, f"{name}: a look with no window was kept"
+    assert len(looks) == 3
+
+    assert storage._mount_read_only(tmp_path) is False
+    assert storage._mount_read_only(tmp_path) is False
+    assert len(looks) == 4, "one look stands for the window"
+    assert key in storage._writable_volumes
+    for name, state in _no_window_states(monkeypatch).items():
+        with state():
+            before = len(looks)
+            assert storage._mount_read_only(tmp_path) is False, name
+            assert len(looks) == before + 1, f"{name}: the kept look was used"
+
+
+@windows_only
+@pytest.mark.parametrize("failure", [True, OSError("gone"), ValueError("bad")])
+def test_a_volume_that_is_read_only_or_unreadable_is_refused_and_never_kept(
+    tmp_path, monkeypatch, failure
+):
+    answers = [False, failure]
+
+    def look(path):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(storage, "volume_read_only", look)
+    assert storage._mount_read_only(tmp_path) is False
+    with storage.fresh_observation():
+        assert storage._mount_read_only(tmp_path) is True
+    if failure is True:
+        assert Path(tmp_path).anchor not in storage._writable_volumes
+
+
+@windows_only
+def test_a_volume_look_begun_before_a_discard_is_not_kept_after_it(tmp_path, monkeypatch):
+    def discarding(path):
+        with storage._lock:
+            storage._forget_observations()
+        return False
+
+    monkeypatch.setattr(storage, "volume_read_only", discarding)
+    assert storage._mount_read_only(tmp_path) is False
+    assert not storage._writable_volumes
+
+
+@windows_only
+def test_a_volume_look_is_not_kept_when_a_discard_follows_the_window_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "volume_read_only", lambda path: False)
+    _discard_right_after_the_window_is_read(monkeypatch)
+    assert storage._mount_read_only(tmp_path) is False
+    assert not storage._writable_volumes
+
+
+def test_a_pinned_parents_stat_is_not_kept_when_a_discard_follows_the_window_read(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(storage, "is_pinned_root", lambda parent: True)
+    assert storage._parent_stat(tmp_path) is not None
+    assert tmp_path in storage._observed_stats, "the control: a pinned parent's stat is kept"
+    with storage._lock:
+        storage._forget_observations()
+    _discard_right_after_the_window_is_read(monkeypatch)
+    assert storage._parent_stat(tmp_path) is not None
+    assert tmp_path not in storage._observed_stats

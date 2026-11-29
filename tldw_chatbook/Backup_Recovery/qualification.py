@@ -292,8 +292,11 @@ def _load_evidence() -> _Evidence:
     """Reuse parsing only while the same installed evidence generation remains."""
     global _EVIDENCE_CACHE, _EVIDENCE_OBSERVED
     path = Path(__file__).with_name("native_qualification.json")
-    window = _observation_window()
     with _EVIDENCE_CACHE_LOCK:
+        # Read under the lock ``forget_window`` takes: a pause that began
+        # before this line leaves no window, and one that begins after it
+        # ends this look's standing when its ``forget_window`` gets the lock.
+        window = _observation_window()
         cached = _EVIDENCE_CACHE
         began = time.monotonic()
         if (
@@ -309,7 +312,8 @@ def _load_evidence() -> _Evidence:
         _EVIDENCE_OBSERVED = float("-inf")
         stamp = _evidence_stamp(os.stat(path, follow_symlinks=False))
         if cached is not None and cached[:2] == (path, stamp):
-            _EVIDENCE_OBSERVED = began
+            if window:  # a look made with no window stands for no later call
+                _EVIDENCE_OBSERVED = began
             return cached[2]
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
@@ -322,7 +326,8 @@ def _load_evidence() -> _Evidence:
         if _evidence_stamp(os.stat(path, follow_symlinks=False)) != stamp:
             raise OSError("qualification_evidence_changed")
         _EVIDENCE_CACHE = (path, stamp, evidence)
-        _EVIDENCE_OBSERVED = began
+        if window:
+            _EVIDENCE_OBSERVED = began
         return evidence
 
 

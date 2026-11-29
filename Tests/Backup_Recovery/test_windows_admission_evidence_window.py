@@ -99,6 +99,9 @@ def test_a_warm_acquisition_neither_derives_nor_observes(
     if bound:
         bind_profile(root, config, ("profile",), root / "admission")
     target = data / "store.db"
+    # Wider than the product's one second: on a busy machine five acquisitions
+    # can outlast that, and this test is about the stats, not the time.
+    monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 30.0)
     startup = storage.acquire_storage()
     try:
         for _ in range(3):

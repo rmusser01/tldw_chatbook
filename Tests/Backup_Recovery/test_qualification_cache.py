@@ -333,3 +333,19 @@ def test_a_failed_look_is_not_remembered_as_a_confirmation(evidence_file, monkey
         False,
         "qualification_unavailable",
     )
+
+
+def test_a_look_made_with_no_window_does_not_stand_afterwards(evidence_file, monkeypatch):
+    """Review, pass 2: a look made during a pause or inside ``fresh_observation()`` is not kept."""
+    monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 30.0)
+    with storage.fresh_observation():
+        assert qualification._qualified_identity("admission", IDENTITY)[0]  # read and parsed
+        assert qualification._EVIDENCE_OBSERVED == float("-inf")
+        assert qualification._qualified_identity("admission", IDENTITY)[0]  # same stamp
+        assert qualification._EVIDENCE_OBSERVED == float("-inf")
+    looks = _count_looks(monkeypatch)
+    assert qualification._qualified_identity("admission", IDENTITY)[0]
+    assert looks, "a look made with no window stood for the next call"
+    looks.clear()
+    assert qualification._qualified_identity("admission", IDENTITY)[0]
+    assert not looks, "the control: a look made with a window stands"

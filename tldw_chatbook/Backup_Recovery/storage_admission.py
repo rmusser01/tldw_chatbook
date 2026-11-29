@@ -150,6 +150,10 @@ def _resolved(path: Path) -> Path:
     every call, as before, and so does every path where there is no window
     (``_observation_window``).
     """
+    # The generation is read before the window, here and at every other
+    # reused look: a pause that begins after this line advances it, so the
+    # look below is not kept, and one that began before it leaves no window.
+    generation = _observation_generation
     window = _observation_window()
     if window and _in_pinned_folder(path):
         started = time.monotonic()
@@ -157,7 +161,6 @@ def _resolved(path: Path) -> Path:
             known = _resolutions.get(path)
             if known is not None and started - known[0] < window:
                 return known[1]
-            generation = _observation_generation
         resolved = path.resolve()
         with _lock:
             if generation == _observation_generation:
@@ -257,9 +260,10 @@ def _parent_stat(parent: Path):
     every check, so a replaced folder is still refused at once, and so is a
     pinned one where there is no window (``_observation_window``).
     """
+    generation = _observation_generation
     window = _observation_window()
     if window and is_pinned_root(parent):
-        _, info = _observed_stat(parent, time.monotonic(), window)
+        _, info = _observed_stat(parent, time.monotonic(), window, generation)
         if info is not None:
             return info
     return os.stat(parent)
@@ -1215,18 +1219,20 @@ def _content(path: Path) -> tuple | None:
     return _content_of(info)
 
 
-def _observed_stat(path: Path, now: float, window: float) -> tuple[float, object]:
+def _observed_stat(
+    path: Path, now: float, window: float, generation: int
+) -> tuple[float, object]:
     """One checked stat per path per observation window: ``(began, result)``.
 
     The stat is taken now by the native layer too (``_native_looks_now``):
     that layer would otherwise hand back a look at a folder above a pin up to
     a second old, and this window on top of it would make two seconds.
+    ``generation`` is the one the caller read before it read ``window``.
     """
     with _lock:
         known = _observed_stats.get(path)
         if known is not None and now - known[0] < window:
             return known
-        generation = _observation_generation
     began = time.monotonic()
     try:
         with _native_looks_now():
@@ -1348,6 +1354,7 @@ def _current_stamps(entry: _Evidence) -> tuple:
     when the matching observation began, never when it finished. Inside
     ``fresh_observation`` there is no window.
     """
+    generation = _observation_generation
     window = _observation_window()
     if not window:
         return entry.observe()
@@ -1355,18 +1362,17 @@ def _current_stamps(entry: _Evidence) -> tuple:
     with _lock:
         if started - entry.verified_at < window:
             return entry.stamps()
-        generation = _observation_generation
     # Entries share inputs (the registry, the records, the ancestor chain), so
     # each path is read once per window. The entry is only as fresh as the
     # oldest read it used.
     oldest = started
     posture, content = [], []
     for path, _ in entry.posture:
-        began, info = _observed_stat(path, started, window)
+        began, info = _observed_stat(path, started, window, generation)
         oldest = min(oldest, began)
         posture.append(_posture_of(info))
     for path, _ in entry.content:
-        began, info = _observed_stat(path, started, window)
+        began, info = _observed_stat(path, started, window, generation)
         oldest = min(oldest, began)
         content.append(_content_of(info))
     observed = (tuple(posture), tuple(content))
@@ -1555,13 +1561,13 @@ def _mount_read_only(path: Path) -> bool:
         # One drive-root open; reused inside the observation window like any
         # other positive stamp (a volume is not remounted under open handles).
         key = Path(path).anchor
+        generation = _observation_generation
         window = _observation_window()
         started = time.monotonic()
         with _lock:
             known = _writable_volumes.get(key)
             if known is not None and started - known < window:
                 return False
-            generation = _observation_generation
         try:
             read_only = volume_read_only(path)
         except (OSError, ValueError):

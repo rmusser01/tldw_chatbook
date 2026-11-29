@@ -94,6 +94,8 @@ def selected_default_base_data_dir() -> Path:
     """Observe ADR-127's durable fallback without creating or resolving paths."""
     global _selected_data_dir
     conventional = default_base_data_dir()
+    # Read before the window: a pause that begins in between is then seen.
+    generation = _window_generation
     window = _window(_SELECTED_DATA_DIR_SECONDS)
     if window:
         import time
@@ -102,12 +104,16 @@ def selected_default_base_data_dir() -> Path:
         known = _selected_data_dir
         if known is not None and known[0] == conventional and now - known[2] < window:
             return known[1]
-        generation = _window_generation
         selected = _select_default_base_data_dir(conventional)
         if generation == _window_generation:
             _selected_data_dir = (conventional, selected, now)
         return selected
-    return _select_default_base_data_dir(conventional)
+    selected = _select_default_base_data_dir(conventional)
+    known = _selected_data_dir
+    if known is not None and known[:2] != (conventional, selected):
+        # A look made now that finds another root ends the kept answer.
+        _selected_data_dir = None
+    return selected
 
 
 def forget_selected_default_base_data_dir() -> bool:
@@ -165,9 +171,14 @@ def posture_holds(config_path: Path, settings, posture: tuple, observe) -> bool:
         observe: ``config._config_file_posture``.
     """
     global _posture_held
+    generation = _window_generation
     window = _window(_POSTURE_HELD_SECONDS)
     if not window:
-        return observe(config_path) == posture
+        if observe(config_path) == posture:
+            return True
+        # A failed look made now ends an earlier confirmation too.
+        _posture_held = None
+        return False
     import time
 
     now = time.monotonic()
@@ -180,7 +191,6 @@ def posture_holds(config_path: Path, settings, posture: tuple, observe) -> bool:
         and now - held[3] < window
     ):
         return True
-    generation = _window_generation
     if observe(config_path) != posture:
         _posture_held = None
         return False
@@ -220,12 +230,12 @@ def data_dir_holds(memo: tuple, paths: tuple, observe) -> bool:
     global _data_dir_held
     import time
 
+    generation = _window_generation
     window = _window(_DATA_DIR_HELD_SECONDS)
     began = time.monotonic()
     held = _data_dir_held
     if window and held is not None and held[0] is memo and began - held[1] < window:
         return True
-    generation = _window_generation
     if memo[1] != observe(paths):
         _data_dir_held = None
         return False

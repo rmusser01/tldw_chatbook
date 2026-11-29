@@ -104,6 +104,120 @@ def test_every_reader_of_the_witnesses_is_on_one_of_the_two_lists():
     assert readers == (set(MAY_USE_THE_WINDOW) - {"Backup_Recovery/generation_witnesses.py"}) | LOOK_NOW
 
 
+# --- a reader reached another way (review, pass 2) ---------------------------------
+# The two tests above see ``from ...generation_witnesses import``. A gate can
+# also call ``generation_witnesses._witnesses(...)`` through the module, or
+# import the name from a module that is allowed to hold it.
+
+WITNESS_FILE = "Backup_Recovery/generation_witnesses.py"
+READERS = {"_witnesses": "window", "_witnesses_now": "now"}
+#: Modules that take the no-window read from a module on ``LOOK_NOW``.
+THROUGH_A_LOOK_NOW_MODULE = {
+    "RAG_Search/activation.py": "RAG_Search/generation.py",
+    "RAG_Search/model_recovery.py": "RAG_Search/generation.py",
+}
+
+
+def _package_sources() -> dict[str, str]:
+    sources = {}
+    for path in sorted(PACKAGE.rglob("*.py")):
+        relative = path.relative_to(PACKAGE).as_posix()
+        if relative == "Tools/remote_worker_bundle.py":
+            continue  # generated text of other modules
+        source = path.read_text(encoding="utf-8")
+        if "_witnesses" in source:
+            sources[relative] = source
+    return sources
+
+
+def _module_name(relative: str) -> str:
+    parts = ["tldw_chatbook", *relative[: -len(".py")].split("/")]
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def _reader_kinds(sources: dict[str, str]) -> dict[str, set[str]]:
+    """Which read ("window" or "now") each module can reach, however it gets the name.
+
+    A name imported from another module of the package is what that module
+    bound it to. A reader taken as an attribute (``module._witnesses``) is
+    counted by its name.
+    """
+    by_name = {_module_name(relative): relative for relative in sources}
+    bound: dict[str, dict[str, str]] = {WITNESS_FILE: dict(READERS)}
+    imports: list[tuple[str, str, str, str]] = []
+    kinds: dict[str, set[str]] = {}
+    for relative, source in sources.items():
+        if relative == WITNESS_FILE:
+            continue
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                module = node.module
+                if node.level:
+                    parents = ("tldw_chatbook", *relative.split("/")[:-1])
+                    module = ".".join((*parents[: len(parents) - node.level + 1], module))
+                origin = by_name.get(module)
+                if origin is not None:
+                    for alias in node.names:
+                        imports.append((relative, origin, alias.name, alias.asname or alias.name))
+            elif isinstance(node, ast.Attribute) and node.attr in READERS:
+                kinds.setdefault(relative, set()).add(READERS[node.attr])
+    changed = True
+    while changed:
+        changed = False
+        for relative, origin, name, local in imports:
+            kind = bound.get(origin, {}).get(name)
+            if kind is not None and bound.setdefault(relative, {}).get(local) != kind:
+                bound[relative][local] = kind
+                changed = True
+    for relative, names in bound.items():
+        if relative != WITNESS_FILE and names:
+            kinds.setdefault(relative, set()).update(names.values())
+    return kinds
+
+
+def test_the_scan_sees_a_reader_taken_through_the_module_or_from_another_module():
+    origin = "from tldw_chatbook.Backup_Recovery.generation_witnesses import "
+    kinds = _reader_kinds(
+        {
+            WITNESS_FILE: "def _witnesses(): ...\ndef _witnesses_now(): ...\n",
+            "MCP/activation.py": origin + "_witnesses\n",
+            "New/through_the_module.py": (
+                "from tldw_chatbook.Backup_Recovery import generation_witnesses\n\n"
+                "def gate():\n    return generation_witnesses._witnesses(1, 2)\n"
+            ),
+            "New/from_an_allowed_module.py": "from tldw_chatbook.MCP.activation import _witnesses\n",
+            "New/renamed.py": "from ..MCP.activation import _witnesses as read\n",
+            "New/twice_removed.py": "from .renamed import read as again\n",
+            "New/now.py": origin + "_witnesses_now as _witnesses\n",
+            "New/now_again.py": "from .now import _witnesses\n",
+            "New/unrelated.py": "from tldw_chatbook.MCP.activation import something_else\n",
+        }
+    )
+    assert kinds == {
+        "MCP/activation.py": {"window"},
+        "New/through_the_module.py": {"window"},
+        "New/from_an_allowed_module.py": {"window"},
+        "New/renamed.py": {"window"},
+        "New/twice_removed.py": {"window"},
+        "New/now.py": {"now"},
+        "New/now_again.py": {"now"},
+    }
+
+
+def test_a_reader_reached_through_another_module_is_placed_too():
+    kinds = _reader_kinds(_package_sources())
+    windowed = {module for module, found in kinds.items() if "window" in found}
+    assert windowed == set(MAY_USE_THE_WINDOW) - {WITNESS_FILE}, (
+        "a module can reach the witness read that uses the one-second window without being "
+        f"named in MAY_USE_THE_WINDOW: {sorted(windowed - set(MAY_USE_THE_WINDOW))}"
+    )
+    now_only = {module for module, found in kinds.items() if found == {"now"}}
+    assert now_only == LOOK_NOW | set(THROUGH_A_LOOK_NOW_MODULE)
+    assert set(THROUGH_A_LOOK_NOW_MODULE.values()) <= LOOK_NOW
+
+
 # --- the default data-root selection ----------------------------------------------
 
 
@@ -164,7 +278,10 @@ def test_a_changed_selection_with_nothing_kept_is_refused_at_once(monkeypatch, t
 def _verified_directory_case(monkeypatch, tmp_path, answers):
     """Stand-ins for a bound config operation whose data directory is ``selected``."""
     selected = tmp_path / "data" / "default_user"
-    selected.mkdir(parents=True)
+    # Owner-only, as the check requires. ``parents=True`` gives the mode to
+    # the leaf only, and the usual POSIX umask would leave both at 0o755.
+    selected.parent.mkdir(mode=0o700)
+    selected.mkdir(mode=0o700)
     selector = tmp_path / "config.toml"
     source = SimpleNamespace(_CONFIG_CACHE_SOURCE=selector, _CONFIG_CACHE={"general": {}})
     state = SimpleNamespace(
