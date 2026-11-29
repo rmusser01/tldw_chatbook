@@ -20,6 +20,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
     ConsoleTraceCaptureMode,
     TraceProvenancePersistenceError,
+    mark_redispatch,
 )
 
 if TYPE_CHECKING:
@@ -445,7 +446,6 @@ async def stream_action(
         MixinSnapshotUnavailableError,
     )
     from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
-    from tldw_chatbook.Chat.console_trace_redispatch import mark_redispatch
 
     session_id = stream["turn_context"].session_id
     mode, snapshot = _capture_mode(controller, session_id)

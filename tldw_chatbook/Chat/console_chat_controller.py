@@ -289,6 +289,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceTransformKind,
     admit_message_provenance,
     compaction_transform_provenance,
+    resumed_trace_request,
     current_turn_source_revision_id as current_turn_source_revision_id,  # noqa: PLC0414 - retained live trace patch seam
     frozen_policy_from_provenance,
 )
@@ -13226,8 +13227,6 @@ class ConsoleChatController:
                         else None
                     ),
                 )
-            from .console_trace_redispatch import resumed_trace_request
-
             stream_result = await self._run_durable_postcommit_effect(
                 preparation_id,
                 "provider_entry",

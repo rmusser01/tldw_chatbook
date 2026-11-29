@@ -12,10 +12,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import replace
-from typing import TYPE_CHECKING, Any
-
-from tldw_chatbook.Chat.console_trace_provenance import RequestRouteTraceProvenance
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
@@ -35,49 +32,6 @@ _APPENDED_UNDER_SQL = """SELECT n.sequence, c.owner_id, c.turn_id
         WHERE b.segment_id = e.segment_id AND b.event_type = 'call_boundary'
           AND b.sequence < e.sequence ORDER BY b.sequence DESC LIMIT 1)
  WHERE n.segment_id = ? AND n.sequence BETWEEN ? AND ?"""
-
-
-def mark_redispatch(request: Any) -> Any:
-    """Mark a frozen Capture-On request as dispatching its turn again.
-
-    Args:
-        request: The frozen ``PreparedConsoleRequest``, or None.
-
-    Returns:
-        The same request with the mark on its route descriptor (None stays).
-    """
-    if request is None or request.provenance is None:
-        return request
-    return replace(
-        request,
-        provenance=replace(
-            request.provenance,
-            metadata=tuple(
-                replace(item, redispatch=True)
-                if type(item) is RequestRouteTraceProvenance
-                else item
-                for item in request.provenance.metadata
-            ),
-        ),
-    )
-
-
-def resumed_trace_request(request: Any, effects: Any) -> Any:
-    """Return an accepted send's request as a resume dispatches it.
-
-    Args:
-        request: The accepted send's frozen Capture-On request, or None.
-        effects: The send's postcommit effects before this run, or None.
-
-    Returns:
-        The request, marked as a re-dispatch when an earlier run of the send
-        began: the trace card's Retry, or a Retry response that resumes the
-        held request. The reservation records it only when that run left a
-        call.
-    """
-    if effects is None or not effects.completed:
-        return request
-    return mark_redispatch(request)
 
 
 def record_redispatch(
@@ -202,9 +156,7 @@ def removes_only_its_turn(
 
 
 __all__ = [
-    "mark_redispatch",
     "record_redispatch",
     "redispatch_recorded",
     "removes_only_its_turn",
-    "resumed_trace_request",
 ]

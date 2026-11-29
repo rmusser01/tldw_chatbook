@@ -9,7 +9,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
 
@@ -628,6 +628,52 @@ def route_action(record: RequestRouteTraceProvenance) -> ConsoleRequestRoute | N
     if record.route in TRACED_ACTION_ROUTES:
         return record.route
     return record.action
+
+
+def mark_redispatch(request: Any) -> Any:
+    """Mark a frozen Capture-On request as dispatching its turn again.
+
+    Args:
+        request: The frozen ``PreparedConsoleRequest``, or None.
+
+    Returns:
+        The same request with the mark on its route descriptor (None stays).
+    """
+    if request is None or request.provenance is None:
+        return request
+    return replace(
+        request,
+        provenance=replace(
+            request.provenance,
+            metadata=tuple(
+                replace(item, redispatch=True)
+                if type(item) is RequestRouteTraceProvenance
+                else item
+                for item in request.provenance.metadata
+            ),
+        ),
+    )
+
+
+def resumed_trace_request(request: Any, effects: Any) -> Any:
+    """Return an accepted send's request as a resume dispatches it.
+
+    Every send passes here on the UI loop, so this stays in a module the
+    controller loads anyway (TASK-33620.15.5).
+
+    Args:
+        request: The accepted send's frozen Capture-On request, or None.
+        effects: The send's postcommit effects before this run, or None.
+
+    Returns:
+        The request, marked as a re-dispatch when an earlier run of the send
+        began: the trace card's Retry, or a Retry response that resumes the
+        held request. The reservation records it only when that run left a
+        call.
+    """
+    if effects is None or not effects.completed:
+        return request
+    return mark_redispatch(request)
 
 
 def route_redispatches(record: RequestRouteTraceProvenance) -> bool:
