@@ -17131,8 +17131,17 @@ async def test_browse_row_error_callout_keeps_the_right_tint_across_a_retry(
         state = screen._library_lookup_recovery_state
         assert state.severity == "error"
         copy = screen.query_one("#library-canvas-error-copy", Static)
-        painted = " ".join(_painted_text(host, copy.region).split())
-        assert painted == state.message, painted
+
+        def painted() -> str:
+            return " ".join(_painted_text(host, copy.region).split())
+
+        # The tint class and the copy change together, before the layout pass
+        # that gives the new sentence its region (TASK-41762).
+        await _wait_for_condition(
+            pilot,
+            lambda: painted() == state.message,
+            message=lambda: f"The callout painted {painted()!r}.",
+        )
         assert "private-snapshot-failure" not in _visible_text(screen)
         # M6: the mounted callout still fits the failure, so the reconcile
         # repaints it instead of building a replacement it then discards.
