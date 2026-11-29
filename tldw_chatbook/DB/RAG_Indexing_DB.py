@@ -105,6 +105,9 @@ def _decode_embedding_vector(blob: bytes) -> Optional[List[float]]:
     return packed.tolist()
 
 
+# finite_worker=False: every opener retires its own handles. The ingest worker and
+# the backfill use ingestion_indexing._retire_indexing_db (TASK-39117); the embedding
+# cache's worker calls use operation_owned_connection.
 @declare_store("db.rag_indexing", closer="close", finite_worker=False)
 class RAGIndexingDB(SQLiteStoreKernel):
     """
