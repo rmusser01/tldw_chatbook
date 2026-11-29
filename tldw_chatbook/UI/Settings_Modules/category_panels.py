@@ -336,19 +336,12 @@ class NetworkPanel(SettingsCategoryPanel):
     def request_save(self, screen: SettingsScreen) -> None:
         values = self.effective_values(screen)
         if not self.has_unsaved_changes(screen):
-            # A CA path typed while no mode uses it changes nothing yet, but it
-            # is an edit: say which choice it waits for.
+            # A CA path typed over an invalid saved value waits for a mode;
+            # validation below asks for one.
             typed_path = str(self.pending(screen).get("ca_bundle_path", "")).strip()
-            if not typed_path or values.mode == "custom-ca":
+            if values.mode != "invalid" or not typed_path:
                 screen.app.notify(
                     "No Settings changes to save.", severity="information"
-                )
-                return
-            if values.mode != "invalid":  # validation answers that one below
-                screen.app.notify(
-                    "The CA bundle path applies only to Custom CA bundle — choose "
-                    "that mode and save.",
-                    severity="error",
                 )
                 return
         validation = validate_network_tls(values)

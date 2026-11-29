@@ -775,24 +775,14 @@ async def test_network_with_an_unprobeable_ca_path_reads_as_invalid(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "ssl_verify, toast",
-    [
-        ("/nope/ca.pem", "ssl_verify value is invalid — choose a mode and save."),
-        (
-            True,
-            "The CA bundle path applies only to Custom CA bundle — choose that "
-            "mode and save.",
-        ),
-    ],
-    ids=["invalid", "verify"],
-)
 @private_profile_test
-async def test_network_s_with_only_a_typed_ca_path_says_to_choose_a_mode(
-    request, monkeypatch, ssl_verify, toast
+async def test_network_s_with_a_ca_path_typed_over_an_invalid_value_asks_for_a_mode(
+    request, monkeypatch
 ) -> None:
     """TASK-41050 review M2: a moved CA file is the usual invalid value, and
     typing its new path then ``s`` answered "No Settings changes to save."."""
+    ssl_verify = "/nope/ca.pem"
+    toast = "ssl_verify value is invalid — choose a mode and save."
     assert SettingsConfigAdapter().save_sections({"network": {"ssl_verify": ssl_verify}})
     host = DestinationHarness(_build_test_app(), "settings")
     async with host.run_test(size=(120, 35)) as pilot:
@@ -809,6 +799,32 @@ async def test_network_s_with_only_a_typed_ca_path_says_to_choose_a_mode(
         await pilot.pause()
         screen.action_settings_save_category()
         assert toasts[1:] == [("No Settings changes to save.", "information")]
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_network_s_after_a_hop_ignores_a_ca_path_no_mode_uses(
+    request, monkeypatch
+) -> None:
+    """TASK-41050 review N1: a path typed under Verify is no edit (no ``*``, and
+    ``r`` has nothing to revert). After a hop its box is empty again, so ``s``
+    must not answer about a path the page does not show."""
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_network(host, pilot)
+        screen.query_one("#settings-network-ca-path", Input).value = "/new/ca.pem"
+        await pilot.pause()
+        assert screen._category_has_unsaved_changes(_NETWORK) is False
+        await _click_settings_category(pilot, "appearance")
+        await _click_settings_category(pilot, "network")
+        assert screen.query_one("#settings-network-ca-path", Input).value == ""
+        toasts = _capture_toasts(screen, monkeypatch)
+        screen.query_one("#settings-category-network", Button).focus()
+        await pilot.pause()
+        await pilot.press("s")
+        await pilot.pause()
+        assert toasts == [("No Settings changes to save.", "information")]
+        assert _saved_ssl_verify() is True
 
 
 @pytest.mark.asyncio
