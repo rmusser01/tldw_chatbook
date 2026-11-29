@@ -555,7 +555,9 @@ class ConsolePromptMixinService:
         TASK-33621.195: when this saves the reply row, ``pending_checkpoint``
         (a ``ConsolePendingReplyCheckpoint``) is saved with it as the reply's
         device-local dispatch owner and published in flight to the store
-        before anything else can settle the reply.
+        before anything else can settle the reply. The reply's dispatch lock is
+        taken before the save, so no other window reads that checkpoint
+        unlocked; a save that publishes no owner releases it.
 
         Returns:
             The saved ``ConsoleDispatchCheckpoint``, or ``None`` when no reply
@@ -576,6 +578,7 @@ class ConsolePromptMixinService:
         assistant = self.store.get_message(batch.assistant_message_id)
         user = self.store.get_message(batch.user_message_id)
         pending_assistant = None
+        reserved: bool | None = False  # whether this save took the reply's lock
         if not session.ephemeral and session.persisted_conversation_id is not None:
             if (
                 persistence is None
@@ -616,7 +619,17 @@ class ConsolePromptMixinService:
             def callback() -> None:
                 saved.append(save())
 
-            cancelled = await self._run_owned_save(callback)
+            if extra:
+                from .console_dispatch_repository import reserve_dispatch_lock
+
+                reserved = reserve_dispatch_lock(self.store, assistant.id)
+                if reserved is None:  # another window writes this reply id
+                    raise MixinSnapshotUnavailableError("mixin_attempt_owner_changed")
+            try:
+                cancelled = await self._run_owned_save(callback)
+            except BaseException:
+                self._end_reply_reservation(reserved, assistant.id)
+                raise
         else:
             cancelled, saved = False, []
         from .console_dispatch_checkpoint import ConsoleDispatchCheckpoint
@@ -636,6 +649,7 @@ class ConsolePromptMixinService:
         ):
             if pending_assistant is not None:
                 await self._discard_refused_reply(assistant.id)
+            self._end_reply_reservation(reserved, assistant.id)
             raise MixinSnapshotUnavailableError("mixin_attempt_owner_changed")
         if checkpoint is not None:
             # Published in flight before anything can settle the reply, so a
@@ -646,15 +660,27 @@ class ConsolePromptMixinService:
                 )
             except RuntimeError:  # another owner holds the session: refuse
                 await self._discard_refused_reply(assistant.id)
+                self._end_reply_reservation(reserved, assistant.id)
                 raise MixinSnapshotUnavailableError("mixin_attempt_owner_changed") from None
+        else:
+            self._end_reply_reservation(reserved, assistant.id)  # no owner saved
         self.store.publish_prompt_mixin_attempt(session_id, batch)
         if record_usage:
             self.publish_accepted_usage(
                 session_id, batch.snapshot, observed_revision=observed_revision
             )
         if cancelled:
+            if checkpoint is not None:  # nothing will send it now: offer recovery
+                self.store.mark_dispatch_recovery_needed(session_id, assistant.id)
             raise asyncio.CancelledError
         return checkpoint
+
+    def _end_reply_reservation(self, reserved: bool | None, message_id: str) -> None:
+        """Release a reply lock this save took when no owner was published."""
+        if reserved:
+            from .console_dispatch_repository import end_dispatch_lock_reservation
+
+            end_dispatch_lock_reservation(self.store, message_id)
 
     async def _run_owned_save(self, callback: Callable[[], Any]) -> bool:
         """Run one native save to its end on its owner; return whether we were cancelled."""
