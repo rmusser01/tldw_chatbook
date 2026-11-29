@@ -70,6 +70,35 @@ def routing_policy() -> RoutingPolicy:
     return _ROUTING_POLICY
 
 
+def parakeet_label(model_id: str, language: str, precision: str = "") -> str:
+    """The step's name for an exact Parakeet model, e.g. "Parakeet v3 (German, F32)".
+
+    One name for the pick (``SpeechSetupStep._model_label``) and the saved
+    default alike: the replace warning used to name one model two ways, the
+    saved one by its id (code review 2026-11-28).
+
+    Args:
+        model_id: A Parakeet model id; one outside the curated two is named
+            as it is.
+        language: A language code (shown by name when this step knows it).
+        precision: The precision, or "" when none is saved.
+
+    Returns:
+        The label, with whichever of language and precision is known.
+    """
+    names = {
+        _ROUTING_POLICY.parakeet_v2_model_id: "Parakeet v2",
+        _ROUTING_POLICY.parakeet_v3_model_id: "Parakeet v3",
+    }
+    name = names.get(model_id, model_id or "Parakeet")
+    detail = ", ".join(
+        part
+        for part in (LANGUAGE_DISPLAY_NAMES.get(language, language), precision.upper())
+        if part
+    )
+    return f"{name} ({detail})" if detail else name
+
+
 @dataclass(frozen=True)
 class SpeechLanguageOption:
     """One language choice sourced from the canonical STT policy/catalog."""
@@ -400,11 +429,8 @@ def speech_prefill_status(
         return ""
     if prefill.provider_id == _ROUTING_POLICY.parakeet_provider_id:
         # Review r1 (F4): name the saved precision, or a precision-only change
-        # ("de, F32" -> "de, INT8") reads as no change at all.
-        detail = ", ".join(
-            part for part in (prefill.language, prefill.precision.upper()) if part
-        )
-        saved = f"{prefill.model_id} ({detail})"
+        # ("German, F32" -> "German, INT8") reads as no change at all.
+        saved = parakeet_label(prefill.model_id, prefill.language, prefill.precision)
         if not selection_differs:
             return f"Already your default: {saved}."
         if acted_this_run:

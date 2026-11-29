@@ -266,12 +266,9 @@ class SpeechSetupStep(SetupStep):
     def _model_label(self) -> str:
         selection = self._selection()
         descriptor = parakeet_descriptor(selection.model_id, selection.precision)
-        policy = speech_state.routing_policy()
-        version = "v2" if descriptor.model_id == policy.parakeet_v2_model_id else "v3"
-        language = speech_state.LANGUAGE_DISPLAY_NAMES.get(
-            selection.language, selection.language
+        return speech_state.parakeet_label(
+            descriptor.model_id, selection.language, descriptor.precision
         )
-        return f"Parakeet {version} ({language}, {descriptor.precision.upper()})"
 
     # -- review finding 2: read the PRESSED radio, never a hardcoded default --
     _PRECISION_RADIO_ID_PREFIX = "setup-speech-precision-"

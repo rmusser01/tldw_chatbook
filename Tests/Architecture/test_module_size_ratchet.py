@@ -1247,7 +1247,10 @@ _BUDGETS: dict[str, int] = {
     # reads the saved [transcription] from the file (load_settings drops it)
     # and warns when the picked model would replace the saved default (the
     # copy lives in first_run_speech_step_state.speech_prefill_status).
-    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1717,
+    # 2026-11-28, TASK-34100.10 code review: the pick's label is built by
+    # first_run_speech_step_state.parakeet_label, which names the saved
+    # default too: 1,717 -> 1,714 (+2 over dev), exact measurement.
+    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1714,
     # TASK-34100.8: Voice 1,070 -> 1,014 -- its OmniVoice half moved to
     # first_run_voice_omnivoice.py and its Advanced fields to
     # first_run_voice_pickers.compose_voice_advanced while the step gained
