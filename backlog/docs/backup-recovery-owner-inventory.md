@@ -3948,6 +3948,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Tools/workspace_tool_executor.py | _start_request_writer.write | write | 1 | process_artifact | process-transport |
 | tldw_chatbook/Tools/workspace_tool_worker.py | _emit | write | 1 | process_artifact | process-transport |
 | tldw_chatbook/Web_Server/artifact_share.py | _primary_route_ip | connect | 1 | process_artifact | process-transport |
+| tldw_chatbook/Web_Server/served_console_app.py | _connect_after_initial_refresh | connect | 1 | process_artifact | process-transport |
 | tldw_chatbook/runtime_policy/server_credentials.py | KeyringServerCredentialStore._delete_index_parts | delete_password | 1 | unsupported | runtime |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._preflight_archive | ZipFile | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._preflight_archive | open | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
