@@ -2145,11 +2145,23 @@ sequence, each predecessor at sequence - 1 in the same segment or the fork's
 inherited head, rows that never change, and foreign keys on every connection. So on
 every state the schema admits, the two definitions name the same nodes; this is the
 lineage the repository's range reads already use. The owner guard is recreated
-unchanged after it, so a row both refuse keeps its message. A file whose node rows
-were written with those guards absent (a hand-built file; a restore checks the
-catalog, not each row's history) is the one place the two can differ, and there the
-rewritten trigger agrees with the reader. Every refusal is pinned by condition,
-green on v89 and v90, and the two triggers' decisions are compared row by row.
+unchanged after it, so a row both refuse keeps its message. Every refusal is pinned
+by condition, green on v89 and v90, and the two triggers' decisions are compared row
+by row.
+
+The premise is write-time enforcement of those guards, and it has one known gap
+(TASK-42130 review, 2026-11-29). `INSERT OR REPLACE` and `REPLACE INTO` replace a
+conflicting node or segment row without firing the `*_no_update` triggers or the
+GC-gated delete triggers, because SQLite fires no delete trigger for a REPLACE while
+`recursive_triggers` is off. No product code issues REPLACE on a `console_trace_*`
+table; TASK-43080 tracks a guard that refuses it. The gap also bypasses the GC delete
+authorization, which predates this change. Outside the premise, on a hand-built file
+(a restore checks the catalog, not each row's history), the two triggers can differ.
+On a file where only the node guards were bypassed, the rewritten trigger agrees
+with the range reads. A file whose segment rows break the parent and inherited-head
+rules can make all three disagree: the range reads follow `parent_segment_id` and
+clamp with `min()`, while the trigger follows each inherited head and stops where a
+step does not reach a lower sequence, which also ends its recursion on a cyclic file.
 
 Re-measured with the same benchmark on an M4 Pro (n=3 per shape, thread CPU and
 wall of the bind call; "inserts" is the CPU of the replacement-row inserts):

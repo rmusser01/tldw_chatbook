@@ -24,8 +24,6 @@ from tldw_chatbook.DB.recovery_core_schema import (
     CHACHANOTES_V90_SCHEMAS,
 )
 
-pytestmark = pytest.mark.bootstrap_profile
-
 OK, DENY = sqlite3.SQLITE_OK, sqlite3.SQLITE_DENY
 TABLE = "console_trace_surface_replacements"
 LINEAGE = "console_trace_surface_replacements_lineage"
@@ -196,4 +194,6 @@ def test_a_v89_candidate_with_an_altered_lineage_trigger_is_not_migrated(tmp_pat
     adapter = next(
         owner for owner in core_adapters() if owner.owner_id == "db.chachanotes.primary"
     )
-    assert validate_candidate(adapter, candidate, Event(), migrate=True) != ()
+    assert validate_candidate(adapter, candidate, Event(), migrate=True) == (
+        "unsupported_schema",
+    )

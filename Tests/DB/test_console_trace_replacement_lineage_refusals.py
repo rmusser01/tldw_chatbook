@@ -66,6 +66,9 @@ ACCEPTED = {
     "fork_range_starts_at_inherited_head": Row("child", "c4", "r2", "c3", "c5"),
     "fork_of_fork_head_in_parent": Row("grand", "c4", "r0", "c4", "g5"),
     "fork_of_fork_own_head": Row("grand", "g5", "r1", "c3", "g6"),
+    # The head two segments up: the fork's inherited chain must step from the
+    # parent (c4) on to the grandparent (r2).
+    "fork_of_fork_head_in_grandparent": Row("grand", "r1", "r0", "r1", "g5"),
     "fork_through_surfaceless_parent_head_in_grandparent": Row(
         "deep", "r3", "r0", "r3", "d4"
     ),
@@ -118,6 +121,11 @@ REFUSED: dict[str, tuple[Row, str, str]] = {
     ),
     "fork_of_fork_head_in_parent_past_boundary": (
         Row("grand", "c5", "r0", "c3", "g6"),
+        "4,9",
+        LINEAGE_REFUSAL,
+    ),
+    "fork_of_fork_head_in_grandparent_past_boundary": (
+        Row("grand", "r3", "r0", "r1", "g5"),
         "4,9",
         LINEAGE_REFUSAL,
     ),

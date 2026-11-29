@@ -155,10 +155,14 @@ replacement cost links x stored depth (about 38 s of write lock at the
 lineage (one step per fork level), because the node triggers already fix each
 chain's shape: one node per segment sequence, each predecessor at sequence - 1
 in the same segment or the segment's inherited head, immutable rows, and
-foreign keys on every connection. That is the lineage
-`ConsoleTraceRepository.read_lineage_surface_nodes` reads by. The owner guard
-is recreated unchanged after it, so it still fires first. No table, column or
-index changes.
+foreign keys on every connection. On every state the schema admits, that is
+the lineage `ConsoleTraceRepository.read_lineage_surface_nodes` reads by; on a
+file where only the node guards were bypassed the two still agree. "Immutable"
+holds by convention against `INSERT OR REPLACE`, which fires neither the
+no-update nor the GC-gated delete triggers; no product code issues one on a
+trace table, and TASK-43080 tracks a guard. The owner guard is recreated
+unchanged after it, so it still fires first. No table, column or index
+changes.
 
 `Tests/DB/test_console_trace_replacement_lineage_refusals.py` pins every
 refusal on v90 and v91; `Tests/DB/test_chachanotes_v91_replacement_lineage_trigger.py`

@@ -8,7 +8,7 @@ segment and sequence, which the node triggers already fix (see the v90
 script's header). These tests pin that the v90 trigger:
 
 - decides every candidate row as the v56 trigger did, on a fixed forked graph
-  (every combination) and on generated fork forests;
+  (every combination) and on 60 seeded generated fork forests;
 - costs the same VM work at any stored depth, where v56's grew with it;
 - reaches an existing database through the migration, with its trace rows
   unchanged, its chained replacement still read back, and new chains bound.
@@ -25,8 +25,6 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from hypothesis import HealthCheck, given, settings
-from hypothesis import strategies as st
 
 from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
 from Tests.DB.test_console_trace_replacement_lineage_refusals import (
@@ -155,6 +153,142 @@ def test_the_node_invariants_v90_reads_lineage_by_are_enforced(forked):
     )
 
 
+#: Hand-built files whose inherited heads form a cycle, one per lineage CTE:
+#: (segments as (id, parent, inherited head), nodes as (id, segment,
+#: sequence), the row as (segment, head, start, end, replacement)).
+CYCLIC_FILES = {
+    # Two forks whose inherited heads are each other's nodes at one sequence.
+    # The range start is another root's node, so no condition can succeed
+    # early and skip the rest of predecessor_lineage.
+    "predecessor_lineage": (
+        [("cycle-a", "cycle-b", "node-b"), ("cycle-b", "cycle-a", "node-a")],
+        [
+            ("node-a", "cycle-a", 5),
+            ("node-b", "cycle-b", 5),
+            ("node-c", "cycle-a", 6),
+            ("node-x", "other", 0),
+        ],
+        ("cycle-a", "node-a", "node-x", "node-a", "node-c"),
+    ),
+    # The row's segment inherits node-b (seq 4) from a b <-> d loop that
+    # descends 4, 3, 2 and then climbs back to 3. The head lies below that
+    # inherited head, so check 4 scans the whole inherited_lineage.
+    "inherited_lineage": (
+        [
+            ("s", "cycle-b", "node-b"),
+            ("cycle-b", "cycle-d", "node-d"),
+            ("cycle-d", "cycle-b", "node-b2"),
+        ],
+        [
+            ("node-b", "cycle-b", 4),
+            ("node-b2", "cycle-b", 2),
+            ("node-d", "cycle-d", 3),
+            ("node-p", "s", 3),
+            ("node-r", "s", 6),
+        ],
+        ("s", "node-p", "node-p", "node-p", "node-r"),
+    ),
+    # The same loop under the row's segment, with the replacement node below
+    # the head, so check 9 scans the whole replacement_lineage.
+    "replacement_lineage": (
+        [
+            ("cycle-a", "cycle-b", "node-b"),
+            ("cycle-b", "cycle-d", "node-d"),
+            ("cycle-d", "cycle-b", "node-b2"),
+        ],
+        [
+            ("node-a", "cycle-a", 5),
+            ("node-b", "cycle-b", 4),
+            ("node-b2", "cycle-b", 2),
+            ("node-d", "cycle-d", 3),
+            ("node-r", "cycle-a", 1),
+        ],
+        ("cycle-a", "node-a", "node-a", "node-a", "node-r"),
+    ),
+}
+
+
+@pytest.mark.parametrize("lineage", sorted(CYCLIC_FILES))
+def test_v90_ends_on_a_file_with_cyclic_inherited_heads(tmp_path, lineage):
+    """Each lineage step must reach a lower sequence, so a damaged file ends.
+
+    No admitted state has a cycle: a fork's inherited head lies in its
+    parent's lineage and predates the fork. These files are hand-built with
+    the node and segment guards dropped and foreign keys off, one per
+    recursive CTE (``predecessor_lineage``, ``inherited_lineage``,
+    ``replacement_lineage``). The row is refused within a VM step cap.
+    Without that CTE's ``head.sequence < level.through_sequence`` guard its
+    recursion never ends, and the cap fails the test (``interrupted``)
+    instead of hanging it.
+    """
+
+    segments, nodes, row = CYCLIC_FILES[lineage]
+    path = tmp_path / "cyclic.sqlite"
+    CharactersRAGDB(str(path), "v90-cyclic").close_connection()
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA foreign_keys = OFF")
+        guards = [
+            name
+            for (name,) in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name IN "
+                "('console_trace_segments', 'console_trace_surface_nodes', "
+                "'console_trace_surface_replacements') AND name <> ?",
+                (LINEAGE_TRIGGER,),
+            )
+        ]
+        assert OWNER_GUARD in guards
+        for name in guards:
+            connection.execute(f"DROP TRIGGER {name}")
+        connection.execute(
+            "INSERT INTO console_trace_segments(segment_id) VALUES ('other')"
+        )
+        connection.executemany(
+            """INSERT INTO console_trace_segments(
+                   segment_id, parent_segment_id, inherited_through_sequence,
+                   inherited_surface_head_id)
+               VALUES (?, ?, 0, ?)""",
+            segments,
+        )
+        connection.executemany(
+            """INSERT INTO console_trace_surface_nodes(
+                   node_id, segment_id, sequence, predecessor_node_id,
+                   component_kind, reference_kind, omission_reason_code)
+               VALUES (?, ?, ?, NULL, 'message', 'omission', 'lineage_probe')""",
+            nodes,
+        )
+        sequences = {node_id: sequence for node_id, _segment, sequence in nodes}
+        segment, head, start, end, replacement = row
+        steps = 0
+
+        def count() -> int:
+            nonlocal steps
+            steps += 1
+            return int(steps > 200_000)  # nonzero interrupts the statement
+
+        connection.set_progress_handler(count, 1)
+        try:
+            with pytest.raises(sqlite3.IntegrityError, match=LINEAGE_REFUSAL):
+                connection.execute(
+                    _INSERT,
+                    {
+                        "replacement_id": "cyclic-probe",
+                        "segment_id": segment,
+                        "predecessor_head_id": head,
+                        "start_node_id": start,
+                        "start_sequence": sequences[start],
+                        "end_node_id": end,
+                        "end_sequence": sequences[end],
+                        "replacement_node_id": replacement,
+                    },
+                )
+        finally:
+            connection.set_progress_handler(None, 0)
+        assert steps < 5_000, steps
+    finally:
+        connection.close()
+
+
 def test_v90_decides_every_row_of_the_forked_graph_as_v56_did(forked):
     """Every segment x head x replacement x range node, plus split ranges."""
 
@@ -199,19 +333,21 @@ def _child_of(graph: TraceGraph, head: str) -> str:
     return next(name for name, (node_id, _) in graph.nodes.items() if node_id == row[0])
 
 
-@st.composite
-def _fork_forest(draw):
-    """Operations that grow one owner's root, its forks and a spawned segment."""
+def _fork_forest(rng: random.Random) -> list[tuple[str, int, int]]:
+    """Operations that grow one owner's root, its forks and a spawned segment.
+
+    A seeded generator rather than Hypothesis: the architecture-guards lane
+    that runs this file installs no Hypothesis.
+    """
 
     operations = []
     segments = 1
-    for _ in range(draw(st.integers(min_value=4, max_value=28))):
-        kind = draw(st.sampled_from(["append", "append", "append", "fork", "turn"]))
-        target = draw(st.integers(min_value=0, max_value=segments - 1))
-        operations.append((kind, target, draw(st.integers(min_value=0, max_value=50))))
+    for _ in range(rng.randint(4, 28)):
+        kind = rng.choice(["append", "append", "append", "fork", "turn"])
+        operations.append((kind, rng.randint(0, segments - 1), rng.randint(0, 50)))
         if kind == "fork":
             segments += 1
-    return operations, draw(st.integers(min_value=0, max_value=2**32 - 1))
+    return operations
 
 
 @pytest.fixture(scope="module")
@@ -223,28 +359,16 @@ def forest_db(tmp_path_factory):
     db.close_connection()
 
 
-_FOREST_COUNTER = itertools.count()
-
-
-@settings(
-    max_examples=60,
-    deadline=None,
-    derandomize=True,
-    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
-)
-@given(forest=_fork_forest())
-def test_v90_decides_generated_fork_forests_as_v56_did(forest_db, forest):
+@pytest.mark.parametrize("seed", range(60))
+def test_v90_decides_generated_fork_forests_as_v56_did(forest_db, seed):
     """Forks at any event boundary, including ones with no surface of their own."""
 
-    operations, seed = forest
-    graph = TraceGraph(forest_db, prefix=f"forest{next(_FOREST_COUNTER)}-")
-    live = trigger_predicate(_live_trigger(graph.connection, LINEAGE_TRIGGER))
-    _grow(graph, operations)
     rng = random.Random(seed)
+    graph = TraceGraph(forest_db, prefix=f"forest{seed}-")
+    live = trigger_predicate(_live_trigger(graph.connection, LINEAGE_TRIGGER))
+    _grow(graph, _fork_forest(rng))
     segments = [*graph.events, "missing-segment"]
     nodes = [*graph.nodes, MISSING, "node-forest-foreign"]
-    if not graph.nodes:
-        return
     for _ in range(300):
         head = rng.choice(nodes)
         row = Row(
