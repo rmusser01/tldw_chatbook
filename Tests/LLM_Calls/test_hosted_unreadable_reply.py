@@ -538,9 +538,9 @@ def test_only_a_refused_stream_is_unreadable_never_a_cut_off_one(
 
 
 class _BodyServer(ThreadingHTTPServer):
-    """Answers each POST with the next (body, framing) pair, then closes."""
+    """Answers each POST with the next (body, framing[, headers]), then closes."""
 
-    def __init__(self, replies: list[tuple[bytes, str]]) -> None:
+    def __init__(self, replies: list[tuple]) -> None:
         super().__init__(("127.0.0.1", 0), _BodyHandler)
         self.replies = list(replies)
         self.requests = 0
@@ -553,9 +553,11 @@ class _BodyHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
         self.server.requests += 1
-        raw, framing = self.server.replies.pop(0)
+        raw, framing, *extra = self.server.replies.pop(0)
+        headers = {"Content-Type": "application/json", **(extra[0] if extra else {})}
         self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+        for name, value in headers.items():
+            self.send_header(name, value)
         if framing == "length":
             self.send_header("Content-Length", str(len(raw)))
         elif framing == "short-length":  # declares more than it sends
@@ -577,7 +579,7 @@ class _BodyHandler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def _body_server(*replies: tuple[bytes, str]):
+def _body_server(*replies: tuple):
     server = _BodyServer(list(replies))
     # A short poll, so shutdown does not add half a second to every test.
     thread = threading.Thread(
@@ -761,6 +763,8 @@ def test_every_cut_of_a_reply_reads_as_cut_short_and_no_whole_body_does() -> Non
         b'{"a": 1,}',
         b'{"a": "\\x"}',
         b"nulll",
+        b'{"a": 1}',  # code review 2026-11-28: a complete document is whole
+        b'\xef\xbb\xbf{"a": 1}',  # and so is one behind a BOM
     ]:
         assert not _body_was_cut_short(unframed, whole), whole
     assert _body_was_cut_short(framed, b"")  # nothing arrived: cut off, framed or not
@@ -850,6 +854,49 @@ def test_the_judgement_stops_at_the_parser_depth_limit() -> None:
     assert _json_text_ends_early("[" * _MAX_JSON_DEPTH)
     assert not _json_text_ends_early("[" * (_MAX_JSON_DEPTH + 1))
     assert not _json_text_ends_early("[" * 50_000)
+
+
+# Item 3: a complete document requests could not decode (behind a BOM, or
+# under a wrong charset label) read as cut short, though it arrived whole.
+
+_BOM = b"\xef\xbb\xbf"
+
+
+def _undecodable(provider: str, kind: str) -> tuple:
+    """Bodies requests cannot decode although their bytes are UTF-8 JSON."""
+    raw = _cut(provider, "half") if kind.endswith("-cut") else _whole(provider)
+    if kind.startswith("bom"):
+        return _BOM + raw, "close"
+    return raw, "close", {"Content-Type": "application/json; charset=utf-16"}
+
+
+@pytest.mark.loopback_network
+@pytest.mark.parametrize("kind", ["bom-whole", "utf16-label-whole"])
+@pytest.mark.parametrize("provider", _WRAPPERS)
+def test_a_whole_body_requests_cannot_decode_is_unreadable(provider: str, kind: str) -> None:
+    """Item 3. It arrived whole; asking again would get the same bytes."""
+    with _body_server(_undecodable(provider, kind)) as (server, base_url):
+        with pytest.raises(ChatProviderError) as caught:
+            _send_to(provider, base_url)
+
+    _assert_unreadable_reply(caught.value, provider)
+    assert server.requests == 1
+
+
+@pytest.mark.loopback_network
+@pytest.mark.parametrize("kind", ["bom-cut", "utf16-label-cut"])
+@pytest.mark.parametrize("provider", _WRAPPERS)
+def test_a_cut_body_requests_cannot_decode_is_still_a_transient_failure(
+    provider: str, kind: str
+) -> None:
+    """Item 3's other half: the bytes are judged by their own encoding, so a
+    BOM or a wrong label does not hide that the body stopped early."""
+    with _body_server(_undecodable(provider, kind)) as (server, base_url):
+        with pytest.raises(ChatProviderError) as caught:
+            _send_to(provider, base_url)
+
+    _assert_cut_off(caught.value)
+    assert server.requests == 1
 
 
 # F4: the class is terminal for retry, but switching provider is the one
