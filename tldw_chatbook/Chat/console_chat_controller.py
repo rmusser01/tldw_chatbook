@@ -11267,7 +11267,6 @@ class ConsoleChatController:
         # This await remains before acceptance. A refusal or cancellation must
         # release the exact optimistic echo and preparation, preserving custody.
         hook_context = ""
-        hook_context_withheld = False
         if origin is ConsoleSubmissionOrigin.MANUAL:
             try:
                 outcome = await self._legacy_submission_hook_input(
@@ -11322,7 +11321,7 @@ class ConsoleChatController:
             # row (TASK-33620.1.18.1.6/.9): withhold it, and say so in its row.
             # The whole turn keeps it withheld, including Send without capture
             # after a trace pause: the row stays true and recovery stays exact.
-            hook_context, hook_context_withheld = HOOK_CONTEXT_WITHHELD_NOTICE, True
+            hook_context = HOOK_CONTEXT_WITHHELD_NOTICE
         elif hook_context:
             # Freeze the model-visible half before either acceptance path seals
             # its request. The SYSTEM audit row is excluded from future history.
@@ -11408,7 +11407,6 @@ class ConsoleChatController:
                 committed_context_epoch=committed_context_epoch,
                 custody_acceptance_hook=custody_acceptance_hook,
                 hook_context=hook_context,
-                hook_context_withheld=hook_context_withheld,
                 chat_start_authorization=chat_start_authorization,
                 **({
                     "_require_mixin_current": require_mixin_current,
@@ -12579,7 +12577,6 @@ class ConsoleChatController:
         committed_context_epoch: int,
         custody_acceptance_hook: Callable[[], None] | None,
         hook_context: str = "",
-        hook_context_withheld: bool = False,
         _require_mixin_current: Callable[[], None] | None = None,
         _mixin_observation_revision: int | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
@@ -12587,7 +12584,7 @@ class ConsoleChatController:
         """Commit one durable owner, then enter its idempotent effect chain."""
         from .console_native_commit import _controller_accept_durable_turn
 
-        return await _controller_accept_durable_turn(self, session=session, preparation=preparation, preparation_outcome=preparation_outcome, prepared_continuation=prepared_continuation, echoed_user=echoed_user, staged_title=staged_title, staged_attachments=staged_attachments, resolution=resolution, provider_messages=provider_messages, trace_source_messages=trace_source_messages, retry_messages=retry_messages, prefill=prefill, prefill_from_one_shot=prefill_from_one_shot, one_shot_prefill_revision=one_shot_prefill_revision, skill_bindings=skill_bindings, skill_bundle_block=skill_bundle_block, citation_repair_contract=citation_repair_contract, terminal_citation_finalizer=terminal_citation_finalizer, turn_context=turn_context, origin=origin, queue_entry_id=queue_entry_id, committed_context_epoch=committed_context_epoch, custody_acceptance_hook=custody_acceptance_hook, hook_context=hook_context, hook_context_withheld=hook_context_withheld, chat_start_authorization=chat_start_authorization, _require_mixin_current=_require_mixin_current, _mixin_observation_revision=_mixin_observation_revision)
+        return await _controller_accept_durable_turn(self, session=session, preparation=preparation, preparation_outcome=preparation_outcome, prepared_continuation=prepared_continuation, echoed_user=echoed_user, staged_title=staged_title, staged_attachments=staged_attachments, resolution=resolution, provider_messages=provider_messages, trace_source_messages=trace_source_messages, retry_messages=retry_messages, prefill=prefill, prefill_from_one_shot=prefill_from_one_shot, one_shot_prefill_revision=one_shot_prefill_revision, skill_bindings=skill_bindings, skill_bundle_block=skill_bundle_block, citation_repair_contract=citation_repair_contract, terminal_citation_finalizer=terminal_citation_finalizer, turn_context=turn_context, origin=origin, queue_entry_id=queue_entry_id, committed_context_epoch=committed_context_epoch, custody_acceptance_hook=custody_acceptance_hook, hook_context=hook_context, chat_start_authorization=chat_start_authorization, _require_mixin_current=_require_mixin_current, _mixin_observation_revision=_mixin_observation_revision)
 
     def _postcommit_stopped_by_close(
         self,

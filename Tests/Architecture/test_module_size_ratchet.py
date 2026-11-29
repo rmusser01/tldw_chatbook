@@ -385,7 +385,15 @@ _BUDGETS: dict[str, int] = {
     # the turn was sent without the Library before it searches again.
     # acceptance sites, Retry asks console_library_preparation.py whether it
     # searches again, and the store learns which accepted requests it holds.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28910,
+    # 2026-11-29, TASK-33621.70: -6. What Retry can rebuild or resume moved to
+    # console_dispatch_checkpoint.py and console_predispatch_block.py; another
+    # -3: its request comparison replaced the withheld-hook-context flag.
+    # change's own lines): +21. An Automatic Library send sets its evidence
+    # aside for the Retry gate at both acceptance sites, Retry asks
+    # console_library_preparation.py whether it searches again, and the store
+    # learns which accepted requests it holds. Dev's 28,899 + 12 = 28,911,
+    # exact measurement.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28907,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +

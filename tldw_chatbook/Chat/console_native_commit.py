@@ -633,7 +633,6 @@ async def _controller_accept_durable_turn(
     committed_context_epoch: int,
     custody_acceptance_hook: Callable[[], None] | None,
     hook_context: str = "",
-    hook_context_withheld: bool = False,
     _require_mixin_current: Callable[[], None] | None = None,
     _mixin_observation_revision: int | None = None,
     chat_start_authorization: AgentChatStartAuthorization | None = None,

@@ -100,9 +100,9 @@ button is disabled, with its reason, when the original request cannot be
 rebuilt exactly, because a retry rebuilds it from the saved messages. That
 is the case when the send used a response prefill (a pinned one or a one-shot
 `/prefill`), prompt mix-ins, staged Library evidence, an `@file` reference, or
-context a hook added, or when a skill, a chat dictionary or world info changed
-your message on its way out. Discard it and **Resend** your message instead,
-which uses the current settings.
+context a hook added to the request, or when a skill, a chat dictionary or
+world info changed your message on its way out. Discard it and **Resend** your
+message instead, which uses the current settings.
 
 Evidence an **Automatic** Library search found does not disable it. The request
 is rebuilt from the saved messages; in an Automatic Library chat it searches the
