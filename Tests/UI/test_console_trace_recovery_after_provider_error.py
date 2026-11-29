@@ -418,6 +418,45 @@ def select_a_mixin(h, monkeypatch):
     return scope, scope.records[A.record_uuid]
 
 
+def search_automatically(h, *found: str | None) -> list[str]:
+    """Put the chat on Automatic Library, whose searches find ``found`` in turn.
+
+    Returns the queries searched for. A found text is a saved note's, which the
+    app's own evidence capture authorizes.
+    """
+    from Tests.Chat.test_console_automatic_library_preparation import _row
+    from Tests.UI.app_factory import swap_app_aliases
+    from tldw_chatbook.Chat.console_library_policy import (
+        ConsoleAssistantLibraryAccess,
+        ConsoleAutoRetrieve,
+        ConsoleLibraryPolicyCandidate,
+    )
+
+    remaining, queries = list(found), []
+
+    async def search(query, *_args, **_kwargs):
+        queries.append(query)
+        text = remaining.pop(0)
+        if text is None:
+            return {"results": []}
+        note_id = h.database.add_note(title="Colors", content=text)
+        return {"runtime_backend": "local", "results": [_row(text, note_id)]}
+
+    swap_app_aliases(
+        h.controller.app,
+        chachanotes_db=h.database,
+        library_rag_search_service=SimpleNamespace(search=search),
+    )
+    h.store.stage_session_library_policy(
+        h.session.id,
+        ConsoleLibraryPolicyCandidate(
+            auto_retrieve=ConsoleAutoRetrieve.AUTOMATIC,
+            assistant_access=ConsoleAssistantLibraryAccess.BLOCKED,
+        ),
+    )
+    return queries
+
+
 #: What a send can change on its way out, and its mark in the request.
 REQUEST_CHANGES = {
     "mixin": "body A",
@@ -426,6 +465,8 @@ REQUEST_CHANGES = {
     "chat-dictionary": "Name one shade",
     "world-info": "WORLD-INFO",
     "file-reference": "FILE-TEXT",
+    "automatic-mixin": "body A",
+    "automatic-chat-dictionary": "Name one shade",
 }
 
 
@@ -469,7 +510,8 @@ async def test_retry_anyway_is_disabled_when_the_send_changed_its_rows(
     Retry rebuilds the saved rows alone, so it used to resend the turn without
     its mix-ins, skill, chat dictionaries, world info or ``@file``. The button
     is now disabled with its reason, for the never-sent card's Retry response
-    too, which a restart rebuilds the same way.
+    too, which a restart rebuilds the same way. Evidence an Automatic Library
+    search found beside one of them changes nothing.
     """
     from tldw_chatbook.Tools.workspace_file_roots import run_file_sandbox
 
@@ -478,19 +520,24 @@ async def test_retry_anyway_is_disabled_when_the_send_changed_its_rows(
     async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
         posts: list[str] = []
         real_provider_adapter(h, monkeypatch)
+        automatic, how_changed = how.startswith("automatic-"), how
+        if automatic:
+            how_changed = how.removeprefix("automatic-")
+            search_automatically(h, "EVIDENCE", "EVIDENCE")
         # A dictionary or world book applies once the chat has been saved.
-        saved = how in ("chat-dictionary", "world-info")
+        saved = how_changed in ("chat-dictionary", "world-info")
         answer_http(monkeypatch, [200] * saved + [429, 200], posts)
         bodies = record_bodies(monkeypatch)
         if saved:
             await _send(h, "Hello")
             await _until_completed(h)
-        _change_the_request(h, monkeypatch, how)
+        _change_the_request(h, monkeypatch, how_changed)
         await h.pilot.pause(0.3)
         fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
         with run_file_sandbox(tmp_path):
             await unknown_delivery(h, draft)
         assert REQUEST_CHANGES[how] in bodies[-1]
+        assert ("EVIDENCE" in bodies[-1]) is automatic
         sent = len(posts)
 
         retry = h.console.query_one("#console-dispatch-recovery-retry_anyway", Button)
@@ -514,6 +561,43 @@ async def test_retry_anyway_is_disabled_when_the_send_changed_its_rows(
                 "SELECT reconstructability_json FROM console_dispatch_checkpoints"
             ).fetchone()[0]
         assert json.loads(saved_flags)["evidence_reconstructable"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["FIRST-EVIDENCE", None], ids=["found", "no-match"])
+async def test_retry_anyway_searches_an_automatic_library_again(
+    tmp_path, monkeypatch, first
+):
+    """.70 (owner decision 2026-11-29): Automatic evidence never disables Retry.
+
+    The button is enabled whether or not the first search found anything, and
+    pressing it searches the Library again: the request carries what that
+    search finds, and nothing of the first one's.
+    """
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        posts: list[str] = []
+        real_provider_adapter(h, monkeypatch)
+        answer_http(monkeypatch, [429, 200], posts)
+        bodies = record_bodies(monkeypatch)
+        queries = search_automatically(h, first, "SECOND-EVIDENCE")
+        fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
+        await unknown_delivery(h)
+        assert (queries, len(posts)) == ([DRAFT], 1)
+        assert bodies[0].count("FIRST-EVIDENCE") == (first is not None)
+
+        retry = h.console.query_one("#console-dispatch-recovery-retry_anyway", Button)
+        assert retry.display and not retry.disabled, visible_text(h)
+        assert CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON not in str(retry.tooltip)
+        retry.focus()
+        await h.pilot.pause(0.2)
+        await h.pilot.press("enter")
+        await _until_completed(h)
+
+        assert (queries, len(posts)) == ([DRAFT] * 2, 2)
+        assert bodies[1].count("SECOND-EVIDENCE") == 1
+        assert "FIRST-EVIDENCE" not in bodies[1]
+        assert bodies[1].count(DRAFT) == bodies[0].count(DRAFT)
+        assert _assistant_texts(h) == [HTTP_REPLY]
 
 
 @pytest.mark.asyncio

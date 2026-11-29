@@ -377,6 +377,7 @@ async def test_queued_settlement_failure_hydrates_exact_fence_before_return(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_automatic_accepted_restart_retry_requeries_durable_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

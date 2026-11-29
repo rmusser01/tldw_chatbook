@@ -177,19 +177,22 @@ def send_reconstructability(
 ) -> ConsoleDispatchReconstructability:
     """Say what Retry can rebuild of one accepted send (TASK-33621.70).
 
-    A Retry of an accepted or interrupted send replays the saved rows alone.
-    Anything the send changed on the way to the provider is lost, so it makes
-    the request unreconstructable: prompt mix-ins, a skill, chat dictionaries,
-    world info, Library evidence (staged, or found by Automatic search) and
-    hook context. So does an ``@file`` reference: the chat's live row keeps the
-    typed text, and only the request and the saved row hold the file. A frozen
-    "nothing staged" decision adds nothing.
+    A Retry of an accepted or interrupted send rebuilds it from the saved rows.
+    Anything else the send changed on the way to the provider is lost, so it
+    makes the request unreconstructable: prompt mix-ins, a skill, chat
+    dictionaries, world info, staged Library evidence and hook context. So does
+    an ``@file`` reference: the chat's live row keeps the typed text, and only
+    the request and the saved row hold the file. A frozen "nothing staged"
+    decision adds nothing. Evidence an Automatic search found does not count
+    either: the Retry searches the Library again, so its evidence may differ
+    (owner decision 2026-11-29), and ``saved_messages`` already carries it.
 
     Args:
         preparation: The accepted turn's preparation.
         echoed_user: The turn's user row as the chat shows it.
         sent_messages: The request rows as accepted for dispatch.
-        saved_messages: The saved rows those were built from.
+        saved_messages: The saved rows those were built from, with the
+            evidence this send's Automatic Library search found, if any.
         skill_bindings: Skills bound to the turn.
         mixins: The turn's prompt mix-ins.
         prepared: The prepared send, whose ``staged_evidence`` is its carried
@@ -235,6 +238,9 @@ class ConsoleDispatchCheckpoint:
     reconstructability: ConsoleDispatchReconstructability
     agent_chat_start_attempt_id: str | None = None
     mixin_snapshot_schema_version: int | None = None
+    #: "Send once without Library" in a temporary chat, whose checkpoint lives
+    #: in memory only. A saved turn's ``library_preparation`` record says it.
+    library_bypassed: bool = False
 
 
 @dataclass(frozen=True, slots=True)

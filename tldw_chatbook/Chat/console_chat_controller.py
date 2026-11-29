@@ -11098,16 +11098,30 @@ class ConsoleChatController:
             provider_messages = await self._apply_world_info(
                 provider_messages, session.id, turn_context
             )
+            evidence_instructions = (
+                CONSOLE_CITATION_INSTRUCTIONS
+                if citation_repair_contract is not None
+                and not citation_repair_contract.require_markers
+                else ()
+            )
             if citation_context and has_exact_citation_context:
                 provider_messages = self._prepend_evidence_context(
                     provider_messages,
                     citation_context,
-                    instructions=(
-                        CONSOLE_CITATION_INSTRUCTIONS
-                        if citation_repair_contract is not None
-                        and not citation_repair_contract.require_markers
-                        else ()
-                    ),
+                    instructions=evidence_instructions,
+                )
+            # TASK-33621.70: what Retry rebuilds. Automatic evidence is set
+            # aside on both sides of its check: Retry searches again.
+            retry_messages = list(trace_source_messages)
+            if (
+                citation_context
+                and preparation_outcome is not None
+                and preparation_outcome.evidence_bundle is not None
+            ):
+                retry_messages = self._prepend_evidence_context(
+                    retry_messages,
+                    citation_context,
+                    instructions=evidence_instructions,
                 )
             # TASK-33621.8: name only a retrieval event this turn wrote; the
             # staged (frozen) and prepared-bundle routes write none.
@@ -11375,6 +11389,7 @@ class ConsoleChatController:
                 resolution=resolution,
                 provider_messages=provider_messages,
                 trace_source_messages=trace_source_messages,
+                retry_messages=retry_messages,
                 prefill=prefill,
                 prefill_from_one_shot=prefill_from_one_shot,
                 one_shot_prefill_revision=one_shot_prefill_revision,
@@ -11567,7 +11582,7 @@ class ConsoleChatController:
                         preparation=preparation,
                         echoed_user=echoed_user,
                         sent_messages=provider_messages,
-                        saved_messages=trace_source_messages,
+                        saved_messages=retry_messages,
                         skill_bindings=skill_bindings,
                         mixins=turn_context.prompt_mixins.items,
                         prepared=prepared_continuation,
@@ -11575,6 +11590,7 @@ class ConsoleChatController:
                         hook_owner=hook_owner,
                     ),
                     runtime_active=True,
+                    library_bypassed=preparation.one_shot_bypass,
                 )
             if preparation is not None and not self._transition_preparation(
                 preparation.preparation_id,
@@ -12544,6 +12560,7 @@ class ConsoleChatController:
         resolution: ConsoleProviderResolution,
         provider_messages: list[dict[str, Any]],
         trace_source_messages: tuple[dict[str, Any], ...],
+        retry_messages: list[dict[str, Any]],
         prefill: str | None,
         prefill_from_one_shot: bool,
         one_shot_prefill_revision: int | None,
@@ -12565,7 +12582,7 @@ class ConsoleChatController:
         """Commit one durable owner, then enter its idempotent effect chain."""
         from .console_native_commit import _controller_accept_durable_turn
 
-        return await _controller_accept_durable_turn(self, session=session, preparation=preparation, preparation_outcome=preparation_outcome, prepared_continuation=prepared_continuation, echoed_user=echoed_user, staged_title=staged_title, staged_attachments=staged_attachments, resolution=resolution, provider_messages=provider_messages, trace_source_messages=trace_source_messages, prefill=prefill, prefill_from_one_shot=prefill_from_one_shot, one_shot_prefill_revision=one_shot_prefill_revision, skill_bindings=skill_bindings, skill_bundle_block=skill_bundle_block, citation_repair_contract=citation_repair_contract, terminal_citation_finalizer=terminal_citation_finalizer, turn_context=turn_context, origin=origin, queue_entry_id=queue_entry_id, committed_context_epoch=committed_context_epoch, custody_acceptance_hook=custody_acceptance_hook, hook_context=hook_context, hook_context_withheld=hook_context_withheld, chat_start_authorization=chat_start_authorization, _require_mixin_current=_require_mixin_current, _mixin_observation_revision=_mixin_observation_revision)
+        return await _controller_accept_durable_turn(self, session=session, preparation=preparation, preparation_outcome=preparation_outcome, prepared_continuation=prepared_continuation, echoed_user=echoed_user, staged_title=staged_title, staged_attachments=staged_attachments, resolution=resolution, provider_messages=provider_messages, trace_source_messages=trace_source_messages, retry_messages=retry_messages, prefill=prefill, prefill_from_one_shot=prefill_from_one_shot, one_shot_prefill_revision=one_shot_prefill_revision, skill_bindings=skill_bindings, skill_bundle_block=skill_bundle_block, citation_repair_contract=citation_repair_contract, terminal_citation_finalizer=terminal_citation_finalizer, turn_context=turn_context, origin=origin, queue_entry_id=queue_entry_id, committed_context_epoch=committed_context_epoch, custody_acceptance_hook=custody_acceptance_hook, hook_context=hook_context, hook_context_withheld=hook_context_withheld, chat_start_authorization=chat_start_authorization, _require_mixin_current=_require_mixin_current, _mixin_observation_revision=_mixin_observation_revision)
 
     def _postcommit_stopped_by_close(
         self,
@@ -13661,7 +13678,13 @@ class ConsoleChatController:
             annotate_ids=True,
             turn_context=turn_context,
         )
-        if authority.policy.auto_retrieve is ConsoleAutoRetrieve.AUTOMATIC:
+        from .console_library_preparation import sent_once_without_library
+
+        if (
+            authority.policy.auto_retrieve is ConsoleAutoRetrieve.AUTOMATIC
+            # TASK-33621.83: "Send once without Library" holds for its Retry.
+            and not await sent_once_without_library(self, session_id, recovery)
+        ):
             user = self.store.get_message(checkpoint.user_message_id)
             request = LibraryRagSearchRequest(
                 query=user.content,

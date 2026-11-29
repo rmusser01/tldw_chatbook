@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -15,11 +16,14 @@ import pytest
 
 from Tests.Chat.console_close_helpers import close_controller_session
 from Tests.Chat.test_console_automatic_library_preparation import (
+    ConsoleChatStore as _AutomaticStore,
     _PolicyCoordinator,
+    _RagService,
     _StreamingFence,
     _capture_staged_evidence,
     _real_retrieval_controller_for_launch,
     _retrieval_evidence_owner,
+    _row,
     _staged_evidence_launch,
 )
 from Tests.Chat.test_console_durable_turn_acceptance import (
@@ -27,10 +31,12 @@ from Tests.Chat.test_console_durable_turn_acceptance import (
     _context,
     _ready_store,
 )
+from Tests.Chat.test_console_dispatch_recovery import _restored_store
 from Tests.Chat.test_console_first_send_atomicity import _controller
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_DISPATCH_UNREADABLE_REASON,
     ConsoleMessageRole,
     ConsoleRunState,
     ConsoleRunStatus,
@@ -461,7 +467,15 @@ async def test_explicit_frozen_evidence_makes_checkpoint_unreconstructable(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "added", ["plain", "hook-context", "hook-rows", "hook-handoff", "file-reference"]
+    "added",
+    [
+        "plain",
+        "hook-context",
+        "hook-rows",
+        "hook-handoff",
+        "file-reference",
+        "live-evidence",
+    ],
 )
 @pytest.mark.parametrize("ephemeral", [False, True], ids=["durable", "temporary"])
 async def test_frozen_nothing_staged_keeps_checkpoint_reconstructable(
@@ -480,7 +494,9 @@ async def test_frozen_nothing_staged_keeps_checkpoint_reconstructable(
     another matter: the rebuild drops its context and its rows, and the rows a
     pending handoff still holds are claimed only once the turn is accepted. So
     is an ``@file``: the chat's live row keeps the typed text, which the
-    rebuild reads. Such a send stays unreconstructable on both.
+    rebuild reads. And so is evidence read live at dispatch (a queued prompt's):
+    it has no lease, but it is in the rows. Such a send stays unreconstructable
+    on both.
     """
     state: dict[str, object] = {"launch": None, "released": []}
     retrieval = _real_retrieval_controller_for_launch(state)
@@ -547,6 +563,14 @@ async def test_frozen_nothing_staged_keeps_checkpoint_reconstructable(
         ("_apply_world_info", own_hooks),
     ):
         monkeypatch.setattr(ConsoleChatController, name, seam)
+    if added == "live-evidence":
+        live = AsyncMock(return_value=("LIVE-EVIDENCE", None, None, None))
+        monkeypatch.setattr(
+            ConsoleChatController,
+            "_snapshot_staged_evidence",
+            lambda self: (False, None, None),
+        )
+        monkeypatch.setattr(ConsoleChatController, "_capture_rag_context", live)
     draft = "no evidence"
     if added == "file-reference":
         (tmp_path / "notes.txt").write_text("FILE-TEXT")
@@ -557,6 +581,136 @@ async def test_frozen_nothing_staged_keeps_checkpoint_reconstructable(
 
     assert result.accepted is True
     assert captured == [added == "plain"]
+    assert ("LIVE-EVIDENCE" in str(gateway.messages)) is (added == "live-evidence")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "where,first_send",
+    [
+        (where, first_send)
+        for where in ("same-session", "restarted", "temporary")
+        for first_send in ("evidence", "zero-matches", "without-library")
+    ]
+    # A temporary chat holds its choice in memory, so it has no unreadable one.
+    + [("same-session", "unreadable-choice"), ("restarted", "unreadable-choice")]
+    + [("same-session", "evidence-after-another-turn-without-library")],
+)
+async def test_retry_anyway_follows_the_turns_automatic_library_choice(
+    tmp_path, owned_durable_controllers, where, first_send
+) -> None:
+    """Retry anyway of an Automatic Library send (owner decision 2026-11-29).
+
+    It stays enabled and searches again under a new attempt, so its evidence
+    may differ: the first search's evidence is in the first request only, and
+    a send that matched nothing can find a newer document. A message sent with
+    "Send once without Library" is never searched for (TASK-33621.83), nor is
+    one whose recorded choice cannot be read.
+    """
+    db = CharactersRAGDB(tmp_path / "automatic-retry.sqlite", "task33621-83")
+    policy = _PolicyCoordinator(ConsoleAutoRetrieve.AUTOMATIC)
+    store = _AutomaticStore(persistence=ChatPersistenceService(db))
+    store.library_policy_coordinator = policy
+    session = store.create_session(
+        session_id="session-1", ephemeral=where == "temporary"
+    )
+    session_id = session.id
+    requests: list[str] = []
+    attempts: list[str] = []
+
+    async def deliver(_resolution, messages, **_kwargs):
+        requests.append(json.dumps(messages))
+        owner = store.dispatch_recovery_for_session(session_id)
+        attempts.append(owner.checkpoint.attempt_id)
+        if failures and "tell me" in requests[-1]:
+            raise failures.pop()
+        yield "ok"
+
+    failures = [ConsoleDispatchSettlementError("settlement failed")]
+    service = _RagService({"results": []})
+    found = first_send.startswith("evidence")
+
+    def controller_for(owner):
+        gateway = _StreamingFence()
+        gateway.stream_chat = deliver
+        controller = ConsoleChatController(
+            store=owner,
+            provider_gateway=gateway,
+            provider="llama_cpp",
+            model="test-model",
+            agent_runtime_enabled=False,
+        )
+        controller.app = SimpleNamespace(library_rag_search_service=service)
+        owned_durable_controllers(db, controller)
+        return controller
+
+    controller = controller_for(store)
+
+    async def send_without_library(draft: str) -> None:
+        service.error = RuntimeError("search failed")
+        await controller.submit_draft(draft, session_id=session.id)
+        assert requests == []
+        paused = store.preparation_for_session(session.id)
+        await controller.bypass_library_preparation(paused.preparation_id)
+
+    if first_send == "evidence-after-another-turn-without-library":
+        await send_without_library("hello")
+        for seen in (requests, attempts, service.calls):
+            seen.clear()
+    service.error = None
+    if found:
+        service.result = {"results": [_row("FIRST-EVIDENCE")]}
+    with contextlib.suppress(ConsoleDispatchSettlementError):
+        if first_send == "without-library":
+            await send_without_library("tell me")
+        else:
+            await controller.submit_draft("tell me", session_id=session.id)
+    assert len(requests) == len(service.calls) == 1
+    assert ("FIRST-EVIDENCE" in requests[0]) is found
+    if where == "temporary":  # a saved chat's failed settlement marks it itself
+        store.mark_dispatch_recovery_needed(
+            session.id,
+            store.dispatch_recovery_for_session(session.id).assistant_message_id,
+        )
+    service.error, service.result = None, {"results": [_row("SECOND-EVIDENCE")]}
+    if where == "restarted":
+        store, session_id = _restored_store(db, session.persisted_conversation_id)
+        saved = replace(
+            session.library_policy_holder.snapshot, policy_revision=1, source="durable"
+        )
+        policy.capture_for_execution = AsyncMock(return_value=saved)
+        store.library_policy_coordinator = policy
+        restored = next(row for row in store.sessions() if row.id == session_id)
+        restored.library_policy_holder.snapshot = saved
+        controller = controller_for(store)
+    if first_send == "unreadable-choice":
+        with db.transaction() as cursor:
+            cursor.execute("UPDATE message_trajectory_metadata SET payload_json = '{}'")
+    recovery = store.dispatch_recovery_for_presentation(session_id)
+    assert (recovery.actions[0].label, recovery.actions[0].enabled) == (
+        "Retry anyway",
+        True,
+    )
+
+    result = await controller.retry_dispatch_recovery(session_id)
+
+    if first_send == "unreadable-choice":
+        assert (result.accepted, result.visible_copy) == (
+            False,
+            CONSOLE_DISPATCH_UNREADABLE_REASON,
+        )
+        assert len(requests) == len(service.calls) == 1
+        return
+    assert result.accepted, result.visible_copy
+    assert len(requests) == len(set(attempts)) == 2
+    if first_send == "without-library":
+        assert len(service.calls) == 1
+        assert requests[1] == requests[0]
+        return
+    assert len(service.calls) == 2
+    assert requests[1].count("SECOND-EVIDENCE") == 1
+    assert "FIRST-EVIDENCE" not in requests[1]
+    assert store.messages_for_session(session_id)[-1].content == "ok"
 
 
 @pytest.mark.asyncio

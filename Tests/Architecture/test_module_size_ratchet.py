@@ -378,7 +378,12 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-33621.70: 28,881 -> 28,875 (-6), exact measurement. What
     # Retry can rebuild or resume moved to console_dispatch_checkpoint.py and
     # console_predispatch_block.py.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28889,
+    # 2026-11-29, TASK-33621.70/.83 (owner rule 2026-10-04: raise by the
+    # change's own lines): 28,875 -> 28,898 (+23), exact measurement. An
+    # Automatic Library send sets its evidence aside for the Retry gate at both
+    # acceptance sites, and Retry asks console_library_preparation.py whether
+    # the turn was sent without the Library before it searches again.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28912,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -431,7 +436,9 @@ _BUDGETS: dict[str, int] = {
     # own lines): 22251 -> 22260 (+9), exact measurement. The recovery card and
     # the claim both offer Retry while the accepted request is still held
     # (console_predispatch_block.current_offer), under the store's lock.
-    "tldw_chatbook/Chat/console_chat_store.py": 22265,
+    # 2026-11-29, TASK-33621.83: 22260 -> 22262 (+2), exact measurement. A
+    # temporary chat's recovery keeps "Send once without Library".
+    "tldw_chatbook/Chat/console_chat_store.py": 22267,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).

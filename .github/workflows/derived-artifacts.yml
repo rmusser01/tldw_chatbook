@@ -1215,7 +1215,7 @@ jobs:
     # Tests/CI/test_console_p0_regression_gate.py pins where each one runs.
     # Two exceptions: the restore step runs one bootstrap_profile file, the
     # traced actions file (TASK-42560, round 27), and the sandboxed step its
-    # last four targets (TASK-33621.6, round 29). Each is last in its single
+    # last five targets (TASK-33621.6, round 29). Each is last in its single
     # invocation, so no sandboxed target may follow it there.
     #
     # Historical combined budget: setup ~1 min (checkout 20 s, python 3 s, install 19 s
@@ -1312,7 +1312,8 @@ jobs:
       # ubuntu:24.04 (4 CPUs, python 3.12.3), 710 passed in 570.6 s. Completed
       # CI runs took 1.40-1.46x such a container, so about 13-14 min a job with
       # setup. The round 2 review fixes added six mounted tests to that file
-      # and six quick parameters to a node.
+      # and six quick parameters to a node; the Automatic Library round
+      # (TASK-33621.70/.83) four mounted tests and fourteen quick ones.
       - name: Run the sandboxed Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'sandboxed' }}
         run: |
@@ -1351,6 +1352,7 @@ jobs:
             Tests/DB/test_console_prompt_mixins.py::test_a_redispatched_attempt_keeps_its_first_trace_call \
             Tests/Chat/test_console_durable_turn_fix_round1.py::test_explicit_frozen_evidence_makes_checkpoint_unreconstructable \
             Tests/Chat/test_console_durable_turn_fix_round1.py::test_frozen_nothing_staged_keeps_checkpoint_reconstructable \
+            Tests/Chat/test_console_durable_turn_fix_round1.py::test_retry_anyway_follows_the_turns_automatic_library_choice \
             Tests/UI/test_console_trace_recovery_after_provider_error.py \
             --timeout=180 \
             --tb=short

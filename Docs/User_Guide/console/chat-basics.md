@@ -97,19 +97,25 @@ duplicate request because the previous delivery cannot be confirmed. (If the
 request was accepted but never sent, the card reads **Response accepted;
 waiting for dispatch.** and offers **Retry response** instead.) The retry
 button is disabled, with its reason, when the original request cannot be
-rebuilt exactly, because a retry rebuilds it from the saved messages alone. That
+rebuilt exactly, because a retry rebuilds it from the saved messages. That
 is the case when the send used a response prefill (a pinned one or a one-shot
-`/prefill`), prompt mix-ins, Library evidence (staged, or found by Automatic
-Library search), an `@file` reference, or context a hook added, or when a skill,
-a chat dictionary or world info changed your message on its way out. Discard it
-and **Resend** your message instead, which uses the current settings. **Retry
-response** stays enabled for any of these while Chatbook still holds the accepted
-request: until you close the chat or restart, it sends exactly that. If Chatbook
-cannot check how the message was sent, the retry says so and sends nothing; try
-it again. A retry that
-rebuilds the request is also refused, with a message, if the provider is not
-ready, the provider destination or the chat's Library access changed since the
-send, or the Automatic Library search it repeats fails. A retry streams
+`/prefill`), prompt mix-ins, staged Library evidence, an `@file` reference, or
+context a hook added, or when a skill, a chat dictionary or world info changed
+your message on its way out. Discard it and **Resend** your message instead,
+which uses the current settings.
+
+In a chat whose Library is on **Automatic**, the retry button stays enabled. The
+request is rebuilt from the saved messages and the Library is searched again, so
+the evidence may differ from the first request's. A message you sent with
+**Send once without Library** is never searched for on a retry.
+
+While Chatbook still holds a request that was accepted but never sent (until you
+close the chat or restart), **Retry response** stays enabled for any of these
+and sends exactly that request, without a new search. If Chatbook cannot check
+how the message was sent, the retry says so and sends nothing; try it again. A
+retry that rebuilds the request is also refused, with a message, if the provider
+is not ready, the provider destination or the chat's Library access changed since
+the send, or the Automatic Library search it repeats fails. A retry streams
 the reply into the same pending response. Pressing **Retry anyway** or
 **Discard** disables both buttons at once and shows "Retrying…" (or
 "Discarding…") until the outcome arrives. **Discard** keeps your user message

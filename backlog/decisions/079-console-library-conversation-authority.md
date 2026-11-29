@@ -226,6 +226,14 @@ query or source identity and owns the persistent sent-turn disclosure. A
 cancelled preparation persists neither the transient echo nor the sidecar. The
 one-shot bypass never changes future policy.
 
+**Clarified (owner decision 2026-11-29 UTC; TASK-33621.70, TASK-33621.83):**
+evidence found by Automatic retrieval is not a transient input in the sense
+above. It alone never makes Retry unavailable: a Retry that rebuilds the request
+searches again under its new attempt, so its evidence may differ. A one-shot
+bypass holds for its own turn's Retry, which does not search. Retry reads the
+choice from the turn's sidecar event (a temporary chat's in-memory checkpoint
+holds it) and sends nothing when the event cannot be read.
+
 Sidecar contributions participate through an insert-only
 `ConsoleTransactionWriter`, not a raw `sqlite3.Cursor`. The writer additionally
 supplies `next_trajectory_sequence() -> int`, bound internally to the accepted

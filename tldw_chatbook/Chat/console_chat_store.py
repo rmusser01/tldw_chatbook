@@ -3606,6 +3606,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         resolved_destination: ConsoleResolvedDestination,
         reconstructability: ConsoleDispatchReconstructability,
         runtime_active: bool = False,
+        library_bypassed: bool = False,
     ) -> ConsoleDispatchRecoveryState:
         """Install the no-SQL analogue of one accepted dispatch checkpoint."""
 
@@ -3638,6 +3639,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             frozen_authority=frozen_authority,
             resolved_destination=resolved_destination,
             reconstructability=reconstructability,
+            library_bypassed=library_bypassed,
         )
         recovery = console_dispatch_recovery_from_checkpoint(
             checkpoint,

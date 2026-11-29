@@ -875,6 +875,8 @@ def _restored_store(
                 if row.get("parent_message_id") is not None
                 else None
             ),
+            # As the app reopens a chat: the reply's mix-in attempt marker.
+            metadata=MessageMetadata.from_json(row.get("metadata_json")),
         )
         for row in rows
     ]
