@@ -977,9 +977,17 @@ def changed_paths(base: str, head: str) -> list[tuple[str, str]]:
     return list(zip(fields[::2], fields[1::2], strict=True))
 
 
+# A YAML anchor (`&name`), alias (`*name`) or merge key (`<<:`) as a node,
+# outside a comment: a line in one job can then change another, so a hunk
+# cannot be placed by indentation, and edited_jobs fails safe (review M2).
+YAML_REFERENCE = re.compile(r"(?:^\s*(?:-\s+)?|:\s+|[\[,{]\s*)[&*][^\s,\[\]{}]+|<<\s*:")
+
+
 def _jobs_by_line(lines: list[str]) -> list[str]:
-    """The job each line of a workflow belongs to, as `_lanes` splits the file:
-    the last two-space-indented key under `jobs:`, or "" outside the jobs."""
+    """The job each line of a workflow belongs to: the last two-space-indented
+    key under the top-level `jobs:`, or "" outside it. Unlike `_lanes`, which
+    splits the file at every two-space key (the children of `on:` too), it
+    names a job only once `jobs:` opens."""
     owners: list[str] = []
     job, in_jobs = "", False
     for line in lines:
@@ -996,7 +1004,8 @@ def _jobs_by_line(lines: list[str]) -> list[str]:
 def edited_jobs(base: str, head: str, path: str = LANE_WORKFLOW) -> set[str]:
     """The jobs of the workflow at `path` whose lines the change adds, removes
     or rewrites: each side of every `-U0` hunk is read in its own version of the
-    file. Raises when either version or the diff cannot be read."""
+    file. Raises when either version or the diff cannot be read, or when either
+    version uses YAML anchors, aliases or merge keys."""
     # A hook's GIT_DIR would point at another repository (see `tracked`).
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
@@ -1006,9 +1015,12 @@ def edited_jobs(base: str, head: str, path: str = LANE_WORKFLOW) -> set[str]:
         ).stdout.decode("utf-8")
 
     # Split on "\n" only, as git numbers lines (splitlines also breaks on \x85).
-    sides = [
-        _jobs_by_line(git("show", f"{ref}:{path}").split("\n")) for ref in (base, head)
-    ]
+    texts = [git("show", f"{ref}:{path}").split("\n") for ref in (base, head)]
+    for lines in texts:
+        for line in lines:
+            if not line.lstrip().startswith("#") and YAML_REFERENCE.search(line):
+                raise ValueError(f"YAML anchor, alias or merge key: {line.strip()}")
+    sides = [_jobs_by_line(lines) for lines in texts]
     diff = git(
         "diff", "--no-ext-diff", "--no-color", "--no-renames", "-U0", base, head, "--", path
     )

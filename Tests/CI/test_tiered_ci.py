@@ -2638,3 +2638,33 @@ def test_broad_warnings_are_capped_and_escaped():
     assert len(lines) == policy.BROAD_NOTES + 1
     assert lines[0].endswith("::Odd 100%25%0Aname")
     assert lines[-1].endswith("::... and 2 more broad inputs (see the CI tier summary)")
+
+
+def test_yaml_anchors_in_either_version_run_the_ui_lane(lane_repo):
+    """Review M2: an alias in one job can change another, so a hunk cannot be
+    placed by indentation; either side using one runs the lane."""
+    base, anchored = lane_repo(
+        "      - run: python scripts/check.py\n",
+        "      - &check\n        run: python scripts/check.py\n",
+    )
+    edit = [("M", policy.LANE_WORKFLOW)]
+    decided, reason = policy.ui_lane(edit, base, anchored)
+    assert decided and reason.startswith("UI change detection failed (ValueError: YAML")
+    # The anchor only on the old side: removing it is no safer.
+    subprocess.run(["git", "checkout", "-q", anchored], check=True)
+    path = Path(policy.LANE_WORKFLOW)
+    path.write_text(_LANES_YAML.replace("check.py", "check2.py"))
+    subprocess.run(["git", "commit", "-qam", "drop the anchor"], check=True)
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    assert policy.ui_lane(edit, anchored, head)[0] is True
+    # Shell text that looks like one is not: `2>&1`, `&&`, a glob.
+    for line in ("cmd 2>&1 && echo ok", "ls Tests/*.py", "${{ a && b }}"):
+        assert not policy.YAML_REFERENCE.search(f"        run: {line}"), line
+    for line in ("x: &base", "  <<: *base", "  - *step", "  steps: [*s]"):
+        assert policy.YAML_REFERENCE.search(line), line
+    workflow_lines = (ROOT / policy.LANE_WORKFLOW).read_text().split("\n")
+    assert not [
+        line
+        for line in workflow_lines
+        if not line.lstrip().startswith("#") and policy.YAML_REFERENCE.search(line)
+    ], "the real workflow uses none, so its edits are located exactly"
