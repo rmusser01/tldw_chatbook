@@ -1,15 +1,18 @@
 # Development, nightly and release CI (TASK-41564 / ADR-366)
 
 This policy is **active**: the owner set `CI_TIERED_ENABLED=true` on 2026-11-23
-(TASK-42521). Unset it to restore broad dev PR gating. Execution uses GitHub-hosted
+(TASK-42521). Since 2026-11-29 (TASK-43230) a dev PR never runs the full lane
+set; it runs the UI Fast Lane on top of its sanity checks when it changes UI
+source. Unset the variable to restore broad dev PR gating. Execution uses GitHub-hosted
 runners. The owner canceled the entire self-hosted CI effort and benchmark on
 2026-11-17.
 
 | Event | Checks | Blocking result |
 | --- | --- | --- |
 | PR into dev, opt-in unset | Existing artifact preflight and broad PR regression census | Existing Derived artifacts context |
-| PR into dev, opt-in true | Preflight, CI contracts, core smoke, the PR's changed test files with a capped sample of their importers, and smoke nodes for changed Chat/UI/Widgets/Notes/CSS sources | Same context, fail-closed |
-| Dev PR matching a broad rule under "Selection and failure behavior" below, or labelled `ci:full` | Existing broad census; no test command removed | Same context |
+| PR into dev, opt-in true | Preflight, CI contracts, core smoke, the PR's changed test files with a capped sample of their importers, and smoke nodes for changed Chat/UI/Widgets/Notes/CSS sources; never the full lanes. A change that used to force the full run is a `broad input` note | Same context, fail-closed |
+| PR into dev that changes UI source (`tldw_chatbook/UI/`, `Widgets/`, `css/`) or edits the `ui-fast-lane` job | The above plus the UI Fast Lane (all census shards) | Same context; the UI lane must pass |
+| Dev PR labelled `ci:full` | Existing broad census; no test command removed | Same context |
 | Protected dev push, opt-in true | Preflight, CI contracts and core smoke on the merged tree | Push result; does not rerun every PR matrix |
 | Nightly, changed dev | Existing broad census, all smoke selections, Library shell matrix and Backup_Recovery owner suites | Nightly regression **workflow conclusion**, including Library shell |
 | PR into main | Broad regression, comprehensive core/UI suite, native lease contracts, package build and installed-distribution checks | Stable Derived context and release-only qualification verdict |
@@ -29,8 +32,9 @@ all transitive effects of a changed module. Most coverage is intentionally night
 
 `scripts/ci/tier_policy.py` is the single selector; ADR-366 and its amendments
 hold the full rule. It compares the PR base SHA to the tested merge SHA with
-`git diff --no-renames --name-status -z`. A dev PR keeps the broad run when it
-changes:
+`git diff --no-renames --name-status -z`. A dev PR never selects the broad run
+(TASK-43230). It used to, and now records a `broad input: <reason>` note, when
+it changes:
 
 - CI, build or pytest configuration: `.github/`, `scripts/ci/`, `packages/`,
   `pyproject.toml`, `requirements*.txt`, and `conftest.py` or `pytest.ini` at any
@@ -48,8 +52,14 @@ changes:
 - a test module, helper or data file with a dependent that a PR lane (or a push or
   nightly job) runs but the light job cannot (heavy, deselected, split or
   push-only), when nothing laned of it runs after the caps;
-- a removed or moved application file, or a type-changed or unmerged path;
-- or when it carries `ci:full`.
+- a removed or moved application file, or a type-changed or unmerged path.
+
+The plan still runs what the light job can of such a change: its subsystem's
+smoke nodes (for a removed module too), the PR's own changed test files the
+light job can run, and the samples of their dependents. An own test file the
+light job cannot run (no lane runs it whole, a lane deselects or splits it, or
+only push or nightly jobs run it) is noted and not run. Only `ci:full` selects
+the broad run on a dev PR.
 
 Everything else runs light:
 - preflight, `Tests/CI`, the smoke set and a touched subsystem's smoke nodes;
@@ -69,13 +79,24 @@ Everything else runs light:
 Docs and backlog changes run preflight and smoke only. The nightly and release
 runs are the broad gates.
 
-A malformed range fails preflight. Empty diffs select broad. Missing selected
-tests, missing outputs, skipped expected jobs and cancellations cannot turn the
-required aggregate green. No required workflow uses path filters. Required
+The UI Fast Lane runs on a dev PR when preflight's `ui` output is `true`: the
+PR changes a file under `UI_SOURCE_PREFIXES` in `tier_policy.py`, or a line
+inside the `ui-fast-lane` job of `derived-artifacts.yml` (located from the
+`-U0` diff hunks, each side in its own version of the file). `Tests/UI`, the
+census and its scripts do not trigger it on their own. An empty change range,
+or anything the detection cannot read, runs the lane. Superseded PR runs are
+cancelled by `merge-queue.yml`'s `cancel-superseded` job, not by a concurrency
+group, so the queue's approving tick is never cut off.
+
+A malformed range fails preflight. An empty diff runs smoke and the UI lane.
+Missing selected tests, missing or inconsistent outputs (`ui` included),
+skipped expected jobs and cancellations cannot turn the required aggregate
+green; a lane the tier skips may be skipped. No required workflow uses path filters. Required
 preflight executes the pinned Ruff F gate and debt ratchet; the standalone lint
 workflow remains available.
 
-For semantic high-risk changes whose filenames do not reveal their effect,
+For a CI, harness or schema change that should prove itself on the full run,
+and for semantic high-risk changes whose filenames do not reveal their effect,
 apply `ci:full` before the next push or reopen the PR after applying it. The label
 forces broad coverage when the next normal PR event runs; applying a label alone
 does not start another run. Do not dispatch a gate to satisfy PR protection.
