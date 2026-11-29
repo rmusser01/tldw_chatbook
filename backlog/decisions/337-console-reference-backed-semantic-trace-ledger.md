@@ -1323,8 +1323,117 @@ The reply that answered the turn still passes its own proof, and the other rules
 of the transition (range, order, values, tool history, surface replacement,
 foreign calls) are unchanged. Historical calls and heads stay as they were. A
 re-dispatched attempt's `trace_call_id` is ADR-286's (Operational replacement
-proof). The trace records no explicit re-dispatch: TASK-33621.181 replaces the
-inference with a record.
+proof). The trace recorded no explicit re-dispatch then; TASK-33621.181's record
+(amendment 2026-11-29, point 2) replaces the inference.
+
+### Amendment recorded 2026-11-29 (owner-approved): a Retry is traced as a new run of its turn (TASK-42555, TASK-33621.171, TASK-33621.181)
+
+The owner decided on 2026-11-26 for a Retry of a failed turn, "Trace as a new run
+(Recommended)": "New ADR-337 amendment: the Retry is traced as a new run of the
+same turn. The next message's checks count the turn's failed runs plus the Retry
+run as one set. A Retry's first call may drop the failed run's own tool rows,
+bounded like the fallback rewrite. Built after #3717 merges, reusing its retry
+record (TASK-33621.181)." On 2026-11-21 the owner decided for **Retry anyway**:
+"record the retry. While Capture is on, Retry anyway reserves and records its own
+trace call like any other send. The killed call it replaces is closed as abandoned
+or unknown." On 2026-11-28 the owner decided to build it right after #3717
+("Merge, build .171 next (Recommended)"). On 2026-11-29 the owner approved this
+text ("Approve (Recommended)"), told of three points beyond the earlier words: the
+one set is implemented by re-recording the turn under the Retry's run, with the
+set proved on the rows removed (points 4 and 5); a user's Retry goes ahead over a
+delivery that stays unknown, and Regenerate and Continue work afterwards (point
+8); an unchanged Kimi Retry appends nothing (point 4). The owner decided the same
+day that a shape the trace cannot record is refused ("Refuse with the copy
+(Recommended)", point 9). This supersedes "Retry ... is unchanged" in the
+2026-11-26 amendment; Impersonate and citation repair stay Capture Off.
+
+1. **Which Retries.** Retry of a failed reply (also from Resend and the queue),
+   Retry anyway, and a Retry response that rebuilds its request. Each freezes the
+   Capture-On request an action does (2026-11-26, points 1 and 2): the chat's
+   policy now, the saved rows read before any transform, its mix-ins composed.
+   Under Capture Off it sends as before. A Retry response that resumes a request
+   the app still holds, and the trace card's Retry, are the send's own calls, as
+   before. A Retry uses up the one-time next-send choice it honours.
+
+2. **The record.** The reservation that re-dispatches a turn writes a
+   `turn_boundary` event with the turn's id directly before its `call_boundary`,
+   in the same transaction, when the turn already holds a call under the owner. A
+   Retry's first call re-dispatches; so does the first call of the run the trace
+   card's Retry starts. No other call does. The record is content-free, adds no
+   schema, and replaces the inference of the 2026-11-28 amendment: the mix-in
+   binding, its reader and the rule for a trace card's Retry recognise a
+   re-dispatch by it (ADR-286, Operational replacement proof).
+
+3. **The call.** The first call is the turn's first call of a new run: RETRY on
+   the plain path, AGENT_FIRST naming RETRY on the agent path. It belongs to the
+   saved user the reply answers; a Retry of a failed Continue steps back over the
+   instruction and the continued replies, as a Continue does. It counts as a
+   turn's first call for the leading system slot.
+
+4. **The call re-records its turn** (2026-11-26, point 4), and appends it when the
+   trace holds no row of it. The replaced range is one replacement of at most 256
+   stored sequences, with no chained links, as for a fallback chain's rewrite. One
+   exception: a request that carries provider continuations and equals the
+   recorded surface exactly appends nothing; anything else over continuations is
+   refused.
+
+5. **One run set.** The turn's run set is every call of the turn under the owner
+   before the Retry's first call (the failed runs, their fallback chains and
+   resends, the runs of any cards and earlier Retries) plus the Retry's run. Every
+   row the Retry removes after its turn's user row must have been appended under a
+   call of the set (or be inherited from a fork's source) and must not be a user
+   row. So a Retry drops the failed runs' own tool rows and project rows, and
+   nothing of another turn. It is proved in the reservation transaction; the
+   binding transaction rechecks the surface head, and rows and call identities are
+   immutable.
+
+6. **The next message** is planned as after an action's run (2026-11-26, point 5):
+   the replacement removes only rows the Retry's run wrote. An action that
+   appended its turn (nothing of it was recorded) may be the origin of the
+   completed-turn transition, under every check of that transition.
+
+7. **The call a Retry anyway replaces.** Before the Retry is sent, each
+   `dispatch_started` call of the turn is closed as `dispatch_unknown`, as startup
+   recovery closes it, without the grace period: the user confirmed that the
+   request may have been delivered. It is never reported as answered, failed or
+   never sent. A call whose response started settles as before; a reservation is
+   left to startup recovery.
+
+8. **Unresolved calls.** A Retry's first call is not refused by an unresolved call
+   of its turn: it is always the user's explicit action on a reply that failed, or
+   on a delivery shown as unknown. A call before a re-dispatch record of its turn
+   no longer counts as unresolved, so Regenerate and Continue work after an
+   answered Retry anyway. No other first call is relaxed, and the 2026-11-28 rule
+   still refuses to prove a turn by a run reused over a call that did not fail.
+
+9. **Refusal.** When the trace cannot record the Retry, nothing is sent and the
+   user is told: "Not sent: trace capture could not start. Choose Capture off for
+   the next send, or turn Capture off for this chat." The failed reply keeps its
+   text and its Retry; a Retry anyway keeps its panel. An established reservation
+   is marked not dispatched. Refused: a failed reply with later messages; a pinned
+   response prefill; provider continuations outside point 4; a removed row outside
+   point 5; more than 256 sequences; a temporary chat with Capture On ("Capture On
+   needs a saved chat...").
+
+Historical calls and heads stay as they were: the failed or killed calls keep
+their requests, and the turn lists them and the Retry. No schema change.
+
+Built with three readings the approved text does not spell out:
+
+- **Retry response that resumes a held request.** Where the interrupted run had
+  reserved its call (the plain path reserves before the dispatch checkpoint), the
+  resumed run's first call is a re-dispatch (point 2), as a trace card's Retry is.
+
+- **Resend after Discard.** A Resend that starts its turn again from the user
+  message (the 2026-11-26 amendment's Continue call) is the same explicit decision
+  to send the turn again, so its first call is a re-dispatch too: it is recorded
+  (point 2) and not refused by an unresolved call (point 8). It closes no call:
+  Discard said nothing about the delivery.
+
+- **Prompt hook context.** A Retry whose request would carry a UserPromptSubmit
+  hook's context is refused as in point 9. A new send withholds that context under
+  Capture On (TASK-33620.1.18.1.6); whether a Retry should do the same is
+  TASK-33620.1.18.1.10's question, not decided here.
 
 ## Current-owner integration amendment (2026-10-13)
 

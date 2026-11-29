@@ -197,7 +197,7 @@ reach the exact traced origin, and the selected latest revision must equal the
 sealed result. Subsequent user edits cannot inherit result authority from retained
 metadata. Existing trace origin/terminal/policy/range/descriptor checks remain.
 
-Clarification (2026-11-28, owner-approved with ADR-337's amendment of the same date; TASK-33621.6): the bound `trace_call_id` proves which call first sent the attempt, not which call answered it. When the trace card's Retry re-dispatches the turn, the attempt keeps that first binding (the schema makes it immutable), and the answering run's first call counts as the same attempt sent again.
+Clarification (2026-11-28, owner-approved with ADR-337's amendment of the same date; TASK-33621.6): the bound `trace_call_id` proves which call first sent the attempt, not which call answered it. When the trace card's Retry re-dispatches the turn, the attempt keeps that first binding (the schema makes it immutable), and the answering run's first call counts as the same attempt sent again. Since 2026-11-29 the re-dispatch is the one the trace records (ADR-337), not any later unbound first call.
 
 Result sealing shares the existing complete-generation settlement transaction;
 rollback includes the seal. Capture Off retains the operational result identity

@@ -384,7 +384,13 @@ _BUDGETS: dict[str, int] = {
     # console_library_preparation.py whether it searches again, and the store
     # learns which accepted requests it holds. Dev's 28,895 + 12 = 28,907,
     # exact measurement.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28907,
+    # 2026-11-29, TASK-42555, TASK-33621.171 and .181 (owner-approved ADR-337
+    # amendment; owner rule 2026-10-04: raise by the change's own lines): +21,
+    # exact measurement. Retry and Retry anyway refuse what
+    # the trace cannot record, keep the saved rows they read and stream through
+    # Chat/console_retry_capture.py, whose refusal copy Retry anyway reports; a
+    # resumed send and a Resend mark their turn as dispatched again.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28928,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1233,7 +1239,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-41040 (owner rule 2026-10-04: raise by the change's own
     # lines): both previews ask whether the send binds a progress inbox, and the
     # request preview adds the reader the send adds late: +30 (10,144 -> 10,174).
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10174,
+    # 2026-11-29, TASK-33621.181 (owner rule 2026-10-04: raise by the change's
+    # own lines): +3, exact measurement. That factory copies
+    # the admitted request's re-dispatch mark.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10177,
     "tldw_chatbook/Notes/file_notes_git_service.py": 11400,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-36944.2, 2026-11-03: +6 for the public `setting` Console reads.
@@ -1622,7 +1631,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-10-04: raise by the change's own lines): 7099 -> 7109 (+10), exact
     # measurement. The replacement proof accepts the binding a Retry's
     # re-dispatch keeps (DB/console_prompt_mixins.redispatches_bound_call).
-    "tldw_chatbook/Chat/console_trace_service.py": 7109,
+    # 2026-11-29, TASK-42555 (owner-approved ADR-337 amendment; same rule):
+    # 7109 -> 7135 (+26), exact measurement. The planner asks
+    # console_trace_redispatch.py whether a Retry removes only its turn's rows,
+    # and lets an unchanged Retry over provider continuations append nothing.
+    "tldw_chatbook/Chat/console_trace_service.py": 7135,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and
@@ -1638,7 +1651,10 @@ _BUDGETS: dict[str, int] = {
     # measurement. One shared never-sent predicate, a correlated NOT EXISTS
     # for the latest sent boundary (no scan of console_trace_calls), and the
     # per-call check the send-after rule uses.
-    "tldw_chatbook/Chat/console_trace_repository.py": 4075,
+    # 2026-11-29, TASK-33621.171 (owner-approved ADR-337 amendment; same rule):
+    # 4075 -> 4089 (+14), exact measurement. A call from before its turn's
+    # re-dispatch record no longer counts as unresolved.
+    "tldw_chatbook/Chat/console_trace_repository.py": 4089,
     # owner decision 2026-10-04 (expand limits), applied 2026-11-19 on the
     # rebase onto dev a6df4d8d48: TASK-34100.3 crosses 4000 at 4,069, exact
     # measurement (dev's 3,961 + 108). Each continuation-error exit names its
