@@ -44,11 +44,11 @@ All replacements keep upstream as the definition of behaviour:
     mixin) the three lookups are re-checked by identity on each dispatch.
 
   Not seen: a class's ``_decorated_handlers`` dictionary changed in place,
-  ``type.__setattr__(cls, ...)`` called directly on a message-pump class, a
-  function that gains ``_textual_on`` after it was planned, and a handler
-  replaced while a dispatch of the same message is under way (that dispatch
-  finishes with the plan it started with). Nothing in the app or its tests
-  does any of these.
+  ``type.__setattr__(cls, ...)`` called directly on a message-pump class,
+  ``__bases__`` set on a plain mixin or on a message class, a function that
+  gains ``_textual_on`` after it was planned, and a handler replaced while a
+  dispatch of the same message is under way (that dispatch finishes with the
+  plan it started with). Nothing in the app or its tests does any of these.
 
 * ``Widget._check_refresh`` calls upstream whenever a refresh flag is set.
 
@@ -58,8 +58,9 @@ class a test process ever dispatched on).
 
 Nothing is installed on any Textual release but the one these replacements
 were derived from (``DERIVED_FROM_TEXTUAL``, the exact pin in
-``pyproject.toml``): upstream then stays in place, which is slower and never
-wrong. ``Tests/Performance/test_textual_dispatch_fastpath.py`` pins the
+``pyproject.toml``), nor where the release of the imported Textual cannot be
+shown, nor where upstream's metaclass has attribute hooks of its own:
+upstream then stays in place, which is slower and never wrong. ``Tests/Performance/test_textual_dispatch_fastpath.py`` pins the
 upstream source and compares the replacements' results with upstream's, so a
 deliberate upgrade fails there first.
 """
@@ -76,7 +77,14 @@ from textual.message import Message
 from textual.message_pump import MessagePump, _MessagePumpMeta
 from textual.widget import Widget
 
-__all__ = ["install_dispatch_fastpath", "is_installed", "upstream"]
+from .textual_css_fastpath import _textual_release
+
+__all__ = [
+    "install_dispatch_fastpath",
+    "is_installed",
+    "uninstall_dispatch_fastpath",
+    "upstream",
+]
 
 #: Marks the patched callables so installation is idempotent and detectable.
 _MARKER = "_tldw_dispatch_fastpath"
@@ -212,35 +220,30 @@ def _forgetting(original: Any) -> Any:
     return changed
 
 
-def _textual_release() -> str:
-    """The installed Textual release, or ``""`` when it cannot be read."""
-    try:
-        from importlib.metadata import version
-
-        return version("textual")
-    except Exception:  # noqa: BLE001 - unknown release: install nothing
-        return ""
-
-
 def install_dispatch_fastpath() -> bool:
     """Install the fast paths on the Textual release they were derived from. Idempotent.
 
     Returns:
         ``True`` if this call installed them; ``False`` if an earlier call
-        did, or if the installed Textual is another release or lacks one of
-        the internals replaced here. Upstream then stays in place untouched.
+        did, or if the imported Textual is another release, lacks one of the
+        internals replaced here, or has attribute hooks of its own on the
+        message-pump metaclass. Upstream then stays in place untouched.
     """
-    upstream_dispatch = MessagePump._get_dispatch_methods
-    if getattr(upstream_dispatch, _MARKER, False):
-        return False
     if _textual_release() != DERIVED_FROM_TEXTUAL:
         return False
     try:
         # Every upstream object is read before anything is replaced.
+        upstream_dispatch = MessagePump._get_dispatch_methods
         upstream_count = _callback.count_parameters
         upstream_total = _callback._count_parameters
-        Widget._check_refresh  # noqa: B018 - must exist before the first replacement
+        upstream_check_refresh = Widget._check_refresh
     except AttributeError:
+        return False
+    if getattr(upstream_dispatch, _MARKER, False):
+        return False
+    # The two hooks set below are put on the metaclass and deleted from it
+    # again on uninstall, which is right only while upstream defines neither.
+    if "__setattr__" in vars(_MessagePumpMeta) or "__delattr__" in vars(_MessagePumpMeta):
         return False
 
     def count_parameters(func: Any) -> int:
@@ -265,8 +268,6 @@ def install_dispatch_fastpath() -> bool:
     setattr(count_parameters, _MARKER, True)
     _upstream["count_parameters"] = upstream_count
     _callback.count_parameters = count_parameters
-
-    upstream_check_refresh = Widget._check_refresh
 
     def _check_refresh(self: Widget) -> None:
         if (
@@ -297,7 +298,7 @@ def upstream(name: str) -> Any:
 
 def is_installed() -> bool:
     """Whether the fast paths are currently installed."""
-    return bool(getattr(MessagePump._get_dispatch_methods, _MARKER, False))
+    return bool(getattr(getattr(MessagePump, "_get_dispatch_methods", None), _MARKER, False))
 
 
 def uninstall_dispatch_fastpath() -> bool:

@@ -543,6 +543,7 @@ def test_nothing_is_installed_on_a_textual_the_fast_paths_were_not_derived_from(
         )
         assert untouched[0] is _UPSTREAM_DISPATCH
         assert "__setattr__" not in vars(_MessagePumpMeta)
+        assert "__delattr__" not in vars(_MessagePumpMeta)
         with monkeypatch.context() as other:
             if problem == "another release":
                 other.setattr(fastpath, "_textual_release", lambda: "8.2.9")
@@ -563,3 +564,148 @@ def test_nothing_is_installed_on_a_textual_the_fast_paths_were_not_derived_from(
         assert fastpath.install_dispatch_fastpath() is True
     assert fastpath.is_installed()
     assert MessagePump._get_dispatch_methods is _FAST_DISPATCH
+
+
+def test_a_textual_without_the_dispatch_lookup_gets_nothing_installed(monkeypatch):
+    """TASK-40608 (review, pass 2): the first internal read is covered like the other three."""
+    assert fastpath.uninstall_dispatch_fastpath() is True
+    try:
+        with monkeypatch.context() as other:
+            other.delattr(MessagePump, "_get_dispatch_methods")
+            assert fastpath.install_dispatch_fastpath() is False
+            assert fastpath.is_installed() is False
+            assert textual_callback.count_parameters is _UPSTREAM_COUNT
+            assert "__setattr__" not in vars(_MessagePumpMeta)
+            assert "__delattr__" not in vars(_MessagePumpMeta)
+    finally:
+        assert fastpath.install_dispatch_fastpath() is True
+    assert MessagePump._get_dispatch_methods is _FAST_DISPATCH
+
+
+@pytest.mark.parametrize("hook", ["__setattr__", "__delattr__"])
+def test_nothing_is_installed_over_an_attribute_hook_of_upstreams_own(monkeypatch, hook):
+    """Install sets its hooks on the metaclass and uninstall deletes them: right only while upstream has none."""
+    if hook == "__setattr__":
+        def theirs(cls, name, value):
+            type.__setattr__(cls, name, value)
+    else:
+        def theirs(cls, name):
+            type.__delattr__(cls, name)
+
+    assert fastpath.uninstall_dispatch_fastpath() is True
+    try:
+        with monkeypatch.context() as other:
+            other.setattr(_MessagePumpMeta, hook, theirs, raising=False)
+            assert fastpath.install_dispatch_fastpath() is False
+            assert fastpath.is_installed() is False
+            assert vars(_MessagePumpMeta)[hook] is theirs
+            assert MessagePump._get_dispatch_methods is _UPSTREAM_DISPATCH
+            assert textual_callback.count_parameters is _UPSTREAM_COUNT
+        assert hook not in vars(_MessagePumpMeta)
+    finally:
+        assert fastpath.install_dispatch_fastpath() is True
+    assert getattr(vars(_MessagePumpMeta)[hook], fastpath._MARKER, False)
+
+
+def test_upstreams_metaclass_has_no_attribute_hooks_of_its_own():
+    """A Textual whose metaclass gains ``__setattr__`` or ``__delattr__`` must fail here first."""
+    for name in ("__setattr__", "__delattr__"):
+        assert getattr(vars(_MessagePumpMeta)[name], fastpath._MARKER, False), name
+    assert fastpath.uninstall_dispatch_fastpath() is True
+    try:
+        assert "__setattr__" not in vars(_MessagePumpMeta)
+        assert "__delattr__" not in vars(_MessagePumpMeta)
+    finally:
+        assert fastpath.install_dispatch_fastpath() is True
+
+
+def test_the_release_is_trusted_only_for_the_textual_that_is_imported(monkeypatch, tmp_path):
+    """The metadata and the package are found separately: another copy's metadata proves nothing."""
+    import importlib.metadata
+    import pathlib
+
+    import textual
+
+    class Described:
+        version = fastpath.DERIVED_FROM_TEXTUAL
+
+        def __init__(self, folder):
+            self.folder = pathlib.Path(folder)
+
+        def locate_file(self, name):
+            return self.folder / name
+
+    imported_from = pathlib.Path(textual.__file__).parent.parent
+
+    def missing(name):
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    with monkeypatch.context() as other:
+        other.setattr(importlib.metadata, "distribution", lambda name: Described(imported_from))
+        assert fastpath._textual_release() == fastpath.DERIVED_FROM_TEXTUAL
+        other.setattr(importlib.metadata, "distribution", lambda name: Described(tmp_path))
+        assert fastpath._textual_release() == ""
+        other.setattr(importlib.metadata, "distribution", missing)
+        assert fastpath._textual_release() == ""
+    assert fastpath._textual_release() == fastpath.DERIVED_FROM_TEXTUAL
+
+
+def test_the_apps_install_never_raises_and_names_what_was_left_out_once(monkeypatch):
+    """The guard the app calls: no exception reaches the app, and the log says what runs on upstream."""
+    import logging
+
+    from tldw_chatbook.Utils import textual_css_fastpath as css_fast
+
+    seen: list[str] = []
+
+    class Collect(logging.Handler):
+        def emit(self, record):
+            seen.append(record.getMessage())
+
+    log = logging.getLogger(css_fast.__name__)
+    handler = Collect(level=logging.WARNING)
+    level = log.level
+    log.addHandler(handler)
+    log.setLevel(logging.WARNING)
+    dispatch_line = "Textual fast path not installed (message dispatch): "
+    try:
+        with monkeypatch.context() as other:
+            other.setattr(css_fast, "_left_out", set())
+            # Installed by an earlier call: nothing was left out.
+            assert css_fast.install_dispatch_fastpath_guarded() is False
+            assert seen == []
+
+            def broken():
+                raise RuntimeError("no")
+
+            other.setattr(fastpath, "install_dispatch_fastpath", broken)
+            assert css_fast.install_dispatch_fastpath_guarded() is False
+            assert css_fast.install_dispatch_fastpath_guarded() is False
+            assert seen == [dispatch_line + "RuntimeError"]
+
+            other.setattr(css_fast, "_left_out", set())
+            other.setattr(fastpath, "install_dispatch_fastpath", lambda: False)
+            other.setattr(fastpath, "is_installed", lambda: False)
+            assert css_fast.install_dispatch_fastpath_guarded() is False
+            assert css_fast.install_dispatch_fastpath_guarded() is False
+            assert seen[1:] == [dispatch_line + "not derived from the Textual in use"]
+
+            other.setattr(css_fast, "_textual_release", lambda: "")
+            css_fast.install_stylesheet_fastpath()
+            css_fast.install_stylesheet_fastpath()
+            assert seen[2:] == [
+                "Textual fast path not installed (widget search): not derived from the Textual in use"
+            ]
+    finally:
+        log.removeHandler(handler)
+        log.setLevel(level)
+    assert fastpath.is_installed()
+
+
+def test_the_app_installs_through_the_guard():
+    """``TldwCli.__init__`` neither imports nor installs the module itself: a failure there would stop the app."""
+    import pathlib
+
+    source = (pathlib.Path(fastpath.__file__).parents[1] / "app.py").read_text(encoding="utf-8")
+    assert source.count("install_dispatch_fastpath_guarded()") == 1
+    assert "textual_dispatch_fastpath" not in source

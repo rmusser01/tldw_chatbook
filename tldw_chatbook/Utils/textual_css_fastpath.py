@@ -324,13 +324,67 @@ MATCH_DERIVED_FROM_TEXTUAL = "8.2.8"
 
 
 def _textual_release() -> str:
-    """The installed Textual release, or ``""`` when it cannot be read."""
-    try:
-        from importlib.metadata import version
+    """The release of the Textual that is imported, or ``""`` when that cannot be shown.
 
-        return version("textual")
-    except Exception:  # noqa: BLE001 - unknown release: keep upstream's matcher
+    The metadata and the package are each found on ``sys.path`` on their own,
+    so the metadata is trusted only when it describes the folder the package
+    was imported from. An editable install of Textual, a checkout on
+    ``PYTHONPATH`` and a build without Textual's distribution metadata all
+    give ``""``: no fast path is installed and upstream's code runs.
+    """
+    try:
+        import os
+        from importlib.metadata import distribution
+
+        import textual
+
+        found = distribution("textual")
+        described = os.path.realpath(str(found.locate_file("textual")))
+        imported = os.path.realpath(os.path.dirname(str(textual.__file__)))
+        if os.path.normcase(described) != os.path.normcase(imported):
+            return ""
+        return found.version
+    except Exception:  # noqa: BLE001 - unknown release: keep upstream's code
         return ""
+
+
+#: Fast paths already named in the log as left out, so each is named once.
+_left_out: set[str] = set()
+
+
+def _report_left_out(what: str, why: str) -> None:
+    """Say once in the log that a fast path was left out (upstream's code runs instead)."""
+    if what in _left_out:
+        return
+    _left_out.add(what)
+    try:
+        import logging
+
+        logging.getLogger(__name__).warning("Textual fast path not installed (%s): %s", what, why)
+    except Exception:  # noqa: BLE001 - a log line must never stop the app starting
+        pass
+
+
+def install_dispatch_fastpath_guarded() -> bool:
+    """Install the message-pump fast paths for the app. Never raises.
+
+    The module is imported here, when the app object is created, and not with
+    the app (ADR-097). A fast path that cannot be installed must never stop
+    the app starting: upstream then stays in place, and the log says so.
+
+    Returns:
+        ``True`` if this call installed them.
+    """
+    try:
+        from . import textual_dispatch_fastpath as dispatch
+
+        installed = dispatch.install_dispatch_fastpath()
+        if not installed and not dispatch.is_installed():
+            _report_left_out("message dispatch", "not derived from the Textual in use")
+        return installed
+    except Exception as error:  # noqa: BLE001 - see the docstring
+        _report_left_out("message dispatch", type(error).__name__)
+        return False
 
 
 def install_stylesheet_fastpath() -> bool:
@@ -348,6 +402,8 @@ def install_stylesheet_fastpath() -> bool:
     # installed on that release only; elsewhere upstream's matcher stays.
     if _textual_release() == MATCH_DERIVED_FROM_TEXTUAL:
         css_query.match = dom.match = _match_on_subject
+    else:
+        _report_left_out("widget search", "not derived from the Textual in use")
     upstream = Stylesheet.apply
     if getattr(upstream, _MARKER, False):
         return False
