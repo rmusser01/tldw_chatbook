@@ -2381,30 +2381,46 @@ def release_unowned_dispatch_locks(store: Any) -> None:
     A live owner is in flight (a claim, or a reply past its compare-and-swap),
     a live turn this window accepted and has not handed to recovery, or a
     reservation whose acceptance still owns its turn (its owner not yet
-    published). A reservation whose acceptance ended without publishing an
-    owner is released here, as is its pin.
+    published). A held lock whose reservation's acceptance ended without
+    publishing an owner is released here, with its pin.
+
+    Each held lock is decided and released under the store's lock, which is
+    where a reservation pins, a claim acquires and a publication sets its
+    owner, so no snapshot can go stale between the decision and the release.
+    A pin whose lock is not held yet is mid-acquire and is left to its
+    reserver, whose own exit ends it.
     """
     locks = getattr(store, "_console_dispatch_locks", None)
     if locks is None:
         return
-    with store._preparation_lock:
-        live = {
-            recovery.assistant_message_id
-            for recovery in store._dispatch_recoveries_by_session.values()
-            if recovery.in_flight
-            or (recovery.runtime_active and not recovery.recovery_needed)
-        }
-        pins = dict(getattr(store, "_console_dispatch_lock_pins", {}))
-    for assistant_message_id, owned in pins.items():
-        if owned is None or _still_owned(owned):
-            live.add(assistant_message_id)
-        else:
-            with store._preparation_lock:
-                if store._console_dispatch_lock_pins.get(assistant_message_id) is owned:
-                    del store._console_dispatch_lock_pins[assistant_message_id]
     for assistant_message_id in locks.held_ids():
-        if assistant_message_id not in live:
+        with store._preparation_lock:
+            if _lock_still_owned(store, assistant_message_id):
+                continue
+            getattr(store, "_console_dispatch_lock_pins", {}).pop(
+                assistant_message_id, None
+            )
             locks.release(assistant_message_id)
+
+
+def _lock_still_owned(store: Any, assistant_message_id: str) -> bool:
+    """Whether a live owner or a live reservation of this window owns the lock.
+
+    Called with the store's lock held.
+    """
+    if any(
+        recovery.assistant_message_id == assistant_message_id
+        and (
+            recovery.in_flight
+            or (recovery.runtime_active and not recovery.recovery_needed)
+        )
+        for recovery in store._dispatch_recoveries_by_session.values()
+    ):
+        return True
+    pins = getattr(store, "_console_dispatch_lock_pins", {})
+    return assistant_message_id in pins and dispatch_reservation_owned(
+        pins[assistant_message_id]
+    )
 
 
 def release_all_dispatch_locks(store: Any) -> None:
@@ -2416,11 +2432,17 @@ def release_all_dispatch_locks(store: Any) -> None:
         locks.release_all()
 
 
-def _still_owned(owned: Callable[[], bool]) -> bool:
-    """Ask a reservation's acceptance whether it still owns the turn."""
+def dispatch_reservation_owned(owned: Callable[[], bool] | None) -> bool:
+    """Ask a reservation's acceptance whether it still owns the turn.
+
+    ``None`` (a reserver that ends the reservation itself) and an error both
+    keep the lock, as a live owner would.
+    """
+    if owned is None:
+        return True
     try:
         return bool(owned())
-    except Exception:  # noqa: BLE001 -- doubt keeps the lock, as a live owner would
+    except Exception:  # noqa: BLE001 -- doubt keeps the lock
         return True
 
 
