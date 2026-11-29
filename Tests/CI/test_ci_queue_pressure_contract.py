@@ -487,6 +487,8 @@ DREAMS_BOUNDARY_TARGETS = (
     # TASK-34100.5.3.2.2 review r2 (2026-11-28) moved the mobile provider and
     # workspace pins into it (30 tests, ~73 s serial): 81 passed in 201 s
     # with this step's flags at load 32-37, the job then ~18 of its 35 min.
+    # Its code review (2026-11-28) added 22 more: 103 passed in 103 s with
+    # this step's flags at load 5-8 (not comparable with the load-32 figure).
     # Its relay tests wait 5 s for events and time out above load ~50, on
     # base too. After every sandboxed target, per TASK-32873's note: the
     # Library modal inventory, this and sync-log are bootstrap-profile. The
