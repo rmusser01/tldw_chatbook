@@ -283,8 +283,12 @@ class NetworkPanel(SettingsCategoryPanel):
         has_mode = effective.mode in _NETWORK_TLS_MODE_VALUES
         seeded = {
             "mode": effective.mode,
-            "ca_bundle_path": (
-                effective.ca_bundle_path if effective.mode == "custom-ca" else ""
+            # The staged path whatever the mode: picking Custom CA saves it.
+            "ca_bundle_path": str(
+                self.pending(screen).get(
+                    "ca_bundle_path",
+                    effective.ca_bundle_path if effective.mode == "custom-ca" else "",
+                )
             ),
         }
         yield Static("Network", classes="destination-section settings-column-title")

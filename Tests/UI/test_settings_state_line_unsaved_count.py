@@ -807,8 +807,8 @@ async def test_network_s_after_a_hop_ignores_a_ca_path_no_mode_uses(
     request, monkeypatch
 ) -> None:
     """TASK-41050 review N1: a path typed under Verify is no edit (no ``*``, and
-    ``r`` has nothing to revert). After a hop its box is empty again, so ``s``
-    must not answer about a path the page does not show."""
+    ``r`` has nothing to revert), so ``s`` has nothing to save. Review N3: it is
+    still staged after a hop, so the box shows it."""
     host = DestinationHarness(_build_test_app(), "settings")
     async with host.run_test(size=(120, 35)) as pilot:
         screen = await _open_network(host, pilot)
@@ -817,7 +817,8 @@ async def test_network_s_after_a_hop_ignores_a_ca_path_no_mode_uses(
         assert screen._category_has_unsaved_changes(_NETWORK) is False
         await _click_settings_category(pilot, "appearance")
         await _click_settings_category(pilot, "network")
-        assert screen.query_one("#settings-network-ca-path", Input).value == ""
+        path = screen.query_one("#settings-network-ca-path", Input)
+        assert path.value == "/new/ca.pem"
         toasts = _capture_toasts(screen, monkeypatch)
         screen.query_one("#settings-category-network", Button).focus()
         await pilot.pause()
@@ -825,6 +826,39 @@ async def test_network_s_after_a_hop_ignores_a_ca_path_no_mode_uses(
         await pilot.pause()
         assert toasts == [("No Settings changes to save.", "information")]
         assert _saved_ssl_verify() is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("clear", [False, True], ids=["shown", "cleared"])
+@private_profile_test
+async def test_network_custom_ca_after_a_hop_saves_what_the_box_shows(
+    request, tmp_path, monkeypatch, clear
+) -> None:
+    """TASK-41050 review N3: the box came back empty after a hop while the typed
+    path stayed staged, so picking Custom CA saved a path nobody could see."""
+    ca = tmp_path / "corp-ca.pem"
+    ca.write_text("# corp ca")
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_network(host, pilot)
+        screen.query_one("#settings-network-ca-path", Input).value = str(ca)
+        await pilot.pause()
+        await _click_settings_category(pilot, "appearance")
+        await _click_settings_category(pilot, "network")
+        toasts = _capture_toasts(screen, monkeypatch)
+        path = screen.query_one("#settings-network-ca-path", Input)
+        if clear:
+            path.value = ""
+            await pilot.pause()
+        screen.query_one("#settings-network-ssl-mode", Select).value = "custom-ca"
+        await pilot.pause()
+        screen.action_settings_save_category()
+        if clear:
+            assert _saved_ssl_verify() is True  # nothing written
+            assert toasts == [("Custom CA bundle requires a file path.", "error")]
+        else:
+            assert _saved_ssl_verify() == str(ca)
+            assert path.value == str(ca)  # what was saved is what is shown
 
 
 @pytest.mark.asyncio

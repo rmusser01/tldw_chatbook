@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-15 02:03
-updated_date: '2026-11-29 08:41'
+updated_date: '2026-11-29 09:22'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -86,6 +86,13 @@ Three Network problems, re-read on dev ecad404bd4 (2026-11-15):
 - **N1:** round 1 also answered a path typed under Verify or Disable with new copy. That path is no edit anywhere else in the panel (no `*`, nothing to revert), and after a hop its box is empty while the path stays staged, so **s** kept answering with an error about a path the page did not show. The copy, its test param and its guide sentence are gone; only the invalid-value arm stays. `test_network_s_after_a_hop_ignores_a_ca_path_no_mode_uses`: red `[('The CA bun…', 'error')] == [('No Setting…', 'information')]`.
 - **N2:** the sentence about TASK-34000.53 was corrected.
 - **Live check:** a path typed under Verify, a hop to Appearance and back (the box is empty), then **s**: "No Settings changes to save.", file hash unchanged.
+
+**Fix round 3 (review)**
+- **N3:** a path typed under Verify, Disable or an invalid value stays staged, but after a hop its box came back empty, and picking Custom CA then saved it unseen. The box is now seeded from the staged path whatever the mode. **s** under Verify still says "No Settings changes to save." and writes nothing.
+  - `test_network_s_after_a_hop_ignores_a_ca_path_no_mode_uses` now expects the staged path in the box: red `'' == '/new/ca.pem'`.
+  - `test_network_custom_ca_after_a_hop_saves_what_the_box_shows[shown|cleared]`: red with the box empty after the save, and with the typed path on disk although the box had been cleared. Cleared now answers "Custom CA bundle requires a file path." and writes nothing.
+- **Live check:** a path typed under Verify, a hop and back: the box shows it; **s** left the file's hash unchanged; picking Custom CA kept the box and marked 1 unsaved; **s** wrote that path.
+- No sentence of the guide became untrue.
 
 Files: `tldw_chatbook/UI/Screens/settings_network_defaults.py`, `Tests/UI/test_settings_network_defaults.py`, `tldw_chatbook/UI/Settings_Modules/category_panels.py`, `tldw_chatbook/config.py`, `Tests/UI/test_settings_state_line_unsaved_count.py`, `Tests/test_config_load_settings_table_guard.py`, `Docs/User_Guide/settings.md`.
 <!-- SECTION:NOTES:END -->
