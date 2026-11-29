@@ -84,6 +84,13 @@ INHERITED = {
         # TASK-42525 (round 26): the chained-replacement trace file, on no
         # PR lane before.
         "Tests/Chat/test_console_trace_chained_replacement.py",
+        # TASK-33621.6 / .70 (round 29): the Retry's mix-in binding, the durable
+        # reconstructability nodes and the mounted trace-recovery file, all
+        # bootstrap_profile and last, after the sandboxed targets.
+        "Tests/DB/test_console_prompt_mixins.py::test_a_redispatched_attempt_keeps_its_first_trace_call",
+        "Tests/Chat/test_console_durable_turn_fix_round1.py::test_explicit_frozen_evidence_makes_checkpoint_unreconstructable",
+        "Tests/Chat/test_console_durable_turn_fix_round1.py::test_frozen_nothing_staged_keeps_checkpoint_reconstructable",
+        "Tests/UI/test_console_trace_recovery_after_provider_error.py",
         "--timeout=180",
         "--tb=short",
     ],
