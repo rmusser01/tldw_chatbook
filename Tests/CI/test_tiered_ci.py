@@ -2437,3 +2437,131 @@ def test_main_writes_the_ui_output_for_a_light_dev_pr(path, ui, tmp_path, monkey
     assert (result["full"], result["light"], result["ui"]) == (
         "false", "true", json.dumps(ui)
     )
+
+
+# TASK-43230 review I1: a conftest edit runs a test below it.
+
+_REAL_CONFTESTS = sorted(
+    str(path.relative_to(ROOT)) for path in (ROOT / "Tests").rglob("conftest.py")
+)
+
+
+@pytest.mark.parametrize("conftest", _REAL_CONFTESTS)
+def test_a_changed_real_conftest_runs_a_test_below_it(conftest):
+    """Each real conftest selects a test file below its directory, unless no PR
+    lane runs any test there (the full run never did either), which it says."""
+    below = f"{Path(conftest).parent}/"
+    plan = policy.select_changes([("M", conftest)], ROOT)
+    _noted(plan, f"CI, build or test configuration: {conftest}")
+    ran = [t for t in plan["targets"] if t.startswith(below)]
+    steps, _, _ = policy._lanes(ROOT)
+    laned = any(f"{target}/".startswith(below) for target in steps)
+    if ran or laned:
+        assert ran, plan["reason"]
+    else:
+        assert (
+            f"no PR lane runs a test below {conftest}; only the release run covers it"
+            in plan["reason"]
+        )
+
+
+def test_a_conftest_edit_prefers_smoke_then_the_first_laned_runnable_file(tmp_path):
+    files = {
+        "Tests/Widgets/conftest.py": "",
+        "Tests/Pl/conftest.py": "",
+        "Tests/Pl/test_a_unlaned.py": "",
+        "Tests/Pl/test_b_heavy.py": "",
+        "Tests/Pl/test_c_laned.py": "",
+        "Tests/Pl/test_d_laned.py": "",
+        "Tests/Solo/conftest.py": "",
+        "Tests/Solo/test_x.py": "",
+        "Tests/Deselected/conftest.py": "",
+        "Tests/Deselected/test_y.py": "",
+    }
+    root = _tree(tmp_path, files)
+    _lane_workflow(
+        root,
+        {
+            "pr-fast-lane": [
+                "pytest Tests/Pl/test_c_laned.py Tests/Pl/test_d_laned.py "
+                "Tests/Deselected/test_y.py "
+                '"--deselect=Tests/Deselected/test_y.py::test_red"'
+            ]
+        },
+    )
+    widget_smoke = policy.SUBSYSTEM_TESTS["tldw_chatbook/Widgets/"][0]
+    for status in ("M", "D"):
+        plan = policy.select_changes([(status, "Tests/Widgets/conftest.py")], root)
+        assert widget_smoke in plan["targets"], status
+        plan = policy.select_changes([(status, "Tests/Pl/conftest.py")], root)
+        assert _sampled(plan) == {"Tests/Pl/test_c_laned.py"}, status
+        assert "Tests/Pl/test_c_laned.py runs below Tests/Pl/conftest.py" in plan["reason"]
+    # No PR lane runs a test below it: the full run never did either.
+    plan = policy.select_changes([("M", "Tests/Solo/conftest.py")], root)
+    assert _sampled(plan) == set()
+    assert (
+        "no PR lane runs a test below Tests/Solo/conftest.py;"
+        " only the release run covers it" in plan["reason"]
+    )
+    # A lane runs one, but not as the light job can: that is a broad input.
+    _noted(
+        policy.select_changes([("M", "Tests/Deselected/conftest.py")], root),
+        "Only the full run runs a test below Tests/Deselected/conftest.py",
+    )
+    # The PR's own test file below it is enough.
+    plan = policy.select_changes(
+        [("M", "Tests/Pl/conftest.py"), ("M", "Tests/Pl/test_a_unlaned.py")], root
+    )
+    assert _sampled(plan, "Tests/Pl/test_a_unlaned.py") == set()
+    assert "runs below Tests/Pl/conftest.py" not in plan["reason"]
+
+
+def test_a_conftest_edit_takes_no_slot_past_the_cap(tmp_path):
+    own = [f"Tests/Own/test_f{n:02d}.py" for n in range(policy.LIGHT_FILE_CAP)]
+    files = {**dict.fromkeys(own, ""), "Tests/Pl/conftest.py": "", "Tests/Pl/test_l.py": ""}
+    root = _tree(tmp_path, files)
+    _lane_workflow(root, {"pr-fast-lane": ["pytest Tests/Pl/test_l.py"]})
+    plan = policy.select_changes(
+        [*(("M", f) for f in own), ("M", "Tests/Pl/conftest.py")], root
+    )
+    _noted(plan, "No slot left for a test below Tests/Pl/conftest.py")
+    assert len(_sampled(plan)) == policy.LIGHT_FILE_CAP
+
+
+# TASK-43230 review M1: a removed application module runs its importers.
+
+
+def test_a_removed_application_module_runs_the_tests_that_import_it(tmp_path):
+    imports = {
+        "Tests/Feature/test_from_module.py": "from tldw_chatbook.Feature.gone import X\n",
+        "Tests/Feature/test_from_package.py": (
+            "from tldw_chatbook.Feature import (\n    other,\n    gone,\n)\n"
+        ),
+        "Tests/Feature/test_patch.py": (
+            'TARGET = "tldw_chatbook.Feature.gone.render"\n'  # monkeypatch.setattr
+        ),
+        "Tests/Feature/rig.py": "import tldw_chatbook.Feature.gone as gone\n",
+        "Tests/Feature/test_via_rig.py": "from Tests.Feature.rig import gone\n",
+    }
+    files = {
+        **imports,
+        # A longer name, prose and a same-named module elsewhere are no readers.
+        "Tests/Feature/test_longer.py": "import tldw_chatbook.Feature.gone_extra\n",
+        "Tests/Feature/test_prose.py": "# gone is mentioned, not imported\n",
+        "Tests/Feature/test_elsewhere.py": "from tldw_chatbook.Other import gone\n",
+    }
+    root = _tree(tmp_path, files)
+    for gone in ("tldw_chatbook/Feature/gone.py", "tldw_chatbook/Feature/gone/__init__.py"):
+        plan = policy.select_changes([("D", gone)], root)
+        _noted(plan, f"Removed application file: {gone}")
+        assert _sampled(plan) == {
+            "Tests/Feature/test_from_module.py",
+            "Tests/Feature/test_from_package.py",
+            "Tests/Feature/test_patch.py",
+            "Tests/Feature/test_via_rig.py",
+        }, gone
+    plan = policy.select_changes([("D", "tldw_chatbook/Feature/lonely.py")], root)
+    assert _sampled(plan) == set()
+    assert "nothing imports or names tldw_chatbook/Feature/lonely.py" in plan["reason"]
+    # A modified module is not searched this way: its tests are its own.
+    assert _sampled(policy.select_changes([("M", "tldw_chatbook/Feature/gone.py")], root)) == set()

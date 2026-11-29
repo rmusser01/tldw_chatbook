@@ -323,6 +323,40 @@ def _readers(
     return [f for f in readers if not f.startswith("Tests/CI/") or f in precise]
 
 
+def _module_name(path: str) -> str:
+    """The dotted module an application file is imported as (a package for
+    its `__init__.py`)."""
+    module = path[:-3].replace("/", ".")
+    return module.removesuffix(".__init__")
+
+
+def _module_readers(
+    module: str, corpus: dict[str, str], index: dict[str, list[str]]
+) -> list[str]:
+    """Files under Tests/ that import `module` or name it, in corpus order: the
+    dotted name as a whole word (`import a.b`, `from a.b import x`, a
+    monkeypatch target `"a.b.f"`), or `from a import b`. A removed module's
+    readers fail to load or patch it (TASK-43230 review M1)."""
+    package, _, last = module.rpartition(".")
+    dotted = _word(module)
+    readers = []
+    for name in index.get(last, []):
+        text = corpus[name]
+        if dotted.search(text):
+            readers.append(name)
+            continue
+        tree = _parse(text)
+        if tree is not None and any(
+            isinstance(node, ast.ImportFrom)
+            and not node.level
+            and node.module == package
+            and any(alias.name == last for alias in node.names)
+            for node in ast.walk(tree)
+        ):
+            readers.append(name)
+    return readers
+
+
 def _folder_readers(
     path: str,
     corpus: dict[str, str],
@@ -671,20 +705,37 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
         # importers still load (TASK-43230; it used to go broad).
         if subsystem and Path(path).suffix in {".py", ".tcss"}:
             targets.update(SUBSYSTEM_TESTS[subsystem])
-        if not path.startswith("Tests/"):
-            continue  # docs, backlog, census files and other sources: smoke only
-        # Only an own file the light job can run: one no lane runs whole, or
-        # one a lane deselects from, splits or runs only on push or nightly,
-        # is a `broad input` note instead (TASK-43230).
-        if status != "D" and runnable(path):
-            changed.append(path)
         first = None
         found = []
-        if path.endswith(".py"):
-            found = _importers(
-                path, tests_corpus(), sampleable, None, token_index(), shared()
-            )
-        if not found and not _is_test_file(path):
+        kind = "importers"
+        if (
+            status == "D"
+            and path.startswith("tldw_chatbook/")
+            and path.endswith(".py")
+        ):
+            # A removed application module: the Tests files that still import
+            # or name it, and theirs, as for a test helper (TASK-43230 review
+            # M1). A dangling import then fails in the light job as a real
+            # ImportError, which a static check would only guess at.
+            first = _module_readers(_module_name(path), tests_corpus(), token_index())
+            if first:
+                found = _importers(
+                    path, tests_corpus(), sampleable, first, token_index(), shared()
+                )
+        elif not path.startswith("Tests/"):
+            continue  # docs, backlog, census files and other sources: smoke only
+        else:
+            # Only an own file the light job can run: one no lane runs whole, or
+            # one a lane deselects from, splits or runs only on push or nightly,
+            # is a `broad input` note instead (TASK-43230).
+            if status != "D" and runnable(path):
+                changed.append(path)
+            if path.endswith(".py"):
+                found = _importers(
+                    path, tests_corpus(), sampleable, None, token_index(), shared()
+                )
+        if path.startswith("Tests/") and not found and not _is_test_file(path):
+            kind = "readers"
             # Test data, or a helper nothing imports (a child process or a
             # spec-loaded file): the files that name it read or run it.
             common = shared()[Path(path).name] > 1
@@ -733,7 +784,7 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
         samples.append(
             {
                 "path": path,
-                "kind": "importers" if first is None else "readers",
+                "kind": kind,
                 "sample": sample,
                 "sampling": sampling,
                 "laned": sum(map(sampleable, run)),
@@ -789,7 +840,42 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
                     f"Only the full run reaches the laned dependents of {e['path']}: "
                     + blocked
                 )
+    # A changed or deleted conftest.py starts every suite below it, so at least
+    # one test file below it runs (TASK-43230 review I1: ten Tests directories
+    # otherwise ran only the base smoke set, none of it under their conftest).
+    # A smoke file there first; else the first one, by path, that a PR lane
+    # runs and the light job can run, within the 20-file cap. Where no PR lane
+    # runs a test below it, the full run never did either: a plain note.
+    smoke = sorted({*BASE_TESTS, *itertools.chain(*SUBSYSTEM_TESTS.values())})
     notes = []
+    for _, path in changes:
+        if not path.startswith("Tests/") or Path(path).name != "conftest.py":
+            continue
+        below = f"{Path(path).parent}/"
+        selected = {t.split("::", 1)[0] for t in targets} | set(own)
+        if any(t.startswith(below) for t in selected):
+            continue
+        pick = next((t for t in smoke if t.startswith(below)), None)
+        if pick:
+            targets.add(pick)
+        else:
+            pick = next(
+                (f for f in tests_corpus() if f.startswith(below) and sampleable(f)),
+                None,
+            )
+            if not pick and any(f.startswith(below) and laned(f) for f in tests_corpus()):
+                broad.append(f"Only the full run runs a test below {path}")
+                continue
+            if not pick:
+                notes.append(
+                    f"no PR lane runs a test below {path}; only the release run covers it"
+                )
+                continue
+            if len(own) >= LIGHT_FILE_CAP:
+                broad.append(f"No slot left for a test below {path}")
+                continue
+            own.append(pick)
+        notes.append(f"{pick.split('::', 1)[0]} runs below {path}")
     for e in samples:
         ran = sum(f in own for f in e["sample"])
         path, kind = e["path"], e["kind"]
