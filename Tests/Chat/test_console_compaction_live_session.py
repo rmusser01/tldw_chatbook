@@ -873,3 +873,56 @@ async def test_a_stop_landing_during_compaction_stops_it_before_the_summary_call
     succeeded, copy = await controller.compact_context_now("session-1")
     assert succeeded is True, copy
     assert gateway.auxiliary_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_a_stop_landing_during_a_send_time_fold_lets_the_accepted_send_finish(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """TASK-33620.1.1 round 8: the late stop re-read before the summary call is
+    for manual compaction only. A send that already passed the stop gate runs
+    its automatic fold and gets its reply; refusing it there wedged the
+    accepted turn ("retained for recovery", reply pending) and refused the
+    next send after Clear."""
+    from tldw_chatbook import emergency_stop
+
+    _db, store, controller, gateway = _live_controller(tmp_path)
+    stop = emergency_stop.default_emergency_stop_path()
+    hooks = controller._hooks_for_compaction
+
+    folds: list[int] = []
+
+    async def stop_while_hooks_prepare(*args, **kwargs):
+        folds.append(1)
+        emergency_stop.set_emergency_stop(stop, reason="landed mid-fold")
+        return await hooks(*args, **kwargs)
+
+    monkeypatch.setattr(controller, "_hooks_for_compaction", stop_while_hooks_prepare)
+
+    for index in range(12):
+        result = await controller.submit_draft(
+            f"question-{index}: explain step {index} in detail.",
+            session_id="session-1",
+        )
+        if folds:
+            break
+    else:
+        raise AssertionError("the custom budget was never crossed")
+
+    assert emergency_stop.read_emergency_stop(stop).active is True
+    reply = _latest_reply(store)
+    assert (result.accepted, reply.status) == (True, "complete"), (
+        result.visible_copy,
+        reply.status,
+    )
+    assert gateway.auxiliary_calls == 1
+    assert gateway.stream_calls == index + 1
+    assert reply.content.startswith(f"answer-{index + 1} ")
+
+    monkeypatch.setattr(controller, "_hooks_for_compaction", hooks)
+    emergency_stop.clear_emergency_stop(stop)
+    follow_up = await controller.submit_draft(
+        "question-next: one more detail.", session_id="session-1"
+    )
+    assert follow_up.accepted is True, follow_up.visible_copy
+    assert gateway.stream_calls == index + 2
