@@ -2,7 +2,7 @@
 
 Windows slows a process it takes for background work. On a CPU with performance
 and efficiency cores that put every step of a Console turn on the efficiency
-cores (i5-14500, Windows 10 22H2, 2026-11-28: 4.4 to 5.8 s a turn, against 2.1
+cores (i5-14500, Windows 10 22H2, 2026-11-28: 4.4 to 5.8 s a turn, against 2.2
 to 2.6 s once the app's own process had made the request tested here).
 
 What Windows did with a request cannot be read back on Windows 10, so these

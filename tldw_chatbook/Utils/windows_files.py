@@ -670,7 +670,7 @@ class _Native:
             # opened. Querying every folder of every chain as well cost a
             # Console turn tens of seconds: each query is two more calls that
             # give up the interpreter lock (journey README 55-68 s with it,
-            # about 20 s without; TASK-40608, 2026-11-22).
+            # about 11 s without; TASK-40608, 2026-11-22).
             return handle.value
         except BaseException:
             if _metadata_record is None:

@@ -1,10 +1,11 @@
 """Cached handler lookup and O(1) callback arity for Textual's message pump.
 
-Every message a widget processes goes through ``MessagePump._get_dispatch_methods``
-at least twice: once for the message and once for the ``Idle`` event the pump
-dispatches when its queue empties. Upstream walks the widget's whole MRO each
-time and makes three ``cls.__dict__`` lookups per class, although the answer
-only changes when a class is created or patched. A ``call_later`` callback
+Every message a widget processes goes through ``MessagePump._get_dispatch_methods``,
+and so does the ``Idle`` event the pump dispatches whenever its queue empties
+(two lookups for a message that arrives alone, N + 1 for a burst of N).
+Upstream walks the widget's whole MRO each time and makes three
+``cls.__dict__`` lookups per class, although the answer only changes when a
+class is created or patched. A ``call_later`` callback
 additionally runs ``inspect.signature`` on every invocation, because the
 ``functools.partial`` it is wrapped in is new each time and upstream's
 ``_param_count`` cache lives on that partial.
@@ -31,16 +32,36 @@ All replacements keep upstream as the definition of behaviour:
   hundreds of partials one barrier pass makes around the same function share
   one count. Everything else calls upstream.
 * ``_get_dispatch_methods`` replays, per (pump class, message class, handler
-  name), the list of classes that upstream would yield from. The cached plan is
-  dropped whenever a handler attribute is set or deleted on any message-pump
-  class, and it re-checks the three lookups for every class in the MRO that is
-  not a message-pump class (plain mixins), so a patched handler is always seen.
+  name), the list of classes that upstream would yield from. Upstream reads
+  the class dictionaries on every dispatch; the cached plan is kept in step
+  with them like this, and no further:
+
+  * every plan is dropped when a handler attribute, ``_decorated_handlers`` or
+    ``__bases__`` is set or deleted on any message-pump class through its
+    metaclass (plain assignment, ``monkeypatch.setattr``, ``mock.patch.object``),
+    before the write and again after it;
+  * for every class in the MRO that is not a message-pump class (a plain
+    mixin) the three lookups are re-checked by identity on each dispatch.
+
+  Not seen: a class's ``_decorated_handlers`` dictionary changed in place,
+  ``type.__setattr__(cls, ...)`` called directly on a message-pump class, a
+  function that gains ``_textual_on`` after it was planned, and a handler
+  replaced while a dispatch of the same message is under way (that dispatch
+  finishes with the plan it started with). Nothing in the app or its tests
+  does any of these.
 
 * ``Widget._check_refresh`` calls upstream whenever a refresh flag is set.
 
-``Tests/Performance/test_textual_dispatch_fastpath.py`` pins the upstream
-source the replacements were derived from and compares their results with
-upstream's, so a Textual upgrade fails there instead of changing dispatch.
+The plan table holds at most ``_PLANS_MAX`` plans and is emptied when full (a
+plan refers to its classes, so a table without a limit would also keep every
+class a test process ever dispatched on).
+
+Nothing is installed on any Textual release but the one these replacements
+were derived from (``DERIVED_FROM_TEXTUAL``, the exact pin in
+``pyproject.toml``): upstream then stays in place, which is slower and never
+wrong. ``Tests/Performance/test_textual_dispatch_fastpath.py`` pins the
+upstream source and compares the replacements' results with upstream's, so a
+deliberate upgrade fails there first.
 """
 
 from __future__ import annotations
@@ -64,10 +85,17 @@ _MARKER = "_tldw_dispatch_fastpath"
 #: plain function used as a partial's target.
 _TOTAL = "_tldw_signature_parameters"
 
+#: The Textual release the replacements were derived from.
+DERIVED_FROM_TEXTUAL = "8.2.8"
+
 #: (pump class, message class, handler name) -> plan; see ``_build_plan``.
 _plans: dict[tuple[type, type, str], tuple] = {}
-#: Handler names that have been asked for, with and without the ``_`` prefix.
-_watched_names: set[str] = {"_decorated_handlers"}
+#: Emptied when it reaches this many plans (the app dispatches a few thousand
+#: distinct ones; refilling costs one MRO walk a plan).
+_PLANS_MAX = 16384
+#: Handler names that have been asked for, with and without the ``_`` prefix,
+#: and the two attributes that change what every plan was built from.
+_watched_names: set[str] = {"_decorated_handlers", "__bases__"}
 #: The upstream callables this module replaced, for the fidelity tests.
 _upstream: dict[str, Any] = {}
 
@@ -125,6 +153,8 @@ def _fast_get_dispatch_methods(
     if plan is None:
         _watched_names.add(method_name)
         _watched_names.add(f"_{method_name}")
+        if len(_plans) >= _PLANS_MAX:
+            _plans.clear()
         plan = _plans[key] = _build_plan(*key)
     entries = plan[0]
     if not entries:
@@ -168,25 +198,50 @@ def _forgetting(original: Any) -> Any:
     """Wrap ``type.__setattr__``/``__delattr__`` to drop plans a patch may change."""
 
     def changed(cls: type, name: str, *value: Any) -> None:
-        if _plans and name in _watched_names:
+        if name not in _watched_names:
+            return original(cls, name, *value)
+        _plans.clear()
+        try:
+            return original(cls, name, *value)
+        finally:
+            # Again after the write: a dispatch on another thread may have
+            # planned from the old value in between.
             _plans.clear()
-        return original(cls, name, *value)
 
     setattr(changed, _MARKER, True)
     return changed
 
 
+def _textual_release() -> str:
+    """The installed Textual release, or ``""`` when it cannot be read."""
+    try:
+        from importlib.metadata import version
+
+        return version("textual")
+    except Exception:  # noqa: BLE001 - unknown release: install nothing
+        return ""
+
+
 def install_dispatch_fastpath() -> bool:
-    """Install both fast paths. Idempotent.
+    """Install the fast paths on the Textual release they were derived from. Idempotent.
 
     Returns:
-        ``True`` if this call installed them, ``False`` if an earlier call did.
+        ``True`` if this call installed them; ``False`` if an earlier call
+        did, or if the installed Textual is another release or lacks one of
+        the internals replaced here. Upstream then stays in place untouched.
     """
     upstream_dispatch = MessagePump._get_dispatch_methods
     if getattr(upstream_dispatch, _MARKER, False):
         return False
-    upstream_count = _callback.count_parameters
-    upstream_total = _callback._count_parameters
+    if _textual_release() != DERIVED_FROM_TEXTUAL:
+        return False
+    try:
+        # Every upstream object is read before anything is replaced.
+        upstream_count = _callback.count_parameters
+        upstream_total = _callback._count_parameters
+        Widget._check_refresh  # noqa: B018 - must exist before the first replacement
+    except AttributeError:
+        return False
 
     def count_parameters(func: Any) -> int:
         try:
@@ -243,3 +298,20 @@ def upstream(name: str) -> Any:
 def is_installed() -> bool:
     """Whether the fast paths are currently installed."""
     return bool(getattr(MessagePump._get_dispatch_methods, _MARKER, False))
+
+
+def uninstall_dispatch_fastpath() -> bool:
+    """Put upstream back (tests of the installation rule).
+
+    Returns:
+        ``True`` if the fast paths were installed and are now removed.
+    """
+    if not is_installed():
+        return False
+    _callback.count_parameters = _upstream.pop("count_parameters")
+    Widget._check_refresh = _upstream.pop("check_refresh")  # type: ignore[method-assign]
+    MessagePump._get_dispatch_methods = _upstream.pop("get_dispatch_methods")  # type: ignore[method-assign]
+    for name in ("__setattr__", "__delattr__"):
+        type.__delattr__(_MessagePumpMeta, name)
+    _plans.clear()
+    return True

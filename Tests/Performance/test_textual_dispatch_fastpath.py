@@ -1,7 +1,8 @@
 """Guards for the message-pump fast paths (``Utils/textual_dispatch_fastpath.py``).
 
 TASK-40608: every message a widget processes looked its handlers up by walking
-the widget's MRO (twice, counting the ``Idle`` event that follows), and every
+the widget's MRO (and again for the ``Idle`` event that follows whenever the
+queue empties), and every
 ``call_later`` callback ran ``inspect.signature``. On the 558-widget Console one
 ``Pilot._wait_for_screen`` pass cost 34.5 ms of UI-thread CPU. The fast paths
 cache the lookup and keep the callback's arity on the function it wraps.
@@ -465,3 +466,100 @@ async def test_messages_callbacks_and_the_pilot_barrier_still_work():
         child.update("changed")
         await pilot.pause()
         assert not child._repaint_required and not child._layout_required
+
+
+# --- what the plan table sees, and where it is installed (review of PR #3575) ---
+
+
+def test_new_bases_on_a_pump_class_are_seen():
+    """``__bases__`` changes what every plan was built from."""
+
+    class Extra(Static):
+        def on_ping(self, message):
+            return "extra base"
+
+    class Rebased(Base):
+        pass
+
+    pump = Rebased("x")
+    before = _both(pump, "on_ping", Ping)
+    assert Extra not in [cls for cls, _, _ in before]
+    Rebased.__bases__ = (Extra, Base)
+    try:
+        after = _both(pump, "on_ping", Ping)
+        assert Extra in [cls for cls, _, _ in after]
+    finally:
+        Rebased.__bases__ = (Base,)
+    assert _both(pump, "on_ping", Ping) == before
+
+
+def test_plans_made_while_a_handler_is_being_written_are_dropped_too():
+    """Another thread may dispatch between the drop and the write itself."""
+    key = (Base, Ping, "on_ping")
+    fastpath._watched_names.add("on_ping")
+
+    def write_while_another_thread_dispatches(cls, name, *value):
+        fastpath._plans[key] = fastpath._build_plan(*key)
+
+    changed = fastpath._forgetting(write_while_another_thread_dispatches)
+    changed(Base, "on_ping", object())
+    assert key not in fastpath._plans
+
+    kept = fastpath._plans[key] = fastpath._build_plan(*key)
+    fastpath._forgetting(lambda cls, name, *value: None)(Base, "not_a_handler_name", 1)
+    assert fastpath._plans.get(key) is kept, "an unrelated attribute dropped the plans"
+    fastpath._plans.clear()
+
+
+def test_the_plan_table_is_emptied_when_it_is_full(monkeypatch):
+    """A plan refers to its classes: the table has a limit."""
+    monkeypatch.setattr(fastpath, "_PLANS_MAX", 3)
+    fastpath._plans.clear()
+    pump = Child("x")
+    for name in ("on_a", "on_b", "on_c", "on_d", "on_e"):
+        list(MessagePump._get_dispatch_methods(pump, name, Ping()))
+        assert 0 < len(fastpath._plans) <= 3
+    assert (Child, Ping, "on_e") in fastpath._plans, "the newest plan was not kept"
+    fastpath._plans.clear()
+
+
+def test_the_installed_textual_is_the_release_the_fast_paths_were_derived_from():
+    assert fastpath._textual_release() == fastpath.DERIVED_FROM_TEXTUAL
+
+
+@pytest.mark.parametrize("problem", ["another release", "unknown release", "a missing internal"])
+def test_nothing_is_installed_on_a_textual_the_fast_paths_were_not_derived_from(
+    monkeypatch, problem
+):
+    """Upstream stays in place, untouched: slower and never wrong."""
+    assert fastpath.uninstall_dispatch_fastpath() is True
+    try:
+        assert not fastpath.is_installed()
+        assert fastpath.uninstall_dispatch_fastpath() is False
+        untouched = (
+            MessagePump._get_dispatch_methods,
+            textual_callback.count_parameters,
+            fastpath.Widget._check_refresh,
+        )
+        assert untouched[0] is _UPSTREAM_DISPATCH
+        assert "__setattr__" not in vars(_MessagePumpMeta)
+        with monkeypatch.context() as other:
+            if problem == "another release":
+                other.setattr(fastpath, "_textual_release", lambda: "8.2.9")
+            elif problem == "unknown release":
+                other.setattr(fastpath, "_textual_release", lambda: "")
+            else:
+                other.delattr(textual_callback, "_count_parameters")
+            assert fastpath.install_dispatch_fastpath() is False
+            assert not fastpath.is_installed()
+            assert (
+                MessagePump._get_dispatch_methods,
+                textual_callback.count_parameters,
+                fastpath.Widget._check_refresh,
+            ) == untouched
+            assert "__setattr__" not in vars(_MessagePumpMeta)
+            assert "__delattr__" not in vars(_MessagePumpMeta)
+    finally:
+        assert fastpath.install_dispatch_fastpath() is True
+    assert fastpath.is_installed()
+    assert MessagePump._get_dispatch_methods is _FAST_DISPATCH

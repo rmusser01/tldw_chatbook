@@ -278,7 +278,8 @@ def _original_hook_pin_work(owner, config):
 # serves evidence like POSIX, where this witness has never run with reuse
 # enabled (a serving hold publishes the pin's evidence, and every count below
 # is for the path that cannot). The ineligible path is what this test is
-# about, and it runs on every platform.
+# about, and it runs on every platform. The single parameter is kept so the
+# test keeps the id its history cites (``[reuse-disabled]``, task-34563.37).
 @pytest.mark.parametrize(
     "reuse_enabled",
     [pytest.param(False, id="reuse-disabled")],

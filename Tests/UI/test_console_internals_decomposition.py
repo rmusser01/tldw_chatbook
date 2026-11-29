@@ -292,11 +292,10 @@ async def _wait_for_console_start_up_syncs(
     was still attaching); once start-up got faster it landed inside the test's
     0.1 s pause (TASK-40608: 5 failures in 6 runs, none on the slower tree).
 
-    Best effort: a start-up that has not settled in ``timeout`` seconds leaves
-    the test exactly as it was before this wait existed.
-
     Returns:
         Whether the reconcile ended and the poll's first pass was committed.
+        The caller asserts it: a start-up that never settles is reported as
+        that, not as a failure of whatever the test goes on to check.
     """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -888,7 +887,10 @@ async def test_console_composer_ranks_actions_by_current_availability():
 
         # This harness has no ready provider, so the state written below is
         # the test's own: let the Console finish deriving the real one first.
-        await _wait_for_console_start_up_syncs(console, pilot)
+        assert await _wait_for_console_start_up_syncs(console, pilot), (
+            "the Console's start-up (attach reconcile and first credential "
+            "pass) did not settle, so hand-written composer state would not hold"
+        )
         composer.sync_action_state(
             has_draft=True,
             run_active=False,

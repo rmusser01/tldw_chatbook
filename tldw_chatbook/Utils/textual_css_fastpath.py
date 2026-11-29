@@ -319,6 +319,20 @@ def _match_on_subject(selector_sets: Any, node: Any) -> bool:
     return False
 
 
+#: The Textual release ``_match_on_subject`` was compared with upstream on.
+MATCH_DERIVED_FROM_TEXTUAL = "8.2.8"
+
+
+def _textual_release() -> str:
+    """The installed Textual release, or ``""`` when it cannot be read."""
+    try:
+        from importlib.metadata import version
+
+        return version("textual")
+    except Exception:  # noqa: BLE001 - unknown release: keep upstream's matcher
+        return ""
+
+
 def install_stylesheet_fastpath() -> bool:
     """Install the fast paths on ``Stylesheet.apply`` and widget searches. Idempotent.
 
@@ -329,8 +343,11 @@ def install_stylesheet_fastpath() -> bool:
     stylesheet._check_selectors = _check_subject_pseudo_classes
     # Widget searches (``query``, ``query_one``) keep upstream's answers; only
     # the ancestor list built for every tested node is skipped where it cannot
-    # matter. Message-handler and focus-chain matching stay upstream.
-    css_query.match = dom.match = _match_on_subject
+    # matter. Message-handler and focus-chain matching stay upstream. Its
+    # equivalence was shown for one Textual release (TASK-40608), so it is
+    # installed on that release only; elsewhere upstream's matcher stays.
+    if _textual_release() == MATCH_DERIVED_FROM_TEXTUAL:
+        css_query.match = dom.match = _match_on_subject
     upstream = Stylesheet.apply
     if getattr(upstream, _MARKER, False):
         return False

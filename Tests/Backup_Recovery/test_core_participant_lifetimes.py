@@ -537,9 +537,9 @@ def test_pause_cancels_independent_nested_admission_and_keeps_outer_live(
     original = storage.admission_authority
     errors = []
     # The pause must arrive while the nested admission is inside the authority
-    # read, so that read has to run. On Windows a recent read of the same
-    # control records now serves it (TASK-40608, ``storage._control_snapshot``)
-    # and the barrier below was never reached; POSIX reads on every admission.
+    # read, and only the full derivation makes that read. An admission served
+    # from reused evidence (PERF-07/08; on Windows too since TASK-40608) never
+    # reaches the barrier below, so this test selects the derivation.
     monkeypatch.setattr(storage, "_EVIDENCE_REUSE", False)
 
     def delayed_authority(root):

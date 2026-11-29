@@ -243,10 +243,20 @@ class ConsoleActivityHeader(Horizontal):
 
     def _tick_raw_cli_elapsed(self) -> None:
         if self.raw_cli_presentation is not None or self.tool_presentation is not None:
-            # Once-per-second elapsed repaint of a `height: 1` CSS-pinned row --
-            # content cannot change the box size, so skip the screen reflow
-            # (the 21692/21595 Static.update layout=True default).
-            self.status_widget.update(self._status_content(), layout=False)
+            # Elapsed repaint of a `height: 1` CSS-pinned row: while the text
+            # keeps its length nothing can move, so skip the screen reflow
+            # (the 21692/21595 Static.update layout=True default). A tool
+            # row's status is as wide as its text, so a longer text (9.9s ->
+            # 10.0s) needs the one layout. `sync_header` does not provide it:
+            # it skips copy the row already shows, which is what this tick
+            # has just written (TASK-40608).
+            status = self._status_content()
+            shown = self.status_widget.content
+            resized = (
+                not isinstance(shown, Content)
+                or shown.cell_length != status.cell_length
+            )
+            self.status_widget.update(status, layout=resized)
 
     def _sync_raw_cli_timer(self) -> None:
         timer = self._raw_cli_elapsed_timer

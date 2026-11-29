@@ -133,7 +133,7 @@ class ConsoleArchiveRecoveryView:
 
         The Console's 0.2 s poll runs ``sync`` on every tick of every run. With
         no recovery in the chat, a pass searched the whole transcript about
-        ten times and reset the hidden confirmation card's six controls, to
+        ten times and reset the hidden confirmation card's controls, to
         leave everything as it was: over a quarter of the tick (TASK-40608,
         measured 2026-11-23). This is true only while the last complete pass
         ended with nothing to show, its widgets are the ones still mounted,

@@ -1,10 +1,13 @@
 """TASK-40608 D1: on Windows an owned call keeps its Console handle open.
 
 Opening a private SQLite connection on Windows re-verifies the folder chain and
-both sidecars with native handles, so an owned call that opened and closed one
-per call paid that every time. The handle now stays in its worker thread's
-cache, and a local pause, app quit or the owner's explicit close retires the
-idle ones through ``retire_held_connections``. POSIX keeps the per-call close.
+the database's sidecar files with native handles, so an owned call that opened
+and closed one per call paid that every time. The handle now stays in its
+worker thread's cache. ``retire_held_connections`` closes the idle ones at a
+local pause, at app quit, in ``close_settled_core_cache``, in the Console's
+``retire_agent_runs_db`` and when the agent settings panel is left; a handle
+whose store object is gone is closed the next time any handle is held. POSIX
+keeps the per-call close.
 """
 
 from __future__ import annotations

@@ -1076,8 +1076,11 @@ class TldwCli(
         # Track startup timing
         self._startup_start_time = time.perf_counter()
         self._startup_phases = {}
-        from tldw_chatbook.Utils import textual_dispatch_fastpath  # not at import: ADR-097
-        textual_dispatch_fastpath.install_dispatch_fastpath()  # TASK-40608, idempotent
+        try:
+            from tldw_chatbook.Utils import textual_dispatch_fastpath  # not at import: ADR-097
+            textual_dispatch_fastpath.install_dispatch_fastpath()  # TASK-40608, idempotent
+        except Exception:  # noqa: BLE001 - a fast path must never stop the app starting
+            pass
         # Real per-task durations of the phase-3 parallel initializers,
         # stamped on the worker thread by `_timed_init_task` (TASK-21111).
         self._startup_parallel_tasks: dict[str, float] = {}

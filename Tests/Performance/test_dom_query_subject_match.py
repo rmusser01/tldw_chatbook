@@ -226,3 +226,21 @@ def test_an_unsupported_compound_shape_stays_upstream() -> None:
         original.assert_called_once()
     finally:
         selectors[0].advance = 0  # ``parse_selectors`` caches what it returned.
+
+
+def test_the_search_fast_path_is_bound_on_its_own_textual_release_only(monkeypatch) -> None:
+    """TASK-40608 (review): on another Textual release upstream's matcher stays."""
+    install_stylesheet_fastpath()
+    assert fast._textual_release() == fast.MATCH_DERIVED_FROM_TEXTUAL
+    bound = (css_query.match, dom.match)
+    try:
+        css_query.match = dom.match = upstream_module.match
+        monkeypatch.setattr(fast, "_textual_release", lambda: "8.2.9")
+        install_stylesheet_fastpath()
+        assert css_query.match is upstream_module.match
+        assert dom.match is upstream_module.match
+        monkeypatch.undo()
+        install_stylesheet_fastpath()
+        assert css_query.match is fast._match_on_subject
+    finally:
+        css_query.match, dom.match = bound

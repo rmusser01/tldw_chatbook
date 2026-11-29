@@ -1237,3 +1237,75 @@ async def test_an_idle_recovery_view_stops_searching_the_transcript(monkeypatch)
         searches.clear()
         await view.sync()
         assert searches
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("changed", "idle"),
+    [
+        ("nothing", True),
+        ("presentation", False),
+        ("receipt", False),
+        ("imported recovery text", False),
+        ("text with one of the two markers", True),
+    ],
+)
+async def test_each_input_a_recovery_pass_reads_ends_the_idle_state(monkeypatch, changed, idle):
+    """TASK-40608 (review): the idle check names every input, and each is read.
+
+    The test above ends the idle state through a pending confirmation, a
+    session switch and a changed control. A presentation, a receipt and
+    imported recovery text in a message are inputs of a pass too; with any of
+    them left out of the check, the view would go on skipping passes that
+    have something to show.
+    """
+    from types import SimpleNamespace
+
+    from textual.containers import Vertical
+
+    from tldw_chatbook.UI.Console_Modules import archive_recovery
+    from tldw_chatbook.UI.Console_Modules.archive_recovery import (
+        ConsoleArchiveRecoveryView,
+    )
+
+    state = SimpleNamespace(presentations=[], receipts=[], texts=[])
+    runtime = SimpleNamespace(
+        presentations=lambda session_id: list(state.presentations),
+        coordinator=SimpleNamespace(
+            snapshot=lambda session_id: None,
+            receipts=lambda session_id: list(state.receipts),
+        ),
+    )
+    store = _empty_source_store()
+    monkeypatch.setattr(
+        archive_recovery, "visible_message_texts", lambda store, session_id: list(state.texts)
+    )
+
+    class IdleApp(RecoveryCardApp):
+        def compose(self):
+            self.screen._console_chat_store = store
+            self.screen._console_runtime = lambda: SimpleNamespace(
+                view=self.screen, ensure_archive_recovery=lambda: runtime
+            )
+            self.view = ConsoleArchiveRecoveryView(self.screen)
+            yield RecoveryTranscript(Vertical(id="console-archive-recovery"))
+
+    app = IdleApp(None)
+    async with app.run_test() as pilot:
+        view = app.view
+        await view.sync(prepare=True)
+        await pilot.pause()
+        await view.sync()
+        transcript = app.query_one(RecoveryTranscript)
+        assert view._still_idle(transcript), "the control: a settled empty view is idle"
+
+        if changed == "presentation":
+            state.presentations = [object()]
+        elif changed == "receipt":
+            state.receipts = [object()]
+        elif changed == "imported recovery text":
+            state.texts = ['{"result_set_id": "set", "result_ref": "ref"}']
+        elif changed == "text with one of the two markers":
+            state.texts = ['{"result_set_id": "set"}', "result_ref alone"]
+
+        assert view._still_idle(transcript) is idle
