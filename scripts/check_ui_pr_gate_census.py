@@ -1596,6 +1596,10 @@ MINIMUM_FILES = 3134
 # reason widths ~55 s at load 22-50). Re-counted after rebasing onto dev
 # 2fc70869d4; the floor is the measured entry count.
 MINIMUM_FILES = 3148
+# 2026-11-28, TASK-34100.7 review r2 (g01): appends 24 node ids at the tail, the
+# Model skip, Summary and re-pick tests moved from Tests/Wizards so they gate the
+# PR. Counted on dev 267318a175. The floor is the measured entry count.
+MINIMUM_FILES = 3172
 
 
 def read_census(path: Path) -> list[str]:
