@@ -107,7 +107,7 @@ def test_a_restarted_rerun_preselects_the_saved_language_and_precision(
 
     assert (step._selected_language, step._selected_precision) == ("de", "f32")
     assert step._prefill_status_text() == (
-        "Already your default: nemo-parakeet-tdt-0.6b-v3 (de, F32)."
+        "Already your default: Parakeet v3 (German, F32)."
     )
     assert step._transcribe_cpp_configured is True
 
@@ -121,7 +121,7 @@ def test_choosing_another_model_warns_before_an_install_replaces_the_default(
     status = step._prefill_status_text()
 
     assert status.startswith(
-        "Your default is nemo-parakeet-tdt-0.6b-v3 (de, F32)"
+        "Your default is Parakeet v3 (German, F32)"
     ), status
     assert "will replace it" in status
     assert step._model_label() in status
@@ -141,7 +141,7 @@ def test_a_precision_only_change_warns_and_names_both_precisions(
     status = step._prefill_status_text()
 
     assert status == (
-        "Your default is nemo-parakeet-tdt-0.6b-v3 (de, F32) — installing or "
+        "Your default is Parakeet v3 (German, F32) — installing or "
         "activating Parakeet v3 (German, INT8) here will replace it."
     ), status
 
@@ -158,7 +158,7 @@ def test_without_the_runtime_a_changed_pick_promises_no_install(
     step._selected_language, step._selected_precision = "en", "int8"
 
     assert step._prefill_status_text() == (
-        "Your default is nemo-parakeet-tdt-0.6b-v3 (de, F32)."
+        "Your default is Parakeet v3 (German, F32)."
     )
 
 
@@ -195,3 +195,35 @@ async def test_the_mounted_step_shows_the_saved_default_and_the_gguf(
 
     assert prefill.startswith("Already your default:"), prefill
     assert gguf == "Existing local transcribe.cpp GGUF configured."
+
+
+@pytest.mark.parametrize(
+    ("model_id", "language", "precision", "label"),
+    [
+        ("nemo-parakeet-tdt-0.6b-v3", "de", "f32", "Parakeet v3 (German, F32)"),
+        ("nemo-parakeet-tdt-0.6b-v2", "en", "int8", "Parakeet v2 (English, INT8)"),
+        ("nemo-parakeet-tdt-0.6b-v3", "de", "", "Parakeet v3 (German)"),
+        ("someone-elses-parakeet", "xx", "f32", "someone-elses-parakeet (xx, F32)"),
+    ],
+    ids=["v3-german-f32", "v2-english-int8", "no-saved-precision", "unknown-model"],
+)
+def test_the_saved_default_and_the_pick_share_one_name(
+    model_id, language, precision, label
+) -> None:
+    """Code review 2026-11-28: the warning named one model two ways.
+
+    "Your default is nemo-parakeet-tdt-0.6b-v3 (de, F32) — installing or
+    activating Parakeet v3 (German, INT8) here will replace it." Both halves
+    now come from ``parakeet_label``; a model id outside the curated two is
+    named as saved.
+    """
+    from tldw_chatbook.UI.Wizards import first_run_speech_step_state as speech_state
+
+    assert speech_state.parakeet_label(model_id, language, precision) == label
+
+
+def test_the_step_names_its_pick_with_the_same_label(restarted_settings) -> None:
+    step = _step(_wizard(SimpleNamespace, restarted_settings))
+    step._selected_language, step._selected_precision = "de", "int8"
+
+    assert step._model_label() == "Parakeet v3 (German, INT8)"
