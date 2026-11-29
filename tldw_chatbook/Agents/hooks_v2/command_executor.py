@@ -416,14 +416,16 @@ class CommandExecutor:
         if os.name == "nt":
             # Existing host tree-kill mechanics. Windows tree terminal proof is
             # not qualified here; retain unresolved custody after the attempt.
+            # The system's own taskkill.exe by absolute path: a bare name is
+            # looked up in the app's current directory before the system
+            # directory (TASK-43170). A missing program is an OSError, a
+            # failed kill like any other; nothing falls back to the name.
+            from tldw_chatbook.Utils.windows_system_programs import (
+                taskkill_process_tree,
+            )
+
             try:
-                await asyncio.to_thread(
-                    subprocess.run,
-                    ["taskkill", "/F", "/T", "/PID", str(pid)],
-                    timeout=1,
-                    capture_output=True,
-                    check=False,
-                )
+                await asyncio.to_thread(taskkill_process_tree, pid, timeout=1)
             except (OSError, subprocess.TimeoutExpired):
                 pass
         else:
