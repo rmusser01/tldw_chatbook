@@ -3718,7 +3718,9 @@ async def test_an_unreadable_profile_does_not_move_an_unused_phone_chat(
     subscriber = asyncio.create_task(_subscribe(service, events))
     try:
         session = await service.create_session(title="config unreadable")
-        monkeypatch.setattr(mobile_service, "profile_config_snapshot", lambda: {})
+        # A settled read that came back empty (the fence's ``{}``); the torn
+        # reads are test_a_torn_config_write_does_not_move_an_unused_phone_chat's.
+        monkeypatch.setattr(mobile_service, "_profile_config_read", lambda: ({}, True))
         terminal = await _send_until_terminal(service, events, session["id"], "hi")
         assert terminal.type == "run_completed", terminal.payload
         assert {(c["api_endpoint"], c["model"]) for c in adapter.calls} == {
@@ -3986,6 +3988,82 @@ async def test_a_phone_chat_with_an_accepted_turn_keeps_its_provider(
         assert _session_provider(service, session["id"]) == "anthropic"
     finally:
         await _close(service, subscriber, gateway)
+
+
+@pytest.mark.parametrize("tear", ["zero-bytes", "moved-during-load"])
+async def test_a_torn_config_write_does_not_move_an_unused_phone_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tear: str
+) -> None:
+    """Code review M2 (probe E3, 2026-11-28): another process saving
+    config.toml in place truncates it, then writes it. A read in between
+    sees an empty file or a valid prefix such as ``[general]``, which load
+    as the built-in defaults (the template's OpenAI). The follow rule must
+    not move an unused chat onto that read.
+
+    ``zero-bytes``: the file is empty when the snapshot loads it.
+    ``moved-during-load``: the snapshot loads the prefix, and the other
+    process finishes its write before the load returns, so the file's
+    identity after the load is not the one it read. In both cases the next
+    read, of the finished file, is trusted again.
+
+    RED on a705a635b4: the chat followed the torn read to OpenAI.
+    """
+    from tldw_chatbook import config
+
+    _set_profile(
+        {
+            "chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL},
+            "api_settings.anthropic": {"api_key": _ANTHROPIC_KEY},
+        }
+    )
+    adapter = _RecordingAdapter()
+    gateway = _gateway(adapter)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    subscriber = asyncio.create_task(_subscribe(service, []))
+    try:
+        session = await service.create_session(title="unused")
+        engine = service._require_engine()
+        path = config.get_cli_config_path()
+        finished = path.read_text(encoding="utf-8")
+        torn = "" if tear == "zero-bytes" else "[general]\n"
+        with open(path, "w", encoding="utf-8") as handle:  # in place, same inode
+            handle.write(torn)
+        if tear == "moved-during-load":
+            real_load = config.load_settings
+            writes: list[str] = []
+
+            def finishes_during_the_load(*args: Any, **kwargs: Any) -> Any:
+                loaded = real_load(*args, **kwargs)
+                if not writes:
+                    writes.append("finished")
+                    with open(path, "w", encoding="utf-8") as handle:
+                        handle.write(finished)
+                return loaded
+
+            monkeypatch.setattr(config, "load_settings", finishes_during_the_load)
+
+        MobileChatService._follow_profile_defaults(engine, session["id"])
+        assert _session_provider(service, session["id"]) == "anthropic"
+
+        if tear == "zero-bytes":
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(finished)
+        else:
+            assert writes == ["finished"]
+        # The finished file is read and trusted: nothing to move to.
+        assert mobile_service.profile_config_snapshot()["chat_defaults"]["model"] == (
+            _PROFILE_MODEL
+        )
+        MobileChatService._follow_profile_defaults(engine, session["id"])
+        assert _session_provider(service, session["id"]) == "anthropic"
+    finally:
+        subscriber.cancel()
+        try:
+            await subscriber
+        except asyncio.CancelledError:
+            pass
+        await asyncio.wait_for(service.shutdown(), timeout=15)
+        await gateway.aclose()
 
 
 def test_profile_config_snapshot_is_fenced(monkeypatch: pytest.MonkeyPatch) -> None:
