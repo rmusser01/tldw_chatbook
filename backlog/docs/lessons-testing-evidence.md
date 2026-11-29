@@ -122,6 +122,9 @@ It was not a one-off shape. Of the 76 PRs merged into dev under that policy (202
 
 **What to do.** When a rule separates "the reply was refused" from "the reply did not all arrive", test both ways a reply can fail to arrive: a read that raises, and a clean early end of the body, after content and with none. Run those cases on the base as well, to show they pin dev's behaviour.
 
+**It recurred in the next round, on the other path.** Round r1's fix for another finding extended "unreadable" to a non-streaming 200 body that was "read whole" but is not JSON. Its tests were `Mock` responses whose `.json()` raised, and a `Mock` has no framing. Review round r2 sent the wrappers a real socket's 200 with no `Content-Length` and no chunked encoding, closed after 26 bytes (and after 0). `requests` returned that `.content` without raising, because the close is what ends such a body, so the cut-off body became terminal and unreadable again; on base it was a retried 502. The fix reads the JSON itself: an unframed body that stops partway through, or an empty one, is cut off.
+
+**And so:** classify a body's arrival against a real socket (`ThreadingHTTPServer` on `127.0.0.1:0`, `@pytest.mark.loopback_network`), with each framing: close-delimited, `Content-Length`, chunked, and short versions of the last two. A `Mock` response cannot show which of these it is.
 
 ## A red that dev shares in an earlier step skips the step your PR breaks (TASK-42659, 2026-11-27)
 
