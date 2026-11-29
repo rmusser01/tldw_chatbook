@@ -1515,8 +1515,18 @@ class MobileChatService:
             self._activate_session(engine, session_id)
             self._state.pending_terminal.add(session_id)
             # Before the submit's readiness gate (review round r2): an
-            # unused chat sends to the profile's provider as it is now.
-            self._follow_profile_defaults(engine, session_id)
+            # unused chat sends to the profile's provider as it is now. A
+            # failure here keeps the chat's settings and lets the send go on
+            # (code review M3); only the exception type is logged, since its
+            # message could carry config text.
+            try:
+                self._follow_profile_defaults(engine, session_id)
+            except Exception as exc:  # noqa: BLE001 - the send must survive it
+                logger.warning(
+                    "mobile session default follow failed session_id=%s type=%s",
+                    session_id,
+                    type(exc).__name__,
+                )
             try:
                 result = await engine.controller.submit_draft(
                     draft,

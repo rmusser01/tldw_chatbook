@@ -4069,6 +4069,59 @@ async def test_a_torn_config_write_does_not_move_an_unused_phone_chat(
         await gateway.aclose()
 
 
+async def test_a_failing_follow_rule_keeps_the_chats_settings_and_sends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Code review M3 (2026-11-28): the follow rule runs before every send.
+    If it raises, the chat keeps the settings it has and the send goes on,
+    and the serve log names the exception type only (its message could
+    carry config text).
+
+    RED on b0c1f78885: the exception escaped the turn, so every send in
+    that chat ended in run_failed.
+    """
+    caplog.set_level(logging.WARNING, logger=_SERVICE_LOGGER)
+    _set_profile(
+        {
+            "chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL},
+            "api_settings.anthropic": {"api_key": _ANTHROPIC_KEY},
+        }
+    )
+    secret_detail = "api_key=sk-should-never-be-logged"
+
+    def explode(_engine: Any, _session_id: str) -> None:
+        raise RuntimeError(secret_detail)
+
+    adapter = _RecordingAdapter()
+    gateway = _gateway(adapter)
+    service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
+    events: list[Any] = []
+    subscriber = asyncio.create_task(_subscribe(service, events))
+    try:
+        session = await service.create_session(title="follow rule fails")
+        monkeypatch.setattr(
+            MobileChatService, "_follow_profile_defaults", staticmethod(explode)
+        )
+        for text in ("one", "two"):
+            terminal = await _send_until_terminal(service, events, session["id"], text)
+            assert terminal.type == "run_completed", terminal.payload
+        assert {(c["api_endpoint"], c["model"]) for c in adapter.calls} == {
+            ("anthropic", _PROFILE_MODEL)
+        }
+        logged = [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == _SERVICE_LOGGER and "follow" in r.getMessage()
+        ]
+        assert logged == [
+            f"mobile session default follow failed session_id={session['id']} "
+            "type=RuntimeError"
+        ] * 2
+        assert all(secret_detail not in r.getMessage() for r in caplog.records)
+    finally:
+        await _close(service, subscriber, gateway)
+
+
 def test_profile_config_snapshot_is_fenced(monkeypatch: pytest.MonkeyPatch) -> None:
     """A config load that raises (e.g. the ADR-126 ``RecoveryRequired``
     fence) reads as an empty profile -- no provider, no key -- so a send is
