@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from typing import Any, Mapping
 
 from ..runtime_policy.types import PolicyDeniedError
@@ -159,10 +160,10 @@ class NotificationDispatchService:
         # The inbox shows the message without its title, so some messages open
         # with the title; those are the whole toast (TASK-43108). "Checked 4
         # sources" does not open with the title "Check".
+        # A letter, mark or number right after it continues the word.
         after_title = message[len(title):len(title) + 1]
-        if not title or (
-            message.startswith(title) and not after_title.isalnum()
-        ):
+        longer_word = after_title and unicodedata.category(after_title)[0] in "LMN"
+        if not title or (message.startswith(title) and not longer_word):
             display_message = message
         else:
             display_message = f"{title}: {message}"

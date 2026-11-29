@@ -177,12 +177,14 @@ async def test_a_created_deck_or_quiz_toasts_its_title_once(
         # Review M2: a longer word is not the title again (an automation named
         # "Check"; without it the toast does not say which automation it was).
         ("Check", "Checked 4 sources", "Check: Checked 4 sources"),
+        # A combining mark continues the word too (Hindi "check", "checked").
+        ("जाँच", "जाँचे 4", "जाँच: जाँचे 4"),
         ("Check", "Check: 4 sources", "Check: 4 sources"),
         ("Check", "Check", "Check"),
     ],
     ids=[
         "other-words", "no-title", "opens-with-title", "title-later-on",
-        "longer-word", "title-then-colon", "exact-title",
+        "longer-word", "combining-mark", "title-then-colon", "exact-title",
     ],
 )
 def test_the_title_goes_in_front_unless_the_message_opens_with_it(

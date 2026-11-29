@@ -1488,8 +1488,10 @@ async def test_a_rebuild_that_fails_after_its_remove_ends_the_waiting_reveal():
     section._reveal_expanded_section = counted_reveal
     async with app.run_test(size=(70, 20)) as pilot:
         reveal, close_gap = await _open_into_a_held_rebuild(section, rebuild_fails=True)
-        reveal()
-        close_gap.set()
+        try:
+            reveal()
+        finally:
+            close_gap.set()
         for _ in range(200):
             await pilot.pause(0.01)
             if len(reveals) >= 2 and app.kept:
