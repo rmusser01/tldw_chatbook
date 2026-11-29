@@ -39,6 +39,8 @@ The counts are from one run. `Tests/UI/test_console_prompt_queue.py`'s 4 is the 
 
 Three of the 7 failed in all six runs (`freezes_view_source_filter[edit]`, `rejects_wrong_owner[busy]` and `dirty_queue_edit`); the other four are intermittent (`rejects_wrong_owner[edit]` and `[race]` 5 of 6, `freezes_view_source_filter[race]` 3, `[busy]` 2). A later run of that file on dev 9ab5622f3d (2026-11-29, `-n 4`, load 9) failed 8: those 7 and `test_navigation_confirmation_is_pure_and_preserves_manager_edit`, which is intermittent too.
 
+TASK-42680 (filed by PR #3769, merged after this task was written) also covers `Tests/UI/test_console_prompt_queue.py`, with five of those nodes red in CI's light tier. Do that file there and keep the other three here; close the two together if one change fixes both.
+
 The sampled failures are of at least three kinds:
 - `AttributeError: 'ConsoleChatController' object has no attribute '_compose_local_provider_async'`: a test patches a method that no longer exists;
 - `RuntimeError: Console preparation source unavailable; Send again.`;
