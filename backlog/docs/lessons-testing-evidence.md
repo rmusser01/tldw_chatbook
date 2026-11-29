@@ -26884,3 +26884,15 @@ and keep the first run and repeat beside the instrumented comparison.
 **Incident.** Before marking a pull request ready I compared 191 test files with clean `dev` on Windows and found nothing that was mine. Its CI on Linux then failed two checks that were mine. One test, skipped on Windows, pins the hash of a whole product file I had added 37 lines to. The other is a census of the environments tests give their Python children; it was not in my list of files, and it could not read an environment I had written as `helper() | {...}`. Neither could have failed in any run I made.
 
 **Rule.** A comparison on one platform covers the tests that run there. Before changing a product file, search the tests for a pin of it (its hash at the base is a string you can grep for). After adding a test that starts a Python child, run the censuses of such children (`Tests/test_keyring_isolation.py`). And read the first CI run of a pull request as a test run you have not seen yet, not as a formality.
+
+## Starve a UI test of processor time to reproduce a failure only CI shows (TASK-40608, 2026-11-29)
+
+**Incident.** CI on Linux failed a Console layout test that passed three of three on Windows, and there is no Linux on the machine. I reported it as unexplained. Pinning the test's shell to one logical processor and running two busy loops on the same processor (children inherit the pin) reproduced CI's failure, list for list, in about one round in eight. A probe then showed the cause in two logs: the failing round's first reflow, and a passing round's reflows in the half second before the measured key press. The test started recording a fixed 0.3 s after loading a draft, and the draft load's last refresh was still owed. A probe that took a stack on every layout request did not reproduce it in 14 rounds on the same code; a lighter one did in 2 of 17.
+
+**Rule.** Before calling a CI-only timing failure unexplained, run the test starved of processor time, many rounds, several at once on separate processors. Keep the probe light, and log what happens just before the measured window as well as inside it: a fixed pause between a test's setup and its measurement is where the setup's last refresh gets booked to the thing measured.
+
+## The one required check can depend on every other lane (TASK-40608, 2026-11-29)
+
+**Incident.** A UI shard failed on an armed pull request. Branch protection names one check, and the shard was not it, so I told the owner the pull request would merge with the shard red and recommended pausing the merge. The required job lists the other lanes in `needs` and has a step for each that fails when the lane did not succeed. It failed an hour later, as its definition said it would, and the recommendation had been built on a wrong statement.
+
+**Rule.** "Not the required check" is a statement about the workflow file, not about the protection setting. Before saying a red job does not block a merge, read the required job's `needs` list and its steps.
