@@ -6,13 +6,17 @@ from importlib.util import find_spec
 from unittest.mock import MagicMock
 
 import pytest
+from textual import events
 from textual.app import App, ComposeResult
-from textual.command import CommandList, CommandPalette, Hit, Provider
+from textual.command import CommandList, CommandPalette, DiscoveryHit, Hit, Provider
 from textual.pilot import Pilot
-from textual.widgets import Static
+from textual.screen import Screen
+from textual.widgets import Input, Static
 from textual.widgets.option_list import Option
 
+from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.app import TldwCli
+from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.stable_command_palette import StableCommandPalette
 
 
@@ -445,3 +449,260 @@ async def test_escape_closes_without_running_a_command(
         finally:
             PROBE.release_batch.set()
             PROBE.release_late.set()
+
+
+# TASK-43106: closing the palette twice must not close the screen under it.
+
+
+class ScreenUnderPalette(Screen[None]):
+    def compose(self) -> ComposeResult:
+        yield Input(id="under-input")
+
+
+class OpenedByCommand(Screen[None]):
+    def compose(self) -> ComposeResult:
+        yield Static("opened by a command")
+
+
+class OpenScreenProvider(Provider):
+    async def discover(self) -> AsyncIterator[DiscoveryHit]:
+        yield DiscoveryHit("note", PROBE.callback("note"))
+        yield DiscoveryHit(
+            "open screen", lambda: self.app.push_screen(OpenedByCommand())
+        )
+
+    async def search(self, query: str) -> AsyncIterator[Hit]:
+        async for hit in self.discover():
+            if query in hit.display:
+                yield Hit(1.0, hit.display, hit.command)
+
+
+class PaletteOverScreen(App[None]):
+    COMMANDS = {OpenScreenProvider}
+
+    def on_mount(self) -> None:
+        self.push_screen(ScreenUnderPalette())
+
+
+async def open_palette(
+    app: PaletteOverScreen, pilot: Pilot[None]
+) -> tuple[ScreenUnderPalette, StableCommandPalette]:
+    """Open the palette over the mounted screen; return (screen, palette)."""
+    await wait_until(
+        pilot,
+        lambda: isinstance(app.screen, ScreenUnderPalette) and app.screen.is_mounted,
+        state=lambda: app.screen_stack,
+    )
+    under = app.screen
+    under.query_one("#under-input", Input).focus()
+    app.push_screen(StableCommandPalette(id="--command-palette"))
+    await wait_until(
+        pilot,
+        lambda: CommandPalette.is_open(app) and bool(app.screen.query(CommandList)),
+        state=lambda: app.screen_stack,
+    )
+    return under, app.screen
+
+
+def gesture(app: App[None], name: str) -> list[events.Event]:
+    """The terminal's own events for one click outside the palette, or Escape."""
+    if name == "escape":
+        return [events.Key("escape", "\x1b")]
+    x, y = app.size.width - 2, app.size.height - 2
+    return [
+        kind(
+            None,
+            x=x,
+            y=y,
+            delta_x=0,
+            delta_y=0,
+            button=1,
+            shift=False,
+            meta=False,
+            ctrl=False,
+            screen_x=x,
+            screen_y=y,
+        )
+        for kind in (events.MouseDown, events.MouseUp)
+    ]
+
+
+async def dismiss_twice(
+    app: App[None], pilot: Pilot[None], first: str, second: str, *, busy_between: bool
+) -> None:
+    """Queue both gestures before the palette can act on the first.
+
+    ``busy_between`` holds the app's own pump after the first gesture. Escape
+    travels app -> input -> palette -> app before its binding runs, so only an
+    app that is briefly busy can hold a click and that binding in one batch.
+    """
+    release = asyncio.Event()
+    for event in gesture(app, first):
+        app.post_message(event)
+    if busy_between:
+        app.call_later(release.wait)
+    for event in gesture(app, second):
+        app.post_message(event)
+    for _ in range(50):
+        await asyncio.sleep(0)
+    release.set()
+    await wait_until(
+        pilot,
+        lambda: not CommandPalette.is_open(app),
+        state=lambda: app.screen_stack,
+    )
+    await pilot.pause()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("busy_between", [False, True], ids=["idle", "busy"])
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ("click", "click"),
+        ("escape", "click"),
+        ("click", "escape"),
+        ("escape", "escape"),
+    ],
+)
+async def test_dismissing_twice_leaves_the_screen_under_the_palette(
+    first: str, second: str, busy_between: bool
+) -> None:
+    app = PaletteOverScreen()
+    async with app.run_test(size=(120, 40)) as pilot:
+        under, palette = await open_palette(app, pilot)
+
+        await dismiss_twice(app, pilot, first, second, busy_between=busy_between)
+
+        assert app.screen is under
+        assert under.is_mounted
+        assert palette not in app.screen_stack
+
+        # Usable: focus came back to the screen and it takes a key ...
+        await pilot.press("x")
+        assert under.query_one("#under-input", Input).value == "x"
+        # ... and the next navigation replaces it, as the app's own does.
+        destination = OpenedByCommand()
+        await app.switch_screen(destination)
+        assert app.screen is destination
+        assert under not in app.screen_stack
+
+
+@pytest.mark.asyncio
+async def test_every_second_close_of_the_palette_is_refused() -> None:
+    """The guard is on ``dismiss``, so no caller can close a second screen."""
+    app = PaletteOverScreen()
+    async with app.run_test(size=(120, 40)) as pilot:
+        under, palette = await open_palette(app, pilot)
+
+        palette._action_escape()
+        palette._action_escape()
+        await pilot.pause()
+        assert app.screen is under
+
+        palette.dismiss()
+        await pilot.pause()
+        assert app.screen is under
+        assert under.is_mounted
+
+
+@pytest.mark.asyncio
+async def test_a_covered_palette_does_not_close_the_screen_above_it() -> None:
+    app = PaletteOverScreen()
+    async with app.run_test(size=(120, 40)) as pilot:
+        _under, palette = await open_palette(app, pilot)
+        above = OpenedByCommand()
+        await app.push_screen(above)
+
+        palette.dismiss()
+        await pilot.pause()
+        assert app.screen is above
+
+        await app.pop_screen()
+        assert app.screen is palette
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not CommandPalette.is_open(app)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["click", "escape"])
+async def test_one_dismissal_closes_only_the_palette(first: str) -> None:
+    app = PaletteOverScreen()
+    async with app.run_test(size=(120, 40)) as pilot:
+        under, _palette = await open_palette(app, pilot)
+        for event in gesture(app, first):
+            app.post_message(event)
+        await wait_until(
+            pilot,
+            lambda: app.screen is under,
+            state=lambda: app.screen_stack,
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["note", "open screen"])
+async def test_choosing_a_command_still_closes_the_palette_and_runs_it(
+    command: str,
+) -> None:
+    global PROBE
+    PROBE = PaletteProbe()
+    app = PaletteOverScreen()
+    async with app.run_test(size=(120, 40)) as pilot:
+        under, palette = await open_palette(app, pilot)
+        command_list = palette.query_one(CommandList)
+        await pilot.press(*command.split()[0])
+        await wait_until(
+            pilot,
+            lambda: command_list.option_count == 1,
+            state=lambda: command_list.option_count,
+        )
+        await pilot.press("down", "enter")
+
+        if command == "note":
+            await wait_until(
+                pilot,
+                lambda: PROBE.calls == ["note"],
+                state=lambda: (app.screen_stack, PROBE.calls),
+            )
+            assert app.screen is under
+        else:
+            await wait_until(
+                pilot,
+                lambda: isinstance(app.screen, OpenedByCommand),
+                state=lambda: app.screen_stack,
+            )
+            assert app.screen_stack[-2] is under
+        assert palette not in app.screen_stack
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("first", ["click", "escape"])
+async def test_the_real_app_keeps_its_screen_and_still_navigates(first: str) -> None:
+    """The reported journey: Research, Ctrl+P, two fast dismissals, then a tab."""
+
+    async def until(predicate: Callable[[], bool], what: str) -> None:
+        try:
+            async with asyncio.timeout(30.0):
+                while not predicate():
+                    await pilot.pause(0.02)
+        except TimeoutError as exc:
+            raise AssertionError(f"timed out waiting: {what}") from exc
+
+    app = _build_test_app(configured_default="research")
+    async with app.run_test(size=(140, 44)) as pilot:
+        await until(
+            lambda: type(app.screen).__name__ == "ResearchScreen", "Research opens"
+        )
+        research = app.screen
+        app.action_command_palette()
+        await until(lambda: bool(app.screen.query(CommandList)), "the palette opens")
+
+        await dismiss_twice(app, pilot, first, "click", busy_between=first == "escape")
+        assert app.screen is research
+        assert research.is_mounted
+
+        app.post_message(NavigateToScreen("home"))
+        await until(lambda: type(app.screen).__name__ == "HomeScreen", "Home opens")
+        assert research not in app.screen_stack
