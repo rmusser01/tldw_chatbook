@@ -1256,8 +1256,9 @@ def test_a_model_file_rewritten_while_it_is_hashed_is_refused(tmp_path, monkeypa
     from tldw_chatbook.LLM_Management import snapshot_admission
 
     model = _write(tmp_path / "model.gguf", b"model bytes")
-    # Longer than any clock tick (up to 15.6 ms on Windows, 4 ms on Linux), so
-    # the rewrite below is stamped later than the creation.
+    # Longer than any clock tick (15.6 ms on Windows by default, 10 ms on a
+    # Linux kernel built at 100 Hz), so the rewrite below is stamped later
+    # than the creation.
     time.sleep(0.05)
     real_sha256 = hashlib.sha256
 

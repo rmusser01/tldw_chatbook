@@ -349,3 +349,20 @@ def test_a_look_made_with_no_window_does_not_stand_afterwards(evidence_file, mon
     looks.clear()
     assert qualification._qualified_identity("admission", IDENTITY)[0]
     assert not looks, "the control: a look made with a window stands"
+
+
+def test_a_look_read_under_an_older_generation_does_not_stand(evidence_file, monkeypatch):
+    """Review, pass 3: ``forget_window`` takes no lock, so a look may be stored after it ran."""
+    monkeypatch.setattr(storage, "_EVIDENCE_OBSERVATION_SECONDS", 30.0)
+    assert qualification._qualified_identity("admission", IDENTITY)[0]
+    looks = _count_looks(monkeypatch)
+    assert qualification._qualified_identity("admission", IDENTITY)[0]
+    assert not looks, "the control: the look stands"
+
+    # What a look in flight would store after a pause began: its own time,
+    # under the generation it read before the pause.
+    kept = qualification._EVIDENCE_OBSERVED
+    qualification.forget_window()
+    monkeypatch.setattr(qualification, "_EVIDENCE_OBSERVED", kept)
+    assert qualification._qualified_identity("admission", IDENTITY)[0]
+    assert looks, "a look read before the window was forgotten stood after it"

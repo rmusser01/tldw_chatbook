@@ -642,7 +642,9 @@ _STORAGE_ADMISSION = "tldw_chatbook.Backup_Recovery.storage_admission"
 #: longer gap filters its changed strings once more (about 0.4 ms per 1,000
 #: code points, measured 2026-11-28). While requests keep coming with no such
 #: gap, only the size limits above apply. Strings the filter left unchanged
-#: keep their entries: those are digests, not text.
+#: keep their entries: those are digests, not text. So do the answers to "is
+#: this mapping key a credential name" (entries stored with no projection):
+#: their value is a marker, and neither storing nor serving one counts as use.
 _SANITIZED_OUTPUT_IDLE_SECONDS = 30.0
 #: ``_monotonic()`` when an output was last stored or served.
 _output_used = 0.0
@@ -668,7 +670,7 @@ def _remembered(key: bytes, projection: object, *, short: bool = False) -> objec
         if found is None or found[0] is not projection:
             return _MISSING
         table.move_to_end(key)
-        if found[1] is not None:
+        if found[1] is not None and projection is not None:
             _output_used = _monotonic()
         return found[1]
 
@@ -723,7 +725,11 @@ def _drop_idle_outputs(timer: object) -> None:
             _start_output_timer(left)
             return
         for table in (_sanitized_text, _sanitized_short_text):
-            for key in [key for key, entry in table.items() if entry[1] is not None]:
+            for key in [
+                key
+                for key, entry in table.items()
+                if entry[1] is not None and entry[0] is not None
+            ]:
                 del table[key]
         _sanitized_text_chars = 0
 
@@ -748,7 +754,7 @@ def _remember(
             return
         previous = table.pop(key, None)
         table[key] = (projection, result)
-        if result is not None:
+        if result is not None and projection is not None:
             _output_used = _monotonic()
             # ``is_alive``: a timer does not survive a fork, and its thread
             # may have failed to start.
@@ -778,7 +784,7 @@ def forget_sanitized_text() -> None:
     and when storage pauses for a backup or restore: a remembered output is
     conversation text with its credentials replaced. Every other way a
     conversation goes away (a closed Console session, the Console's own
-    delete, an import, a character chat) is covered by the idle rule alone
+    delete, an import that replaces one) is covered by the idle rule alone
     (``_SANITIZED_OUTPUT_IDLE_SECONDS``). Tests that replace a projection
     call it too. A result being computed while this runs is not stored
     afterwards. The only cost is filtering the next request's strings once

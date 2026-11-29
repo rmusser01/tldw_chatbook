@@ -256,8 +256,13 @@ _EvidenceStamp = tuple[int, int, int, int, int]
 _EVIDENCE_CACHE: tuple[Path, _EvidenceStamp, _Evidence] | None = None
 _EVIDENCE_CACHE_LOCK = threading.Lock()
 #: ``time.monotonic()`` when the look that last confirmed ``_EVIDENCE_CACHE``
-#: began. Guarded by ``_EVIDENCE_CACHE_LOCK``.
+#: began, and the generation that look was read under. Written under
+#: ``_EVIDENCE_CACHE_LOCK``; the look stands only while its generation is the
+#: current one.
 _EVIDENCE_OBSERVED = float("-inf")
+_EVIDENCE_LOOK_GENERATION = 0
+#: Advanced by ``forget_window``.
+_EVIDENCE_GENERATION = 0
 
 
 def _evidence_stamp(info: os.stat_result) -> _EvidenceStamp:
@@ -282,20 +287,28 @@ def _observation_window() -> float:
 
 
 def forget_window() -> None:
-    """End the confirming look's window (a local pause begins): look again next time."""
-    global _EVIDENCE_OBSERVED
-    with _EVIDENCE_CACHE_LOCK:
-        _EVIDENCE_OBSERVED = float("-inf")
+    """End the confirming look's window (a local pause begins): look again next time.
+
+    Takes no lock. The storage layer calls it under its coordinator lock, and
+    ``_load_evidence`` holds ``_EVIDENCE_CACHE_LOCK`` across a whole look; a
+    finalizer the collector runs on that thread may need the coordinator
+    lock, which would close a cycle. Advancing the generation is enough: a
+    look read under an older one stands for nothing, whenever it is stored.
+    """
+    global _EVIDENCE_OBSERVED, _EVIDENCE_GENERATION
+    _EVIDENCE_GENERATION += 1
+    _EVIDENCE_OBSERVED = float("-inf")
 
 
 def _load_evidence() -> _Evidence:
     """Reuse parsing only while the same installed evidence generation remains."""
-    global _EVIDENCE_CACHE, _EVIDENCE_OBSERVED
+    global _EVIDENCE_CACHE, _EVIDENCE_OBSERVED, _EVIDENCE_LOOK_GENERATION
     path = Path(__file__).with_name("native_qualification.json")
     with _EVIDENCE_CACHE_LOCK:
-        # Read under the lock ``forget_window`` takes: a pause that began
-        # before this line leaves no window, and one that begins after it
-        # ends this look's standing when its ``forget_window`` gets the lock.
+        # The generation is read before the window: a pause that began before
+        # this line leaves no window, and one that begins after it advances
+        # the generation, so this look stands for nothing once it is stored.
+        generation = _EVIDENCE_GENERATION
         window = _observation_window()
         cached = _EVIDENCE_CACHE
         began = time.monotonic()
@@ -303,6 +316,7 @@ def _load_evidence() -> _Evidence:
             window
             and cached is not None
             and cached[0] == path
+            and _EVIDENCE_LOOK_GENERATION == generation
             and began - _EVIDENCE_OBSERVED < window
         ):
             return cached[2]
@@ -313,7 +327,7 @@ def _load_evidence() -> _Evidence:
         stamp = _evidence_stamp(os.stat(path, follow_symlinks=False))
         if cached is not None and cached[:2] == (path, stamp):
             if window:  # a look made with no window stands for no later call
-                _EVIDENCE_OBSERVED = began
+                _EVIDENCE_OBSERVED, _EVIDENCE_LOOK_GENERATION = began, generation
             return cached[2]
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
@@ -327,7 +341,7 @@ def _load_evidence() -> _Evidence:
             raise OSError("qualification_evidence_changed")
         _EVIDENCE_CACHE = (path, stamp, evidence)
         if window:
-            _EVIDENCE_OBSERVED = began
+            _EVIDENCE_OBSERVED, _EVIDENCE_LOOK_GENERATION = began, generation
         return evidence
 
 

@@ -107,7 +107,7 @@ from textual.css.match import _check_selectors as _upstream_check_selectors
 from textual.css.model import CombinatorType, Selector
 from textual.css.stylesheet import Stylesheet
 
-__all__ = ["install_stylesheet_fastpath", "is_installed"]
+__all__ = ["install_dispatch_fastpath_guarded", "install_stylesheet_fastpath", "is_installed"]
 
 #: Marks the patched callable so installation is idempotent and detectable.
 _MARKER = "_tldw_ordered_candidate_fastpath"
@@ -328,13 +328,17 @@ def _textual_release() -> str:
 
     The metadata and the package are each found on ``sys.path`` on their own,
     so the metadata is trusted only when it describes the folder the package
-    was imported from. An editable install of Textual, a checkout on
-    ``PYTHONPATH`` and a build without Textual's distribution metadata all
-    give ``""``: no fast path is installed and upstream's code runs.
+    was imported from, and only when it is the one set of metadata beside
+    that folder (an interrupted or ``--target`` upgrade leaves two, and both
+    cannot describe one package). An editable install of Textual, a checkout
+    on ``PYTHONPATH`` and a build without Textual's distribution metadata all
+    give ``""``: no fast path is installed and upstream's code runs. Code
+    edited in place under unchanged metadata is out of reach of this check;
+    the source pins in the tests cover that.
     """
     try:
         import os
-        from importlib.metadata import distribution
+        from importlib.metadata import distribution, distributions
 
         import textual
 
@@ -342,6 +346,8 @@ def _textual_release() -> str:
         described = os.path.realpath(str(found.locate_file("textual")))
         imported = os.path.realpath(os.path.dirname(str(textual.__file__)))
         if os.path.normcase(described) != os.path.normcase(imported):
+            return ""
+        if len(list(distributions(name="textual", path=[os.path.dirname(imported)]))) != 1:
             return ""
         return found.version
     except Exception:  # noqa: BLE001 - unknown release: keep upstream's code

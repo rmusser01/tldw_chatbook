@@ -255,11 +255,16 @@ def test_a_discard_reaches_every_layers_kept_looks(tmp_path, monkeypatch):
         storage._observed_stats[tmp_path] = (now, object())
         storage._resolutions[tmp_path] = (now, tmp_path)
         storage._writable_volumes["C:\\"] = now
-    monkeypatch.setattr(profile_paths, "_selected_data_dir", (tmp_path, tmp_path, now))
-    monkeypatch.setattr(profile_paths, "_posture_held", (object(), (), tmp_path, now))
-    monkeypatch.setattr(profile_paths, "_data_dir_held", ((), now))
-    monkeypatch.setattr(qualification, "_EVIDENCE_OBSERVED", now)
     paths_generation = profile_paths._window_generation
+    monkeypatch.setattr(
+        profile_paths, "_selected_data_dir", (tmp_path, tmp_path, now, paths_generation)
+    )
+    monkeypatch.setattr(
+        profile_paths, "_posture_held", (object(), (), tmp_path, now, paths_generation)
+    )
+    monkeypatch.setattr(profile_paths, "_data_dir_held", ((), now, paths_generation))
+    monkeypatch.setattr(qualification, "_EVIDENCE_OBSERVED", now)
+    evidence_generation = qualification._EVIDENCE_GENERATION
 
     with storage._lock:
         storage._forget_observations()
@@ -272,6 +277,7 @@ def test_a_discard_reaches_every_layers_kept_looks(tmp_path, monkeypatch):
     assert profile_paths._data_dir_held is None
     assert profile_paths._window_generation == paths_generation + 1
     assert qualification._EVIDENCE_OBSERVED == float("-inf")
+    assert qualification._EVIDENCE_GENERATION == evidence_generation + 1
 
 
 def test_a_pause_that_fails_while_beginning_leaves_no_pause_behind(monkeypatch):
@@ -672,10 +678,10 @@ def test_a_volume_that_is_read_only_or_unreadable_is_refused_and_never_kept(
 
     monkeypatch.setattr(storage, "volume_read_only", look)
     assert storage._mount_read_only(tmp_path) is False
+    assert Path(tmp_path).anchor in storage._writable_volumes, "the control: the first look is kept"
     with storage.fresh_observation():
         assert storage._mount_read_only(tmp_path) is True
-    if failure is True:
-        assert Path(tmp_path).anchor not in storage._writable_volumes
+    assert Path(tmp_path).anchor not in storage._writable_volumes
 
 
 @windows_only
@@ -709,3 +715,97 @@ def test_a_pinned_parents_stat_is_not_kept_when_a_discard_follows_the_window_rea
     _discard_right_after_the_window_is_read(monkeypatch)
     assert storage._parent_stat(tmp_path) is not None
     assert tmp_path not in storage._observed_stats
+
+
+# --- a kept look carries its generation (review, pass 3) -----------------------
+# No lock joins a profile look's comparison of the generation with its store,
+# so a discard can run between the two and the store then puts back a look
+# that began before the pause. The stamp makes such an entry unusable.
+
+
+def test_a_profile_look_stored_after_a_discard_is_never_used(tmp_path, monkeypatch):
+    settings, posture = object(), ("posture",)
+    memo = ("key", ("stamps",), "directory")
+    conventional = profile_paths.default_base_data_dir()
+    stale = profile_paths._window_generation
+    profile_paths.forget_windows()
+    now = time.monotonic()
+    # What a look that began before the discard would store after it.
+    monkeypatch.setattr(profile_paths, "_posture_held", (settings, posture, tmp_path, now, stale))
+    monkeypatch.setattr(profile_paths, "_data_dir_held", (memo, now, stale))
+    monkeypatch.setattr(
+        profile_paths, "_selected_data_dir", (conventional, tmp_path / "stale", now, stale)
+    )
+    looks = []
+
+    def observe_posture(path):
+        looks.append("posture")
+        return posture
+
+    def observe_stamps(paths):
+        looks.append("data")
+        return memo[1]
+
+    def select(root):
+        looks.append("selection")
+        return tmp_path / "fresh"
+
+    monkeypatch.setattr(profile_paths, "_select_default_base_data_dir", select)
+    assert profile_paths.posture_holds(tmp_path, settings, posture, observe_posture)
+    assert profile_paths.data_dir_holds(memo, (), observe_stamps)
+    assert profile_paths.selected_default_base_data_dir() == tmp_path / "fresh"
+    assert looks == ["posture", "data", "selection"]
+
+    # The control: looks stored under the current generation are used.
+    assert profile_paths.posture_holds(tmp_path, settings, posture, observe_posture)
+    assert profile_paths.data_dir_holds(memo, (), observe_stamps)
+    assert profile_paths.selected_default_base_data_dir() == tmp_path / "fresh"
+    assert looks == ["posture", "data", "selection"]
+
+
+def test_a_profile_look_made_now_that_raises_ends_the_kept_answer(tmp_path, monkeypatch):
+    settings, posture = object(), ("posture",)
+    memo = ("key", ("stamps",), "directory")
+    monkeypatch.setattr(profile_paths, "_select_default_base_data_dir", lambda root: tmp_path)
+    assert profile_paths.posture_holds(tmp_path, settings, posture, lambda path: posture)
+    assert profile_paths.data_dir_holds(memo, (), lambda paths: memo[1])
+    assert profile_paths.selected_default_base_data_dir() == tmp_path
+    assert None not in (
+        profile_paths._posture_held,
+        profile_paths._data_dir_held,
+        profile_paths._selected_data_dir,
+    ), "the control: each look is kept"
+
+    def failing(*arguments):
+        raise OSError("gone")
+
+    monkeypatch.setattr(profile_paths, "_select_default_base_data_dir", failing)
+    with storage.fresh_observation():
+        with pytest.raises(OSError):
+            profile_paths.posture_holds(tmp_path, settings, posture, failing)
+        assert profile_paths._posture_held is None
+        with pytest.raises(OSError):
+            profile_paths.data_dir_holds(memo, (), failing)
+        assert profile_paths._data_dir_held is None
+        with pytest.raises(OSError):
+            profile_paths.selected_default_base_data_dir()
+        assert profile_paths._selected_data_dir is None
+
+
+def test_forgetting_the_qualification_window_takes_no_lock():
+    """The storage layer calls it under its coordinator lock; a look holds the cache lock throughout."""
+    import threading
+
+    done = threading.Event()
+
+    def forget():
+        qualification.forget_window()
+        done.set()
+
+    generation = qualification._EVIDENCE_GENERATION
+    with qualification._EVIDENCE_CACHE_LOCK:
+        worker = threading.Thread(target=forget, name="test-forget-window", daemon=True)
+        worker.start()
+        assert done.wait(10), "forget_window waited for the lock a look holds"
+    worker.join(10)
+    assert qualification._EVIDENCE_GENERATION == generation + 1

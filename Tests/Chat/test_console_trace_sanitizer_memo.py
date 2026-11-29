@@ -450,8 +450,18 @@ def clock(monkeypatch):
 
 
 def _outputs_held() -> int:
+    """Entries that hold text: a changed result stored for a projection."""
     return sum(
-        entry[1] is not None
+        entry[1] is not None and entry[0] is not None
+        for table in (redaction._sanitized_text, redaction._sanitized_short_text)
+        for entry in table.values()
+    )
+
+
+def _key_answers_held() -> int:
+    """Entries of ``_credential_key``: a marker stored with no projection."""
+    return sum(
+        entry[0] is None
         for table in (redaction._sanitized_text, redaction._sanitized_short_text)
         for entry in table.values()
     )
@@ -635,4 +645,30 @@ def test_the_real_timer_drops_the_outputs_and_ends(monkeypatch):
     assert _unchanged_held() == 1
     timer.join(5.0)
     assert not timer.is_alive()
+    assert redaction._output_timer is None
+
+
+def test_a_credential_key_answer_is_not_an_output(clock):
+    """Review, pass 3: the marker holds no text, so it neither starts nor extends the idle time."""
+    long_key = "api_key_" * 8  # long enough for the long table
+    assert len(long_key) >= redaction._SANITIZED_TEXT_MIN_LENGTH
+    assert CredentialSanitizer._credential_key("api_key") is True
+    assert CredentialSanitizer._credential_key("description") is False
+    assert CredentialSanitizer._credential_key(long_key) is True
+    assert _key_answers_held() == 3 and _outputs_held() == 0
+    assert _FakeTimer.made == [], "a key answer started the timer"
+
+    sanitizer = CredentialSanitizer()
+    sanitizer._sanitize_text(_changed(1, 200))
+    assert len(_FakeTimer.made) == 1
+    clock[0] += 20.0
+    # Served key answers, of both tables: not a use of any output.
+    assert CredentialSanitizer._credential_key("api_key") is True
+    assert CredentialSanitizer._credential_key(long_key) is True
+    assert CredentialSanitizer._credential_key("backup_api_key") is True
+    clock[0] += 10.0
+    _FakeTimer.made[0].fire()
+    assert _outputs_held() == 0, "a key answer kept the outputs for another idle time"
+    assert len(_FakeTimer.made) == 1
+    assert _key_answers_held() == 4, "the idle drop took the key answers"
     assert redaction._output_timer is None

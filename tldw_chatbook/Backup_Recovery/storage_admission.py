@@ -1571,6 +1571,9 @@ def _mount_read_only(path: Path) -> bool:
         try:
             read_only = volume_read_only(path)
         except (OSError, ValueError):
+            # A look made now that fails ends the kept answer as well.
+            with _lock:
+                _writable_volumes.pop(key, None)
             return True
         with _lock:
             if read_only:

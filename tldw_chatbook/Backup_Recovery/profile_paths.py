@@ -43,7 +43,10 @@ DATA_ROOT_LOCK_NAME = ".tldw_cli-data-root.lock"
 
 
 #: Advanced by ``forget_windows``. A look that began before it is not kept
-#: afterwards.
+#: afterwards: every kept look carries the generation read before it began
+#: and is used only while that is the current one. No lock joins a look's
+#: comparison with its store, so the stamp is what makes a late store
+#: harmless; the comparison only spares storing a look that is already dead.
 _window_generation = 0
 
 
@@ -97,18 +100,29 @@ def selected_default_base_data_dir() -> Path:
     # Read before the window: a pause that begins in between is then seen.
     generation = _window_generation
     window = _window(_SELECTED_DATA_DIR_SECONDS)
+    now = 0.0
     if window:
         import time
 
         now = time.monotonic()
         known = _selected_data_dir
-        if known is not None and known[0] == conventional and now - known[2] < window:
+        if (
+            known is not None
+            and known[3] == generation
+            and known[0] == conventional
+            and now - known[2] < window
+        ):
             return known[1]
+    try:
         selected = _select_default_base_data_dir(conventional)
+    except BaseException:
+        # A look made now that fails ends the kept answer as well.
+        _selected_data_dir = None
+        raise
+    if window:
         if generation == _window_generation:
-            _selected_data_dir = (conventional, selected, now)
+            _selected_data_dir = (conventional, selected, now, generation)
         return selected
-    selected = _select_default_base_data_dir(conventional)
     known = _selected_data_dir
     if known is not None and known[:2] != (conventional, selected):
         # A look made now that finds another root ends the kept answer.
@@ -173,29 +187,32 @@ def posture_holds(config_path: Path, settings, posture: tuple, observe) -> bool:
     global _posture_held
     generation = _window_generation
     window = _window(_POSTURE_HELD_SECONDS)
-    if not window:
-        if observe(config_path) == posture:
+    now = 0.0
+    if window:
+        import time
+
+        now = time.monotonic()
+        held = _posture_held
+        if (
+            held is not None
+            and held[4] == generation
+            and held[0] is settings
+            and held[1] is posture
+            and held[2] == config_path
+            and now - held[3] < window
+        ):
             return True
+    try:
+        same = observe(config_path) == posture
+    except BaseException:
+        _posture_held = None
+        raise
+    if not same:
         # A failed look made now ends an earlier confirmation too.
         _posture_held = None
         return False
-    import time
-
-    now = time.monotonic()
-    held = _posture_held
-    if (
-        held is not None
-        and held[0] is settings
-        and held[1] is posture
-        and held[2] == config_path
-        and now - held[3] < window
-    ):
-        return True
-    if observe(config_path) != posture:
-        _posture_held = None
-        return False
-    if generation == _window_generation:
-        _posture_held = (settings, posture, config_path, now)
+    if window and generation == _window_generation:
+        _posture_held = (settings, posture, config_path, now, generation)
     return True
 
 
@@ -234,13 +251,24 @@ def data_dir_holds(memo: tuple, paths: tuple, observe) -> bool:
     window = _window(_DATA_DIR_HELD_SECONDS)
     began = time.monotonic()
     held = _data_dir_held
-    if window and held is not None and held[0] is memo and began - held[1] < window:
+    if (
+        window
+        and held is not None
+        and held[2] == generation
+        and held[0] is memo
+        and began - held[1] < window
+    ):
         return True
-    if memo[1] != observe(paths):
+    try:
+        same = memo[1] == observe(paths)
+    except BaseException:
+        _data_dir_held = None
+        raise
+    if not same:
         _data_dir_held = None
         return False
     if window and generation == _window_generation:
-        _data_dir_held = (memo, began)
+        _data_dir_held = (memo, began, generation)
     return True
 
 

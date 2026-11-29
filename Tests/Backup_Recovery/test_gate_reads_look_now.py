@@ -138,14 +138,22 @@ def _module_name(relative: str) -> str:
 
 
 def _reader_kinds(sources: dict[str, str]) -> dict[str, set[str]]:
-    """Which read ("window" or "now") each module can reach, however it gets the name.
+    """Which read ("window" or "now") each module can reach by the reader's name.
 
     A name imported from another module of the package is what that module
-    bound it to. A reader taken as an attribute (``module._witnesses``) is
-    counted by its name.
+    bound it to (every kind, when it binds one name to both). A reader taken
+    as an attribute (``module._witnesses``) is counted by its name.
+
+    What this does not follow: a call to another module's function that reads
+    the witnesses itself (``MCP.recovery_activation.observed``,
+    ``LLM_Calls.recovery_review._history``), and a reader given another name
+    by assignment. A gate that reaches the window that way is not placed by
+    these tests.
     """
     by_name = {_module_name(relative): relative for relative in sources}
-    bound: dict[str, dict[str, str]] = {WITNESS_FILE: dict(READERS)}
+    bound: dict[str, dict[str, set[str]]] = {
+        WITNESS_FILE: {name: {kind} for name, kind in READERS.items()}
+    }
     imports: list[tuple[str, str, str, str]] = []
     kinds: dict[str, set[str]] = {}
     for relative, source in sources.items():
@@ -167,13 +175,16 @@ def _reader_kinds(sources: dict[str, str]) -> dict[str, set[str]]:
     while changed:
         changed = False
         for relative, origin, name, local in imports:
-            kind = bound.get(origin, {}).get(name)
-            if kind is not None and bound.setdefault(relative, {}).get(local) != kind:
-                bound[relative][local] = kind
+            found = bound.get(origin, {}).get(name)
+            if not found:
+                continue
+            have = bound.setdefault(relative, {}).setdefault(local, set())
+            if not found <= have:
+                have |= found  # only ever grows, so the loop ends
                 changed = True
     for relative, names in bound.items():
         if relative != WITNESS_FILE and names:
-            kinds.setdefault(relative, set()).update(names.values())
+            kinds.setdefault(relative, set()).update(*names.values())
     return kinds
 
 
@@ -193,6 +204,13 @@ def test_the_scan_sees_a_reader_taken_through_the_module_or_from_another_module(
             "New/now.py": origin + "_witnesses_now as _witnesses\n",
             "New/now_again.py": "from .now import _witnesses\n",
             "New/unrelated.py": "from tldw_chatbook.MCP.activation import something_else\n",
+            # One local name bound to both readers in two functions: the scan
+            # must end, and the module can reach both.
+            "New/both.py": (
+                "def one():\n    " + origin + "_witnesses\n"
+                "def two():\n    " + origin + "_witnesses_now as _witnesses\n"
+            ),
+            "New/from_both.py": "from .both import _witnesses\n",
         }
     )
     assert kinds == {
@@ -203,6 +221,8 @@ def test_the_scan_sees_a_reader_taken_through_the_module_or_from_another_module(
         "New/twice_removed.py": {"window"},
         "New/now.py": {"now"},
         "New/now_again.py": {"now"},
+        "New/both.py": {"window", "now"},
+        "New/from_both.py": {"window", "now"},
     }
 
 

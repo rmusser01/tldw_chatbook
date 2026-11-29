@@ -627,25 +627,46 @@ def test_the_release_is_trusted_only_for_the_textual_that_is_imported(monkeypatc
     import textual
 
     class Described:
-        version = fastpath.DERIVED_FROM_TEXTUAL
-
-        def __init__(self, folder):
+        def __init__(self, folder, version=fastpath.DERIVED_FROM_TEXTUAL):
             self.folder = pathlib.Path(folder)
+            self.version = version
 
         def locate_file(self, name):
             return self.folder / name
 
     imported_from = pathlib.Path(textual.__file__).parent.parent
+    real_distributions = importlib.metadata.distributions
+    assert len(list(real_distributions(name="textual", path=[str(imported_from)]))) == 1, (
+        "the control: this environment has one set of Textual metadata beside the package"
+    )
 
     def missing(name):
         raise importlib.metadata.PackageNotFoundError(name)
 
+    asked = []
+
+    def two_sets(**context):
+        asked.append(context)
+        return iter([object(), object()])
+
     with monkeypatch.context() as other:
         other.setattr(importlib.metadata, "distribution", lambda name: Described(imported_from))
         assert fastpath._textual_release() == fastpath.DERIVED_FROM_TEXTUAL
+        # The release returned is the metadata's own: a properly installed
+        # other release is reported as that release, and gets no fast path.
+        other.setattr(importlib.metadata, "distribution", lambda name: Described(imported_from, "8.2.9"))
+        assert fastpath._textual_release() == "8.2.9"
         other.setattr(importlib.metadata, "distribution", lambda name: Described(tmp_path))
         assert fastpath._textual_release() == ""
         other.setattr(importlib.metadata, "distribution", missing)
+        assert fastpath._textual_release() == ""
+        # Two sets of metadata beside the one package: neither is trusted.
+        other.setattr(importlib.metadata, "distribution", lambda name: Described(imported_from))
+        other.setattr(importlib.metadata, "distributions", two_sets)
+        assert fastpath._textual_release() == ""
+        assert [context["name"] for context in asked] == ["textual"]
+        assert [pathlib.Path(entry).resolve() for entry in asked[0]["path"]] == [imported_from.resolve()]
+        other.setattr(importlib.metadata, "distributions", lambda **context: iter([]))
         assert fastpath._textual_release() == ""
     assert fastpath._textual_release() == fastpath.DERIVED_FROM_TEXTUAL
 

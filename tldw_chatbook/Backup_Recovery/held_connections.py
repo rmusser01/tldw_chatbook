@@ -195,16 +195,19 @@ def retire_held_connections(database: object | None = None) -> bool:
     in the same coordinator-lock section as the idle test, and released after
     the close. An operation that starts there meanwhile is refused with
     ``core_connection_retiring`` instead of using a handle closed under it.
-    The native close itself stays off the coordinator lock. No reservation is
-    taken while storage is paused: the pause already refuses every new
-    operation under the same lock, and with its own reason
-    (``storage_locally_paused``), which callers retry on.
+    The native close itself stays off the coordinator lock. The thread that
+    holds a local pause takes no reservation for its own retire: the pause
+    already refuses every new operation, with its own reason
+    (``storage_locally_paused``), which callers retry on, and only that
+    thread can end the pause. A retire on any other thread reserves as
+    usual, paused or not, because the pause could end while it closes.
 
-    An owner thread's own close of the same handle that overlaps this close
-    is refused for those few milliseconds (``participants.core_closing``
-    answers "not allowed" on a reserved thread), where before the reservation
-    the two closes ran unguarded. A caller that requires its close then
-    reports the store as not retired and can be asked again.
+    Where a reservation was taken, an owner thread's own close of the same
+    handle that overlaps this close is refused for those few milliseconds
+    (``participants.core_closing`` answers "not allowed" on a reserved
+    thread), where before the reservation the two closes ran unguarded. A
+    caller that requires its close then reports the store as not retired and
+    can be asked again.
 
     Args:
         database: Limit the close to this store; None closes for every store.
@@ -244,7 +247,12 @@ def retire_held_connections(database: object | None = None) -> bool:
                         )
                     except sqlite3.ProgrammingError:
                         busy = False
-                    if not busy and retiring is not None and storage._pause is None:
+                    pause = storage._pause
+                    if (
+                        not busy
+                        and retiring is not None
+                        and (pause is None or pause.thread is not threading.current_thread())
+                    ):
                         retiring.add(thread)
                         reserved = retiring
                 if busy:

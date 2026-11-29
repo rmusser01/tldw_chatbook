@@ -680,7 +680,7 @@ def test_a_handle_whose_thread_is_already_retiring_is_left_open(tmp_path):
 
 @windows_only
 def test_no_reservation_is_taken_while_storage_is_paused(tmp_path, monkeypatch):
-    """A pause refuses new operations itself, with the reason callers retry on."""
+    """The pause's own thread: the pause refuses new operations itself, with the reason callers retry on."""
     import time
 
     db = WorkspaceDB(tmp_path / "paused.sqlite", "paused")
@@ -766,3 +766,43 @@ def test_asking_whether_a_handle_is_held_never_waits_for_a_retire():
     for module in (console_activity_receipts, settings_agents_panel):
         source = inspect.getsource(module)
         assert "any_held_connection" in source and "held_connection_count" not in source, module.__name__
+
+
+@windows_only
+def test_a_retire_on_another_thread_reserves_even_while_storage_is_paused(tmp_path, monkeypatch):
+    """Only the pause's own thread can end it: any other retire could see it end while it closes."""
+    import time
+
+    db = WorkspaceDB(tmp_path / "paused-elsewhere.sqlite", "paused-elsewhere")
+    db.close()
+    seen, observed = {}, {}
+
+    def call():
+        with operation_owned_connection(db):
+            seen["connection"] = db._held_connection()
+            seen["thread"] = threading.current_thread()
+
+    real_close = held_connections._close_held
+
+    def closing(connection, owner):
+        with storage._lock:
+            observed["reserved"] = seen["thread"] in owner._maintenance_participant.retiring_threads
+        return real_close(connection, owner)
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor, ThreadPoolExecutor(max_workers=1) as elsewhere:
+            executor.submit(call).result(timeout=20)
+            pause = storage._begin_local_pause()
+            try:
+                monkeypatch.setattr(held_connections, "_close_held", closing)
+                assert elsewhere.submit(retire_held_connections, db).result(timeout=20) is True
+                monkeypatch.setattr(held_connections, "_close_held", real_close)
+                assert observed == {"reserved": True}
+                assert _closed(seen["connection"])
+                with storage._lock:
+                    assert not db._maintenance_participant.retiring_threads
+                assert pause.drain(time.monotonic() + 5)
+            finally:
+                pause.resume()
+    finally:
+        _close(db)
