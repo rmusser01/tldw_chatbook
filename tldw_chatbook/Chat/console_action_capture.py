@@ -52,6 +52,129 @@ EDIT_NOT_SENT_COPY = ACTION_NOT_SENT_COPY + " Your edit was not kept."
 MIXIN_UNAVAILABLE_COPY = "Mix-in attempt could not be saved; response was not sent."
 
 
+class HookContextRow(dict):
+    """The request row of a UserPromptSubmit hook's context in a replayed turn.
+
+    A request dispatched with Capture On leaves it out, as a new send does
+    (TASK-33620.1.18.1.6; owner decision 2026-11-29).
+    """
+
+
+def _hook_context(stream: Mapping[str, Any]) -> HookContextRow | None:
+    return next(
+        (row for row in stream["provider_messages"] if isinstance(row, HookContextRow)),
+        None,
+    )
+
+
+def _withhold_hook_context(stream: dict[str, Any]) -> HookContextRow | None:
+    """Take the hook's context row out of a captured request, and return it."""
+    context = _hook_context(stream)
+    if context is not None:
+        stream["provider_messages"] = [
+            row for row in stream["provider_messages"] if row is not context
+        ]
+    return context
+
+
+def _show_hook_row(
+    controller: ConsoleChatController,
+    session_id: str,
+    assistant_id: str,
+    context: HookContextRow | None,
+    *,
+    withheld: bool,
+) -> str | None:
+    """Show in the chat what this request did with a hook's context.
+
+    The last hook row since the turn's user row tells about the last request.
+    One is added when that row says something else of this one, or when no row
+    says that the context was withheld. It is saved at once below a saved
+    reply; a new reply is saved when it settles, and the row after it
+    (:func:`_settle_hook_row`), or it would stand above the reply in the saved
+    branch.
+
+    Returns:
+        The id of the added row, or None without one.
+    """
+    if context is None:
+        return None
+    from tldw_chatbook.Chat.console_chat_controller import (
+        HOOK_CONTEXT_WITHHELD_NOTICE,
+        MESSAGE_ORIGIN_HOOK,
+        MessageMetadata,
+    )
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+
+    store = controller.store
+    rows = store.messages_for_session(session_id)
+    reply = next(i for i, row in enumerate(rows) if row.id == assistant_id)
+    turn = next(
+        (i for i in range(reply, -1, -1) if rows[i].role is ConsoleMessageRole.USER), 0
+    )
+    shown = next(
+        (
+            row.content
+            for row in reversed(rows[turn:])
+            if getattr(row.metadata, "origin", None) == MESSAGE_ORIGIN_HOOK
+        ),
+        None,
+    )
+    text = HOOK_CONTEXT_WITHHELD_NOTICE if withheld else context["content"]
+    if shown == text or (shown is None and not withheld):
+        return None
+    row_id = store.append_message(
+        session_id,
+        role=ConsoleMessageRole.SYSTEM,
+        content=text,
+        metadata=MessageMetadata(origin=MESSAGE_ORIGIN_HOOK),
+    ).id
+    if store.get_message(assistant_id).persisted_message_id is not None:
+        store.persist_message_if_needed(row_id)
+    return row_id
+
+
+def _settle_hook_row(
+    controller: ConsoleChatController,
+    row_id: str | None,
+    result: ConsoleSubmitResult | None,
+) -> None:
+    """Save the request's hook row, or remove that of one that was not sent."""
+    if row_id is None:
+        return
+    store = controller.store
+    try:
+        if result is not None and not result.accepted:
+            store.delete_message(row_id)
+        else:
+            store.persist_message_if_needed(row_id)
+    except KeyError:
+        pass  # removed with a refused action's reply, or with the chat
+    except Exception as error:  # noqa: BLE001 -- the row stays as it is
+        from loguru import logger
+
+        logger.bind(error_type=type(error).__name__).warning("action_hook_row_kept")
+
+
+async def _stream_uncaptured(
+    controller: ConsoleChatController, stream: dict[str, Any]
+) -> ConsoleSubmitResult:
+    """Stream with Capture Off, where a hook's context is sent."""
+    result = None
+    hook_row = _show_hook_row(
+        controller,
+        stream["turn_context"].session_id,
+        stream["assistant_message_id"],
+        _hook_context(stream),
+        withheld=False,
+    )
+    try:
+        result = await controller._stream_assistant_response(**stream)
+    finally:
+        _settle_hook_row(controller, hook_row, result)
+    return result
+
+
 def saved_rows(provider_messages: Sequence[Mapping[str, Any]]) -> tuple[dict, ...]:
     """Snapshot the rows an action read, before any per-send transform."""
     return tuple(dict(row) for row in provider_messages)
@@ -334,7 +457,7 @@ async def stream_action(
             # The action follows the chat's capture mode, so it uses up a
             # one-time choice as a normal send does.
             _use_up_next_send_choice(controller, session_id, snapshot)
-        return await controller._stream_assistant_response(**stream)
+        return await _stream_uncaptured(controller, stream)
     assistant_id = stream["assistant_message_id"]
     # An Edit & resend also created its edited message.
     root_id = user_id if stream["route"] is ConsoleRequestRoute.EDIT else assistant_id
@@ -350,6 +473,7 @@ async def stream_action(
         kept_copy=kept_copy,
     )
     try:
+        context = _withhold_hook_context(stream)
         provider_messages, request = _freeze_request(
             controller,
             snapshot,
@@ -359,6 +483,10 @@ async def stream_action(
         )
         if redispatch:
             request = mark_redispatch(request)
+        # The row hangs off the reply, so an undo removes it too.
+        hook_row = _show_hook_row(
+            controller, session_id, assistant_id, context, withheld=True
+        )
     except MixinSnapshotUnavailableError:
         # As the reply path refuses its own composition; nothing was sent, so
         # a one-time choice stays armed.
@@ -374,6 +502,7 @@ async def stream_action(
             "action_trace_request_failed"
         )
         return _refused(controller, session_id, snapshot, assistant_id, undo)
+    result = None
     try:
         result = await controller._stream_assistant_response(
             **(stream | {"provider_messages": provider_messages}),
@@ -393,6 +522,8 @@ async def stream_action(
     except BaseException:
         _use_up_next_send_choice(controller, session_id, snapshot)
         raise
+    finally:
+        _settle_hook_row(controller, hook_row, result)
     _use_up_next_send_choice(controller, session_id, snapshot)
     return result
 

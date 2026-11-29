@@ -391,8 +391,10 @@ def unanswered_reply(
     thinking; it may keep the partial text of a stream that failed, which
     the request skips all the same (ADR-337 amendment 2026-11-26).
     """
+    from tldw_chatbook.Chat.console_trace_rewritten_tail import history_parents
+
     row = cursor.execute(
-        "SELECT parent_message_id FROM messages m WHERE id = ? "
+        "SELECT 1 FROM messages m WHERE id = ? "
         "AND conversation_id = ? AND deleted = 0 AND role = 'assistant' "
         "AND assistant_generation_state = 'failed' AND image_data IS NULL "
         "AND image_mime_type IS NULL AND provider_continuation_json IS NULL "
@@ -400,7 +402,11 @@ def unanswered_reply(
         "SELECT 1 FROM message_attachments a WHERE a.message_id = m.id)",
         (message_id, conversation_id),
     ).fetchone()
-    return None if row is None or row[0] is None else str(row[0])
+    if row is None:
+        return None
+    return (history_parents(cursor, conversation_id, (message_id,)) or {}).get(
+        message_id
+    )
 
 
 __all__ = [

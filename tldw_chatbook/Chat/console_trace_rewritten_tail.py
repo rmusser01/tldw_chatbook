@@ -11,8 +11,9 @@ This module admits that one shape only when the replacement rows are the
 current branch's exact saved history: each row's message is the direct parent
 of the next, the last row is the current user, and the oldest row hangs off a
 proven anchor (the last retained saved row, the active conversation memory's
-boundary, or the conversation root). It reads messages and memory records
-only; it writes nothing.
+boundary, or the conversation root). A run hook's SYSTEM row between two of
+them is not history (no request carries it) and is passed over. It reads
+messages and memory records only; it writes nothing.
 """
 
 from __future__ import annotations
@@ -45,15 +46,39 @@ def _conversation_id(
     return None if owner is None else owner.conversation_id
 
 
-def _message_rows(
+#: The history parent of each undeleted message: its parent, or the first
+#: ancestor past the run-hook rows above it (a prompt hook's context, or the
+#: notice that it was withheld), which no request carries (ADR-337 amendment
+#: 2026-11-29). Deeper rows come later; UNION ends a cycle.
+HISTORY_PARENTS_SQL = """WITH RECURSIVE above(id, parent) AS (
+  SELECT id, parent_message_id FROM messages
+   WHERE conversation_id = ? AND deleted = 0 AND id IN ({ids})
+  UNION
+  SELECT above.id, hook.parent_message_id
+    FROM above JOIN messages hook ON hook.id = above.parent
+   WHERE hook.conversation_id = ? AND hook.deleted = 0 AND hook.role = 'system'
+     AND CASE WHEN json_valid(hook.metadata_json)
+              THEN json_extract(hook.metadata_json, '$.origin') END = 'hook')
+SELECT id, parent FROM above"""
+
+
+def history_parents(
     cursor: sqlite3.Cursor, conversation_id: str, message_ids: Sequence[str]
 ) -> dict[str, str | None] | None:
-    """Map each undeleted message to its parent, or None if any is missing."""
+    """Map each undeleted message to its history parent.
+
+    Args:
+        cursor: Cursor in the caller-owned transaction.
+        conversation_id: The messages' conversation.
+        message_ids: The messages.
+
+    Returns:
+        The parents, or None if any message is missing.
+    """
     placeholders = ",".join("?" for _ in message_ids)
     rows = cursor.execute(
-        "SELECT id, parent_message_id FROM messages "
-        f"WHERE conversation_id = ? AND deleted = 0 AND id IN ({placeholders})",
-        (conversation_id, *message_ids),
+        HISTORY_PARENTS_SQL.format(ids=placeholders),
+        (conversation_id, *message_ids, conversation_id),
     ).fetchall()
     parents = {str(row[0]): row[1] for row in rows}
     return parents if len(parents) == len(set(message_ids)) else None
@@ -100,7 +125,7 @@ def _chain_messages(
     user = len(messages) - 1 - replies
     if messages[user] != current_turn_id:
         return None
-    parents = _message_rows(cursor, conversation_id, messages)
+    parents = history_parents(cursor, conversation_id, messages)
     if parents is not None and skipped_reply_id is not None:
         if (
             user < 1
@@ -310,7 +335,7 @@ def build_rewritten_tail_witness(
         # The run bore nothing and its user was a transform: the request
         # restores the user's saved source, and the new user hangs off the
         # run's failed, empty reply after it, which the request skips.
-        parents = _message_rows(cursor, conversation_id, (current_turn_id,))
+        parents = history_parents(cursor, conversation_id, (current_turn_id,))
         skipped_reply_id = None if parents is None else parents[current_turn_id]
         chain = (
             None
@@ -487,7 +512,7 @@ def validate_rewritten_tail(
         raise ValueError("rewritten_tail_unavailable")
     anchor = witness.anchor_message_id
     if anchor is not None and (
-        _message_rows(cursor, conversation_id, (anchor,)) is None
+        history_parents(cursor, conversation_id, (anchor,)) is None
         or (
             witness.memory_anchor
             and not _active_memory_boundary(cursor, conversation_id, anchor)

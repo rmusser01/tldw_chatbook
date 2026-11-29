@@ -20,14 +20,19 @@ from tldw_chatbook.Chat.console_action_capture import (
     MIXIN_UNAVAILABLE_COPY,
     TEMPORARY_CAPTURE_COPY,
     TRACE_REFUSED_COPY,
+    HookContextRow,
     _capture_mode,
     _dispatch_may_have_started,
     _fail_unsent,
     _freeze_request,
+    _settle_hook_row,
     _settle_refused_call,
+    _show_hook_row,
     _since,
+    _stream_uncaptured,
     _turn_undo,
     _use_up_next_send_choice,
+    _withhold_hook_context,
     saved_rows,
     turn_user_id,
 )
@@ -58,7 +63,8 @@ def retry_capture_refusal(
         session_id: The retried reply's chat.
         assistant_message_id: The retried reply.
         prefill: The chat's pinned response prefill, which the Retry sends.
-        hook_rows: Context a prompt hook added to this Retry's request.
+        hook_rows: What the prompt hooks added to this Retry's request. A
+            UserPromptSubmit hook's context is withheld instead.
 
     Returns:
         None when the Retry may be sent: with Capture Off, or captured.
@@ -80,9 +86,8 @@ def retry_capture_refusal(
         or any(row.role is ConsoleMessageRole.USER for row in rows[position + 1 :])
         # A call belongs to a saved user turn.
         or not any(row.role is ConsoleMessageRole.USER for row in rows[:position])
-        # A new send withholds it under Capture On (TASK-33620.1.18.1.6); the
-        # product choice for a Retry is open (TASK-33620.1.18.1.10).
-        or hook_rows
+        # A plugin hook's input rows, which a new send cannot trace either.
+        or any(not isinstance(row, HookContextRow) for row in hook_rows)
     ):
         return ACTION_NOT_SENT_COPY
     return None
@@ -183,7 +188,7 @@ async def stream_retry(
     if mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
         # It follows the chat's capture mode, so it uses up a one-time choice.
         _use_up_next_send_choice(controller, session_id, snapshot)
-        return await controller._stream_assistant_response(**stream)
+        return await _stream_uncaptured(controller, stream)
     recovering = trace_source_messages is None
     user_id = turn_user_id(controller, session_id, assistant_id)
     before = controller.store.get_message(assistant_id)
@@ -198,6 +203,8 @@ async def stream_retry(
         kept_copy=TRACE_REFUSED_COPY,
     )
 
+    hook_row: str | None = None
+
     def fail_stopped() -> ConsoleSubmitResult:
         _use_up_next_send_choice(controller, session_id, snapshot)
         return _fail_unsent(controller, session_id, assistant_id, undo.kept_copy)
@@ -210,7 +217,9 @@ async def stream_retry(
         if recovering:
             controller._preflight_block_copies[assistant_id] = undo.copy
             raise exc or TraceCallPersistenceError(reservation_status="not_established")
-        return _keep_failed_reply(controller, session_id, before)
+        unsent = _keep_failed_reply(controller, session_id, before)
+        _settle_hook_row(controller, hook_row, unsent)
+        return unsent
 
     try:
         if recovering:
@@ -228,12 +237,16 @@ async def stream_retry(
                     turn_context=turn_context,
                 )
             )
+        context = _withhold_hook_context(stream)
         provider_messages, request = _freeze_request(
             controller,
             snapshot,
             stream,
             user_id=user_id,
             trace_source_messages=trace_source_messages,
+        )
+        hook_row = _show_hook_row(
+            controller, session_id, assistant_id, context, withheld=True
         )
     except MixinSnapshotUnavailableError:
         # As the reply path refuses its own composition; nothing was sent.
@@ -247,6 +260,7 @@ async def stream_retry(
 
         logger.bind(error_type=type(exc).__name__).warning("retry_trace_request_failed")
         return refused()
+    result = None
     try:
         result = await controller._stream_assistant_response(
             **(stream | {"provider_messages": provider_messages}),
@@ -267,6 +281,8 @@ async def stream_retry(
     except BaseException:
         _use_up_next_send_choice(controller, session_id, snapshot)
         raise
+    finally:
+        _settle_hook_row(controller, hook_row, result)
     _use_up_next_send_choice(controller, session_id, snapshot)
     return result
 
