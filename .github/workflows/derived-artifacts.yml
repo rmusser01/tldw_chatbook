@@ -1311,9 +1311,10 @@ jobs:
       # trace-recovery file (38 tests) 248 s of it and the nodes 5 s; on
       # ubuntu:24.04 (4 CPUs, python 3.12.3), 710 passed in 570.6 s. Completed
       # CI runs took 1.40-1.46x such a container, so about 13-14 min a job with
-      # setup. The round 2 review fixes added six mounted tests to that file
-      # and six quick parameters to a node; the Automatic Library round
-      # (TASK-33621.70/.83) four mounted tests and fourteen quick ones.
+      # setup. Re-measured on ubuntu:24.04 (umask 022) at head a9485c264c with
+      # the tests of review round 2 and the Automatic Library round
+      # (TASK-33621.70/.83): 740 passed in 567.6 s. Round 3 added four mounted
+      # tests.
       - name: Run the sandboxed Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'sandboxed' }}
         run: |
@@ -1378,9 +1379,11 @@ jobs:
       # alone, 182 passed in 524.0 s), so about 10.5-13 min a job on CI.
       # TASK-33621.6 (round 29, 2026-11-28): the file's Retry tests (39, 199 s
       # serially on macOS at load 5-10; two more since). On ubuntu:24.04 (4
-      # CPUs, python 3.12.3, head 6b1db25074) this step took 777.6 s with them:
-      # 276 passed, and 4 failed in the registered-root file only, under that
-      # container's umask 002. At 1.40-1.46x that, about 18-20 min a job.
+      # CPUs, python 3.12.3) this step took 777.6 s with them at head 6b1db25074
+      # (umask 002) and 695.3 s at a9485c264c (umask 022): 276 and 278 passed,
+      # and the same four registered-root tests were red in both runs of that
+      # container (the later one: RecoveryRequired operation_not_qualified), so
+      # its umask is not the cause. At 1.40-1.46x that, 16-19 min plus setup.
       - name: Run the restore Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'restore' }}
         run: |

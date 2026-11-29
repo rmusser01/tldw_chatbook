@@ -107,16 +107,20 @@ which uses the current settings.
 Evidence an **Automatic** Library search found does not disable it. The request
 is rebuilt from the saved messages; in an Automatic Library chat it searches the
 Library again, so the evidence may differ. A message you sent with **Send once
-without Library** is never searched for on a retry. With capture on, your next
-message after a **Retry anyway** whose first request carried Automatic evidence
-can stop once at the trace card; **Send without capture** sends it, and later
-messages are captured again.
+without Library**, or one that is never searched for (it starts with `/` or `$`,
+or has no text), is not searched for on a retry either.
+
+With capture on, a **Retry anyway** is not recorded in the trace yet, so later
+messages can stop at the trace card. In a chat with project instructions
+(`AGENTS.md`) every later message stops. In a chat without them, only the next
+one does, and only when the first request carried Automatic Library evidence.
+**Send without capture** sends a stopped message.
 
 While Chatbook still holds a request that was accepted but never sent (until you
 close the chat or restart), **Retry response** stays enabled whatever the message
-carried and sends exactly that request, without a new search. If Chatbook cannot check
-how the message was sent, the retry says so and sends nothing; try it again. A
-retry that rebuilds the request is also refused, with a message, if the provider
+carried and sends exactly that request, without a new search. If Chatbook cannot
+check how the message was sent, the retry says so and sends nothing; try it
+again. A retry that rebuilds the request is also refused, with a message, if the provider
 is not ready, the provider destination or the chat's Library access changed since
 the send, or the Automatic Library search it repeats fails. A retry streams
 the reply into the same pending response. Pressing **Retry anyway** or

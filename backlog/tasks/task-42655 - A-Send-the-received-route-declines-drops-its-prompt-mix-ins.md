@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-28 20:18
-updated_date: 2026-11-29 02:05
+updated_date: 2026-11-29 05:28
 labels:
 - follow-up
 - console
@@ -52,7 +52,7 @@ The ordinary route is taken whenever the received route declines. One trigger is
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Built on branch `fu/r29-p3717` (PR #3717) on 2026-11-28, on dev 9ab5622f3d.
+Built on branch `fu/r29-p3717` (PR #3717) on 2026-11-28, on dev 9ab5622f3d; rebased onto dev c1eb4691ab on 2026-11-29 UTC.
 
 **Cause, with evidence.**
 - Temporary probes (removed afterwards) were added to the trace-recovery file's mix-in tests at `-n 4`, load 5 to 14. Failure rates: 1 in 36, 2 in 40, 1 in 40, 0 in 3×48.
@@ -80,7 +80,7 @@ Built on branch `fu/r29-p3717` (PR #3717) on 2026-11-28, on dev 9ab5622f3d.
 - `test_a_choice_changed_while_the_ordinary_route_prepares_sends_nothing`: the mix-in is toggled inside the configuration capture. With `expected_revision` ignored it is red (the turn is sent).
 - `test_a_mixin_capture_failure_on_the_ordinary_route_reads_as_copy` (AC#4). Without the mapping the notice is `['mixin_snapshot_unavailable']`. With it the notice is the copy and the draft stays; nothing is sent, and there are 0 messages, attempts, trace calls and checkpoints.
 - `test_every_mixin_capture_refusal_reads_as_copy` covers every code; the first mapping fails four of its seven cases.
-- `test_refused_review_feedback_becomes_the_empty_draft`, `test_review_feedback_the_queue_refuses_by_raising_keeps_its_text` (red when only results are handled) and `test_kept_feedback_never_splits_a_draft_or_saves_a_temporary_chat` (AC#5). The last uses the real Draft Shelf and Prompts database, and is red when a temporary chat may use the shelf, when the text is pasted at the caret, and when a host command takes it.
+- `test_refused_review_feedback_becomes_the_empty_draft`, `test_review_feedback_the_queue_refuses_by_raising_keeps_its_text` (red when only results are handled) and `test_kept_feedback_never_splits_a_draft_or_saves_a_temporary_chat` (AC#5). The last uses the real Draft Shelf and Prompts database, and is red when a temporary chat may use the shelf, when the text is pasted at the caret, when a host command takes it, and (round 3 of the review, 2026-11-29 UTC) when text kept in the draft of a chat that is not on screen goes unsaid: the notice now names that chat.
 - `test_waiting_deferred_prompts_outlive_a_later_published_layout`, and the control `test_a_deferred_prompt_is_not_drained_into_changed_settings`.
 
 **Files:** `UI/Console_Modules/wiring.py`, `prompt_queue.py` and `sent_draft.py`; `Chat/console_configuration_preparation.py`, `console_turn_context.py`, `console_received_dispatch.py` and `console_chat_controller.py` (`queue_prompt`); the test file above; ADR-286; `Docs/User_Guide/console/text-selection-and-feedback.md`.
