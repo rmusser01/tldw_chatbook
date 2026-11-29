@@ -535,3 +535,26 @@ async def test_a_reply_whose_owner_cannot_be_published_is_refused_and_retired(
     assert checkpoints(console.db) == []
     rows = console.db.get_messages_for_conversation(conversation_of(console), limit=50)
     assert not any(r["assistant_generation_state"] == "accepted" for r in rows)
+
+
+@pytest.mark.asyncio
+async def test_a_lock_never_outlives_its_reply_when_the_chat_closes_mid_stream(
+    tmp_path, databases
+) -> None:
+    """AC#10: closing the tab drops the reply's owner without settling it.
+
+    The stream's end releases every lock no live owner still holds, so the
+    reply's file does not stay locked (and on disk) for the window's life.
+    """
+    console = window(tmp_path, databases)
+    _user_id, reply_id = await first_turn(console)
+    task, _new_reply = await start_hanging(
+        console, lambda: console.controller.regenerate_message(reply_id)
+    )
+    assert len(lock_files(console.db)) == 1
+
+    console.store.close_session(console.session_id)
+    console.gateway.release.set()
+    await asyncio.wait_for(task, 10)
+
+    assert lock_files(console.db) == []
