@@ -1121,11 +1121,13 @@ your message:
   recovery card described below.
 
 The line is read from a small record saved with your message, so it is still
-there after you reopen the chat, switch branches or restart the app. It says
-what the first send's search did. A retry that rebuilds the request (**Retry
-anyway**, or **Retry response** after the chat was closed or the app restarted)
-searches again, unless the turn was sent once without Library, and the line
-stays as it was.
+there after you reopen the chat, switch branches or restart the app. A retry
+that rebuilds the request (**Retry anyway**, or **Retry response** after the
+chat was closed or the app restarted) searches again, unless the turn was sent
+once without Library. As its request starts out, the line changes to say what
+that search sent, so it describes the evidence the reply was sent with. A
+retry refused before then (its search paused, or the chat changed) leaves the
+line as it was.
 
 A turn has no line when no automatic search ran for it, or when nothing
 recorded one:

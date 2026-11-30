@@ -400,7 +400,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-33621.214 (owner decision 3, "Carry it, captured"; owner
     # rule 2026-10-04: raise by the change's own lines): +5. The captured
     # request is frozen with the character's Emote instruction.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28931,
+    # 2026-11-30, TASK-33621.83 (same rule): +11. A dispatch-recovery Retry
+    # keeps what its Library search sent and replaces the turn's record as its
+    # request starts out (console_library_preparation.retry_record_writer).
+    # Dev's 28,926 + 16 = 28,942, exact measurement.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28942,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -460,7 +464,10 @@ _BUDGETS: dict[str, int] = {
     # (holds_accepted_request). Dev's 22,256 + 14 = 22,270, exact measurement.
     # 2026-11-29, TASK-33621.70: +8. A Retry anyway that stopped before its
     # reply keeps its saved attempt's marker when its recovery card comes back.
-    "tldw_chatbook/Chat/console_chat_store.py": 22278,
+    # 2026-11-30, TASK-33621.83 (owner rule 2026-10-04): +2. A session's
+    # process-local library_outcome_revision, which a Retry that replaced a
+    # turn's Library record moves so the outcome lines read it again.
+    "tldw_chatbook/Chat/console_chat_store.py": 22280,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).

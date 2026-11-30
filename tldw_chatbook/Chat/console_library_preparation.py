@@ -165,6 +165,96 @@ async def retry_searches_library(
         raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_UNREADABLE_REASON) from None
 
 
+def retry_record_writer(
+    controller: ConsoleChatController,
+    session_id: str,
+    checkpoint: object,
+    attempt_id: str,
+    turn_context: object,
+    sent: int | None,
+):
+    """Return what a Retry's request does to its turn's record when it goes out.
+
+    TASK-33621.83 (owner decision 2026-11-29): the Retry of an Automatic turn
+    searches the Library again, so its turn's outcome line must say what the
+    Retry sent, not what the first send did. The record is replaced as the
+    Retry's request starts out (``before_provider_dispatch``), so a Retry
+    refused while it prepares changes nothing; the projection keeps one
+    record per turn, so the first send's is replaced, not added to.
+
+    Args:
+        controller: The Console chat controller retrying the turn.
+        session_id: The turn's session.
+        checkpoint: The turn's dispatch checkpoint (its saved USER message).
+        attempt_id: The Retry's Library attempt.
+        turn_context: The Retry's frozen execution context.
+        sent: Evidence references the Retry carries, or None when it did not
+            search.
+
+    Returns:
+        An awaitable callback, or None when nothing is recorded (no search,
+        or a temporary chat, whose turns have no saved record).
+    """
+    from tldw_chatbook.Chat.library_preparation import (
+        encode_library_preparation_event,
+    )
+
+    database = getattr(controller.store.persistence, "db", None)
+    if sent is None or database is None or controller.store.session_is_ephemeral(
+        session_id
+    ):
+        return None
+    payload = encode_library_preparation_event(
+        library_preparation_event_for_outcome(
+            "evidence_sent" if sent else "zero_matches",
+            attempt_id=attempt_id,
+            result_count=sent,
+            source_types=controller._frozen_rag_source_types(turn_context),
+        )
+    )
+    user_id, conversation_id = checkpoint.user_message_id, checkpoint.conversation_id
+
+    def replace() -> None:
+        with database.transaction(immediate=True) as conn:
+            conn.execute(
+                "DELETE FROM message_trajectory_metadata "
+                "WHERE message_id = ? AND event_kind = ?",
+                (user_id, LIBRARY_PREPARATION_EVENT_KIND),
+            )
+            conn.execute(
+                "INSERT INTO message_trajectory_metadata("
+                "message_id, conversation_id, turn_id, seq, event_kind, payload_json"
+                ") SELECT ?, ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ? "
+                "FROM message_trajectory_metadata WHERE conversation_id = ?",
+                (
+                    user_id,
+                    conversation_id,
+                    user_id,
+                    LIBRARY_PREPARATION_EVENT_KIND,
+                    payload,
+                    conversation_id,
+                ),
+            )
+
+    async def record() -> None:
+        try:
+            await controller._run_durable_db_call(replace)
+        except Exception as error:  # noqa: BLE001 -- the request goes out regardless
+            logger.warning(
+                "Console Retry Library record not replaced | exception_type={}",
+                type(error).__name__,
+            )
+            return
+        session = next(
+            (item for item in controller.store.sessions() if item.id == session_id),
+            None,
+        )
+        if session is not None:
+            session.library_outcome_revision += 1  # the lines read it again
+
+    return record
+
+
 async def prepare_library_for_turn(
     controller: ConsoleChatController, preparation_id: str
 ) -> ConsolePreparationOutcome:

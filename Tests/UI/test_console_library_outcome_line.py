@@ -249,3 +249,124 @@ async def test_a_send_once_without_library_says_why_the_search_paused():
             )
             library.release.set()
             await asyncio.sleep(0)
+
+
+async def _retry_anyway_line(tmp_path, monkeypatch, first, second, *, bypass=False):
+    """Send ``DRAFT`` on Automatic Library until its delivery is unknown, then
+    press Retry anyway. Returns the turn's outcome line on screen before and
+    after the Retry, and the queries searched for.
+
+    The mounted Console of the trace recovery tests: real controller, store,
+    runtime, transcript, provider adapter and trace runtime over a file-backed
+    database; the provider answers HTTP 429, then its in-place retry's
+    dispatch is unknown, which offers Retry anyway (TASK-33621.70).
+    """
+    from Tests.UI.test_console_blocked_send_recovery import (
+        _mounted_console,
+        _send,
+        _until,
+        _until_completed,
+    )
+    from Tests.UI.test_console_provider_error_copy import (
+        answer_http,
+        real_provider_adapter,
+    )
+    from Tests.UI.test_console_trace_recovery_after_provider_error import (
+        DRAFT,
+        fail_the_retry_reservation,
+        search_automatically,
+        unknown_delivery,
+        visible_text,
+    )
+
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        posts: list[str] = []
+        real_provider_adapter(h, monkeypatch)
+        answer_http(monkeypatch, [429, 200], posts)
+        queries = search_automatically(h, first, second)
+        fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
+        if bypass:
+            service = h.controller.app.library_rag_search_service
+            searched = service.search
+
+            async def unavailable(query, *args, **kwargs):
+                if not queries:
+                    queries.append(query)
+                    raise RuntimeError("fixture: the Library is unavailable")
+                return await searched(query, *args, **kwargs)
+
+            monkeypatch.setattr(service, "search", unavailable)
+            await _send(h, DRAFT)
+            button = h.console.query_one("#console-trace-send-without-library", Button)
+            await _until(h.pilot, lambda: bool(button.display), timeout=30.0)
+            button.press()
+            await _until(
+                h.pilot,
+                lambda: h.store.dispatch_recovery_for_presentation(h.session.id)
+                is not None,
+                timeout=30.0,
+                what=f"no unknown-delivery owner: {h.controller.run_state}",
+            )
+            await h.console._sync_native_console_chat_ui()
+        else:
+            await unknown_delivery(h)
+        await _until(
+            h.pilot, lambda: "Library:" in visible_text(h), timeout=30.0,
+            what="the turn has no outcome line",
+        )
+        before = visible_text(h)
+
+        retry = h.console.query_one("#console-dispatch-recovery-retry_anyway", Button)
+        retry.focus()
+        await h.pilot.pause(0.2)
+        await h.pilot.press("enter")
+        await _until_completed(h)
+        await h.console._sync_native_console_chat_ui()
+        await h.pilot.pause(0.5)
+        return before, visible_text(h), list(queries), len(posts)
+
+
+ONE_SOURCE_LINE = "Library: 1 source sent"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("first", "second", "line_before", "line_after"),
+    [
+        ("FIRST-EVIDENCE", None, ONE_SOURCE_LINE, ZERO_LINE),
+        (None, "SECOND-EVIDENCE", ZERO_LINE, ONE_SOURCE_LINE),
+    ],
+    ids=["grounded-then-none", "none-then-grounded"],
+)
+async def test_a_retry_anyway_line_says_what_the_retry_sent(
+    tmp_path, monkeypatch, first, second, line_before, line_after
+):
+    """TASK-33621.83 AC#1/#3 (owner decision 2026-11-29: the Retry of an
+    Automatic turn searches the Library again).
+
+    The Retry wrote no record, so the turn kept its first send's line: a reply
+    sent with the Retry's evidence read "0 matches", and one sent with none
+    read "1 source sent". The line now says what the Retry sent.
+    """
+    before, after, queries, posts = await _retry_anyway_line(
+        tmp_path, monkeypatch, first, second
+    )
+
+    assert (len(queries), posts) == (2, 2)  # searched again, then sent
+    assert line_before in before and line_after not in before
+    assert line_after in after, after
+    assert line_before not in after, after
+
+
+@pytest.mark.asyncio
+async def test_a_retry_anyway_of_a_send_once_without_library_keeps_its_line(
+    tmp_path, monkeypatch
+):
+    """TASK-33621.83 AC#2/#3: that Retry searches nothing, so the line stays."""
+    before, after, queries, posts = await _retry_anyway_line(
+        tmp_path, monkeypatch, "FIRST-EVIDENCE", "SECOND-EVIDENCE", bypass=True
+    )
+
+    bypassed = "Library: sent once without Library · search failed"
+    assert (len(queries), posts) == (1, 2)  # the paused search only
+    assert bypassed in before and bypassed in after, after
