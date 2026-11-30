@@ -752,10 +752,13 @@ async def monitor_app(app):
         except (OSError, ValueError, RuntimeError) as error:
             # Surface actionable local refusals without propagating arbitrary
             # owner exception text into logs or the backup UI.
+            # speech_model_in_use (TASK-33621.110.1): its holder-named reason
+            # is resident_speech_models.refusal.
             app._backup_maintenance_error = (
-                "needs_user_save_discard"
+                error.args[0]
                 if type(error) is RecoveryRequired
-                and error.args == ("needs_user_save_discard",)
+                and error.args
+                in (("needs_user_save_discard",), ("speech_model_in_use",))
                 else "runtime_work_not_settled"
             )
             refused = True

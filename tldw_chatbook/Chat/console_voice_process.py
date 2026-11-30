@@ -33,6 +33,10 @@ from tldw_chatbook.Audio.voice_process_protocol import (
     encode_record,
 )
 from tldw_chatbook.Audio.voice_process_types import AttemptCleanupOutcome
+from tldw_chatbook.Chat.console_voice_preflight import VoicePreparationError
+
+#: Why Backup waits while hands-free voice holds a managed speech model.
+HANDS_FREE_SPEECH_MODEL_IN_USE = "Hands-free voice is running; run Backup after it ends."
 
 
 @dataclass(frozen=True)
@@ -380,14 +384,30 @@ class ConsoleVoiceProcess:
                 raise VoiceProcessError()
             self.device_lease.acquire(self)
             self._gate = StartupGate(identity)
-            model_lease = await asyncio.to_thread(
-                self._speech_model_lease, h["stt_provider"], h["stt_model"]
-            )
+            try:
+                model_lease = await asyncio.to_thread(
+                    self._speech_model_lease, h["stt_provider"], h["stt_model"]
+                )
+            except Exception as error:
+                from tldw_chatbook.STT.speech_model_artifacts import (
+                    ManagedSpeechModelBusy,
+                )
+
+                # An installed pin that cannot be leased now: say so plainly.
+                if isinstance(error, ManagedSpeechModelBusy):
+                    raise VoicePreparationError("speech_model_busy") from None
+                raise
             if self._stop.is_set():
                 if model_lease is not None:
                     model_lease.close()
                 raise VoiceProcessError("stale")
             self._speech_model_lease_held = model_lease
+            if model_lease is not None:
+                from tldw_chatbook.STT.speech_model_artifacts import (
+                    resident_speech_models,
+                )
+
+                resident_speech_models.register(self)
             self.process = self._popen(
                 [sys.executable, "-m", "tldw_chatbook.Audio.voice_process_entry"],
                 stdin=subprocess.PIPE,
@@ -434,7 +454,7 @@ class ConsoleVoiceProcess:
             await self._wait(lambda: self.ready, lambda: self._gate.deadline)
         except Exception as error:
             self._begin_close()
-            if isinstance(error, VoiceProcessError):
+            if isinstance(error, (VoiceProcessError, VoicePreparationError)):
                 raise
             raise VoiceProcessError() from None
 
@@ -1085,6 +1105,20 @@ class ConsoleVoiceProcess:
             if child_exited and self.tree is not None:
                 self._terminate_tree()
             await asyncio.sleep(0.02)
+
+    def release_idle_managed_speech_model(self, timeout: float) -> str | None:
+        """Backup never drops a live child's model; it waits for the session.
+
+        Args:
+            timeout: Unused; nothing here blocks.
+
+        Returns:
+            ``None`` once this session holds no lease, else why Backup waits.
+        """
+        del timeout
+        if self._speech_model_lease_held is None:
+            return None
+        return HANDS_FREE_SPEECH_MODEL_IN_USE
 
     def _settle_speech_model_lease(self, *, child_gone: bool) -> None:
         """Release the model lease only once no child can still read the files."""

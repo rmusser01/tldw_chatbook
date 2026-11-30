@@ -28,7 +28,7 @@ import time
 import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from tldw_chatbook.Model_Artifacts.leases import ArtifactLeaseError
 from tldw_chatbook.Model_Artifacts.service import (
@@ -420,12 +420,6 @@ class ManagedSpeechModelLease:
         if self._leased is not None:
             self._finalizer = weakref.finalize(self, self._leased.close)
 
-    @property
-    def held(self) -> bool:
-        """Whether this lease is still held."""
-
-        return self._leased is not None
-
     def close(self) -> None:
         """Release the lease idempotently."""
 
@@ -436,26 +430,66 @@ class ManagedSpeechModelLease:
             leased.close()
 
 
-class ResidentSpeechModelHolder(Protocol):
-    """An owner that keeps a leased speech model resident."""
+#: Refusal reasons a resident holder can report (shown with the Backup refusal).
+SPEECH_TRANSCRIPTION_RUNNING = (
+    "A transcription is still running; run Backup after it finishes."
+)
+SPEECH_MODEL_LOADING = "A speech model is still loading; run Backup after it loads."
 
-    def release_managed_speech_model(self, timeout: float) -> bool:
-        """Drop the resident model and its lease; False if busy past ``timeout``."""
+
+class SpeechModelHold:
+    """One capture session's claim that a holder's resident model is in use.
+
+    While any claim is held the holder reports its label as the reason Backup
+    must wait, instead of dropping the model.
+    """
+
+    def __init__(self, holds: list[str], lock: Any, label: str) -> None:
+        self._holds: list[str] | None = holds
+        self._lock, self._label = lock, label
+        with lock:
+            holds.append(label)
+
+    def release(self) -> None:
+        """Release the claim idempotently."""
+
+        with self._lock:
+            if self._holds is not None:
+                self._holds.remove(self._label)
+                self._holds = None
+
+
+class ResidentSpeechModelHolder(Protocol):
+    """An owner that may keep a leased speech model resident."""
+
+    def release_idle_managed_speech_model(self, timeout: float) -> str | None:
+        """Drop an idle resident managed model and its lease.
+
+        Returns:
+            ``None`` once nothing managed is resident, or the reason the
+            holder is busy (transcribing, capturing or loading), in which
+            case nothing is dropped.
+        """
 
 
 class ResidentSpeechModels:
     """Backup/Restore participant for resident managed speech models.
 
     A resident model keeps its artifact lease (ADR-025), and a held lease keeps
-    a store operation open that Backup's local pause waits on. On pause every
-    registered holder drops its model and lease; loads refuse until resume,
-    and the next load after resume leases again.
+    a store operation open that Backup's local pause waits on. On pause it
+    drops only idle holders' models and leases, never one a holder is still
+    transcribing or capturing with: those are waited for until the drain's
+    deadline, and then the drain refuses with the holder's own reason
+    (``refusal``, code ``speech_model_in_use``) instead of dropping the model.
+    Loads refuse until resume; the next load after resume leases again.
     """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._holders: weakref.WeakSet[ResidentSpeechModelHolder] = weakref.WeakSet()
         self._paused = False
+        #: The busy holder's reason when the last drain refused.
+        self.refusal: str | None = None
 
     def register(self, holder: ResidentSpeechModelHolder) -> None:
         """Track one holder weakly, so the registry never keeps it alive."""
@@ -471,17 +505,27 @@ class ResidentSpeechModels:
 
     def _maintenance_close_admission(self) -> None:
         self._paused = True
+        self.refusal = None
 
     async def _maintenance_drain(self, deadline: float) -> bool:
-        with self._lock:
-            holders = tuple(self._holders)
-        for holder in holders:
-            timeout = max(0.0, deadline - time.monotonic())
-            if not await asyncio.to_thread(
-                holder.release_managed_speech_model, timeout
-            ):
-                return False
-        return True
+        from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+
+        while True:
+            with self._lock:
+                holders = tuple(self._holders)
+            busy = None
+            for holder in holders:
+                timeout = min(0.25, max(0.0, deadline - time.monotonic()))
+                reason = await asyncio.to_thread(
+                    holder.release_idle_managed_speech_model, timeout
+                )
+                busy = busy or reason
+            if busy is None:
+                return True
+            if time.monotonic() >= deadline:
+                self.refusal = busy
+                raise RecoveryRequired("speech_model_in_use")
+            await asyncio.sleep(0.05)
 
     def _maintenance_resume(self) -> None:
         self._paused = False
@@ -520,14 +564,14 @@ def lease_managed_speech_model(
     pin = speech_model_pin(provider, model)
     if pin is None:
         return None
-    if resident_speech_models.paused:
-        raise ManagedSpeechModelBusy()
     try:
         core = _managed_service(service)
     except (ArtifactError, TypeError, ValueError, OSError):
         return None
     if active_managed_speech_dir(provider, model, service=core) is None:
         return None
+    if resident_speech_models.paused:
+        raise ManagedSpeechModelBusy()
     reference = speech_model_reference(pin)
     try:
         leased = core.acquire(reference)
@@ -552,6 +596,9 @@ __all__ = [
     "ManagedSpeechModelBusy",
     "ManagedSpeechModelLease",
     "ResidentSpeechModels",
+    "SPEECH_MODEL_LOADING",
+    "SPEECH_TRANSCRIPTION_RUNNING",
+    "SpeechModelHold",
     "resident_speech_models",
     "SpeechModelCatalog",
     "SpeechModelPin",

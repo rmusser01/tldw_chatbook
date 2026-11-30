@@ -39,7 +39,12 @@ library download.
    (`from_config` → `load_weights` → dtype cast, then materialized). It never
    calls `from_pretrained`, which tries the hub before a local path. The lease
    is held while the model is resident and released when the model is replaced
-   or the service is cleaned up.
+   or the service is cleaned up. Every load site transcribes on its own local
+   reference to the model, taken under the model lock, so a concurrent
+   cleanup or replacement cannot pull it out from under a file in progress.
+   A model `from_pretrained` loads is materialized on the loading thread too:
+   MLX streams are per thread, and a lazy model fails on another thread with
+   "There is no Stream(cpu, N) in current thread".
 5. Any other model name, or a pin that is not installed, keeps
    `from_pretrained` unchanged. An installed pin whose lease cannot be taken
    (being deleted, checked, or paused for Backup or Restore) fails the attempt
@@ -49,11 +54,29 @@ library download.
    on, so every holder releases at its real ownership boundary:
    - Console dictation builds a fresh service per press and cleans up its
      transcriber when the press ends (after its processors exit), so the model
-     and lease are released when dictation stops or is abandoned.
+     and lease are released when dictation stops or is abandoned. During
+     Backup or Restore, Console's own producer pause refuses a new press
+     before anything loads, so a Console user never sees the busy message
+     there; a press already recording holds that producer drain instead.
    - A per-file Library transcription cleans up its service when the file ends.
-   - Any other resident holder registers with `resident_speech_models`, a
-     Backup/Restore participant that drops the resident model and its lease
-     when maintenance pauses the app; the next load after resume leases again.
+   - Meetings keep one transcription service for the app's lifetime and never
+     clean it up, so after a meeting its model stays resident and Lab Delete…
+     stays refused until the app restarts or a Backup drops it (idle).
+     Changing that is TASK-43702; this decision leaves Meetings' ownership as
+     it is.
+   - Every resident holder registers with `resident_speech_models`, a
+     Backup/Restore participant, before it leases. On pause it drops only
+     idle holders' models and leases. A model mid-load, mid-transcription
+     (counted per call) or claimed by a live capture (`hold_speech_model`:
+     dictation, a meeting, or the hands-free parent) is never dropped: the
+     drain waits for it until its deadline and then refuses with the holder's
+     reason (`RecoveryRequired("speech_model_in_use")`, reason in
+     `resident_speech_models.refusal`, e.g. "A meeting is still transcribing;
+     run Backup after it ends."). The monitor records that code in
+     `app._backup_maintenance_error`, the path a participant refusal takes,
+     but nothing reads it yet, so the user still sees the generic
+     `admission_timeout` copy; TASK-43700 owns that reader. The next load
+     after resume leases again.
    - A lease whose holder is dropped without cleanup is released by a
      finalizer.
 7. The hands-free voice child runs with `child_environment()` and cannot see the
@@ -73,9 +96,11 @@ library download.
 - Deleting a managed speech model is blocked while it is resident, which for
   Console dictation means while a press is preparing, recording or
   transcribing.
-- A Backup or Restore unloads models other holders keep resident; a load
-  during the pause reports the busy message, and the next load after it
-  reloads from the managed store.
+- A Backup or Restore unloads idle resident models; a model in use makes it
+  refuse instead (shown as the generic pause timeout until TASK-43700). A
+  load during the pause reports the busy message (hands-free shows it as
+  "Hands-free could not start. The speech model is busy…"), and the next
+  load after it reloads from the managed store.
 - A dictation press on a pinned model that is not installed still downloads
   through the library, without progress, until the dictation-owned download
   (TASK-33621.110.2) lands.

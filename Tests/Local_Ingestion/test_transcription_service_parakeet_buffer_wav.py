@@ -135,6 +135,8 @@ def _install_fake_mlx(monkeypatch: pytest.MonkeyPatch) -> None:
     core_module.float32 = object()
     core_module.float16 = object()
     core_module.bfloat16 = object()
+    # The loader materializes a library-loaded model (TASK-33621.110.1).
+    core_module.eval = lambda *_trees: None
     mlx_module.core = core_module
     monkeypatch.setitem(sys.modules, "mlx", mlx_module)
     monkeypatch.setitem(sys.modules, "mlx.core", core_module)
@@ -165,6 +167,9 @@ def test_parakeet_buffer_transcription_writes_a_wav_and_passes_the_path(
     recorded_paths: list[str] = []
 
     class _FakeParakeetModel:
+        def parameters(self):
+            return {}
+
         def transcribe(self, path):
             assert isinstance(path, (str, os.PathLike)), (
                 f"parakeet_mlx.transcribe() requires a path, got {type(path)!r}"
@@ -229,6 +234,9 @@ def test_parakeet_buffer_temp_file_has_an_identifying_prefix_and_owner_only_perm
     captured_modes: list[int] = []
 
     class _FakeParakeetModel:
+        def parameters(self):
+            return {}
+
         def transcribe(self, path):
             path = str(path)
             recorded_paths.append(path)
@@ -283,6 +291,9 @@ def test_parakeet_buffer_temp_file_is_removed_even_when_transcribe_raises(
     recorded_paths: list[str] = []
 
     class _FakeParakeetModel:
+        def parameters(self):
+            return {}
+
         def transcribe(self, path):
             recorded_paths.append(str(path))
             raise RuntimeError("simulated transcription failure")

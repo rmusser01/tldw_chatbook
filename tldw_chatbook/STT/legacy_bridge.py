@@ -521,6 +521,9 @@ class LegacyTranscriptionBridge:
     def cleanup_legacy(self) -> None:
         self._get_backend().cleanup()
 
+    def hold_speech_model_legacy(self, label: str) -> object:
+        return self._get_backend().hold_speech_model(label)
+
     def get_available_providers_legacy(self) -> object:
         return self._get_backend().get_available_providers()
 

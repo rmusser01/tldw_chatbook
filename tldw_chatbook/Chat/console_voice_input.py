@@ -2220,7 +2220,12 @@ class ConsoleVoiceInputController:
         """Whether this controller's preparation and transcriber cleanups retired."""
         work = self._model_preparation
         with self._state_lock:
-            self._retiring = {thread for thread in self._retiring if thread.is_alive()}
+            # A thread added but not yet started has no ident: keep it too.
+            self._retiring = {
+                thread
+                for thread in self._retiring
+                if thread.ident is None or thread.is_alive()
+            }
             retiring = bool(self._retiring)
         return (work is None or work.done.is_set()) and not retiring
 
@@ -2712,7 +2717,14 @@ class ConsoleVoiceInputController:
         )
         with self._state_lock:
             self._retiring.add(thread)
-        thread.start()
+        try:
+            thread.start()
+        except Exception:  # noqa: BLE001 - teardown must never raise
+            with self._state_lock:
+                self._retiring.discard(thread)
+            logger.opt(exception=True).warning(
+                "Console dictation transcriber cleanup could not start"
+            )
 
     @staticmethod
     def _release_service(service: Any) -> None:
