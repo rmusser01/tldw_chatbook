@@ -296,13 +296,33 @@ async def test_leaving_asks_before_it_drops_an_edit(request, monkeypatch, edit, 
                 assert len(switched) == 1
 
 
-#: A refused colour has no save: it is typed back or discarded.
+#: Every edit untouched, typed back and saved, but the refused colour, which
+#: has no save (it is typed back or discarded). Literal, and without spaces,
+#: so the UI lane's census can name each node (review r1 M-3).
 _NOTHING_TO_LOSE = [
-    (edit, how)
-    for edit in EDITS
-    for how in ("untouched", "typed back", "saved")
-    if (edit, how) != ("theme", "saved")
+    ("dreams", "untouched"),
+    ("dreams", "typed-back"),
+    ("dreams", "saved"),
+    ("agents", "untouched"),
+    ("agents", "typed-back"),
+    ("agents", "saved"),
+    ("workspaces", "untouched"),
+    ("workspaces", "typed-back"),
+    ("workspaces", "saved"),
+    ("capture", "untouched"),
+    ("capture", "typed-back"),
+    ("capture", "saved"),
+    ("theme", "untouched"),
+    ("theme", "typed-back"),
 ]
+
+
+def test_the_never_asked_cases_cover_every_edit() -> None:
+    assert set(_NOTHING_TO_LOSE) == {
+        (edit, how)
+        for edit in EDITS
+        for how in ("untouched", "typed-back", "saved")
+    } - {("theme", "saved")}
 
 
 @pytest.mark.asyncio
@@ -319,7 +339,7 @@ async def test_nothing_to_lose_is_never_asked_about(request, monkeypatch, edit, 
         make, _title, _lost = EDITS[edit]
         _still_there, undo = await make(host, pilot, edit=how != "untouched")
         await pilot.pause()
-        if how == "typed back":
+        if how == "typed-back":
             undo()
         elif how == "untouched":
             pass
