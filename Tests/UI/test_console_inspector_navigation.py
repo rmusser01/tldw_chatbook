@@ -1001,50 +1001,52 @@ async def test_newer_navigation_prevents_stale_delayed_header_reveal(
 
 
 @pytest.mark.asyncio
-async def test_navigation_focuses_first_enabled_visible_control_in_nonoverflow_target():
+async def test_navigation_focuses_first_enabled_visible_control_in_nonoverflow_target(
+    monkeypatch: pytest.MonkeyPatch,
+):
     async with make_console_pilot(size=(160, 45)) as pilot:
         rail = await _open_inspector(pilot)
         inspector = rail.query_one("#console-run-inspector-state", ConsoleRunInspector)
-        actions = tuple(
-            replace(action, enabled=True, disabled_reason="")
-            if action.widget_id == "console-inspector-save-chatbook"
-            else action
-            for action in inspector.state.actions
-        )
-        rows = tuple(
-            row
-            for row in inspector.state.rows
-            if row.label
-            not in {
-                "Selected conversation",
-                "Conversation source",
-                "Workspace",
-                "Resume state",
-                "Prefill (next send only)",
-                "Prefill (pinned)",
-                "Session provider",
-                "Session model",
-                "Session endpoint",
-                "Session sampling",
-                "Session persona",
-                "Selected message",
-                "Message actions",
-                "Keyboard",
-                "Variants",
-                "Excerpt",
-                "Delete confirmation",
-            }
-        )
-        inspector.sync_state(
-            replace(
-                inspector.state,
-                rows=rows,
-                actions=actions,
-                dictionary_rows=(),
-                dictionary_actions=(),
-                world_book_rows=(),
-                world_book_actions=(),
+        screen = pilot.app.screen
+        screen.app_instance.console_chatbook_artifact_available = True
+        sync_state = inspector.sync_state
+        hidden_rows = {
+            "Selected conversation",
+            "Conversation source",
+            "Workspace",
+            "Resume state",
+            "Prefill (next send only)",
+            "Prefill (pinned)",
+            "Session provider",
+            "Session model",
+            "Session endpoint",
+            "Session sampling",
+            "Session persona",
+            "Selected message",
+            "Message actions",
+            "Keyboard",
+            "Variants",
+            "Excerpt",
+            "Delete confirmation",
+        }
+
+        def sync_compact_fixture(state):
+            sync_state(
+                replace(
+                    state,
+                    rows=tuple(row for row in state.rows if row.label not in hidden_rows),
+                    dictionary_rows=(),
+                    dictionary_actions=(),
+                    world_book_rows=(),
+                    world_book_actions=(),
+                )
             )
+
+        # Keep the geometry fixture through native refreshes. The app's
+        # availability input drives the real Save as Chatbook action.
+        monkeypatch.setattr(inspector, "sync_state", sync_compact_fixture)
+        inspector.sync_state(
+            screen._build_console_inspector_state(screen._pending_console_launch_context)
         )
         await _wait_for_right_rail_condition(
             pilot,

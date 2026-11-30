@@ -1064,6 +1064,10 @@ async def test_shared_evidence_change_refreshes_the_console_once(request, monkey
     from tldw_chatbook.UI.Console_Modules.config_sync import (
         run_console_presentation_sync,
     )
+    from tldw_chatbook.UI.Console_Modules.console_spend_projection import (
+        ConsoleReadinessConfigProjection,
+        _same_readiness_key,
+    )
 
     harness = _ConsoleFlowHarness(_persisted_console_app())
     async with harness.run_test(size=(211, 44)) as pilot:
@@ -1155,9 +1159,14 @@ async def test_shared_evidence_change_refreshes_the_console_once(request, monkey
 
         from tldw_chatbook.Backup_Recovery import storage_admission
 
-        def exercise_native_resume_polls():
+        projection = ConsoleReadinessConfigProjection.for_screen(console)
+        identity = native_pause_snapshot = pause_owner_key = None
+
+        def exercise_native_paused_poll():
+            nonlocal identity, native_pause_snapshot, pause_owner_key
             identity = console._active_console_settings_readiness()[1].connection
             assert identity is not None
+            pause_owner_key = projection._key()
             assert console._console_config_snapshot_is_disk_loaded(
                 console._provider_readiness_app_config()
             )
@@ -1189,6 +1198,14 @@ async def test_shared_evidence_change_refreshes_the_console_once(request, monkey
                 console._sync_console_control_bar = real_control
                 for pause in reversed(pauses):
                     pause.resume()
+            native_pause_snapshot = snapshot
+            return True
+
+        def exercise_native_resume_polls():
+            assert console._console_readiness_config_projection is projection
+            assert _same_readiness_key(pause_owner_key, projection._key())
+            assert console._active_console_settings_readiness()[1].connection == identity
+            assert console._console_credential_snapshot == native_pause_snapshot
             console._poll_console_credential_readiness()
             assert (
                 console._console_credential_snapshot[2]
@@ -1241,9 +1258,15 @@ async def test_shared_evidence_change_refreshes_the_console_once(request, monkey
 
             return True
 
-        # Wait for the checked display before settling evidence. The real
-        # polls after each pause then keep the same native config owner.
+        # The checked display may expire while storage is paused. Warm it
+        # for the same owner again before the single resumed poll, within the
+        # original setup deadline. The later cold controls stay synchronous.
         async with asyncio.timeout_at(setup_deadline):
+            await _fresh_readiness_display(
+                console,
+                pilot,
+                lambda: with_current_readiness(exercise_native_paused_poll),
+            )
             await _fresh_readiness_display(
                 console,
                 pilot,

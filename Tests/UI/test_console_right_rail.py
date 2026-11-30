@@ -1354,6 +1354,7 @@ async def test_conditional_demotion_does_not_steal_newer_context_focus(
         inspector = screen.query_one(
             "#console-run-inspector-state", ConsoleRunInspector
         )
+        rail = screen.query_one("#console-right-rail")
         context_focus = screen.query_one("#console-context-rail-collapse", Button)
         # Stage availability at the source so native refreshes keep the
         # promoted action alive through the focus request.
@@ -1363,23 +1364,30 @@ async def test_conditional_demotion_does_not_steal_newer_context_focus(
         inspector.sync_state(
             screen._build_console_inspector_state(screen._pending_console_launch_context)
         )
+        artifact_selector = f"#{CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID}"
+
+        def promoted_action_ready() -> bool:
+            controls = list(inspector.query(artifact_selector))
+            return bool(
+                inspector.recompose_count > before_recompose
+                and not inspector._recompose_required
+                and not inspector.recompose_in_flight
+                and not rail._outer_layout_settling()
+                and len(controls) == 1
+                and rail._is_enabled_focus_target(controls[0])
+                and inspector.query_one("#console-inspector-more-body")
+                not in controls[0].ancestors
+            )
+
+        # The count advances when replacement is queued. Focus only after
+        # the mounted action and its rail layout have settled.
         await _wait_for_right_rail_condition(
             pilot,
-            lambda: (
-                inspector.recompose_count > before_recompose
-                and not inspector.query_one(
-                    f"#{CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID}", Button
-                ).disabled
-                and inspector.query_one("#console-inspector-more-body")
-                not in inspector.query_one(
-                    f"#{CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID}", Button
-                ).ancestors
-            ),
+            promoted_action_ready,
             description="promoted Artifacts action before demotion",
+            timeout=max(0.0, deadline - monotonic()),
         )
-        artifact_action = inspector.query_one(
-            f"#{CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID}", Button
-        )
+        artifact_action = inspector.query_one(artifact_selector, Button)
         artifact_action.focus()
         await pilot.pause()
         assert pilot.app.focused is artifact_action

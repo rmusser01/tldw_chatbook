@@ -1117,6 +1117,7 @@ async def test_console_mount_refreshes_never_wait_for_a_config_rebuild(
 
     from Tests.UI.test_destination_shells import _build_test_app
     from tldw_chatbook import config
+    from tldw_chatbook.Chat.console_runtime import CONSOLE_RUNTIME_SHUTDOWN_GRACE_SECONDS
     from tldw_chatbook.config import save_setting_to_cli_config
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
     from tldw_chatbook.UI.Console_Modules.view_workers import (
@@ -1127,7 +1128,8 @@ async def test_console_mount_refreshes_never_wait_for_a_config_rebuild(
     from tldw_chatbook.Widgets import compact_model_bar
 
     app = _build_test_app()
-    app.chachanotes_db = CharactersRAGDB(tmp_path / "console-mount.sqlite", "mount-ui")
+    database = CharactersRAGDB(tmp_path / "console-mount.sqlite", "mount-ui")
+    app.chachanotes_db = database
     _configure_native_ready_console(app, model="test-model")
     assert save_setting_to_cli_config("console", "agent_runtime", False)
     app.app_config.setdefault("console", {})["agent_runtime"] = False
@@ -1315,8 +1317,20 @@ async def test_console_mount_refreshes_never_wait_for_a_config_rebuild(
                     f"timer_count={len(console._timers)}"
                 )
             assert console._last_console_workspace_width_band is not None
-            # Direct disposal bypasses app shutdown's fence and view-worker drain.
+            # This harness disposes the runtime with the view still mounted.
+            # Close new read admission, then let its issued reads finish.
             console._console_chat_tearing_down = True
+            readers = capture_console_view_workers(
+                pilot.app,
+                console,
+                groups=frozenset({"console-subagent-counts", "console-agent-history"}),
+            )[-1]
+            pending = {task for _, _, task, _ in readers if not task.done()}
+            if pending:
+                _, pending = await asyncio.wait(
+                    pending, timeout=CONSOLE_RUNTIME_SHUTDOWN_GRACE_SECONDS
+                )
+                assert not pending, "the mounted Console's AgentRuns reads did not retire"
             await drain_console_view_workers(capture_console_view_workers(pilot.app))
             await console._console_runtime().dispose()
     finally:
@@ -1330,6 +1344,7 @@ async def test_console_mount_refreshes_never_wait_for_a_config_rebuild(
         release.set()
         hold.set()
         holder.join(3)
+        database.close_connection()
     assert not holder.is_alive() and not watch.is_alive()
 
 
