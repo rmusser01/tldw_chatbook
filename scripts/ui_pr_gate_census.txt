@@ -545,7 +545,7 @@ Tests/UI/test_settings_connect_rows.py::test_provider_and_model_read_edited_only
 # Post-rebase round 1, finding 1: Ctrl+Q waits for a snapshot Save still writing (15 s).
 Tests/UI/test_app_quit_under_modal.py::test_ctrl_q_on_settings_waits_for_a_snapshot_save_in_flight
 # Capture fix 2 round 1, finding 4: Ctrl+Q asks about staged drafts first.
-Tests/UI/test_settings_theme_picker_screen.py::test_quit_asks_about_staged_changes_before_the_theme
+Tests/UI/test_settings_theme_picker_screen.py::test_quit_asks_once_about_staged_changes_and_the_theme
 Tests/UI/test_settings_model_defaults_rows.py::test_inherit_after_an_option_clears_a_choice_the_select_cannot_show
 Tests/UI/test_settings_pending_save_drafts.py::test_staged_save_acknowledges_only_saved_values[failed-console-behavior]
 Tests/UI/test_settings_console_fallback_rows.py::test_every_fallback_row_paints_its_whole_help[235x52]
