@@ -183,8 +183,10 @@ def test_ui_fast_lane_runs_the_census_in_serial_round_robin_shards():
     people to ignore it.
 
     TASK-34353: the serial census outgrew the job's 20-minute cap, so it runs
-    as parallel round-robin shards picked by the census checker -- each one a
+    as parallel shards picked by the census checker -- each one a
     subsequence of the census, in census order -- never an xdist split.
+    TASK-43400 deals those shards by recorded duration instead of round-robin;
+    each is still a census subsequence, run serially.
     """
     job = _workflow()["jobs"]["ui-fast-lane"]
 
@@ -208,9 +210,14 @@ def test_ui_fast_lane_runs_the_census_in_serial_round_robin_shards():
     # Round-15 closeout (owner decision 2026-11-16, "42 shards, 21 at once
     # (Recommended)"): with round 15's 97 new entries the census floor at 38
     # was 13.67 pytest min a shard; 42 re-deals to 11.66-12.80, still two waves.
-    assert strategy["matrix"]["shard"] == list(range(1, 43))
-    assert strategy["max-parallel"] == 21
-    assert job["timeout-minutes"] == 20
+    # TASK-43400 (owner decision 2026-11-30: fewer UI jobs and runner-minutes,
+    # shards balanced by recorded duration): 16 shards, all at once, at
+    # 32.8 worst-case recorded test-minutes plus 1.75 min of setup and
+    # collection a shard, 5 min under a 40-min cap
+    # (test_every_shard_fits_its_cap_at_its_recorded_worst pins that sum).
+    assert strategy["matrix"]["shard"] == list(range(1, 17))
+    assert strategy["max-parallel"] == 16
+    assert job["timeout-minutes"] == 40
 
     install = next(
         step

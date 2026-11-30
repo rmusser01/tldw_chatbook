@@ -177,7 +177,11 @@ def test_main_replays_the_runs_over_the_census_it_is_given(tmp_path, capsys):
 
     assert code == 0
     # Shard 1: test_x.py 6 s + test_t2.py 6 s; shard 2: test_h.py 102 s + 90 s.
-    assert capsys.readouterr().out == "2 shards, as listed:  0.2 3.2  max 3.2 min\n"
+    # TASK-43400: by duration, the lane's deal, the two heavy files part.
+    assert capsys.readouterr().out == (
+        "2 shards, as listed:  0.2 3.2  max 3.2 min\n"
+        "2 shards, by duration:  1.7 1.7  max 1.7 min\n"
+    )
     assert census.read_text(encoding="utf-8") == _CENSUS  # read, never written
 
 

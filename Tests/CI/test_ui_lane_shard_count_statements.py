@@ -30,7 +30,7 @@ _WORDS = (
 #: "runners+perf" adds perf-guard's jobs, which a PR touching code also starts.
 _STATEMENTS = (
     (WORKFLOW, r"Current UI lane: (\d+) shards", "shards"),
-    ("scripts/ui_pr_gate_census.txt", r"round-robin over (\w+) shards", "shards"),
+    ("scripts/ui_pr_gate_census.txt", r"dealt over (\w+) shards by recorded duration", "shards"),
     ("scripts/ui_pr_gate_census.txt", r"Current UI lane: (\d+) shards", "shards"),
     ("scripts/check_ui_pr_gate_census.py", r"Current UI lane: (\d+) shards", "shards"),
     ("scripts/ui_lane_shard_replay.py", r"--shards (\d+) run1 run2", "shards"),

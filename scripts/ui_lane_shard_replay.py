@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Replay UI Fast Lane shard logs over the census (TASK-33007).
 
-The UI lane runs ``scripts/ui_pr_gate_census.txt`` as round-robin shards, so
-where a slow file sits decides which shard it lands in. This replays the
-file and node seconds of real CI runs over the current census and prints the
-pytest minutes each shard would carry; ``--write`` re-orders the census tail
+TASK-43400: the UI lane deals ``scripts/ui_pr_gate_census.txt`` by recorded
+duration (``balanced_shards`` in the census checker, from
+``scripts/ui_lane_durations.json``), so where a file sits no longer decides
+its shard. This replays the file and node seconds of real CI runs over the
+current census and prints the pytest minutes each shard would carry, both as
+the lane deals them ("by duration") and round-robin ("as listed"), the deal
+the lane used before. The census reordering below (``--tail``, ``--rebalance``)
+models only that round-robin deal. ``--write`` re-orders the census tail
 (the last ``--tail`` entries) for the flattest split. Each tail entry moves
 with the comment lines directly above it (the "what it pins" note); the tail
 block's own header stays put, so end it with a blank line before the first
@@ -24,8 +28,8 @@ Usage:
     # entries appended after it; such entries must not be blank-separated,
     # or --write carries the blank into the block):
     gh run view <run-id> --job <job-id> --log > run1/shard1.log
-    python scripts/ui_lane_shard_replay.py --shards 42 run1 run2
-    python scripts/ui_lane_shard_replay.py --shards 42 --tail 92 --write run1 run2
+    python scripts/ui_lane_shard_replay.py --shards 16 run1 run2
+    python scripts/ui_lane_shard_replay.py --shards 16 --tail 92 --write run1 run2
 
 TASK-39144: ``--rebalance MINUTES`` swaps entries between shards, across the
 whole census, until no shard's replay passes MINUTES of pytest (the census
@@ -194,6 +198,18 @@ def shard_loads(
     ]
 
 
+def duration_loads(
+    entries: list[str], seconds: dict[str, float], total: int
+) -> list[float]:
+    """Seconds each shard carries when the lane deals by duration (TASK-43400),
+    with these runs' times standing in for the recorded ones."""
+    costs = entry_seconds(entries, seconds)
+    return [
+        sum(costs[entry] for entry in shard)
+        for shard in _checker.balanced_shards(entries, total, costs)
+    ]
+
+
 def rebalanced(
     entries: list[str],
     costs: dict[str, float],
@@ -321,6 +337,9 @@ def main(argv: list[str] | None = None) -> int:
     entries = read_census(args.census)  # what the lane deals
     print(
         f"{args.shards} shards, as listed:  {_minutes(shard_loads(entries, seconds, args.shards))}"
+    )
+    print(
+        f"{args.shards} shards, by duration:  {_minutes(duration_loads(entries, seconds, args.shards))}"
     )
     if args.rebalance is not None:
         text = args.census.read_text(encoding="utf-8")

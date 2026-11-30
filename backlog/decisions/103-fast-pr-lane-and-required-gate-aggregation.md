@@ -153,7 +153,7 @@ cron entry on `dev`.
   derived-artifact checks. As amended on 2026-09-27 that was two fast lanes
   (at most two runners at a time), three runners with the one routine
   path-scoped guard (perf-guard), instead of approximately thirteen. It has
-  grown since: the UI lane currently runs 42 shards, with at most 21 UI jobs running at once (TASK-37236, TASK-37266..37268 and the
+  grown since: the UI lane currently runs 16 shards, dealt by recorded duration and all at once (TASK-43400; 42 with at most 21 at once before it; TASK-37236, TASK-37266..37268 and the
   dated capacity amendments below), the Console P0 gate is a third lane (TASK-33621.27), and the PR
   Fast Lane's admission-sensitive half (two jobs since TASK-35575, three since Roleplay frame B2b), the Dreams
   tracking tests, the Dreams and Guardian boundary contracts, the
@@ -162,7 +162,7 @@ cron entry on `dev`.
   (TASK-34916, TASK-34929, TASK-34986, TASK-38989, PR #3399, owner decision
   2026-11-06, TASK-41217, owner decision 2026-11-18), so an
   ordinary unlabeled,
-  non-GGUF PR now requests 36 test runners in parallel, 37 with perf-guard
+  non-GGUF PR on the full tier now requests 31 test runners in parallel, 32 with perf-guard
   (see the dated notes below).
 - That figure is not a global maximum. The two path-scoped GGUF
   evidence matrices can add six jobs, and a synchronize event on a PR carrying
@@ -410,7 +410,7 @@ Even ideal balance at 27 shards has a lower-bound forecast of 1027.70 seconds un
 
 ## Amendment (2026-10-28, TASK-37266..37268): enroll native publication and export controls
 
-Current UI lane: 42 shards. The current total is 57 eligible test jobs per PR
+Current UI lane: 16 shards (TASK-43400, 2026-11-30; 42 before it). The current total is 31 eligible test jobs per PR
 (2026-11-02: includes the third admission-sensitive lane; 2026-11-06: and the
 Architecture guard contracts job, TASK-38989, and the architecture-review
 tests' own job, `pr-fast-lane-arch`, split out of the PR Fast Lane at its
@@ -719,3 +719,50 @@ and a fold would put that risk back on the admission tests.
 
 One more job: 57 eligible test jobs per PR, 36 concurrent test runners, 37
 counting perf-guard, and about 1.5 runner-minutes of setup more per full run.
+
+## Amendment (2026-11-30, TASK-43400): 16 shards dealt by recorded duration, all at once
+
+Owner decision of 2026-11-30: make the UI lane far cheaper in jobs and runner-minutes, with shards balanced by recorded duration (inspired by NousResearch/hermes-agent's CI). The account's hosted pool runs about 40 jobs at once and is throttled, and 42 shards at 21 at once took about half of it. This replaces the 2026-11-17 amendment's "42 shards, 21 at once".
+
+**Measured** over 377 green UI shard jobs on 2026-11-27..29: 5 full PR runs (210 jobs) and 3 nightlies on dev (123).
+- Each shard pays about 1.75 min whatever it holds:
+  - 51 s of setup: checkout 26, the install 19, setup-python 4;
+  - 48 s of pytest collection, almost all fixed (47.8 s + 0.02 s a file), so it is the app and conftest import;
+  - about 6 s after the tests.
+- The tests themselves are about 450 minutes a run (median), 525 with each entry at its worst recorded run.
+- A 42-shard run cost about 526 runner-minutes. The fixed part was 74 of them, 14%; hermes measured 60% for its JS matrix. So fewer shards alone saves little runner time: the gain is in jobs and concurrency.
+
+| Shards | Heaviest shard (worst / median test-min) | Job cap | Wall, one wave | Runner-min | Peak runners |
+|---|---|---|---|---|---|
+| 6 | 84.2 / 75.1 | 91 | 77 | 461 | 6 |
+| 8 | 63.2 / 56.3 | 70 | 58 | 465 | 8 |
+| 10 | 50.5 / 45.0 | 58 | 47 | 468 | 10 |
+| 12 | 42.1 / 37.5 | 49 | 39 | 472 | 12 |
+| 16 | 31.6 / 28.2 | 39 | 30 | 479 | 16 |
+| 21 | 24.1 / 21.5 | 31 | 23 | 487 | 21 |
+| 42 | 12.0 / 10.7 | 19 | 12.5 per wave, two waves | 524 | 21 |
+
+The table replays the shard logs of 3 PR runs and 1 nightly, with the 156 entries added on 2026-11-29 (untimed in every log) at 3 s. The decision below uses the committed durations instead: 3 nightlies, the untimed entries at 12 s, 32.8 worst-case test-min a shard at 16. Wall times exclude queueing, which dominated: 64-177 min from first shard start to last end on those runs. Round-robin at 42 had a 16.8-min heaviest shard where longest-processing-time-first has 12.0.
+
+**Decision.**
+- `check_ui_pr_gate_census.py --shard` deals the census by recorded duration (`balanced_shards`): each entry, slowest first, goes to the least-loaded shard, and each shard runs its entries serially in census order.
+- Every shard is still a subsequence of the census, as under round-robin, so TASK-32908's run-as-verified guarantee and TASK-34353's in-shard census order hold.
+- The durations are `scripts/ui_lane_durations.json`, committed, so every shard of a run deals from the same file. They are written only by `scripts/ui_lane_durations.py`, and only from successful UI shards of a `push` or `workflow_dispatch` run on dev or main, in practice the nightly. A pull request's runs never supply them, so a test that hangs on a PR cannot raise its own shard's share.
+- An entry the file has not timed yet is charged 12 s, about the 75th percentile at the first recording.
+- Preflight's census check validates the file, because the UI lane does not run on a PR that only re-records it.
+- The lane runs 16 shards with `max-parallel: 16` and a 40-min cap. At the recorded worst a shard carries 32.8 test-min plus its 1.75 fixed, 5 min under the cap.
+- On the full tier that is 31 eligible test jobs per PR (57 before), 31 concurrent test runners (36), 32 counting perf-guard (37). A UI-source dev PR runs 16 UI jobs instead of 42.
+
+**Not adopted.**
+- (a) Four serial census-order processes on each 4-vCPU runner would cut UI runner-minutes by about 60-75% (10 runners: about 130-200 runner-min a run, 13-20 min wall). Each process is still a census subsequence, but four share a runner's CPUs. On one real shard (71 entries, 130 tests) a local trial ran 2.3x and 3.0x faster than serial in two runs (235 and 183 s against 545 s), on a host other sessions kept at load 28-50. Both parallel runs failed paint-frame tests in `test_console_character_section_collapsed_render.py` (one test, then two) that passed serially. Running tests beside each other is a change to how the census was verified. It is the owner's decision, with that trial as its evidence.
+- (b) pytest-xdist changes the plugin set and the order: rejected by TASK-32908.
+- (d) 42 balanced shards at a lower `max-parallel` keep paying the 1.75 fixed minutes 42 times and finish later than fewer shards at the same peak. That makes it worse than this decision on every measure.
+
+**Caches.**
+- `tool-recovery.yml` and the `task-598`/`task-601` platform evidence workflows run only on pull requests. No push run ever saved their pip cache keys, so each PR saved its own copy, never read by another: 53 of the repo's 56 caches, 3.7 of 5.9 GB on 2026-11-30. They no longer use `cache: pip`.
+- The Derived Artifacts lanes keep it. Their key is the one `dev-light` saves on each push to dev, so a PR run restores it and saves nothing; no PR-scoped copy of that key existed. With a hit, the install still took 19 s, so a restore-only/save-on-push split there would only shorten the window after a Python or requirements change.
+
+**Cost accepted.**
+- A UI-source PR's lane holds 16 runners for about 30 min where it held 21 in two waves of about 12.5 min.
+- A recording lags the census: new entries are balanced at 12 s until the next recording.
+- A re-recording changes the deal on the next run without running the UI lane on its own PR.

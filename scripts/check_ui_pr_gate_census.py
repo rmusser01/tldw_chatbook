@@ -61,11 +61,26 @@ Exits 0 when the census is intact, 1 otherwise.
 from __future__ import annotations
 
 import ast
+import heapq
+import json
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CENSUS_PATH = REPO_ROOT / "scripts" / "ui_pr_gate_census.txt"
+#: Recorded seconds per census entry, read by the UI lane's duration-balanced
+#: deal (TASK-43400). Written only by scripts/ui_lane_durations.py, from the
+#: green UI shards of a run on dev or main, never from a pull request.
+DURATIONS_PATH = REPO_ROOT / "scripts" / "ui_lane_durations.json"
+#: Seconds charged to an entry the durations file has not timed yet (one
+#: added since the last recording). About the 75th percentile of the timed
+#: entries at the first recording (2026-11-30); a later recording times it.
+UNTIMED_SECONDS = 12.0
+#: The runs durations may come from: dev's or main's own code, never a pull
+#: request, so a test that hangs or slows on a PR cannot raise its own
+#: shard's share (scripts/ui_lane_durations.py applies them when recording).
+RECORDING_EVENTS = frozenset({"push", "workflow_dispatch"})
+RECORDING_BRANCHES = frozenset({"dev", "main"})
 
 #: Ratchet floor. Raise it when the census grows; never lower it without
 #: saying why in the commit message. This is deliberately a literal rather
@@ -509,7 +524,7 @@ CENSUS_PATH = REPO_ROOT / "scripts" / "ui_pr_gate_census.txt"
 # TASK-36512 lists four heavy whole-file entries by function (the MCP
 # permissions handoff by parametrize case), so no shard takes one whole:
 # every test still runs once, and the floor follows the entry count.
-# Current UI lane: 42 shards (TASK-39144).
+# Current UI lane: 16 shards, dealt by recorded duration (TASK-43400; 42 under TASK-39144).
 # TASK-36454..36458 append all 58 exact mounted regressions after dev's
 # measured split-file tail (TASK-36512), preserving its slots and coverage.
 # 2026-10-24, TASK-36479 appends two static node ids at the tail -- the
@@ -1428,8 +1443,107 @@ def read_census(path: Path) -> list[str]:
     return entries
 
 
+def read_durations(path: Path = DURATIONS_PATH) -> dict[str, float]:
+    """The recorded seconds per census entry (``DURATIONS_PATH``)."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {entry: float(seconds) for entry, seconds in data["seconds"].items()}
+
+
+def durations_problems(path: Path = DURATIONS_PATH) -> list[str]:
+    """Why the durations file cannot deal the lane, or [] (TASK-43400).
+
+    Every PR's preflight runs this, because the UI lane itself does not run
+    on a PR that only re-records durations: a file it cannot read would first
+    fail the nightly. Entries the census no longer lists are ignored.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return [f"durations file is unreadable: {path.name}: {error}"]
+    problems: list[str] = []
+    seconds = data.get("seconds") if isinstance(data, dict) else None
+    if not isinstance(seconds, dict) or not seconds:
+        return [f"durations file has no seconds: {path.name}"]
+    for entry, value in seconds.items():
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            problems.append(f"durations file times {entry} as {value!r}")
+    runs = data.get("recorded_from")
+    if not isinstance(runs, list) or not runs:
+        problems.append(f"durations file names no run it was recorded from: {path.name}")
+    for run in runs if isinstance(runs, list) else []:
+        if not isinstance(run, dict) or (
+            run.get("event") not in RECORDING_EVENTS
+            or run.get("head_branch") not in RECORDING_BRANCHES
+        ):
+            problems.append(
+                f"durations file was recorded from a run that may not supply them: {run!r}\n"
+                "    Record only from dev or main runs (scripts/ui_lane_durations.py)."
+            )
+    return problems
+
+
+def balanced_shards(
+    entries: list[str],
+    total: int,
+    seconds: dict[str, float],
+    untimed: float = UNTIMED_SECONDS,
+) -> list[list[str]]:
+    """Deal the census into `total` shards by recorded duration (TASK-43400).
+
+    Longest processing time first: each entry, slowest first (census order
+    breaks ties), goes to the shard with the least seconds so far (the lowest
+    index breaks ties). Each shard then runs its entries in census order, so,
+    as with the round-robin deal it replaces, every shard is a subsequence of
+    the census and census order holds inside it (TASK-32908, TASK-34353). The
+    same census and durations give the same shards on every machine.
+
+    Args:
+        entries: The census, in file order.
+        total: The shard count (`strategy.job-total`).
+        seconds: Recorded seconds per entry (`read_durations`).
+        untimed: Seconds charged to an entry `seconds` does not time.
+
+    Returns:
+        The `total` shards, each in census order.
+
+    Raises:
+        ValueError: When `total` is not positive.
+    """
+    if total < 1:
+        raise ValueError(f"shard count {total} is not positive")
+    position = {entry: index for index, entry in enumerate(entries)}
+    loads = [(0.0, index) for index in range(total)]
+    shards: list[list[str]] = [[] for _ in range(total)]
+    for entry in sorted(entries, key=lambda e: (-seconds.get(e, untimed), position[e])):
+        load, index = heapq.heappop(loads)
+        shards[index].append(entry)
+        heapq.heappush(loads, (load + seconds.get(entry, untimed), index))
+    return [sorted(shard, key=position.__getitem__) for shard in shards]
+
+
+def balanced_shard(
+    entries: list[str],
+    index: int,
+    total: int,
+    seconds: dict[str, float],
+    untimed: float = UNTIMED_SECONDS,
+) -> list[str]:
+    """The UI Fast Lane's shard `index` of `total` (see `balanced_shards`).
+
+    Raises:
+        ValueError: When `index` is not in `range(total)`.
+    """
+    if not 0 <= index < total:
+        raise ValueError(f"shard index {index} is not in range({total})")
+    return balanced_shards(entries, total, seconds, untimed)[index]
+
+
 def shard(entries: list[str], index: int, total: int) -> list[str]:
-    """Pick one UI Fast Lane shard: every `total`-th entry from `index`.
+    """Pick one round-robin shard: every `total`-th entry from `index`.
+
+    The UI lane dealt the census this way until TASK-43400, which deals it by
+    recorded duration instead (`balanced_shard`). The shard replay's census
+    reordering (`scripts/ui_lane_shard_replay.py`) still models this deal.
 
     Round-robin, not contiguous halves (TASK-34353): the census's slow files
     sit together (the Console cluster), so a contiguous split measured 14.2
@@ -1919,7 +2033,8 @@ def main(argv: list[str] | None = None) -> int:
     entries = read_census(CENSUS_PATH)
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["--shard"]:
-        print("\n".join(shard(entries, int(args[1]), int(args[2]))))
+        durations = read_durations()
+        print("\n".join(balanced_shard(entries, int(args[1]), int(args[2]), durations)))
         return 0
     problems: list[str] = []
     parsed_sources: _ParsedSources = {}
@@ -1962,6 +2077,8 @@ def main(argv: list[str] | None = None) -> int:
                 "    Update the census to the test's current id, or remove the "
                 "line and lower MINIMUM_FILES with a reason."
             )
+
+    problems.extend(durations_problems())
 
     if len(entries) < MINIMUM_FILES:
         problems.append(

@@ -1486,8 +1486,10 @@ def _pytest_targets(run: str) -> tuple[str, ...]:
 
 def _assert_ui_capacity(workflow: dict) -> None:
     strategy = workflow["jobs"]["ui-fast-lane"]["strategy"]
-    assert strategy["matrix"] == {"shard": list(range(1, 43))}
-    assert strategy.get("max-parallel") == 21
+    # TASK-43400 (owner decision 2026-11-30): 16 shards dealt by recorded
+    # duration, all at once (42 at 21 before).
+    assert strategy["matrix"] == {"shard": list(range(1, 17))}
+    assert strategy.get("max-parallel") == 16
 
 
 def test_ui_capacity_preserves_peak_runner_budget() -> None:
@@ -1639,7 +1641,9 @@ def _assert_required_aggregation(workflow: dict) -> None:
     ui = workflow["jobs"]["ui-fast-lane"]
     assert ui["runs-on"] == PR_TEST_RUNNER
     assert list(ui["strategy"]["matrix"]) == ["shard"]
-    assert ui["timeout-minutes"] <= 20
+    # TASK-43400: 16 longer shards in one wave; each fits its 40-min cap at its
+    # recorded worst (Tests/CI/test_ui_lane_durations.py pins the sum).
+    assert ui["timeout-minutes"] <= 40
     assert not ui.get("continue-on-error", False)
     assert all(not step.get("continue-on-error", False) for step in ui["steps"])
     ui_commands = "\n".join(str(step.get("run", "")) for step in ui["steps"])
