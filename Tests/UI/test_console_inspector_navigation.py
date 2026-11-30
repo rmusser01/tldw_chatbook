@@ -1626,7 +1626,7 @@ async def test_persistent_malformed_owner_drains_recovery_with_outer_fallback(
 
 
 @pytest.mark.asyncio
-async def test_structural_run_recompose_restores_same_stable_action_id():
+async def test_structural_run_recompose_restores_same_stable_action_id(monkeypatch):
     async with make_console_pilot(size=(160, 45)) as pilot:
         rail = await _open_inspector(pilot)
         inspector = rail.query_one("#console-run-inspector-state", ConsoleRunInspector)
@@ -1646,6 +1646,17 @@ async def test_structural_run_recompose_restores_same_stable_action_id():
             CONSOLE_INSPECTOR_REVIEW_APPROVAL_ID,
             CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID,
         }
+        screen = pilot.app.screen
+        build_state = screen._build_console_inspector_state
+        actions = initial_actions
+
+        def build_approval_state(pending_launch):
+            return replace(build_state(pending_launch), actions=actions)
+
+        # Keep the fixture's actions through a real control-bar refresh.
+        monkeypatch.setattr(
+            screen, "_build_console_inspector_state", build_approval_state
+        )
         initial_state = replace(inspector.state, actions=initial_actions)
         before_initial_recompose = inspector.recompose_count
         previous_mount = rail.query_one(
@@ -1692,6 +1703,7 @@ async def test_structural_run_recompose_restores_same_stable_action_id():
             for action in initial_actions
         )
         before_recompose = inspector.recompose_count
+        actions = replacement_actions
         inspector.sync_state(replace(initial_state, actions=replacement_actions))
         await _wait_for_right_rail_condition(
             pilot,

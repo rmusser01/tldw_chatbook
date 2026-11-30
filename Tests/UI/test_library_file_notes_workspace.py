@@ -4618,11 +4618,13 @@ async def test_database_source_return_restores_exact_duplicate_placement() -> No
                 ),
                 message=f"Database folder {folder_id} did not load its note.",
             )
+        # The entry-focus arm can still restore the first row during a repaint.
         await _wait_for_condition(
             pilot,
             lambda: (
                 sum(row.note_id == "n-1" for row in screen.query(".library-notes-row"))
                 == 2
+                and not screen._library_pending_list_entry_focus
             ),
             message="Both placements of the same note did not mount.",
         )
