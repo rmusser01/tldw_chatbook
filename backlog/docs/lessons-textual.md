@@ -2604,6 +2604,11 @@ The first overflow probe reported no overflow at all. `Strip.cell_length` gave t
   it. To test that order, let `pilot.mouse_down` settle before activating the
   button. Capture the outgoing Items target from its own live pane and keep
   the exact placement when one note has several rows.
+- The same task’s hosted wide-editor case moved to the Items filter while
+  the open-note callback was still waiting after the body mounted. The
+  callback then focused the body before the test even switched sources.
+  Wait for the editor to arm and receive focus before choosing a different
+  pane during test setup.
 
 ## A resumed screen restyles every node unless its own `ScreenResume` handler clears `refresh_styles` first (TASK-38950, 2026-11-06)
 

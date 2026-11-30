@@ -201,4 +201,12 @@ tests hit incomplete fakes in unchanged filter handlers.
 All 99 architecture, wiring, and size checks passed, along with the Textual
 worker and Backlog guards and both Ruff gates. The UI census and the hosted
 tier selector include all ten source-return regression cases.
+
+**Hosted follow-up.** UI Fast Lane shard 9 on `d3ca8aba66` failed the wide
+editor case during setup, before the first source switch. The body had
+mounted while the initial note-open focus callback was pending. Holding
+that exact callback reproduced the assertion when it ran after the test
+moved to Items. The test now waits for the editor to arm and gain focus
+before moving to Items. The same controlled run passed with the original
+readiness deadline and round-trip assertions.
 <!-- SECTION:NOTES:END -->

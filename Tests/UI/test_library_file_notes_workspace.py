@@ -4379,10 +4379,15 @@ async def test_wide_files_source_switch_restores_database_browse_receipt(
             "newer-items-scroll",
         }:
             list(screen.query(".library-notes-row"))[0].press()
+            # Opening the note focuses its body after it mounts.
             await _wait_for_condition(
                 pilot,
-                lambda: bool(screen.query("#library-note-body")),
-                message="Database Notes editor did not open.",
+                lambda: (
+                    screen._notes_state.editor_armed
+                    and screen.focused
+                    is screen.query_one("#library-note-body", TextArea)
+                ),
+                message="Database Notes editor did not complete its opening focus handoff.",
             )
             editor = screen.query_one("#library-note-body", TextArea)
             target = screen.query_one("#library-notes-filter", Input)
