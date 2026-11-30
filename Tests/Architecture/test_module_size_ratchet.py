@@ -892,8 +892,9 @@ _BUDGETS: dict[str, int] = {
     # text field shows what was stored (+9) and a docstring says more (+2).
     # 2026-11-30, TASK-43118: the theme's leave and navigation prompts moved
     # to UI/Settings_Modules/settings_quit_guard.py, which now asks for every
-    # edit a leave drops (-99): 34,942.
-    "tldw_chatbook/UI/Screens/settings_screen.py": 34942,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # edit a leave drops (-99), and a Workspaces resume no longer rebuilds over
+    # typed fields (+5): 34,947.
+    "tldw_chatbook/UI/Screens/settings_screen.py": 34947,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
@@ -2105,8 +2106,9 @@ def test_every_module_of_the_guard_size_has_a_row() -> None:
 #: save, revert, render and scope arms through its adapter 236; TASK-1378.2,
 #: Providers & Models' save, revert, unsaved, render and scope arms 230, then
 #: its every other arm through the panels' optional members (plus Speech's
-#: unsaved count and Overview's share of the subscription poll) 202.
-_SETTINGS_CATEGORY_COMPARISON_CEILING = 202
+#: unsaved count and Overview's share of the subscription poll) 202; TASK-43118,
+#: the Theme leave arm's two, now the quit guard's question for every pane, 200.
+_SETTINGS_CATEGORY_COMPARISON_CEILING = 200
 
 
 @lru_cache(maxsize=1)
