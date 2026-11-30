@@ -4,7 +4,7 @@ title: "The remaining screens report their own unsaved-editor state"
 status: Done
 assignee: ['@claude']
 created_date: 2026-11-15 02:03
-updated_date: 2026-11-30 00:40
+updated_date: 2026-11-30 02:30
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -77,7 +77,7 @@ Every owner in the description answers the backup's unsaved-work check through a
 | Overview | the adoption name field (form) | the card, and the field as built |
 | Providers & Models | draft; snapshot preferences pair; models ticked and not in the saved list, shown or not; a Custom ID ahead of the adapter; a manual id no provider answers to, quit-summary duration and custom-endpoint forms; catalog form a save refused | none of them, nothing in flight |
 | Web Search | its draft and the fields ahead of it (panel) | panel says clean |
-| Speech & TTS | snapshot; the panel's visible values; audio.cpp cleanup is unknown | panel says clean |
+| Speech & TTS | snapshot and the panel's visible values, compared field by field (a number held as Input text is no edit); a given plaintext consent no save has kept; audio.cpp cleanup is unknown | no field differs |
 | Appearance, Image Gen, Video Gen, Library/RAG, Privacy & Security | draft, staged by each control's handler | no draft, every edit delivered |
 | Theme | the editor's flag, plus a colour it refused | editor says clean; a save in flight is unknown |
 | Splash Screen | the two fields that apply on Enter | shown = saved; a save in flight is unknown |
@@ -130,4 +130,13 @@ Tests fixed: the unclassified-control test passed on the mount's own messages; `
 **Not covered, on purpose.** When a pane is left, Textual cancels its widgets' workers while their write goes on in its thread; only the splash write was moved. From the code: a config write runs inside a backup participant's operation, and the pause refuses to capture until that has drained. A payload edited and run in Tools & MCP ▸ Advanced still reads unsaved until its action is picked again or Advanced is hidden, because nothing keeps it.
 
 **Review r1 ratchets:** settings_screen.py 35,041 (+15 this round), mcp_inspector.py 4,182 (+8), console_runtime.py 7,158 (+16); ChatScreen lowered to 24,652 (-3).
+**Review r2 fixes.** One wrong answer was left, at base too: Speech & TTS read unsaved, untouched, with 6 of its 8 providers as default or viewed, because the kept snapshot's numbers (`500`) were compared raw with their Input text (`"500"`). Nothing could clear it.
+- One comparison now decides it everywhere: `count_global_speech_tts_unsaved_fields` (validated where it validates, as shown where it does not), behind the count line, the kept visit, the panel's own answer (so the rail, the leave prompt, Save and the quit guard) and the check. The panel's separate copy is gone; it compared raw text when the saved default could not be saved (pocket-tts with MP3), the same false unsaved. The snapshot's other draft/original pairs are still compared raw, so a pair added later counts.
+- Tested on all 8 providers, as default and as viewed: untouched, edited (also before the edit is handled), reverted, saved, and left; the check, the panel, the count line, the rail and the quit guard agree each time.
+- A saved plaintext consent that no endpoint needs still reads unsaved: the app marks the category, the count line and the quit guard the same way, and Save drops it.
+- Dreams' provider, model and region saves have a worker group each; sharing one, a save cancelled the report of the one before it, which then read unsaved. The line that keeps newer Dreams text has a test.
+- A ticked shipped sample id, which Add never lists, is nothing to add.
+- The guard's query check has a control for each lookup, `get_widget_by_id` and `get_child_by_id` among them.
+
+**Review r2 ratchet:** speech_tts_settings_panel.py lowered to 6,078 (-32).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
