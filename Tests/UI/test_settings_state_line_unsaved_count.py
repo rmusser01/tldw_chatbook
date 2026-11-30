@@ -100,8 +100,13 @@ def _speech_snapshot(**changes) -> SpeechTTSPanelDraftSnapshot:
         state.providers[provider].update(values)
     for provider, values in changes.pop("providers", {}).items():
         state.providers[provider].update(values)
+    if "saved_consent" in changes:
+        original.openai_plaintext_confirmation = changes["saved_consent"]
+        state.openai_plaintext_confirmation = changes.pop("saved_consent")
     if "consent" in changes:
         state.openai_plaintext_confirmation = changes.pop("consent")
+    if "edit" in changes:
+        changes.pop("edit")(state)
     if "speed" in changes:
         state.defaults.speed = changes.pop("speed")
     return SpeechTTSPanelDraftSnapshot(
@@ -128,6 +133,11 @@ def test_speech_snapshot_counts_fields_that_differ_from_saved() -> None:
     )
     assert snapshot.unsaved_field_count() == 3
     assert snapshot.has_unsaved_fields()
+    # TASK-41049: the saved numbers, typed another way.
+    typed = {"elevenlabs": {"stability": "0.50"}, "kokoro": {"max_tokens": " 500 "}}
+    snapshot = _speech_snapshot(providers=typed)
+    assert snapshot.state.providers["kokoro"] != snapshot.original_state.providers["kokoro"]
+    assert snapshot.unsaved_field_count() == 0
 
 
 def test_speech_snapshot_compares_what_is_shown_where_it_cannot_validate() -> None:
@@ -158,9 +168,98 @@ def test_speech_consent_no_save_has_kept_is_unsaved_for_its_endpoint_only() -> N
     )
     assert not _speech_snapshot(saved=saved).has_unsaved_fields()
     assert _speech_snapshot(saved=saved, consent=given).has_unsaved_fields()
+    assert not _speech_snapshot(saved=saved, saved_consent=given).has_unsaved_fields()
     other = OpenAIPlaintextConfirmation("0" * 64)
     assert not _speech_snapshot(saved=saved, consent=other).has_unsaved_fields()
     assert not _speech_snapshot(consent=given).has_unsaved_fields()  # needs none
+
+
+#: State fields a user never edits: metadata the snapshot's copy drops, and the
+#: flag for a saved consent no endpoint needs, which the panel answers for.
+_SPEECH_STATE_NOT_EDITED = {
+    "credentials",
+    "defaults_source",
+    "provider_sources",
+    "provider_field_sources",
+    "openai_plaintext_confirmation_cleanup_needed",
+}
+
+
+def test_every_field_of_the_speech_state_is_compared_or_no_edit() -> None:
+    """TASK-41049: the backup check no longer compares the two states raw, so a
+    field added to them is clean until something here says who reads it."""
+    from dataclasses import fields
+
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import speech_snapshot_dirty
+    from tldw_chatbook.UI.Speech.settings_speech_tts import (
+        GlobalSpeechTTSState,
+        OpenAIPlaintextConfirmation,
+        required_openai_plaintext_confirmation_fingerprint,
+    )
+
+    saved = {
+        "openai": {
+            "authentication_mode": "none",
+            "base_url": "http://voice.example.test:8765/v1/audio/speech",
+        }
+    }
+
+    def consent(state) -> None:
+        state.openai_plaintext_confirmation = OpenAIPlaintextConfirmation(
+            required_openai_plaintext_confirmation_fingerprint(state)
+        )
+
+    edits = {
+        "defaults": lambda state: setattr(state.defaults, "speed", 1.5),
+        "providers": lambda state: state.providers["kokoro"].update(max_tokens="600"),
+        "openai_plaintext_confirmation": consent,
+    }
+    names = {field.name for field in fields(GlobalSpeechTTSState)}
+    assert names == set(edits) | _SPEECH_STATE_NOT_EDITED
+    assert not speech_snapshot_dirty(_speech_snapshot(saved=saved))
+    for name, edit in edits.items():
+        snapshot = _speech_snapshot(saved=saved, edit=edit)
+        assert getattr(snapshot.state, name) != getattr(snapshot.original_state, name)
+        assert speech_snapshot_dirty(snapshot), name
+
+
+def test_every_speech_default_is_compared() -> None:
+    """The same for the defaults, whose validated form leaves a field out."""
+    from dataclasses import fields
+
+    from tldw_chatbook.UI.Speech.settings_speech_tts import GlobalSpeechTTSDefaults
+
+    for field in fields(GlobalSpeechTTSDefaults):
+
+        def edit(state, name=field.name) -> None:
+            value = getattr(state.defaults, name)
+            other = value + 0.25 if isinstance(value, float) else f"{value or ''}x"
+            setattr(state.defaults, name, other)
+
+        snapshot = _speech_snapshot(edit=edit)
+        assert snapshot.unsaved_field_count() > 0, field.name
+
+
+def test_a_draft_pair_added_to_the_speech_snapshot_later_is_compared(
+    monkeypatch,
+) -> None:
+    from dataclasses import dataclass, fields
+
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import speech_snapshot_dirty
+    from tldw_chatbook.Widgets.Settings_Widgets import speech_tts_panel_types
+
+    @dataclass(frozen=True, slots=True, repr=False)
+    class Later(SpeechTTSPanelDraftSnapshot):
+        later_draft: str = "saved"
+        later_original: str = "saved"
+
+    monkeypatch.setattr(speech_tts_panel_types, "SpeechTTSPanelDraftSnapshot", Later)
+    now = _speech_snapshot()
+    values = {field.name: getattr(now, field.name) for field in fields(now)}
+    assert not speech_snapshot_dirty(Later(**values))
+    edited = Later(**values, later_draft="typed")
+    assert not edited.has_unsaved_fields()  # its own answer has not heard of it
+    assert speech_snapshot_dirty(edited)
 
 
 @pytest.mark.asyncio

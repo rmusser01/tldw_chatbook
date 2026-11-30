@@ -4,7 +4,7 @@ title: "The remaining screens report their own unsaved-editor state"
 status: Done
 assignee: ['@claude']
 created_date: 2026-11-15 02:03
-updated_date: 2026-11-30 02:06
+updated_date: 2026-11-30 02:32
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -139,4 +139,6 @@ Tests fixed: the unclassified-control test passed on the mount's own messages; `
 - The guard's query check has a control for each lookup, `get_widget_by_id` and `get_child_by_id` among them.
 
 **Review r2 ratchet:** speech_tts_settings_panel.py lowered to 6,078 (-32).
+
+**Review r3, tests only** (`test_settings_state_line_unsaved_count.py`, a lane file): every field of `GlobalSpeechTTSState` is compared or listed as no edit, and every default is compared, so a field added to either fails; a draft pair added to the snapshot is compared; a saved number typed another way is clean; a saved consent is clean. Each is red on the reviewer's mutation.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
