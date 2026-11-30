@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import random
 import re
 import subprocess
@@ -408,25 +409,42 @@ def test_an_append_passes_without_touching_the_durations_file():
 def test_an_append_of_more_entries_than_a_census_relative_pin_allowed_passes():
     """Review of 2026-11-30, Important 2: with 2,832 of 2,988 entries timed, a
     90% pin measured against the live census failed once 159 more untimed
-    entries were appended. Tests/CI measures the file against its own rows."""
+    entries were appended. Tests/CI measures the file against its own rows.
+    The append is sized from the file (third review), so a re-record that
+    times more entries does not change what this shows."""
     entries = checker.read_census(checker.CENSUS_PATH)
-    grown = entries + [f"Tests/UI/test_appended_{n:03d}.py" for n in range(200)]
     data = json.loads(checker.DURATIONS_PATH.read_text(encoding="utf-8"))
+    timed = sum("seconds" in data["entries"].get(entry, {}) for entry in entries)
+    # Enough untimed entries to take a census-relative measure under 90%.
+    appended = max(1, math.ceil(timed / recorder.MIN_TIMED_SHARE) - len(entries) + 1)
+    grown = entries + [f"Tests/UI/test_appended_{n:04d}.py" for n in range(appended)]
     assert recorder.coverage_refusal(data, grown) is not None  # the old, census-relative measure
     assert recorder.coverage_refusal(data, list(data["entries"])) is None  # what Tests/CI checks
     _assert_runtime_deals_hold(grown, set(checker.read_serial_only()))
 
 
 def test_the_recorder_refuses_to_write_a_file_timing_under_90_percent(monkeypatch, tmp_path, capsys):
-    """The 90% rule is checked where the census is the recorded one: writing."""
+    """The 90% rule is checked where the census is the recorded one: writing.
+
+    Third review: both halves are built from the entries the file times, so
+    a PR that appends, removes or serial-lists entries changes neither (a
+    layout-only pass over the live census would add, prune or move rows)."""
     out = tmp_path / "ui_lane_durations.json"
     out.write_text(checker.DURATIONS_PATH.read_text(encoding="utf-8"), encoding="utf-8")
-    before = out.read_text(encoding="utf-8")
-    # Today's census: a layout-only pass writes the committed file back.
+    committed = json.loads(out.read_text(encoding="utf-8"))
+    timed = [
+        entry for entry in checker.read_census(checker.CENSUS_PATH)
+        if "seconds" in committed["entries"].get(entry, {})
+    ]
+    monkeypatch.setattr(recorder._checker, "read_census", lambda path: timed)
+    # Every entry timed: a layout-only pass writes what `record` makes of it.
     assert recorder.main(["--layout-only", "--out", str(out)]) == 0
-    assert out.read_text(encoding="utf-8") == before
-    entries = checker.read_census(checker.CENSUS_PATH)
-    grown = entries + [f"Tests/UI/test_untimed_{n:03d}.py" for n in range(400)]
+    before = out.read_text(encoding="utf-8")
+    layouts = checker.read_layouts(checker.DURATIONS_PATH)
+    serial_files = set(checker.read_serial_only())
+    assert before == recorder.dump(recorder.record(timed, [], serial_files, layouts, committed))
+    # One untimed entry more than a ninth of the timed ones: under 90%.
+    grown = timed + [f"Tests/UI/test_untimed_{n:04d}.py" for n in range(len(timed) // 9 + 1)]
     monkeypatch.setattr(recorder._checker, "read_census", lambda path: grown)
     capsys.readouterr()
     assert recorder.main(["--layout-only", "--out", str(out)]) == 2

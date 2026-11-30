@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import math
 import sys
 from pathlib import Path
 
@@ -172,19 +171,25 @@ _NIGHTLY = {
 }
 
 
-def _hybrid_recorded(tmp_path, monkeypatch, c):
-    """The committed durations file after the recorder records a healthy
-    hybrid nightly onto it: every streamed entry ran at c times its serial
-    seconds (within 5%; an untimed one at c times the default), and the serial
-    shard at its serial seconds. Only the logs' parsing is replaced by those
-    times (its own tests are in test_ui_lane_durations.py)."""
+def _hybrid_recorded(tmp_path, monkeypatch):
+    """The committed durations file after the recorder records a hybrid
+    nightly onto it, and that run's measured c.
+
+    The nightly ran each streamed entry the file times at what the hybrid
+    pin charges it now (its stream seconds, else its serial seconds times the
+    latest c), and the serial shard at its serial seconds. Third review: so
+    the recording adds no load the pins do not already count. Untimed
+    entries stay untimed, as the pins count only recorded seconds, and the
+    shift guard is off, since a real c may sit anywhere in the clamp. Only
+    the logs' parsing is replaced by those times (its own tests are in
+    test_ui_lane_durations.py).
+    """
     entries = checker.read_census(checker.CENSUS_PATH)
     seconds = checker.read_durations()
+    charges = checker.stream_costs(seconds, checker.read_stream_seconds(), checker.contention())
     streams, serial = checker.stored_hybrid_deal(entries)
-    streamed = [e for runner_streams in streams for part in runner_streams for e in part]
     stream_times = {
-        e: seconds.get(e, checker.UNTIMED_SECONDS) * c * (1 + 0.05 * math.sin(n))
-        for n, e in enumerate(streamed)
+        e: charges[e] for runner_streams in streams for part in runner_streams for e in part if e in charges
     }
     serial_times = {e: seconds[e] for shard in serial for e in shard if e in seconds}
     monkeypatch.setattr(recorder, "measure_run", lambda entries, logs: (serial_times, stream_times))
@@ -196,23 +201,23 @@ def _hybrid_recorded(tmp_path, monkeypatch, c):
         set(checker.read_serial_only()),
         checker.read_layouts(),
         json.loads(checker.DURATIONS_PATH.read_text(encoding="utf-8")),
+        max_shift=None,
     )
-    assert recorder.coverage_refusal(data, entries) is None
     path = tmp_path / "ui_lane_durations.json"
     path.write_text(recorder.dump(data), encoding="utf-8")
-    return path
+    return path, data["recorded_from"][-1]["contention"]
 
 
-@pytest.mark.parametrize("c", [1.35, 1.45])
-def test_the_pins_hold_after_a_healthy_hybrid_recording(tmp_path, monkeypatch, c):
+def test_the_pins_hold_after_a_healthy_hybrid_recording(tmp_path, monkeypatch):
     """Review of 2026-11-30, Important 1: the first healthy re-record PR after
     a hybrid nightly must not turn Tests/CI red. On the file it writes, the
     hybrid pin, the ADR's figures, and every mode's runtime deal and the
-    serial pin all hold."""
-    path = _hybrid_recorded(tmp_path, monkeypatch, c)
+    serial pin all hold whenever they hold on the committed file."""
+    path, c = _hybrid_recorded(tmp_path, monkeypatch)
     assert checker.durations_problems(path) == []
     assert checker.read_stream_seconds(path)
-    assert checker.contention(path) == pytest.approx(c, abs=0.01)
+    assert checker.contention(path) == c
+    assert checker.MIN_CONTENTION <= c <= checker.MAX_CONTENTION
     assert _hybrid_overruns(path) == []
     _assert_the_adr_figures_hold(path)
     entries = checker.read_census(checker.CENSUS_PATH)
@@ -396,7 +401,7 @@ def test_a_stream_past_its_deadline_is_stopped_with_its_children(tmp_path, capsy
     codes, outputs = runner.run_tagged(
         [("[stream 0] ", [sys.executable, "-c", "print('ok')"]), ("[stream 1] ", [sys.executable, "-c", child])],
         tmp_path,
-        deadline=time.monotonic() + 5 + 2 * 1,
+        deadline=time.monotonic() + 5 + 2 * 1 + 2,  # stopped 5 s in
         join_timeout=2,
         grace=1,
     )
@@ -429,7 +434,10 @@ def test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids(tmp_pat
     ]
     started = time.monotonic()
     codes, outputs = runner.run_tagged(
-        [("[stream 0] ", argv)], tmp_path, [env], deadline=time.monotonic() + 10 + 2 * 2, grace=2
+        [("[stream 0] ", argv)], tmp_path, [env],
+        deadline=time.monotonic() + 10 + 2 * 2 + 2,  # stopped 10 s in
+        join_timeout=2,
+        grace=2,
     )
     assert codes == [runner.TIMEOUT_CODE]
     assert time.monotonic() - started < 60
@@ -447,6 +455,8 @@ def test_the_runner_deadlines_fit_the_hybrid_jobs_cap():
     assert first["name"] == "Stamp the job start"
     assert first["run"] == f'echo "{runner.JOB_START_ENV}=$(date +%s)" >> "$GITHUB_ENV"'
     cap = job["timeout-minutes"]
+    assert runner.JOB_CAP_MINUTES == cap
+    assert runner.STOP_BUDGET_SECONDS == 2 * runner.STOP_GRACE_SECONDS + runner.JOIN_SECONDS
     set_up_job = 1  # before the first step: the runner's own set-up (seconds), rounded up
     assert set_up_job + runner.STREAM_DEADLINE_MINUTES <= cap - 4  # re-runs, upload, teardown
     assert set_up_job + runner.RUNNER_DEADLINE_MINUTES <= cap - 1  # upload, teardown
@@ -456,8 +466,17 @@ def test_the_runner_deadlines_fit_the_hybrid_jobs_cap():
 
 @pytest.mark.parametrize(
     "stamp,ago",
-    [(lambda now: str(int(now - 300)), 300), (lambda now: "", 0), (lambda now: "soon", 0),
-     (lambda now: "nan", 0), (lambda now: str(int(now + 120)), 0)],
+    [
+        (lambda now: str(int(now - 300)), 300),
+        (lambda now: str(int(now - 44 * 60)), 44 * 60),
+        (lambda now: "", 0),
+        (lambda now: "soon", 0),
+        (lambda now: "nan", 0),
+        (lambda now: str(int(now + 120)), 0),  # a skewed clock
+        # Third review, minor 2: older than the job's cap is not this job's.
+        (lambda now: "0", 0),
+        (lambda now: str(int(now - 46 * 60)), 0),
+    ],
 )
 def test_the_job_start_comes_from_the_stamp_else_now(stamp, ago):
     import time
@@ -465,6 +484,53 @@ def test_the_job_start_comes_from_the_stamp_else_now(stamp, ago):
     started = runner.job_start({runner.JOB_START_ENV: stamp(time.time())})
     assert time.monotonic() - started == pytest.approx(ago, abs=2)
     assert time.monotonic() - runner.job_start({}) == pytest.approx(0, abs=2)
+
+
+def test_the_tagged_run_returns_by_its_deadline_even_with_a_pipe_held_open(tmp_path, capsys):
+    """Third review, minor 1: the whole stop and the pumps' join fit before
+    the deadline. The stream ignores SIGINT and SIGTERM, so its stop takes
+    both graces; its grandchild left the group (its own session), so no
+    group signal reaches it, and it holds the stream's stdout open."""
+    import os
+    import signal
+    import time
+
+    escaped = "import os, time; print(os.getpid(), flush=True); time.sleep(60)"
+    child = (
+        "import signal, subprocess, sys, time; "
+        "signal.signal(signal.SIGINT, signal.SIG_IGN); signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f"subprocess.Popen([sys.executable, '-c', {escaped!r}], start_new_session=True); time.sleep(60)"
+    )
+    deadline = time.monotonic() + 3 + 2 * 1 + 2  # stopped 3 s in
+    outputs = [[]]
+    try:
+        codes, outputs = runner.run_tagged(
+            [("[stream 0] ", [sys.executable, "-c", child])], tmp_path,
+            deadline=deadline, join_timeout=2, grace=1,
+        )
+        returned = time.monotonic()
+        assert codes == [runner.TIMEOUT_CODE]
+        assert returned <= deadline + 0.5
+        assert "left its output open" in capsys.readouterr().out
+    finally:
+        for pid in [int(line) for line in outputs[0] if line.strip().isdigit()]:
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_no_serial_rerun_starts_within_the_stop_budget_of_the_runner_deadline(monkeypatch, tmp_path):
+    """Third review, minor 1: a re-run started later could not be stopped
+    and read by the runner's deadline."""
+    import time
+
+    monkeypatch.setenv(runner.JOB_START_ENV, str(int(time.time())))
+    monkeypatch.setattr(runner, "run_tagged", lambda commands, cwd, envs=None, deadline=None: (
+        [0] * len(commands), [[] for _ in commands]
+    ))
+    seen = {}
+    monkeypatch.setattr(runner, "serial_candidates", lambda *args, **kwargs: seen.update(kwargs))
+    assert runner.main(["--runner", "0", "--work", str(tmp_path)]) == 0
+    latest = runner.RUNNER_DEADLINE_MINUTES * 60 - runner.STOP_BUDGET_SECONDS
+    assert seen["deadline"] - time.monotonic() == pytest.approx(latest, abs=5)
 
 
 def test_each_stream_is_isolated(monkeypatch, tmp_path):
