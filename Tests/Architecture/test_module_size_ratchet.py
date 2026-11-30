@@ -385,13 +385,12 @@ _BUDGETS: dict[str, int] = {
     # learns which accepted requests it holds. Dev's 28,895 + 12 = 28,907,
     # exact measurement.
     # 2026-11-29, TASK-42555, TASK-33621.171 and .181 (owner-approved ADR-337
-    # amendment; owner rule 2026-10-04: raise by the change's own lines): +27,
+    # amendment; owner rule 2026-10-04: raise by the change's own lines): +19,
     # exact measurement. Retry and Retry anyway freeze their capture mode, refuse
-    # what the trace cannot record, keep the saved rows they read and the notes
-    # they add, and stream through Chat/console_retry_capture.py, whose refusal
-    # copy Retry anyway reports; a resumed send and a Resend mark their turn as
-    # dispatched again.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28934,
+    # what the trace cannot record, keep the saved rows they read, and stream
+    # through Chat/console_retry_capture.py, whose refusal copy Retry anyway
+    # reports; a resumed send and a Resend mark their turn as dispatched again.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28926,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1403,7 +1402,10 @@ _BUDGETS: dict[str, int] = {
     # +53, exact: 8,429.
     # 2026-11-26, TASK-42560 (owner decision 2026-11-26): 8,429 -> 8,432
     # (+3), exact measurement. The route check ignores the action marker.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8432,
+    # 2026-11-29, TASK-42555 (owner rule 2026-10-04: raise by the change's own
+    # lines): 8,432 -> 8,440 (+8), exact measurement. A run's signals report
+    # that its request goes out; a replay's chat changes wait for that.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8440,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,

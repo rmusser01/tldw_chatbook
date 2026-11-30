@@ -18312,14 +18312,6 @@ class ConsoleChatController:
         ) = await self._apply_skill_substitution(provider_messages, turn_context)
         if refuse is not None:
             return self._block(session_id, refuse)
-        notes = tuple(
-            # An embedded skipped-skill note is never an abort: append the
-            # same system-row copy `_block` would, then let the turn proceed.
-            self.store.append_message(
-                session_id, role=ConsoleMessageRole.SYSTEM, content=note
-            ).id
-            for note in skill_notes
-        )
         provider_messages = await self._apply_chat_dictionaries(
             provider_messages, session_id, turn_context
         )
@@ -18338,7 +18330,7 @@ class ConsoleChatController:
             self,
             capture=capture,
             trace_source_messages=trace_source,
-            note_ids=notes,
+            notes=skill_notes,  # shown once it is sent, never an abort
             route=ConsoleRequestRoute.RETRY,
             mixin_anchor_id=mixin_anchor_id,
             resolution=resolution,

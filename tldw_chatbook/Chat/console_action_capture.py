@@ -11,6 +11,8 @@ prompt mix-ins composed into the request. Retry does the same in
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
@@ -78,102 +80,142 @@ def _withhold_hook_context(stream: dict[str, Any]) -> HookContextRow | None:
     return context
 
 
-def _show_hook_row(
-    controller: ConsoleChatController,
-    session_id: str,
-    assistant_id: str,
-    context: HookContextRow | None,
-    *,
-    withheld: bool,
-) -> str | None:
-    """Show in the chat what this request did with a hook's context.
+class _OnceSent:
+    """What a replay does once its request goes out, and only then.
 
-    The last hook row since the turn's user row tells about the last request.
-    One is added when that row says something else of this one, or when no row
-    says that the context was withheld. It is saved at once below a saved
-    reply; a new reply is saved when it settles, and the row after it
-    (:func:`_settle_hook_row`), or it would stand above the reply in the saved
-    branch.
-
-    Returns:
-        The id of the added row, or None without one.
+    It uses up the one-time next-send choice its capture mode honoured, adds
+    its skipped-skill notes and shows what became of a hook's context. The
+    gateway reports the request on the thread that enters the provider; the
+    chat changes on the loop. A replay that stops before that has changed
+    nothing, so there is nothing to take back.
     """
-    if context is None:
-        return None
-    from tldw_chatbook.Chat.console_chat_controller import (
-        HOOK_CONTEXT_WITHHELD_NOTICE,
-        MESSAGE_ORIGIN_HOOK,
-        MessageMetadata,
-    )
-    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 
-    store = controller.store
-    rows = store.messages_for_session(session_id)
-    reply = next(i for i, row in enumerate(rows) if row.id == assistant_id)
-    turn = next(
-        (i for i in range(reply, -1, -1) if rows[i].role is ConsoleMessageRole.USER), 0
-    )
-    shown = next(
-        (
-            row.content
-            for row in reversed(rows[turn:])
-            if getattr(row.metadata, "origin", None) == MESSAGE_ORIGIN_HOOK
-        ),
-        None,
-    )
-    text = HOOK_CONTEXT_WITHHELD_NOTICE if withheld else context["content"]
-    if shown == text or (shown is None and not withheld):
-        return None
-    row_id = store.append_message(
-        session_id,
-        role=ConsoleMessageRole.SYSTEM,
-        content=text,
-        metadata=MessageMetadata(origin=MESSAGE_ORIGIN_HOOK),
-    ).id
-    if store.get_message(assistant_id).persisted_message_id is not None:
-        store.persist_message_if_needed(row_id)
-    return row_id
+    def __init__(
+        self,
+        controller: ConsoleChatController,
+        stream: dict[str, Any],
+        snapshot: Any,
+        *,
+        context: HookContextRow | None = None,
+        withheld: bool = False,
+        notes: Sequence[str] = (),
+    ) -> None:
+        self._controller = controller
+        self._session_id = stream["turn_context"].session_id
+        self._assistant_id = stream["assistant_message_id"]
+        self._snapshot = snapshot
+        self._context, self._withheld, self._notes = context, withheld, notes
+        self._loop = asyncio.get_running_loop()
+        self._went_out = threading.Event()
+        self._acted = self._used_up = False
+        self._row_id: str | None = None
+        signals = stream.get("stream_signals") or controller._new_run_stream_signals()
+        signals.provider_dispatch_callback = self._report
+        stream["stream_signals"] = signals
 
+    def _report(self) -> None:
+        self._went_out.set()
+        self._loop.call_soon_threadsafe(self._act)
 
-def _settle_hook_row(
-    controller: ConsoleChatController,
-    row_id: str | None,
-    result: ConsoleSubmitResult | None,
-) -> None:
-    """Save the request's hook row, or remove that of one that was not sent."""
-    if row_id is None:
-        return
-    store = controller.store
-    try:
-        if result is not None and not result.accepted:
-            store.delete_message(row_id)
-        else:
-            store.persist_message_if_needed(row_id)
-    except KeyError:
-        pass  # removed with a refused action's reply, or with the chat
-    except Exception as error:  # noqa: BLE001 -- the row stays as it is
-        from loguru import logger
+    def use_up_choice(self) -> None:
+        """Use up the one-time choice of a request that may have gone out."""
+        if not self._used_up:
+            self._used_up = True
+            _use_up_next_send_choice(
+                self._controller, self._session_id, self._snapshot
+            )
 
-        logger.bind(error_type=type(error).__name__).warning("action_hook_row_kept")
+    def _act(self) -> None:
+        if self._acted:
+            return
+        self._acted = True
+        self.use_up_choice()
+        try:
+            self._show_rows()
+        except Exception as error:  # noqa: BLE001 -- the run goes on
+            from loguru import logger
+
+            logger.bind(error_type=type(error).__name__).warning(
+                "action_hook_row_not_shown"
+            )
+
+    def _show_rows(self) -> None:
+        """Add the notes, and a hook row when the chat's last one would be false.
+
+        The last hook row since the turn's user row tells about the chat's last
+        request, also for a reply with later turns: a row cannot be put between
+        saved ones. A row below a saved reply is saved at once. A new reply is
+        saved when it settles, and the row after it (:meth:`settle`), or it
+        would stand above the reply in the saved branch.
+        """
+        from tldw_chatbook.Chat.console_chat_controller import (
+            HOOK_CONTEXT_WITHHELD_NOTICE,
+            MESSAGE_ORIGIN_HOOK,
+            MessageMetadata,
+        )
+        from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+
+        store = self._controller.store
+        for note in self._notes:
+            store.append_message(
+                self._session_id, role=ConsoleMessageRole.SYSTEM, content=note
+            )
+        if self._context is None:
+            return
+        text = HOOK_CONTEXT_WITHHELD_NOTICE if self._withheld else self._context["content"]
+        rows = store.messages_for_session(self._session_id)
+        reply = next(i for i, row in enumerate(rows) if row.id == self._assistant_id)
+        turn = next(
+            (i for i in range(reply, -1, -1) if rows[i].role is ConsoleMessageRole.USER),
+            0,
+        )
+        shown = next(
+            (
+                row.content
+                for row in reversed(rows[turn:])
+                if getattr(row.metadata, "origin", None) == MESSAGE_ORIGIN_HOOK
+            ),
+            None,
+        )
+        if shown == text:
+            return
+        self._row_id = store.append_message(
+            self._session_id,
+            role=ConsoleMessageRole.SYSTEM,
+            content=text,
+            metadata=MessageMetadata(origin=MESSAGE_ORIGIN_HOOK),
+        ).id
+        if store.get_message(self._assistant_id).persisted_message_id is not None:
+            store.persist_message_if_needed(self._row_id)
+
+    def settle(self) -> None:
+        """After the run: finish what the request's dispatch began."""
+        if self._went_out.is_set():
+            self._act()
+        if self._row_id is None:
+            return
+        try:
+            self._controller.store.persist_message_if_needed(self._row_id)
+        except Exception as error:  # noqa: BLE001 -- the row stays unsaved
+            from loguru import logger
+
+            logger.bind(error_type=type(error).__name__).warning("action_hook_row_kept")
 
 
 async def _stream_uncaptured(
-    controller: ConsoleChatController, stream: dict[str, Any]
+    controller: ConsoleChatController,
+    stream: dict[str, Any],
+    snapshot: Any,
+    notes: Sequence[str] = (),
 ) -> ConsoleSubmitResult:
     """Stream with Capture Off, where a hook's context is sent."""
-    result = None
-    hook_row = _show_hook_row(
-        controller,
-        stream["turn_context"].session_id,
-        stream["assistant_message_id"],
-        _hook_context(stream),
-        withheld=False,
+    once = _OnceSent(
+        controller, stream, snapshot, context=_hook_context(stream), notes=notes
     )
     try:
-        result = await controller._stream_assistant_response(**stream)
+        return await controller._stream_assistant_response(**stream)
     finally:
-        _settle_hook_row(controller, hook_row, result)
-    return result
+        once.settle()
 
 
 def saved_rows(provider_messages: Sequence[Mapping[str, Any]]) -> tuple[dict, ...]:
@@ -453,11 +495,12 @@ async def stream_action(
         controller, session_id, stream["resolution"], stream.get("prefill"), earlier
     )
     if mode is ConsoleTraceCaptureMode.CAPTURE_OFF or excepted:
-        if mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
-            # The action follows the chat's capture mode, so it uses up a
-            # one-time choice as a normal send does.
-            _use_up_next_send_choice(controller, session_id, snapshot)
-        return await _stream_uncaptured(controller, stream)
+        # An action that follows the chat's capture mode uses up a one-time
+        # choice as a normal send does; an excepted one leaves it.
+        follows = mode is ConsoleTraceCaptureMode.CAPTURE_OFF
+        return await _stream_uncaptured(
+            controller, stream, snapshot if follows else None
+        )
     assistant_id = stream["assistant_message_id"]
     # An Edit & resend also created its edited message.
     root_id = user_id if stream["route"] is ConsoleRequestRoute.EDIT else assistant_id
@@ -483,10 +526,7 @@ async def stream_action(
         )
         if redispatch:
             request = mark_redispatch(request)
-        # The row hangs off the reply, so an undo removes it too.
-        hook_row = _show_hook_row(
-            controller, session_id, assistant_id, context, withheld=True
-        )
+        once = _OnceSent(controller, stream, snapshot, context=context, withheld=True)
     except MixinSnapshotUnavailableError:
         # As the reply path refuses its own composition; nothing was sent, so
         # a one-time choice stays armed.
@@ -501,10 +541,9 @@ async def stream_action(
         logger.bind(error_type=type(exc).__name__).warning(
             "action_trace_request_failed"
         )
-        return _refused(controller, session_id, snapshot, assistant_id, undo)
-    result = None
+        return _refused(controller, session_id, assistant_id, undo)
     try:
-        result = await controller._stream_assistant_response(
+        return await controller._stream_assistant_response(
             **(stream | {"provider_messages": provider_messages}),
             capture_mode_override=mode,
             trace_request=request,
@@ -513,20 +552,14 @@ async def stream_action(
             propagate_trace_call_persistence_errors=True,
         )
     except TraceProvenancePersistenceError:
-        return _refused(controller, session_id, snapshot, assistant_id, undo)
+        return _refused(controller, session_id, assistant_id, undo)
     except TraceCallPersistenceError as exc:
         if _dispatch_may_have_started(exc):
-            _use_up_next_send_choice(controller, session_id, snapshot)
+            once.use_up_choice()
             return _fail_unsent(controller, session_id, assistant_id, kept_copy)
-        return _refused(controller, session_id, snapshot, assistant_id, undo, exc)
-    except BaseException:
-        if _since(controller, undo, dispatched=True):  # nothing sent keeps it
-            _use_up_next_send_choice(controller, session_id, snapshot)
-        raise
+        return _refused(controller, session_id, assistant_id, undo, exc)
     finally:
-        _settle_hook_row(controller, hook_row, result)
-    _use_up_next_send_choice(controller, session_id, snapshot)
-    return result
+        once.settle()
 
 
 @dataclass(frozen=True, slots=True)
@@ -653,7 +686,6 @@ def _holds_nothing(controller: ConsoleChatController, message_id: str) -> bool:
 def _refused(
     controller: ConsoleChatController,
     session_id: str,
-    snapshot: Any,
     assistant_id: str,
     undo: _Undo,
     exc: Exception | None = None,
@@ -669,10 +701,12 @@ def _refused(
     )
 
     settled = _settle_refused_call(controller, undo, exc)
-    dispatched = _since(controller, undo, dispatched=True)
-    if not settled or dispatched or not _holds_nothing(controller, assistant_id):
-        if dispatched:  # a call of the turn reached the provider
-            _use_up_next_send_choice(controller, session_id, snapshot)
+    if (
+        not settled
+        or _since(controller, undo, dispatched=True)
+        or not _holds_nothing(controller, assistant_id)
+        or not _is_whole(controller, undo.root_id, assistant_id)
+    ):
         return _fail_unsent(controller, session_id, assistant_id, undo.kept_copy)
     try:
         # A pending reply cannot be deleted; it never streamed.
@@ -700,12 +734,27 @@ def _refused(
     )
 
 
+def _is_whole(
+    controller: ConsoleChatController, root_id: str, reply_id: str = ""
+) -> bool:
+    """Whether only the action's own rows hang there: a row added meanwhile (a
+    generated image, a compaction's disclosure) would be deleted with them."""
+    try:
+        return {root_id, reply_id}.issuperset(
+            controller.store.subtree_message_ids(root_id)
+        )
+    except KeyError:
+        return True
+
+
 def _drop_notes(controller: ConsoleChatController, note_ids: tuple[str, ...]) -> None:
     """Remove the skipped-skill notes of an action that was not sent."""
     from loguru import logger
 
-    for note_id in note_ids[:1]:  # each note hangs off the one before
+    for note_id in reversed(note_ids):  # each note hangs off the one before
         try:
+            if not _is_whole(controller, note_id):
+                return  # a row added meanwhile hangs off it
             controller.store.delete_message(note_id)
         except Exception as error:  # noqa: BLE001 -- the note stays off the branch
             logger.bind(error_type=type(error).__name__).warning("action_note_kept")

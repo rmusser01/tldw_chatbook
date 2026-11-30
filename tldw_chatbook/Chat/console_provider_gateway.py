@@ -779,6 +779,10 @@ class ConsoleProviderStreamSignals:
         default=None,
         repr=False,
     )
+    # Called on the entering thread each time a provider call goes out.
+    provider_dispatch_callback: Callable[[], None] | None = field(
+        default=None, repr=False, kw_only=True
+    )
     # Usage for the provider call currently in flight. Key-merged, because a
     # single Anthropic call splits its usage across two SSE chunks
     # (message_start carries the input/cache buckets, message_delta the
@@ -3415,6 +3419,10 @@ class ConsoleProviderGateway:
 
     def _note_provider_dispatch(self, signals: object) -> None:
         """Count one admitted provider call of a bound run (TASK-33621.6)."""
+        with contextlib.suppress(Exception):
+            run = getattr(signals, "_aggregate", signals)
+            if (callback := getattr(run, "provider_dispatch_callback", None)) is not None:
+                callback()
         with contextlib.suppress(Exception):
             scope = self._trace_preparation_scope(signals)
             if scope is not None:

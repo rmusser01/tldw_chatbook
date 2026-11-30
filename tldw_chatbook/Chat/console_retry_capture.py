@@ -24,17 +24,14 @@ from tldw_chatbook.Chat.console_action_capture import (
     TRACE_REFUSED_COPY,
     HookContextRow,
     _dispatch_may_have_started,
-    _drop_notes,
     _fail_unsent,
     _freeze_request,
     _holds_nothing,
-    _settle_hook_row,
+    _OnceSent,
     _settle_refused_call,
-    _show_hook_row,
     _since,
     _stream_uncaptured,
     _turn_undo,
-    _use_up_next_send_choice,
     _withhold_hook_context,
     saved_rows,
     turn_user_id,
@@ -137,11 +134,9 @@ def _keep_failed_reply(
     controller: ConsoleChatController,
     session_id: str,
     before: Any,
-    note_ids: tuple[str, ...],
     copy: str = ACTION_NOT_SENT_COPY,
 ) -> ConsoleSubmitResult:
-    """Put back the failed reply of a Retry that was not sent, without the
-    notes it added."""
+    """Put back the failed reply of a Retry that was not sent."""
     from loguru import logger
 
     from tldw_chatbook.Chat.console_chat_controller import (
@@ -164,7 +159,6 @@ def _keep_failed_reply(
         return controller._session_closed_result(session_id=session_id)
     except Exception as error:  # noqa: BLE001 -- settle the run whatever failed
         logger.bind(error_type=type(error).__name__).warning("retry_reply_not_restored")
-    _drop_notes(controller, note_ids)
     controller._set_run_state(ConsoleRunState.blocked(copy), session_id=session_id)
     return ConsoleSubmitResult(
         False,
@@ -180,7 +174,7 @@ async def stream_retry(
     *,
     capture: tuple[ConsoleTraceCaptureMode, Any],
     trace_source_messages: Sequence[Any] | None = None,
-    note_ids: tuple[str, ...] = (),
+    notes: Sequence[str] = (),
     **stream: Any,
 ) -> ConsoleSubmitResult:
     """Stream a Retry's reply, traced under Capture On as a run of its turn.
@@ -193,7 +187,7 @@ async def stream_retry(
             before transforms. None for Retry anyway or a rebuilt Retry
             response, whose saved rows are read here: their request may
             already carry what its Library search found.
-        note_ids: Transcript-only skipped-skill notes the Retry added.
+        notes: Skipped-skill notes, shown once the request goes out.
         **stream: The Retry's ``_stream_assistant_response`` arguments.
 
     Returns:
@@ -222,14 +216,10 @@ async def stream_retry(
         # The branch was switched while the Retry prepared.
         from tldw_chatbook.Chat.console_turn_resend import TURN_CHANGED_COPY
 
-        return _keep_failed_reply(
-            controller, session_id, before, note_ids, TURN_CHANGED_COPY
-        )
+        return _keep_failed_reply(controller, session_id, before, TURN_CHANGED_COPY)
     mode, snapshot = capture
     if mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
-        # It follows the chat's capture mode, so it uses up a one-time choice.
-        _use_up_next_send_choice(controller, session_id, snapshot)
-        return await _stream_uncaptured(controller, stream)
+        return await _stream_uncaptured(controller, stream, snapshot, notes)
     user_id = turn_user_id(controller, session_id, assistant_id)
     undo = _turn_undo(
         controller,
@@ -242,10 +232,7 @@ async def stream_retry(
         kept_copy=TRACE_REFUSED_COPY,
     )
 
-    hook_row: str | None = None
-
     def fail_stopped() -> ConsoleSubmitResult:
-        _use_up_next_send_choice(controller, session_id, snapshot)
         return _fail_unsent(
             controller,
             session_id,
@@ -262,9 +249,7 @@ async def stream_retry(
         if recovering:
             controller._preflight_block_copies[assistant_id] = undo.copy
             raise exc or TraceCallPersistenceError(reservation_status="not_established")
-        unsent = _keep_failed_reply(controller, session_id, before, note_ids)
-        _settle_hook_row(controller, hook_row, unsent)
-        return unsent
+        return _keep_failed_reply(controller, session_id, before)
 
     try:
         if recovering:
@@ -290,12 +275,11 @@ async def stream_retry(
             user_id=user_id,
             trace_source_messages=trace_source_messages,
         )
-        hook_row = _show_hook_row(
-            controller, session_id, assistant_id, context, withheld=True
+        once = _OnceSent(
+            controller, stream, snapshot, context=context, withheld=True, notes=notes
         )
     except MixinSnapshotUnavailableError:
         # As the reply path refuses its own composition; nothing was sent.
-        _drop_notes(controller, note_ids)
         return controller._block_context_preflight(
             session_id=session_id,
             assistant_message_id=assistant_id,
@@ -306,9 +290,8 @@ async def stream_retry(
 
         logger.bind(error_type=type(exc).__name__).warning("retry_trace_request_failed")
         return refused()
-    result = None
     try:
-        result = await controller._stream_assistant_response(
+        return await controller._stream_assistant_response(
             **(stream | {"provider_messages": provider_messages}),
             capture_mode_override=mode,
             trace_request=request,
@@ -321,17 +304,12 @@ async def stream_retry(
     except TraceCallPersistenceError as exc:
         if not _dispatch_may_have_started(exc):
             return refused(exc)
+        once.use_up_choice()
         if recovering:
             raise  # its delivery is unknown: the card stays
         return fail_stopped()
-    except BaseException:
-        if _since(controller, undo, dispatched=True):  # nothing sent keeps it
-            _use_up_next_send_choice(controller, session_id, snapshot)
-        raise
     finally:
-        _settle_hook_row(controller, hook_row, result)
-    _use_up_next_send_choice(controller, session_id, snapshot)
-    return result
+        once.settle()
 
 
 __all__ = ["freeze_retry_capture", "stream_retry"]
