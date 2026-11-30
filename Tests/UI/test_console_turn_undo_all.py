@@ -14,7 +14,7 @@ from textual.widgets import Button, Static
 import tldw_chatbook.UI.Screens.chat_screen as chat_screen_module
 from tldw_chatbook.UI.Console_Modules import review_selection
 from Tests.UI.app_factory import _build_test_app
-from Tests.UI.test_change_review_screen import click_modal_button
+from Tests.UI.test_change_review_screen import _reads, click_modal_button
 from Tests.UI.test_console_narrow_layout import _compositor_text
 from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
@@ -529,7 +529,8 @@ async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thr
         await click_modal_button(pilot)
         await _wait_for(
             pilot,
-            lambda: target.read_text() == "before\n" or None,
+            # The restore unlinks the file and writes it again (TASK-42137).
+            lambda: _reads(target, "before\n") or None,
             "baseline restored",
         )
         await _wait_for(
