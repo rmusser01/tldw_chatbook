@@ -372,4 +372,8 @@ class ProjectIndexBindingCard(Vertical):
                     "Keyword index unavailable", layout=True
                 )
 
-        self.run_worker(run(), group=f"project-index-{id(self)}", exit_on_error=False)
+        self.run_worker(
+            run(),
+            group="project-index-action" if action else "project-index-load",
+            exit_on_error=False,
+        )

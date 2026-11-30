@@ -1085,12 +1085,39 @@ async def test_a_category_or_control_without_an_answer_is_unknown(
         assert _checked(screen) == ()
 
 
-#: Every worker group settings_screen.py names that only reads, loads or asks.
-#: A new group goes here or in ``unsaved_state.SAVE_WORKER_GROUPS``.
+#: Every worker group these modules name that only reads, loads, asks or
+#: discards. A new group goes here or in ``unsaved_state.SAVE_WORKER_GROUPS``.
 _READ_ONLY_WORKER_GROUPS = {
+    "agent-runs-reconcile",
+    "mcp-adv-section",
+    "mcp-detail-disarm",
+    "mcp-import-file",  # reads a file into the import form
+    "mcp-inspector-test-panel",
+    "mcp-lifecycle",  # connects a saved server
+    "mcp-lifecycle-observe",
+    "mcp-lifecycle-sync",
+    "mcp-overview-refit",
+    "mcp-recovery-preview",
+    "mcp-tool-clear",
+    "mcp-tool-test-preview",
+    "mcp-tool-test-preview-revoke",
+    "mcp-workbench-restore",
+    "mcp_workbench_reload",
+    "personal-context-delete-confirm",
+    "personal-context-export-picker",
+    "personal-context-fresh-confirm",
+    "personal-context-provenance-read",
+    "personal-context-recovery-picker",
+    "personal-context-remove-confirm",
+    "personal-context-settings-load",
     "project-index-cleanup",
+    "project-index-load",
+    "raw-config-inspect",
+    "server-switch-test",
+    "settings-audio-cpp-package-scan",
     "settings-category-panes",
     "settings-diagnostics-validate-reload",
+    "settings-encryption-state",
     "settings-endpoint-probe",
     "settings-hooks-load",
     "settings-hooks-review",
@@ -1100,6 +1127,7 @@ _READ_ONLY_WORKER_GROUPS = {
     "settings-manual-sync-preview",
     "settings-manual-sync-run",  # sends saved Notes and Chat rows
     "settings-model-discovery",
+    "settings-openai-reconnect-pending",
     "settings-openai-reconnect-preview",
     "settings-privacy-check",
     "settings-prompt-summary",
@@ -1108,31 +1136,98 @@ _READ_ONLY_WORKER_GROUPS = {
     "settings-rag-recovery-review",
     "settings-skill-trust-status",
     "settings-speech-category-leave",
+    "settings-speech-open-lab",
     "settings-speech-profile-choices",
+    "settings-speech-provider-leave",
     "settings-ssh-probe",
     "settings-storage-check",
     "settings-sync-rows-refresh",
     "settings-theme-back",
     "settings-theme-category-leave",
+    "settings-theme-scan",
     "settings-tool-pack-composition-wait",
     "settings-tool-profiles-list",
     "settings-tool-profiles-render",
+    "settings-tools-hub-add-server",  # opens the form
+    "settings-tools-hub-reload",
+    "settings-tools-hub-test-tool",  # opens the form
     "settings-videogen-key-source",
     "settings-videogen-load",
+    "speech-tts-custom-id-rebuild-*",
+    "web-search-probe",
+    "workspace-readiness-poll",
+}
+
+#: Workers without a group; one that saves needs a flag the check reads.
+_UNGROUPED_WORKERS = {
+    "category_panels.revert",  # discards
+    "settings_screen._handle_about_link",
+    "settings_screen._image_gen_probe_worker",
+    "settings_screen._persist_model_catalog_section_values",  # its running flag
+    "settings_screen.action_settings_revert_category",  # discards
 }
 
 
+def _worker_groups(module) -> tuple[set[str], set[str]]:
+    """The groups a module runs workers in, and its functions that name none."""
+    import ast
+    import inspect
+
+    def names(value) -> set[str]:
+        if isinstance(value, ast.IfExp):
+            return names(value.body) | names(value.orelse)
+        if isinstance(value, ast.JoinedStr):
+            return {"".join(p.value if isinstance(p, ast.Constant) else "*" for p in value.values)}
+        if isinstance(value, ast.Name):
+            return {getattr(module, value.id)}
+        return {value.value}
+
+    groups, ungrouped = set(), set()
+
+    def visit(node, function):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = f"{module.__name__.rsplit('.', 1)[1]}.{node.name}"
+            if any(getattr(d, "id", "") == "work" for d in node.decorator_list):
+                ungrouped.add(function)
+        elif isinstance(node, ast.Call):
+            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            if name in ("run_worker", "work"):
+                given = [k.value for k in node.keywords if k.arg == "group"]
+                groups.update(*map(names, given))
+                ungrouped.update(() if given else (function,))
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(ast.parse(inspect.getsource(module)), "")
+    return groups, ungrouped
+
+
 def test_every_settings_worker_group_is_a_save_or_read_only() -> None:
-    import re
+    import importlib
     from pathlib import Path
 
     from tldw_chatbook.UI.Settings_Modules import unsaved_state
 
-    source = Path(settings_screen_module.__file__).read_text(encoding="utf-8")
-    groups = set(re.findall(r'group="([^"]+)"', source))
+    package = Path(settings_screen_module.__file__).parents[2]
+    groups, ungrouped = set(), set()
+    for pattern in (
+        "UI/Screens/settings_*.py",
+        "UI/Settings_Modules/*.py",
+        "UI/MCP_Modules/*.py",
+        "Widgets/Settings_Widgets/*.py",
+        "Widgets/settings_*.py",
+    ):
+        paths = sorted(package.glob(pattern))
+        assert paths, pattern
+        for path in paths:
+            dotted = ".".join(path.relative_to(package.parent).with_suffix("").parts)
+            named, without = _worker_groups(importlib.import_module(dotted))
+            groups |= named
+            ungrouped |= without
     saves = unsaved_state.SAVE_WORKER_GROUPS
     assert groups - saves == _READ_ONLY_WORKER_GROUPS
-    assert not saves & _READ_ONLY_WORKER_GROUPS
+    assert ungrouped == _UNGROUPED_WORKERS
+    assert saves <= groups
 
 
 @pytest.mark.asyncio

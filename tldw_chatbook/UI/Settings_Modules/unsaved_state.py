@@ -47,18 +47,32 @@ if TYPE_CHECKING:
 EDITABLE = (Input, TextArea, Select, SelectionList, Switch, Checkbox, RadioButton)
 
 #: Worker groups that write what the user already committed. Until one ends,
-#: its outcome is unknown. A test sorts every group settings_screen.py names
-#: into this set or its own list of read-only ones.
+#: its outcome is unknown. A test sorts every group of every module a Settings
+#: pane is built from into this set or its own list of the others.
 SAVE_WORKER_GROUPS = frozenset(
     {
+        "mcp-adv-open",
+        "mcp-adv-reveal",
+        "mcp-adv-run",
+        "mcp-builtin-flag",
+        "mcp-profile-delete",
         "mcp-profile-import",
         "mcp-profile-save",
+        "mcp-recovery-confirm",
         "mcp-server-mutation",
+        "mcp-tool-gate",
+        "mcp-tool-test-execute",
+        "mcp-tools-local-enabled",
+        "mcp-tools-workspace-root",
         "personal-context-export-write",
         "personal-context-mutation",
+        "personal-context-proposal-review",
+        "personal-context-review-coordinator",
+        "project-index-action",
         "raw-config-action",
         "raw-config-replace",
         "settings-audio-cpp-model-library-result",
+        "settings-audio-cpp-package-save-validation",
         "settings-briefing-schedules-gate",
         "settings-console-capture",
         "settings-console-instant-toggles",
@@ -89,6 +103,7 @@ SAVE_WORKER_GROUPS = frozenset(
         "settings-session-summary-save",
         "settings-snapshot-revert",
         "settings-snapshot-save",
+        "settings-splash-save",
         "settings-ssh-add",
         "settings-theme-file-action",
         "settings-theme-use",

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from loguru import logger
-from textual import on, work
+from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import QueryError
@@ -278,10 +279,21 @@ class SettingsSplashScreenViewer(Vertical):
         self._pending_values[key] = value
         self._status_revision += 1
         self._update_status(f"Saving {key.replace('_', ' ')}…")
-        self._persist_splash_config_value(key, value, self._status_revision, self.app)
+        # On the screen: leaving Splash cancels this viewer's workers, not the
+        # write, and the write must still show as in flight (TASK-41049).
+        self.screen.run_worker(
+            partial(
+                self._persist_splash_config_value,
+                key,
+                value,
+                self._status_revision,
+                self.app,
+            ),
+            thread=True,
+            group="settings-splash-save",
+        )
         return True
 
-    @work(thread=True)
     def _persist_splash_config_value(
         self, key: str, value: Any, revision: int, app
     ) -> None:

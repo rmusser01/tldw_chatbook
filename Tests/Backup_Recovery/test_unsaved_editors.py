@@ -1413,7 +1413,7 @@ async def _open_settings(host, pilot):
     return _active_destination_screen(host)
 
 
-async def _open_category(pilot, category):
+async def _open_category(pilot, category, settle=True):
     from Tests.UI.test_settings_category_sweep import _wait_for
 
     screen = pilot.app.screen
@@ -1425,7 +1425,8 @@ async def _open_category(pilot, category):
             and not screen._category_pane_swap_pending
         ),
     ), category
-    await _settle(pilot)
+    if settle:
+        await _settle(pilot)
 
 
 async def _reads(pilot, screen, expected):
@@ -1763,6 +1764,57 @@ async def test_an_agent_authority_whose_save_failed_is_unsaved(request):
         authority.value = saved
         await pilot.pause()
         assert _checked(screen) == ()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_panel_write_in_flight_is_unknown(request, monkeypatch):
+    """The panels' own writers, held inside the config write: a built-in MCP
+    flag with Tools & MCP showing, a splash setting after Splash was left."""
+    import threading
+
+    from tldw_chatbook.config import ConfigMutationResult
+    from tldw_chatbook.UI.MCP_Modules import mcp_workbench
+    from tldw_chatbook.Widgets import settings_splash_screen_viewer as splash
+
+    release = threading.Event()
+
+    def held(*_, **__):
+        assert release.wait(30)
+        return ConfigMutationResult(True, True, None)
+
+    monkeypatch.setattr(mcp_workbench, "save_setting_to_cli_config", held)
+    monkeypatch.setattr(splash, "apply_settings_mutation_to_cli_config", held)
+    host = _settings_host()
+    async with host.run_test(size=(211, 51)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "splash_screen")
+        box = screen.query_one("#settings-splash-enabled", Checkbox)
+        box.value = not box.value
+        try:
+            await pilot.pause()
+            assert _checked(screen) == _UNKNOWN
+            await _open_category(pilot, "about", settle=False)
+            assert _checked(screen) == _UNKNOWN
+        finally:
+            release.set()
+        assert await _reads(pilot, screen, ())
+
+        await _open_category(pilot, "tools")
+        workbench = screen.query_one(mcp_workbench.MCPWorkbench)
+        builtin = next(s for s in workbench._snapshots if s.source == "builtin")
+        await workbench._select_server_key(builtin.server_key)
+        await _settle(pilot)
+        release.clear()
+        box = screen.query_one("#mcp-builtin-expose-tools", Checkbox)
+        box.value = not box.value
+        try:
+            await pilot.pause()
+            await pilot.pause()
+            assert _checked(screen) == _UNKNOWN
+        finally:
+            release.set()
+        assert await _reads(pilot, screen, ())
 
 
 # --- Settings panels that own their edits (TASK-41049) -------------------
