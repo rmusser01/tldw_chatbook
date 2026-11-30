@@ -61,11 +61,72 @@ Exits 0 when the census is intact, 1 otherwise.
 from __future__ import annotations
 
 import ast
+import heapq
+import json
+import math
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CENSUS_PATH = REPO_ROOT / "scripts" / "ui_pr_gate_census.txt"
+#: Recorded seconds per census entry, read by the UI lane's duration-balanced
+#: deal (TASK-43400). Written only by scripts/ui_lane_durations.py, from the
+#: green UI shards of a run on dev or main, never from a pull request.
+DURATIONS_PATH = REPO_ROOT / "scripts" / "ui_lane_durations.json"
+#: Seconds charged to an entry the durations file has not timed yet (one
+#: added since the last recording): the median timed entry at the first
+#: recording (6.08 s, 2026-11-30). Only the deal uses it; the cap pins count
+#: recorded seconds only, so new entries never fail a PR the PR cannot fix.
+UNTIMED_SECONDS = 6.0
+#: The most seconds one entry may record (the slowest is about 330 s); a
+#: larger, infinite or NaN value means the file is damaged.
+MAX_ENTRY_SECONDS = 2400.0
+#: The share of each UI job's test budget (its cap less fixed setup and
+#: collection and 5 min for a hung test's report) kept free at the recorded
+#: worst, for entries added between recordings: about six days of the
+#: heaviest growth seen (156 entries on 2026-11-29). Tests/CI pins it; when a
+#: re-recording eats into it, that PR re-deals or adds a shard (the census
+#: header and the TASK-43400 amendments in ADR-103 give the procedure).
+GROWTH_MARGIN = 0.15
+#: The serial lane's shard count (ui-fast-lane's matrix; Tests/CI pins it).
+#: 17 since the review of 2026-11-30: at 16 the heaviest shard recorded 81% of
+#: its budget, 4 points under the pin's 85%; at 17 it records 76%.
+SERIAL_SHARDS = 17
+#: The runs durations may come from: dev's or main's own code, never a pull
+#: request, so a test that hangs or slows on a PR cannot raise its own
+#: shard's share (scripts/ui_lane_durations.py applies them when recording).
+RECORDING_EVENTS = frozenset({"push", "workflow_dispatch"})
+RECORDING_BRANCHES = frozenset({"dev", "main"})
+#: Hybrid mode (TASK-43400, owner decision 2026-11-30; UI_LANE_MODE=hybrid and
+#: the nightly): the census files that must run serially, and the layout. The
+#: other entries run as HYBRID_STREAMS concurrent census-ordered pytest
+#: processes on each of HYBRID_RUNNERS runners; the serial-only files run on
+#: HYBRID_SERIAL_SHARDS serial shards. The workflow's hybrid matrix lists
+#: exactly these legs (Tests/CI pins it).
+SERIAL_ONLY_PATH = REPO_ROOT / "scripts" / "ui_lane_serial_only.txt"
+HYBRID_RUNNERS = 6
+HYBRID_STREAMS = 4
+HYBRID_SERIAL_SHARDS = 1
+#: How much slower a test runs beside three others on a 4-vCPU runner than
+#: alone (c). Each mode keeps its own measurements (review I-1): an entry's
+#: ``seconds`` are serial times (serial-lane shards, the hybrid serial shard),
+#: its ``stream_seconds`` raw hybrid stream times, and neither is converted
+#: into the other. c is needed only where one is missing: the hybrid deal and
+#: pin charge ``seconds * c`` to an entry with no stream time, and an entry
+#: timed only in a stream gets an estimated serial time ``stream_seconds / c``.
+#: Owner decision 2026-11-30: each recording of a hybrid run measures that
+#: run's c (scripts/ui_lane_durations.py) and stores it with the run;
+#: `contention` is the latest one, and this planning figure applies only
+#: until one exists.
+PLANNING_CONTENTION = 1.3
+#: A measured c outside these bounds means the run's times are not comparable
+#: with the stored ones (a different runner class, stale stored times, a
+#: starved runner): the recording refuses rather than store them.
+MIN_CONTENTION = 1.0
+MAX_CONTENTION = 2.5
+#: A run's c is its summed stream time over the summed stored serial time of
+#: the entries that have both; it needs at least this many.
+MIN_CALIBRATION_ENTRIES = 100
 
 #: Ratchet floor. Raise it when the census grows; never lower it without
 #: saying why in the commit message. This is deliberately a literal rather
@@ -509,7 +570,7 @@ CENSUS_PATH = REPO_ROOT / "scripts" / "ui_pr_gate_census.txt"
 # TASK-36512 lists four heavy whole-file entries by function (the MCP
 # permissions handoff by parametrize case), so no shard takes one whole:
 # every test still runs once, and the floor follows the entry count.
-# Current UI lane: 42 shards (TASK-39144).
+# Current UI lane: 17 shards, dealt by recorded duration (TASK-43400; 42 under TASK-39144).
 # TASK-36454..36458 append all 58 exact mounted regressions after dev's
 # measured split-file tail (TASK-36512), preserving its slots and coverage.
 # 2026-10-24, TASK-36479 appends two static node ids at the tail -- the
@@ -1428,8 +1489,406 @@ def read_census(path: Path) -> list[str]:
     return entries
 
 
+def read_rows(path: Path = DURATIONS_PATH) -> dict[str, dict]:
+    """The durations file's row per entry (``DURATIONS_PATH``).
+
+    Each row may hold: ``seconds``, its serial time (``estimated`` when it was
+    derived from a stream time, until a serial run times it);
+    ``stream_seconds``, its raw time in a hybrid stream; ``seconds_run`` and
+    ``stream_run``, the ``recorded_from`` run each time came from (rows of
+    the first recordings name none); and its places, ``shard`` in the serial
+    lane and ``stream`` or ``serial_shard`` in the hybrid lane. A census
+    entry without a row is untimed and is placed at run time; a row whose
+    entry left the census is ignored.
+    """
+    return json.loads(path.read_text(encoding="utf-8"))["entries"]
+
+
+def read_durations(path: Path = DURATIONS_PATH) -> dict[str, float]:
+    """The serial seconds per entry, measured or estimated (`read_rows`)."""
+    return {
+        entry: float(row["seconds"]) for entry, row in read_rows(path).items() if "seconds" in row
+    }
+
+
+def read_stream_seconds(path: Path = DURATIONS_PATH) -> dict[str, float]:
+    """The raw hybrid stream seconds per entry (`read_rows`)."""
+    return {
+        entry: float(row["stream_seconds"])
+        for entry, row in read_rows(path).items()
+        if "stream_seconds" in row
+    }
+
+
+def stream_costs(
+    seconds: dict[str, float], stream_seconds: dict[str, float], c: float
+) -> dict[str, float]:
+    """What an entry costs in a hybrid stream: its stream time, else its
+    serial time times the contention `c`."""
+    costs = {entry: spent * c for entry, spent in seconds.items()}
+    costs.update(stream_seconds)
+    return costs
+
+
+def stored_hybrid_deal(
+    entries: list[str],
+    path: Path | None = None,
+    serial_path: Path | None = None,
+) -> tuple[list[list[list[str]]], list[list[str]]]:
+    """The hybrid lane's deal as it runs: the committed rows and layout, the
+    serial-only list, stream costs for the streams and serial seconds for the
+    serial shards."""
+    path = path or DURATIONS_PATH
+    seconds = read_durations(path)
+    c = contention(path)
+    return hybrid_deal(
+        entries,
+        seconds,
+        set(read_serial_only(serial_path or SERIAL_ONLY_PATH)),
+        layout=read_layouts(path).get("hybrid"),
+        stream_cost=stream_costs(seconds, read_stream_seconds(path), c),
+        stream_untimed=UNTIMED_SECONDS * c,
+    )
+
+
+def durations_problems(path: Path = DURATIONS_PATH) -> list[str]:
+    """Why the durations file cannot deal the lane, or [] (TASK-43400).
+
+    Every PR's preflight runs this, because the UI lane itself does not run
+    on a PR that only re-records durations: a file it cannot read would first
+    fail the nightly. Entries the census no longer lists are ignored.
+    """
+    def refuse(constant: str):
+        raise ValueError(f"{constant} is not a duration")
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"), parse_constant=refuse)
+    except (OSError, ValueError) as error:
+        return [f"durations file is unreadable: {path.name}: {error}"]
+    problems: list[str] = []
+    rows = data.get("entries") if isinstance(data, dict) else None
+    runs = data.get("recorded_from") if isinstance(data, dict) else None
+    listed = runs if isinstance(runs, list) else []
+    named = {
+        run["run_id"] for run in listed if isinstance(run, dict) and isinstance(run.get("run_id"), int)
+    }
+    if not isinstance(rows, dict) or not any(
+        isinstance(row, dict) and ("seconds" in row or "stream_seconds" in row)
+        for row in rows.values()
+    ):
+        return [f"durations file has no seconds: {path.name}"]
+    for entry, row in rows.items():
+        if not isinstance(row, dict):
+            problems.append(f"durations file has no row for {entry}: {row!r}")
+            continue
+        for key in ("seconds", "stream_seconds"):
+            value = row.get(key, 0.0)
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not math.isfinite(value)
+                or not 0 <= value <= MAX_ENTRY_SECONDS
+            ):
+                problems.append(f"durations file times {entry} as {value!r} ({key})")
+        if "estimated" in row and (
+            row["estimated"] is not True or "stream_seconds" not in row or "seconds" not in row
+        ):
+            problems.append(
+                f"durations file marks {entry} estimated without a stream time to estimate from"
+            )
+        for key in ("shard", "stream", "serial_shard"):
+            place = row.get(key, 0)
+            if not isinstance(place, int) or isinstance(place, bool) or place < 0:
+                problems.append(f"durations file places {entry} at {key} {place!r}")
+        for time_key, run_key in (("seconds", "seconds_run"), ("stream_seconds", "stream_run")):
+            source = row.get(run_key)
+            if run_key in row and (
+                time_key not in row or not isinstance(source, int) or source not in named
+            ):
+                problems.append(
+                    f"durations file attributes {entry}'s {time_key} to run {source!r}, "
+                    "which it does not name"
+                )
+    if not isinstance(runs, list) or not runs:
+        problems.append(f"durations file names no run it was recorded from: {path.name}")
+    for run in runs if isinstance(runs, list) else []:
+        if not isinstance(run, dict) or (
+            run.get("event") not in RECORDING_EVENTS
+            or run.get("head_branch") not in RECORDING_BRANCHES
+        ):
+            problems.append(
+                f"durations file was recorded from a run that may not supply them: {run!r}\n"
+                "    Record only from dev or main runs (scripts/ui_lane_durations.py)."
+            )
+            continue
+        if run.get("hybrid_runners"):
+            c, n = run.get("contention"), run.get("calibration_entries")
+            if (
+                not isinstance(c, (int, float))
+                or isinstance(c, bool)
+                or not MIN_CONTENTION <= c <= MAX_CONTENTION
+                or not isinstance(n, int)
+                or n < MIN_CALIBRATION_ENTRIES
+            ):
+                problems.append(
+                    f"durations file stores hybrid run {run.get('run_id')} without a measured "
+                    f"contention in [{MIN_CONTENTION}, {MAX_CONTENTION}] over at least "
+                    f"{MIN_CALIBRATION_ENTRIES} entries: contention {c!r}, entries {n!r}"
+                )
+    return problems
+
+
+def check_index(name: str, index: int, total: int) -> None:
+    """Refuse an index outside range(total): a negative one would otherwise
+    pick a part from the end and run it twice."""
+    if not 0 <= index < total:
+        raise ValueError(f"{name} index {index} is not in range({total})")
+
+
+def contention(path: Path = DURATIONS_PATH) -> float:
+    """The c that cap and layout math use: the one measured by the latest
+    recorded hybrid run (highest run id), else PLANNING_CONTENTION."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    measured = [
+        run for run in data.get("recorded_from") or [] if isinstance(run, dict) and "contention" in run
+    ]
+    if not measured:
+        return PLANNING_CONTENTION
+    return float(max(measured, key=lambda run: run["run_id"])["contention"])
+
+
+def balanced_shards(
+    entries: list[str],
+    total: int,
+    seconds: dict[str, float],
+    untimed: float = UNTIMED_SECONDS,
+) -> list[list[str]]:
+    """Deal the census into `total` shards by recorded duration (TASK-43400).
+
+    Longest processing time first: each entry, slowest first (census order
+    breaks ties), goes to the shard with the least seconds so far (the lowest
+    index breaks ties). Each shard then runs its entries in census order, so,
+    as with the round-robin deal it replaces, every shard is a subsequence of
+    the census and census order holds inside it (TASK-32908, TASK-34353). The
+    same census and durations give the same shards on every machine.
+
+    Args:
+        entries: The census, in file order.
+        total: The shard count (`strategy.job-total`).
+        seconds: Recorded seconds per entry (`read_durations`).
+        untimed: Seconds charged to an entry `seconds` does not time.
+
+    Returns:
+        The `total` shards, each in census order.
+
+    Raises:
+        ValueError: When `total` is not positive.
+    """
+    if total < 1:
+        raise ValueError(f"shard count {total} is not positive")
+    position = {entry: index for index, entry in enumerate(entries)}
+    loads = [(0.0, index) for index in range(total)]
+    shards: list[list[str]] = [[] for _ in range(total)]
+    for entry in sorted(entries, key=lambda e: (-seconds.get(e, untimed), position[e])):
+        load, index = heapq.heappop(loads)
+        shards[index].append(entry)
+        heapq.heappush(loads, (load + seconds.get(entry, untimed), index))
+    return [sorted(shard, key=position.__getitem__) for shard in shards]
+
+
+def read_layouts(path: Path = DURATIONS_PATH) -> dict:
+    """Each mode's stored assignment of entries: the counts under ``layouts``
+    and each entry row's places (see `read_durations`)."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    counts = data.get("layouts") or {}
+    rows = data.get("entries") or {}
+
+    def places(key: str) -> dict[str, int]:
+        return {entry: row[key] for entry, row in rows.items() if key in row}
+
+    layouts = {}
+    if "serial" in counts:
+        layouts["serial"] = {**counts["serial"], "assigned": places("shard")}
+    if "hybrid" in counts:
+        layouts["hybrid"] = {
+            **counts["hybrid"],
+            "streams_assigned": places("stream"),
+            "serial_assigned": places("serial_shard"),
+        }
+    return layouts
+
+
+def sticky_shards(
+    entries: list[str],
+    total: int,
+    seconds: dict[str, float],
+    assigned: dict[str, int],
+    untimed: float = UNTIMED_SECONDS,
+) -> list[list[str]]:
+    """Deal the census into `total` shards, keeping each assigned entry where
+    `assigned` puts it (TASK-43400 review I1). Entries with no valid place
+    (new since the layout was stored) go, longest first, onto the
+    least-loaded shard, as in `balanced_shards`. Each shard keeps census
+    order. With `assigned` empty this is `balanced_shards`.
+    """
+    if total < 1:
+        raise ValueError(f"shard count {total} is not positive")
+    position = {entry: index for index, entry in enumerate(entries)}
+    shards: list[list[str]] = [[] for _ in range(total)]
+    loads = [0.0] * total
+    new = []
+    for entry in entries:
+        index = assigned.get(entry)
+        if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < total:
+            shards[index].append(entry)
+            loads[index] += seconds.get(entry, untimed)
+        else:
+            new.append(entry)
+    heap = [(load, index) for index, load in enumerate(loads)]
+    heapq.heapify(heap)
+    for entry in sorted(new, key=lambda e: (-seconds.get(e, untimed), position[e])):
+        load, index = heapq.heappop(heap)
+        shards[index].append(entry)
+        heapq.heappush(heap, (load + seconds.get(entry, untimed), index))
+    return [sorted(shard, key=position.__getitem__) for shard in shards]
+
+
+def serial_deal(
+    entries: list[str],
+    total: int,
+    seconds: dict[str, float],
+    layout: dict | None,
+    untimed: float = UNTIMED_SECONDS,
+) -> list[list[str]]:
+    """The serial lane's shards: the stored layout, kept while its shard count
+    is `total` (a count change re-deals every entry)."""
+    if layout and layout.get("shards") == total:
+        return sticky_shards(entries, total, seconds, layout.get("assigned") or {}, untimed)
+    return balanced_shards(entries, total, seconds, untimed)
+
+
+def balanced_shard(
+    entries: list[str],
+    index: int,
+    total: int,
+    seconds: dict[str, float],
+    untimed: float = UNTIMED_SECONDS,
+) -> list[str]:
+    """The UI Fast Lane's shard `index` of `total` (see `balanced_shards`).
+
+    Raises:
+        ValueError: When `index` is not in `range(total)`.
+    """
+    if not 0 <= index < total:
+        raise ValueError(f"shard index {index} is not in range({total})")
+    return balanced_shards(entries, total, seconds, untimed)[index]
+
+
+def read_serial_only(path: Path = SERIAL_ONLY_PATH) -> dict[str, str]:
+    """The serial-only census files and their evidence, in file order."""
+    listed: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, _, reason = line.partition(" # ")
+        listed.setdefault(name.strip(), reason.strip())
+    return listed
+
+
+def serial_only_problems(entries: list[str], path: Path = SERIAL_ONLY_PATH) -> list[str]:
+    """Why the serial-only list cannot be used, or [] (TASK-43400)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        return [f"serial-only list is unreadable: {path.name}: {error}"]
+    files = {entry.split("::", 1)[0] for entry in entries}
+    problems: list[str] = []
+    seen: set[str] = set()
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, separator, reason = line.partition(" # ")
+        name = name.strip()
+        if name in seen:
+            problems.append(f"serial-only list names {name} twice")
+        seen.add(name)
+        if name not in files:
+            problems.append(
+                f"serial-only list names a file the census does not list: {name}"
+            )
+        if not separator or not reason.strip():
+            problems.append(
+                f"serial-only list gives no evidence for {name}: add ' # ' and the "
+                "test that failed in a parallel stream and passed serially, and the date"
+            )
+    return problems
+
+
+def hybrid_deal(
+    entries: list[str],
+    seconds: dict[str, float],
+    serial_files: set[str] | frozenset[str],
+    runners: int = HYBRID_RUNNERS,
+    streams: int = HYBRID_STREAMS,
+    serial_shards: int = HYBRID_SERIAL_SHARDS,
+    untimed: float = UNTIMED_SECONDS,
+    layout: dict | None = None,
+    stream_cost: dict[str, float] | None = None,
+    stream_untimed: float | None = None,
+) -> tuple[list[list[list[str]]], list[list[str]]]:
+    """Deal the census for hybrid mode (TASK-43400).
+
+    The streams are balanced by `stream_cost` (charging `stream_untimed` to an
+    entry it lacks), the serial shards by `seconds` (`untimed`); both default
+    to the serial figures.
+
+    With a stored `layout` of the same counts, every entry it places in a
+    stream (or a serial shard) stays there, as in `sticky_shards`; an entry
+    whose file joined or left the serial-only list since is dealt anew.
+
+    Entries of a serial-only file go, longest first, onto `serial_shards`
+    serial shards. Every other entry goes, longest first, onto
+    `runners * streams` streams, balancing each stream's load, and runner `r`
+    runs streams `r * streams` to `r * streams + streams - 1` at once. Each
+    stream and each serial shard keeps census order, so each is a subsequence
+    of the census, as a serial shard is.
+
+    Returns:
+        The streams by runner (`[runner][stream]`) and the serial shards.
+    """
+    serial = [entry for entry in entries if entry.split("::", 1)[0] in serial_files]
+    parallel = [entry for entry in entries if entry.split("::", 1)[0] not in serial_files]
+    kept = layout if layout and (
+        layout.get("runners"), layout.get("streams"), layout.get("serial_shards")
+    ) == (runners, streams, serial_shards) else {}
+    flat = (
+        sticky_shards(
+            parallel,
+            runners * streams,
+            seconds if stream_cost is None else stream_cost,
+            kept.get("streams_assigned") or {},
+            untimed if stream_untimed is None else stream_untimed,
+        )
+        if parallel
+        else [[] for _ in range(runners * streams)]
+    )
+    by_runner = [flat[index * streams : (index + 1) * streams] for index in range(runners)]
+    serial_part = (
+        sticky_shards(serial, serial_shards, seconds, kept.get("serial_assigned") or {}, untimed)
+        if serial
+        else [[] for _ in range(serial_shards)]
+    )
+    return by_runner, serial_part
+
+
 def shard(entries: list[str], index: int, total: int) -> list[str]:
-    """Pick one UI Fast Lane shard: every `total`-th entry from `index`.
+    """Pick one round-robin shard: every `total`-th entry from `index`.
+
+    The UI lane dealt the census this way until TASK-43400, which deals it by
+    recorded duration instead (`balanced_shard`). The shard replay's census
+    reordering (`scripts/ui_lane_shard_replay.py`) still models this deal.
 
     Round-robin, not contiguous halves (TASK-34353): the census's slow files
     sit together (the Console cluster), so a contiguous split measured 14.2
@@ -1919,7 +2378,25 @@ def main(argv: list[str] | None = None) -> int:
     entries = read_census(CENSUS_PATH)
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["--shard"]:
-        print("\n".join(shard(entries, int(args[1]), int(args[2]))))
+        index, total = int(args[1]), int(args[2])
+        check_index("shard", index, total)
+        shards = serial_deal(
+            entries, total, read_durations(DURATIONS_PATH), read_layouts(DURATIONS_PATH).get("serial")
+        )
+        print("\n".join(shards[index]))
+        return 0
+    if args[:1] in (["--hybrid-stream"], ["--hybrid-serial"]):
+        streams, serial = stored_hybrid_deal(entries, DURATIONS_PATH, SERIAL_ONLY_PATH)
+        if args[0] == "--hybrid-stream":
+            runner, stream = int(args[1]), int(args[2])
+            check_index("runner", runner, len(streams))
+            check_index("stream", stream, len(streams[runner]))
+            picked = streams[runner][stream]
+        else:
+            index = int(args[1])
+            check_index("serial shard", index, len(serial))
+            picked = serial[index]
+        print("\n".join(picked))
         return 0
     problems: list[str] = []
     parsed_sources: _ParsedSources = {}
@@ -1962,6 +2439,9 @@ def main(argv: list[str] | None = None) -> int:
                 "    Update the census to the test's current id, or remove the "
                 "line and lower MINIMUM_FILES with a reason."
             )
+
+    problems.extend(durations_problems(DURATIONS_PATH))
+    problems.extend(serial_only_problems(entries, SERIAL_ONLY_PATH))
 
     if len(entries) < MINIMUM_FILES:
         problems.append(

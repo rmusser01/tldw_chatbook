@@ -46,6 +46,7 @@ from Tests.UI.test_console_native_chat_flow import (
 )
 from Tests.UI.test_console_internals_decomposition import _open_console_inspector
 from Tests.UI.test_console_send_admission_off_pump import _record_notices
+from Tests.UI.test_console_sync_tick_storage import _settled as _console_sync_settled
 from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -62,6 +63,7 @@ from tldw_chatbook.MCP.console_snapshot import (
     _source_identity,
 )
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
+from tldw_chatbook.Widgets.Console.console_run_inspector import ConsoleRunInspector
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -364,6 +366,30 @@ def _mcp_row_text(console) -> str | None:
     return str(row.renderable)
 
 
+async def _wait_for_mcp_row_text(console, pilot, expected: str | None) -> str | None:
+    inspector = console.query_one("#console-run-inspector-state", ConsoleRunInspector)
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        # The reply can paint before the terminal Inspector projection.
+        if not (
+            not _console_sync_settled(console)
+            or inspector.state.pending_only
+            or inspector._recompose_required
+            or inspector.recompose_in_flight
+        ):
+            rows = inspector.query("#console-inspector-mcp").results(Static)
+            row = next(iter(rows), None)
+            if row is None or row.region.area > 0:
+                text = None if row is None else str(row.renderable)
+                if text == expected:
+                    return _mcp_row_text(console)
+        await pilot.pause(0.01)
+    raise AssertionError(
+        f"MCP Inspector row did not settle to {expected!r}. "
+        f"Visible text: {_visible_text(console)}"
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("profile", ["bound", "no-pinned-io", "non-default-data-dir"])
 async def test_inspector_mcp_row_says_off_and_why_when_the_store_is_unbound(
@@ -396,15 +422,13 @@ async def test_inspector_mcp_row_says_off_and_why_when_the_store_is_unbound(
         await _wait_for_selector(console, pilot, "#console-native-composer")
         await _select_llamacpp_console(console)
         await _open_console_inspector(console, pilot)
-        if off is not None:
-            await _wait_for_selector(console, pilot, "#console-inspector-mcp")
-        before = _mcp_row_text(console)
+        before = await _wait_for_mcp_row_text(console, pilot, off)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         composer.load_draft("hello without mcp")
         console.query_one("#console-send-message", Button).press()
         await _wait_for_reply(console, pilot)
         await pilot.pause()
-        after = _mcp_row_text(console)
+        after = await _wait_for_mcp_row_text(console, pilot, off)
 
     assert before == off
     assert after == off

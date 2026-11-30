@@ -153,7 +153,7 @@ cron entry on `dev`.
   derived-artifact checks. As amended on 2026-09-27 that was two fast lanes
   (at most two runners at a time), three runners with the one routine
   path-scoped guard (perf-guard), instead of approximately thirteen. It has
-  grown since: the UI lane currently runs 42 shards, with at most 21 UI jobs running at once (TASK-37236, TASK-37266..37268 and the
+  grown since: the UI lane currently runs 17 shards, all 17 at once (TASK-37236, TASK-37266..37268, TASK-43400 and the
   dated capacity amendments below), the Console P0 gate is a third lane (TASK-33621.27), and the PR
   Fast Lane's admission-sensitive half (two jobs since TASK-35575, three since Roleplay frame B2b), the Dreams
   tracking tests, the Dreams and Guardian boundary contracts, the
@@ -162,7 +162,7 @@ cron entry on `dev`.
   (TASK-34916, TASK-34929, TASK-34986, TASK-38989, PR #3399, owner decision
   2026-11-06, TASK-41217, owner decision 2026-11-18), so an
   ordinary unlabeled,
-  non-GGUF PR now requests 36 test runners in parallel, 37 with perf-guard
+  non-GGUF PR now requests 32 test runners in parallel, 33 with perf-guard
   (see the dated notes below).
 - That figure is not a global maximum. The two path-scoped GGUF
   evidence matrices can add six jobs, and a synchronize event on a PR carrying
@@ -410,7 +410,7 @@ Even ideal balance at 27 shards has a lower-bound forecast of 1027.70 seconds un
 
 ## Amendment (2026-10-28, TASK-37266..37268): enroll native publication and export controls
 
-Current UI lane: 42 shards. The current total is 57 eligible test jobs per PR
+Current UI lane: 17 shards. The current total is 32 eligible test jobs per PR
 (2026-11-02: includes the third admission-sensitive lane; 2026-11-06: and the
 Architecture guard contracts job, TASK-38989, and the architecture-review
 tests' own job, `pr-fast-lane-arch`, split out of the PR Fast Lane at its
@@ -418,10 +418,17 @@ tests' own job, `pr-fast-lane-arch`, split out of the PR Fast Lane at its
 shards, below; 2026-11-13: and two more Console P0 profile jobs, TASK-40724;
 2026-11-15: and two more UI shards and native plugin recovery UI, below;
 2026-11-17: and four more UI shards, below; 2026-11-24: and a fourth Console
-P0 profile job, TASK-42533, below).
+P0 profile job, TASK-42533, below; 2026-11-30: and 25 fewer UI shards,
+TASK-43400, below).
 As of this amendment, the `max-parallel: 17` ceiling (18 since 2026-11-07,
 19 since 2026-11-15, 21 since 2026-11-17, below), minimal dependencies, serial execution, 20-minute job cap,
 180-second test timeout and fail-closed required aggregation remain unchanged.
+2026-11-30 note (TASK-43400): that list no longer describes the lane. It runs
+17 shards at `max-parallel: 17` under a 45-minute cap, dealt by recorded
+duration; minimal dependencies, serial execution in census order, the
+180-second timeout and fail-closed aggregation still hold. A hybrid mode
+behind `UI_LANE_MODE` runs four serial streams a runner. See the two
+TASK-43400 amendments at the end of this record.
 All 1,140 inherited selectors remain exactly once. The 43 new concrete native
 cases and the previously unenrolled canonical-class governance control bring
 the census and its floor to 1,184; split-file contracts protect all new cases.
@@ -719,3 +726,162 @@ and a fold would put that risk back on the admission tests.
 
 One more job: 57 eligible test jobs per PR, 36 concurrent test runners, 37
 counting perf-guard, and about 1.5 runner-minutes of setup more per full run.
+
+## Amendment (2026-11-30, TASK-43400): 16 shards dealt by recorded duration, all at once
+
+Owner decision of 2026-11-30: make the UI lane far cheaper in jobs and runner-minutes, with shards balanced by recorded duration (inspired by NousResearch/hermes-agent's CI). The account's hosted pool runs about 40 jobs at once and is throttled, and 42 shards at 21 at once took about half of it. This replaces the 2026-11-17 amendment's "42 shards, 21 at once".
+
+**Measured** over 377 green UI shard jobs on 2026-11-27..29: 5 full PR runs (210 jobs) and 3 nightlies on dev (123).
+- Each shard pays about 1.75 min whatever it holds:
+  - 51 s of setup: checkout 26, the install 19, setup-python 4;
+  - 48 s of pytest collection, almost all fixed (47.8 s + 0.02 s a file), so it is the app and conftest import;
+  - about 6 s after the tests.
+- The tests themselves are about 450 minutes a run (median), 525 with each entry at its worst recorded run.
+- A 42-shard run cost about 526 runner-minutes. The fixed part was 74 of them, 14%; hermes measured 60% for its JS matrix. So fewer shards alone saves little runner time: the gain is in jobs and concurrency.
+
+| Shards | Heaviest shard (worst / median test-min) | Job cap | Wall, one wave | Runner-min | Peak runners |
+|---|---|---|---|---|---|
+| 6 | 84.2 / 75.1 | 91 | 77 | 461 | 6 |
+| 8 | 63.2 / 56.3 | 70 | 58 | 465 | 8 |
+| 10 | 50.5 / 45.0 | 58 | 47 | 468 | 10 |
+| 12 | 42.1 / 37.5 | 49 | 39 | 472 | 12 |
+| 16 | 31.6 / 28.2 | 39 | 30 | 479 | 16 |
+| 21 | 24.1 / 21.5 | 31 | 23 | 487 | 21 |
+| 42 | 12.0 / 10.7 | 19 | 12.5 per wave, two waves | 524 | 21 |
+
+The table replays the shard logs of 3 PR runs and 1 nightly, with the 156 entries added on 2026-11-29 (untimed in every log) at 3 s. The decision below uses the committed durations instead: 3 nightlies, recorded seconds only, 30.9 worst-case test-min on the heaviest of 16 shards (31.8 with the untimed entries at 6 s). Wall times exclude queueing, which dominated: 64-177 min from first shard start to last end on those runs. Round-robin at 42 had a 16.8-min heaviest shard where longest-processing-time-first has 12.0.
+
+**Decision.**
+- `check_ui_pr_gate_census.py --shard` deals the census by recorded duration (`balanced_shards`): each entry, slowest first, goes to the least-loaded shard, and each shard runs its entries serially in census order.
+- Every shard is still a subsequence of the census, so TASK-32908's run-as-verified guarantee and TASK-34353's in-shard census order hold.
+- The deal is sticky (review of 2026-11-30, I1). Round-robin moved no existing entry when entries were appended at the tail; a full duration re-deal does: one appended untimed entry moved 1,953 of 2,988 entries, and 1 s more on one entry moved about 1,400. So `scripts/ui_lane_durations.json` stores each entry's place (its `shard`, and its hybrid `stream` or `serial_shard`) beside its seconds. A recorded entry keeps its place through census growth and through re-recordings; only an entry without one is dealt, longest first, onto the least-loaded shard. Every entry is re-dealt only by an explicit `scripts/ui_lane_durations.py --redeal`, or when the shard (or runner, stream or serial-shard) count changes. What moves is therefore exactly the new entries, plus whatever a deliberate re-deal moves.
+- The durations are written only by `scripts/ui_lane_durations.py`, and only from successful UI shards of a `push` or `workflow_dispatch` run on dev or main, in practice the nightly (a nightly with a red shard still supplies its green ones). A pull request's runs never supply them, so a test that hangs on a PR cannot raise its own shard's share. Every shard of a run deals from the same committed file.
+- A change to the durations file or to `scripts/ui_lane_serial_only.txt` moves entries, so `tier_policy.ui_lane()` runs the UI lane on that PR ("UI lane deal: ..."). Preflight's census check also validates the file: finite seconds from 0 to 2,400 (NaN and Infinity are refused at parse), non-negative integer places, and dev or main provenance.
+- An entry the file has not timed yet is charged 6 s in the deal, the median timed entry at the first recording. The cap pins count recorded seconds only, so a PR adding census entries can never fail them.
+- The lane runs 16 shards with `max-parallel: 16` and a 45-min cap. The heaviest shard records 30.9 worst-case test-min plus its 1.75 fixed: 81% of the 38.25 min the cap leaves after the fixed part and 5 min for a hung test's report. Tests/CI keeps 15% of that budget free (`GROWTH_MARGIN`) for entries added between recordings, about six days of the heaviest growth yet (156 entries on 2026-11-29, about 1 min a shard). (Dated note, review of 2026-11-30: 17 shards now; see the hybrid amendment's "Serial shard count".)
+- When a re-recording leaves less than that margin, its PR fails Tests/CI and fixes the deal in the same PR: first `scripts/ui_lane_durations.py --layout-only --redeal` (a fresh longest-first deal), then, if the heaviest shard is still over, one more shard (the matrix, `max-parallel` and `SERIAL_SHARDS`), which re-deals every entry. Raising the cap is the owner's call, not the procedure. Re-record from green nightlies at least weekly, and soon after a large census append.
+- On the full tier that is 31 eligible test jobs per PR (57 before), 31 concurrent test runners (36), 32 counting perf-guard (37). A UI-source dev PR runs 16 UI jobs instead of 42. (At 17 shards: 32, 32 and 33, and 17 UI jobs.)
+
+**Not adopted.**
+- (a) Four serial census-order processes on each 4-vCPU runner would cut UI runner-minutes by about 60-75% (10 runners: about 130-200 runner-min a run, 13-20 min wall). Each process is still a census subsequence, but four share a runner's CPUs. On one real shard (71 entries, 130 tests) a local trial ran 2.3x and 3.0x faster than serial in two runs (235 and 183 s against 545 s), on a host other sessions kept at load 28-50. Both parallel runs failed paint-frame tests in `test_console_character_section_collapsed_render.py` (one test, then two) that passed serially. Running tests beside each other is a change to how the census was verified. It is the owner's decision, with that trial as its evidence. (The owner chose it later the same day, behind `UI_LANE_MODE`: see the next amendment.)
+- (b) pytest-xdist changes the plugin set and the order: rejected by TASK-32908.
+- (d) 42 balanced shards at a lower `max-parallel` keep paying the 1.75 fixed minutes 42 times and finish later than fewer shards at the same peak. That makes it worse than this decision on every measure.
+
+**Caches** (corrected after review, from the cache list of 2026-11-30: 59 caches, 5.93 GB; 54 are pull-request scoped, and 28 of those 54 were read again, by later pushes of the same PR).
+- `tool-recovery.yml` runs only on pull requests, on Python 3.12 and 3.14. Its 3.12 leg restores the Linux 3.12 key that the first Derived Artifacts run on dev to save it leaves there (dev-light on a light push, the dev-only library and backup jobs, or the nightly dispatch), and saves nothing. No push saves its 3.14 key, so each PR saved its own: 43 caches, 3.12 GB, of which 17 were read by that PR's later pushes. Only the 3.12 leg now uses `cache: pip`; the 3.14 leg installs cold.
+- `task-598` and `task-601` platform evidence keep `cache: pip`. They have been skipped since 2026-09-27, so they save nothing now, and a re-enabled Windows leg would restore dev's 630 MB cache rather than build its own.
+- Ten caches (0.74 GB, all read again) belong to Derived Artifacts PR lanes. Same-repo PRs run on the Ubuntu 24.04 image (`vars.CI_TEST_RUNNER`), and no dev or main push saves that image's key, so each PR saves its own. Restore-only PR lanes would therefore restore nothing until a push on that image saved the key, and would need a restore and a push-only save in each of the workflow's 18 `setup-python` caches. TASK-43400 defers that.
+
+**Cost accepted.**
+- A UI-source PR's lane holds 16 runners for about 30 min where it held 21 in two waves of about 12.5 min. (Dated note, review of 2026-11-30: 17 runners at 17 shards, about 27 min median and 32 worst; hybrid mode holds 7.)
+- A recording lags the census: new entries are placed at 6 s until the next recording, and a sticky layout drifts from the best balance as durations change, until a re-deal.
+- A durations or serial-list PR also runs the UI lane (16 jobs). (Dated note, review of 2026-11-30: 17 jobs, or 7 in hybrid mode.)
+
+## Amendment (2026-11-30, TASK-43400): hybrid mode behind `UI_LANE_MODE`
+
+Owner decision of 2026-11-30, later the same day (the hybrid). It adopts option (a) above, with the files that fail beside other streams kept serial. Pull requests keep the serial shards (17 since the review below) until the owner switches them.
+
+**Layout.**
+- `ui-fast-lane-hybrid` runs N = 6 runner legs and M = 1 serial leg.
+- The census minus the serial-only files is dealt longest first onto the 24 streams (6 runners × 4), balancing each stream's load rather than each runner's, since a runner waits for its slowest stream.
+- The files listed in `scripts/ui_lane_serial_only.txt` are dealt onto the serial shard.
+- Both deals are sticky, as above: each entry's `stream` or `serial_shard` is stored in the durations file.
+- Each stream and the serial shard is a subsequence of the census, in census order.
+
+**Runner.**
+- `scripts/ui_lane_hybrid_runner.py` starts four pytest processes at once, one per stream.
+- Each process has its own subsequence, the lane's flags and 180-s timeout, and its own `--basetemp`, `--junitxml` and `TMPDIR`. `TLDW_TEST_CONFIG_ROOT` and its owner variable are not inherited, so each stream's conftest makes its own config root, and `-p no:cacheprovider` keeps four processes off one `.pytest_cache`. There is no pytest-xdist, so TASK-32908's order holds inside each stream, and its plugin set less the cache provider (no Tests/UI test uses the cache).
+- Each process runs in its own session. The deadlines count from the job's start, which the job's first step stamps (`UI_LANE_JOB_START`), not from after checkout and the install.
+- Every stream has been stopped and its output read 39 min after the job's start. One still running 50 s before that (two 10-s graces, then 30 s for its output) is stopped with its process group: SIGINT first, so pytest writes its junit and its short summary's FAILED lines (the serial re-runs read them); then SIGTERM; then SIGKILL to the whole group, sent even once the leader has exited, so no child outlives the stream. It is reported as `::error::stream N timed out`, and the job uploads its junit instead of dying at the 45-min cap. Output pumps held open by a grandchild that left the group get those 30 s in all, never past the deadline. (Third review of 2026-11-30, minors 1-3; fourth review, minor 1.)
+- Each output line carries `[stream N] ` in the job log. `ui_lane_shard_replay.py` and `ui_lane_durations.py` split the log back into streams, from `gh api` job logs or tab-prefixed `gh run view --log` lines. The replay keeps stream times as measured; the recorder stores them per mode, below.
+- The runner waits for all four streams and fails if any fails. The junit files are uploaded.
+- The serial leg runs exactly as a `ui-fast-lane` shard does.
+
+**Measurements per mode** (review of 2026-11-30, I-1, implementing the owner's self-calibration decision). Every future recording is hybrid: the nightly always runs hybrid, and the UI lane never runs on a push. A single c that turned stream times into serial ones would skew the serial gate's pins by c's error.
+- Each entry's row keeps its serial time as `seconds`, from serial-lane shards and the hybrid serial shard, and its raw hybrid stream time as `stream_seconds`. A recording replaces each with the slowest of its runs' times of that kind, and keeps the stored one otherwise.
+- Each time names the run it came from (`seconds_run`, `stream_run`), and `recorded_from` keeps only the runs that still supply one, each with how many (`times`), so weekly recordings do not grow it. The first recordings' rows name no run, so their runs stay until every such time is replaced. Preflight rejects a row naming a run the file does not list. (Third review of 2026-11-30, minor 5.)
+- The serial deal and its pin read `seconds`. The hybrid deal and its pin read `stream_seconds`, and for an entry with none they read `seconds × c`, where c is the latest measured contention (1.3, the planning figure, until a recording measures one).
+- `scripts/ui_lane_durations.py` measures c for each hybrid run as its summed stream seconds over the summed measured serial seconds of the entries that have both. It needs at least 100 such entries and a c in [1.0, 2.5], or it refuses the recording and says why. A first recording with nothing stored refuses, and so does a run whose stream logs timed nothing. c and the entry count are stored with the run in `recorded_from`, and preflight rejects a hybrid run stored without them.
+- An entry timed only in a stream gets an estimated serial time, `stream_seconds / c` of the run that timed it, marked `estimated` until a serial run times it. An estimate never calibrates.
+- A stored serial time is the slowest of the runs that timed it (the worst of 3 nightlies today), while a run's stream times are that run's own, so a measured c reads slightly below the true contention.
+- Serial times of streamed entries are refreshed only by serial runs, so once every nightly is hybrid they age, and c, measured against them, drifts. The recorder refuses a hybrid run whose c moved more than 25% from the previous measured c (`MAX_CONTENTION_SHIFT`), and says the serial times may be stale or the runners changed; `--accept-contention-shift` records it once the cause is known. (Third review of 2026-11-30, minor 4.)
+- To refresh the serial times (when that guard fires, and also periodically once every nightly is hybrid, monthly say: the guard compares each c only with the previous one, so steps of 25% or less can still walk c up to the 2.5 clamp):
+  1. With no UI run in flight, unset `UI_LANE_MODE`.
+  2. Dispatch Derived Artifacts on dev with `release` set, or with a `pr` number, and without `nightly`, which always runs hybrid. The run takes the serial lane.
+  3. Set the variable again once that run, and any PR run started meanwhile, has finished (the verdicts read it, as in Rollout).
+  4. Record the run with `scripts/ui_lane_durations.py <run-id>`. `run_refusal` accepts it, a `workflow_dispatch` on dev. Its times replace `seconds` and clear the `estimated` marks, and the next hybrid recording calibrates against them.
+- Note for the owner: until stream times are recorded, the hybrid pin charges each stream entry its serial seconds × c. At today's layout, with the 15% margin, it then fails above a measured c of about 1.56 (Tests/CI pins that figure while the file holds no stream times), and a first measured c above it means a 7th runner leg (`HYBRID_RUNNERS` and the matrix).
+- Once stream times are recorded, the pin charges them as measured, and c prices only the untimed entries and the four collections. The headroom is then in stream minutes: a stream holds at most about 32 recorded stream-minutes (85% of what the 45-min cap leaves after 5 min, setup, teardown and four collections at c = 1.3). A re-record that puts a stream over that fails its PR, and the headroom procedure applies (review of 2026-11-30, Important 1).
+
+**Verdict.** `derived-artifacts` needs both UI jobs, and each has a verdict step whose `if` is its job's `if` (the Tests/CI truth table pins both, and that the two jobs never both run). Each step requires `success`. A failed, cancelled or skipped leg of the job that should have run fails the gate.
+
+**Rollout.**
+- With the repository variable `UI_LANE_MODE` unset, or set to anything but `hybrid`, pull requests run the serial shards.
+- With `UI_LANE_MODE=hybrid`, pull requests run the hybrid job instead.
+- The nightly dispatch runs the hybrid job whatever the variable says, so the mode is proven where its failures cost no PR.
+- Switch-over (owner decision 2026-11-30): the owner sets `UI_LANE_MODE=hybrid` after 3 consecutive green hybrid nightlies, each with every hybrid stream green and no new serial-list candidate. A candidate first gets a reviewed serial-list PR, and the count of three starts again after it lands.
+- Flip the variable only while no UI run is in flight. A run reads it when its jobs are planned and its verdicts when they run, so a flip mid-run leaves the job that should have run skipped, and the fail-closed verdict reds the run.
+- On the full tier, hybrid mode is 22 eligible test jobs per PR (32 with the serial shards), 22 concurrent test runners, 23 with perf-guard. A UI-source dev PR runs 7 UI jobs.
+
+**Serial-list candidates.**
+- After its streams finish, a runner re-runs each file that failed in a stream, alone and serially, on that stream's entries of the file. At most five files are re-run (the owner accepted five); none starts in the last 50 s before, and every re-run has returned by, 42 min after the job's start.
+- A file that passes alone is reported at once as a serial-list candidate: a warning annotation, a job-summary line, and a machine-readable line. Each names the run's event and branch, because a pull request's candidate may come from that pull request's own change, and says it passes alone and may be a timing race or state leaked from a stream predecessor. (Re-running it after its stream predecessors would tell the two apart; that is not built.)
+- The job stays red. A candidate is never added to the list on its own and never retried to green.
+- `scripts/ui_lane_serial_candidates.py <run-id>...` reads those lines and prints the proposed list as a diff for a reviewed PR. That PR runs the UI lane, as above.
+- Each list line names its file and its evidence: the failing test, where it failed and the date. Preflight rejects a line whose file is not in the census, a duplicate, and a line without evidence.
+
+**Sizing** (committed durations with the 156 untimed entries at 6 s, c = 1.3; median runs are about 0.86 of each entry's worst):
+
+| Runners (N) | Runner job, median / worst | Worst at c = 1.6 | Runner-min, median / worst | Jobs |
+|---|---|---|---|---|
+| 4 | 37.4 / 43.3 | 53.1 | 152 / 176 | 5 |
+| 5 | 30.3 / 35.0 | 42.9 | 154 / 178 | 6 |
+| 6 | 25.6 / 29.5 | 36.1 | 156 / 180 | 7 |
+| 7 | 22.2 / 25.6 | 31.3 | 158 / 182 | 8 |
+| 8 | 19.7 / 22.6 | 27.7 | 160 / 184 | 9 |
+
+- Runner-minutes barely move with N, because the fixed cost per runner is small beside the tests. So N = 6 is the fewest runners whose worst case fits the 25-30 min wall target.
+- M = 1, because the serial set is two files (1.4 min).
+- The hybrid job's cap is 45 min. The heaviest stream records 20.6 serial worst-case minutes and no stream seconds yet, so at c = 1.3 a runner leg takes 28.8 min. That is 70% of the 38.0 min the cap leaves after setup, four contended collections and 5 min for a hung test's report, with the same 15% growth margin pinned.
+- The headroom procedure is the serial lane's, with a runner leg (and `HYBRID_RUNNERS`) in place of a shard.
+
+| Mode | Jobs | Runner-min a run | Wall (one wave) | Peak runners |
+|---|---|---|---|---|
+| 42 serial shards (before TASK-43400) | 42 | about 526 (measured) | about 25 (two waves of 12.5) | 21 |
+| 17 serial shards (default) | 17 | about 466 median, 539 worst | about 27 median, 32 worst | 17 |
+| Hybrid, 6 × 4 + 1 | 7 | about 156 median, 180 worst | about 26 median, 30 worst | 7 |
+
+Wall times exclude queueing. Fewer jobs also means less of it, because the account's pool runs about 40 jobs at once.
+
+**Trials** (local, on a shared host at load 10-28, so they test isolation, not c; the 2026-11-29 trials are those of the previous amendment):
+
+| Trial | Deal | Entries / tests | Serial-eq min | Wall | Result |
+|---|---|---|---|---|---|
+| Shard 7 of 42, one process (2026-11-29) | round-robin shard | 71 / 130 | - | 545 s | all pass |
+| Shard 7 as 4 streams, run 1 (2026-11-29) | that shard, LPT into 4 | 71 / 130 | - | 235 s | 1 fail in `test_console_character_section_collapsed_render.py`; passes serially |
+| Shard 7 as 4 streams, run 2 (2026-11-29) | same | 71 / 130 | - | 183 s | 2 fails, same file; pass serially |
+| A: runner 0, first 45% of each stream | the hybrid deal before review I1/I2 (untimed at 12 s) | 77 / 247 | 39.5 | 505 s | all pass |
+| B: runner 3, last 45% of each stream | same | 294 / 475 | 39.5 | 424 s | all pass |
+| C: runner 5, all four streams | the committed sticky layout | 501 / 1,458 | 84.7 | 928 s | 1 fail in stream 2, `test_settings_console_thinking.py::test_reasoning_history_defaults_auto_and_remembers_current_model_override[local_ollama]` (KeyError: the saved override not yet in `app_config`); the file passes serially (3 passed, 20 s) |
+
+- Trials A-C took 31 min of local time.
+- They cover about 32% of the parallel set's serial-equivalent minutes (163 of about 509).
+- Two files failed beside other streams and passed alone. Both are on the serial-only list, with their evidence.
+- The other 68% is untried locally. The nightly's candidate reports cover it.
+
+The local host is not a 4-vCPU runner, so c is unmeasured. Recording a hybrid nightly with `scripts/ui_lane_durations.py <run-id>` measures that run's c against the stored serial seconds and stores it with the run. From then on the hybrid deal and pin use the latest measured c, in place of the planning 1.3, for entries without stream seconds. A first measured c above about 1.56 calls for a 7th runner leg; once stream times are recorded, a stream over about 32 recorded stream-minutes does (see Measurements per mode).
+
+**Cost accepted.**
+- Four streams share a runner's CPUs and memory. That changes how the census was verified (TASK-32908 verified it serially). A file that needs to run alone shows up as a candidate and goes to the serial list only through a reviewed PR.
+- A hybrid red leg is re-run in part, so it takes up to five files' serial time longer to report, never past its 42-min deadline.
+- Serial seconds of parallel entries stop being refreshed by the nightlies once every nightly is hybrid; only the serial dispatch in Measurements per mode refreshes them. The serial lane is the fallback until the switch-over, and reads them as last measured.
+
+**Owner answers** (2026-11-30, on the hybrid's open questions).
+- `Tests/UI/test_settings_console_thinking.py` stays serial-only. TASK-43517 makes it wait for its save (polling `app_config`) and then takes it off the list; this change does not edit the test.
+- Contention self-calibrates per recording, as above.
+- The switch-over needs 3 consecutive green hybrid nightlies, as above.
+- The serial lane's 45-min cap is accepted, because that lane is only the fallback while `UI_LANE_MODE` is unset.
+- The weekly re-record stays manual for now. TASK-43518 automates it.
+- Five candidate re-runs per runner is the right cap.
+
+**Serial shard count** (review of 2026-11-30). At 16 shards the heaviest recorded 30.9 test-min, 81% of its budget: 4 points under the pin, room for about 250 new entries at 6 s. The serial lane is the PR gate until the switch-over, so it now runs 17 shards. The heaviest records 29.2 (76%), with room for about 570. Changing the count re-dealt the serial places and left the hybrid ones as stored. It is one more job and about 1.75 more runner-minutes a run: 32 eligible test jobs per PR on the full tier, 32 concurrent test runners, 33 with perf-guard.

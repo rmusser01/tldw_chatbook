@@ -1255,9 +1255,8 @@ async def test_an_automatic_library_send_loads_only_the_two_library_modules_lazi
         ConsoleLibraryPolicyCandidate,
     )
 
-    from Tests.UI.app_factory import swap_app_aliases
+    from Tests.UI.app_factory import attach_chachanotes_db, swap_app_aliases
     from tldw_chatbook import config as config_module
-    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
     private_root = Path(os.environ["TLDW_TEST_CONFIG_ROOT"]).resolve(strict=True)
     assert config_module.get_cli_config_path().resolve().is_relative_to(private_root)
@@ -1267,14 +1266,10 @@ async def test_an_automatic_library_send_loads_only_the_two_library_modules_lazi
     host, gateway, _timeline = build()
     app = host.app_instance
     app.app_config.setdefault("console", {})["agent_runtime"] = False
-    db = CharactersRAGDB(tmp_path / "notes.sqlite", client_id="first-send-imports")
-
-    def retire_notes():
-        with db.quiesce_connections(timeout_seconds=5):
-            assert db.registered_connection_count() == 0
-
-    request.addfinalizer(retire_notes)
-    app.chachanotes_db = db
+    # The factory retires Console workers before closing their Notes DB.
+    db = attach_chachanotes_db(
+        app, db_path=tmp_path / "notes.sqlite", client_id="first-send-imports"
+    )
     app._wire_chat_conversation_services()
     note_id = db.add_note(title="Lighthouse keeping notes", content=_EVIDENCE)
     library = _EvidenceLibrary(note_id)

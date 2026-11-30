@@ -30,7 +30,7 @@ _WORDS = (
 #: "runners+perf" adds perf-guard's jobs, which a PR touching code also starts.
 _STATEMENTS = (
     (WORKFLOW, r"Current UI lane: (\d+) shards", "shards"),
-    ("scripts/ui_pr_gate_census.txt", r"round-robin over (\w+) shards", "shards"),
+    ("scripts/ui_pr_gate_census.txt", r"dealt over (\w+) shards by recorded duration", "shards"),
     ("scripts/ui_pr_gate_census.txt", r"Current UI lane: (\d+) shards", "shards"),
     ("scripts/check_ui_pr_gate_census.py", r"Current UI lane: (\d+) shards", "shards"),
     ("scripts/ui_lane_shard_replay.py", r"--shards (\d+) run1 run2", "shards"),
@@ -56,10 +56,12 @@ def _counts() -> dict[str, int]:
     jobs = _jobs(WORKFLOW)
     # Count the broad dev tier. The light job is mutually exclusive on PRs;
     # release qualification runs only for main promotion and has its own matrix.
+    # TASK-43400: the hybrid UI lane replaces ui-fast-lane only with
+    # UI_LANE_MODE=hybrid (and on the nightly); the counts are the default mode's.
     needs = [
         name
         for name in jobs["derived-artifacts"]["needs"]
-        if name not in {"preflight", "dev-light", "release-qualification"}
+        if name not in {"preflight", "dev-light", "release-qualification", "ui-fast-lane-hybrid"}
     ]
     if "preflight" in jobs:
         assert all(jobs[name].get("needs") == ["preflight"] for name in needs)
