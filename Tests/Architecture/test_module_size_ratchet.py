@@ -1711,7 +1711,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-33621.212 (same rule): 7135 -> 7150 (+15), exact
     # measurement. The failed-turn proof reads the current user's history
     # parent (console_trace_rewritten_tail.history_parents).
-    "tldw_chatbook/Chat/console_trace_service.py": 7150,
+    # 2026-11-30, TASK-33621.217 (same rule): 7150 -> 7162 (+12), exact
+    # measurement. The current turn's transformed row is never an unchanged
+    # suffix.
+    "tldw_chatbook/Chat/console_trace_service.py": 7162,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and

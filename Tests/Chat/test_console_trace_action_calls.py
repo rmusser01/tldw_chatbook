@@ -4531,3 +4531,36 @@ async def test_the_message_after_a_failed_turn_in_a_chat_whose_prompt_hook_print
         app.reservation_errors.clear()
 
         await _two_captured(app)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("how", "shape", "plain_path"),
+    [
+        ("warm", "mixins", False),
+        ("restart", "mixins", True),
+        ("same_as_the_last", "agents_md+mixins", True),
+    ],
+    ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
+)
+async def test_the_same_text_twice_with_a_mix_in_is_captured_both_times(
+    tmp_path, monkeypatch, how, shape, plain_path
+):
+    """The second message's mix-in row has the bytes of the first one's
+    recorded row; it is still the new turn's own row (TASK-33621.217)."""
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins=True,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        text = "And now?" if how == "same_as_the_last" else "And then?"
+        for _ in range(2):
+            if how == "restart":
+                app.restart_factory()
+            await _send(app, text)
+            _assert_traced_as_sent(app, every_request=False)

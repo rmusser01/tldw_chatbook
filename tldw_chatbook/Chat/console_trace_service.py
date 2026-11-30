@@ -2923,6 +2923,11 @@ class ConsoleTraceService:
                     or domains[len(descriptors) - 1 - suffix]
                     == "provider_continuations"
                 )
+                # The current turn's transformed user row is new, even when
+                # its bytes equal an earlier turn's (TASK-33621.217).
+                and not _is_current_turn_transform(
+                    descriptors[len(descriptors) - 1 - suffix]
+                )
                 and matches(len(active) - 1 - suffix, len(descriptors) - 1 - suffix)
             ):
                 suffix += 1
@@ -6743,6 +6748,13 @@ def _route(provenance: ProviderRequestProvenance) -> str:
     if len(routes) != 1:
         raise ValueError("request_route_unavailable")
     return routes[0].route.value
+
+
+def _is_current_turn_transform(descriptor: TraceProvenance) -> bool:
+    return type(descriptor) is DerivedTraceProvenance and descriptor.transform in {
+        TraceTransformKind.CURRENT_TURN_TEXT,
+        TraceTransformKind.PROMPT_MIXINS,
+    }
 
 
 def _surface_reference_domain(key: SurfaceReferenceKey) -> str:
