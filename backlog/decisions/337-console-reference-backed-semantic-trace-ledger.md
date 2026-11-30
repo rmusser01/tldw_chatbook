@@ -1430,15 +1430,19 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   message, or its mix-in or active-request row under a call of the turn), wherever
   it sits; rows before it are history, proved as a rewritten tail. After it a row
   goes when its message and the call that wrote it belong to the turn or to a turn
-  off the branch, or when its message alone is off the branch. A turn is off the
-  branch when its user message is deleted; when its way up joins the retried
-  turn's way up above the retried message, or at it without passing a reply that
-  is not complete (the failed reply is one); or when it starts at another root and
-  one of the two roots is marked as a branch of the first message. Anything else
-  is no proof and refuses: a missing or deleted parent, an old row saved without
-  its parent, a message of another chat, a row no call wrote. A row of a turn
-  below the failed reply refuses wherever it sits. It is read in the reservation
-  transaction.
+  off the branch, or when its message alone is off the branch. The branch is the
+  way up from the chat's saved active leaf, when it passes through the retried
+  message; otherwise (no leaf, a deleted one, one elsewhere) the way up from that
+  message. A turn is off the branch when its user message is deleted; when its way
+  up joins the branch above the branch's end; or when it starts at another root
+  and one of the two roots is marked as a branch of the first message. Anything
+  else is no proof and refuses: what hangs below the branch's end, a missing or
+  deleted parent, an old row saved without its parent, a message of another chat,
+  a row no call wrote. A row of a turn on the branch after the retried one refuses
+  wherever it sits. It is read in the reservation transaction. An Undo or a branch
+  switch before the binding ends as one after the Retry, or after a Regenerate,
+  does: the trace holds the request that was sent, and the next message proves its
+  branch again or stops at the card.
 
 - **Point 4's bound** counts the whole removed range, the history before the
   turn's user row included (what Compact now dropped, for example).
@@ -1459,9 +1463,12 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   path after a failed dispatch checkpoint, TASK-33621.213). A direct call with a
   response prefill records nothing and is sent and captured as before.
 
-- **Added to point 9: no user message.** A failed reply with no saved user message
-  before it (a chat that opens with an automatic turn) is refused too: a call
-  belongs to a saved user turn.
+- **Added to point 9.** A failed reply with no saved user message before it (a chat
+  that opens with an automatic turn) is refused too: a call belongs to a saved user
+  turn. "Later messages" are a user message, or a reply that did not fail and holds
+  something (an answered Continue of the failed reply, for example). A Retry whose
+  branch was switched away while it prepared is refused with "Turn changed before
+  replay; try again."
 
 - **Prompt hook context (owner decision 2026-11-29, "withhold").** As for a new
   send (TASK-33620.1.18.1.6): under Capture On, a UserPromptSubmit hook's context
@@ -1470,16 +1477,21 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   reply), and the request is captured. The hook still runs and can still block.
   The chat's last hook-origin row says what the last request did with the context:
   the send's own notice, or one added when the row before says something else or
-  is gone. A request sent with Capture Off carries the context. What a plugin hook
+  is gone. The added row, a Retry's skipped-skill note and the use of the one-time
+  choice wait until the request goes out; a replay that stops before that has
+  nothing to take back. For a reply with later turns the row stands at the end of
+  the chat: a row cannot be put between saved ones without moving a later message
+  off its siblings. A request sent with Capture Off carries the context. What a plugin hook
   adds to the request is not withheld, as for a new send, and refuses a Retry
   (point 9). TASK-33620.1.18.1.9 (a captured turn that carries the context)
   replaces this.
 
 - **A run hook's rows in the branch.** The proof of a re-recorded turn
   (2026-10-27; 2026-11-26, point 4) links each row's message to the next row's
-  parent. A run hook's SYSTEM row (its context, or that notice) is saved below the
-  reply it follows, and the next user message below it; no request carries it. The
-  proof passes over such rows, and over no other row. Before, every Regenerate,
+  parent. A run hook's SYSTEM row (the context it printed, that notice, or "Send
+  blocked by hook: ...") is saved below the reply it follows, and the next user
+  message below it; no request carries it. The proof passes over these three, and
+  over no other row. Before, every Regenerate,
   Edit & resend, Continue and Retry was refused from the chat's second message on.
 
 - **A crash or a Stop during a Retry (owner decision 2026-11-29 for the crash:
