@@ -494,6 +494,32 @@ def _loads(name: str, text: str, target: str) -> bool:
     return imported is None or target in imported
 
 
+# One read of the Tests tree per root and tree state, with its derived word
+# index and conftest closure. CI calls select_changes once; Tests/CI calls it on
+# the repository dozens of times, and each call re-read ~6,000 files and
+# re-indexed them (5-10 s a call), which took test_tiered_ci.py from ~40 s to
+# ~5.6 min in the PR Fast Lane once #3837 landed. Callers only read these.
+_TREES: dict[Path, tuple[tuple[tuple[str, int, int], ...], dict]] = {}
+
+
+def _tree_cache(root: Path) -> dict:
+    files = sorted((root / "Tests").rglob("*.py"))
+    stamp = tuple(
+        (str(f), st.st_mtime_ns, st.st_size) for f in files for st in [f.stat()]
+    )
+    cached = _TREES.get(root)
+    if cached is None or cached[0] != stamp:
+        # Sorted, so every machine draws the same sample.
+        corpus = dict(
+            sorted(
+                (str(f.relative_to(root)), f.read_text(errors="replace"))
+                for f in files
+            )
+        )
+        cached = _TREES[root] = (stamp, {"corpus": corpus})
+    return cached[1]
+
+
 def _conftest_loaded(corpus: dict[str, str]) -> set[str]:
     """Paths a conftest.py loads, transitively: they run at the start of every
     suite below that conftest, as it does. Missing paths count (see _imports)."""
@@ -577,25 +603,17 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
     if not changes:
         broad.append("No trustworthy change range")
 
-    corpus: dict[str, str] = {}
+    @functools.cache
+    def tree() -> dict:
+        return _tree_cache(root)
 
     def tests_corpus() -> dict[str, str]:
-        if not corpus:
-            # Sorted, so every machine draws the same sample.
-            corpus.update(
-                sorted(
-                    (str(f.relative_to(root)), f.read_text(errors="replace"))
-                    for f in (root / "Tests").rglob("*.py")
-                )
-            )
-        return corpus
-
-    loaded: set[str] = set()
+        return tree()["corpus"]
 
     def conftest_loaded() -> set[str]:
-        if not loaded:
-            loaded.update(_conftest_loaded(tests_corpus()))
-        return loaded
+        if "loaded" not in tree():
+            tree()["loaded"] = _conftest_loaded(tests_corpus())
+        return tree()["loaded"]
 
     steps, deselected, other = _lanes(root)
     step_set = set(steps)
@@ -644,12 +662,10 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
     def sampleable(path: str) -> bool:
         return runnable(path) and laned(path)
 
-    index: dict[str, list[str]] = {}
-
     def token_index() -> dict[str, list[str]]:
-        if not index:
-            index.update(_token_index(tests_corpus()))
-        return index
+        if "index" not in tree():
+            tree()["index"] = _token_index(tests_corpus())
+        return tree()["index"]
 
     @functools.cache
     def tracked() -> tuple[str, ...]:

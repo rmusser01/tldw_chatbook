@@ -324,6 +324,22 @@ def test_a_shared_helper_samples_its_importers(tmp_path):
     ]
 
 
+
+def test_the_tests_tree_is_read_once_per_state_and_an_edit_is_seen(tmp_path):
+    """Round 30: each plan re-read and re-indexed the whole Tests tree, which
+    took this file from ~40 s to ~5.6 min in the PR Fast Lane. One read per
+    tree state now; a changed file makes the next plan read it again."""
+    rig = "Tests/Chat/hooks_rig.py"
+    first_user, second_user = "Tests/Chat/test_hook_a.py", "Tests/Chat/test_hook_b.py"
+    files = {rig: "", first_user: "from Tests.Chat.hooks_rig import rig\n", second_user: ""}
+    root = _laned(_tree(tmp_path, files), "Tests/Chat")
+    assert _sampled(policy.select_changes([("M", rig)], root)) == {first_user}
+    read = policy._tree_cache(root)
+    assert policy._tree_cache(root) is read
+    (root / second_user).write_text("from Tests.Chat.hooks_rig import rig\n")
+    assert _sampled(policy.select_changes([("M", rig)], root)) == {first_user, second_user}
+    assert policy._tree_cache(root) is not read
+
 _CONFTEST_TREE = {
     "Tests/conftest.py": (
         "from Tests import real_guard as _real_guard, net_guard  # noqa: F401\n"
