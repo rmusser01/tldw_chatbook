@@ -356,10 +356,10 @@ transcript:
   recovery card stays (a **Retry response** card may come back as **Retry
   anyway**, although nothing was sent). That holds for a failed reply with
   later messages after it (yours, or an answered reply, such as a Continue of
-  it) or with no message of yours before it, in a chat with a pinned response
-  prefill (a **Retry response** that still holds its request is sent), when a
-  plugin's hook adds its own input to the request (a run hook's context is
-  withheld instead; see [Run
+  it or a generated image) or with no message of yours before it, in a chat
+  with a pinned response prefill (a **Retry response** that still holds its
+  request is sent), when a plugin's hook adds its own input to the request (a
+  run hook's context is withheld instead; see [Run
   hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points)),
   when the Retry would replace more than 256 recorded trace rows (those of
   history that Compact now or another branch changed count too), and in a chat

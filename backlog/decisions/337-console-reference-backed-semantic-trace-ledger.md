@@ -1430,16 +1430,17 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   message, or its mix-in or active-request row under a call of the turn), wherever
   it sits; rows before it are history, proved as a rewritten tail. After it a row
   goes when its message and the call that wrote it belong to the turn or to a turn
-  off the branch, or when its message alone is off the branch. The branch is the
-  way up from the chat's saved active leaf, when it passes through the retried
-  message; otherwise (no leaf, a deleted one, one elsewhere) the way up from that
-  message. A turn is off the branch when its user message is deleted; when its way
-  up joins the branch above the branch's end; or when it starts at another root
-  and one of the two roots is marked as a branch of the first message. Anything
-  else is no proof and refuses: what hangs below the branch's end, a missing or
-  deleted parent, an old row saved without its parent, a message of another chat,
-  a row no call wrote. A row of a turn on the branch after the retried one refuses
-  wherever it sits. It is read in the reservation transaction. An Undo or a branch
+  off the branch, or when its message alone is off the branch. The retried turn is
+  the branch's last (point 9: its press found no later message on the active
+  path), so the branch is the way up from its message. A turn is off the branch
+  when its user message is deleted; when its way up joins the branch, also at the
+  retried turn itself (below another of its replies, or below the retried one after
+  a /rewind); or when it starts at another root and one of the two roots is marked
+  as a branch of the first message. Anything else is no proof and refuses: a
+  missing or deleted parent, an old row saved without its parent, a message of
+  another chat, a row no call wrote. A row of a turn the chat's saved active leaf
+  hangs below, after the retried one, contradicts the press and refuses wherever it
+  sits. It is read in the reservation transaction. An Undo or a branch
   switch before the binding ends as one after the Retry, or after a Regenerate,
   does: the trace holds the request that was sent, and the next message proves its
   branch again or stops at the card.
