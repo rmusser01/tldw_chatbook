@@ -1626,6 +1626,8 @@ MINIMUM_FILES = 3107
 
 # PR #3345 keeps the 3,119 prior positions and adds all 156 incoming dev selectors.
 MINIMUM_FILES = 3275
+# Keep the 3,275 prior positions and all ten incoming Notes selectors.
+MINIMUM_FILES = 3285
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
