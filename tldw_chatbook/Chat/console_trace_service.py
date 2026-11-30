@@ -3545,7 +3545,16 @@ class ConsoleTraceService:
         complete_assistant_id: str | None = None,
         untraced: bool = False,
     ) -> str | None:
-        """Prove one exact closed parent pair without inferring delivery."""
+        """Prove one exact closed parent pair without inferring delivery.
+
+        The current user's parent is its history parent: a run hook's SYSTEM
+        rows between them are passed over (ADR-337 amendment 2026-11-29).
+        """
+        from tldw_chatbook.Chat.console_trace_rewritten_tail import history_parents
+
+        parents = history_parents(cursor, conversation_id, (current_turn_id,))
+        if parents is None:
+            return None
         row = cursor.execute(
             """SELECT closed.id, closed.assistant_generation_state,
                       coalesce(closed.content, '') = '',
@@ -3556,7 +3565,7 @@ class ConsoleTraceService:
                                       WHERE attachment.message_id = closed.id),
                       closed.metadata_json
                  FROM messages current
-                 JOIN messages closed ON closed.id = current.parent_message_id
+                 JOIN messages closed ON closed.id = ?
                  JOIN messages prior ON prior.id = closed.parent_message_id
                 WHERE current.id = ? AND current.conversation_id = ?
                   AND current.role = 'user' AND current.deleted = 0
@@ -3576,7 +3585,13 @@ class ConsoleTraceService:
                   AND (? = 0 OR NOT EXISTS (
                       SELECT 1 FROM console_trace_calls call WHERE call.turn_id = prior.id))
             """,
-            (current_turn_id, conversation_id, previous_turn_id, int(untraced)),
+            (
+                parents[current_turn_id],
+                current_turn_id,
+                conversation_id,
+                previous_turn_id,
+                int(untraced),
+            ),
         ).fetchone()
         if row is None:
             return None

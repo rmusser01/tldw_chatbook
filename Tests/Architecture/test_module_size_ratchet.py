@@ -1708,7 +1708,10 @@ _BUDGETS: dict[str, int] = {
     # 7109 -> 7135 (+26), exact measurement. The planner asks
     # console_trace_redispatch.py whether a Retry removes only its turn's rows,
     # and lets an unchanged Retry over provider continuations append nothing.
-    "tldw_chatbook/Chat/console_trace_service.py": 7135,
+    # 2026-11-30, TASK-33621.212 (same rule): 7135 -> 7150 (+15), exact
+    # measurement. The failed-turn proof reads the current user's history
+    # parent (console_trace_rewritten_tail.history_parents).
+    "tldw_chatbook/Chat/console_trace_service.py": 7150,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and

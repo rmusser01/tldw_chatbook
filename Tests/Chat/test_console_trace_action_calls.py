@@ -4481,3 +4481,53 @@ def test_a_re_recorded_turn_carries_only_its_untraced_replies():
     assert not carries("unknown", "user")
     assert not carries("unknown", "lost")
     database.close()
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("kind", "shape", "plain_path"),
+    [
+        ("outage", "agents_md", False),
+        ("tool", "bare", False),
+        ("tool", "agents_md", False),
+        ("capture_off_retry", "mixins", True),
+        ("capture_off_retry", "agents_md", False),
+    ],
+    ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
+)
+async def test_the_message_after_a_failed_turn_in_a_chat_whose_prompt_hook_prints_context(
+    tmp_path, monkeypatch, kind, shape, plain_path
+):
+    """The hook's SYSTEM row stands between the failed reply and the next
+    message; the failed-turn proofs pass over it, as the history proof does
+    (owner approval 2026-11-29), and the next messages are captured
+    (TASK-33621.212). A Capture Off Retry that answered the turn is the
+    re-record rule's (amendment 2026-11-30)."""
+    from Tests.Chat.test_console_failed_call_retry_ownership import (
+        _NATIVE_TOOL_CALL,
+    )
+    from Tests.Chat.test_console_hook_context_trace_capture import ContextHooks
+
+    replies = []
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+        replies=replies,
+    ) as app:
+        app.controller._ensure_run_hooks = ContextHooks()
+        await _send(app, "Hello")
+        if kind == "tool":
+            replies.append(_NATIVE_TOOL_CALL)
+        replies.append(_unauthorized())
+        await app.controller.submit_draft("And now?", session_id=app.session.id)
+        assert _last(app, "assistant").status == "failed"
+        if kind == "capture_off_retry":
+            _one_time_capture(app, False)
+            assert (await _retry_reply(app)).accepted
+        app.reservation_errors.clear()
+
+        await _two_captured(app)
