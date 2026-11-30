@@ -153,8 +153,11 @@ def test_production_session_hands_the_bootstrap_directory_to_the_model_process(
 
 
 class _Lease:
-    def __init__(self, path: Path) -> None:
+    def __init__(
+        self, path: Path, model_id: str = "mlx-community/pinned-model"
+    ) -> None:
         self.path = path
+        self.model_id = model_id
         self.closed = 0
 
     def close(self) -> None:
@@ -215,7 +218,10 @@ async def test_parent_sends_its_leased_directory_and_releases_after_the_child_ex
             owner.enter(_bootstrap(), preflight=_ready, current=lambda: True), 8
         )
         assert asked == [("parakeet-mlx", None)]
-        assert f"stt_model_dir={lease.path}" in marker.read_text().splitlines()
+        received = marker.read_text().splitlines()
+        assert f"stt_model_dir={lease.path}" in received
+        # The label names the files the child loads (bootstrap had None).
+        assert f"stt_model={lease.model_id}" in received
         assert lease.closed == 0
         evidence = await asyncio.wait_for(owner.close(), 10)
         assert evidence.child_exited and evidence.tree_absent

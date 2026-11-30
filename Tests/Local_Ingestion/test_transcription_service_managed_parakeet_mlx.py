@@ -156,6 +156,7 @@ def _install_fake_library(monkeypatch: pytest.MonkeyPatch) -> None:
     mlx.__path__ = []
     core = ModuleType("mlx.core")
     core.float32, core.float16, core.bfloat16 = "float32", "float16", "bfloat16"
+    core.eval = lambda *_trees: None
     utils = ModuleType("mlx.utils")
     utils.tree_flatten = lambda tree: list(tree.items())
     utils.tree_unflatten = lambda items: dict(items)
@@ -536,4 +537,254 @@ def test_the_facade_forwards_a_parent_supplied_directory(
         boundary.assert_loaded_from(transcriber.model, installed)
     finally:
         facade.cleanup()
+    assert hub.calls == []
+
+
+# ---------------------------------------------------------------------------
+# Lease release at the ownership boundaries (review I1, M1, M4).
+# ---------------------------------------------------------------------------
+
+
+def _storage_baseline():
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+
+    with storage._lock:
+        return set(storage._raw_operations), set(storage._live_leases)
+
+
+def test_a_failed_load_releases_its_new_lease_and_keeps_the_resident_one(
+    boundary, store, hub, backend, tmp_path, monkeypatch
+) -> None:
+    pins = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL, SMALL_MODEL)
+    for pin in pins.values():
+        _install(store, tmp_path, pin, boundary.payloads)
+    resident = _drive("stream", backend, DEFAULT_MODEL, tmp_path)
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("corrupt config")
+
+    monkeypatch.setattr(sys.modules["parakeet_mlx.utils"], "from_config", broken)
+    with pytest.raises(RuntimeError, match="corrupt config") as caught:
+        backend._load_parakeet_mlx(SMALL_MODEL, boundary.bfloat16())
+
+    # ``caught`` keeps the failed frame (and any lease it forgot) alive, so
+    # only an explicit release, not the finalizer, can free the new lease.
+    released = _exclusive(store, pins[SMALL_MODEL])
+    released.acquire()
+    released.release()
+    assert caught.value.__traceback__ is not None
+    with pytest.raises(ArtifactLeaseTimeoutError):
+        _exclusive(store, pins[DEFAULT_MODEL]).acquire()
+    assert backend._parakeet_mlx_model is resident
+
+
+def test_a_busy_installed_pin_fails_plainly_and_never_downloads(
+    boundary, store, hub, backend, tmp_path, monkeypatch
+) -> None:
+    """An installed pin never falls back to the hub when its lease is refused."""
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    root = store.artifacts_path.parent
+    monkeypatch.setattr(
+        speech,
+        "ModelArtifactService",
+        lambda _root: ModelArtifactService(root, lease_timeout_seconds=0.05),
+    )
+    deleting = _exclusive(store, pin)
+    deleting.acquire()
+    try:
+        with pytest.raises(ts.TranscriptionError, match="speech model is busy"):
+            backend._transcribe_buffer_with_parakeet_mlx(
+                b"\x00\x00" * 8000, 16000, 1, 2, DEFAULT_MODEL, "en"
+            )
+    finally:
+        deleting.release()
+
+    assert hub.calls == []
+    assert backend._parakeet_mlx_lease is None
+
+
+def test_a_dropped_backend_returns_its_lease_and_store_operation(
+    boundary, store, hub, tmp_path, monkeypatch
+) -> None:
+    import gc
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    monkeypatch.setattr(ts, "get_cli_setting", lambda _key, default=None: default)
+    monkeypatch.setattr(ts, "PARAKEET_MLX_AVAILABLE", True)
+    baseline = _storage_baseline()
+    dropped = ts._LegacyTranscriptionBackend()
+    _drive("stream", dropped, DEFAULT_MODEL, tmp_path)
+    assert _storage_baseline() != baseline
+
+    del dropped
+    gc.collect()
+
+    assert _storage_baseline() == baseline
+    probe = _exclusive(store, pin)
+    probe.acquire()
+    probe.release()
+
+
+def test_backup_pause_drops_resident_models_and_refuses_loads_until_resume(
+    boundary, store, hub, backend, tmp_path, monkeypatch
+) -> None:
+    import asyncio
+    import time
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    participant = speech.resident_speech_models
+    baseline = _storage_baseline()
+    _drive("stream", backend, DEFAULT_MODEL, tmp_path)
+
+    participant._maintenance_close_admission()
+    try:
+        assert asyncio.run(participant._maintenance_drain(time.monotonic() + 5))
+        assert _storage_baseline() == baseline
+        assert backend._parakeet_mlx_model is None
+        with pytest.raises(ts.TranscriptionError, match="speech model is busy"):
+            backend._transcribe_buffer_with_parakeet_mlx(
+                b"\x00\x00" * 8000, 16000, 1, 2, DEFAULT_MODEL, "en"
+            )
+    finally:
+        participant._maintenance_resume()
+
+    _drive("stream", backend, DEFAULT_MODEL, tmp_path)
+    with pytest.raises(ArtifactLeaseTimeoutError):
+        _exclusive(store, pin).acquire()
+    assert hub.calls == []
+
+
+class _Recorder:
+    """The microphone; never opens a device."""
+
+    sample_rate = 16000
+    channels = 1
+
+    def __init__(self) -> None:
+        self.is_recording = False
+
+    def start_recording(self, callback) -> bool:
+        self.is_recording = True
+        return True
+
+    def stop_recording(self) -> bytes:
+        self.is_recording = False
+        return b""
+
+
+def _console_press(monkeypatch):
+    """A real Console controller over the real dictation service and facade.
+
+    Only the microphone is fake. Returns the controller, its events, and a
+    function that waits for preparation to end.
+    """
+
+    import time
+
+    from tldw_chatbook.Audio import dictation_service_lazy
+    from tldw_chatbook.Chat import console_voice_input as cvi
+
+    monkeypatch.setattr(ts, "get_cli_setting", lambda _key, default=None: default)
+    monkeypatch.setattr(ts, "PARAKEET_MLX_AVAILABLE", True)
+
+    def settings(section, key=None, default=None):
+        if key is not None and not isinstance(key, str):
+            default = key
+        return default
+
+    # The per-test profile refuses guarded config reads; use the defaults.
+    monkeypatch.setattr(dictation_service_lazy, "get_cli_setting", settings)
+    monkeypatch.setattr(cvi, "get_cli_setting", settings)
+    monkeypatch.setattr(cvi, "probe", lambda: cvi.Availability(ok=True))
+    monkeypatch.setattr(
+        cvi,
+        "resolve",
+        lambda: cvi.EffectiveConfig(
+            provider="parakeet-mlx",
+            model=DEFAULT_MODEL,
+            language="en",
+            configured_provider="parakeet-mlx",
+            was_overridden=False,
+        ),
+    )
+    monkeypatch.setattr(cvi, "warm_before_capture_enabled", lambda: True)
+
+    def build(**kwargs):
+        service = dictation_service_lazy.LazyLiveDictationService(**kwargs)
+        service._audio_service = _Recorder()
+        service._transcription_service = ts.TranscriptionService(
+            parakeet_source_service=SimpleNamespace()
+        )
+        return service
+
+    events: list = []
+    controller = cvi.ConsoleVoiceInputController(
+        emit=events.append, spawn=lambda thunk: thunk(), service_factory=build
+    )
+
+    def settle() -> None:
+        # Preparation (the warm-up load) runs on its own daemon thread.
+        deadline = time.monotonic() + 30
+        while controller.state == cvi.STATE_PREPARING and time.monotonic() < deadline:
+            time.sleep(0.02)
+
+    return cvi, controller, events, settle
+
+
+def test_a_console_dictation_press_releases_the_managed_lease_when_it_stops(
+    boundary, store, hub, tmp_path, monkeypatch
+) -> None:
+    """Real controller, dictation service and transcriber; only the mic is fake."""
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    cvi, controller, events, settle = _console_press(monkeypatch)
+    baseline = _storage_baseline()
+
+    controller.start()
+    settle()
+    assert controller.state == cvi.STATE_LISTENING, events
+    with pytest.raises(ArtifactLeaseTimeoutError):
+        _exclusive(store, pin).acquire()
+
+    controller.stop()
+
+    assert controller.state == cvi.STATE_IDLE, events
+    assert controller.maintenance_ready
+    assert _storage_baseline() == baseline
+    released = _exclusive(store, pin)
+    released.acquire()
+    released.release()
+    assert hub.calls == []
+
+
+def test_a_console_press_on_a_busy_installed_pin_says_so_and_never_downloads(
+    boundary, store, hub, tmp_path, monkeypatch
+) -> None:
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    root = store.artifacts_path.parent
+    monkeypatch.setattr(
+        speech,
+        "ModelArtifactService",
+        lambda _root: ModelArtifactService(root, lease_timeout_seconds=0.05),
+    )
+    cvi, controller, events, settle = _console_press(monkeypatch)
+    deleting = _exclusive(store, pin)
+    deleting.acquire()
+    try:
+        controller.start()
+        settle()
+    finally:
+        deleting.release()
+
+    failures = [event for event in events if isinstance(event, cvi.VoiceFailed)]
+    assert [(event.reason, event.remedy) for event in failures] == [
+        (speech.MANAGED_SPEECH_MODEL_BUSY, "Nothing was recorded.")
+    ]
+    assert controller.state == cvi.STATE_IDLE
     assert hub.calls == []

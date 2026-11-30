@@ -31,9 +31,14 @@ Mac it also offers the dictation models for the `parakeet-mlx` speech provider:
 the smaller `mlx-community/parakeet-tdt_ctc-110m` (437.4 MiB), both CC-BY-4.0
 MLX conversions of NVIDIA's Parakeet models. Once one is installed, dictation
 with that model name loads it from this computer without contacting Hugging
-Face, and the model cannot be deleted while it is loaded. A `parakeet-mlx`
-model name that is not installed here, including any name not on this list,
-is still downloaded by the library itself the first time you dictate.
+Face. While a dictation is preparing, recording or transcribing, the model is
+in use and **Delete…** is refused; it is released when that dictation stops
+or is cancelled. If you dictate while the model is being deleted or checked,
+or during a backup or restore, dictation says "The speech model is busy (being
+deleted or checked). Try again in a moment." instead of downloading it again.
+A `parakeet-mlx` model name that is not installed here, including any name
+not on this list, is still downloaded by the library itself the first time
+you dictate.
 
 ## Getting there
 

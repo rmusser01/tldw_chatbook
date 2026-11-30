@@ -362,3 +362,56 @@ async def test_fixture_install_is_found_by_the_managed_speech_resolver(
         speech.active_managed_speech_dir("parakeet-mlx", _SMALL_MODEL, service=core)
         is None
     )
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_a_tampered_pin_file_is_refused_and_never_resolves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One flipped byte in the served weights: no install, nothing resolves."""
+
+    from tldw_chatbook.Model_Artifacts.acquisition import ArtifactAcquisitionService
+    from tldw_chatbook.Model_Artifacts.service import ArtifactError
+
+    payloads = {
+        "config.json": b'{"target": "tiny"}',
+        "model.safetensors": b"tiny-safetensors-bytes",
+    }
+    pin = _tiny_pin(monkeypatch, _DEFAULT_MODEL, payloads)
+    reference = speech.speech_model_reference(pin)
+    tampered = bytearray(payloads["model.safetensors"])
+    tampered[0] ^= 0x01
+
+    with FixtureArtifactServer() as srv:
+        monkeypatch.setattr(
+            speech,
+            "_source_url",
+            lambda repository, revision, filename: srv.url(f"/{filename}"),
+        )
+        srv.serve("/config.json", payloads["config.json"], etag='"c"')
+        srv.serve("/model.safetensors", bytes(tampered), etag='"m"')
+        core = ModelArtifactService(tmp_path / "managed")
+        acquisition = ArtifactAcquisitionService(
+            core,
+            free_bytes_probe=lambda _path: 10**12,
+            trusted_origins=_trusted(srv),
+        )
+        report = await acquisition.preflight(
+            reference,
+            speech.SpeechModelCatalog(),
+            sources=speech.speech_model_source_map(),
+        )
+        with pytest.raises(ArtifactError):
+            await acquisition.provision(
+                reference,
+                report.grant(),
+                speech.SpeechModelCatalog(),
+                sources=speech.speech_model_source_map(),
+            )
+
+    assert (
+        speech.active_managed_speech_dir("parakeet-mlx", _DEFAULT_MODEL, service=core)
+        is None
+    )
+    assert not core.artifact_path(reference).exists()
