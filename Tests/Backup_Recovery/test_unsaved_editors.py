@@ -1536,8 +1536,44 @@ async def test_a_settings_form_nothing_stages_counts_until_it_is_saved(request):
 
 @pytest.mark.asyncio
 @private_profile_test
+async def test_a_saved_dreams_region_shows_what_was_stored(request):
+    """The check folds spaces, composes letters and drops invisible characters;
+    the typed text is not what was saved."""
+    host = _settings_host()
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "dreams")
+        region = screen.query_one("#settings-dreams-region", Input)
+        for typed, stored in (
+            ("S\u00e3o  Paulo", "S\u00e3o Paulo"),
+            ("Cafe\u0301", "Caf\u00e9"),
+            ("North\u200bcoast", "Northcoast"),
+            ("Lon\u00addon", "London"),
+        ):
+            region.value = typed
+            await pilot.pause()
+            await region.action_submit()
+            await pilot.pause()
+            await _settle(pilot)
+            assert screen._settings_dreams_result == "Region saved.", typed
+            assert region.value == stored, typed
+            assert _checked(screen) == (), typed
+        # Enter on a stored region typed another way changes nothing on disk.
+        region.value = "Lon\u00addon"
+        await pilot.pause()
+        await region.action_submit()
+        await pilot.pause()
+        await _settle(pilot)
+        assert region.value == "London"
+        assert _checked(screen) == ()
+
+
+@pytest.mark.asyncio
+@private_profile_test
 async def test_console_capture_choices_count_until_applied(request):
     """Exchange capture waits for its own Apply; no draft holds a choice."""
+    from textual.widgets import Button
+
     host = _settings_host()
     async with host.run_test(size=(120, 35)) as pilot:
         screen = await _open_settings(host, pilot)
@@ -1548,6 +1584,13 @@ async def test_console_capture_choices_count_until_applied(request):
         assert _checked(screen) == _UNSAVED
         box.value = not box.value
         await pilot.pause()
+        assert _checked(screen) == ()
+        box.value = not box.value
+        await pilot.pause()
+        screen.query_one("#settings-console-exchange-capture-apply", Button).press()
+        await pilot.pause()
+        await _settle(pilot)
+        assert screen._console_capture_policy.pii_redaction_enabled is box.value
         assert _checked(screen) == ()
 
 
@@ -1976,6 +2019,31 @@ async def test_splash_fields_count_until_enter_saves_them(request, monkeypatch):
 
 
 @pytest.mark.asyncio
+@private_profile_test
+async def test_a_whole_number_splash_duration_is_clean(request, monkeypatch):
+    """``duration = 3`` in config.toml: Enter on the field shows 3.0 for it."""
+    from tldw_chatbook.Widgets import settings_splash_screen_viewer as module
+
+    monkeypatch.setattr(
+        module,
+        "get_cli_setting",
+        lambda _section, key, default: 3 if key == "duration" else default,
+    )
+    viewer = module.SettingsSplashScreenViewer()
+    async with _panel_host(viewer).run_test(size=(160, 50)) as pilot:
+        await pilot.pause(0.2)
+        duration = viewer.query_one("#settings-splash-duration", Input)
+        assert duration.value == "3"
+        assert viewer.has_unsaved_editor_state() is False
+        for _ in range(2):
+            await duration.action_submit()
+            await pilot.pause()
+            assert viewer.has_unsaved_editor_state() is False
+        duration.value = "4"
+        assert viewer.has_unsaved_editor_state() is True
+
+
+@pytest.mark.asyncio
 async def test_project_index_choices_count_until_applied():
     from textual.widgets import Input
 
@@ -2092,10 +2160,18 @@ _SETTINGS_INSTANT = (
     "settings-splash-show-progress",
     "settings-splash-skip-on-keypress",
     "settings-dreams-provider",
-    "mcp-*",
-    # Network keeps a CA path only with Custom CA chosen (ADR-303 value compare).
-    "settings-network-ca-path",
+    "mcp-builtin-*",
 )
+
+#: Controls outside the drafts with a save of their own: Enter (None) or a button.
+_SETTINGS_OWN_SAVE = {
+    "settings-dreams-model": None,
+    "settings-dreams-region": None,
+    "settings-session-summary-duration": None,
+    "settings-splash-duration": None,
+    "settings-splash-animation-speed": None,
+    "mcp-tools-workspace-root": "#mcp-tools-workspace-save",
+}
 
 
 def _other_value(control):
@@ -2119,14 +2195,16 @@ def _other_value(control):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group", range(6))
 @private_profile_test
-async def test_no_edited_settings_control_reads_clean(request, group):
+async def test_no_edited_settings_control_reads_clean(request, group, tmp_path):
     """Every enabled control in every pane: its edit is never clean before its
-    handler runs, nor after, unless it is one that writes at once. A control
+    handler runs, nor after, unless it is one that writes at once; one that
+    writes at once, or by a button or Enter of its own, ends clean. A control
     matched by a staged row that nothing stages fails here."""
     from fnmatch import fnmatchcase
 
-    from textual.widgets import SelectionList, TextArea
+    from textual.widgets import Button, SelectionList, TextArea
 
+    from Tests.UI.test_settings_category_sweep import _wait_for
     from tldw_chatbook.state.settings_config_models import SettingsCategoryId
     from tldw_chatbook.UI.Settings_Modules.unsaved_state import EDITABLE, PANES
 
@@ -2185,6 +2263,8 @@ async def test_no_edited_settings_control_reads_clean(request, group):
                     break
                 control = found.first()
                 value = _other_value(control)
+                if name == "mcp-tools-workspace-root":
+                    value = str(tmp_path)  # its save refuses a folder that is not there
                 if value is None:
                     continue
                 shown = control.text if isinstance(control, TextArea) else control.value
@@ -2193,10 +2273,21 @@ async def test_no_edited_settings_control_reads_clean(request, group):
                     failures.append(f"{category}: {name} before its handler")
                 await pilot.pause()
                 instant = any(fnmatchcase(name, p) for p in _SETTINGS_INSTANT)
-                if not instant and clean():
+                # Network keeps a CA path only with Custom CA chosen.
+                if not instant and clean() and name != "settings-network-ca-path":
                     failures.append(f"{category}: {name} after its handler")
                 if host.screen is not screen:  # a dialog the choice opened
                     await host.pop_screen()
+                if name in _SETTINGS_OWN_SAVE:
+                    if _SETTINGS_OWN_SAVE[name]:
+                        screen.query_one(_SETTINGS_OWN_SAVE[name], Button).press()
+                    else:
+                        await control.action_submit()
+                    await pilot.pause()
+                    await _settle(pilot)
+                if instant or name in _SETTINGS_OWN_SAVE:
+                    if not await _wait_for(pilot, clean):
+                        failures.append(f"{category}: {name} saved: {answer()!r}")
                 if control.is_attached:
                     write(control, shown)  # typed back is no edit either
                 await pilot.pause()

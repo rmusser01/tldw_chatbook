@@ -32097,6 +32097,7 @@ class SettingsScreen(BaseAppScreen):
 
     async def _persist_dreams_field(self, key: str, value: str) -> None:
         """Save or clear one free-text [dreams] key (model/region)."""
+        typed = value
         if key == "region" and value:
             try:
                 # Review of #2921, item 8: the region is embedded in the
@@ -32120,6 +32121,7 @@ class SettingsScreen(BaseAppScreen):
         # string it can use (review of #2921, round 4, C5).
         stored = dreams_setting(key)
         if isinstance(stored, str) and value == stored.strip():
+            self._show_stored_dreams_text(key, typed, value)
             return
         if stored is None and not value:
             return
@@ -32141,9 +32143,7 @@ class SettingsScreen(BaseAppScreen):
             return
         label = key.capitalize()
         if mutation.fully_applied:
-            from ..Settings_Modules.unsaved_state import note_saved
-
-            note_saved(self, f"settings-dreams-{key}", value)
+            self._show_stored_dreams_text(key, typed, value)
             self._settings_dreams_result = (
                 f"{label} saved." if value else f"{label} cleared."
             )
@@ -32160,6 +32160,15 @@ class SettingsScreen(BaseAppScreen):
         self._set_static_text(
             "#settings-dreams-result", self._settings_dreams_result
         )
+
+    def _show_stored_dreams_text(self, key: str, typed: str, stored: str) -> None:
+        """Put the stored text in its field, unless more was typed since."""
+        from ..Settings_Modules.unsaved_state import note_saved
+
+        for field in self.query(f"#settings-dreams-{key}").results(Input):
+            if field.value.strip() == typed:
+                field.value = stored
+        note_saved(self, f"settings-dreams-{key}", stored)
 
     @on(Button.Pressed, "#settings-dreams-topic-add")
     def handle_dreams_topic_add(self, event: Button.Pressed) -> None:

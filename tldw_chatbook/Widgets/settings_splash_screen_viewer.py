@@ -275,6 +275,7 @@ class SettingsSplashScreenViewer(Vertical):
             return False
         self._sync_control_value(key, value)
         if self._config.get(key) == value:
+            self._config[key] = value  # 3 in config.toml shows as 3.0 now
             return False
         self._pending_values[key] = value
         self._status_revision += 1
