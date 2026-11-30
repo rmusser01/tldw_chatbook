@@ -209,4 +209,8 @@ that exact callback reproduced the assertion when it ran after the test
 moved to Items. The test now waits for the editor to arm and gain focus
 before moving to Items. The same controlled run passed with the original
 readiness deadline and round-trip assertions.
+
+The required smoke run on `7d79908e03` also caught the census floor still
+at 2,988 after the ten source-return cases were added. The floor is now
+the measured 2,998 entries, so removing an older entry fails the guard.
 <!-- SECTION:NOTES:END -->
