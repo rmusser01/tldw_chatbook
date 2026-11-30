@@ -1040,3 +1040,56 @@ async def test_a_sends_lock_is_held_between_its_commit_and_its_owner(
     assert result.accepted, result.visible_copy
     assert row(console.db, reply)["content"] == REPLY
     assert checkpoints(console.db) == [] and lock_files(console.db) == []
+
+
+# -- rebase onto #3717 (2026-11-30): one reason per card -----------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["accepted", "dispatch_started"])
+async def test_a_changed_reply_another_window_writes_shows_only_that_reason(
+    tmp_path, databases, monkeypatch, phase
+) -> None:
+    """Unrebuildable and still being written: the card gives one reason.
+
+    For an ``accepted`` reply #3717's offer replaced this window's "still being
+    written" reason on Retry response with its own rebuild reason, so the card
+    gave two different reasons. Once dispatch started, Retry anyway is the
+    lock's alone.
+    """
+    from Tests.Chat.test_console_pending_reply_checkpoint import change_the_request
+
+    console = window(tmp_path, databases)
+    _user_id, reply_id = await first_turn(console)
+    change_the_request(console, monkeypatch, "world_info")
+    if phase == "accepted":
+        reached, release = hold_before_the_swap(console)
+        task = asyncio.create_task(console.controller.regenerate_message(reply_id))
+        await asyncio.wait_for(reached.wait(), 10)
+        [(reply, *_rest)] = checkpoints(console.db)
+        label = "Retry response"
+    else:
+        task, reply = await start_hanging(
+            console, lambda: console.controller.regenerate_message(reply_id)
+        )
+        release = None
+        label = "Retry anyway"
+
+    other = await relaunch(second_window(console, databases), conversation_of(console))
+    shown = other.store.dispatch_recovery_for_presentation(other.session_id)
+
+    assert shown is not None and shown.assistant_message_id == reply
+    assert shown.visible_copy == STILL_WRITING
+    assert [(a.label, a.enabled, a.disabled_reason) for a in shown.actions] == [
+        (label, False, STILL_WRITING),
+        ("Discard", False, STILL_WRITING),
+    ]
+    retried = await other.controller.retry_dispatch_recovery(other.session_id)
+    discarded = await other.controller.discard_dispatch_recovery(other.session_id)
+    assert (retried.accepted, retried.visible_copy) == (False, STILL_WRITING)
+    assert (discarded.accepted, discarded.visible_copy) == (False, STILL_WRITING)
+    assert other.gateway.calls == 0
+    if release is not None:
+        release.set()
+    assert (await finish(console, task)).accepted
+    assert row(console.db, reply)["content"] == REPLY

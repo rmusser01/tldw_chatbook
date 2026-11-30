@@ -24890,6 +24890,7 @@ class ConsoleChatController:
         compaction_ask_bypassed: bool = False,
         wake_authorization: AgentWakeAuthorization | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
+        pending_source_messages: tuple[dict[str, Any], ...] | None = None,
     ) -> ConsoleSubmitResult:
         from .console_reasoning_prefill_controller import stream_assistant_response
 
@@ -24926,6 +24927,7 @@ class ConsoleChatController:
             compaction_ask_bypassed=compaction_ask_bypassed,
             wake_authorization=wake_authorization,
             chat_start_authorization=chat_start_authorization,
+            pending_source_messages=pending_source_messages,
         )
 
     async def _stream_assistant_response_inner(
@@ -24963,6 +24965,7 @@ class ConsoleChatController:
         compaction_ask_bypassed: bool = False,
         wake_authorization: AgentWakeAuthorization | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
+        pending_source_messages: tuple[dict[str, Any], ...] | None = None,
     ) -> ConsoleSubmitResult:
         try:
             owner_id = self.store.session_id_for_message(assistant_message_id)
@@ -25084,6 +25087,8 @@ class ConsoleChatController:
                         self, owner_id, assistant_message_id, preparation_id,
                         route=route, prefill=prefill, turn_context=turn_context,
                         prefill_from_one_shot=prefill_from_one_shot, attempt_id=attempt_id,
+                        skill_bindings=skill_bindings, sent_messages=provider_messages,
+                        source_messages=pending_source_messages,
                     )
                 saved = await self.prompt_mixin_service().accept_attempt(
                     owner_id,
