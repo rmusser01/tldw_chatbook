@@ -21,7 +21,11 @@ resend from the chat history before the reply, as it rebuilds a normal send.
 It cannot rebuild a Continue (its request runs through the selected message
 and adds a continuation instruction) or a pinned prefill, so those checkpoints
 are marked can't-be-rebuilt with the existing flag: Retry is disabled for the
-existing reason and Discard is offered. Wake and goal rows
+existing reason and Discard is offered. Nor, by the rule a normal send follows
+(``send_reconstructability``, TASK-33621.70), can it rebuild a Regenerate or an
+Edit & resend whose request the action changed on the way: prompt mix-ins, a
+bound skill, or rows the saved history does not hold (chat dictionaries, world
+info). Those are marked the same way. Wake and goal rows
 (``save_pending_reply``) have no user row to anchor a checkpoint and run under
 the automatic-work budget, so they stay checkpoint-free and inert.
 """
@@ -29,7 +33,7 @@ the automatic-work budget, so they stay checkpoint-free and inert.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 from uuid import uuid4
 
@@ -52,12 +56,30 @@ def pending_reply_checkpoint(
     prefill_from_one_shot: bool,
     turn_context: Any,
     attempt_id: str,
+    skill_bindings: Sequence[object] = (),
+    sent_messages: Sequence[Mapping[str, object]] | None = None,
+    source_messages: Sequence[Mapping[str, object]] | None = None,
 ) -> ConsolePendingReplyCheckpoint | None:
     """Return the checkpoint a reply row saved now is written with, or ``None``.
 
     A temporary chat has no durable checkpoint, and a reply whose mix-in
     attempt id is not the turn's Library attempt id cannot satisfy the
     checkpoint's identity, so both keep dev's checkpoint-free row.
+
+    Args:
+        controller: The Console controller saving the reply row.
+        owner_id: The reply's session.
+        route: The action's request route.
+        prefill: A pinned prefill the request carries, if any.
+        prefill_from_one_shot: Whether a one-shot prefill was used.
+        turn_context: The turn's frozen execution context.
+        attempt_id: The mix-in attempt id the row is saved under.
+        skill_bindings: Skills bound to the request.
+        sent_messages: The request rows as they go to the provider.
+        source_messages: The saved rows the action read them from, before any
+            per-send transform (``console_action_capture.saved_rows``): the
+            rows a Retry rebuilds from. ``None`` when no action said, which
+            is never counted as rebuildable.
     """
     authority = getattr(turn_context, "library_authority", None)
     destination = getattr(turn_context, "resolved_destination", None)
@@ -68,6 +90,13 @@ def pending_reply_checkpoint(
         or attempt_id != authority.attempt_id
     ):
         return None
+    mixins = getattr(getattr(turn_context, "prompt_mixins", None), "items", ())
+    rebuilds_exactly = (
+        source_messages is not None
+        and not skill_bindings
+        and not mixins
+        and list(sent_messages or ()) == list(source_messages)
+    )
     preparation_id = str(uuid4())
     return ConsolePendingReplyCheckpoint(
         preparation_id=preparation_id,
@@ -76,7 +105,7 @@ def pending_reply_checkpoint(
         resolved_destination=destination,
         reconstructability=ConsoleDispatchReconstructability(
             attachments_reconstructable=True,
-            evidence_reconstructable=True,
+            evidence_reconstructable=rebuilds_exactly,
             prefill_reconstructable=(
                 prefill is None
                 and not prefill_from_one_shot

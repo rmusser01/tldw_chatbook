@@ -467,6 +467,9 @@ async def stream_action(
     from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 
     session_id = stream["turn_context"].session_id
+    # TASK-33621.195: a reply row this action saves gets a dispatch checkpoint;
+    # these are the rows a Retry of it rebuilds from, on either capture path.
+    stream["pending_source_messages"] = tuple(trace_source_messages)
     mode, snapshot = capture
     if mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
         return await _stream_uncaptured(controller, stream, snapshot)

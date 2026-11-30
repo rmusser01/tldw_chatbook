@@ -205,7 +205,13 @@ def current_offer(
         rebuilds the request exactly; the same object when that is what it
         already offers.
     """
-    if recovery.in_flight or recovery.checkpoint is None:
+    if (
+        recovery.in_flight
+        or recovery.checkpoint is None
+        # TASK-33621.195: another window is writing this reply. Its card
+        # disables every action with that one reason until the writer lets go.
+        or getattr(recovery, "held_elsewhere", False)
+    ):
         return recovery
     if resumes_exactly(store, recovery):
         held = store.holds_accepted_request(recovery.preparation_id)
