@@ -707,7 +707,6 @@ async def stream_assistant_response(
     compaction_ask_bypassed: bool = False,
     wake_authorization: AgentWakeAuthorization | None = None,
     chat_start_authorization: AgentChatStartAuthorization | None = None,
-    pending_source_messages: tuple[dict[str, Any], ...] | None = None,
 ) -> ConsoleSubmitResult:
     from .console_chat_controller import ConsoleSubmitResult
     from tldw_chatbook.Agents.automatic_work_runtime import manual_work_scope
@@ -829,7 +828,6 @@ async def stream_assistant_response(
                 mixin_replaces_attempt_id=mixin_replaces_attempt_id,
                 mixin_observation_revision=mixin_observation_revision,
                 compaction_ask_bypassed=compaction_ask_bypassed,
-                pending_source_messages=pending_source_messages,
             )
             try:
                 message_status = self.store.get_message(assistant_message_id).status

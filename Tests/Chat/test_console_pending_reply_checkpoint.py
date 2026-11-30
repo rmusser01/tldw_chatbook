@@ -260,24 +260,55 @@ async def test_a_provider_failure_settles_the_checkpoint_and_frees_the_lock(
 # -- after a crash: Retry, exactly once ---------------------------------------
 
 
+def capture_actions(console, monkeypatch) -> list[int]:
+    """Make Regenerate and Edit & resend freeze Capture On, as a captured chat does.
+
+    Returns the list each captured request freeze appends to.
+    """
+    from tldw_chatbook.Chat import console_action_capture
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleTraceCaptureMode
+
+    monkeypatch.setattr(
+        console_action_capture,
+        "_capture_mode",
+        lambda controller, session_id: (
+            ConsoleTraceCaptureMode.CAPTURE_ON,
+            controller.capture_policy_snapshot(session_id),
+        ),
+    )
+    frozen: list[int] = []
+    freeze = console_action_capture._freeze_request
+
+    def counted(*args, **kwargs):
+        frozen.append(1)
+        return freeze(*args, **kwargs)
+
+    monkeypatch.setattr(console_action_capture, "_freeze_request", counted)
+    return frozen
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize("capture", ["off", "on"])
 @pytest.mark.parametrize("route", ["regenerate", "edit"])
 async def test_a_crashed_reply_reopens_with_retry_and_one_retry_sends_once(
-    tmp_path, databases, route
+    tmp_path, databases, monkeypatch, route, capture
 ) -> None:
     """AC#1/#5: crash mid-reply, relaunch, Retry anyway sends exactly once.
 
     Red on dev: the reply reopens as the inert checkpoint-free owner
-    (REMOTE_ACCEPTED, no actions) and Retry is refused.
+    (REMOTE_ACCEPTED, no actions) and Retry is refused. ``capture="on"`` runs
+    the action down the captured path, which freezes its own request.
     """
     console = window(tmp_path, databases)
     user_id, reply_id = await first_turn(console)
+    frozen = capture_actions(console, monkeypatch) if capture == "on" else []
     action = (
         (lambda: console.controller.regenerate_message(reply_id))
         if route == "regenerate"
         else (lambda: console.controller.edit_and_resend_message(user_id, "edited"))
     )
     task, stale = await start_hanging(console, action)
+    assert len(frozen) == (1 if capture == "on" else 0)  # the path it took
     db = crash_copy(console, tmp_path, "crashed", databases)
     await finish(console, task)
 
@@ -681,3 +712,214 @@ def test_a_reply_with_mixins_is_never_rebuildable_even_when_its_rows_match() -> 
 
     assert rebuildable(()) is True
     assert rebuildable(("a-mixin",)) is False
+
+
+# -- delta review of the #3717 composition (2026-11-30) --------------------------
+
+
+async def crash_and_reopen(console, tmp_path, databases, action):
+    """Run ``action`` to its provider call, crash, relaunch; return the window."""
+    task, stale = await start_hanging(console, action)
+    [(_a, _s, _u, _o, _r, rebuild)] = checkpoints(console.db)
+    db = crash_copy(console, tmp_path, "crashed", databases)
+    await finish(console, task)
+    restored = await relaunch(db, conversation_of(console))
+    return restored, stale, json.loads(rebuild)
+
+
+@pytest.mark.asyncio
+async def test_an_edit_in_a_greeted_chat_reopens_discard_only(tmp_path, databases) -> None:
+    """Edit & resend builds its own system rows, without the chat's greeting note.
+
+    A Retry rebuilds from the chat's history, which says the assistant already
+    opened the chat, so it would send a different request. Red when the
+    checkpoint compared the action's request with the action's own saved rows:
+    Retry was offered and sent the extra system row.
+    """
+    console = window(tmp_path, databases)
+    console.store.append_message(
+        console.session_id, role=ASSISTANT, content="Greetings, traveler.", persist=True
+    )
+    result = await console.controller.submit_draft("first question")
+    assert result.accepted, result.visible_copy
+    user_id = next(r.id for r in _path(console) if r.role is USER)
+
+    restored, _stale, flags = await crash_and_reopen(
+        console,
+        tmp_path,
+        databases,
+        lambda: console.controller.edit_and_resend_message(user_id, "edited"),
+    )
+
+    assert flags["evidence_reconstructable"] is False
+    recovery = restored.store.dispatch_recovery_for_presentation(restored.session_id)
+    assert actions(recovery) == [
+        ("Retry anyway", False, CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON),
+        ("Discard", True, ""),
+    ]
+    retried = await restored.controller.retry_dispatch_recovery(restored.session_id)
+    assert (retried.accepted, retried.visible_copy) == (
+        False,
+        CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
+    )
+    assert restored.gateway.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_a_regenerate_in_a_greeted_chat_still_retries_exactly(
+    tmp_path, databases
+) -> None:
+    """A Regenerate reads the same history a Retry rebuilds, greeting included."""
+    console = window(tmp_path, databases)
+    console.store.append_message(
+        console.session_id, role=ASSISTANT, content="Greetings, traveler.", persist=True
+    )
+    result = await console.controller.submit_draft("first question")
+    assert result.accepted, result.visible_copy
+    reply_id = _path(console)[-1].id
+
+    restored, _stale, flags = await crash_and_reopen(
+        console,
+        tmp_path,
+        databases,
+        lambda: console.controller.regenerate_message(reply_id),
+    )
+
+    assert flags["evidence_reconstructable"] is True
+    retried = await restored.controller.retry_dispatch_recovery(restored.session_id)
+    assert retried.accepted, retried.visible_copy
+    assert restored.gateway.seen[-1] == console.gateway.seen[-1]
+
+
+@pytest.mark.asyncio
+async def test_a_regenerate_of_a_continued_reply_reopens_discard_only(
+    tmp_path, databases
+) -> None:
+    """Regenerating a reply whose previous row is an assistant row.
+
+    The action adds a synthetic "continue" instruction that the chat's history
+    does not hold, so a Retry would send an assistant-last request instead. Red
+    when the comparison's two sides both carried that synthetic row.
+    """
+    console = window(tmp_path, databases)
+    _user_id, reply_id = await first_turn(console)
+    continued = await console.controller.continue_from_message(reply_id)
+    assert continued.accepted, continued.visible_copy
+    last = _path(console)[-1]
+    assert last.role is ASSISTANT and last.id != reply_id
+
+    restored, _stale, flags = await crash_and_reopen(
+        console,
+        tmp_path,
+        databases,
+        lambda: console.controller.regenerate_message(last.id),
+    )
+
+    assert flags["evidence_reconstructable"] is False
+    retried = await restored.controller.retry_dispatch_recovery(restored.session_id)
+    assert (retried.accepted, retried.visible_copy) == (
+        False,
+        CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
+    )
+    assert restored.gateway.calls == 0
+
+
+def automatic_library(console, queries: list[str]) -> None:
+    """Give ``console`` an Automatic Library policy and a search that records queries."""
+    from Tests.Chat.test_console_automatic_library_preparation import _row
+    from tldw_chatbook.Chat.console_library_policy import (
+        ConsoleAssistantLibraryAccess,
+        ConsoleAutoRetrieve,
+        ConsoleLibraryPolicyCandidate,
+    )
+
+    async def search(query, *_args, **_kwargs):
+        queries.append(query)
+        note_id = console.db.add_note(title="Colors", content="EVIDENCE-TEXT")
+        return {"runtime_backend": "local", "results": [_row("EVIDENCE-TEXT", note_id)]}
+
+    console.controller.app = SimpleNamespace(
+        chachanotes_db=console.db,
+        library_rag_search_service=SimpleNamespace(search=search),
+    )
+    console.store.stage_session_library_policy(
+        console.session_id,
+        ConsoleLibraryPolicyCandidate(
+            auto_retrieve=ConsoleAutoRetrieve.AUTOMATIC,
+            assistant_access=ConsoleAssistantLibraryAccess.BLOCKED,
+        ),
+    )
+
+
+def with_library(restored, queries: list[str]) -> None:
+    """The relaunched window's search records into the same ``queries``."""
+    from Tests.Chat.test_console_automatic_library_preparation import _row
+
+    async def search(query, *_args, **_kwargs):
+        queries.append(query)
+        note_id = restored.db.add_note(title="Colors", content="EVIDENCE-TEXT")
+        return {"runtime_backend": "local", "results": [_row("EVIDENCE-TEXT", note_id)]}
+
+    restored.controller.app = SimpleNamespace(
+        chachanotes_db=restored.db,
+        library_rag_search_service=SimpleNamespace(search=search),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_regenerate_in_an_automatic_chat_resends_exactly(
+    tmp_path, databases
+) -> None:
+    """Owner decision 2026-11-30, "Send it exactly".
+
+    The Regenerate searched no Library, so its Retry does not either: no
+    second query, no evidence, the same request. Red before: the Retry ran a
+    search the action never ran and sent the evidence it found.
+    """
+    queries: list[str] = []
+    console = window(tmp_path, databases)
+    automatic_library(console, queries)
+    _user_id, reply_id = await first_turn(console)
+    assert queries == ["first question"]  # the send itself searched
+
+    restored, _stale, _flags = await crash_and_reopen(
+        console,
+        tmp_path,
+        databases,
+        lambda: console.controller.regenerate_message(reply_id),
+    )
+    assert queries == ["first question"]  # the Regenerate did not
+    with_library(restored, queries)
+
+    retried = await restored.controller.retry_dispatch_recovery(restored.session_id)
+
+    assert retried.accepted, retried.visible_copy
+    assert queries == ["first question"]
+    assert restored.gateway.seen[-1] == console.gateway.seen[-1]
+    assert "EVIDENCE-TEXT" not in json.dumps(restored.gateway.seen[-1])
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_send_in_an_automatic_chat_still_searches_again(
+    tmp_path, databases
+) -> None:
+    """A normal send's Retry keeps #3717's rule: it searched, so it searches again."""
+    queries: list[str] = []
+    console = window(tmp_path, databases)
+    automatic_library(console, queries)
+    await first_turn(console)
+
+    restored, _stale, _flags = await crash_and_reopen(
+        console,
+        tmp_path,
+        databases,
+        lambda: console.controller.submit_draft("second question"),
+    )
+    assert queries == ["first question", "second question"]
+    with_library(restored, queries)
+
+    retried = await restored.controller.retry_dispatch_recovery(restored.session_id)
+
+    assert retried.accepted, retried.visible_copy
+    assert queries == ["first question", "second question", "second question"]
+    assert "EVIDENCE-TEXT" in json.dumps(restored.gateway.seen[-1])

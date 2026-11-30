@@ -324,10 +324,13 @@ def presented_owner(
         The not-sent presentation when this exact turn was refused before
         dispatch; with Send without compacting beside its Retry while the
         card a threshold stop restored still offers it (disabled, like the
-        Retry, while a press of that card is in flight); otherwise
-        ``recovery`` unchanged.
+        Retry, while a press of that card is in flight); otherwise, and
+        always while another window is writing the reply, ``recovery``
+        unchanged.
     """
-    if recovery is None:
+    if recovery is None or getattr(recovery, "held_elsewhere", False):
+        # TASK-33621.195: another window is writing it; that is its one
+        # reason, so it gets neither the not-sent presentation nor an offer.
         return recovery
     message_id = recovery.assistant_message_id
     if message_id in _NOTED:
