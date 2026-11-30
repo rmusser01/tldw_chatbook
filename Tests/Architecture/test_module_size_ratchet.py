@@ -404,7 +404,11 @@ _BUDGETS: dict[str, int] = {
     # keeps what its Library search sent and replaces the turn's record as its
     # request starts out (console_library_preparation.retry_record_writer).
     # Dev's 28,926 + 16 = 28,942, exact measurement.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28942,
+    # 2026-11-30, TASK-33621.83 review A-M1 (same rule): +7. The record is
+    # written when the gateway reports the Retry's request dispatched (its run
+    # signals and the chained report), and the Retry waits for that write.
+    # 28,942 + 7 = 28,949, exact measurement.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28949,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +

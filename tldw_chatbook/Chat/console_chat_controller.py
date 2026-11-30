@@ -13881,8 +13881,16 @@ class ConsoleChatController:
                     authority,
                     context.resolution,
                 )
-            from .console_library_preparation import retry_record_writer
+            from .console_library_preparation import RetryLibraryRecord
 
+            record = RetryLibraryRecord.for_retry(
+                self, session_id, checkpoint, retry_attempt_id, turn_context,
+                getattr(context, "library_sent", None),
+            )
+            dispatch: dict[str, Any] = {}
+            if record is not None:  # recorded as its request goes out
+                signals = self._new_run_stream_signals()
+                dispatch = {"stream_signals": signals, "before_provider_dispatch": record.arm(signals)}
             with manual_work_scope():
                 result = await stream_retry(
                     self,
@@ -13893,10 +13901,7 @@ class ConsoleChatController:
                     assistant_message_id=claimed.assistant_message_id,
                     turn_context=turn_context,
                     generation_token=generation_token,
-                    before_provider_dispatch=retry_record_writer(
-                        self, session_id, checkpoint, retry_attempt_id,
-                        turn_context, getattr(context, "library_sent", None),
-                    ),
+                    **dispatch,
                 )
         except asyncio.CancelledError:
             if self._retry_checkpoint_cas_completed(
@@ -13953,6 +13958,8 @@ class ConsoleChatController:
                 False,
                 visible_copy,
             )
+        if record is not None:
+            await record.settle()  # the line repaints after this returns
         self._retire_live_recovery_continuation(claimed)
         notice = await self._settle_recovered_queue_owner(session_id, claimed, result)
         return replace(
