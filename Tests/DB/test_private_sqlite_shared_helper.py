@@ -531,6 +531,35 @@ def test_requests_from_several_threads_share_one_helper(tmp_path, shared):
 
 
 @posix_only
+@pytest.mark.parametrize("spawn_without_fork", [False, True])
+def test_the_shared_helper_is_launched_as_a_one_shot_helper_is(
+    tmp_path, shared, monkeypatch, spawn_without_fork
+):
+    """Same fixed entry, parent pid and launch choice (TASK-33620.15.55)."""
+    real_popen = subprocess.Popen
+    launches = []
+
+    def recording(command, **options):
+        launches.append((command, options))
+        return real_popen(command, **options)
+
+    # Both names, so this stands in for the real constructor, not a test's.
+    monkeypatch.setattr(process.subprocess, "Popen", recording)
+    monkeypatch.setattr(process, "_REAL_POPEN", recording)
+    monkeypatch.setattr(process, "_SPAWN_WITHOUT_FORK", spawn_without_fork)
+
+    _ok(shared, tmp_path / "db")
+    assert shared.retire()
+
+    ((command, options),) = launches
+    assert command[:3] == [sys.executable, "-I", "-S"]
+    assert command[3].endswith("private_sqlite_helper_entry.py") and len(command) == 4
+    assert options["close_fds"] is (not spawn_without_fork)
+    assert options["env"]["_TLDW_PRIVATE_SQLITE_PARENT_PID"] == str(os.getpid())
+    assert options["stderr"] == subprocess.DEVNULL and options["bufsize"] == 0
+
+
+@posix_only
 def test_an_expired_budget_refuses_before_any_helper_starts(tmp_path, shared):
     started = shared.started
     with pytest.raises(process.HelperTimeoutError):

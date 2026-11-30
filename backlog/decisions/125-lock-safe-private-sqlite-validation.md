@@ -257,6 +257,7 @@ launch and close tests fail on the earlier code.
 Owner decision, 2026-11-20: the inherit-then-close-first posture is accepted. It
 relies on PEP 446 plus the helper's own first-statement close, instead of the
 fork's close.
+
 ## 2026-11-29 amendment (TASK-43480, owner-approved): one helper answers every ordinary preparation
 
 Status: **approved by the owner on 2026-11-29** ("Build 1A"), chosen from a
@@ -289,6 +290,11 @@ a time (`private_sqlite_process.SharedPrepareHelper`).
   no cache. The parent's own checks around the call are unchanged.
 - **No descriptor in the parent.** Unchanged: only private pipes cross the
   boundary.
+- **The same launch.** The shared helper is started exactly as a one-shot
+  helper is: the fixed entry, the launch-only parent pid, and the platform's
+  launch of TASK-33620.15.55 (`posix_spawn` on macOS, where the entry first
+  closes what it inherited). On macOS that note counted 25 to 55 launches
+  per Console send; with this amendment an ordinary send launches one.
 - **Nothing but `prepare`.** The helper is marked shared by a new closed first
   frame, `serve_prepare` (no path, no result). After it the helper accepts
   `prepare` and `close` only. It refuses `pin_source`, `recheck_source` and
