@@ -534,6 +534,27 @@ class ResidentSpeechModels:
 resident_speech_models = ResidentSpeechModels()
 
 
+def _raise_busy_if_paused_storage(error: RuntimeError) -> None:
+    """Report a store read refused by Backup or Restore as a busy model.
+
+    Inside Backup's storage pause the store refuses its reads with
+    ``RecoveryRequired("storage_locally_paused")``. A holder no producer
+    fences (a Meeting, a Dictation window) can load then; it must see the
+    busy message, never that code and never a hub download.
+
+    Raises:
+        ManagedSpeechModelBusy: ``error`` is that refusal, or any recovery
+            refusal while the speech participant is paused.
+    """
+
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+
+    if isinstance(error, RecoveryRequired) and (
+        resident_speech_models.paused or error.args == ("storage_locally_paused",)
+    ):
+        raise ManagedSpeechModelBusy() from None
+
+
 def lease_managed_speech_model(
     provider: str,
     model: str | None,
@@ -566,9 +587,13 @@ def lease_managed_speech_model(
         return None
     try:
         core = _managed_service(service)
+        installed = active_managed_speech_dir(provider, model, service=core)
     except (ArtifactError, TypeError, ValueError, OSError):
         return None
-    if active_managed_speech_dir(provider, model, service=core) is None:
+    except RuntimeError as error:
+        _raise_busy_if_paused_storage(error)
+        raise
+    if installed is None:
         return None
     if resident_speech_models.paused:
         raise ManagedSpeechModelBusy()
@@ -577,6 +602,9 @@ def lease_managed_speech_model(
         leased = core.acquire(reference)
     except (ArtifactError, ArtifactLeaseError, OSError):
         raise ManagedSpeechModelBusy() from None
+    except RuntimeError as error:
+        _raise_busy_if_paused_storage(error)
+        raise
     try:
         handle = leased.handle
         path = dict(handle.paths).get(reference)

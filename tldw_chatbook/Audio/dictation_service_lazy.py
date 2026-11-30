@@ -1816,6 +1816,10 @@ class LazyLiveDictationService:
             except BaseException as exc:  # returned through the blocking API
                 deferred_error = exc
 
+        # The capture is over (anything still transcribing counts itself), so
+        # release its model claim here too: a raise below must not strand it.
+        self._release_speech_model_hold()
+
         # Finalize any remaining transcript
         self._finalize_current_segment()
 
