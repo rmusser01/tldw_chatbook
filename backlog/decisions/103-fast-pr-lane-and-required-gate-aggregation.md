@@ -773,9 +773,9 @@ The table replays the shard logs of 3 PR runs and 1 nightly, with the 156 entrie
 - Ten caches (0.74 GB, all read again) belong to Derived Artifacts PR lanes. Same-repo PRs run on the Ubuntu 24.04 image (`vars.CI_TEST_RUNNER`), and no dev or main push saves that image's key, so each PR saves its own. Restore-only PR lanes would therefore restore nothing until a push on that image saved the key, and would need a restore and a push-only save in each of the workflow's 18 `setup-python` caches. TASK-43400 defers that.
 
 **Cost accepted.**
-- A UI-source PR's lane holds 16 runners for about 30 min where it held 21 in two waves of about 12.5 min.
+- A UI-source PR's lane holds 16 runners for about 30 min where it held 21 in two waves of about 12.5 min. (Dated note, review of 2026-11-30: 17 runners at 17 shards, about 27 min median and 32 worst; hybrid mode holds 7.)
 - A recording lags the census: new entries are placed at 6 s until the next recording, and a sticky layout drifts from the best balance as durations change, until a re-deal.
-- A durations or serial-list PR also runs the UI lane (16 jobs).
+- A durations or serial-list PR also runs the UI lane (16 jobs). (Dated note, review of 2026-11-30: 17 jobs, or 7 in hybrid mode.)
 
 ## Amendment (2026-11-30, TASK-43400): hybrid mode behind `UI_LANE_MODE`
 
@@ -799,9 +799,17 @@ Owner decision of 2026-11-30, later the same day (the hybrid). It adopts option 
 
 **Measurements per mode** (review of 2026-11-30, I-1, implementing the owner's self-calibration decision). Every future recording is hybrid: the nightly always runs hybrid, and the UI lane never runs on a push. A single c that turned stream times into serial ones would skew the serial gate's pins by c's error.
 - Each entry's row keeps its serial time as `seconds`, from serial-lane shards and the hybrid serial shard, and its raw hybrid stream time as `stream_seconds`. A recording replaces each with the slowest of its runs' times of that kind, and keeps the stored one otherwise.
+- Each time names the run it came from (`seconds_run`, `stream_run`), and `recorded_from` keeps only the runs that still supply one, each with how many (`times`), so weekly recordings do not grow it. The first recordings' rows name no run, so their runs stay until every such time is replaced. Preflight rejects a row naming a run the file does not list. (Third review of 2026-11-30, minor 5.)
 - The serial deal and its pin read `seconds`. The hybrid deal and its pin read `stream_seconds`, and for an entry with none they read `seconds × c`, where c is the latest measured contention (1.3, the planning figure, until a recording measures one).
 - `scripts/ui_lane_durations.py` measures c for each hybrid run as its summed stream seconds over the summed measured serial seconds of the entries that have both. It needs at least 100 such entries and a c in [1.0, 2.5], or it refuses the recording and says why. A first recording with nothing stored refuses, and so does a run whose stream logs timed nothing. c and the entry count are stored with the run in `recorded_from`, and preflight rejects a hybrid run stored without them.
 - An entry timed only in a stream gets an estimated serial time, `stream_seconds / c` of the run that timed it, marked `estimated` until a serial run times it. An estimate never calibrates.
+- A stored serial time is the slowest of the runs that timed it (the worst of 3 nightlies today), while a run's stream times are that run's own, so a measured c reads slightly below the true contention.
+- Serial times of streamed entries are refreshed only by serial runs, so once every nightly is hybrid they age, and c, measured against them, drifts. The recorder refuses a hybrid run whose c moved more than 25% from the previous measured c (`MAX_CONTENTION_SHIFT`), and says the serial times may be stale or the runners changed; `--accept-contention-shift` records it once the cause is known. (Third review of 2026-11-30, minor 4.)
+- To refresh the serial times (when that guard fires, and now and then once every nightly is hybrid):
+  1. With no UI run in flight, unset `UI_LANE_MODE`.
+  2. Dispatch Derived Artifacts on dev with `release` set, or with a `pr` number, and without `nightly`, which always runs hybrid. The run takes the serial lane.
+  3. Set the variable again once that run, and any PR run started meanwhile, has finished (the verdicts read it, as in Rollout).
+  4. Record the run with `scripts/ui_lane_durations.py <run-id>`. `run_refusal` accepts it, a `workflow_dispatch` on dev. Its times replace `seconds` and clear the `estimated` marks, and the next hybrid recording calibrates against them.
 - Note for the owner: until stream times are recorded, the hybrid pin charges each stream entry its serial seconds × c. At today's layout, with the 15% margin, it then fails above a measured c of about 1.56 (Tests/CI pins that figure while the file holds no stream times), and a first measured c above it means a 7th runner leg (`HYBRID_RUNNERS` and the matrix).
 - Once stream times are recorded, the pin charges them as measured, and c prices only the untimed entries and the four collections. The headroom is then in stream minutes: a stream holds at most about 32 recorded stream-minutes (85% of what the 45-min cap leaves after 5 min, setup, teardown and four collections at c = 1.3). A re-record that puts a stream over that fails its PR, and the headroom procedure applies (review of 2026-11-30, Important 1).
 
@@ -866,7 +874,7 @@ The local host is not a 4-vCPU runner, so c is unmeasured. Recording a hybrid ni
 **Cost accepted.**
 - Four streams share a runner's CPUs and memory. That changes how the census was verified (TASK-32908 verified it serially). A file that needs to run alone shows up as a candidate and goes to the serial list only through a reviewed PR.
 - A hybrid red leg is re-run in part, so it takes up to five files' serial time longer to report, never past its 42-min deadline.
-- Serial seconds of parallel entries stop being refreshed once every nightly is hybrid. The serial lane is the fallback until the switch-over, and reads them as last measured.
+- Serial seconds of parallel entries stop being refreshed by the nightlies once every nightly is hybrid; only the serial dispatch in Measurements per mode refreshes them. The serial lane is the fallback until the switch-over, and reads them as last measured.
 
 **Owner answers** (2026-11-30, on the hybrid's open questions).
 - `Tests/UI/test_settings_console_thinking.py` stays serial-only. TASK-43517 makes it wait for its save (polling `app_config`) and then takes it off the list; this change does not edit the test.
