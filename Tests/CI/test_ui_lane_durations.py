@@ -330,11 +330,19 @@ def test_a_shard_index_outside_the_split_fails_the_lane():
         checker.main(["--shard", str(checker.SERIAL_SHARDS), str(checker.SERIAL_SHARDS)])
 
 
-def test_appending_to_the_real_census_moves_no_entry():
+@pytest.mark.parametrize("unplaced", [0, 200])
+def test_appending_to_the_real_census_moves_no_entry(unplaced):
     """The review's case: one appended untimed entry moved 1,953 of 2,988
-    entries under a full re-deal, and 1 s more on one entry about 1,400."""
-    entries, seconds, shards = _real_shards()
+    entries under a full re-deal, and 1 s more on one entry about 1,400.
+
+    Fourth review's mutation pass: entries appended since the recording have
+    no stored place and are placed by load at run time, so a changed
+    duration may move them; no stored entry moves. `unplaced` is how many
+    such entries an earlier PR appended."""
+    real, seconds, _ = _real_shards()
+    entries = real + [f"Tests/UI/test_appended_earlier_{n:03d}.py" for n in range(unplaced)]
     layout = checker.read_layouts()
+    shards = checker.serial_deal(entries, checker.SERIAL_SHARDS, seconds, layout["serial"])
     first_new, later_new = "Tests/UI/test_appended_first.py", "Tests/UI/test_appended_later.py"
     once = checker.serial_deal(entries + [first_new], checker.SERIAL_SHARDS, seconds, layout["serial"])
     twice = checker.serial_deal(
@@ -343,7 +351,9 @@ def test_appending_to_the_real_census_moves_no_entry():
     slower = checker.serial_deal(
         entries, checker.SERIAL_SHARDS, {**seconds, entries[100]: seconds.get(entries[100], 0) + 1}, layout["serial"]
     )
-    assert slower == shards
+    stored = layout["serial"]["assigned"]
+    assert entries[100] in stored
+    assert [[e for e in s if e in stored] for s in slower] == [[e for e in s if e in stored] for s in shards]
     for index, shard in enumerate(shards):
         assert [e for e in once[index] if e != first_new] == shard
         assert [e for e in twice[index] if e not in (first_new, later_new)] == shard
