@@ -567,3 +567,59 @@ async def test_back_asks_about_a_refused_colour_and_leaves_nothing_behind(
         await _open(pilot, "about", press=True)
         assert _prompts(host) == []
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("leave", ["category", "quit", "screen"])
+@private_profile_test
+async def test_an_answer_that_never_settles_is_asked_about(request, monkeypatch, leave):
+    """Review r1 I-2: unknown is asked about, never dropped silently: a pane
+    whose check cannot answer asks once the settle wait runs out, and Discard
+    still leaves."""
+    from tldw_chatbook.UI.Settings_Modules import unsaved_state
+
+    host = _host()
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        await _edit_dreams(host, pilot, edit=False)  # pristine
+
+        def cannot_answer(*_args, **_kwargs):
+            raise TypeError("a settings edit is not delivered yet")
+
+        monkeypatch.setattr(unsaved_state, "pane_dirty", cannot_answer)
+        quit_flow = _Quit(host, screen, monkeypatch) if leave == "quit" else None
+        if leave == "category":
+            screen.query_one("#settings-category-about", Button).press()
+        elif leave == "quit":
+            running = quit_flow.start()
+        else:
+            running, switched = await _navigate(host, screen, monkeypatch)
+        await _the_prompt(host, pilot, "dreams")
+        await pilot.click("#confirm-button")
+        if leave == "category":
+            assert await _wait_for(pilot, lambda: screen.active_category == "about")
+        else:
+            assert await _wait_for(pilot, lambda: running.is_finished)
+            assert quit_flow.passed == [True] if leave == "quit" else len(switched) == 1
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_an_answer_unknown_for_a_moment_asks_nothing(request):
+    """Review r1 I-2: an edit typed back whose messages have not landed reads
+    unknown when the switch starts; the leave waits for it to settle clean
+    and asks nothing."""
+    from tldw_chatbook.UI.Settings_Modules.settings_quit_guard import pane_answer
+
+    host = _host()
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        _still_there, undo = await _edit_dreams(host, pilot)
+        undo()  # typed back, its messages still on their way
+        assert pane_answer(screen) is None
+        screen._select_category("about")
+        assert await _wait_for(
+            pilot, lambda: screen.active_category == "about" or bool(_prompts(host))
+        )
+        assert _prompts(host) == [] and screen.active_category == "about"
