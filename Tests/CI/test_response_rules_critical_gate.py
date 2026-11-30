@@ -84,13 +84,10 @@ INHERITED = {
         # TASK-42525 (round 26): the chained-replacement trace file, on no
         # PR lane before.
         "Tests/Chat/test_console_trace_chained_replacement.py",
-        # TASK-33621.6 / .70 (round 29): the Retry's mix-in binding, the durable
-        # reconstructability nodes and the mounted trace-recovery file, all
-        # bootstrap_profile and last, after the sandboxed targets.
-        "Tests/DB/test_console_prompt_mixins.py::test_a_redispatched_attempt_keeps_its_first_trace_call",
-        "Tests/Chat/test_console_durable_turn_fix_round1.py::test_explicit_frozen_evidence_makes_checkpoint_unreconstructable",
-        "Tests/Chat/test_console_durable_turn_fix_round1.py::test_frozen_nothing_staged_keeps_checkpoint_reconstructable",
-        "Tests/Chat/test_console_durable_turn_fix_round1.py::test_retry_anyway_follows_the_turns_automatic_library_choice",
+        # TASK-33621.6 / .70 (round 29): the mounted trace-recovery file,
+        # bootstrap_profile and last, after the sandboxed targets. Its mix-in and
+        # durable node sets run with their whole files in dreams-boundary
+        # (TASK-33621.173, round 30).
         "Tests/UI/test_console_trace_recovery_after_provider_error.py",
         "--timeout=180",
         "--tb=short",
@@ -225,11 +222,23 @@ INHERITED = {
     ],
     "Run Dreams admission-sensitive contracts": [
         "pytest",
+        # TASK-33621.173: the sandboxed mix-in files first.
+        "Tests/Chat/test_console_prompt_mixin_composition.py",
+        "Tests/Chat/test_console_prompt_mixin_values.py",
         "Tests/Dreams/test_boot_dispatch_admission.py",
         "Tests/Library/test_capture_url_provenance.py::test_actual_capture_first_and_retry_apply_egress_at_every_hop",
         "Tests/Subscriptions/test_local_watchlists_service.py",
         "Tests/Watchlists/test_watchlists_bulk_source_authoring.py",
         "Tests/UI/test_settings_dreams_guardian_native_lifecycle.py",
+        # TASK-33621.173: the bootstrap_profile mix-in suites and the durable
+        # round-1 file, last.
+        "Tests/DB/test_console_prompt_mixins.py",
+        "Tests/Chat/test_console_prompt_mixin_retry.py",
+        "Tests/Chat/test_console_prompt_mixin_admission.py",
+        "Tests/Chat/test_console_prompt_mixin_forks.py",
+        "Tests/Chat/test_console_prompt_mixin_journey.py",
+        "Tests/Chat/test_console_prompt_mixin_caching.py",
+        "Tests/Chat/test_console_durable_turn_fix_round1.py",
         "--timeout=300",
         "--tb=short",
     ],

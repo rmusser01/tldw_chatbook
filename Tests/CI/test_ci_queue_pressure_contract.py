@@ -1048,11 +1048,23 @@ BACKUP_OWNER_SUITES_DESELECTED = (
     "Tests/Backup_Recovery/test_inventory.py::test_normal_config_and_pure_resolvers_agree",
 )
 DREAMS_ADMISSION_TARGETS = (
+    # TASK-33621.173: the sandboxed Console mix-in files first.
+    "Tests/Chat/test_console_prompt_mixin_composition.py",
+    "Tests/Chat/test_console_prompt_mixin_values.py",
     "Tests/Dreams/test_boot_dispatch_admission.py",
     "Tests/Library/test_capture_url_provenance.py::test_actual_capture_first_and_retry_apply_egress_at_every_hop",
     "Tests/Subscriptions/test_local_watchlists_service.py",
     "Tests/Watchlists/test_watchlists_bulk_source_authoring.py",
     "Tests/UI/test_settings_dreams_guardian_native_lifecycle.py",
+    # TASK-33621.173: the bootstrap_profile mix-in suites and the durable
+    # round-1 file, last.
+    "Tests/DB/test_console_prompt_mixins.py",
+    "Tests/Chat/test_console_prompt_mixin_retry.py",
+    "Tests/Chat/test_console_prompt_mixin_admission.py",
+    "Tests/Chat/test_console_prompt_mixin_forks.py",
+    "Tests/Chat/test_console_prompt_mixin_journey.py",
+    "Tests/Chat/test_console_prompt_mixin_caching.py",
+    "Tests/Chat/test_console_durable_turn_fix_round1.py",
 )
 
 #: The admission-sensitive invocation, exactly, in order (review of #3106,

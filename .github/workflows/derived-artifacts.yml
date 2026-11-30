@@ -1441,6 +1441,9 @@ jobs:
       # setup. The same container at head 95a5605d49 (ext4 volumes, umask 022,
       # the machine busy): 746 passed in 747.7 s, so 17-18 min plus setup at
       # worst. One more mounted test since.
+      # TASK-33621.173 (round 30): the mix-in binding node and the three durable
+      # reconstructability nodes left this step; their whole files run in
+      # dreams-boundary's admission-sensitive step.
       - name: Run the sandboxed Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'sandboxed' }}
         run: |
@@ -1476,10 +1479,6 @@ jobs:
             Tests/DB/test_private_sqlite_inventory.py::test_response_rule_import_dispatch_is_exact_and_validated \
             Tests/Dreams/test_query_synthesis.py \
             Tests/Chat/test_console_trace_chained_replacement.py \
-            Tests/DB/test_console_prompt_mixins.py::test_a_redispatched_attempt_keeps_its_first_trace_call \
-            Tests/Chat/test_console_durable_turn_fix_round1.py::test_explicit_frozen_evidence_makes_checkpoint_unreconstructable \
-            Tests/Chat/test_console_durable_turn_fix_round1.py::test_frozen_nothing_staged_keeps_checkpoint_reconstructable \
-            Tests/Chat/test_console_durable_turn_fix_round1.py::test_retry_anyway_follows_the_turns_automatic_library_choice \
             Tests/UI/test_console_trace_recovery_after_provider_error.py \
             --timeout=180 \
             --tb=short
@@ -1763,15 +1762,34 @@ jobs:
             --tb=short
 
       # PR2921: bounded privacy, native recovery and actual dispatch contracts.
+      # TASK-33621.173 (round 30): the Console prompt mix-in suites and the
+      # durable-turn round-1 file, on no PR lane before (the sandboxed P0
+      # profile ran four of their nodes). The two sandboxed mix-in files first,
+      # the six bootstrap_profile ones and the durable file last. Serially with
+      # this step's flags at load 15-21: the mix-in suites 192.8 s (retry 132 s
+      # of it), the durable file 49.7 s without its 1000-send test (455 s; it
+      # is marked slow, so it runs in nightly-deep only). Not in the boundary
+      # step: four mix-in tests leave a SQLite storage lease open, which its
+      # --storage-lease-guard refuses. This job took 17.7-21.8 of its 35 min on
+      # the 2026-11-28..30 nightlies.
       - name: Run Dreams admission-sensitive contracts
         if: ${{ !cancelled() }}
         run: |
           pytest \
+            Tests/Chat/test_console_prompt_mixin_composition.py \
+            Tests/Chat/test_console_prompt_mixin_values.py \
             Tests/Dreams/test_boot_dispatch_admission.py \
             Tests/Library/test_capture_url_provenance.py::test_actual_capture_first_and_retry_apply_egress_at_every_hop \
             Tests/Subscriptions/test_local_watchlists_service.py \
             Tests/Watchlists/test_watchlists_bulk_source_authoring.py \
             Tests/UI/test_settings_dreams_guardian_native_lifecycle.py \
+            Tests/DB/test_console_prompt_mixins.py \
+            Tests/Chat/test_console_prompt_mixin_retry.py \
+            Tests/Chat/test_console_prompt_mixin_admission.py \
+            Tests/Chat/test_console_prompt_mixin_forks.py \
+            Tests/Chat/test_console_prompt_mixin_journey.py \
+            Tests/Chat/test_console_prompt_mixin_caching.py \
+            Tests/Chat/test_console_durable_turn_fix_round1.py \
             --timeout=300 \
             --tb=short
 
