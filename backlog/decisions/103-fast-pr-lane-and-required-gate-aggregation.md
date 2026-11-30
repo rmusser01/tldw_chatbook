@@ -791,7 +791,8 @@ Owner decision of 2026-11-30, later the same day (the hybrid). It adopts option 
 **Runner.**
 - `scripts/ui_lane_hybrid_runner.py` starts four pytest processes at once, one per stream.
 - Each process has its own subsequence, the lane's flags and 180-s timeout, and its own `--basetemp`, `--junitxml` and `TMPDIR`. `TLDW_TEST_CONFIG_ROOT` and its owner variable are not inherited, so each stream's conftest makes its own config root, and `-p no:cacheprovider` keeps four processes off one `.pytest_cache`. There is no pytest-xdist, so TASK-32908's order holds inside each stream, and its plugin set less the cache provider (no Tests/UI test uses the cache).
-- Each process runs in its own session. A stream still running 39 min after the start is killed with its process group (TERM, then KILL) and reported as `::error::stream N timed out`, so the job keeps and uploads its junit instead of dying at the 45-min cap. An output pump left open by a leaked grandchild is not waited on.
+- Each process runs in its own session. The deadlines count from the job's start, which the job's first step stamps (`UI_LANE_JOB_START`), not from after checkout and the install.
+- Every stream is gone 39 min after the job's start. One still running 20 s before that is stopped with its process group: SIGINT first, so pytest writes its junit and its short summary's FAILED lines (the serial re-runs read them); then SIGTERM; then SIGKILL to the whole group, sent even once the leader has exited, so no child outlives the stream. It is reported as `::error::stream N timed out`, and the job uploads its junit instead of dying at the 45-min cap. Output pumps left open by a leaked grandchild get 30 s in all. (Third review of 2026-11-30, minors 1-3.)
 - Each output line carries `[stream N] ` in the job log. `ui_lane_shard_replay.py` and `ui_lane_durations.py` split the log back into streams, from `gh api` job logs or tab-prefixed `gh run view --log` lines. The replay keeps stream times as measured; the recorder stores them per mode, below.
 - The runner waits for all four streams and fails if any fails. The junit files are uploaded.
 - The serial leg runs exactly as a `ui-fast-lane` shard does.
@@ -815,7 +816,7 @@ Owner decision of 2026-11-30, later the same day (the hybrid). It adopts option 
 - On the full tier, hybrid mode is 22 eligible test jobs per PR (32 with the serial shards), 22 concurrent test runners, 23 with perf-guard. A UI-source dev PR runs 7 UI jobs.
 
 **Serial-list candidates.**
-- After its streams finish, a runner re-runs each file that failed in a stream, alone and serially, on that stream's entries of the file. At most five files are re-run (the owner accepted five), and none starts, and any running is killed, 42 min after the start.
+- After its streams finish, a runner re-runs each file that failed in a stream, alone and serially, on that stream's entries of the file. At most five files are re-run (the owner accepted five); none starts after, and every re-run is gone by, 42 min after the job's start.
 - A file that passes alone is reported at once as a serial-list candidate: a warning annotation, a job-summary line, and a machine-readable line. Each names the run's event and branch, because a pull request's candidate may come from that pull request's own change, and says it passes alone and may be a timing race or state leaked from a stream predecessor. (Re-running it after its stream predecessors would tell the two apart; that is not built.)
 - The job stays red. A candidate is never added to the list on its own and never retried to green.
 - `scripts/ui_lane_serial_candidates.py <run-id>...` reads those lines and prints the proposed list as a diff for a reviewed PR. That PR runs the UI lane, as above.

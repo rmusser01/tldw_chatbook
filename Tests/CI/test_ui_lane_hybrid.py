@@ -364,30 +364,107 @@ def test_a_red_stream_fails_the_runner_even_when_its_rerun_passes(monkeypatch, t
     assert runner.main(["--runner", "0", "--work", str(tmp_path)]) == 1
 
 
-def test_a_stream_past_its_deadline_is_killed_with_its_children(tmp_path, capsys):
-    """Review minor 1: the stream and a grandchild holding its stdout are
-    killed as a group; the job reports it and does not hang on the pipe."""
+def _gone(pid: int, within: float = 10.0) -> bool:
+    """Whether `pid` is gone (killed and reaped) within `within` seconds."""
+    import os
     import time
 
-    child = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); time.sleep(60)"
+    until = time.monotonic() + within
+    while time.monotonic() < until:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_a_stream_past_its_deadline_is_stopped_with_its_children(tmp_path, capsys):
+    """Review minor 1 and the third review's minor 1: the stream and a
+    grandchild holding its stdout are stopped as a group. The grandchild
+    ignores SIGINT and SIGTERM and outlives its leader, so only the SIGKILL
+    sent to the group after the leader exits stops it. The job reports the
+    stream and does not hang on the pipe."""
+    import time
+
+    grandchild = (
+        "import os, signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); print(os.getpid(), flush=True); time.sleep(60)"
+    )
+    child = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {grandchild!r}]); time.sleep(60)"
     started = time.monotonic()
-    codes, _ = runner.run_tagged(
+    codes, outputs = runner.run_tagged(
         [("[stream 0] ", [sys.executable, "-c", "print('ok')"]), ("[stream 1] ", [sys.executable, "-c", child])],
         tmp_path,
-        deadline=time.monotonic() + 2,
+        deadline=time.monotonic() + 5 + 2 * 1,
         join_timeout=2,
+        grace=1,
     )
     assert codes == [0, runner.TIMEOUT_CODE]
     assert time.monotonic() - started < 30
     assert "::error::stream 1 timed out" in capsys.readouterr().out
+    (pid,) = [int(line) for line in outputs[1] if line.strip().isdigit()]
+    assert _gone(pid), f"grandchild {pid} outlived its stream"
+
+
+def test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids(tmp_path):
+    """Third review, minor 2: SIGINT first, so pytest stops at the hung test
+    and still writes its junit and its short summary; the serial re-runs read
+    the FAILED lines from the stream's output."""
+    import os
+    import time
+
+    tests = tmp_path / "Tests" / "UI"
+    tests.mkdir(parents=True)
+    (tests / "test_stop.py").write_text(
+        "import time\n\n\ndef test_fails():\n    assert False\n\n\ndef test_hangs():\n    time.sleep(120)\n",
+        encoding="utf-8",
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS" and not k.startswith("PYTEST_XDIST")}
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    junit = tmp_path / "ui-stream-0.xml"
+    argv = [
+        sys.executable, "-m", "pytest", "Tests/UI/test_stop.py", "-ra", "-p", "no:cacheprovider",
+        "--noconftest", "--rootdir", str(tmp_path), "-c", os.devnull, f"--junitxml={junit}",
+    ]
+    started = time.monotonic()
+    codes, outputs = runner.run_tagged(
+        [("[stream 0] ", argv)], tmp_path, [env], deadline=time.monotonic() + 10 + 2 * 2, grace=2
+    )
+    assert codes == [runner.TIMEOUT_CODE]
+    assert time.monotonic() - started < 60
+    assert runner.failed_tests(outputs[0]) == {"Tests/UI/test_stop.py": ["test_fails"]}, outputs[0]
+    report = junit.read_text(encoding="utf-8")
+    assert 'name="test_fails"' in report and "<failure" in report
 
 
 def test_the_runner_deadlines_fit_the_hybrid_jobs_cap():
-    cap = _jobs()["ui-fast-lane-hybrid"]["timeout-minutes"]
-    setup = 2  # checkout, setup-python, install (51 s measured), rounded up
-    assert setup + runner.STREAM_DEADLINE_MINUTES <= cap - 4
-    assert setup + runner.RUNNER_DEADLINE_MINUTES <= cap - 1
+    """Third review, minor 3: the deadlines count from the job's first step,
+    which stamps its start, so only "Set up job" comes before them; each
+    deadline is when the processes are gone, the stop's grace included."""
+    job = _jobs()["ui-fast-lane-hybrid"]
+    first = job["steps"][0]
+    assert first["name"] == "Stamp the job start"
+    assert first["run"] == f'echo "{runner.JOB_START_ENV}=$(date +%s)" >> "$GITHUB_ENV"'
+    cap = job["timeout-minutes"]
+    set_up_job = 1  # before the first step: the runner's own set-up (seconds), rounded up
+    assert set_up_job + runner.STREAM_DEADLINE_MINUTES <= cap - 4  # re-runs, upload, teardown
+    assert set_up_job + runner.RUNNER_DEADLINE_MINUTES <= cap - 1  # upload, teardown
     assert runner.STREAM_DEADLINE_MINUTES < runner.RUNNER_DEADLINE_MINUTES
+    assert 2 * runner.STOP_GRACE_SECONDS <= 60
+
+
+@pytest.mark.parametrize(
+    "stamp,ago",
+    [(lambda now: str(int(now - 300)), 300), (lambda now: "", 0), (lambda now: "soon", 0),
+     (lambda now: "nan", 0), (lambda now: str(int(now + 120)), 0)],
+)
+def test_the_job_start_comes_from_the_stamp_else_now(stamp, ago):
+    import time
+
+    started = runner.job_start({runner.JOB_START_ENV: stamp(time.time())})
+    assert time.monotonic() - started == pytest.approx(ago, abs=2)
+    assert time.monotonic() - runner.job_start({}) == pytest.approx(0, abs=2)
 
 
 def test_each_stream_is_isolated(monkeypatch, tmp_path):
@@ -403,6 +480,9 @@ def test_each_stream_is_isolated(monkeypatch, tmp_path):
         return [0] * len(commands), [[] for _ in commands]
 
     monkeypatch.setattr(runner, "run_tagged", fake)
+    import time
+
+    monkeypatch.setenv(runner.JOB_START_ENV, str(int(time.time() - 300)))
     assert runner.main(["--runner", "0", "--work", str(tmp_path)]) == 0
     envs = seen["envs"]
     assert len(envs) == checker.HYBRID_STREAMS
@@ -413,7 +493,9 @@ def test_each_stream_is_isolated(monkeypatch, tmp_path):
         assert argv[argv.index("-p") + 1] == "no:cacheprovider"
         assert f"--basetemp={tmp_path / f'pytest-stream-{index}'}" in argv
         assert "-n" not in argv and not any(a.startswith("--numprocesses") for a in argv)
-    assert seen["deadline"] is not None
+    # Counted from the job's stamped start, 5 min ago.
+    left = seen["deadline"] - time.monotonic()
+    assert left == pytest.approx(runner.STREAM_DEADLINE_MINUTES * 60 - 300, abs=5)
 
 
 @pytest.mark.parametrize("args", [["--runner", "-1"], ["--runner", str(checker.HYBRID_RUNNERS)]])

@@ -9,8 +9,11 @@ lane's flags, its own `--basetemp`, `--junitxml` and TMPDIR, and no inherited
 TLDW_TEST_CONFIG_ROOT, so each stream's conftest makes its own config root.
 No pytest-xdist: inside a stream the order is the serial lane's and the
 plugin set is too, less the cache provider (TASK-32908). Each stream runs in
-its own session; one still running at `STREAM_DEADLINE_MINUTES` is killed
-with its process group and reported (`::error::stream N timed out ...`).
+its own session. The deadlines count from the job's start, which the
+workflow's first step stamps in `JOB_START_ENV`. A stream still running as
+`STREAM_DEADLINE_MINUTES` nears is stopped with its process group (SIGINT, so
+pytest writes its junit and short summary, then TERM, then KILL) and reported
+(`::error::stream N timed out ...`).
 
 Every output line of stream N goes to this job's log as `[stream N] <line>`,
 so GitHub's timestamps time each stream as one sequence, and the shard replay
@@ -30,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import math
 import os
 import re
 import signal
@@ -60,14 +64,23 @@ CANDIDATE_TITLE = "Serial-list candidate"
 CANDIDATE_MARK = "ui-lane serial-list candidate: "
 #: Serial re-runs after a red stream, so a broad red does not double the job.
 MAX_RERUN_FILES = 5
-#: A stream still running this long after the start is killed with its
-#: process group, so the job reports which one hung, keeps its junit and
-#: uploads it, instead of dying at the job cap (45 min; Tests/CI pins
-#: setup + this <= cap - 4).
+#: The workflow's first step writes the job's start here (epoch seconds), so
+#: the deadlines count from the job's start rather than this script's, which
+#: begins after checkout and the install (review of 2026-11-30, minor 3).
+JOB_START_ENV = "UI_LANE_JOB_START"
+#: Every stream is gone this long after the job's start. One still running
+#: `2 * STOP_GRACE_SECONDS` earlier is stopped with its process group
+#: (`stop_groups`): SIGINT first, so pytest still writes its junit and its
+#: short summary's FAILED lines, which the serial re-runs read. The job then
+#: reports which stream hung and uploads its junit instead of dying at the
+#: job cap (45 min; Tests/CI pins "Set up job" + this <= cap - 4).
 STREAM_DEADLINE_MINUTES = 39
-#: No serial re-run starts, and any still running is killed, this long after
-#: the start (Tests/CI pins setup + this <= cap - 1).
+#: No serial re-run starts after, and every re-run is gone by, this long after
+#: the job's start (Tests/CI pins "Set up job" + this <= cap - 1).
 RUNNER_DEADLINE_MINUTES = 42
+#: How long a stopped process group gets after SIGINT, and again after
+#: SIGTERM, before SIGKILL.
+STOP_GRACE_SECONDS = 10.0
 #: The exit code reported for a process killed at its deadline (as timeout(1)).
 TIMEOUT_CODE = 124
 _FAILED = re.compile(r"^(?:FAILED|ERROR) (Tests/UI/[^\s:]+\.py)(?:::(\S+))?")
@@ -85,6 +98,20 @@ def failed_tests(lines: list[str]) -> dict[str, list[str]]:
             if name not in tests:
                 tests.append(name)
     return failed
+
+
+def job_start(env: dict[str, str] | None = None) -> float:
+    """The job's start as a `time.monotonic()` value: `JOB_START_ENV`'s epoch
+    stamp, or now when it is missing or unreadable (a local run)."""
+    raw = (os.environ if env is None else env).get(JOB_START_ENV, "")
+    now = time.monotonic()
+    try:
+        stamp = float(raw)
+    except ValueError:
+        return now
+    if not math.isfinite(stamp):
+        return now
+    return now - max(0.0, time.time() - stamp)
 
 
 def run_context() -> str:
@@ -125,23 +152,48 @@ def _pump(source, tag: str, sink: list[str], lock: threading.Lock) -> None:
     source.close()
 
 
-def _kill_group(proc: subprocess.Popen, grace: float = 10.0) -> None:
-    """TERM, then KILL, the process's whole group (pytest and its children)."""
+def _signal_group(proc: subprocess.Popen, sig: int) -> None:
+    try:
+        os.killpg(proc.pid, sig)
+    except ProcessLookupError:
+        pass  # the group is already empty
+
+
+def _exited_by(proc: subprocess.Popen, until: float) -> bool:
+    try:
+        proc.wait(timeout=max(0.0, until - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def stop_groups(procs: list[subprocess.Popen], grace: float = STOP_GRACE_SECONDS) -> None:
+    """Stop each process with its whole group (pytest and its children), all
+    at once, within about `2 * grace` seconds.
+
+    SIGINT first: pytest stops at the running test and still writes its junit
+    and its short summary (exit 2). Then SIGTERM to the groups still led by a
+    live process. Then SIGKILL to every group, always: a child that ignores
+    the signals, or that its leader left behind, would otherwise outlive the
+    stream and could hold its output open (review of 2026-11-30, minor 1).
+    """
     if os.name != "posix":
-        proc.kill()
-        proc.wait()
+        for proc in procs:
+            proc.kill()
+            proc.wait()
         return
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(proc.pid, sig)
-        except ProcessLookupError:
-            return
-        try:
-            proc.wait(timeout=grace)
-            return
-        except subprocess.TimeoutExpired:
-            continue
-    proc.wait()
+    running = list(procs)
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        for proc in running:
+            _signal_group(proc, sig)
+        until = time.monotonic() + grace
+        running = [proc for proc in running if not _exited_by(proc, until)]
+        if not running:
+            break
+    for proc in procs:
+        _signal_group(proc, signal.SIGKILL)
+    for proc in procs:
+        proc.wait()
 
 
 def run_tagged(
@@ -150,14 +202,16 @@ def run_tagged(
     envs: list[dict[str, str] | None] | None = None,
     deadline: float | None = None,
     join_timeout: float = 30.0,
+    grace: float = STOP_GRACE_SECONDS,
 ) -> tuple[list[int], list[list[str]]]:
     """Run each (tag, argv) at once, each in its own session; print every
     output line with its tag.
 
-    A process still running at `deadline` (a `time.monotonic()` value) is
-    killed with its process group and reported as timed out. After a process
-    exits its output pump gets `join_timeout` seconds, so a leaked grandchild
-    holding the pipe open cannot hang the job.
+    Every process is gone by `deadline` (a `time.monotonic()` value): those
+    still running `2 * grace` before it are stopped together with their
+    process groups (`stop_groups`) and reported as timed out. The output
+    pumps then get `join_timeout` seconds in all, so a leaked grandchild
+    holding a pipe open cannot hang the job.
 
     Returns:
         Each command's exit code (`TIMEOUT_CODE` when killed) and its output
@@ -176,18 +230,23 @@ def run_tagged(
         pump.start()
         procs.append(proc)
         pumps.append(pump)
-    codes = []
-    for (tag, _), proc in zip(commands, procs, strict=True):
+    cutoff = None if deadline is None else deadline - 2 * grace
+    codes: list[int | None] = []
+    for proc in procs:
         try:
-            left = None if deadline is None else max(0.0, deadline - time.monotonic())
+            left = None if cutoff is None else max(0.0, cutoff - time.monotonic())
             codes.append(proc.wait(timeout=left))
         except subprocess.TimeoutExpired:
-            _kill_group(proc)
-            name = tag.strip(" []")
-            print(f"::error::{name} timed out at its deadline; its process group was killed.")
-            codes.append(TIMEOUT_CODE)
+            codes.append(None)
+    late = [index for index, code in enumerate(codes) if code is None]
+    stop_groups([procs[index] for index in late], grace)
+    for index in late:
+        name = commands[index][0].strip(" []")
+        print(f"::error::{name} timed out at its deadline; it was stopped with its process group.")
+        codes[index] = TIMEOUT_CODE
+    joined_by = time.monotonic() + join_timeout
     for (tag, _), pump in zip(commands, pumps, strict=True):
-        pump.join(join_timeout)
+        pump.join(max(0.0, joined_by - time.monotonic()))
         if pump.is_alive():
             print(f"::warning::{tag.strip(' []')} left its output open after exiting; not waiting for it.")
     return codes, outputs
@@ -213,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runner", type=int, required=True, help="this runner's index")
     parser.add_argument("--work", type=Path, default=Path(os.environ.get("RUNNER_TEMP", "/tmp")))
     args = parser.parse_args(argv)
-    started = time.monotonic()
+    started = job_start()
 
     entries = _checker.read_census(_checker.CENSUS_PATH)
     streams, _ = _checker.stored_hybrid_deal(entries)

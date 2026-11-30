@@ -1210,6 +1210,11 @@ jobs:
           - {leg: serial, slot: 0}
 
     steps:
+      # First, so the runner's stream and re-run deadlines count from the
+      # job's start, as its cap does, not from after checkout and the install.
+      - name: Stamp the job start
+        run: echo "UI_LANE_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
