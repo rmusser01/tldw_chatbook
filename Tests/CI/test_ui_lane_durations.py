@@ -208,8 +208,10 @@ def test_the_committed_durations_came_from_dev_or_main_runs():
     data = json.loads(checker.DURATIONS_PATH.read_text(encoding="utf-8"))
     for run in data["recorded_from"]:
         assert recorder.run_refusal({**_RUN, **run, "id": run["run_id"]}) is None
-    census = set(checker.read_census(checker.CENSUS_PATH))
-    assert len(census & set(checker.read_durations())) >= 0.9 * len(census)
+    # Review of 2026-11-30, Important 2: coverage is measured against the census
+    # the file was recorded for, its own rows, which no append or removal
+    # changes. The recorder refuses to write less (`coverage_refusal`).
+    assert recorder.coverage_refusal(data, list(data["entries"])) is None
     # The file is what the recorder writes, one line per entry.
     assert checker.DURATIONS_PATH.read_text(encoding="utf-8") == recorder.dump(data)
 
@@ -373,15 +375,17 @@ def test_every_stored_place_is_valid_for_the_committed_counts():
         assert 0 <= row.get("serial_shard", 0) < checker.HYBRID_SERIAL_SHARDS, entry
 
 
-def _assert_runtime_deals_hold(entries, serial_files, serial_path=None):
-    """What a PR's lanes run: each mode's deal from the committed file covers
-    the census exactly once, in census order, with no empty part, serial-list
-    files only on serial shards, and the recorded loads under their pins."""
+def _assert_runtime_deals_hold(entries, serial_files, serial_path=None, path=None):
+    """What a PR's lanes run: each mode's deal from the durations file at
+    `path` (the committed one by default) covers the census exactly once, in
+    census order, with no empty part, serial-list files only on serial shards,
+    and the recorded serial loads under their pin."""
+    path = path or checker.DURATIONS_PATH
     position = {entry: index for index, entry in enumerate(entries)}
     shards = checker.serial_deal(
-        entries, checker.SERIAL_SHARDS, checker.read_durations(), checker.read_layouts().get("serial")
+        entries, checker.SERIAL_SHARDS, checker.read_durations(path), checker.read_layouts(path).get("serial")
     )
-    streams, serial = checker.stored_hybrid_deal(entries, serial_path=serial_path)
+    streams, serial = checker.stored_hybrid_deal(entries, path, serial_path=serial_path)
     parts = [*shards]
     hybrid_parts = [s for r in streams for s in r] + serial
     for group in (parts, hybrid_parts):
@@ -390,7 +394,7 @@ def _assert_runtime_deals_hold(entries, serial_files, serial_path=None):
         for part in group:
             assert [position[e] for e in part] == sorted(position[e] for e in part)
     assert not {e.split("::", 1)[0] for s in hybrid_parts[: -len(serial)] for e in s} & serial_files
-    seconds = checker.read_durations()
+    seconds = checker.read_durations(path)
     budget = _lane()["timeout-minutes"] - 5 - FIXED_MINUTES
     worst = max(sum(seconds.get(e, 0.0) for e in shard) for shard in shards)
     assert worst / 60 <= (1 - checker.GROWTH_MARGIN) * budget
@@ -399,6 +403,48 @@ def _assert_runtime_deals_hold(entries, serial_files, serial_path=None):
 def test_an_append_passes_without_touching_the_durations_file():
     entries = checker.read_census(checker.CENSUS_PATH)
     _assert_runtime_deals_hold(entries + ["Tests/UI/test_appended.py"], set(checker.read_serial_only()))
+
+
+def test_an_append_of_more_entries_than_a_census_relative_pin_allowed_passes():
+    """Review of 2026-11-30, Important 2: with 2,832 of 2,988 entries timed, a
+    90% pin measured against the live census failed once 159 more untimed
+    entries were appended. Tests/CI measures the file against its own rows."""
+    entries = checker.read_census(checker.CENSUS_PATH)
+    grown = entries + [f"Tests/UI/test_appended_{n:03d}.py" for n in range(200)]
+    data = json.loads(checker.DURATIONS_PATH.read_text(encoding="utf-8"))
+    assert recorder.coverage_refusal(data, grown) is not None  # the old, census-relative measure
+    assert recorder.coverage_refusal(data, list(data["entries"])) is None  # what Tests/CI checks
+    _assert_runtime_deals_hold(grown, set(checker.read_serial_only()))
+
+
+def test_the_recorder_refuses_to_write_a_file_timing_under_90_percent(monkeypatch, tmp_path, capsys):
+    """The 90% rule is checked where the census is the recorded one: writing."""
+    out = tmp_path / "ui_lane_durations.json"
+    out.write_text(checker.DURATIONS_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    before = out.read_text(encoding="utf-8")
+    # Today's census: a layout-only pass writes the committed file back.
+    assert recorder.main(["--layout-only", "--out", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == before
+    entries = checker.read_census(checker.CENSUS_PATH)
+    grown = entries + [f"Tests/UI/test_untimed_{n:03d}.py" for n in range(400)]
+    monkeypatch.setattr(recorder._checker, "read_census", lambda path: grown)
+    capsys.readouterr()
+    assert recorder.main(["--layout-only", "--out", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert "refused:" in err and f"of {len(grown)} census entries, under 90%" in err
+    assert out.read_text(encoding="utf-8") == before
+
+
+def test_coverage_counts_estimated_times_and_only_census_entries():
+    data = {"entries": {
+        "Tests/UI/test_a.py": {"seconds": 1.0},
+        "Tests/UI/test_b.py": {"seconds": 2.0, "stream_seconds": 2.6, "estimated": True},
+        "Tests/UI/test_gone.py": {"seconds": 3.0},
+    }}
+    timed, new = ["Tests/UI/test_a.py", "Tests/UI/test_b.py"], ["Tests/UI/test_new.py"]
+    assert recorder.coverage_refusal(data, timed * 9 + new * 2) is None  # exactly 90%
+    refusal = recorder.coverage_refusal(data, timed * 9 + new * 3)
+    assert refusal is not None and "would time 18 of 21 census entries" in refusal
 
 
 def test_a_removal_passes_without_touching_the_durations_file():

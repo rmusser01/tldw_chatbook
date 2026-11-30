@@ -1187,9 +1187,11 @@ jobs:
     # one has). 6 runners x 4 streams carry at most 20.6 recorded serial minutes
     # a stream; at c = 1.3 that is 26.8, a 28.8-min runner job (about 26 at the
     # median): 70% of the 38.0 min the 45-min cap leaves after setup, four
-    # contended collections and 5 min for a hung test's report. With the 15%
-    # margin the pin holds up to c of about 1.56; a measured c above that means
-    # a 7th runner leg. About 160 runner-minutes a run, 7 jobs, 7 runners at peak.
+    # contended collections and 5 min for a hung test's report. Until stream
+    # times are recorded, the pin (15% margin) holds up to c of about 1.56, and
+    # a first measured c above that means a 7th runner leg; after that it reads
+    # the recorded stream seconds, and a stream holds at most about 32 recorded
+    # stream-minutes. About 160 runner-minutes a run, 7 jobs, 7 runners at peak.
     name: UI Fast Lane (hybrid)
     if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && (vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}

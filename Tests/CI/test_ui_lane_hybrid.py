@@ -11,6 +11,8 @@ green.
 from __future__ import annotations
 
 import importlib.util
+import json
+import math
 import sys
 from pathlib import Path
 
@@ -77,47 +79,144 @@ def test_each_stream_and_serial_shard_keeps_census_order():
         assert [position[e] for e in part] == sorted(position[e] for e in part)
 
 
-def test_every_stream_and_serial_shard_fits_the_cap_at_its_recorded_worst():
-    """A runner waits for its slowest stream. Its four collections run beside
-    each other, so they are charged the contention c (the latest measured one,
-    else the planning figure); its tests are charged their recorded stream
-    seconds, else their serial seconds times c (review I-1). A serial shard
-    pays one collection and its serial seconds. Each keeps GROWTH_MARGIN of
-    the budget the hybrid job's cap leaves after 5 min for a hung test's
-    report. Only recorded seconds count (review I2): entries no nightly has
-    timed cannot fail a PR, which could not time them."""
-    _, seconds, _, (streams, serial) = _real_deal()
+def _hybrid_overruns(path=None, c=None):
+    """The parts of the hybrid deal from the durations file at `path` (the
+    committed one by default) over their pin, as (part, minutes, limit).
+
+    A runner waits for its slowest stream. Its four collections run beside
+    each other, so they are charged the contention c (the file's latest
+    measured one, else the planning figure, unless `c` is given); its tests
+    are charged their recorded stream seconds, else their serial seconds times
+    c (review I-1). A serial shard pays one collection and its serial seconds.
+    Each keeps GROWTH_MARGIN of the budget the hybrid job's cap leaves after
+    5 min for a hung test's report (free for entries added before the next
+    recording). Only recorded seconds count (review I2): entries no nightly
+    has timed cannot fail a PR, which could not time them.
+    """
+    path = path or checker.DURATIONS_PATH
+    entries = checker.read_census(checker.CENSUS_PATH)
+    seconds = checker.read_durations(path)
+    c = checker.contention(path) if c is None else c
+    in_stream = checker.stream_costs(seconds, checker.read_stream_seconds(path), c)
+    streams, serial = checker.stored_hybrid_deal(entries, path)
     cap = _jobs()["ui-fast-lane-hybrid"]["timeout-minutes"]
-    c = checker.contention()
-    in_stream = checker.stream_costs(seconds, checker.read_stream_seconds(), c)
-    keep = 1 - checker.GROWTH_MARGIN  # free for entries added before the next recording
-    for runner_streams in streams:
-        budget = cap - 5 - SETUP_MINUTES - COLLECTION_MINUTES * c - TEARDOWN_MINUTES
-        worst = max(sum(in_stream.get(e, 0.0) for e in part) for part in runner_streams) / 60
-        assert worst <= keep * budget
-    for shard in serial:
-        budget = cap - 5 - SETUP_MINUTES - COLLECTION_MINUTES - TEARDOWN_MINUTES
-        assert sum(seconds.get(e, 0.0) for e in shard) / 60 <= keep * budget
+    keep = 1 - checker.GROWTH_MARGIN
+    stream_limit = keep * (cap - 5 - SETUP_MINUTES - COLLECTION_MINUTES * c - TEARDOWN_MINUTES)
+    serial_limit = keep * (cap - 5 - SETUP_MINUTES - COLLECTION_MINUTES - TEARDOWN_MINUTES)
+    loads = [(f"runner {r} stream {i}", in_stream, stream_limit, part)
+             for r, runner_streams in enumerate(streams) for i, part in enumerate(runner_streams)]
+    loads += [(f"serial shard {i}", seconds, serial_limit, shard) for i, shard in enumerate(serial)]
+    over = []
+    for name, cost, limit, part in loads:
+        minutes = sum(cost.get(e, 0.0) for e in part) / 60
+        if minutes > limit:
+            over.append((name, round(minutes, 2), round(limit, 2)))
+    return over
+
+
+def test_every_stream_and_serial_shard_fits_the_cap_at_its_recorded_worst():
+    assert _hybrid_overruns() == []
+
+
+#: ADR-103's sizing note for the owner (Measurements per mode) and the
+#: workflow's sizing comment: until stream times are recorded the hybrid pin
+#: breaks at a measured c of about 1.56; a stream holds at most about 32
+#: recorded stream-minutes.
+ADR_CONTENTION_LIMIT = (1.55, 1.58)
+ADR_STREAM_MINUTES = 32
+
+
+def _assert_the_adr_figures_hold(path=None):
+    """Review of 2026-11-30, Important 1: the c figure holds only while no
+    stream time is recorded. After a hybrid recording the pin charges stream
+    times as measured, and c prices only the untimed entries and the four
+    collections, so a healthy re-record must not fail on it."""
+    path = path or checker.DURATIONS_PATH
+    cap = _jobs()["ui-fast-lane-hybrid"]["timeout-minutes"]
+    keep = 1 - checker.GROWTH_MARGIN
+    c = checker.PLANNING_CONTENTION
+    budget = keep * (cap - 5 - SETUP_MINUTES - COLLECTION_MINUTES * c - TEARDOWN_MINUTES)
+    assert round(budget) == ADR_STREAM_MINUTES
+    if not checker.read_stream_seconds(path):
+        fits, breaks = ADR_CONTENTION_LIMIT
+        assert _hybrid_overruns(path, c=fits) == []
+        assert _hybrid_overruns(path, c=breaks) != []
 
 
 def test_the_hybrid_pin_breaks_at_the_contention_the_adr_names():
-    """ADR-103 tells the owner that a measured c above about 1.56 means a 7th
-    runner at today's layout; this keeps that figure honest."""
-    _, seconds, _, (streams, _) = _real_deal()
-    cap = _jobs()["ui-fast-lane-hybrid"]["timeout-minutes"]
-    stream = checker.read_stream_seconds()
-    keep = 1 - checker.GROWTH_MARGIN
+    _assert_the_adr_figures_hold()
+    adr = (ROOT / "backlog/decisions/103-fast-pr-lane-and-required-gate-aggregation.md").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github/workflows/derived-artifacts.yml").read_text(encoding="utf-8")
+    assert "until stream times are recorded, the hybrid pin" in adr
+    assert "Until stream\n    # times are recorded, the pin (15% margin) holds up to c of about 1.56" in workflow
+    for text in (adr, " ".join(workflow.replace("#", " ").split())):
+        assert "about 1.56" in text and f"about {ADR_STREAM_MINUTES} recorded stream-minutes" in text
 
-    def fits(c):
-        in_stream = checker.stream_costs(seconds, stream, c)
-        budget = cap - 5 - SETUP_MINUTES - COLLECTION_MINUTES * c - TEARDOWN_MINUTES
-        return all(
-            sum(in_stream.get(e, 0.0) for e in part) / 60 <= keep * budget
-            for runner in streams
-            for part in runner
-        )
 
-    assert fits(1.55) and not fits(1.58)
+def _durations_tests():
+    """test_ui_lane_durations.py's helpers (its runtime-deal check)."""
+    spec = importlib.util.spec_from_file_location(
+        "_ui_lane_durations_tests", ROOT / "Tests" / "CI" / "test_ui_lane_durations.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_NIGHTLY = {
+    "id": 46500000001,
+    "path": recorder.WORKFLOW_PATH,
+    "event": "workflow_dispatch",
+    "head_branch": "dev",
+    "head_sha": "f" * 40,
+}
+
+
+def _hybrid_recorded(tmp_path, monkeypatch, c):
+    """The committed durations file after the recorder records a healthy
+    hybrid nightly onto it: every streamed entry ran at c times its serial
+    seconds (within 5%; an untimed one at c times the default), and the serial
+    shard at its serial seconds. Only the logs' parsing is replaced by those
+    times (its own tests are in test_ui_lane_durations.py)."""
+    entries = checker.read_census(checker.CENSUS_PATH)
+    seconds = checker.read_durations()
+    streams, serial = checker.stored_hybrid_deal(entries)
+    streamed = [e for runner_streams in streams for part in runner_streams for e in part]
+    stream_times = {
+        e: seconds.get(e, checker.UNTIMED_SECONDS) * c * (1 + 0.05 * math.sin(n))
+        for n, e in enumerate(streamed)
+    }
+    serial_times = {e: seconds[e] for shard in serial for e in shard if e in seconds}
+    monkeypatch.setattr(recorder, "measure_run", lambda entries, logs: (serial_times, stream_times))
+    runner_log = "2026-12-01T09:20:00.0000000Z [stream 0] collected 1 item\n"
+    logs = [runner_log] * checker.HYBRID_RUNNERS + ["2026-12-01T09:20:00.0000000Z collected 2 items\n"]
+    data = recorder.record(
+        entries,
+        [(_NIGHTLY, logs)],
+        set(checker.read_serial_only()),
+        checker.read_layouts(),
+        json.loads(checker.DURATIONS_PATH.read_text(encoding="utf-8")),
+    )
+    assert recorder.coverage_refusal(data, entries) is None
+    path = tmp_path / "ui_lane_durations.json"
+    path.write_text(recorder.dump(data), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("c", [1.35, 1.45])
+def test_the_pins_hold_after_a_healthy_hybrid_recording(tmp_path, monkeypatch, c):
+    """Review of 2026-11-30, Important 1: the first healthy re-record PR after
+    a hybrid nightly must not turn Tests/CI red. On the file it writes, the
+    hybrid pin, the ADR's figures, and every mode's runtime deal and the
+    serial pin all hold."""
+    path = _hybrid_recorded(tmp_path, monkeypatch, c)
+    assert checker.durations_problems(path) == []
+    assert checker.read_stream_seconds(path)
+    assert checker.contention(path) == pytest.approx(c, abs=0.01)
+    assert _hybrid_overruns(path) == []
+    _assert_the_adr_figures_hold(path)
+    entries = checker.read_census(checker.CENSUS_PATH)
+    _durations_tests()._assert_runtime_deals_hold(entries, set(checker.read_serial_only()), path=path)
 
 
 def test_the_deal_is_deterministic_and_balances_streams():

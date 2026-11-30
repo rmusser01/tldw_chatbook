@@ -21,7 +21,8 @@ its cap, or one that failed, may have stopped mid-file.
 Each entry gets its slowest time over the runs given, as the shard replay
 scores entries. An entry no green shard timed (a selector counts as timed only
 when a green log has its own nodes) keeps a row without seconds; the deal
-charges it `UNTIMED_SECONDS`.
+charges it `UNTIMED_SECONDS`. The file is not written if it would time under
+`MIN_TIMED_SHARE` (90%) of the census.
 
 A hybrid runner's log (TASK-43400) holds its streams' lines interleaved, each
 prefixed `[stream N] ` by scripts/ui_lane_hybrid_runner.py; it is split back
@@ -76,6 +77,11 @@ WORKFLOW_PATH = ".github/workflows/derived-artifacts.yml"
 RECORDING_EVENTS = _checker.RECORDING_EVENTS
 RECORDING_BRANCHES = _checker.RECORDING_BRANCHES
 UI_JOB_PREFIX = "UI Fast Lane"
+#: A written file must time at least this share of the census it is written
+#: for (review of 2026-11-30, Important 2). It is checked here, when the census
+#: is the one recorded, rather than against a later census: entries appended
+#: since a recording are untimed by design and must not fail Tests/CI.
+MIN_TIMED_SHARE = 0.9
 
 
 def run_refusal(run: dict) -> str | None:
@@ -94,6 +100,21 @@ def run_refusal(run: dict) -> str | None:
     if run.get("head_branch") not in RECORDING_BRANCHES:
         return f"run {run.get('id')} ran on {run.get('head_branch')}, not dev or main"
     return None
+
+
+def coverage_refusal(data: dict, entries: list[str]) -> str | None:
+    """Why the durations file `data` may not be written for the census
+    `entries`, or None: it must time at least `MIN_TIMED_SHARE` of them."""
+    rows = data.get("entries") or {}
+    timed = sum("seconds" in rows.get(entry, {}) for entry in entries)
+    if timed >= MIN_TIMED_SHARE * len(entries):
+        return None
+    return (
+        f"the file would time {timed} of {len(entries)} census entries, under "
+        f"{MIN_TIMED_SHARE:.0%}; the rest would be dealt at the "
+        f"{_checker.UNTIMED_SECONDS:g}-s default. Record from runs that ran them "
+        "(a nightly after the append; name more runs if a shard was red)."
+    )
 
 
 def green_shards(jobs: list[dict]) -> list[dict]:
@@ -413,6 +434,10 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as error:
             print(f"refused: {error}", file=sys.stderr)
             return 2
+    refusal = coverage_refusal(data, entries)
+    if refusal:
+        print(f"refused: {refusal}", file=sys.stderr)
+        return 2
     args.out.write_text(dump(data), encoding="utf-8")
     timed = sum("seconds" in row for row in data["entries"].values())
     print(f"{timed} of {len(entries)} entries timed; layouts {'re-dealt' if args.redeal else 'kept'}")
