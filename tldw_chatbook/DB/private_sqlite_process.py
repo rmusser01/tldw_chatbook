@@ -21,9 +21,11 @@ from pathlib import Path
 from typing import Self
 
 from tldw_chatbook.DB.private_sqlite_protocol import (
+    MAX_SEQUENCE,
     PrepareRequest,
     PrepareResult,
     ProtocolError,
+    SEQUENCE_FIELD,
     SHARED_OPERATION,
     encode_frame,
     is_tts_authority_refusal,
@@ -433,11 +435,13 @@ class HelperLease:
         reservation._check_owner()
         shared = SHARED_PREPARE_HELPER
         if shared.usable():
-            budget = OperationDeadline(
+            # One five-second phase for the shared attempt and, should it hand
+            # the call back, the helper started instead: never two in a row.
+            deadline = OperationDeadline(
                 time.monotonic()
                 + min(deadline.remaining(5.0), reservation._deadline.remaining(5.0))
             )
-            response = shared.prepare(request, deadline=budget)
+            response = shared.prepare(request, deadline=deadline)
             if response is not None:
                 return _SharedAnswer(response)
         else:
@@ -720,6 +724,9 @@ def _round_trip(
 ) -> dict[str, object]:
     """Write one request to a shared helper and read its one reply.
 
+    Bytes that were waiting before the request, or that follow the reply, are
+    a protocol fault: nothing unasked is ever left to be read as an answer.
+
     Raises:
         _HelperGone: The helper had ended, or ended before a first reply byte.
         HelperTimeoutError: The budget ran out.
@@ -767,6 +774,13 @@ def _round_trip(
             response = read_frame_from(read_ready)
             if response is None:
                 raise _HelperGone()
+            # As ``HelperLease._reject_extra_reply``; end-of-file here is a
+            # helper that ended after answering, which the next call finds.
+            try:
+                if os.read(incoming, 1):
+                    raise HelperProtocolError()
+            except BlockingIOError:
+                pass
     except (OSError, ValueError, ProtocolError):
         raise HelperProtocolError() from None
     if response["operation"] != operation or "status" not in response:
@@ -863,6 +877,8 @@ class SharedPrepareHelper:
         self._unreaped: list[subprocess.Popen] = []
         self._exit_hook = False
         self._pause_hook = False
+        #: Number of the last request; each reply must repeat its request's.
+        self._sequence = 0
         #: Helpers started so far (diagnostics, tests).
         self.started = 0
 
@@ -917,28 +933,40 @@ class SharedPrepareHelper:
         """
         if type(request) is not PrepareRequest:
             raise HelperProtocolError()
+        payload = {
+            "version": 1,
+            "operation": "prepare",
+            "path": request.path,
+            "writable": request.writable,
+            "create_if_missing": request.create_if_missing,
+            "preserve_source_mode": request.preserve_source_mode,
+        }
         try:
-            frame = encode_frame(
-                {
-                    "version": 1,
-                    "operation": "prepare",
-                    "path": request.path,
-                    "writable": request.writable,
-                    "create_if_missing": request.create_if_missing,
-                    "preserve_source_mode": request.preserve_source_mode,
-                }
-            )
+            encode_frame(payload)  # refuse a request that cannot be sent
         except ProtocolError:
             raise HelperProtocolError() from None
         budget = deadline.bounded(5.0)
         if not self._lock.acquire(timeout=budget.remaining(5.0)):
             raise HelperTimeoutError()
         try:
+            if not self.usable():
+                # A local pause began while this call waited: nothing is
+                # started or asked during it (``retire`` closes what is left).
+                return None
             child = self._current(budget)
             if child is None:
                 return None
+            self._sequence = sequence = self._sequence % MAX_SEQUENCE + 1
             try:
-                response = _round_trip(child, frame, "prepare", budget)
+                response = _round_trip(
+                    child,
+                    encode_frame({**payload, SEQUENCE_FIELD: sequence}),
+                    "prepare",
+                    budget,
+                )
+                # The helper repeats the number of the request it answers.
+                if response.pop(SEQUENCE_FIELD, None) != sequence:
+                    raise HelperProtocolError()
             except _HelperGone:
                 self._drop(child, backoff=True)
                 return None
@@ -964,9 +992,9 @@ class SharedPrepareHelper:
             child = None
         if child is not None:
             return child
-        self._unreaped = [
-            held for held in self._unreaped if not _settle(held, orderly=False)
-        ]
+        # A look only: a child that would not die is signalled again by
+        # ``retire``, not on every connect's budget.
+        self._unreaped = [held for held in self._unreaped if held.poll() is None]
         if self._unreaped or now < self._not_before:
             return None
         return self._start(budget)

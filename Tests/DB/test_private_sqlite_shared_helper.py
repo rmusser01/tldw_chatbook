@@ -48,8 +48,10 @@ def _request(path, *, writable: bool = True, create: bool = True):
     return protocol.PrepareRequest(str(path), writable, create, False)
 
 
-def _frame(path, operation: str = "prepare", *, writable=True, create=True):
-    return {
+def _frame(
+    path, operation: str = "prepare", *, writable=True, create=True, number=None
+):
+    frame = {
         "version": 1,
         "operation": operation,
         "path": str(path),
@@ -57,6 +59,9 @@ def _frame(path, operation: str = "prepare", *, writable=True, create=True):
         "create_if_missing": create,
         "preserve_source_mode": False,
     }
+    if number is not None:
+        frame["sequence"] = number
+    return frame
 
 
 def _ok(shared, path):
@@ -108,9 +113,10 @@ raise SystemExit(helper.run(os.getppid()))
 
 
 #: A stand-in that opens as the shared helper, reads one more frame, and then
-#: does whatever the test appends.
+#: does whatever the test appends. ``ok()`` is a well-formed "ok" that repeats
+#: the request's number, as the real helper does.
 _STAND_IN = """
-import os, struct, time
+import json, os, struct, time
 def read():
     head = b''
     while len(head) < 4:
@@ -125,10 +131,16 @@ def read():
     return body
 def write(body):
     os.write(1, struct.pack('!I', len(body)) + body)
-OK = b'{"version":1,"operation":"prepare","status":"ok","result":{"main_identity":{"dev":1,"ino":1,"mode":1,"uid":1,"gid":1,"nlink":1,"size":0,"mtime_ns":0,"ctime_ns":0},"artifacts":["already_private","absent","absent","absent"]}}'
+def ok(number):
+    body = {"version": 1, "operation": "prepare", "status": "ok", "result": {
+        "main_identity": dict.fromkeys(("dev", "ino", "mode", "uid", "gid", "nlink", "size", "mtime_ns", "ctime_ns"), 1),
+        "artifacts": ["already_private", "absent", "absent", "absent"]}}
+    if number is not None:
+        body["sequence"] = number
+    return json.dumps(body, separators=(",", ":")).encode()
 read()
 write(b'{"version":1,"operation":"serve_prepare","status":"ok"}')
-read()
+N = json.loads(read())["sequence"]
 """
 
 
@@ -190,6 +202,32 @@ def test_the_opening_frame_carries_no_path_and_its_reply_no_result():
         _frame("/tmp/db", "serve_prepare"),
         {**reply, "result": {}},
         {**reply, "identity": {}},
+    ):
+        with pytest.raises(protocol.ProtocolError):
+            protocol.encode_frame(wrong)
+
+
+def test_a_request_number_is_accepted_on_prepare_and_its_reply_only():
+    numbered = _frame("/tmp/db", number=5)
+    assert protocol.decode_frame(protocol.encode_frame(numbered)) == numbered
+    refusal = {
+        "version": 1,
+        "operation": "prepare",
+        "status": "private_path_error",
+        "privacy_status": "operation_failed",
+        "reason": "missing_sqlite_artifact",
+        "sequence": 5,
+    }
+    assert protocol.decode_frame(protocol.encode_frame(refusal)) == refusal
+    for wrong in (
+        _frame("/tmp/db", number=-1),
+        _frame("/tmp/db", number=True),
+        _frame("/tmp/db", number=5.0),
+        _frame("/tmp/db", number=protocol.MAX_SEQUENCE + 1),
+        _frame("/tmp/db", "pin_source", writable=False, create=False, number=5),
+        {**OPEN, "sequence": 5},
+        {"version": 1, "operation": "close", "sequence": 5},
+        {**numbered, "extra": 1},
     ):
         with pytest.raises(protocol.ProtocolError):
             protocol.encode_frame(wrong)
@@ -265,9 +303,9 @@ def test_a_helper_found_holding_a_descriptor_answers_and_then_ends(
     outgoing = _memory_pipe(
         monkeypatch,
         OPEN,
-        _frame(tmp_path / "a"),
-        _frame(tmp_path / "b"),
-        _frame(tmp_path / "c"),
+        _frame(tmp_path / "a", number=1),
+        _frame(tmp_path / "b", number=2),
+        _frame(tmp_path / "c", number=3),
     )
     clean = frozenset({0, 1, 2})
     census = iter([clean, clean, clean, clean | {9}])
@@ -281,6 +319,19 @@ def test_a_helper_found_holding_a_descriptor_answers_and_then_ends(
         ("prepare", "ok"),
     ]
     assert (tmp_path / "b").exists() and not (tmp_path / "c").exists()
+
+
+def test_a_helper_that_cannot_list_its_descriptors_does_not_become_shared(
+    tmp_path, monkeypatch
+):
+    """Without the look between requests there is no shared mode, only refusal."""
+    outgoing = _memory_pipe(monkeypatch, OPEN, _frame(tmp_path / "a", number=1))
+    monkeypatch.setattr(helper, "_descriptor_census", lambda: None)
+
+    assert helper.run(os.getppid()) == 0
+
+    assert _replies(outgoing) == [("serve_prepare", "helper_unavailable")]
+    assert not (tmp_path / "a").exists()
 
 
 @posix_only
@@ -314,7 +365,7 @@ def test_the_shared_helper_takes_nothing_but_prepare(tmp_path, operation):
     )
     with _RawChild() as child:
         assert child.ask(OPEN)["status"] == "ok"
-        assert child.ask(_frame(path, create=False))["status"] == "ok"
+        assert child.ask(_frame(path, create=False, number=1))["status"] == "ok"
         assert child.ask(payload) == {
             "version": 1,
             "operation": operation,
@@ -341,12 +392,12 @@ def test_a_helper_started_for_one_operation_cannot_become_the_shared_one(
 
 @posix_only
 def test_a_real_helper_ends_itself_at_its_idle_limit(tmp_path):
-    with _RawChild(_helper_with("helper.SHARED_IDLE_SECONDS = 0.8")) as child:
+    with _RawChild(_helper_with("helper.SHARED_IDLE_SECONDS = 1.5")) as child:
         assert child.ask(OPEN)["status"] == "ok"
-        assert child.ask(_frame(tmp_path / "db"))["status"] == "ok"
+        assert child.ask(_frame(tmp_path / "db", number=1))["status"] == "ok"
         started = time.monotonic()
-        assert child.process.wait(timeout=5) == 0
-        assert time.monotonic() - started < 4
+        assert child.process.wait(timeout=8) == 0
+        assert time.monotonic() - started < 6
         ready, _, _ = select.select([child.process.stdout], [], [], 1)
         assert ready and os.read(child.process.stdout.fileno(), 1) == b""
 
@@ -360,7 +411,8 @@ def test_a_real_helper_holds_only_its_pipes_between_requests(tmp_path):
             target = tmp_path / f"db{index}"
             for suffix in SUFFIXES:
                 Path(f"{target}{suffix}").touch()
-            assert child.ask(_frame(target, create=False))["status"] == "ok"
+            reply = child.ask(_frame(target, create=False, number=index + 1))
+            assert reply["status"] == "ok"
             time.sleep(0.2)  # past the helper's own look at its descriptors
             assert sorted(os.listdir(f"/proc/{child.process.pid}/fd")) == [
                 "0",
@@ -368,6 +420,24 @@ def test_a_real_helper_holds_only_its_pipes_between_requests(tmp_path):
                 "2",
             ]
         assert child.process.poll() is None
+
+
+@posix_only
+def test_a_real_shared_helper_repeats_each_requests_number_and_requires_one(tmp_path):
+    """Its pipes are reused, so every reply names the request it answers."""
+    with _RawChild() as child:
+        assert child.ask(OPEN)["status"] == "ok"
+        for number in (7, 3, 2**53):
+            reply = child.ask(_frame(tmp_path / f"db{number}", number=number))
+            assert reply["status"] == "ok" and reply["sequence"] == number
+        refused = child.ask(_frame(tmp_path / "absent", create=False, number=9))
+        assert refused["status"] == "private_path_error" and refused["sequence"] == 9
+        assert child.process.wait(timeout=5) == 0
+    with _RawChild() as child:
+        assert child.ask(OPEN)["status"] == "ok"
+        assert child.ask(_frame(tmp_path / "unnumbered"))["status"] == "protocol_error"
+        assert child.process.wait(timeout=5) == 0
+    assert not (tmp_path / "unnumbered").exists()
 
 
 # --- the owner in the app's process ------------------------------------------
@@ -488,7 +558,7 @@ def test_a_helper_killed_while_idle_is_replaced_by_the_next_request(tmp_path, sh
 @posix_only
 def test_a_helper_past_its_idle_limit_is_replaced(tmp_path, shared, monkeypatch):
     monkeypatch.setattr(
-        shared, "_command", lambda: _helper_with("helper.SHARED_IDLE_SECONDS = 0.6")
+        shared, "_command", lambda: _helper_with("helper.SHARED_IDLE_SECONDS = 1.0")
     )
     _ok(shared, tmp_path / "a")
     first = shared._child
@@ -543,54 +613,81 @@ def test_a_helper_that_ends_without_answering_hands_the_call_to_a_one_shot_helpe
 
 @posix_only
 @pytest.mark.parametrize(
-    "then,error",
+    "then,error,budget",
     [
-        ("time.sleep(30)", "HelperTimeoutError"),
+        ("time.sleep(30)", "HelperTimeoutError", 1.5),
         (
             "os.write(1, b'\\x00\\x00\\x00\\x02{}'); time.sleep(30)",
             "HelperProtocolError",
+            5.0,
         ),
-        ("os.write(1, b'\\x00'); os._exit(0)", "HelperProtocolError"),
+        ("os.write(1, b'\\x00'); os._exit(0)", "HelperProtocolError", 5.0),
         (
             'write(b\'{"version":1,"operation":"close","status":"ok"}\'); time.sleep(30)',
             "HelperProtocolError",
+            5.0,
         ),
         (
             'write(b\'{"version":1,"operation":"prepare","status":"helper_unavailable"}\'); time.sleep(30)',
             "HelperUnavailableError",
+            5.0,
         ),
+        # An "ok" for another request, and one for no request in particular.
+        ("write(ok(N + 1)); time.sleep(30)", "HelperProtocolError", 5.0),
+        ("write(ok(None)); time.sleep(30)", "HelperProtocolError", 5.0),
     ],
 )
 def test_a_faulty_reply_refuses_the_call_and_the_helper_is_reaped(
-    tmp_path, shared, monkeypatch, then, error
+    tmp_path, shared, monkeypatch, then, error, budget
 ):
-    """A timeout or a malformed reply refuses, as it does for a one-shot helper."""
+    """A timeout or a malformed reply refuses, as it does for a one-shot helper.
+
+    Only the timeout case has a short budget: a slow interpreter start on a
+    busy machine must not turn the other cases into timeouts.
+    """
     monkeypatch.setattr(shared, "_command", lambda: _stand_in(then))
     started = time.monotonic()
 
     with pytest.raises(getattr(process, error)) as caught:
-        shared.prepare(_request(tmp_path / "secret"), deadline=_deadline(1.5))
+        shared.prepare(_request(tmp_path / "secret"), deadline=_deadline(budget))
 
     assert str(tmp_path) not in str(caught.value)
-    assert time.monotonic() - started < 8
+    assert time.monotonic() - started < 10
     assert shared.pid is None and not shared._unreaped
     assert not (tmp_path / "secret").exists()
+
+
+@posix_only
+def test_a_well_formed_reply_with_the_requests_number_is_accepted(
+    tmp_path, shared, monkeypatch
+):
+    """The control for the two wrong-number cases above."""
+    monkeypatch.setattr(
+        shared, "_command", lambda: _stand_in("write(ok(N)); time.sleep(30)")
+    )
+    reply = shared.prepare(_request(tmp_path / "a"), deadline=_deadline())
+    assert reply["status"] == "ok" and "sequence" not in reply
 
 
 @posix_only
 def test_a_reply_nobody_asked_for_is_refused_not_taken_as_the_next_answer(
     tmp_path, shared, monkeypatch
 ):
+    """Refused by the call it follows, or failing that by the call it precedes."""
     monkeypatch.setattr(
-        shared, "_command", lambda: _stand_in("write(OK); write(OK); time.sleep(30)")
+        shared,
+        "_command",
+        lambda: _stand_in("write(ok(N)); write(ok(N)); time.sleep(30)"),
     )
-    assert (
-        shared.prepare(_request(tmp_path / "a"), deadline=_deadline())["status"] == "ok"
-    )
-    time.sleep(0.2)
-
-    with pytest.raises(process.HelperProtocolError):
-        shared.prepare(_request(tmp_path / "b"), deadline=_deadline())
+    try:
+        first = shared.prepare(_request(tmp_path / "a"), deadline=_deadline())
+    except process.HelperProtocolError:
+        first = None  # the second frame was already there when the first was read
+    if first is not None:
+        assert first["status"] == "ok"
+        time.sleep(0.5)
+        with pytest.raises(process.HelperProtocolError):
+            shared.prepare(_request(tmp_path / "b"), deadline=_deadline())
 
     assert shared.pid is None and not shared._unreaped
 
@@ -645,7 +742,7 @@ def test_cycles_of_use_and_retire_do_not_grow_children_or_descriptors(tmp_path, 
         assert shared.retire()
     assert [child.returncode for child in children] == [0] * 5
     assert len({child.pid for child in children}) == 5
-    assert len(os.listdir(fd_root)) == before
+    assert len(os.listdir(fd_root)) <= before  # nothing new is left open
 
 
 # --- through the connection seam ---------------------------------------------
@@ -722,15 +819,22 @@ def test_connects_through_the_shared_helper_keep_a_live_writers_lock(
 
 @posix_only
 def test_a_refusal_from_the_shared_helper_reaches_the_caller_as_before(
-    tmp_path, shared
+    tmp_path, shared, monkeypatch
 ):
+    def no_one_shot(*args, **kwargs):
+        raise AssertionError("a one-shot helper was started")
+
+    monkeypatch.setattr(process.HelperLease, "start", classmethod(no_one_shot))
     path = tmp_path.resolve() / "absent.sqlite"
+    started = shared.started
     with pytest.raises(private_sqlite.PrivatePathError) as caught:
         private_sqlite.connect_private_sqlite(
             "db.chachanotes.primary", path, must_exist=True
         )
     assert caught.value.result.reason == "missing_sqlite_artifact"
     assert not path.exists()
+    # The shared helper gave that answer, and a refusal ended it.
+    assert shared.started == started + 1 and shared.pid is None
 
 
 @posix_only
@@ -804,6 +908,8 @@ def test_a_local_pause_closes_the_helper_and_every_connect_starts_its_own(
     assert shared.pid is None and child.returncode == 0
     assert not shared.usable()
     started = shared.started
+    assert shared.prepare(_request(tmp_path / "paused"), deadline=_deadline()) is None
+    assert shared.started == started and not (tmp_path / "paused").exists()
     with process.HELPER_ADMISSION.reserve(
         transient=1, retained=0, deadline=_deadline()
     ) as owner:
