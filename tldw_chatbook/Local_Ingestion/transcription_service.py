@@ -282,6 +282,26 @@ def _ensure_parakeet_mlx_import():
     return parakeet_from_pretrained
 
 
+def _load_parakeet_mlx_from_dir(directory: Path, dtype: Any) -> Any:
+    """Load an installed model with parakeet-mlx's own local branch.
+
+    ``from_pretrained`` tries the Hugging Face hub before a local path; this
+    runs only its local half (``from_config`` -> ``load_weights`` -> dtype
+    cast), so a managed install never contacts the hub (TASK-33621.110.1).
+    """
+    from mlx.utils import tree_flatten, tree_unflatten
+    from parakeet_mlx.utils import from_config
+
+    with open(directory / "config.json", encoding="utf-8") as handle:
+        model = from_config(json.load(handle))
+    model.load_weights(str(directory / "model.safetensors"))
+    cast = [
+        (key, value.astype(dtype)) for key, value in tree_flatten(model.parameters())
+    ]
+    model.update(tree_unflatten(cast))
+    return model
+
+
 class ConversionError(TranscriptionError):
     """Error during audio format conversion."""
 
@@ -435,6 +455,8 @@ class _LegacyTranscriptionBackend:
 
         # Parakeet MLX model (lazy loaded, macOS only)
         self._parakeet_mlx_model = None
+        # The managed artifact lease held while that model is resident.
+        self._parakeet_mlx_lease = None
         self._parakeet_mlx_model_lock = threading.RLock()
         self._parakeet_mlx_config = {
             "model": get_cli_setting(
@@ -492,6 +514,12 @@ class _LegacyTranscriptionBackend:
         self._canary_decoding = None
         if hasattr(self, "_parakeet_mlx_model"):
             self._parakeet_mlx_model = None
+        lease, self._parakeet_mlx_lease = (
+            getattr(self, "_parakeet_mlx_lease", None),
+            None,
+        )
+        if lease is not None:
+            lease.close()
         if hasattr(self, "_lightning_whisper_model"):
             self._lightning_whisper_model = None
 
@@ -2471,6 +2499,66 @@ class _LegacyTranscriptionBackend:
                 f"Lightning Whisper MLX transcription failed: {str(e)}"
             ) from e
 
+    def _load_parakeet_mlx(
+        self,
+        model: str,
+        dtype: Any,
+        *,
+        managed_model_dir: Optional[Union[str, os.PathLike]] = None,
+        resolve_managed: bool = True,
+    ) -> Any:
+        """Load one parakeet-mlx model, managed store first, and keep it resident.
+
+        Shared by the file, buffer and stream load sites (TASK-33621.110.1,
+        ADR-369). A parent-resolved ``managed_model_dir`` (the hands-free
+        child; its parent holds the lease) or an installed exact pin loads
+        through the library's local branch with no hub call; the pin's
+        artifact lease is held until this model is replaced or ``cleanup()``.
+        Any other model keeps the library's own ``from_pretrained`` download.
+
+        Args:
+            model: The parakeet-mlx model name.
+            dtype: MLX dtype for the resident weights.
+            managed_model_dir: Directory the caller already resolved and leased.
+            resolve_managed: False when the caller already resolved (the
+                voice child, whose environment cannot see the profile store).
+
+        Returns:
+            The loaded model, also stored as the resident model.
+        """
+        with self._parakeet_mlx_model_lock:
+            lease = None
+            directory = None
+            if managed_model_dir is not None:
+                directory = validate_path_simple(managed_model_dir, require_exists=True)
+            elif resolve_managed:
+                from ..STT import speech_model_artifacts as speech_artifacts
+
+                lease = speech_artifacts.lease_managed_speech_model(
+                    "parakeet-mlx", model
+                )
+                directory = lease.path if lease is not None else None
+            try:
+                if directory is None:
+                    loaded = _ensure_parakeet_mlx_import()(model, dtype=dtype)
+                else:
+                    logger.info(
+                        "[PARAKEET] Loading {} from the managed model store "
+                        "({}; no hub access)",
+                        model,
+                        "leased here" if lease is not None else "leased by parent",
+                    )
+                    loaded = _load_parakeet_mlx_from_dir(Path(directory), dtype)
+            except BaseException:
+                if lease is not None:
+                    lease.close()
+                raise
+            previous, self._parakeet_mlx_lease = self._parakeet_mlx_lease, lease
+            self._parakeet_mlx_model = loaded
+            if previous is not None:
+                previous.close()
+            return loaded
+
     def _transcribe_with_parakeet_mlx(
         self,
         audio_path: str,
@@ -2736,11 +2824,8 @@ class _LegacyTranscriptionBackend:
 
                     # Note: We cannot use signal-based timeout in worker threads
                     # The model loading will either succeed or fail on its own
-                    parakeet_loader = _ensure_parakeet_mlx_import()
-                    self._parakeet_mlx_model = parakeet_loader(model, dtype=dtype)
-                    logger.info(
-                        "[PARAKEET] parakeet_from_pretrained completed successfully"
-                    )
+                    self._load_parakeet_mlx(model, dtype)
+                    logger.info("[PARAKEET] Parakeet MLX model load completed")
 
                     # Store model name for cache comparison
                     self._parakeet_mlx_model._model_name = model
@@ -3879,8 +3964,7 @@ class _LegacyTranscriptionBackend:
                     precision = self._parakeet_mlx_config["precision"]
                     dtype = dtype_map.get(precision, mx.bfloat16)
 
-                    parakeet_loader = _ensure_parakeet_mlx_import()
-                    self._parakeet_mlx_model = parakeet_loader(model_name, dtype=dtype)
+                    self._load_parakeet_mlx(model_name, dtype)
                     self._parakeet_mlx_model._model_name = model_name
                     logger.info(f"Loaded Parakeet MLX model: {model_name}")
 
@@ -4131,8 +4215,12 @@ class _LegacyTranscriptionBackend:
                     }
                     dtype = dtype_map.get(precision, mx.bfloat16)
 
-                    parakeet_loader = _ensure_parakeet_mlx_import()
-                    self._parakeet_mlx_model = parakeet_loader(model, dtype=dtype)
+                    self._load_parakeet_mlx(
+                        model,
+                        dtype,
+                        managed_model_dir=kwargs.get("managed_model_dir"),
+                        resolve_managed="managed_model_dir" not in kwargs,
+                    )
                     self._parakeet_mlx_model._model_name = model
                     logger.info("Model loaded successfully")
                 except Exception as e:

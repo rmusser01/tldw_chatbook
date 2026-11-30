@@ -46,6 +46,22 @@ np.clip(np.round(np.zeros(1, dtype=np.float32)), -32768, 32767).astype(np.int16)
 SERVICE_MODULE = "tldw_chatbook.Local_Ingestion.transcription_service"
 
 
+@pytest.fixture(autouse=True)
+def _no_managed_parakeet_mlx_install(tmp_path, monkeypatch):
+    """TASK-33621.110.1: the loader consults the managed store first.
+
+    These tests drive the library-download path, so that store is an empty
+    per-test directory (the per-test profile refuses the real data-dir read).
+    """
+    from tldw_chatbook.STT import speech_model_artifacts
+
+    monkeypatch.setattr(
+        speech_model_artifacts,
+        "managed_model_artifact_root",
+        lambda: tmp_path / "managed-speech-store",
+    )
+
+
 @pytest.fixture(scope="module")
 def service_module():
     """Import fresh, faking out the optional mlx/parakeet_mlx packages.
@@ -328,6 +344,12 @@ def test_onnx_buffer_uses_injected_source_without_acquisition(
         artifact_module,
         "run_parakeet_vad_provision",
         lambda *_args, **_kwargs: pytest.fail("transcription must not provision VAD"),
+    )
+    # The facade reads transcription.default_precision for its default; the
+    # per-test profile refuses that guarded config read (red on dev d7bab8ee25
+    # with RecoveryRequired before this test reached the source service).
+    monkeypatch.setattr(
+        service_module, "get_cli_setting", lambda _key, default=None: default
     )
 
     result = service_module.TranscriptionService(

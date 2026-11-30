@@ -2041,7 +2041,9 @@ _BUDGETS: dict[str, int] = {
     # cancelled download's stage discard (_discard_download_stage_for, run
     # while the session lease is still held) and its provision-continuation
     # allowlist entry; dev pinned this row while the branch was in flight.
-    "tldw_chatbook/Model_Artifacts/service.py": 4896,
+    # owner decision 2026-10-04 (expand limits): 2026-11-29 TASK-33621.110.1
+    # +2 -- ArtifactFormat gains MLX and NEMO for managed speech models.
+    "tldw_chatbook/Model_Artifacts/service.py": 4898,
     # TASK-36947.6: the config-getter default DB is gone (-15).
     # 2026-11-05, TASK-38226: the Markdown card regexes moved to
     # Character_Chat/card_markdown_scan.py as linear scans; 4,760 -> 4,758
@@ -2090,7 +2092,11 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.13 +3 -- pre-merge
     # review 2026-11-12: the OpenAI provider's key is withheld when its own
     # endpoint is another host (a gateway key never reaches api.openai.com).
-    "tldw_chatbook/Local_Ingestion/transcription_service.py": 4541,
+    # owner decision 2026-10-04 (expand limits): 2026-11-29 TASK-33621.110.1
+    # +88 -- one managed-first parakeet-mlx loader for the file, buffer and
+    # stream sites (local-branch load, resident artifact lease, the voice
+    # child's parent-resolved directory) and its release in cleanup().
+    "tldw_chatbook/Local_Ingestion/transcription_service.py": 4629,
     # 2026-10-29 (TASK-33620.3, owner decision: a fix over a size ratchet
     # raises the row): 4263 -> 4272 (+9) -- the durable turn commit writes
     # a legacy/imported chat's missing Library-policy row (the safe

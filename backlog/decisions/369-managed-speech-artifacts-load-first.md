@@ -1,0 +1,78 @@
+# ADR-369: Managed speech-model artifacts load from the managed store first
+
+Status: Accepted
+Date: 2026-11-29
+Task: TASK-33621.110.1 (parent TASK-33621.110; owner decisions 2026-11-29 and 2026-11-30)
+Amends: ADR-025 (managed artifacts gain MLX and NeMo formats and a second STT consumer)
+
+## Context
+
+Console dictation's local providers fetch their models through each library's
+own Hugging Face call. For parakeet-mlx that is `parakeet_mlx.from_pretrained`,
+which downloads `config.json` and `model.safetensors` (2.4 GB for the default
+model) with no pinned revision into the default Hugging Face cache. Chatbook
+sees no bytes, cannot verify them, and holds no lease on them. ADR-025's
+`ModelArtifactService` already provides exact descriptors, verified installs,
+leases and Lab ▸ Models installation, but only for ONNX and GGUF.
+
+The owner decided (2026-11-29) that speech models download through Chatbook's
+own downloader, and (2026-11-30) that model names with no pin keep today's
+library download.
+
+## Decision
+
+1. `ArtifactFormat` gains `mlx` and `nemo`. Format consumers compare by
+   identity (`is ArtifactFormat.GGUF`), so existing consumers ignore the new
+   values; the curated view only prints the value.
+2. `STT/speech_model_artifacts.py` declares exact pins: repository, 40-hex
+   commit, every file's size and SHA-256 (LFS digests from the repository's
+   tree API; git-blob files hashed locally after their git object id matched),
+   licence and runtime platform. MLX pins are `darwin`/`arm64` only. It imports
+   only the synchronous artifact service at module scope.
+3. The pins are registered in the curated registry, so Lab ▸ Models installs
+   them through the existing verified acquisition path. The curated view shows a
+   descriptor only where its `supported_os` and `supported_architectures` admit
+   the host (`unassigned` admits any host).
+4. Every parakeet-mlx load (file, buffer, stream) goes through one loader. When
+   the exact pin is installed and active, it takes a shared artifact lease and
+   loads the managed directory with the library's own local branch
+   (`from_config` → `load_weights` → dtype cast). It never calls
+   `from_pretrained`, which tries the hub before a local path. The lease is held
+   while the model is resident and released when the model is replaced or the
+   service is cleaned up.
+5. Any other model name, or a pin that is not installed, keeps
+   `from_pretrained` unchanged.
+6. The hands-free voice child runs with `child_environment()` and cannot see the
+   profile's managed store. The parent (`ConsoleVoiceProcess`) resolves and
+   leases the managed directory before spawning the child, sends its absolute
+   path in the bootstrap record (optional `stt_model_dir`), and releases the
+   lease only after the child tree is confirmed gone; a child that is not
+   confirmed gone keeps the lease for the life of the process. The child never
+   resolves a store itself: with no directory from the parent it keeps the
+   library download.
+
+## Consequences
+
+- Installing a pinned model from Lab ▸ Models gives an offline parakeet-mlx
+  load with no hub access and nothing written to the Hugging Face cache.
+- Deleting a managed speech model is blocked while it is resident.
+- A dictation press on a pinned model that is not installed still downloads
+  through the library, without progress, until the dictation-owned download
+  (TASK-33621.110.2) lands.
+- An older app reading a store written by this one rejects descriptors with the
+  new format values as invalid manifests; it does not load them.
+- The local-branch loader relies on `parakeet_mlx.utils.from_config`, which the
+  library does not export at top level. It was checked against parakeet-mlx
+  0.5.2 (`~=0.5.2` in the pins); a library change surfaces as a load failure,
+  not a silent hub download.
+
+## Rejected
+
+- Calling `from_pretrained(<absolute path>)`: it calls `hf_hub_download` first
+  and treats any exception as "use the local path", so every managed load would
+  still enter the hub client and hide why that call failed.
+- Letting the voice child find the store from `HF_HOME` or its own config: its
+  environment is deliberately not the profile's, so it would read another
+  profile or none.
+- Moving every name to the managed store: the owner kept off-manifest names on
+  the library download so nothing that works today breaks.

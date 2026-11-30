@@ -478,12 +478,17 @@ def install_native_mode(directory):
 
 
 class FakeSession:
-    def __init__(self, mode, marker):
+    def __init__(self, mode, marker, bootstrap=None):
         self.mode = mode
         self.marker = Path(marker)
         self.descendant = None
         self.closed = False
         self.event("constructed")
+        # TASK-33621.110.1: the parent-resolved managed model directory, as
+        # this child decoded it from the real bootstrap record.
+        header = getattr(bootstrap, "header", None) or {}
+        if "stt_model_dir" in header:
+            self.event(f"stt_model_dir={header['stt_model_dir']}")
 
     def event(self, name):
         with self.marker.open("a") as stream:
@@ -628,7 +633,7 @@ if __name__ == "__main__":
     factory = (
         None
         if mode in {"release", "native"}
-        else lambda bootstrap: FakeSession(mode, marker)
+        else lambda bootstrap: FakeSession(mode, marker, bootstrap)
     )
     kwargs = {}
     if mode == "lease_expire":
