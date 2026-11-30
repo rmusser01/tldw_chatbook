@@ -574,6 +574,14 @@ async def test_a_mixin_source_the_received_route_cannot_check_reads_as_copy(
         posts: list[str] = []
         answer_http(monkeypatch, [200], posts)
         notices = _notices(h, monkeypatch)
+        runtime = h.console._console_runtime()
+        received: list[object] = []
+        accept = runtime.accept_received_intent
+        monkeypatch.setattr(
+            runtime,
+            "accept_received_intent",
+            lambda *args, **kwargs: received.append(args) or accept(*args, **kwargs),
+        )
         await _pilot_until(
             h.pilot,
             lambda: not _received_send_held(h),
@@ -588,6 +596,7 @@ async def test_a_mixin_source_the_received_route_cannot_check_reads_as_copy(
         await _press_send(h, DRAFT)
         await h.pilot.pause(0.5)
 
+        assert len(received) == 1  # the received route took the Send
         assert "Mix-ins unavailable; draft kept." in notices, notices
         assert "Draft or chat changed; Send again." not in notices, notices
         assert h.console._console_composer_or_none().draft_text() == DRAFT

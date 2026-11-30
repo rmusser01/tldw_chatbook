@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: 2026-11-28 23:25
-updated_date: '2026-11-30 22:45'
+updated_date: '2026-11-30 23:44'
 labels:
 - follow-up
 - console
@@ -72,4 +72,5 @@ No text on the screen mentioned the mix-in or an unsent message, so pressing Sen
 - The ordinary route's copy tests (`test_every_mixin_capture_refusal_reads_as_copy`, `test_a_mixin_capture_failure_on_the_ordinary_route_reads_as_copy`) pass unchanged.
 - *Runs* (`-n 2`, load 20-31): the whole `test_console_send_strip_codes.py` with the two ordinary-route copy tests, 18 passed; the received tests took 7.4, 7.2 and 4.4 s at `-n 2`. `Tests/Docs` 44 passed.
 - *Diagnostics:* the new debug line is in the inventory commit after `.83` (fixed text, nothing interpolated).
+- *Fix round 1 (2026-11-30, review B-m1):* `test_a_mixin_source_the_received_route_cannot_check_reads_as_copy` passed even when the received route declined and the ordinary route answered (the reviewer's probe forced `receive_console_visible_intent` to return None). It now spies on `accept_received_intent` and asserts one call, as the AC#1 test does. The refusal seam itself was widened to every refusal before promotion by TASK-33621.230.
 <!-- SECTION:NOTES:END -->
