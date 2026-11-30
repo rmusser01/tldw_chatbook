@@ -110,7 +110,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-25: re-measured after rebasing onto dev 1b9e3f8a55 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 1568 -> 1575.
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1568,
+    # 2026-11-30: re-measured after rebasing onto dev 6b2d71de7a (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 1568 -> 1575.
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1575,
     "tldw_chatbook/UI/Library_Modules/canvas_sync.py": 1330,
     "tldw_chatbook/Notes/notes_sync_startup.py": 34,
     "tldw_chatbook/UI/Console_Modules/session_prompt_seed.py": 109,
