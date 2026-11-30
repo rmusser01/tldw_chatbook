@@ -1648,6 +1648,86 @@ async def test_a_saved_dreams_region_shows_what_was_stored(request):
         assert await _reads(pilot, screen, ())
 
 
+def _held_dreams_writes(monkeypatch):
+    """Hold each Dreams config write until its key is released; they land."""
+    import threading
+    from collections import defaultdict
+
+    from tldw_chatbook.UI.Screens import settings_screen
+
+    write = settings_screen.apply_settings_mutation_to_cli_config
+    release = defaultdict(threading.Event)
+
+    def held(sections, **kwargs):
+        [key] = sections["dreams"] or kwargs["delete_keys"]["dreams"]
+        assert release[key].wait(30)
+        return write(sections, **kwargs)
+
+    monkeypatch.setattr(
+        settings_screen, "apply_settings_mutation_to_cli_config", held
+    )
+    return release
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_newer_dreams_text_survives_the_save_before_it(request, monkeypatch):
+    """The stored text replaces what was submitted, never what was typed since."""
+    release = _held_dreams_writes(monkeypatch)
+    host = _settings_host()
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "dreams")
+        for key, submitted, newer in (
+            ("region", "Lon\u00addon", "Lon\u00addon East"),
+            ("model", "first-model", "first-model-2"),
+        ):
+            field = screen.query_one(f"#settings-dreams-{key}", Input)
+            field.value = submitted
+            await pilot.pause()
+            await field.action_submit()
+            await pilot.pause()
+            field.value = newer
+            await pilot.pause()
+            release[key].set()
+            await _settle(pilot)
+            assert screen._settings_dreams_result == f"{key.capitalize()} saved."
+            assert field.value == newer
+            assert await _reads(pilot, screen, _UNSAVED), key
+            field.value = {"region": "London"}.get(key, submitted)
+            assert await _reads(pilot, screen, ()), key  # what was stored
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_dreams_saves_do_not_cancel_each_other(request, monkeypatch):
+    """A field saved while the provider's write runs leaves both saved."""
+    from textual.widgets import Select
+
+    release = _held_dreams_writes(monkeypatch)
+    host = _settings_host()
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "dreams")
+        provider = screen.query_one("#settings-dreams-provider", Select)
+        provider.value = next(v for _, v in provider._options if v != provider.value)
+        await pilot.pause()
+        for key, text in (("model", "m-one"), ("region", "London")):
+            field = screen.query_one(f"#settings-dreams-{key}", Input)
+            field.value = text
+            await pilot.pause()
+            await field.action_submit()
+            await pilot.pause()
+        assert _checked(screen) == _UNKNOWN  # all three are still being written
+        for key in ("region", "model", "provider"):
+            release[key].set()
+        await _settle(pilot)
+        assert await _reads(pilot, screen, ())
+        assert screen._dreams_provider_select_value(
+            screen._dreams_provider_options()
+        ) == provider.value
+
+
 @pytest.mark.asyncio
 @private_profile_test
 async def test_console_capture_choices_count_until_applied(request):
@@ -1727,6 +1807,7 @@ async def test_ticked_models_count_until_added_shown_or_not(request, monkeypatch
         assert await _reads(pilot, screen, ())
         await _open_category(pilot, "about")
         assert await _reads(pilot, screen, ())
+
 
 
 @pytest.mark.asyncio

@@ -31919,9 +31919,9 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         enabled = not self._dreams_enabled()
         event.button.disabled = True
-        # Its own group (review of #2921, item 3c): the provider, model
-        # and region handlers run exclusive in "settings-dreams", and
-        # sharing it let any of them cancel a switch that was mid-way.
+        # Its own group (review of #2921, item 3c), as the provider, model
+        # and region saves have (TASK-41049): sharing one let any of them
+        # cancel a save that was mid-way, though not its write.
         # And owned by the APP, not by this screen (round 3, T6): Textual
         # cancels a screen's workers when it is unmounted, so leaving
         # Settings while the config save was still on its thread hop left
@@ -32039,7 +32039,7 @@ class SettingsScreen(BaseAppScreen):
             return
         self.run_worker(
             self._persist_dreams_provider(value),
-            group="settings-dreams",
+            group="settings-dreams-provider",
             exclusive=True,
         )
 
@@ -32084,7 +32084,7 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         self.run_worker(
             self._persist_dreams_field("model", event.value.strip()),
-            group="settings-dreams",
+            group="settings-dreams-model",
             exclusive=True,
         )
 
@@ -32093,7 +32093,7 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         self.run_worker(
             self._persist_dreams_field("region", event.value.strip()),
-            group="settings-dreams",
+            group="settings-dreams-region",
             exclusive=True,
         )
 

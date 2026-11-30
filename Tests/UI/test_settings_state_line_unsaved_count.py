@@ -1383,7 +1383,7 @@ async def test_a_settings_save_in_flight_is_unknown(request, monkeypatch) -> Non
             patch.setattr(screen._permission_summary_write, "running", True)
             assert _checked(screen) == _UNKNOWN
         release = asyncio.Event()
-        worker = screen.run_worker(release.wait, group="settings-dreams")
+        worker = screen.run_worker(release.wait, group="settings-dreams-model")
         await pilot.pause()
         assert _checked(screen) == _UNKNOWN
         release.set()
