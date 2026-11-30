@@ -330,12 +330,11 @@ def test_final_binding_rechecks_the_proof(branch, anchor, change):
 
 def _hook_row(branch, parent, **columns):
     """A saved run-hook row below ``parent``, as a prompt hook's notice is."""
-    row = {"role": "system", "metadata_json": '{"origin": "hook"}', "deleted": 0}
-    row.update(columns)
+    row = {"role": "system", "metadata_json": '{"origin": "hook"}'} | columns
     message_id = branch.message(parent)
     branch.db.execute(
-        "UPDATE messages SET role = ?, metadata_json = ?, deleted = ? WHERE id = ?",
-        (row["role"], row["metadata_json"], row["deleted"], message_id),
+        f"UPDATE messages SET {', '.join(f'{name} = ?' for name in row)} WHERE id = ?",
+        (*row.values(), message_id),
     )
     return message_id
 
@@ -350,15 +349,25 @@ def _hook_row(branch, parent, **columns):
         ({"role": "user"}, False),
         ({"role": "assistant"}, False),
         ({"deleted": 1}, False),
+        ({"conversation_id": "another"}, False),
     ],
-    ids=["hook", "wake", "none", "malformed", "user", "assistant", "deleted"],
+    ids=[
+        "hook",
+        "wake",
+        "none",
+        "malformed",
+        "user",
+        "assistant",
+        "deleted",
+        "another_chat",
+    ],
 )
 @pytest.mark.parametrize("place", ["anchor", "chain"])
 def test_only_a_run_hooks_row_between_history_rows_is_passed_over(
     branch, place, columns, passed
 ):
-    """A prompt hook's SYSTEM row (its context, or the notice that it was
-    withheld) hangs between the rows a request carries and is in no request:
+    """A prompt hook's SYSTEM row (its context, the notice that it was withheld,
+    or "Send blocked by hook: ...") hangs between the rows a request carries and is in no request:
     the proof passes over one or several, at the anchor and in the chain, when
     the witness is built and when it is bound (ADR-337 amendment 2026-11-29).
     Any other row there refuses it, as before."""

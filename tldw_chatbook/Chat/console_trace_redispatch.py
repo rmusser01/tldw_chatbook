@@ -37,12 +37,12 @@ _APPENDED_UNDER_SQL = """SELECT n.sequence, c.owner_id, c.turn_id
 _SEGMENT_ROWS_SQL = """SELECT sequence FROM console_trace_surface_nodes
  WHERE segment_id = ? AND sequence BETWEEN ? AND ?"""
 
-#: One saved message, as the branch proof reads it.
+#: What the branch proof reads: one saved message, and the chat's active leaf.
 _SAVED_MESSAGE_SQL = """SELECT parent_message_id, role, deleted,
-       assistant_generation_state,
        CASE WHEN json_valid(metadata_json)
             THEN json_extract(metadata_json, '$.root_fork') END
   FROM messages WHERE id = ? AND conversation_id = ?"""
+_ACTIVE_LEAF_SQL = "SELECT active_leaf_message_id FROM conversations WHERE id = ?"
 
 #: What records a turn's user row when its request transformed it.
 _TRANSFORMED_USER = frozenset({"active_request", "prompt_mixins"})
@@ -54,10 +54,11 @@ _OWN, _OFF_BRANCH, _EARLIER, _LATER = "own", "off_branch", "earlier", "later"
 class _SavedTurns:
     """Places saved turns against the retried turn's branch.
 
-    The retried turn is on the active branch, and so are the messages above
-    it. Another turn is off it only when the saved messages prove that: its
-    user message is deleted, or its way up joins the branch above the retried
-    turn's message, or at that message but past the failed reply.
+    The branch is the way up from the chat's saved active leaf, through the
+    retried turn's message (without such a leaf, the way up from that message).
+    Another turn is off it only when the saved messages prove that: its user
+    message is deleted, or its way up joins the branch above the leaf. Below
+    the leaf nothing is proved: the branch may already have grown there.
     """
 
     def __init__(
@@ -70,7 +71,7 @@ class _SavedTurns:
         self._conversation_id = conversation_id
         self._turn_id = turn_id
         self._rows: dict[str, tuple | None] = {}
-        self._branch: dict[str, None] | None = None  # the turn and those above
+        self._branch: dict[str, int] | None = None  # positions from its end
 
     def _row(self, message_id: str) -> tuple | None:
         if message_id not in self._rows:
@@ -107,29 +108,34 @@ class _SavedTurns:
         if turn == self._turn_id:
             return _OWN
         if self._branch is None:
-            self._branch = dict.fromkeys(
-                self._way_up(self._turn_id, lambda _step: False)
-            )
-        if turn in self._branch:
-            return _EARLIER
+            self._branch = self._active_branch()
+        branch = self._branch
+        if turn in branch:
+            return _LATER if branch[turn] < branch[self._turn_id] else _EARLIER
         if self._row(turn)[2]:
             return _OFF_BRANCH
-        way = self._way_up(turn, self._branch.__contains__)
+        way = self._way_up(turn, branch.__contains__)
         if any((row := self._row(step)) is None or row[2] for step in way):
             return None
-        if way[-1] not in self._branch:
+        if way[-1] not in branch:
             # Another root: a branch of the first message, unless it is an old
             # row saved without its parent (console_legacy_flat_roots).
-            root = self._row(next(reversed(self._branch)))
-            forked = self._row(way[-1])[4] or (root is not None and root[4])
+            root = self._row(next(reversed(branch)))
+            forked = self._row(way[-1])[3] or (root is not None and root[3])
             return _OFF_BRANCH if forked else None
-        if way[-1] != self._turn_id:
-            return _OFF_BRANCH
-        # Below the retried turn's own message: the branch goes on below the
-        # failed reply alone, so a way up without one is another branch.
-        below = [self._row(step) for step in way[:-1]]
-        failed = any(row[1] == "assistant" and row[3] != "complete" for row in below)
-        return _LATER if failed else _OFF_BRANCH
+        return _OFF_BRANCH if branch[way[-1]] else _LATER
+
+    def _active_branch(self) -> dict[str, int]:
+        (leaf,) = self._cursor.execute(
+            _ACTIVE_LEAF_SQL, (self._conversation_id,)
+        ).fetchone() or (None,)
+        row = None if leaf is None else self._row(leaf)
+        way = []
+        if row is not None and not row[2]:
+            way = self._way_up(leaf, lambda _step: False)
+        if self._turn_id not in way:
+            way = self._way_up(self._turn_id, lambda _step: False)
+        return {step: position for position, step in enumerate(way)}
 
 
 def record_redispatch(
@@ -211,8 +217,14 @@ def removes_only_its_turn(
     messages prove is no longer on the active branch (owner decision
     2026-11-29). A row of another turn still on the branch never goes. The
     whole range is one link (256 stored sequences), as for a fallback chain's
-    rewrite. The ledger is append-only, so the dispatch binding, which
-    rechecks the surface head, need not read it again.
+    rewrite.
+
+    The dispatch binding rechecks the surface head and the request's own
+    branch, not this: the ledger is append-only, and the saved messages read
+    here change only by an Undo (or a branch switch) in between. That ends as
+    one right after the Retry, or after a Regenerate, does: the trace holds the
+    request that was sent, the dropped rows' calls keep theirs, and the next
+    message has to prove its branch again, or stops at the trace card.
 
     Args:
         repository: The trace repository.

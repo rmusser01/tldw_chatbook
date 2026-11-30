@@ -19,7 +19,7 @@ messages and memory records only; it writes nothing.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 from tldw_chatbook.Chat.console_trace_final_values import (
@@ -46,26 +46,24 @@ def _conversation_id(
     return None if owner is None else owner.conversation_id
 
 
-#: The history parent of each undeleted message: its parent, or the first
-#: ancestor past the run-hook rows above it (a prompt hook's context, or the
-#: notice that it was withheld), which no request carries (ADR-337 amendment
-#: 2026-11-29). Deeper rows come later; UNION ends a cycle.
-HISTORY_PARENTS_SQL = """WITH RECURSIVE above(id, parent) AS (
-  SELECT id, parent_message_id FROM messages
-   WHERE conversation_id = ? AND deleted = 0 AND id IN ({ids})
-  UNION
-  SELECT above.id, hook.parent_message_id
-    FROM above JOIN messages hook ON hook.id = above.parent
-   WHERE hook.conversation_id = ? AND hook.deleted = 0 AND hook.role = 'system'
-     AND CASE WHEN json_valid(hook.metadata_json)
-              THEN json_extract(hook.metadata_json, '$.origin') END = 'hook')
-SELECT id, parent FROM above"""
+_PARENTS_SQL = """SELECT id, parent_message_id FROM messages
+ WHERE conversation_id = ? AND deleted = 0 AND id IN ({ids})"""
+_HOOK_PARENTS_SQL = (
+    _PARENTS_SQL
+    + """ AND role = 'system' AND CASE WHEN json_valid(metadata_json)
+  THEN json_extract(metadata_json, '$.origin') END = 'hook'"""
+)
 
 
 def history_parents(
     cursor: sqlite3.Cursor, conversation_id: str, message_ids: Sequence[str]
 ) -> dict[str, str | None] | None:
     """Map each undeleted message to its history parent.
+
+    That is its parent, or the first ancestor past the run hook's SYSTEM rows
+    above it: the context a prompt hook printed, the notice that it was
+    withheld, and "Send blocked by hook: ...". No request carries them
+    (ADR-337 amendment 2026-11-29).
 
     Args:
         cursor: Cursor in the caller-owned transaction.
@@ -75,13 +73,32 @@ def history_parents(
     Returns:
         The parents, or None if any message is missing.
     """
-    placeholders = ",".join("?" for _ in message_ids)
-    rows = cursor.execute(
-        HISTORY_PARENTS_SQL.format(ids=placeholders),
-        (conversation_id, *message_ids, conversation_id),
-    ).fetchall()
-    parents = {str(row[0]): row[1] for row in rows}
-    return parents if len(parents) == len(set(message_ids)) else None
+
+    def read(sql: str, ids: Iterable[str]) -> dict[str, str | None]:
+        ids = tuple(ids)
+        rows = cursor.execute(
+            sql.format(ids=",".join("?" for _ in ids)), (conversation_id, *ids)
+        ).fetchall()
+        return {str(row[0]): row[1] for row in rows}
+
+    parents = read(_PARENTS_SQL, message_ids)
+    if len(parents) != len(set(message_ids)):
+        return None
+    # Most parents are among the messages; the others may be hook rows, and
+    # each round finds the hook rows directly above the ones it has.
+    hooks: dict[str, str | None] = {}
+    above = set(parents.values()) - {None, *parents}
+    while above:
+        found = read(_HOOK_PARENTS_SQL, above)
+        hooks |= found
+        above = set(found.values()) - {None, *parents, *hooks}
+    for message_id, parent in parents.items():
+        passed = set()
+        while parent in hooks and parent not in passed:  # a cycle proves nothing
+            passed.add(parent)
+            parent = hooks[parent]
+        parents[message_id] = parent
+    return parents
 
 
 def _active_memory_boundary(
