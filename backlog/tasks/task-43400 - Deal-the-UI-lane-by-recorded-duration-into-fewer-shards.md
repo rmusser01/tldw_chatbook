@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-30 01:15'
-updated_date: '2026-11-30 03:20'
+updated_date: '2026-11-30 05:10'
 labels:
   - ci
 dependencies:
@@ -44,6 +44,11 @@ Later the same day the owner chose the hybrid: four census-ordered pytest stream
 - [x] #10 One serial-only list holds each file with its evidence; preflight rejects a non-census file, a duplicate or a line without evidence; the hybrid deal puts every entry exactly once, serial-only files never in a stream, and each part in census order under its cap at the recorded worst × c
 - [x] #11 Each hybrid runner runs four pytest processes at once, each with its own entries, timeout, basetemp and junit, no xdist; it fails if any fails; per-stream log lines are tagged and the replay and recorder read them per stream
 - [x] #12 `UI_LANE_MODE` gates the PR mode (unset: 16 serial shards; `hybrid`: the hybrid job); the nightly runs the hybrid job; the UI verdict fails when the job that should run fails, is cancelled or is skipped; a file that fails in a stream and passes alone is reported as a serial-list candidate (annotation, summary), never added or retried to green, and a script drafts the list diff
+- [x] #13 Each mode keeps its own measurements: serial `seconds` (estimated from a stream time, and marked so, only when no serial run timed the entry) and raw `stream_seconds`; the serial deal and pin read the first, the hybrid deal and pin the second, else serial seconds times the latest measured contention (1.3 only until one exists)
+- [x] #14 Each hybrid recording measures its contention as summed stream over summed measured serial seconds of at least 100 entries, within [1.0, 2.5], stores it with the run, and otherwise refuses and says why; preflight rejects a hybrid run stored without one
+- [x] #15 A PR that appends or removes census entries, or adds a serial-list line (as `ui_lane_serial_candidates.py --write` drafts it), passes Tests/CI without touching the durations file
+- [x] #16 Each hybrid stream runs in its own session with its own TMPDIR and config root and no cache provider; a stream past its deadline is killed with its process group and reported; candidates are annotated as each re-run passes, name the run's event and branch, and stop at the runner's deadline; every lane index is range-checked
+- [x] #17 The switch-over (3 consecutive green hybrid nightlies, every stream green, no new candidate; flip only with no UI run in flight) and the owner's other answers are in ADR-103; the serial lane runs 17 shards for headroom; follow-ups TASK-43517 and TASK-43518 are filed
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -59,6 +64,7 @@ ADR: amends ADR-103 (UI lane capacity amendments).
 6. Pins: the deal, the recording rule and the committed file; run `Tests/CI`, the checkers, the ruff gate and actionlint.
 7. Hybrid (owner decision, later 2026-11-30): the serial-only list, `hybrid_deal`, `scripts/ui_lane_hybrid_runner.py`, the `ui-fast-lane-hybrid` job and verdict behind `UI_LANE_MODE`, the candidates script, local 4-stream trials of the deal's own streams.
 8. Review fixes: sticky layouts in the durations file and the tier trigger (I1), recorded-only caps with a margin (I2), cache corrections (I3), strict duration parsing (M1), dated ADR notes (M3), stale reorder text (M4, M5), recorder cleanups (M6), more tests (M7).
+9. Owner answers and the second review: per-mode measurements with self-calibrated contention (I-1), no JSON change for append PRs (I-2), runner deadlines and isolation, early candidate annotation, index checks, the replay's log formats, 17 serial shards, rollout notes, follow-up tasks.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -132,6 +138,22 @@ Files: `scripts/check_ui_pr_gate_census.py`, `scripts/ui_lane_durations.py` (new
 - They cover about 32% of the parallel set's serial-equivalent minutes (163 of about 509).
 - Two files failed beside other streams and passed alone. Both are on the serial-only list, with their evidence.
 - The other 68% is untried locally. The nightly's candidate reports cover it.
+
+**Owner answers** (2026-11-30).
+- `test_settings_console_thinking.py` stays serial-only; TASK-43517 makes it poll `app_config` for its save and then delists it. This task does not edit the test.
+- Contention self-calibrates per recording; the fixed 1.3 converts nothing and plans only until a measurement exists.
+- Switch-over: 3 consecutive green hybrid nightlies with every stream green and no new candidate (a candidate gets a reviewed PR first, and the count restarts after it lands), flipped only while no UI run is in flight.
+- The serial lane's 45-min cap is accepted as the fallback's; the weekly re-record stays manual (TASK-43518 automates it); five candidate re-runs per runner is fine.
+
+**Second review** (`7ae1da2630..711d020428`, "with fixes").
+- I-1: rows keep `seconds` (serial) and `stream_seconds` (raw stream) apart. A hybrid run's c = Σ stream / Σ measured serial over the entries with both (at least `MIN_CALIBRATION_ENTRIES` = 100, within [1.0, 2.5]); it is stored in `recorded_from`, and preflight rejects a hybrid run without it. An entry timed only in a stream gets `seconds` = stream / c, `estimated: true`, until a serial run times it; estimates never calibrate. Recordings merge onto the committed file (provenance accumulates; times no run gave are kept). The hybrid deal and pin charge stream seconds, else serial × latest c (`stored_hybrid_deal`, `stream_costs`, `contention`). At today's layout the hybrid pin breaks above c ≈ 1.56 (pinned), which would mean a 7th runner leg.
+- I-2: the committed-layout test checks only that stored places are valid. Rows of removed entries are ignored; unrowed entries are placed at run time; a serial-list file's stream place is ignored. New tests run the runtime deals and pins for an append, a removal and a proposed serial-list addition with the committed JSON unchanged.
+- Runner: `start_new_session`, a 39-min stream deadline that TERMs then KILLs the process group and prints `::error::stream N timed out`, bounded pump joins; per-stream TMPDIR, no inherited `TLDW_TEST_CONFIG_ROOT(_OWNER)`, `-p no:cacheprovider`; candidates annotated as each re-run passes, none after the 42-min runner deadline; wording "passes alone; may be a timing race or state leaked from a stream predecessor", with the run's event and branch (also in the machine line and the proposed list line).
+- `--hybrid-stream`, `--hybrid-serial`, `--runner` (and `--shard`) refuse negative and out-of-range indexes (`check_index`).
+- The replay finds `[stream N]` tags in `gh run view --log` lines too, and says it does not scale by c.
+- `ui_lane_serial_candidates.py` uses the recorder's public `run_jobs`.
+- 17 serial shards: at 16 the heaviest shard recorded 81% of its budget (room for about 250 entries at 6 s before the 85% pin); at 17 it records 76% (about 570). The serial places were re-dealt by the count change; the hybrid places are unchanged.
+- The tool-recovery comment names the run that saves the key its 3.12 leg restores. The `_closed_port()` bind-then-close race in `test_llm_screen_ollama_probe_nonblocking.py` did not show in the trials; if a hybrid run shows it, it is a serial-list candidate.
 
 Files (hybrid and review): `scripts/check_ui_pr_gate_census.py`, `scripts/ui_lane_durations.py`, `scripts/ui_lane_durations.json`, `scripts/ui_lane_serial_only.txt` (new), `scripts/ui_lane_hybrid_runner.py` (new), `scripts/ui_lane_serial_candidates.py` (new), `scripts/ui_lane_shard_replay.py`, `scripts/ui_pr_gate_census.txt`, `scripts/ci/tier_policy.py`, `.github/workflows/derived-artifacts.yml`, `.github/workflows/tool-recovery.yml`, the task-598 and task-601 workflows (reverted), ADR-103, and the Tests/CI pins (`test_ui_lane_hybrid.py` new).
 <!-- SECTION:NOTES:END -->
