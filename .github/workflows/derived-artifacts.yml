@@ -2897,7 +2897,10 @@ jobs:
     # The deselected nodes were red at dev 26b2e677dd outside TASK-40306's five
     # files (drift, local-profile refusals and fixed child budgets); TASK-40307
     # lists each one's first error. Remove a line when its node is fixed.
-    # TASK-41116 re-admitted five; its notes give the three left their causes.
+    # TASK-41116 re-admitted five, then (round 30) the last three: the
+    # plain-config node reads through a selected config source, and the
+    # native-content and f9 nodes passed 3 of 3 with this step's flags at load
+    # 14-17 (the native-content node with a 600 s mark). None is deselected now.
     # timeout-minutes: three local runs of this step took 30.6-42.9 min (-n 4,
     # load 22-57 on a shared 18-core host); the persona rollback test alone
     # takes 9.6 min of it. Re-read the first CI runs before tightening a cap.
@@ -2978,9 +2981,6 @@ jobs:
             Tests/Personal_Context/test_runtime_policy.py \
             Tests/Personal_Context/test_service.py \
             Tests/App/test_personal_context_wiring.py \
-            --deselect="Tests/Backup_Recovery/test_complete_roundtrip.py::test_two_captured_profiles_restore_and_open_with_native_content" \
-            --deselect="Tests/Backup_Recovery/test_later_rollback_credential_ui.py::test_f9_later_rollback_requires_explicit_credential_review" \
-            --deselect="Tests/Backup_Recovery/test_inventory.py::test_normal_config_and_pure_resolvers_agree" \
             -n 4 \
             --timeout=300 \
             --tb=short

@@ -1041,12 +1041,9 @@ BACKUP_BINDING_SUITE_TARGETS = (
     "Tests/Backup_Recovery/test_legacy_chat_context_roundtrip.py",
 )
 #: Red at dev 26b2e677dd, outside TASK-40306's five files; TASK-40307's notes
-#: give each node's first error. Remove a node when it is fixed.
-BACKUP_OWNER_SUITES_DESELECTED = (
-    "Tests/Backup_Recovery/test_complete_roundtrip.py::test_two_captured_profiles_restore_and_open_with_native_content",
-    "Tests/Backup_Recovery/test_later_rollback_credential_ui.py::test_f9_later_rollback_requires_explicit_credential_review",
-    "Tests/Backup_Recovery/test_inventory.py::test_normal_config_and_pure_resolvers_agree",
-)
+#: give each node's first error. Remove a node when it is fixed. TASK-41116
+#: re-admitted the last three in round 30, so none is deselected now.
+BACKUP_OWNER_SUITES_DESELECTED: tuple[str, ...] = ()
 DREAMS_ADMISSION_TARGETS = (
     # TASK-33621.173: the sandboxed Console mix-in files first.
     "Tests/Chat/test_console_prompt_mixin_composition.py",
