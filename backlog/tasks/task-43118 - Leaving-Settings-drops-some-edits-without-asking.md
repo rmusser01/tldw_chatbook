@@ -4,7 +4,7 @@ title: Leaving Settings drops some edits without asking
 status: Done
 assignee: ['@claude']
 created_date: '2026-11-30 03:10'
-updated_date: '2026-11-30 20:55'
+updated_date: '2026-11-30 21:07'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -106,7 +106,7 @@ Category leaves press the real rail button, so the screen's handler and its queu
 - **M-3.** Census-safe ids:
   - `typed-back` replaces `typed back`.
   - The never-asked cases are a literal list, kept covering every edit by a pure test; the census's static resolver refuses a comprehension.
-  - All 43 node ids resolve with the census checker's `resolve_node`. They are listed for the lane in the batch report.
+  - All 45 node ids of the file (49 with the four capture-journey nodes; 46 and 50 after review r2's node) resolve with the census checker's `resolve_node`. They are listed for the lane in the batch report.
 - **M-4.** The red evidence above is corrected. The saved-case precondition has a named 30 s bound.
 - **M-5.** The guide names which dropped edits ask, and that others still do not. The first line of these notes is narrowed.
 - **M-6.** Two refused colours are named in the plural, in the theme prompt and the quit prompt (`refused_colours_text`). Red on the reviewer's wording.
@@ -118,4 +118,7 @@ Category leaves press the real rail button, so the screen's handler and its queu
 **Proposed follow-ups (owner decision).**
 - More edits are held only by their pane and are still dropped without asking (TASK-41049's table): Overview's adoption name; Providers & Models' manual id, quit-summary duration and custom-endpoint forms; Tools & MCP's root and Advanced payload; Splash Screen's two Enter fields; My Profile's authorities.
 - A saved theme whose file leaves a colour out: text in that colour's field is not counted as refused (TASK-41049's comparison has no baseline for it), so leaving drops it without asking.
+**Review r2 fixes** (2 Minor):
+- **N-1.** While a colour is refused, the editor's Save and Save as refuse and write nothing. Before, they wrote the theme without the colour and said "Theme 'mine' saved". The warning names the colours, plural as in the prompts and with `markup=False`: "Theme not saved: the primary colour is not a #RRGGBB value. Correct it first." Save as refuses before it asks for a name. Red on the reviewer's case ("Theme 'mine' saved"). `test_save_and_save_as_refuse_while_a_colour_is_refused` also checks that Save saves once the colour is valid. The guide says so.
+- **N-2.** The node-id count above is corrected.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
