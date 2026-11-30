@@ -1450,7 +1450,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-33621.26 (owner decision 2026-10-04, expand limits):
     # 8,432 -> 8,445 (+13), exact measurement. A background run's card names
     # the sent tool the provider refused (the kept name reaches the copy).
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8440,
+    # 2026-11-29: re-measured after rebasing onto dev 67b6e77e57 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8440 -> 8453.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8453,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
