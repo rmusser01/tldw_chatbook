@@ -17,7 +17,7 @@ documentation:
 - Docs/superpowers/plans/2026-10-25-shared-console-mobile-supervision-implementation.md
 - Docs/superpowers/specs/2026-10-25-shared-console-mobile-supervision-design.md
 - backlog/decisions/244-shared-console-ownership-and-mobile-supervision.md
-updated_date: 2026-11-30 09:44
+updated_date: 2026-11-30 12:26
 ---
 
 ## Description
@@ -302,6 +302,7 @@ Current-dev Retry integration at 3fd4756. The native rebase preserved the review
 Current-dev traced Retry integration at 67b6e77. The native replay preserves the existing mobile ownership and shared bridge with dev’s Retry re-dispatch and retained trace rows. The hosted bootstrap inventory failure led to one exact lazy Windows reader entry in its strict test inventory. All 45 bootstrap controls passed, including the original mutation and cold-import cases. The 637 static, SQLite, startup and contract checks passed, as did 594 Retry and trace action cases and 155 Retry UI and shared native bridge checks. The original browser passed all 15 cases. Mounted operation 8d7e52c9dc9f41d18321da653166545a confirmed ordinary reopen, runtime and gateway shutdown, and nine retained matching file pairs. Current-source hosted checks and independent review are needed before closeout.
 Hosted Derived Artifacts run 46370665518 passed both managed plugin recovery UI journeys. The separate native hook and MCP step failed its nested SessionEnd case at the existing event deadline. The fixture now launches two isolated commands that read their actual hook events and record both phase markers. The original ownership, dispatch and release assertions still run under the three-second SessionEnd deadline. A controlled slow-bootstrap run reproduced the original failure, then the same condition passed with the fixture repair. Both original native files passed all 74 cases locally with the original case limits. The exact-head hosted gates and task closeout remain pending.
 Recovered Suites found a stale Retry classification in the closed route census. The corrected expectation passed all 18 original provenance and real-controller capture cases, including both Retry paths. Sandboxed P0 reproduced a deferred skill read when the warm fixture reached Send before view discovery finished. The warm setup now awaits the existing managed trust publisher, and the same held-discovery probe passed. All six original warm, cold, queued and received-route controls passed without instrumentation. The original assertions and case limits still apply. The exact hosted gates and task closeout remain pending.
+UI shard 7 on `92ac144` exposed an early sample of the asynchronous Character refresh during a real Send. Holding one native refresh reproduced the original empty publication result. The test now waits for the exact loaded conversation within its existing ten-second completion wait, then keeps the one-second paint sample and every collapse, no-recompose, no-layout, and reopen check. All 159 cases in the original shard and 16 connected controls passed locally under the existing 180-second case limit. Production and the original software UAT inputs retain their qualified bindings.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

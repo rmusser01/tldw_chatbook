@@ -160,32 +160,52 @@ async def test_send_with_the_character_section_collapsed_renders_nothing_there(
         controller = console._character_context
         assert body.display is False, "precondition: Character starts collapsed"
         published = _observe_publications(monkeypatch, controller)
-        try:
-            renders.start(body)
-            await _start_held_run(console, composer, pilot)
-            gateway.release.set()
-            await _wait_for(
-                pilot,
-                lambda: not console._console_run_active(),
-                "the run never ended",
-                timeout=10.0,
-            )
-            # The reply's end-of-run syncs check the Character scope again.
-            await pilot.pause(1.0)
-            renders.stop()
-            conversation_id = console._session._current_console_conversation_id()
-            assert conversation_id, "the send did not persist its conversation"
-            assert any(
+
+        def published_loaded_scope(conversation_id: str | None) -> bool:
+            return bool(conversation_id) and any(
                 state.phase is ConsoleCharacterOperationPhase.IDLE
                 and not state.loading
                 and not state.error
                 and state.scope_fingerprint is not None
                 and state.scope_fingerprint.open_conversation_id == conversation_id
                 for state in published
-            ), (
-                "the send published no loaded Character scope for its conversation; "
-                f"observed {[(state.phase.value, state.loading, state.error, state.scope_fingerprint) for state in published]}"
             )
+
+        def missing_scope_message() -> str:
+            observed = [
+                (state.phase.value, state.loading, state.error, state.scope_fingerprint)
+                for state in published
+            ]
+            return (
+                "the send published no loaded Character scope for its conversation. "
+                f"Observed {observed}"
+            )
+
+        try:
+            renders.start(body)
+            await _start_held_run(console, composer, pilot)
+            gateway.release.set()
+            # The end-of-run sync queues a separate Character refresh worker.
+            await _wait_for(
+                pilot,
+                lambda: (
+                    not console._console_run_active()
+                    and published_loaded_scope(
+                        console._session._current_console_conversation_id()
+                    )
+                ),
+                lambda: (
+                    "the run never ended"
+                    if console._console_run_active()
+                    else missing_scope_message()
+                ),
+                timeout=10.0,
+            )
+            await pilot.pause(1.0)
+            renders.stop()
+            conversation_id = console._session._current_console_conversation_id()
+            assert conversation_id, "the send did not persist its conversation"
+            assert published_loaded_scope(conversation_id), missing_scope_message()
             assert renders.recomposes == [], (
                 f"{len(renders.recomposes)} Character recomposes while collapsed, "
                 f"phases {[state.phase.value for state in renders.recomposes]}"
