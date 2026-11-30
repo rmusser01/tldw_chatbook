@@ -322,7 +322,6 @@ from .UI.Navigation.shell_destinations import (
     SHELL_DESTINATION_ORDER,
     SHELL_DESTINATION_SHORTCUTS,
 )
-from .UI.Workbench.help import WorkbenchHelpPanel, WorkbenchHelpState
 
 # task-24458: import the MESSAGE, not the deprecated window. Importing
 # `Tools_Settings_Window` here dragged `Agents.local_tool_provider` ->
@@ -5637,6 +5636,8 @@ class TldwCli(
 
     def _show_generic_screen_help(self) -> None:
         """Show a help panel generated from the active screen's BINDINGS."""
+        from .UI.Workbench.help import WorkbenchHelpPanel, WorkbenchHelpState
+
         screen = self.screen
         shortcuts = _bindings_to_shortcuts(getattr(screen, "BINDINGS", ()))
         if not shortcuts:

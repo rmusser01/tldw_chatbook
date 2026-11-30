@@ -1,6 +1,5 @@
 """The native Personal Context repository adapter for backup and restore."""
 
-from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
@@ -36,19 +35,7 @@ class _Repository(_SQLiteDeclaration):
         return ()
 
     def validate(self, candidate: Path) -> tuple[str, ...]:
-        import sqlite3
-
-        from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
-
-        try:
-            with closing(
-                connect_private_sqlite(
-                    "recovery.personal_context.repository", candidate, read_only=True
-                )
-            ) as connection:
-                return self._state(connection)
-        except (OSError, ValueError, sqlite3.Error):
-            return ("personal_context_validation_unavailable",)
+        return _recovery._validate_repository(self, candidate)
 
     def discover(self, config) -> tuple[StorageItem, ...]:
         items = super().discover(config)
@@ -74,18 +61,4 @@ class _Repository(_SQLiteDeclaration):
         )
 
     def capture(self, item: StorageItem, destination: Path, cancel: Event) -> None:
-        from tldw_chatbook.DB.private_sqlite import copy_private_sqlite
-        from tldw_chatbook.DB.recovery_sqlite import _checked_capture
-
-        with _checked_capture(
-            self.owner_id, item, destination, cancel, self.validate
-        ) as guard:
-            # Mid-link state is refused before a byte is copied, not after.
-            if _recovery.FIRST_LINK_IN_PROGRESS in self.validate(item.path):
-                raise ValueError(_recovery.FIRST_LINK_IN_PROGRESS)
-            copy_private_sqlite(
-                "recovery.personal_context.repository",
-                item.path,
-                destination,
-                progress_guard=guard,
-            )
+        _recovery._capture_repository(self, item, destination, cancel)

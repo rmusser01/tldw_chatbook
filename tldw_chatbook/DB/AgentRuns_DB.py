@@ -40,7 +40,6 @@ from tldw_chatbook.Provider_Contract.sampling_params import params_to_dict
 from . import console_execution_owner as _execution_owner_module
 from . import store_kernel as _store_kernel
 from .base_db import BaseDB
-from .private_sqlite import connect_private_sqlite
 from .store_kernel import SQLiteStoreKernel
 
 if TYPE_CHECKING:
@@ -424,13 +423,9 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
     def _open_connection(self) -> sqlite3.Connection:
         """Open through BaseDB's db.base path (ADR-353 provenance section)."""
         if self._read_only:
-            return connect_private_sqlite(
-                "db.agent_runs.read",
-                self.db_path_str,
-                read_only=True,
-                must_exist=True,
-                check_same_thread=False,
-            )
+            from .mobile_preview_lineage import _open_runs_history
+
+            return _open_runs_history(self.db_path_str)
         self._require_execution_owner()
         return BaseDB._get_connection(self, check_same_thread=False)
 
@@ -3969,6 +3964,6 @@ def _upgrade_mobile_schema(conn: sqlite3.Connection) -> None:
 
 def reject_incompatible_preview(db_path: str | Path) -> None:
     """Refuse unmerged preview metadata before any schema-ready writer access."""
-    from tldw_chatbook.Backup_Recovery.profile_paths import _reject_incompatible_runs_preview
+    from .mobile_preview_lineage import _reject_incompatible_runs_preview
 
     _reject_incompatible_runs_preview(db_path)

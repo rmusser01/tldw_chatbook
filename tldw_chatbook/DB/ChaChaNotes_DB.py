@@ -45,6 +45,7 @@ import uuid
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from os import stat_result
 from pathlib import Path
 import threading
 import logging
@@ -121,6 +122,7 @@ from tldw_chatbook.Backup_Recovery.participants import (
     core_operation,
     register_core_connection,
 )
+from .mobile_preview_lineage import _existing_preview_target, _reject_preview_connection
 from .private_sqlite import backup_connection_to_private, connect_private_sqlite
 from .private_sqlite_process import HelperTimeoutError
 from .base_db import (
@@ -22874,18 +22876,14 @@ _CONSOLE_BROWSER_NOTES_RETIREMENT_SOURCE = (
 
 def reject_incompatible_preview(db_path: str | Path) -> None:
     """Refuse unmerged preview metadata before any schema-ready writer access."""
-    import time
+    target = _existing_preview_target(db_path)
+    if target is not None:
+        _reject_incompatible_preview_target(*target)
 
-    from tldw_chatbook.Backup_Recovery.profile_paths import (
-        _existing_preview_target,
-        _reject_preview_connection,
-    )
+
+def _reject_incompatible_preview_target(selected: Path, identity: stat_result) -> None:
     from .private_sqlite import connect_private_sqlite
 
-    target = _existing_preview_target(db_path)
-    if target is None:
-        return
-    selected, identity = target
     deadline = time.monotonic() + 5.0
     connection = connect_private_sqlite(
         "db.chachanotes.read",

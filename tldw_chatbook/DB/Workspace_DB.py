@@ -8,6 +8,7 @@ import sys
 import time
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from os import stat_result
 from pathlib import Path
 from typing import Union
 
@@ -990,18 +991,17 @@ _RUN_LOG_PROBE_SOURCE = (
 
 def reject_incompatible_preview(db_path: str | Path) -> None:
     """Refuse unmerged preview metadata before any schema-ready writer access."""
-    import time
-
-    from tldw_chatbook.Backup_Recovery.profile_paths import (
-        _existing_preview_target,
-        _reject_preview_connection,
-    )
-    from .private_sqlite import connect_private_sqlite
+    from .mobile_preview_lineage import _existing_preview_target
 
     target = _existing_preview_target(db_path)
-    if target is None:
-        return
-    selected, identity = target
+    if target is not None:
+        _reject_incompatible_preview_target(*target)
+
+
+def _reject_incompatible_preview_target(selected: Path, identity: stat_result) -> None:
+    from .mobile_preview_lineage import _reject_preview_connection
+    from .private_sqlite import connect_private_sqlite
+
     deadline = time.monotonic() + 5.0
     connection = connect_private_sqlite(
         "db.workspaces.preflight",

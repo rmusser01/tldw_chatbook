@@ -133,9 +133,12 @@ def _held(name, absent=None):
     def call(*args, **kwargs):
         if sys.platform != "win32" and module_name not in sys.modules:
             return absent
-        from . import held_connections
+        # The package publishes this binding after a successful import.
+        owner = getattr(sys.modules[__package__], "held_connections", None)
+        if owner is None:
+            from . import held_connections as owner
 
-        return getattr(held_connections, name)(*args, **kwargs)
+        return getattr(owner, name)(*args, **kwargs)
 
     call.__name__ = name
     return call

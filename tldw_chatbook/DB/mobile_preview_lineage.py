@@ -14,6 +14,12 @@ from tldw_chatbook.Backup_Recovery.profile_paths import (
     _existing_preview_target as _existing_preview_target,  # noqa: PLC0414 - canonical compatibility export
 )
 from tldw_chatbook.Backup_Recovery.profile_paths import (
+    _open_runs_history as _open_runs_history,  # noqa: PLC0414 - canonical compatibility export
+)
+from tldw_chatbook.Backup_Recovery.profile_paths import (
+    _reject_incompatible_runs_preview as _reject_incompatible_runs_preview,  # noqa: PLC0414 - canonical compatibility export
+)
+from tldw_chatbook.Backup_Recovery.profile_paths import (
     _reject_preview_connection as _reject_preview_connection,  # noqa: PLC0414 - canonical compatibility export
 )
 from tldw_chatbook.Backup_Recovery.profile_paths import (

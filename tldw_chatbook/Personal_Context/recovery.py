@@ -33,8 +33,13 @@ import sqlite3
 import zipfile
 from contextlib import closing, suppress
 from pathlib import Path
+from threading import Event
+from typing import TYPE_CHECKING
 
-from tldw_chatbook.Backup_Recovery.models import OwnerAdapter
+from tldw_chatbook.Backup_Recovery.models import OwnerAdapter, StorageItem
+
+if TYPE_CHECKING:
+    from .recovery_repository import _Repository
 
 OWNER = "personal_context.repository"
 LEAF = "tldw_chatbook_personal_context.db"
@@ -225,6 +230,40 @@ def restore_review(db_path: Path) -> str | None:
 def approve_restore_review(db_path: Path) -> None:
     """Approve only ``personal_context.repository``; a restored link is cleared first."""
     _restore_reviews(Path(db_path), approve=True)
+
+
+def _validate_repository(adapter: "_Repository", candidate: Path) -> tuple[str, ...]:
+    from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
+
+    try:
+        with closing(
+            connect_private_sqlite(
+                "recovery.personal_context.repository", candidate, read_only=True
+            )
+        ) as connection:
+            return adapter._state(connection)
+    except (OSError, ValueError, sqlite3.Error):
+        return ("personal_context_validation_unavailable",)
+
+
+def _capture_repository(
+    adapter: "_Repository", item: StorageItem, destination: Path, cancel: Event
+) -> None:
+    from tldw_chatbook.DB.private_sqlite import copy_private_sqlite
+    from tldw_chatbook.DB.recovery_sqlite import _checked_capture
+
+    with _checked_capture(
+        adapter.owner_id, item, destination, cancel, adapter.validate
+    ) as guard:
+        # Mid-link state is refused before a byte is copied, not after.
+        if FIRST_LINK_IN_PROGRESS in adapter.validate(item.path):
+            raise ValueError(FIRST_LINK_IN_PROGRESS)
+        copy_private_sqlite(
+            "recovery.personal_context.repository",
+            item.path,
+            destination,
+            progress_guard=guard,
+        )
 
 
 def recovery_adapters() -> tuple[OwnerAdapter, ...]:

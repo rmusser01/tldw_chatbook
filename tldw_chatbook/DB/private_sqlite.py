@@ -191,7 +191,7 @@ _SQLITE_OWNER_POLICIES = {
         preserve_read_only_source_mode=True,
     ),
     "db.agent_runs.read": SQLiteOwnerPolicy(
-        "tldw_chatbook/DB/AgentRuns_DB",
+        "tldw_chatbook/Backup_Recovery/profile_paths",
         _READ_ONLY_URI,
         "Non-owning Console inspection without schema initialization or recovery.",
         preserve_read_only_source_mode=True,

@@ -1873,7 +1873,11 @@ def test_backup_inventory_matches_current_sqlite_and_settings_operations(
                 "_EventsAdapter.capture",
                 "copy_private_sqlite",
             ): 1,
-            ('tldw_chatbook/Personal_Context/recovery', '_Repository.capture', "copy_private_sqlite"): 1,  # TASK-40134
+            (
+                "tldw_chatbook/Personal_Context/recovery",
+                "_capture_repository",
+                "copy_private_sqlite",
+            ): 1,  # TASK-40134
         }
     )
     assert production_sqlite_census.qualified_backups == expected_calls
