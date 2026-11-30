@@ -95,8 +95,13 @@ _STAGING_CATEGORIES = (
 def _speech_snapshot(**changes) -> SpeechTTSPanelDraftSnapshot:
     original = load_global_speech_tts_state({}, environment={})
     state = load_global_speech_tts_state({}, environment={})
+    for provider, values in changes.pop("saved", {}).items():
+        original.providers[provider].update(values)
+        state.providers[provider].update(values)
     for provider, values in changes.pop("providers", {}).items():
         state.providers[provider].update(values)
+    if "consent" in changes:
+        state.openai_plaintext_confirmation = changes.pop("consent")
     if "speed" in changes:
         state.defaults.speed = changes.pop("speed")
     return SpeechTTSPanelDraftSnapshot(
@@ -122,6 +127,40 @@ def test_speech_snapshot_counts_fields_that_differ_from_saved() -> None:
         idle_timeout_minutes="45",
     )
     assert snapshot.unsaved_field_count() == 3
+    assert snapshot.has_unsaved_fields()
+
+
+def test_speech_snapshot_compares_what_is_shown_where_it_cannot_validate() -> None:
+    """TASK-41049: a saved number out of range, shown as Input text, is no
+    edit, and one field typed wrong does not make its neighbours edits."""
+    saved = {"kokoro": {"max_tokens": 0}}
+    shown = {"kokoro": {"max_tokens": "0"}}
+    assert _speech_snapshot(saved=saved, providers=shown).unsaved_field_count() == 0
+    typed = {"elevenlabs": {"stability": "abc", "similarity_boost": "0.8", "style": "0.0"}}
+    assert _speech_snapshot(providers=typed).unsaved_field_count() == 1
+
+
+def test_speech_consent_no_save_has_kept_is_unsaved_for_its_endpoint_only() -> None:
+    from tldw_chatbook.UI.Speech.settings_speech_tts import (
+        OpenAIPlaintextConfirmation,
+        required_openai_plaintext_confirmation_fingerprint,
+    )
+
+    saved = {
+        "openai": {
+            "authentication_mode": "none",
+            "base_url": "http://voice.example.test:8765/v1/audio/speech",
+        }
+    }
+    state = _speech_snapshot(saved=saved).state
+    given = OpenAIPlaintextConfirmation(
+        required_openai_plaintext_confirmation_fingerprint(state)
+    )
+    assert not _speech_snapshot(saved=saved).has_unsaved_fields()
+    assert _speech_snapshot(saved=saved, consent=given).has_unsaved_fields()
+    other = OpenAIPlaintextConfirmation("0" * 64)
+    assert not _speech_snapshot(saved=saved, consent=other).has_unsaved_fields()
+    assert not _speech_snapshot(consent=given).has_unsaved_fields()  # needs none
 
 
 @pytest.mark.asyncio

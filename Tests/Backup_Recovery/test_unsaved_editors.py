@@ -2001,6 +2001,177 @@ async def test_a_custom_model_id_the_picker_refuses_counts(request):
         assert await _reads(pilot, screen, ())
 
 
+#: Each speech provider, and a field of its own with another valid value.
+_SPEECH_EDITS = {
+    "audio_cpp": ("synthesis-timeout-seconds", "321"),
+    "openai": ("organization-id", "org-x"),
+    "elevenlabs": ("stability", "0.6"),
+    "kokoro": ("max-tokens", "600"),
+    "chatterbox": ("chunk-size", "2048"),
+    "higgs": ("temperature", "0.5"),
+    "alltalk": ("server-url", "http://127.0.0.1:7999"),
+    "omnivoice": ("num-steps", "20"),
+}
+
+
+async def _speech_answers(pilot, screen, unsaved, note):
+    """The check, the panel, the count line, the rail and the quit guard agree."""
+    from Tests.UI.test_settings_category_sweep import _wait_for
+    from tldw_chatbook.state.settings_config_models import SettingsCategoryId
+    from tldw_chatbook.UI.Settings_Modules.settings_quit_guard import (
+        unsaved_settings_titles,
+    )
+
+    category = SettingsCategoryId.SPEECH_TTS
+    assert await _reads(pilot, screen, _UNSAVED if unsaved else ()), note
+    assert await _wait_for(
+        pilot, lambda: screen._category_has_unsaved_changes(category) is unsaved
+    ), note
+    assert ("Speech & TTS" in unsaved_settings_titles(screen)) is unsaved, note
+    line = screen._category_state_banner_text(category)
+    assert ("1 unsaved" in line) is unsaved, (note, line)
+    for panel in screen.query("#settings-speech-tts-panel"):
+        assert panel.has_unsaved_changes() is unsaved, note
+
+
+def _kept_settings(screen):
+    """What the check says of this visit once Settings is left."""
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
+    from tldw_chatbook.UI.Navigation.screen_state_store import (
+        RuntimeIdentity,
+        ScreenStateStore,
+    )
+
+    store = ScreenStateStore()
+    store.save("settings", screen.save_state(), RuntimeIdentity("local"))
+    issues = probe_unsaved_editors(screen_state_store=store)
+    return tuple((issue.label, issue.reason) for issue in issues)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group", range(2))
+@private_profile_test
+async def test_speech_is_unsaved_only_while_a_field_differs(
+    request, monkeypatch, group
+):
+    """Each provider, as the saved default and as the one viewed: untouched,
+    edited, reverted and saved. Its fields hold numbers as Input text."""
+    from textual.widgets import Select
+
+    from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
+        STTSSettingsSaveResult,
+    )
+    from tldw_chatbook.UI.Screens import settings_screen
+    from tldw_chatbook.UI.Speech.settings_speech_tts import (
+        GLOBAL_TTS_PROVIDER_FIELD_IDS,
+    )
+
+    assert set(_SPEECH_EDITS) == set(GLOBAL_TTS_PROVIDER_FIELD_IDS)
+    load = settings_screen.load_global_speech_tts_state
+    default = "openai"
+    monkeypatch.setattr(
+        settings_screen,
+        "load_global_speech_tts_state",
+        lambda _config: load(
+            {"COMPREHENSIVE_CONFIG_RAW": {"app_tts": {"default_provider": default}}},
+            environment={},
+        ),
+    )
+    saved = ("Retained Settings", "needs-user-save-discard")
+    host = _settings_host()
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = await _open_settings(host, pilot)
+        screen._speech_tts_leave_bypass = True
+
+        async def open_speech():
+            await _open_category(pilot, "about")
+            screen._clear_speech_tts_draft_cache()
+            screen._speech_tts_configure_provider = None
+            await _open_category(pilot, "speech-tts")
+            return screen.query_one("#settings-speech-tts-panel")
+
+        async def edit():
+            field = screen.query_one(f"#settings-speech-{provider}-{name}", Input)
+            assert field.value != value
+            field.value = value
+            # Left before its message was handled: no draft has heard of it.
+            assert saved in _kept_settings(screen), note
+            await _speech_answers(pilot, screen, True, f"{note} edited")
+            assert saved in _kept_settings(screen), note
+
+        for provider, (name, value) in list(_SPEECH_EDITS.items())[group::2]:
+            for default in (provider, "openai"):
+                note = f"{provider}, default {default}"
+                panel = await open_speech()
+                if panel.configure_provider != provider:
+                    screen.query_one(
+                        "#settings-speech-configure-provider", Select
+                    ).value = provider
+                    await pilot.pause()
+                    await _settle(pilot)
+                assert panel.configure_provider == provider
+                await _speech_answers(pilot, screen, False, note)
+                assert _kept_settings(screen) == (), note
+
+                await edit()
+                await panel.revert_to_saved()
+                await _settle(pilot)
+                await _speech_answers(pilot, screen, False, f"{note} reverted")
+                assert _kept_settings(screen) == (), note
+
+                await edit()
+                request_id = panel.request_save()
+                assert request_id is not None, (note, panel.result_text)
+                panel.receive_stts_settings_save_result(
+                    STTSSettingsSaveResult(
+                        request_id=request_id,
+                        persisted=True,
+                        provider_statuses={provider: "applied"},
+                        provider_configuration_revisions={provider: 2},
+                        provider_runtime_revisions={provider: 2},
+                    )
+                )
+                await pilot.pause()
+                await _settle(pilot)
+                await _speech_answers(pilot, screen, False, f"{note} saved")
+                assert _kept_settings(screen) == (), note
+                await _open_category(pilot, "about")
+                await _speech_answers(pilot, screen, False, f"{note} saved, left")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_speech_is_clean_untouched_when_its_default_could_not_be_saved(
+    request, monkeypatch
+):
+    """Pocket-tts reads replies as WAV only, so Save refuses the MP3 default;
+    nobody typed it."""
+    from textual.widgets import Select
+
+    from tldw_chatbook.UI.Screens import settings_screen
+
+    load = settings_screen.load_global_speech_tts_state
+    app_tts = {"OPENAI_BASE_URL": "http://127.0.0.1:8000/tts"}
+    monkeypatch.setattr(
+        settings_screen,
+        "load_global_speech_tts_state",
+        lambda _config: load(
+            {"COMPREHENSIVE_CONFIG_RAW": {"app_tts": app_tts}}, environment={}
+        ),
+    )
+    host = _settings_host()
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "speech-tts")
+        panel = screen.query_one("#settings-speech-tts-panel")
+        screen.query_one("#settings-speech-configure-provider", Select).value = "kokoro"
+        await pilot.pause()
+        await _settle(pilot)
+        assert panel.configure_provider == "kokoro"
+        await _speech_answers(pilot, screen, False, "untouched")
+        assert _kept_settings(screen) == ()
+
+
 # --- Settings panels that own their edits (TASK-41049) -------------------
 # SettingsScreen asks each for its own answer; nothing stages these edits.
 

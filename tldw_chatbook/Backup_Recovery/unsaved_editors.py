@@ -71,10 +71,13 @@ def speech_snapshot_dirty(snapshot) -> bool:
         draft = original.removeprefix("original_").replace("_original", "_draft")
         if draft not in values:
             raise TypeError("unknown speech settings snapshot")
-        dirty = values.pop(original) != values.pop(draft) or dirty
+        differs = values.pop(original) != values.pop(draft)
+        # The state holds Input text, which may parse to the saved number; the
+        # snapshot's own answer knows.
+        dirty = (differs and original != "original_state") or dirty
     if values:
         raise TypeError("unknown speech settings snapshot")
-    return dirty
+    return dirty or snapshot.has_unsaved_fields()
 
 
 def _console_snapshot_dirty(state) -> bool:
