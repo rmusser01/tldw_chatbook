@@ -11,6 +11,7 @@ from pathlib import Path
 from tldw_chatbook.DB import private_sqlite_files as files
 from tldw_chatbook.DB.private_sqlite_protocol import (
     PRIVATE_REASONS,
+    SEQUENCE_FIELD,
     SHARED_OPERATION,
     FileIdentity,
     PrepareRequest,
@@ -237,6 +238,9 @@ def run(parent_pid: int) -> int:
                 return 0
             operation = payload["operation"]
             response = {"version": 1, "operation": operation}
+            if SEQUENCE_FIELD in payload:
+                # Repeated in whatever is answered, a refusal included.
+                response[SEQUENCE_FIELD] = payload[SEQUENCE_FIELD]
             try:
                 if "status" in payload:
                     raise ProtocolError()
@@ -252,8 +256,14 @@ def run(parent_pid: int) -> int:
                 if operation == SHARED_OPERATION:
                     if initialized:
                         raise ProtocolError()
-                    initialized = shared = True
+                    initialized = True
                     held_at_start = _descriptor_census()
+                    if held_at_start is None:
+                        # It could not tell what it holds between requests,
+                        # so it does not serve them: the parent starts a
+                        # helper per preparation, as before.
+                        raise RuntimeError("descriptor census unavailable")
+                    shared = True
                     response.update(status="ok")
                 elif operation == "tts_exact_current":
                     if initialized:
@@ -316,6 +326,8 @@ def run(parent_pid: int) -> int:
                     # ``prepare``: a pin would keep descriptors between them.
                     if initialized and not (shared and operation == "prepare"):
                         raise ProtocolError()
+                    if shared and SEQUENCE_FIELD not in payload:
+                        raise ProtocolError()  # its replies must be attributable
                     initialized = True
                     request = PrepareRequest(
                         **{
