@@ -56,6 +56,10 @@ The current release also implements eligible syncable-only agent get/search/cont
 
 ## Failure behaviors
 
+If the secure keyring cannot open, the repository reads the stored restore
+marker with the registered read-only SQLite owner. This probe can load the
+Personal Context recovery module without loading the installed SQLite catalogs.
+
 | Case | Behavior |
 | --- | --- |
 | Snapshot build raises | `ProfileContextSnapshot.empty()` — the send proceeds without context |

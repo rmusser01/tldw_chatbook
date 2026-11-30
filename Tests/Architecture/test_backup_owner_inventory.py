@@ -2291,6 +2291,18 @@ def test_personal_context_capture_is_a_validated_copy_of_every_v9_layout(
     assert catalog in {schema for _, schema in REPOSITORY_SCHEMAS}
 
 
+def test_personal_context_owner_survives_repeated_adapter_installation():
+    from tldw_chatbook.Backup_Recovery.owner_registry import install_adapters
+    from tldw_chatbook.DB.recovery_operations import _SQLiteDeclaration
+
+    first = install_adapters()
+    second = install_adapters()
+    owner = "personal_context.repository"
+    registered = next(adapter for adapter in first if adapter.owner_id == owner)
+    assert isinstance(registered, _SQLiteDeclaration)
+    assert next(adapter for adapter in second if adapter.owner_id == owner) is registered
+
+
 @pytest.mark.parametrize("marker", ["freeze", "rebaseline"])
 def test_personal_context_capture_refuses_a_first_link_in_flight(
     tmp_path, monkeypatch, marker
