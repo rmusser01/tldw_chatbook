@@ -4,7 +4,7 @@ title: Leaving Settings drops some edits without asking
 status: Done
 assignee: ['@claude']
 created_date: '2026-11-30 03:10'
-updated_date: '2026-11-30 08:03'
+updated_date: '2026-11-30 20:55'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -91,4 +91,31 @@ Category leaves press the real rail button, so the screen's handler and its queu
 - Live check (`vfa.sh`, own tmux server, 211x51, scratch home): each of the five asked on a category switch, on Ctrl+Q and on F3. Stay kept the edit each time. Workspaces' typed rename survived every Stay, and the refused colour's prompt had no Save. Discard and quit quit the app. No chat sent, no provider contacted.
 
 **Files:** `UI/Settings_Modules/settings_quit_guard.py`, `UI/Settings_Modules/unsaved_state.py`, `UI/Screens/settings_screen.py`, `Widgets/settings_theme_editor.py`, `Tests/UI/test_settings_leave_asks.py` (new), `Tests/UI/test_settings_capture_journeys.py`, renamed flags and worker group in `Tests/UI/test_app_quit_under_modal.py`, `Tests/Backup_Recovery/test_unsaved_editors.py` and `Tests/UI/test_settings_state_line_unsaved_count.py`, `Tests/Architecture/test_quit_flow_prompt_choke_point.py`, `Tests/Architecture/test_module_size_ratchet.py`, `Docs/User_Guide/settings.md`, and lessons in `backlog/docs/lessons-textual.md` (a worker's own messages make a delivery check read unknown) and `backlog/docs/lessons-live-verification.md` (Textual draws on stderr under tmux).
+**Review r1 fixes** (0 Critical, 2 Important, 8 Minor; each behaviour finding red first with the reviewer's own case).
+- **I-1. Back asks about a refused colour.**
+  - Before: Back went to the picker past a refused colour, which stayed in the hidden editor. Every later leave then asked about a colour the user could not see. With the name also edited, Back's prompt offered a Save that dropped the colour.
+  - Now Back asks on a refused colour too (`ThemeLeaveModal` without Save), and a prompt closed with no answer keeps the edits.
+  - Closing the editor after asking shows the palette again (`SettingsThemeEditor.drop_refused_colours`, from `ThemePane.show_picker`; all three ways there ask first or have no refused colour).
+  - The editor's own Save returns to the picker only once no colour is refused, so the backup check and the guard agree afterwards.
+  - Red at head: `test_back_asks_about_a_refused_colour_and_leaves_nothing_behind`, both cases. `[colour]` failed "left without asking"; `[colour-and-name]` failed on Back's prompt offering Save.
+- **I-2. Tests for the two unknown rules.**
+  - `test_an_answer_that_never_settles_is_asked_about` (category switch, quit, screen switch): red when unknown is treated as clean (3 red).
+  - `test_an_answer_unknown_for_a_moment_asks_nothing`: red without the settle wait (a prompt opened).
+- **M-1.** Every wait on a quit or navigation worker is bounded. Where nothing should be asked, the failure names the prompt (`_ends_without_asking`).
+- **M-2.** One prompt at a time goes through the real navigation. Red on its assertion with the navigation's latch check removed; before, it failed on `NoActiveWorker`.
+- **M-3.** Census-safe ids:
+  - `typed-back` replaces `typed back`.
+  - The never-asked cases are a literal list, kept covering every edit by a pure test; the census's static resolver refuses a comprehension.
+  - All 43 node ids resolve with the census checker's `resolve_node`. They are listed for the lane in the batch report.
+- **M-4.** The red evidence above is corrected. The saved-case precondition has a named 30 s bound.
+- **M-5.** The guide names which dropped edits ask, and that others still do not. The first line of these notes is narrowed.
+- **M-6.** Two refused colours are named in the plural, in the theme prompt and the quit prompt (`refused_colours_text`). Red on the reviewer's wording.
+- **M-7.** A category with two losses (typed workspace fields and a pick) is named once; red on the reviewer's case. The functions made public here, and the new private ones, have Google docstrings.
+- **M-8.** The laned `test_quit_asks_about_staged_changes_before_the_theme` is renamed in place, census line included, to `test_quit_asks_once_about_staged_changes_and_the_theme`. It now asserts that the one prompt names Providers & Models and "Theme (theme edits not saved)", that Keep editing changes nothing, and that Discard and quit undoes the Try once. Red with the quit's Try undo removed.
+
+**Review r1 ratchet:** settings_screen.py 34,950 (+3: Back asks about a refused colour, and its prompt closed with no answer keeps the edits).
+
+**Proposed follow-ups (owner decision).**
+- More edits are held only by their pane and are still dropped without asking (TASK-41049's table): Overview's adoption name; Providers & Models' manual id, quit-summary duration and custom-endpoint forms; Tools & MCP's root and Advanced payload; Splash Screen's two Enter fields; My Profile's authorities.
+- A saved theme whose file leaves a colour out: text in that colour's field is not counted as refused (TASK-41049's comparison has no baseline for it), so leaving drops it without asking.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
