@@ -27,6 +27,7 @@ from tldw_chatbook.Chat.console_action_capture import (
     _drop_notes,
     _fail_unsent,
     _freeze_request,
+    _holds_nothing,
     _settle_hook_row,
     _settle_refused_call,
     _show_hook_row,
@@ -86,8 +87,11 @@ def freeze_retry_capture(
         # A captured send with a pinned prefill stops at its second message
         # (TASK-42583).
         prefill
-        # Its request leaves out the turns after it (TASK-42586).
-        or any(row.role is ConsoleMessageRole.USER for row in rows[position + 1 :])
+        # Its request leaves out what comes after it (TASK-42586).
+        or any(
+            row.role is ConsoleMessageRole.USER or _answered(controller, row)
+            for row in rows[position + 1 :]
+        )
         # A call belongs to a saved user turn.
         or not any(row.role is ConsoleMessageRole.USER for row in rows[:position])
         # A plugin hook's input rows, which a new send cannot trace either.
@@ -95,6 +99,17 @@ def freeze_retry_capture(
     ):
         return capture, ACTION_NOT_SENT_COPY
     return capture, None
+
+
+def _answered(controller: ConsoleChatController, row: Any) -> bool:
+    """Whether a row is a reply that did not fail and holds something."""
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+
+    return (
+        row.role is ConsoleMessageRole.ASSISTANT
+        and "failed" not in (row.status, row.assistant_generation_state)
+        and not _holds_nothing(controller, row.id)
+    )
 
 
 def _close_replaced_calls(
@@ -123,6 +138,7 @@ def _keep_failed_reply(
     session_id: str,
     before: Any,
     note_ids: tuple[str, ...],
+    copy: str = ACTION_NOT_SENT_COPY,
 ) -> ConsoleSubmitResult:
     """Put back the failed reply of a Retry that was not sent, without the
     notes it added."""
@@ -149,13 +165,11 @@ def _keep_failed_reply(
     except Exception as error:  # noqa: BLE001 -- settle the run whatever failed
         logger.bind(error_type=type(error).__name__).warning("retry_reply_not_restored")
     _drop_notes(controller, note_ids)
-    controller._set_run_state(
-        ConsoleRunState.blocked(ACTION_NOT_SENT_COPY), session_id=session_id
-    )
+    controller._set_run_state(ConsoleRunState.blocked(copy), session_id=session_id)
     return ConsoleSubmitResult(
         False,
         False,
-        ACTION_NOT_SENT_COPY,
+        copy,
         session_id=session_id,
         terminal_status=ConsoleRunStatus.BLOCKED,
     )
@@ -198,14 +212,25 @@ async def stream_retry(
     turn_context = stream["turn_context"]
     session_id = turn_context.session_id
     assistant_id = stream["assistant_message_id"]
+    recovering = trace_source_messages is None
+    try:
+        before = controller.store.get_message(assistant_id)
+        rows = controller.store.messages_for_session(session_id)
+    except KeyError:
+        return controller._session_closed_result(session_id=session_id)
+    if not recovering and all(row.id != assistant_id for row in rows):
+        # The branch was switched while the Retry prepared.
+        from tldw_chatbook.Chat.console_turn_resend import TURN_CHANGED_COPY
+
+        return _keep_failed_reply(
+            controller, session_id, before, note_ids, TURN_CHANGED_COPY
+        )
     mode, snapshot = capture
     if mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
         # It follows the chat's capture mode, so it uses up a one-time choice.
         _use_up_next_send_choice(controller, session_id, snapshot)
         return await _stream_uncaptured(controller, stream)
-    recovering = trace_source_messages is None
     user_id = turn_user_id(controller, session_id, assistant_id)
-    before = controller.store.get_message(assistant_id)
     undo = _turn_undo(
         controller,
         session_id,

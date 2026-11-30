@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
 RESEND_NOT_BROKEN_COPY = "Only the last broken turn can be resent."
 RESEND_OTHER_SESSION_COPY = "Open the original session before resending this message."
+TURN_CHANGED_COPY = "Turn changed before replay; try again."
 RESEND_COMPOSER_BUSY_COPY = (
     "Send or clear the composer draft before resending this message."
 )
@@ -387,6 +388,9 @@ async def _replay_message(
                     origin is ConsoleSubmissionOrigin.MANUAL
                     and controller.store.active_session_id != session_id
                 )
+                # The hooks ran: the user may have switched the branch.
+                or message_id
+                not in {row.id for row in controller.store.messages_for_session(session_id)}
                 or (
                     owner is not None
                     and (
@@ -395,7 +399,7 @@ async def _replay_message(
                     )
                 )
             ):
-                return refused("Turn changed before replay; try again.")
+                return refused(TURN_CHANGED_COPY)
             if refusal := controller._current_mixin_refusal(session_id, mixin_current):
                 return refusal
             return await operation(resolution, context, hook_rows, mixin_current)
