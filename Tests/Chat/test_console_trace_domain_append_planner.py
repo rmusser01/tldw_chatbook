@@ -28,6 +28,7 @@ actor chain in its provenance; that route is covered end to end by
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -804,36 +805,35 @@ async def test_a_retry_replaces_only_its_own_turns_rows(
     assert await ledger.send(ConsoleRequestRoute.REGENERATE, rows) == ["answered"]
 
 
-#: A saved chat around the retried turn: id -> (parent, role, state, deleted).
+#: A saved chat around the retried turn, whose active leaf is the failed reply:
+#: id -> (parent, role, how it stands).
 _CHAT = {
-    "u0": (None, "user", None, 0),
-    "a0": ("u0", "assistant", "complete", 0),
-    "turn": ("a0", "user", None, 0),
-    "failed": ("turn", "assistant", "failed", 0),
+    "u0": (None, "user", ""),
+    "a0": ("u0", "assistant", ""),
+    "turn": ("a0", "user", ""),
+    "failed": ("turn", "assistant", ""),
     # on the branch, below the failed reply
-    "later": ("failed", "user", None, 0),
-    "later_reply": ("later", "assistant", "complete", 0),
+    "later": ("failed", "user", ""),
+    "later_reply": ("later", "assistant", ""),
     # deleted, under the failed reply
-    "gone": ("failed", "user", None, 1),
-    "gone_reply": ("gone", "assistant", "complete", 1),
+    "gone": ("failed", "user", "deleted"),
+    "gone_reply": ("gone", "assistant", "deleted"),
     # another branch above the turn (an Edit & resend of it)
-    "edited": ("a0", "user", None, 0),
-    "edited_reply": ("edited", "assistant", "complete", 0),
-    "after_edit": ("edited_reply", "user", None, 0),
-    "edited_failed": ("edited", "assistant", "failed", 0),
-    "after_failed": ("edited_failed", "user", None, 0),
+    "edited": ("a0", "user", ""),
+    "edited_reply": ("edited", "assistant", ""),
+    "after_edit": ("edited_reply", "user", ""),
     # below another reply of the turn
-    "other_reply": ("turn", "assistant", "complete", 0),
-    "under_other": ("other_reply", "user", None, 0),
+    "other_reply": ("turn", "assistant", ""),
+    "under_other": ("other_reply", "user", ""),
     # roots: a branch of the first message, and a row saved without its parent
-    "root_fork": (None, "user", "fork", 0),
-    "flat": (None, "user", None, 0),
+    "root_fork": (None, "user", "fork"),
+    "flat": (None, "user", ""),
     # not provable
-    "orphan": ("missing", "user", None, 0),
-    "dead": ("a0", "assistant", "complete", 1),
-    "under_dead": ("dead", "user", None, 0),
-    "loop": ("loop_reply", "user", None, 0),
-    "loop_reply": ("loop", "assistant", "complete", 0),
+    "orphan": ("missing", "user", ""),
+    "dead": ("a0", "assistant", "deleted"),
+    "under_dead": ("dead", "user", ""),
+    "loop": ("loop_reply", "user", ""),
+    "loop_reply": ("loop", "assistant", ""),
 }
 _OWN, _TURN = ("turn", "artifact"), ("turn", "turn")
 #: (turn of the call the row was appended under, the row), in surface order.
@@ -861,7 +861,6 @@ _REMOVED = {
         ],
         True,
     ),
-    "a branch past a failed reply": ([_TURN, ("after_failed", "artifact")], True),
     "a branch recorded again by the turn": ([_TURN, ("turn", "edited")], True),
     "a branch recorded by no saved turn": ([_TURN, ("wake", "edited")], True),
     "a deleted turn's transform first": (
@@ -906,7 +905,7 @@ _REMOVED = {
 }
 
 
-def _removes(removed, *, conversation="c", links=1, chat=_CHAT):
+def _removes(removed, *, conversation="c", links=1, chat=_CHAT, leaf="failed"):
     """Ask the rule about ``removed``; also count its saved-message reads."""
     import sqlite3
     from types import SimpleNamespace
@@ -915,8 +914,9 @@ def _removes(removed, *, conversation="c", links=1, chat=_CHAT):
 
     database = sqlite3.connect(":memory:")
     database.executescript(
+        "CREATE TABLE conversations (id, active_leaf_message_id);"
         "CREATE TABLE messages (id, conversation_id, parent_message_id, role, "
-        "deleted, assistant_generation_state, metadata_json);"
+        "deleted, metadata_json);"
         "CREATE TABLE console_trace_events (segment_id, sequence, event_type, "
         "call_id, surface_node_id, surface_replacement_id);"
         "CREATE TABLE console_trace_surface_nodes (node_id, segment_id, sequence);"
@@ -924,20 +924,19 @@ def _removes(removed, *, conversation="c", links=1, chat=_CHAT):
         "replacement_node_id);"
         "CREATE TABLE console_trace_calls (call_id, owner_id, turn_id);"
     )
-    for name, (parent, role, state, deleted) in (
-        chat | {"elsewhere": (None, "user", None, 1)}
+    database.execute("INSERT INTO conversations VALUES ('c', ?)", (leaf,))
+    for name, (parent, role, how) in (
+        chat | {"elsewhere": (None, "user", "deleted")}
     ).items():
-        fork, state = state == "fork", None if state == "fork" else state
         database.execute(
-            "INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?)",
             (
                 name,
                 "another" if name == "elsewhere" else "c",
                 parent,
                 role,
-                deleted,
-                state,
-                '{"root_fork": true}' if fork else None,
+                how == "deleted",
+                '{"root_fork": true}' if how == "fork" else None,
             ),
         )
     events, entries = 0, []
@@ -1026,8 +1025,125 @@ def test_which_rows_a_retry_may_remove():
     assert not _removes([_TURN, _OWN], links=2)[0]
     assert not _removes([_TURN, _OWN], conversation=None)[0]
     # An Edit & resend of the first message: only the new root is marked.
-    chat = _CHAT | {"u0": (None, "user", "fork", 0)}
+    chat = _CHAT | {"u0": (None, "user", "fork")}
     assert _removes([_TURN, ("turn", "flat")], chat=chat)[0]
+    # Below the turn's own message the saved active leaf says which is the
+    # branch. It may lag behind (below it nothing is proved), be elsewhere,
+    # deleted or unset; a note may stand below the failed reply.
+    chat = _CHAT | {"note": ("failed", "system", "")}
+    for name, leaf, expected in (
+        ("under_other", "note", True),
+        ("later", "note", True),
+        ("under_other", "turn", False),
+        ("later", "later_reply", False),
+        ("under_other", "later_reply", True),
+        ("under_other", "under_other", False),
+        ("under_other", "edited", False),
+        ("edited", "edited", True),
+        ("under_other", "gone_reply", False),
+        ("under_other", None, False),
+        ("under_other", "missing", False),
+        ("edited", None, True),
+    ):
+        admitted, _reads = _removes([_TURN, ("turn", name)], chat=chat, leaf=leaf)
+        assert admitted is expected, (name, leaf)
+    assert not _removes([("turn", "later"), _TURN], leaf="later_reply")[0]
+
+
+async def test_a_run_that_ends_at_once_still_settles_what_its_request_began(
+    monkeypatch,
+):
+    """The provider's thread reports the request, and the run ends before the
+    loop has got to it: the choice is used up and the note and the hook's row
+    are added, once. A row whose reply is not saved yet waits for it."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat import console_action_capture as capture
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+
+    did = []
+    monkeypatch.setattr(
+        capture, "_use_up_next_send_choice", lambda *args: did.append(args[-1])
+    )
+
+    def append(_session, *, role, content, metadata=None):
+        did.append((role.value, content))
+        return SimpleNamespace(id=content)
+
+    reply = SimpleNamespace(
+        id="reply",
+        role=ConsoleMessageRole.ASSISTANT,
+        metadata=None,
+        persisted_message_id=None,
+    )
+    store = SimpleNamespace(
+        append_message=append,
+        messages_for_session=lambda _session: [reply],
+        get_message=lambda _id: reply,
+        persist_message_if_needed=lambda row_id: did.append(("saved", row_id)),
+    )
+    signals = SimpleNamespace(provider_dispatch_callback=None)
+    stream = {
+        "turn_context": SimpleNamespace(session_id="session"),
+        "assistant_message_id": "reply",
+        "stream_signals": signals,
+    }
+    once = capture._OnceSent(
+        SimpleNamespace(store=store),
+        stream,
+        "choice",
+        context=capture.HookContextRow(role="user", content="context"),
+        notes=("note",),
+    )
+    once.settle()
+    assert did == []
+
+    signals.provider_dispatch_callback()
+    signals.provider_dispatch_callback()
+    assert did == []
+    await asyncio.sleep(0)
+    shown = ["choice", ("system", "note"), ("system", "context")]
+    assert did == shown
+    once.settle()
+    assert did == [*shown, ("saved", "context")]
+
+    did.clear()
+    once = capture._OnceSent(SimpleNamespace(store=store), stream, "choice")
+    signals.provider_dispatch_callback()
+    once.settle()
+    assert did == ["choice"]
+    await asyncio.sleep(0)
+    once.settle()
+    assert did == ["choice"]
+
+
+def test_only_an_answered_reply_below_refuses_a_retry():
+    """A reply that failed, with partial text or not, and one that holds
+    nothing (stopped before any response) are no later messages."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_chat_models import (
+        ConsoleChatMessage,
+        ConsoleMessageRole,
+    )
+    from tldw_chatbook.Chat.console_retry_capture import _answered
+
+    def answered(status, state, content, role=ConsoleMessageRole.ASSISTANT):
+        row = ConsoleChatMessage(
+            role=role,
+            content=content,
+            status=status,
+            assistant_generation_state=state,
+        )
+        store = SimpleNamespace(get_message=lambda _id: row)
+        return _answered(SimpleNamespace(store=store), row)
+
+    assert answered("complete", "complete", "An answer.")
+    assert answered("stopped", "stopped", "Half an answer.")
+    assert not answered("failed", "failed", "Half an answer.")
+    assert not answered("complete", "failed", "Half an answer.")  # reopened
+    assert not answered("stopped", "stopped", "")
+    assert not answered("complete", None, "A note.", ConsoleMessageRole.SYSTEM)
 
 
 def test_a_retry_with_no_saved_user_turn_is_refused(monkeypatch):

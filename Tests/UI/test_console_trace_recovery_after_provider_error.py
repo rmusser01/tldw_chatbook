@@ -23,6 +23,7 @@ import asyncio
 import json
 import sqlite3
 import threading
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -1836,12 +1837,13 @@ from Tests.Chat.test_console_trace_action_calls import (  # noqa: E402,F401
     _chat_capture_off,
     _console,
     _last,
+    _next_capture,
     _one_time_capture,
     _press,
     _refuse_next_reservation,
     _reopened_after_a_kill,
     _retry_anyway,
-    _transcript,
+    _skipped_skill_note,
     _turns,
     _unauthorized,
     close_idle_handles,
@@ -2054,9 +2056,9 @@ _HOOK_ROWS = {
     "off_then_on_resend": (False, True, "resend", ["notice"]),
     "on_then_off": (True, False, "retry", ["notice", "context"]),
     "on_then_off_continue": (True, False, "continue", ["notice", "context"]),
-    # As before: the hook's context is sent again; a Resend clears its row.
     "off_then_off": (False, False, "retry", ["context"]),
-    "off_then_off_resend": (False, False, "resend", []),
+    # A Resend clears the turn's rows; the context that goes out is shown.
+    "off_then_off_resend": (False, False, "resend", ["context"]),
 }
 
 
@@ -2094,7 +2096,14 @@ async def test_the_last_hook_row_tells_what_the_last_request_did_with_the_contex
         before, shown = _calls(app), []
         if how == "retry":
             # A kill while the provider holds the Retry leaves true rows too.
-            replies.append(lambda: shown.append(_hook_rows_of_turn(app)))
+            def hold():
+                for _ in range(200):
+                    shown[:] = [_hook_rows_of_turn(app)]
+                    if len(shown[0]) == len(expected):
+                        return
+                    time.sleep(0.01)
+
+            replies.append(hold)
 
         assert (await _press(app, how)).accepted
 
@@ -2109,74 +2118,184 @@ async def test_the_last_hook_row_tells_what_the_last_request_did_with_the_contex
                 _assert_traced_as_sent(app, every_request=False)
 
 
+def _system_rows(app):
+    return [
+        row.content
+        for row in app.store.messages_for_session(app.session.id)
+        if row.role.value == "system"
+    ]
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
 @pytest.mark.parametrize(
-    "how", ["retry", "continue", "retry_off", "blocked"]
+    ("how", "stop", "captured"),
+    [
+        ("retry", "cancel", True),
+        ("retry", "preflight", False),
+        ("retry", "mixins", False),
+        ("retry", "trace", True),
+        ("retry", "hook", True),
+        ("resend", "preflight", True),
+        ("continue", "cancel", False),
+        ("continue", "preflight", True),
+        ("continue", "mixins", True),
+        ("continue", "trace", True),
+    ],
+    ids=lambda value: {True: "on", False: "off"}.get(value, value),
 )
-async def test_a_replay_that_was_not_sent_leaves_the_hook_rows_as_they_were(
-    tmp_path, monkeypatch, how
+async def test_a_replay_that_was_not_sent_changes_no_hook_row_and_no_choice(
+    tmp_path, monkeypatch, how, stop, captured
 ):
-    """The turn's first send carried the hook's context (Capture Off). A
-    Retry or Continue the trace refuses, a Capture Off Retry that stops before
-    its request, and a Retry the hook blocks send nothing, so the row still
-    tells about the last request and no notice is left."""
-    from Tests.Chat.test_console_hook_context_trace_capture import HOOK_CONTEXT
-    from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
+    """The turn's first send did with the hook's context what this replay
+    would not. The replay stops before its request goes out: cancelled, over
+    its context budget, its mix-in attempt not saved, refused by the trace or
+    blocked by the hook. The rows still tell about the last request, and the
+    one-time choice stays armed for the next one, On or Off."""
+    from Tests.Chat.test_console_hook_context_trace_capture import (
+        HOOK_CONTEXT,
+        NOTICE,
+    )
+    from tldw_chatbook.Chat.console_prompt_mixin_models import (
+        MixinSnapshotUnavailableError,
+    )
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, hosted=True, mixins=True, replies=replies
+    ) as app:
+        controller, hooks = app.controller, _hooks(app)
+        await _send_text(app, "Hello")
+        _one_time_capture(app, not captured)
+        if how != "continue":
+            replies.append(_unauthorized())
+        await controller.submit_draft("And now?", session_id=app.session.id)
+        first = [HOOK_CONTEXT if captured else NOTICE]
+        assert _hook_rows_of_turn(app) == first
+        _one_time_capture(app, captured)
+        _skipped_skill_note(monkeypatch, controller)
+        sent = len(app.sent)
+
+        async def stops(**stream):
+            if stop == "cancel":
+                raise asyncio.CancelledError
+            return stream["provider_messages"], controller._block_context_preflight(
+                session_id=stream["session_id"],
+                assistant_message_id=stream["assistant_message_id"],
+                visible_copy="fixture: too big",
+            )
+
+        async def not_saved(*_args, **_kwargs):
+            raise MixinSnapshotUnavailableError("mixin_anchor_unavailable")
+
+        with monkeypatch.context() as patch:
+            if stop in ("cancel", "preflight"):
+                patch.setattr(controller, "_apply_conversation_memory_preflight", stops)
+            elif stop == "mixins":
+                service = type(controller.prompt_mixin_service())
+                patch.setattr(service, "accept_attempt", not_saved)
+            elif stop == "trace":
+                _refuse_next_reservation(patch)
+            else:
+                hooks.blocked = True
+            try:
+                await _press(app, how)
+            except asyncio.CancelledError:
+                assert stop == "cancel"
+
+        assert len(app.sent) == sent
+        # A Resend had cleared its turn's rows before it stopped.
+        assert _hook_rows_of_turn(app) == ([] if how == "resend" else first)
+        assert _next_capture(app) is captured
+        if how != "retry":
+            return
+        assert "Skill fixture was skipped." not in _system_rows(app)
+        if stop == "cancel":
+            return
+        hooks.blocked = False
+        app.reservation_errors.clear()
+
+        assert (await _press(app, how)).accepted
+
+        last = NOTICE if captured else HOOK_CONTEXT
+        assert _hook_rows_of_turn(app) == [*first, last]
+        assert _next_capture(app) is None
+        assert _system_rows(app).count("Skill fixture was skipped.") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+@pytest.mark.parametrize(
+    ("how", "below"),
+    [
+        ("retry", "reply"),
+        ("regenerate", "reply"),
+        ("continue", "reply"),
+        ("regenerate", "note"),
+        ("edit", "note"),
+    ],
+)
+async def test_a_row_added_while_a_refused_replay_prepares_stays(
+    tmp_path, monkeypatch, how, below
+):
+    """A background image, or a compaction's disclosure, is added below the
+    replay's reply, or below its skipped-skill note before the reply is on the
+    branch; the trace then refuses the replay. Nothing the replay takes back
+    may delete that row."""
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 
     replies = []
     async with _console(
         tmp_path, monkeypatch, hosted=True, replies=replies
     ) as app:
-        hooks = _hooks(app)
+        controller, session = app.controller, app.session.id
+        _hooks(app)
         await _send_text(app, "Hello")
         _one_time_capture(app, False)
-        if how != "continue":
+        if how == "retry":
             replies.append(_unauthorized())
-        await app.controller.submit_draft("And now?", session_id=app.session.id)
-        rows, sent = _turns(app), len(app.sent)
-        saved = _transcript(app)[1]
+        await controller.submit_draft("And now?", session_id=session)
+        added = []
+        place = (
+            "_wait_for_trace_maintenance_dispatch"
+            if below == "reply"
+            else "_apply_conversation_memory_preflight"
+        )
+        goes_on = getattr(controller, place)
+
+        async def adds(**stream):
+            if not added:
+                added.append(
+                    app.store.append_message(
+                        session,
+                        role=ConsoleMessageRole.SYSTEM,
+                        content="An added row.",
+                        persist=True,
+                    ).id
+                )
+            return await goes_on(**stream)
+
         with monkeypatch.context() as patch:
-            if how == "blocked":
-                hooks.blocked = True
-            elif how == "retry_off":
-                _chat_capture_off(app)
+            _skipped_skill_note(patch, controller)
+            patch.setattr(controller, place, adds)
+            _refuse_next_reservation(patch)
 
-                async def stopped(**_stream):
-                    return ConsoleSubmitResult(False, False, "fixture: stopped")
+            await _press(app, how)
 
-                patch.setattr(app.controller, "_stream_assistant_response", stopped)
-                _show_notice(app)
-            else:
-                _refuse_next_reservation(patch)
-            last = _hook_rows_of_turn(app)
-
-            result = await _press(app, "continue" if how == "continue" else "retry")
-
-        assert not result.accepted
-        assert len(app.sent) == sent
-        assert _turns(app) == rows
-        assert _hook_rows_of_turn(app) == last
-        assert last[0] == HOOK_CONTEXT
-        assert set(saved) <= set(_transcript(app)[1])
-
-
-def _show_notice(app):
-    """The turn's last hook row says that the context was withheld."""
-    from Tests.Chat.test_console_hook_context_trace_capture import (
-        MESSAGE_ORIGIN_HOOK,
-        NOTICE,
-    )
-    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-    from tldw_chatbook.Chat.message_metadata import MessageMetadata
-
-    app.store.append_message(
-        app.session.id,
-        role=ConsoleMessageRole.SYSTEM,
-        content=NOTICE,
-        persist=True,
-        metadata=MessageMetadata(origin=MESSAGE_ORIGIN_HOOK),
-    )
+        (row_id,) = added
+        assert app.reservation_errors
+        row = app.store.get_message(row_id)
+        with app.db.transaction() as cursor:
+            saved = cursor.execute(
+                "SELECT content, deleted FROM messages WHERE id = ?",
+                (row.persisted_message_id,),
+            ).fetchone()
+        assert tuple(saved) == ("An added row.", 0)
+        # An action that did not go out shows the branch it left.
+        on_branch = row_id in app.store.active_path_message_ids(session)
+        assert on_branch is (how in ("retry", "continue"))
+        # A Retry's note is shown once it is sent.
+        assert how != "retry" or "Skill fixture was skipped." not in _system_rows(app)
 
 
 @pytest.mark.asyncio
@@ -2191,6 +2310,8 @@ def _show_notice(app):
         ("edited", "agents_md+mixins", False),
         ("edited", "mixins", True),
         ("other_reply", "bare", False),
+        ("failed_reply", "bare", False),
+        ("failed_reply", "agents_md", False),
     ],
     ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
 )
@@ -2198,9 +2319,9 @@ async def test_a_retry_may_drop_rows_of_turns_off_its_branch(
     tmp_path, monkeypatch, left, shape, plain_path
 ):
     """Owner decision 2026-11-29: the trace still ends with a turn that has
-    left the branch (deleted, below an Edit & resend, or below the turn's
-    other reply). The Retry is captured, as an ordinary message is, and so are
-    the messages after it."""
+    left the branch (deleted, below an Edit & resend, or below another reply of
+    the turn, answered or failed itself). The Retry is captured, as an ordinary
+    message is, and so are the messages after it."""
     replies = []
     async with _console(
         tmp_path,
@@ -2230,12 +2351,12 @@ async def test_a_retry_may_drop_rows_of_turns_off_its_branch(
             replies.append(_unauthorized())
             _one_time_capture(app, False)
             await app.controller.regenerate_message(reply.id)
-            (reply,) = (
+            (failed,) = (
                 row
                 for row in app.store.all_messages_for_session(app.session.id)
-                if row.status == "failed"
+                if row.status == "failed" and row.id != reply.id
             )
-            app.store.set_active_leaf(app.session.id, reply.id)  # swiped to
+            app.store.set_active_leaf(app.session.id, failed.id)  # swiped to
         failed = _last(app, "assistant")
         assert failed.status == "failed"
         before = len(_calls(app))
@@ -2248,3 +2369,92 @@ async def test_a_retry_may_drop_rows_of_turns_off_its_branch(
         for text in ("And then?", "Finally?"):
             await _send_text(app, text)
             _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+async def test_a_retry_below_which_the_turn_was_answered_is_refused(
+    tmp_path, monkeypatch
+):
+    """A failed reply, then a Continue of it: below a failed answer the Retry
+    goes out, below one that was answered it is refused and changes nothing
+    (ADR-337, 2026-11-29, point 9: a failed reply with later messages)."""
+    from tldw_chatbook.Chat.console_action_capture import ACTION_NOT_SENT_COPY
+
+    replies = []
+    async with _console(tmp_path, monkeypatch, hosted=True, replies=replies) as app:
+        await _send_text(app, "Hello")
+        replies.append(_unauthorized())
+        await app.controller.submit_draft("And now?", session_id=app.session.id)
+        failed = _last(app, "assistant")
+        replies.append(_unauthorized())
+        await app.controller.continue_from_message(failed.id)
+        assert _last(app, "assistant").id != failed.id
+        calls = _calls(app)
+
+        replies.append(_unauthorized())
+        assert (await app.controller.retry_message(failed.id)).accepted
+
+        assert len(_calls(app)) == len(calls) + 1
+        assert (await app.controller.continue_from_message(failed.id)).accepted
+        before, calls = _turns(app), _calls(app)
+
+        result = await app.controller.retry_message(failed.id)
+
+        assert not result.accepted
+        assert result.visible_copy == ACTION_NOT_SENT_COPY
+        assert (_turns(app), _calls(app)) == (before, calls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+@pytest.mark.parametrize("during", ["hook", "dictionary"])
+async def test_a_branch_switch_while_a_retry_prepares_refuses_it(
+    tmp_path, monkeypatch, during
+):
+    """The Retry is refused with copy, whether or not it is captured: nothing
+    is sent, the failed reply stays on its branch, the one-time choice stays
+    armed, and the chat goes on. It raised and left the chat retrying."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_turn_resend import TURN_CHANGED_COPY
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, replies=replies
+    ) as app:
+        controller, session = app.controller, app.session.id
+        await _send_text(app, "Hello")
+        replies.append(_unauthorized())
+        await controller.submit_draft("And now?", session_id=session)
+        failed, user = _last(app, "assistant"), _last(app, "user")
+        assert (await controller.edit_and_resend_message(user.id, "Edited")).accepted
+        edited = _last(app, "assistant")
+
+        async def switch(*args, **_kwargs):
+            app.store.set_active_leaf(session, edited.id)
+            if during == "dictionary":
+                return args[0]
+            return SimpleNamespace(blocked=False, reason="", context="")
+
+        for capture in (True, False):
+            app.store.set_active_leaf(session, failed.id)
+            _one_time_capture(app, capture)
+            sent = len(app.sent)
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    controller,
+                    "_legacy_submission_hook_input"
+                    if during == "hook"
+                    else "_apply_chat_dictionaries",
+                    switch,
+                )
+                result = await controller.retry_message(failed.id)
+
+            assert not result.accepted and result.visible_copy == TURN_CHANGED_COPY
+            assert len(app.sent) == sent
+            assert controller.run_state.status.value == "blocked"
+            assert _next_capture(app) is capture
+            assert app.store.get_message(failed.id).status == "failed"
+        await _send_text(app, "And then?")
+        assert "Edited" in json.dumps(app.wire())

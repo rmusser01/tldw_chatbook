@@ -1535,11 +1535,13 @@ def test_the_undo_and_the_turn_boundary_reads_use_their_indexes(tmp_path):
     the earlier forms scan console_trace_calls."""
     from tldw_chatbook.Chat.console_action_capture import TURN_CALLS_SQL
     from tldw_chatbook.Chat.console_trace_redispatch import (
+        _ACTIVE_LEAF_SQL,
         _APPENDED_UNDER_SQL,
         _SAVED_MESSAGE_SQL,
         _SEGMENT_ROWS_SQL,
     )
     from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
+    from tldw_chatbook.Chat.console_trace_rewritten_tail import history_parents
     from tldw_chatbook.Chat.console_trace_settlement import (
         ConsoleTraceSettlementCoordinator,
     )
@@ -1568,6 +1570,7 @@ def test_the_undo_and_the_turn_boundary_reads_use_their_indexes(tmp_path):
         appended = plan(_APPENDED_UNDER_SQL, ("s", 1, 9))
         rows = plan(_SEGMENT_ROWS_SQL, ("s", 1, 9))
         saved = plan(_SAVED_MESSAGE_SQL, ("m", "c"))
+        leaf = plan(_ACTIVE_LEAF_SQL, ("c",))
         unknown = plan(
             ConsoleTraceSettlementCoordinator.UNKNOWN_DELIVERIES_SQL, ("a", "b")
         )
@@ -1583,7 +1586,7 @@ def test_the_undo_and_the_turn_boundary_reads_use_their_indexes(tmp_path):
                 "idx_console_trace_calls_owner_order (owner_id=? AND turn_id=?)"
                 in read
             )
-        assert "SCAN" not in unresolved + appended + unknown + rows + saved
+        assert "SCAN" not in unresolved + appended + unknown + rows + saved + leaf
         # From the segment's events, read once, to the rows: not per row.
         assert appended.startswith(
             "SEARCH e USING INDEX idx_console_trace_events_segment_order (segment_id=?)"
@@ -1591,6 +1594,28 @@ def test_the_undo_and_the_turn_boundary_reads_use_their_indexes(tmp_path):
         assert "surface_nodes_1 (node_id=?)" in appended
         assert "(segment_id=? AND sequence>? AND sequence<?)" in rows
         assert "(conversation_id=? AND id=?)" in saved
+        # Every captured rewritten tail: its rows by id, not the chat per row.
+        chat = database.add_conversation({"title": "plans"})
+        first = database.add_message(
+            {"conversation_id": chat, "sender": "user", "content": "x"}
+        )
+        second = database.add_message(
+            {
+                "conversation_id": chat,
+                "sender": "assistant",
+                "content": "y",
+                "parent_message_id": first,
+            }
+        )
+        read = []
+        database.get_connection().set_trace_callback(read.append)
+        assert history_parents(cursor, chat, (second,)) == {second: first}
+        database.get_connection().set_trace_callback(None)
+        for statement in read:
+            for step in plan(statement, ()).split(" | "):
+                assert step.startswith("SEARCH messages USING")
+                assert "(conversation_id=? AND id=?)" in step
+        assert len(read) == 2
         assert "idx_console_trace_events_segment_order (segment_id=?)" in boundary
         assert "CORRELATED" in boundary
         assert "SCAN console_trace_calls" not in boundary
@@ -3172,8 +3197,9 @@ async def test_a_retry_the_trace_cannot_record_is_refused_before_any_change(
         tmp_path, monkeypatch, project=False, hosted=True, replies=replies
     ) as app:
         failed = await _failed_turn(app, replies)
-        if shape == "earlier_reply":
-            await _send(app, "And then?")
+        if shape == "earlier_reply":  # with no answer below it either
+            replies.append(_unauthorized())
+            await app.controller.submit_draft("And then?", session_id=app.session.id)
         elif shape == "prefill":
             app.store.set_session_pinned_prefill(app.session.id, "Sure:")
         elif shape == "hook":
@@ -3695,11 +3721,12 @@ async def test_a_retry_whose_own_delivery_is_unknown(tmp_path, monkeypatch, reco
         start_turn=None if recovering else fail_first,
     ) as app:
         press = _retry_anyway if recovering else _retry_reply
+        _one_time_capture(app, True)
         with monkeypatch.context() as patch:
             _unknown_postcommit(app, patch, 1)
             result = await press(app)
 
-        assert app.sent == []
+        assert app.sent == [] and _next_capture(app) is None
         app.reservation_errors.clear()
         if recovering:
             assert not result.accepted
@@ -3762,8 +3789,12 @@ async def test_a_cancelled_action_uses_up_the_one_time_choice_only_if_it_was_sen
     tmp_path, monkeypatch
 ):
     """A Retry's, then a Regenerate's task is cancelled before its request goes
-    out: the choice stays. Cancelled once the request is out, it is used up."""
+    out: the choice stays. Cancelled once the request is out, or when it may
+    have been sent, it is used up."""
     import asyncio
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 
     replies = []
     async with _console(tmp_path, monkeypatch, hosted=True, replies=replies) as app:
@@ -3773,19 +3804,28 @@ async def test_a_cancelled_action_uses_up_the_one_time_choice_only_if_it_was_sen
             ("retry", False),
             ("retry", True),
             ("regenerate", True),
+            ("regenerate", "perhaps"),
             ("regenerate", False),
         ):
             _one_time_capture(app, True)
 
             async def cancelled(**kwargs):
+                if sent == "perhaps":
+                    raise TraceCallPersistenceError(
+                        boundary=SimpleNamespace(dispatch_outcome="unknown")
+                    )
                 if sent:
                     await stream(**kwargs)
                 raise asyncio.CancelledError
 
             with monkeypatch.context() as patch:
                 patch.setattr(app.controller, "_stream_assistant_response", cancelled)
-                with pytest.raises(asyncio.CancelledError):
+                try:
                     await _press(app, action)
+                except asyncio.CancelledError:
+                    assert sent != "perhaps"
+                else:
+                    assert sent == "perhaps"
 
             assert _next_capture(app) is (None if sent else True), (action, sent)
             app.controller._set_run_state(idle, session_id=app.session.id)
