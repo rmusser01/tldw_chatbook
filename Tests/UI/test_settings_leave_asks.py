@@ -33,6 +33,10 @@ from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.settings_theme_editor import ThemeLeaveModal
 
 _QUIT_TITLE = "Quit and discard unsaved Settings changes?"
+#: How long a save may take to read clean. Agents' Save runs in the panel's
+#: button handler, which ``_settle`` does not wait for; under ``-n 4`` load it
+#: took over 10 s once (review r1 M-4).
+_SAVED_WITHIN = 30.0
 
 
 @pytest.fixture(autouse=True)
@@ -358,7 +362,9 @@ async def test_nothing_to_lose_is_never_asked_about(request, monkeypatch, edit, 
             ).press()
         await pilot.pause()
         await _settle(pilot)
-        assert await _wait_for(pilot, lambda: _answer(screen) is False), _answer(screen)
+        assert await _wait_for(
+            pilot, lambda: _answer(screen) is False, timeout=_SAVED_WITHIN
+        ), _answer(screen)
 
         quit_flow = _Quit(host, screen, monkeypatch)
         await _ends_without_asking(host, pilot, quit_flow.start())
@@ -583,7 +589,9 @@ async def test_back_asks_about_a_refused_colour_and_leaves_nothing_behind(
             else:
                 await pilot.click("#settings-theme-leave-discard")
         assert await _wait_for(pilot, lambda: pane.current == "settings-theme-picker")
-        assert await _wait_for(pilot, lambda: _answer(screen) is False), _answer(screen)
+        assert await _wait_for(
+            pilot, lambda: _answer(screen) is False, timeout=_SAVED_WITHIN
+        ), _answer(screen)
 
         quit_flow = _Quit(host, screen, monkeypatch)
         await _ends_without_asking(host, pilot, quit_flow.start())
