@@ -711,8 +711,21 @@ def pane_dirty(screen: SettingsScreen, pane: Pane, *, delivered: bool = True) ->
     """The showing pane's own values: what no draft or save has heard of yet.
 
     The Settings leave guard asks this too (TASK-43118), so it and the
-    backup check cannot disagree. ``delivered=False`` skips the delivery
-    check: a rebuild drops a field's text whether its edit landed or not.
+    backup check cannot disagree.
+
+    Args:
+        screen: The live Settings screen.
+        pane: The showing category's row in ``PANES``.
+        delivered: False skips the delivery check: a rebuild drops a field's
+            text whether its edit landed or not.
+
+    Returns:
+        True when an owner, the pane's check or a form field holds work no
+        draft or save has heard of; False when none does.
+
+    Raises:
+        TypeError: The state cannot be proved (a control no row names, an
+            edit not delivered yet, an owner that cannot answer).
     """
     dirty = False
     for selector in pane.owners:
