@@ -27200,3 +27200,9 @@ original test went RED with its exact CI message, 2 of 2 runs each, and GREEN
 - To pin that a retry loop stops, count the product's own passes: wrap the per-pass method on the instance with `monkeypatch`. Pin the count to the budget the product declares, read from the product rather than retyped. Here the drain is deterministic, so the test asserts exactly the budget plus the fallback pass. Keep the time bound loose (the file's usual 5 s) for the never-stops case.
 - Show it fails against a loop that never decrements, and against one that spends more, or fewer, passes than it declares.
 - When you raise a retry budget, grep the tests for `attempts=` waits on the same state.
+
+## Take every writer of a widget's state out of play before a test injects its own (TASK-43298, 2026-11-29)
+
+**Incident.** Five tests set the Console run inspector's state by hand and then wait for a focus that depends on it. TASK-42462 had repaired them a week earlier: it stopped the transcript sync timer and waited for the rail to record focus. One of them then failed in CI and in 3 of 4 runs alone on `dev`. A probe that logged every `sync_state` call with its caller found it in the first failing round: the screen pushes its own state from five more places (the config-sync render, a hooks refresh, the credential-readiness poll, the identity-surfaces sync, the coalesced control-bar sync), for seconds after mount, and one push landed 30 ms after the test's injection and rebuilt the widget. Making that push on purpose failed the old test every time with CI's message.
+
+**Rule.** When a test injects state into a widget that the screen also writes, find every writer (log the setter with its callers; do not go by the one timer you know about) and give the test sole control for its duration. Then make the interfering write on purpose: a race you can trigger is a race you can show fixed.
