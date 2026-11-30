@@ -123,13 +123,6 @@ INHERITED = {
         "Tests/UI/test_console_hook_review_send_freeze.py::test_the_app_pump_answers_ctrl_q_while_the_enter_review_is_open",
         "Tests/UI/test_console_hook_review_send_freeze.py::test_a_declined_send_review_settles_and_keeps_the_draft",
         "Tests/UI/test_console_hook_review_send_freeze.py::test_allow_all_resumes_the_captured_send_exactly_once",
-        # TASK-41319: a wrapped skill collaborator's Send (follow-ups burn-down lanes, 2026-11-18).
-        "Tests/Chat/test_console_send_wrapped_skill_collaborators.py",
-        # TASK-41642/41643: wrapped collaborators on the received route and in skill
-        # discovery, and a subclassed controller's queue (2026-11-19).
-        "Tests/UI/test_console_received_route_wrapped_collaborators.py",
-        "Tests/UI/test_console_skill_discovery_wrapped_collaborators.py",
-        "Tests/UI/test_console_queue_subclass_controller.py",
         # TASK-42525 (round 26, 2026-11-25): the failed-call retry rule file,
         # last; it left dreams-boundary for that job's budget.
         "Tests/Chat/test_console_failed_call_retry_ownership.py",
@@ -149,6 +142,14 @@ INHERITED = {
         "Tests/Chat/test_console_trace_discarded_tool_run.py",
         "Tests/Chat/test_console_agent_call_thinking.py",
         "Tests/Performance/test_console_skill_discovery_genuine_capture.py",
+        # TASK-42652 (round 30): moved here from the admission-sensitive head.
+        # TASK-41319: a wrapped skill collaborator's Send (follow-ups burn-down lanes, 2026-11-18).
+        "Tests/Chat/test_console_send_wrapped_skill_collaborators.py",
+        # TASK-41642/41643: wrapped collaborators on the received route and in skill
+        # discovery, and a subclassed controller's queue (2026-11-19).
+        "Tests/UI/test_console_received_route_wrapped_collaborators.py",
+        "Tests/UI/test_console_skill_discovery_wrapped_collaborators.py",
+        "Tests/UI/test_console_queue_subclass_controller.py",
         # TASK-42342 (2026-11-22): the held prompt mix-in reads, and a
         # controller read started during Close's hook drain.
         "Tests/Chat/test_console_context_presentation_current.py::test_session_close_drains_a_prompt_mixin_read_and_refuses_a_new_one",
