@@ -573,12 +573,26 @@ class SettingsThemeEditor(Vertical):
         return self.is_modified or bool(self.refused_colours())
 
     def refused_colours(self) -> list[str]:
-        """The colours whose field holds text the palette refused or lost."""
+        """The colours whose field holds text the palette refused or lost.
+
+        Returns:
+            Their names, in field order; empty when every field shows the
+            palette.
+        """
         return [
             name
             for name, box in self.color_inputs.items()
             if box.value.strip() != self.current_theme_data.get(name, box.value.strip())
         ]
+
+    def drop_refused_colours(self) -> None:
+        """Show the palette again in fields holding refused text (TASK-43118).
+
+        Called once the editor is closed after a prompt, so a hidden editor
+        holds nothing for a later leave or the backup check to find.
+        """
+        if self.refused_colours():
+            self._update_color_inputs()
 
     @property
     def save_in_flight(self) -> bool:
