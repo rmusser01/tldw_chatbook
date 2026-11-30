@@ -46,6 +46,7 @@ from tldw_chatbook.Chat.console_turn_preparation import (
     ConsolePreparationPauseKind,
     ConsoleTurnPreparationState,
 )
+from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -289,7 +290,7 @@ async def test_cancel_on_a_capture_pause_gives_back_the_message_and_its_image(
         else:
             assert composer.draft_text() == ""
             # Direct worker capture requires the real lazy sources to be ready.
-            app = case.controller.app
+            app = bound_app(case.controller)
             trust = await app.ensure_local_skill_trust_service()
             assert app.local_skills_service.trust_service is trust
             runtime.accept_turn(

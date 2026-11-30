@@ -39,6 +39,7 @@ from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     ConsolePromptQueueCoordinator,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 PROMOTION_BLOCK_COPY = "Finish or discard the pending turn before saving."
 
@@ -433,6 +434,7 @@ async def test_ephemeral_send_crosses_started_before_provider_then_settles_in_me
     runtime = ConsoleRuntime(app=None)
     runtime.set_chat_store(store)
     runtime.set_provider_gateway(gateway)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
 
     try:

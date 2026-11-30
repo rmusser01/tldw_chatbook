@@ -61,6 +61,7 @@ import toml
 from tldw_chatbook.Chat.conversation_local_marks_service import (
     ConversationLocalMarksService,
 )
+from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app
 
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.requires_cleanup]
@@ -94,6 +95,7 @@ def _runtime_for(rig) -> ConsoleRuntime:
     _chacha, app, _runs_db, store, _session, _gateway, _bridge, controller = rig
     runtime = ConsoleRuntime(app=app)
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     return runtime
 
@@ -465,7 +467,7 @@ async def test_skill_confirms_armed_viewless_wait_and_remount_without_denial(
     rig = _controller_rig(tmp_path)
     chacha, app, _runs_db, _store, session, _gateway, _bridge, controller = rig
     try:
-        controller.app = app
+        bind_app(controller, app)
         app.call_from_thread = lambda callback, *args: callback(*args)
         runtime = _runtime_for(rig)
         old_projection_calls: list[tuple[str, object]] = []
@@ -573,7 +575,7 @@ async def test_an_approval_round_armed_with_no_view_is_not_lost(tmp_path):
     rig = _controller_rig(tmp_path)
     chacha, app, _runs_db, _store, session, _gateway, _bridge, controller = rig
     try:
-        controller.app = app
+        bind_app(controller, app)
         app.call_from_thread = lambda callback, *args: callback(*args)
         runtime = _runtime_for(rig)
         view = _mounted_view(
@@ -702,6 +704,7 @@ async def test_every_slot_names_a_real_attribute_on_the_target_it_declares():
         assert slot.why, f"slot {slot.name!r} has no viewless justification"
 
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     view = _View({})
     generation = runtime.attach_view(view)
@@ -988,6 +991,7 @@ async def test_a_chat_closed_during_v2_hook_preparation_says_send_again(
         hook_permissions_accessor=runtime.ensure_hook_permissions,
     )
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     entered, release = threading.Event(), threading.Event()
     original = HookPermissions.v2_configuration

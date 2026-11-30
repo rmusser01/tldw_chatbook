@@ -73,6 +73,7 @@ from tldw_chatbook.UI.Console_Modules.video import ConsoleVideoController
 from tldw_chatbook.UI.Console_Modules.workspace import ConsoleWorkspaceController
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Workspaces.models import RuntimeBindingKind, RuntimeBindingStatus
+from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -354,7 +355,7 @@ async def test_review_selection_controller_is_late_bound_without_sibling_objects
     screen._console_chat_controller = chat_controller
     # The runtime binds its own app onto the controller it is handed.
     monkeypatch.setattr(
-        chat_controller.app,
+        bound_app(chat_controller),
         "change_review_consent_service",
         SimpleNamespace(
             admit_turn=lambda workspace_id: SimpleNamespace(

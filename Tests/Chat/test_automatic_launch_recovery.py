@@ -14,6 +14,7 @@ from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
 from tldw_chatbook.Utils.private_paths import PrivatePathError
+from Tests.Chat.console_controller_factory import bind_fleet_marks
 
 
 @pytest.fixture
@@ -308,7 +309,8 @@ def test_synchronous_native_construction_defers_one_audit_until_loop_capture(nat
 
     async def start_loop():
         try:
-            controller.fleet_wake.wire(app=app)
+            bind_fleet_marks(controller, app)
+            controller.fleet_wake.wire()
             assert await controller.fleet_wake.wait_for_recovery()
             assert db.automatic_work.snapshot(chain_id).status == "review_required"
         finally:
