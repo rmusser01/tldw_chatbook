@@ -223,6 +223,8 @@ Whichever it was, each spawn reached the real OS credential service, which the o
 
 **What to do.** Before a test disposes the runtime itself with the view mounted, wait (do not cancel) for the view's in-flight AgentRuns readers (`console-subagent-counts`, `console-agent-history`), selected with `capture_console_view_workers(app, groups=...)`. Since this task, the view starts no new AgentRuns read once the Console is closing (the runtime's dispose latch, or the view's tearing-down flag on every exit route), so only reads already in flight need the wait. To name a retirement refusal's holder, snapshot the registry and the counted storage operations at the refusal, plus the holder thread's current stack and the task awaiting it. A forced delay in a periodic read can move the next read away from the race: here a 3 s delay failed 11 of 12 unfixed runs, while a 1.5 s delay failed 2 of 2 and then passed 6 of 6.
 
+**Another case (TASK-42940, 2026-11-28).** `test_console_mount_refreshes_never_wait_for_a_config_rebuild` ended in the same direct dispose and failed the UI fast lane with the same refusal. Doing what quit does also works: set the view's `_console_chat_tearing_down`, then `drain_console_view_workers(capture_console_view_workers(pilot.app))`, then dispose. Pass the app that mounted the Console: with the test's `app_instance` the capture selects no worker, the drain does nothing and the refusal stays. In that order the cancel is safe: the flag admits no new badge count or run history read, and a cancelled stock read keeps its worker alive until the read retires. To force the race without guessing a delay, block one read inside its counted core operation on its executor thread until the retirement has been tried: the badge count and the run history read each reproduce the refusal.
+
 ## A read-then-write `db.transaction()` fails at once under a concurrent writer, and an ordinary-load soak rarely shows it (TASK-42412, 2026-11-23)
 
 **Incident.** After the emergency-stop wait was fixed, review found a second, faster failure in the same test: under heavy load, 6 of 91 runs failed at the backend switch (`handle_runtime_backend_changed("local")`) with `FolderConflictError` ("database is locked"). `initialize_agent_lessons_folder` read in a DEFERRED `db.transaction()` and then created the folder inside it. A probe that logged every ChaChaNotes transaction caught the order: the seed's transaction began, the startup Actor Pack recovery (`PersonaBuddyLibrary.publish_review`) committed a `buddy_profiles` row 4 ms later, and the seed's INSERT failed with `SQLITE_BUSY_SNAPSHOT` (517). While the other writer still holds the lock, the same upgrade fails with `SQLITE_BUSY` (5). SQLite answers both at once and never asks the busy handler, so the 15 s busy timeout did not apply. `_retry_owned_contention` does not retry here either, because the folder repository was running inside the caller's transaction. At load 16-46 the implementer's soaks hit it at most once in 24 runs, in a whole-step run whose output had been cut to its last 15 lines, so the cause went unseen. The reviewer reproduced it by adding 16 busy loops to the lanes (load 31-78).
@@ -6000,6 +6002,31 @@ When `pilot.click` returns False, log what `get_widget_at` found at the
 control's point before you blame the layout. A harness that hides or changes
 product-owned state once must keep it that way through the product's later
 syncs (`Tests/UI/test_console_shell_regions.py::make_console_pilot`).
+
+**Same trap, stale-cells variant (TASK-42940, 2026-11-28).** The Notes
+folder-picker test opened nothing after a click on **Move note** in the UI fast
+lane, with a tree row still selected. It clicked as soon as the opened note's
+snapshot had landed. The editor's relayout comes after that snapshot, so Pilot
+read the button's old cells, paused, and by MouseDown the Keywords box was
+there. A forced replay of that order paints CI's failure screen on all 44 rows,
+footer included (focus in a field that is not the body). Compare the whole
+screen, not the message: an earlier replay raised CI's exact message with a
+different screen and led to the wrong cause. A second ordering loses the click
+on a button that has not moved: a Click sent while a repaint is due goes to the
+button being removed, and `pilot.click` still returns True (it reports the
+widget under the pointer at its first event). Before such a click, wait until
+nothing in flight can move or replace the target: no worker of the screen
+running, no open app batch (a layout pass waits for it), no pending or running
+recompose of the screen or the target's canvas, and the same widget in the same
+region on two polls. A widget's `region` and a hit test agree with each other
+while a layout pass is still due, so neither shows it. To force the first
+ordering, hold both the layout pass (an app batch) and the list's repaint, so
+the old button stays mounted in its old cells, from the state your wait
+observes, and release them once Pilot has read the cells. With the batch alone
+the repainted button reads an empty region and most runs wait and pass. A
+terminal can lose a click on a replaced button too: when the repaint falls
+between press and release, or when both arrive while the closing button is still
+in the pointer map.
 
 ---
 

@@ -53,6 +53,7 @@ from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 from tldw_chatbook.Widgets.Library.library_note_folder_dialog import (
     LibraryNoteFolderTargetDialog,
 )
+from tldw_chatbook.Widgets.Library.library_notes_canvas import LibraryNotesCanvas
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -216,28 +217,72 @@ async def _leave_text_fields(screen, pilot) -> None:
     raise AssertionError(f"no non-text control took focus ({screen.focused!r})")
 
 
+def _unsettled(host, library) -> list[str]:
+    """What can still move or replace a Notes list button under a click.
+
+    Pilot reads the button's cells, then pauses before MouseDown. A relayout
+    in that gap sends the click to whatever moved there; a repaint drops a
+    Click aimed at the button it replaces.
+    """
+    pending = [
+        f"worker {worker.group}"
+        for worker in library.workers
+        if worker.node is library and not worker.is_finished
+    ]
+    # An open batch holds the layout pass, so every region read is the old one.
+    if host._batch_count:
+        pending.append("an open batch")
+    if library._recompose_required:
+        pending.append("a screen repaint")
+    for canvas in library.query("#library-notes-canvas").results(LibraryNotesCanvas):
+        if canvas._recompose_required or not canvas._children_ready:
+            pending.append("a Notes list repaint")
+    return pending
+
+
 async def _open_picker(host, pilot, button_id: str) -> LibraryNoteFolderTargetDialog:
     # PR #3259 CI (UI Fast Lane 15, 2026-10-31): the opened note's snapshot
     # lands before the canvas recomposes its placement actions, so a click
     # made right after "the note to open" found no button on a loaded
     # runner. Wait for the control itself, on screen and enabled.
     library = host.screen
+    placed = None  # (button, region) at the poll before, when it was ready
 
     def clickable() -> bool:
+        nonlocal placed
         found = library.query(button_id)
-        if not found:
+        # TASK-42940: the note's snapshot, which the caller waits for, lands
+        # before the editor's relayout. That moves Move note 34 columns and
+        # puts the Keywords box in its old cells; CI's failure screen matches a
+        # click sent there. The note's loads also repaint this list later.
+        if not found or _unsettled(host, library):
+            placed = None
             return False
         button = found.first()
         # TASK-42629: the press handlers re-read the selected tree row and
         # return without a word when it is gone, so an enabled button alone
         # does not mean a click opens the picker.
-        return (
+        ready = (
             not button.disabled
             and button.region.area > 0
+            # Nothing covers the button where it is.
+            and button.region.offset in library.size.region
+            and library.get_widget_at(*button.region.offset)[0] is button
             and library._selected_library_notes_tree_row() is not None
         )
+        # Ready twice running: the same button in the same cells.
+        before, placed = placed, ((button, button.region) if ready else None)
+        return ready and placed == before
 
-    await _wait(pilot, clickable, f"{button_id} on screen and enabled")
+    await _wait(
+        pilot,
+        clickable,
+        lambda: (
+            f"{button_id} on screen, enabled and settled "
+            f"(found {len(library.query(button_id))}, "
+            f"pending: {_unsettled(host, library)}): {_painted(host)}"
+        ),
+    )
     await pilot.click(button_id)
     await _wait(
         pilot,
