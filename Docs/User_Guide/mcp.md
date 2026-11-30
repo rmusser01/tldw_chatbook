@@ -260,7 +260,8 @@ decide MCP availability independently.
 ## Other registration gates (Servers mode ▸ Tool gates)
 
 Select the built-in server's row in Servers mode; its detail pane has a
-**Tool gates** group under the existing enable/expose checkboxes. Each gate
+**Tool gates** group under the existing enable/expose checkboxes (a checkbox
+whose change cannot be saved says so and goes back to what is saved). Each gate
 is a button that spells its own state out in text — `Read file (next
 chat): off ▸`, `Read file (next chat): on ▸` — with the parenthesized
 suffix naming when the gate takes effect (next chat, or restart to apply
