@@ -77,7 +77,7 @@ Not measured: macOS; Python 3.12 on Linux; a quiet box against a loaded one; any
 - `DB/private_sqlite_helper.py`: shared mode (repeated `prepare`, nothing else), the 30 s idle limit in the child, the descriptor look after every reply.
 - `DB/private_sqlite_process.py`: `SharedPrepareHelper` and `HelperLease.prepared`. One lock for requests and reaping; retire at a local pause, at exit and when sharing is not allowed; after-fork hook; a 30 s backoff after a helper that ended on its own or could not start.
 - `DB/private_sqlite.py`: `prepare_in_helper` calls `HelperLease.prepared` (two lines shorter; ratchet 4,041 to 4,039).
-- `Tests/DB/test_private_sqlite_shared_helper.py`: 45 cases when measured, 51 after the review.
+- `Tests/DB/test_private_sqlite_shared_helper.py`: 45 cases when measured, 53 after the review.
 
 **Decisions.**
 - Any reply that is not "ok" ends the helper, including an ordinary refusal such as a missing database. In the journey that never happened (one helper per run). If a workload refuses often, each refusal costs one helper start, which is what every connect cost before.
@@ -101,7 +101,7 @@ Not measured: macOS; Python 3.12 on Linux; a quiet box against a loaded one; any
 - Timing-sensitive tests were loosened (one budget per case, longer idle limits, no exact descriptor count), one weak test now proves the shared helper gave the refusal, and three statements in ADR-125 were corrected (a forked child is refused every helper, as before; seven helpers is the ordinary case and nine is possible while a helper survives a kill; a queued connect can time out without its check having run).
 - Not done: a test of a real connect in a forked child (the refusal there is the older `HelperAdmission` rule, tested in `test_private_sqlite_process.py`).
 
-The test file now has 51 cases (8 run on Windows, 43 are POSIX only). The Linux box ran the 45 it had at `909eea009a`; the review's changes have run only in CI.
+The test file now has 53 cases (8 run on Windows, 45 are POSIX only). While this was in review `dev` merged TASK-33620.15.55 (PR 3686: `posix_spawn` launch on macOS, the entry closes what it inherited); the shared helper's launch makes the same choice and two of the 53 cases pin its launch arguments. The Linux box ran the 45 it had at `909eea009a`; the review's changes have run only in CI.
 
 **Left for the owner.**
 - Option 2b (fewer connects by sharing one connection across a chain of owned calls) and option 3 (control-record reuse on POSIX) are untouched. After this change a Linux turn is about 0.3 to 0.5 s above Windows.
