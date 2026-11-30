@@ -23,9 +23,13 @@ and adds a continuation instruction) or a pinned prefill, so those checkpoints
 are marked can't-be-rebuilt with the existing flag: Retry is disabled for the
 existing reason and Discard is offered. Nor, by the rule a normal send follows
 (``send_reconstructability``, TASK-33621.70), can it rebuild a Regenerate or an
-Edit & resend whose request the action changed on the way: prompt mix-ins, a
-bound skill, or rows the saved history does not hold (chat dictionaries, world
-info). Those are marked the same way. Wake and goal rows
+Edit & resend whose request differs from the rows a Retry rebuilds: prompt
+mix-ins, a bound skill, a chat dictionary or world info, a synthetic
+continuation row, or a system message the action built differently. Those are
+marked the same way. A Retry that can rebuild the request resends exactly what
+the action sent: the action searched no Library, so the Retry does not either
+(owner decision 2026-11-30, "Send it exactly"); its checkpoint's reference
+says it is a pending reply's (``is_pending_reply_checkpoint``). Wake and goal rows
 (``save_pending_reply``) have no user row to anchor a checkpoint and run under
 the automatic-work budget, so they stay checkpoint-free and inert.
 """
@@ -45,6 +49,20 @@ from .console_dispatch_checkpoint import (
     ConsolePendingReplyCheckpoint,
 )
 from .console_trace_provenance import ConsoleRequestRoute
+
+#: The reconstructability reference of a pending reply's checkpoint, which no
+#: normal send's checkpoint (``opaque:<preparation id>``) carries.
+PENDING_REPLY_REFERENCE_PREFIX = "opaque:pending-reply:"
+
+
+def is_pending_reply_checkpoint(checkpoint: Any) -> bool:
+    """Whether ``checkpoint`` belongs to a pre-provider reply row saved by an action."""
+    reference = getattr(
+        getattr(checkpoint, "reconstructability", None), "opaque_reference", None
+    )
+    return isinstance(reference, str) and reference.startswith(
+        PENDING_REPLY_REFERENCE_PREFIX
+    )
 
 
 def pending_reply_checkpoint(
@@ -76,10 +94,10 @@ def pending_reply_checkpoint(
         attempt_id: The mix-in attempt id the row is saved under.
         skill_bindings: Skills bound to the request.
         sent_messages: The request rows as they go to the provider.
-        source_messages: The saved rows the action read them from, before any
-            per-send transform (``console_action_capture.saved_rows``): the
-            rows a Retry rebuilds from. ``None`` when no action said, which
-            is never counted as rebuildable.
+        source_messages: The rows a Retry rebuilds this request from: the
+            chat's history before the reply, read as ``retry_dispatch_recovery``
+            reads it (see ``PendingReply``). ``None`` when it could not be
+            read, which is never counted as rebuildable.
     """
     authority = getattr(turn_context, "library_authority", None)
     destination = getattr(turn_context, "resolved_destination", None)
@@ -95,7 +113,7 @@ def pending_reply_checkpoint(
         source_messages is not None
         and not skill_bindings
         and not mixins
-        and list(sent_messages or ()) == list(source_messages)
+        and _provider_visible(sent_messages or ()) == _provider_visible(source_messages)
     )
     preparation_id = str(uuid4())
     return ConsolePendingReplyCheckpoint(
@@ -111,7 +129,7 @@ def pending_reply_checkpoint(
                 and not prefill_from_one_shot
                 and route is not ConsoleRequestRoute.CONTINUE
             ),
-            opaque_reference=f"opaque:{preparation_id}",
+            opaque_reference=f"{PENDING_REPLY_REFERENCE_PREFIX}{preparation_id}",
         ),
     )
 
@@ -221,7 +239,14 @@ class PendingReply:
         self.owner_id = owner_id
         self.assistant_message_id = assistant_message_id
         self.preparation_id = preparation_id
-        self.saved_with = pending_reply_checkpoint(controller, owner_id=owner_id, **spec)
+        self.saved_with = pending_reply_checkpoint(
+            controller,
+            owner_id=owner_id,
+            source_messages=_retry_rebuild_rows(
+                controller, owner_id, assistant_message_id, spec.get("turn_context")
+            ),
+            **spec,
+        )
         self.checkpoint: Any = None
 
     def accept_kwargs(self) -> dict[str, Any]:
@@ -290,6 +315,49 @@ class PendingReply:
             )
 
 
+def _provider_visible(rows: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+    """The rows as the provider sees them, without the history's id annotations.
+
+    The keys are the ones the trace's request freeze drops for the same reason
+    (``_build_durable_trace_request``): they name saved owners, never go out,
+    and a re-read of the same history can spell them differently.
+    """
+    from .console_chat_controller import NATIVE_MESSAGE_ID_KEY
+    from .console_prepared_request import (
+        MIXIN_ATTEMPT_KEY,
+        PERSISTED_CONVERSATION_ID_KEY,
+        PERSISTED_MESSAGE_ID_KEY,
+    )
+
+    hidden = {
+        MIXIN_ATTEMPT_KEY,
+        NATIVE_MESSAGE_ID_KEY,
+        PERSISTED_MESSAGE_ID_KEY,
+        PERSISTED_CONVERSATION_ID_KEY,
+    }
+    return [{k: v for k, v in row.items() if k not in hidden} for row in rows]
+
+
+def _retry_rebuild_rows(
+    controller: Any, owner_id: str, assistant_message_id: str, turn_context: Any
+) -> list[dict[str, Any]] | None:
+    """The rows a Retry of this reply rebuilds its request from.
+
+    The same read ``retry_dispatch_recovery`` makes (the chat's history before
+    the reply), so comparing the action's request with them is like with like.
+    A read that fails counts as not rebuildable.
+    """
+    try:
+        return controller._provider_messages_for_session(
+            owner_id,
+            before_message_id=assistant_message_id,
+            annotate_ids=True,
+            turn_context=turn_context,
+        )
+    except Exception:  # noqa: BLE001 -- Retry is then not offered, never guessed
+        return None
+
+
 def refuse_pending_branch(
     controller: Any, session_id: str, taken: Any, error: ValueError
 ) -> Any:
@@ -306,7 +374,9 @@ def refuse_pending_branch(
 
 
 __all__ = [
+    "PENDING_REPLY_REFERENCE_PREFIX",
     "PendingReply",
+    "is_pending_reply_checkpoint",
     "pending_reply_checkpoint",
     "pending_reply_dispatch_entry",
     "refuse_pending_branch",

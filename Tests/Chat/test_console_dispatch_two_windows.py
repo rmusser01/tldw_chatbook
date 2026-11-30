@@ -1093,3 +1093,111 @@ async def test_a_changed_reply_another_window_writes_shows_only_that_reason(
         release.set()
     assert (await finish(console, task)).accepted
     assert row(console.db, reply)["content"] == REPLY
+
+
+# -- delta review of the #3717 composition (2026-11-30) --------------------------
+
+
+async def failed_transition_then_other_window_retries(console, databases, monkeypatch):
+    """A's send fails its swap (A's ledger stays, its lock goes); B's Retry writes.
+
+    Returns B's window and B's Retry task, parked inside its provider call.
+    """
+    from tldw_chatbook.Chat.console_dispatch_checkpoint import (
+        ConsoleDispatchCheckpointState,
+    )
+    from tldw_chatbook.Chat.console_dispatch_repository import (
+        ConsoleDispatchRepository,
+    )
+
+    await first_turn(console)
+    real_cas = ConsoleDispatchRepository.cas_state
+    fails = [True]
+
+    def failing_once(self, transition):
+        if fails and transition.new_state is ConsoleDispatchCheckpointState.DISPATCH_STARTED:
+            fails.pop()
+            raise RuntimeError("disk I/O error")
+        return real_cas(self, transition)
+
+    monkeypatch.setattr(ConsoleDispatchRepository, "cas_state", failing_once)
+    sent = await console.controller.submit_draft("second question")
+    assert sent.provider_started is False
+    other = await relaunch(second_window(console, databases), conversation_of(console))
+    other.gateway.hang = True
+    b_task = asyncio.create_task(other.controller.retry_dispatch_recovery(other.session_id))
+    await asyncio.wait_for(other.gateway.started.wait(), 10)
+    return other, b_task
+
+
+@pytest.mark.asyncio
+async def test_a_live_ledger_and_another_windows_retry_give_one_reason(
+    tmp_path, databases, monkeypatch
+) -> None:
+    """Both can be true at once: this window still holds the request, another writes it.
+
+    After a failed swap this window's ledger lives (its Retry would resume the
+    held request) while its lock is gone, and another window's Retry takes it.
+    The card must say only "still being written", which holds only because the
+    held-elsewhere check comes before #3717's held-request offer.
+    """
+    from tldw_chatbook.Chat.console_predispatch_block import resumes_exactly
+
+    console = window(tmp_path, databases)
+    other, b_task = await failed_transition_then_other_window_retries(
+        console, databases, monkeypatch
+    )
+    try:
+        calls = console.gateway.calls
+        pressed = await console.controller.retry_dispatch_recovery(console.session_id)
+        owner = console.store.dispatch_recovery_for_presentation(console.session_id)
+
+        assert (pressed.accepted, pressed.visible_copy) == (False, STILL_WRITING)
+        assert console.gateway.calls == calls
+        assert resumes_exactly(console.store, owner) and owner.held_elsewhere
+        assert [(a.label, a.enabled, a.disabled_reason) for a in owner.actions] == [
+            ("Retry response", False, STILL_WRITING),
+            ("Discard", False, STILL_WRITING),
+        ]
+    finally:
+        other.gateway.release.set()
+        assert (await asyncio.wait_for(b_task, 10)).accepted
+
+
+@pytest.mark.asyncio
+async def test_a_not_sent_card_another_window_writes_gives_only_that_reason(
+    tmp_path, databases, monkeypatch
+) -> None:
+    """A turn refused before dispatch is noted; then another window's Retry writes it.
+
+    Red before: the "Not sent" presentation replaced the held-elsewhere one,
+    so the card read "Not sent — … then Discard and Resend" with Retry and
+    Discard disabled for two different reasons.
+    """
+    from tldw_chatbook.Chat import console_predispatch_block as block
+    from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
+        derive_dispatch_recovery_presentation,
+    )
+
+    console = window(tmp_path, databases)
+    other, b_task = await failed_transition_then_other_window_retries(
+        console, databases, monkeypatch
+    )
+    owner = console.store.dispatch_recovery_for_presentation(console.session_id)
+    try:
+        block.note_predispatch_block(owner.assistant_message_id)
+        discarded = await console.controller.discard_dispatch_recovery(console.session_id)
+        shown = derive_dispatch_recovery_presentation(
+            console.store.dispatch_recovery_for_presentation(console.session_id)
+        )
+
+        assert (discarded.accepted, discarded.visible_copy) == (False, STILL_WRITING)
+        assert shown.visible_copy == STILL_WRITING
+        assert [(a.label, a.enabled, a.disabled_reason) for a in shown.actions] == [
+            ("Retry response", False, STILL_WRITING),
+            ("Discard", False, STILL_WRITING),
+        ]
+    finally:
+        block._NOTED.pop(owner.assistant_message_id, None)
+        other.gateway.release.set()
+        assert (await asyncio.wait_for(b_task, 10)).accepted
