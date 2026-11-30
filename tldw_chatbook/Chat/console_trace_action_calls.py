@@ -130,6 +130,12 @@ def action_turn_revision_id(
     return None
 
 
+#: The rows a call appended before the segment's next call boundary.
+APPENDED_IN_RUN_SQL = """SELECT surface_node_id FROM console_trace_events
+ WHERE segment_id = ? AND event_type = 'surface_append'
+   AND sequence > ? AND (? IS NULL OR sequence < ?) ORDER BY sequence"""
+
+
 @dataclass(frozen=True, slots=True)
 class AfterActionCall:
     """The segment's latest call, as one of an action's run that re-recorded
@@ -144,6 +150,10 @@ class AfterActionCall:
             later row was written by the run.
         response_revision_id: The latest call's verified saved response, or
             None when the run ended failed with none the trace can name.
+        rerecord: For a turn whose latest call bore nothing and whose delivery
+            is unknown (``"unknown"``) or failed (``"failed"``), which the
+            next send may re-record (ADR-337 amendment 2026-11-30); empty for
+            an action's run.
     """
 
     latest_call_id: str
@@ -152,6 +162,7 @@ class AfterActionCall:
     pin_revision_id: str
     user_sequence: int
     response_revision_id: str | None
+    rerecord: str = ""
 
 
 def _boundaries(cursor: sqlite3.Cursor, segment_id: str) -> list[tuple[str, int]]:
@@ -208,6 +219,7 @@ def after_action_call(
     *,
     segment_id: str,
     before_call_id: str | None = None,
+    rerecord: bool = False,
 ) -> AfterActionCall | None:
     """Read the segment's latest call as one of a turn-re-recording run.
 
@@ -223,6 +235,10 @@ def after_action_call(
         segment_id: The segment whose latest call is read.
         before_call_id: At dispatch binding, the reserved call: read the call
             directly before it.
+        rerecord: Read it instead as the last call of a turn the next send
+            may re-record (ADR-337 amendment 2026-11-30): it bore nothing and
+            its delivery is unknown, or it failed; its run may be a send's,
+            whose first call appended the turn's user row.
 
     Returns:
         The evidence, or None for any other shape.
@@ -245,22 +261,28 @@ def after_action_call(
     if not boundaries:
         return None
     latest = service.repository.get_call(cursor, boundaries[0][0])
+    unknown = {TraceCallState.DISPATCH_UNKNOWN, TraceCallState.DISPATCH_STARTED}
     if (
         latest is None
-        or latest.settled_at is None
+        or (latest.settled_at is None and not (rerecord and latest.state in unknown))
         or latest.state
-        not in {
-            TraceCallState.COMPLETE,
-            TraceCallState.STOPPED,
-            TraceCallState.ERROR,
-            TraceCallState.INTERRUPTED,
-        }
+        not in (
+            {TraceCallState.ERROR, *unknown}
+            if rerecord
+            else {
+                TraceCallState.COMPLETE,
+                TraceCallState.STOPPED,
+                TraceCallState.ERROR,
+                TraceCallState.INTERRUPTED,
+            }
+        )
     ):
         return None
     origin, runs = run_chains(service.repository, cursor, latest.run_id)
     if origin is None or origin.call_sequence != 0 or origin.route_identity not in {
         "agent_first",
         *ACTION_ROUTE_IDENTITIES,
+        *(("fresh",) if rerecord else ()),
     }:
         return None
     position = next(
@@ -296,6 +318,20 @@ def after_action_call(
         ),
         None,
     )
+    if user_sequence is None and rerecord:
+        # A send's first call appended its turn's user row.
+        user_sequence = next(
+            (
+                sequence
+                for (node_id,) in cursor.execute(
+                    APPENDED_IN_RUN_SQL,
+                    (segment_id, origin_sequence, next_sequence, next_sequence),
+                ).fetchall()
+                if (sequence := _is_turn_row(cursor, node_id, pin[0][0]))
+                is not None
+            ),
+            None,
+        )
     if user_sequence is None:
         return None
     # Every later call belongs to the run (a llama.cpp resend of one of its
@@ -318,6 +354,18 @@ def after_action_call(
         bore |= (
             call.response_started_at is not None
             or service.repository.get_response_link(cursor, call_id) is not None
+        )
+    if rerecord:
+        if bore:
+            return None
+        return AfterActionCall(
+            latest.call_id,
+            origin.call_id,
+            origin.turn_id,
+            pin[0][0],
+            user_sequence,
+            None,
+            "failed" if latest.state is TraceCallState.ERROR else "unknown",
         )
     link = service.repository.get_response_link(cursor, latest.call_id)
     response = (
@@ -523,20 +571,23 @@ def emote_stripped_reply(
 def unanswered_reply(
     cursor: sqlite3.Cursor, *, conversation_id: str, message_id: str
 ) -> str | None:
-    """Return the parent of a failed reply the next request skips, else None.
+    """Return the parent of a reply the next request skips, else None.
 
     A send's provider outage, or a failed Continue or Edit & resend, leaves
     a failed reply on the active path; the next user hangs off it, and the
     next request skips it. It holds no image, attachment, continuation or
     thinking; it may keep the partial text of a stream that failed, which
-    the request skips all the same (ADR-337 amendment 2026-11-26).
+    the request skips all the same (ADR-337 amendment 2026-11-26). A reply
+    in another state is skipped only when it holds nothing at all: a Stop
+    before any response, a crash (amendment 2026-11-30).
     """
     from tldw_chatbook.Chat.console_trace_rewritten_tail import history_parents
 
     row = cursor.execute(
         "SELECT 1 FROM messages m WHERE id = ? "
         "AND conversation_id = ? AND deleted = 0 AND role = 'assistant' "
-        "AND assistant_generation_state = 'failed' AND image_data IS NULL "
+        "AND (assistant_generation_state = 'failed' OR coalesce(content, '') = '') "
+        "AND image_data IS NULL "
         "AND image_mime_type IS NULL AND provider_continuation_json IS NULL "
         "AND thinking_blocks_json IS NULL AND NOT EXISTS ("
         "SELECT 1 FROM message_attachments a WHERE a.message_id = m.id)",

@@ -542,6 +542,9 @@ class RewrittenTailWitness:
         unanswered_anchor: True when ``anchor_message_id`` is a failed,
             empty reply whose parent is the last retained row: that run's
             own, or one before an action's own turn (2026-11-27).
+        after_rerecord: The send re-records a turn whose last call's
+            delivery is unknown or that was answered without capture
+            (ADR-337 amendment 2026-11-30); ``after_call_id`` is that call.
         skipped_reply_id: For the send after an action's run that bore
             nothing, the run's failed, empty reply between its restored user
             (the one history row) and the current user, which hangs off it;
@@ -563,6 +566,7 @@ class RewrittenTailWitness:
     after_call_id: str | None = field(default=None, kw_only=True)
     unanswered_anchor: bool = field(default=False, kw_only=True)
     skipped_reply_id: str | None = field(default=None, kw_only=True)
+    after_rerecord: bool = field(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
         SemanticRevisionRef(self.user_revision_id)
@@ -592,6 +596,8 @@ class RewrittenTailWitness:
                 )
             )
             or (self.after_call_id is not None and self.instruction is not None)
+            or type(self.after_rerecord) is not bool
+            or (self.after_rerecord and self.after_call_id is None)
             or type(self.unanswered_anchor) is not bool
             or (
                 self.unanswered_anchor

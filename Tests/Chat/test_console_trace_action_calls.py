@@ -1534,6 +1534,8 @@ def test_the_undo_and_the_turn_boundary_reads_use_their_indexes(tmp_path):
     order) with a correlated call lookup by primary key. Negative control:
     the earlier forms scan console_trace_calls."""
     from tldw_chatbook.Chat.console_action_capture import TURN_CALLS_SQL
+    from tldw_chatbook.Chat.console_trace_action_calls import APPENDED_IN_RUN_SQL
+    from tldw_chatbook.Chat.console_trace_rewritten_tail import UNTRACED_REPLY_SQL
     from tldw_chatbook.Chat.console_trace_redispatch import (
         _ACTIVE_LEAF_SQL,
         _APPENDED_UNDER_SQL,
@@ -1570,6 +1572,16 @@ def test_the_undo_and_the_turn_boundary_reads_use_their_indexes(tmp_path):
         appended = plan(_APPENDED_UNDER_SQL, ("s", 1, 9))
         rows = plan(_SEGMENT_ROWS_SQL, ("s", 1, 9))
         saved = plan(_SAVED_MESSAGE_SQL, ("m", "c"))
+        # The re-record of a turn's reads (ADR-337 amendment 2026-11-30).
+        appended_in_run = plan(APPENDED_IN_RUN_SQL, ("s", 1, None, None))
+        untraced = plan(UNTRACED_REPLY_SQL, ("t", "r"))
+        assert appended_in_run == (
+            "SEARCH console_trace_events USING INDEX "
+            "idx_console_trace_events_segment_order (segment_id=? AND sequence>?)"
+        )
+        assert "SCAN" not in untraced
+        assert "(semantic_revision_id=?)" in untraced
+        assert "sqlite_autoindex_console_trace_calls_1 (call_id=?)" in untraced
         leaf = plan(_ACTIVE_LEAF_SQL, ("c",))
         unknown = plan(
             ConsoleTraceSettlementCoordinator.UNKNOWN_DELIVERIES_SQL, ("a", "b")
@@ -4212,3 +4224,260 @@ async def test_the_message_after_a_captured_continue_with_an_emote_line_under_pi
             return
         assert app.reservation_errors == []
         assert [call[:2] for call in _calls(app)[-1:]] == [("fresh", "complete")]
+
+
+# The next message after a turn of unknown delivery, or one answered without
+# capture, re-records that turn (ADR-337 amendment 2026-11-30, owner
+# decision; TASK-33621.207, TASK-33621.216, TASK-42658).
+
+
+def _stopped_while_held(app, done):
+    """A provider reply that holds the request until Stop is pressed."""
+    import asyncio
+    import time
+
+    loop = asyncio.get_running_loop()
+
+    def hold():
+        loop.call_soon_threadsafe(app.controller.stop_active_run)
+        time.sleep(0.6)
+        done.set()
+        return {"role": "assistant", "content": "Too late."}
+
+    return hold
+
+
+async def _settled(app, done):
+    import asyncio
+
+    for _ in range(80):
+        await asyncio.sleep(0.05)
+        if done.is_set() and not {"reserved", "dispatch_started"} & set(_states(app)):
+            # The provider thread records its late request before returning.
+            await asyncio.sleep(0.1)
+            return
+
+
+async def _two_captured(app):
+    for text in ("And then?", "Finally?"):
+        await _send(app, text)
+        _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("what", "shape", "plain_path"),
+    [
+        ("send", "agents_md", False),
+        ("send", "mixins", True),
+        ("regenerate", "mixins", False),
+        ("retry", "agents_md+mixins", False),
+        ("retry", "mixins", True),
+    ],
+    ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
+)
+async def test_the_message_after_a_stop_before_any_response_is_captured(
+    tmp_path, monkeypatch, what, shape, plain_path
+):
+    """Stop while the provider holds the request: the call's delivery stays
+    unknown, never reported failed or never sent, and the next messages are
+    sent and captured (TASK-33621.216)."""
+    import threading
+
+    replies, done = [], threading.Event()
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+        replies=replies,
+    ) as app:
+        await _send(app, "Hello")
+        if what == "send":
+            replies.append(_stopped_while_held(app, done))
+            await app.controller.submit_draft("And now?", session_id=app.session.id)
+        elif what == "regenerate":
+            await _send(app, "And now?")
+            replies.append(_stopped_while_held(app, done))
+            await _act(app, "regenerate")
+        else:
+            replies.append(_unauthorized())
+            await app.controller.submit_draft("And now?", session_id=app.session.id)
+            replies.append(_stopped_while_held(app, done))
+            await _retry_reply(app)
+        await _settled(app, done)
+        stopped = _states(app)[-1]
+        assert stopped == "dispatch_unknown"
+
+        await _two_captured(app)
+
+        assert _states(app)[-3] == stopped
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("what", "shape", "plain_path", "recovered"),
+    [
+        ("retry", "mixins", False, False),
+        ("retry", "agents_md", False, True),
+        ("regenerate", "agents_md", False, True),
+        ("regenerate", "mixins", True, False),
+    ],
+    ids=lambda value: {True: "on", False: "off"}.get(value, value),
+)
+async def test_the_message_after_a_crash_during_a_retry_or_regenerate_is_captured(
+    tmp_path, monkeypatch, what, shape, plain_path, recovered
+):
+    """The app is killed while the provider holds the request; reopened
+    (before or after startup recovery), the next messages are sent and
+    captured, and the killed call keeps its state (TASK-33621.207)."""
+
+    async def start(app, replies, kill):
+        if what == "retry":
+            replies.append(_unauthorized())
+            await app.controller.submit_draft("And now?", session_id=app.session.id)
+            replies.append(kill)
+            await _retry_reply(app)
+        else:
+            await _send(app, "And now?")
+            replies.append(kill)
+            await _act(app, "regenerate")
+
+    async with _reopened_after_a_kill(
+        tmp_path,
+        monkeypatch,
+        shape,
+        plain_path=plain_path,
+        recovered=recovered,
+        start_turn=start,
+    ) as app:
+        killed = "dispatch_unknown" if recovered else "dispatch_started"
+        assert _states(app)[-1] == killed
+
+        await _two_captured(app)
+
+        assert _states(app)[-3] == killed
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("shape", ["mixins", "agents_md", "agents_md+mixins"])
+async def test_the_message_after_send_without_capture_is_captured(
+    tmp_path, monkeypatch, shape
+):
+    """The turn's captured first call fails, the trace card's Send without
+    capture answers it; the next messages are sent and captured, and the
+    failed call stays failed (TASK-42658)."""
+    from Tests.UI.test_console_provider_error_copy import answer_http
+
+    async with _retry_console(tmp_path, monkeypatch, shape, hosted=True) as app:
+        answer_http(monkeypatch, [200, 429, 200], [])
+        _fails(app, monkeypatch, (3,))
+        await _send(app, "Hello")
+        await app.controller.submit_draft("And now?", session_id=app.session.id)
+        card = app.controller.trace_call_recovery_preparation()
+        assert (await app.controller.send_without_capture(card.preparation_id)).accepted
+        app.reservation_errors.clear()
+        before = _states(app)
+
+        for text in ("And then?", "Finally?"):
+            await _send(app, text)
+            assert app.reservation_errors == []
+            assert app.controller.run_state.status.value == "completed"
+
+        assert _states(app) == [*before, "complete", "complete"]
+        assert before[-1] == "error"
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (
+            "state='dispatch_started', outcome=NULL, response_started_at=NULL, "
+            "settled_at=NULL",
+            "unknown",
+        ),
+        ("state='dispatch_unknown', outcome=NULL, response_started_at=NULL", "unknown"),
+        ("state='error', outcome='error', response_started_at=NULL", "failed"),
+        ("state='error', outcome='error'", None),
+        (
+            "state='reserved', outcome=NULL, dispatch_started_at=NULL, "
+            "response_started_at=NULL, settled_at=NULL",
+            None,
+        ),
+        ("state='stopped', outcome='stopped'", None),
+    ],
+    ids=["killed", "unknown", "failed", "answering", "reserved", "stopped"],
+)
+async def test_which_last_calls_of_a_turn_the_next_send_may_re_record(
+    ledger, state, expected
+):
+    """A turn whose last call bore nothing and whose delivery is unknown, or
+    which failed; a reservation, a call that bore a response, and one that
+    settled otherwise keep their own proofs (ADR-337 amendment 2026-11-30)."""
+    from tldw_chatbook.Chat.console_trace_action_calls import after_action_call
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleRequestRoute
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
+    from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
+
+    hello_id, hello = ledger.message("hello")
+    await ledger.send(ConsoleRequestRoute.FRESH, [({"role": "user", "content": "hello"}, hello)])
+    connection = ledger.database.get_connection()
+    call_id, segment_id = connection.execute(
+        "SELECT call_id, segment_id FROM console_trace_calls"
+    ).fetchone()
+    _forge_call(ledger.database, call_id, state + ", usage_json=NULL")
+    with ledger.database.transaction() as cursor:
+        for (trigger,) in cursor.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger' "
+            "AND tbl_name = 'console_trace_response_links'"
+        ).fetchall():
+            cursor.execute(f"DROP TRIGGER {trigger}")
+        cursor.execute("DELETE FROM console_trace_response_links")
+    service = ConsoleTraceService(ConsoleTraceRepository())
+
+    with ledger.database.transaction() as cursor:
+        found = after_action_call(service, cursor, segment_id=segment_id, rerecord=True)
+        as_action = after_action_call(service, cursor, segment_id=segment_id)
+
+    assert as_action is None
+    assert (found and found.rerecord) == expected
+    if expected:
+        assert (found.turn_id, found.latest_call_id, found.response_revision_id) == (
+            hello_id,
+            call_id,
+            None,
+        )
+
+
+def test_a_re_recorded_turn_carries_only_its_untraced_replies():
+    """After its user row: none, or its saved replies that no call of the
+    turn bore; one at least when its last call failed."""
+    from tldw_chatbook.Chat.console_trace_action_calls import AfterActionCall
+    from tldw_chatbook.Chat.console_trace_rewritten_tail import _untraced_replies
+
+    database = sqlite3.connect(":memory:")
+    database.executescript(
+        "CREATE TABLE console_trace_semantic_revisions (revision_id, normalized_role);"
+        "CREATE TABLE console_trace_response_links (call_id, semantic_revision_id);"
+        "CREATE TABLE console_trace_calls (call_id, turn_id);"
+        "INSERT INTO console_trace_semantic_revisions VALUES ('reply', 'assistant'),"
+        " ('borne', 'assistant'), ('elsewhere', 'assistant'), ('user', 'user');"
+        "INSERT INTO console_trace_calls VALUES ('own', 'turn'), ('other', 'later');"
+        "INSERT INTO console_trace_response_links VALUES ('own', 'borne'),"
+        " ('other', 'elsewhere');"
+    )
+
+    def carries(rerecord, *rest):
+        after = AfterActionCall("own", "own", "turn", "pin", 1, None, rerecord)
+        return _untraced_replies(database.cursor(), after, rest)
+
+    assert carries("unknown")
+    assert carries("unknown", "reply") and carries("failed", "reply")
+    assert carries("failed", "reply", "elsewhere")
+    assert not carries("failed")
+    assert not carries("unknown", "borne")
+    assert not carries("unknown", "user")
+    assert not carries("unknown", "lost")
+    database.close()

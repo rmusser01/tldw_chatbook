@@ -222,6 +222,8 @@ def _after_action_proof(
         if not rest or rest[0] != after.pin_revision_id:
             return False
         rest = rest[1:]
+    if after.rerecord:
+        return _untraced_replies(cursor, after, rest)
     if after.response_revision_id is not None:
         return rest == [after.response_revision_id]
     if (
@@ -243,6 +245,34 @@ def _after_action_proof(
             revision_id=rest[0],
         )
     )
+
+
+#: A saved revision's role, and whether a call of the turn bore it.
+UNTRACED_REPLY_SQL = """SELECT r.normalized_role, EXISTS (
+  SELECT 1 FROM console_trace_calls c JOIN console_trace_response_links l
+    ON l.call_id = c.call_id
+   WHERE c.turn_id = ? AND l.semantic_revision_id = r.revision_id)
+  FROM console_trace_semantic_revisions r WHERE r.revision_id = ?"""
+
+
+def _untraced_replies(
+    cursor: sqlite3.Cursor, after: AfterActionCall, rest: Sequence[str | None]
+) -> bool:
+    """Prove what a re-recorded turn carries after its user row.
+
+    Only the turn's saved replies that no call of it bore (ADR-337 amendment
+    2026-11-30): its answer sent without capture. A turn whose last call
+    failed carries one; one of unknown delivery may carry none.
+    """
+    if after.rerecord == "failed" and not rest:
+        return False
+    for revision_id in rest:
+        row = cursor.execute(
+            UNTRACED_REPLY_SQL, (after.turn_id, revision_id)
+        ).fetchone()
+        if row is None or row[0] != "assistant" or row[1]:
+            return False
+    return True
 
 
 def build_rewritten_tail_witness(
@@ -445,6 +475,7 @@ def build_rewritten_tail_witness(
             instruction=instruction,
             project_context_count=project,
             after_call_id=None if after_action is None else after_action.latest_call_id,
+            after_rerecord=after_action is not None and bool(after_action.rerecord),
             unanswered_anchor=unanswered,
             skipped_reply_id=skipped_reply_id,
         )
@@ -500,7 +531,11 @@ def validate_rewritten_tail(
             None
             if service is None or segment_id is None or reserved_call_id is None
             else after_action_call(
-                service, cursor, segment_id=segment_id, before_call_id=reserved_call_id
+                service,
+                cursor,
+                segment_id=segment_id,
+                before_call_id=reserved_call_id,
+                rerecord=witness.after_rerecord,
             )
         )
         if (

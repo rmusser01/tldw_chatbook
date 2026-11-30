@@ -1505,7 +1505,59 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   been answered. After a crash that is a chat with prompt mix-ins, or with
   AGENTS.md on the agent path (TASK-33621.207); after a Stop likewise
   (TASK-33621.216). Before, the Retry was untraced, so a message after one
-  stopped in a mix-in chat was captured.
+  stopped in a mix-in chat was captured. Superseded by the amendment of
+  2026-11-30 below.
+
+### Amendment recorded 2026-11-30 (owner-approved): the next message may re-record a turn of unknown delivery (TASK-33621.207, TASK-33621.216, TASK-42658)
+
+The owner decided on 2026-11-30, "Re-record the turn (Recommended)". The question,
+verbatim: "Three cases: Stop before any reply arrives; the app crashes during a
+Retry or Regenerate; or Send without capture is used after a captured call failed.
+In each, the trace can't know whether that call's request was answered. In chats
+with AGENTS.md or prompt mix-ins, the next message then stops at "Trace capture
+could not start" every time. Proposed rule (an ADR-337 amendment): the next
+message may re-record that turn's rows, the way an approved Retry does. The
+unknown call stays "delivery unknown" in the trace, and the trace records exactly
+the new request. Nothing is ever reported as answered or not sent." The option,
+verbatim: "The next message is sent and captured in every shape measured. Rows of
+other turns stay protected, and the bound is the same 256 rows. Earlier calls stay
+in the trace history."
+
+1. **When.** Only when the proofs of the 2026-09-05, 2026-11-26 and 2026-11-29
+   amendments refuse the next message's first call (a send's, not an action's,
+   in the chat's own segment), so a shape captured before keeps its proof. The
+   segment's latest sent call (calls never sent passed over, as in point 7 of
+   2026-11-26) belongs to an earlier turn T, bore no response (no response start,
+   no response link; its run bore none either), and is:
+   - `dispatch_unknown`, or `dispatch_started` left by a crash before startup
+     recovery; or
+   - `error`, when the request carries a saved, complete reply of T that no call
+     of T bore: T was answered without capture (Send without capture, a Capture
+     Off Retry).
+2. **How.** As the send after an action's run (2026-11-26, point 5): the
+   replacement starts at or after T's user row, the row the run of that latest
+   call appended (a send's first call) or re-recorded (an action's); every row
+   after it was written by that run; the rows the request carries are the saved
+   branch, parent-linked through the new user (rewritten tail; run-hook rows
+   passed over, 2026-11-29); between T's user row and the new user only T's saved
+   replies that no call of T bore, or a reply the request skips; the new turn's
+   project rows may follow; one replacement of at most 256 stored sequences.
+3. **What the trace says.** T's calls keep their states: an unknown delivery stays
+   unknown, a failed call failed. Nothing is reported answered, failed or never
+   sent. The new call records exactly its request; T's earlier calls and heads stay.
+4. **A reply the request skips.** The proofs' skipped reply (2026-11-26) is a
+   failed reply, or now any reply that holds nothing (no text, image, attachment,
+   continuation or thinking): a Stop before any response leaves one, and so does a
+   crash during a Regenerate. The request skips both, in every state.
+5. **Still refused.** A latest call that is reserved or answering, or that bore a
+   response (only the completed-turn proof may carry a response); a failed turn
+   with no answer outside the trace (its own proofs); a replacement reaching before
+   T's user row (an ordinary rewritten tail); another turn's message between T and
+   the new message; another owner's or a child's rows. Binding re-reads the latest
+   call (it must be the one planned) and the saved chain.
+
+This supersedes the documented limits of 2026-11-29 for a crash or a Stop during a
+Retry, and TASK-42658's refusal after Send without capture. No schema change.
 
 ## Current-owner integration amendment (2026-10-13)
 

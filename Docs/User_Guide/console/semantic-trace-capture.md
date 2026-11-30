@@ -110,7 +110,9 @@ contacted". On this callout:
   behind, it says so on the callout ("Trace capture could not be confirmed for
   this send ...") and sends nothing; **Send without capture** then becomes the
   first action, and **Cancel send** remains available.
-- **Send without capture** sends the turn once with capture off.
+- **Send without capture** sends the turn once with capture off. Your next
+  messages are captured as usual: the next one records that turn again, with
+  the reply it got, and the failed call stays in the trace as it was.
 - **Cancel send** ends the send, even when the trace reservation's state is
   unknown, and puts your message back in the composer if the composer is
   empty. Any reservation left behind is closed as not sent by Console's
@@ -344,10 +346,11 @@ transcript:
   Regenerate and Continue of the retried reply, and your next messages, are
   captured as usual. A Retry follows the chat's Capture setting and uses up
   the one-time **Next send** choice, as a send does. If Chatbook closed or
-  crashed while a Retry was out, or you stopped it, press **Retry** or
-  **Resend** again; a new message instead may stop at **Trace capture could
-  not start** with project instructions or prompt mix-ins, as after a stopped
-  send (**Send without capture** sends it). In a character chat a captured
+  crashed while a Retry or a Regenerate was out, or you pressed Stop before
+  any of a reply arrived, your next message is captured as usual: it records
+  that turn again, and the interrupted call stays in the trace with its
+  delivery unknown. Pressing **Retry** or **Resend** first works too. In a
+  character chat a captured
   send, Regenerate or Retry carries the instruction that asks for an `Emote:`
   line, as with Capture off, and its trace records that instruction as part of
   the request.
