@@ -32167,9 +32167,9 @@ class SettingsScreen(BaseAppScreen):
         """Put the stored text in its field, unless more was typed since."""
         from ..Settings_Modules.unsaved_state import note_saved
 
-        for field in self.query(f"#settings-dreams-{key}").results(Input):
-            if field.value.strip() == typed:
-                field.value = stored
+        for control in self.query(f"#settings-dreams-{key}").results(Input):
+            if control.value.strip() == typed:
+                control.value = stored
         note_saved(self, f"settings-dreams-{key}", stored)
 
     @on(Button.Pressed, "#settings-dreams-topic-add")
