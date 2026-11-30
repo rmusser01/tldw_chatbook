@@ -1989,7 +1989,12 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): 2026-11-30 TASK-33621.110.1
     # review I1 +29 -- weights materialized at load, and the resident holder
     # Backup's pause asks to drop its model and lease.
-    "tldw_chatbook/Local_Ingestion/transcription_service.py": 4658,
+    # owner decision 2026-10-04 (expand limits): 2026-11-30 TASK-33621.110.1
+    # review round 2 +65 -- Backup drops only an idle model (in-flight count,
+    # capture claims, register-before-lease), each site transcribes on its
+    # own model reference, and a library-loaded model is materialized on its
+    # loading thread (MLX streams are per thread).
+    "tldw_chatbook/Local_Ingestion/transcription_service.py": 4723,
     # 2026-10-29 (TASK-33620.3, owner decision: a fix over a size ratchet
     # raises the row): 4263 -> 4272 (+9) -- the durable turn commit writes
     # a legacy/imported chat's missing Library-policy row (the safe

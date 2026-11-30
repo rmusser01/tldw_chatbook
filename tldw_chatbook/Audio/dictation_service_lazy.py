@@ -241,6 +241,9 @@ class LazyLiveDictationService:
         transcription_service_factory: Optional[Callable[[], Any]] = None,
         recorder_factory: Optional[Callable[..., Any]] = None,
         transcript_engine: Optional[Any] = None,
+        maintenance_label: str = (
+            "Dictation is still running; run Backup after it stops."
+        ),
     ):
         """Initialize dictation service with lazy loading.
 
@@ -273,6 +276,8 @@ class LazyLiveDictationService:
             transcript_engine: Optional rolling revision engine fed explicitly
                 with post-AEC admitted frames. It does not alter legacy Mic
                 capture, streaming, or silence-finalization behavior.
+            maintenance_label: Why Backup must wait while this capture holds
+                a managed speech model (TASK-33621.110.1).
         """
         self.transcription_provider = transcription_provider
         self.transcription_model = transcription_model
@@ -285,6 +290,9 @@ class LazyLiveDictationService:
         self._transcription_service_factory = transcription_service_factory
         self._recorder_factory = recorder_factory
         self.transcript_engine = transcript_engine
+        self.maintenance_label = maintenance_label
+        # While listening, Backup never drops this capture's resident model.
+        self._speech_model_hold: Any = None
         self._capture_cancellation: Optional[Callable[[], bool]] = None
 
         # Lazy-loaded services
@@ -865,8 +873,12 @@ class LazyLiveDictationService:
             self.save_audio = save_audio and not self.privacy_settings["local_only"]
 
             # Initialize streaming transcriber
+            # Claimed before the model loads (a streaming transcriber loads
+            # it here) and until cleanup, so Backup never drops it mid-capture.
+            self._hold_speech_model()
             self._initialize_streaming_transcriber()
             if self._capture_was_cancelled():
+                self._release_speech_model_hold()
                 return False
 
             # Start processing thread (simplified)
@@ -886,6 +898,7 @@ class LazyLiveDictationService:
             # Start audio recording
             if self._capture_was_cancelled():
                 self.stop_processing.set()
+                self._release_speech_model_hold()
                 return False
             success = audio_svc.start_recording(callback=self._audio_callback)
 
@@ -1474,10 +1487,31 @@ class LazyLiveDictationService:
             }
             return not self._maintenance_threads
 
+    def _hold_speech_model(self) -> None:
+        """Claim the transcriber's resident model for this capture.
+
+        Only a transcriber with a resident managed model ever makes Backup
+        wait on the claim (TASK-33621.110.1); any other claim is inert.
+        """
+        if self._speech_model_hold is not None:
+            return
+        try:
+            hold = getattr(self.transcription_service, "hold_speech_model", None)
+            if callable(hold):
+                self._speech_model_hold = hold(self.maintenance_label)
+        except Exception:  # noqa: BLE001 - a claim must never cost a capture
+            logger.opt(exception=True).debug("Speech model claim failed")
+
+    def _release_speech_model_hold(self) -> None:
+        hold, self._speech_model_hold = self._speech_model_hold, None
+        if hold is not None:
+            hold.release()
+
     def _cleanup(self):
         """Clean up resources with privacy considerations."""
         with self.state_lock:
             self.state = DictationState.IDLE
+        self._release_speech_model_hold()
 
         # Clear sensitive data immediately if privacy mode
         if self.privacy_settings["auto_clear_buffer"]:

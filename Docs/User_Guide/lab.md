@@ -31,11 +31,22 @@ Mac it also offers the dictation models for the `parakeet-mlx` speech provider:
 the smaller `mlx-community/parakeet-tdt_ctc-110m` (437.4 MiB), both CC-BY-4.0
 MLX conversions of NVIDIA's Parakeet models. Once one is installed, dictation
 with that model name loads it from this computer without contacting Hugging
-Face. While a dictation is preparing, recording or transcribing, the model is
-in use and **Delete…** is refused; it is released when that dictation stops
-or is cancelled. If you dictate while the model is being deleted or checked,
-or during a backup or restore, dictation says "The speech model is busy (being
-deleted or checked). Try again in a moment." instead of downloading it again.
+Face. While the model is loaded it is in use and **Delete…** is refused.
+Console dictation loads it for each press and releases it when that dictation
+stops or is cancelled. Meetings keep their model loaded after the meeting
+ends, so once you have used it in a meeting, **Delete…** stays refused until
+you restart Chatbook or run a backup, which unloads it. If you dictate while
+the model is being deleted or checked, dictation says "The speech model is
+busy (being deleted or checked). Try again in a moment." instead of
+downloading it again. Console dictation does not start while a backup or
+restore is running.
+
+A backup never unloads a model that is still transcribing or recording (a
+meeting, a dictation, or hands-free voice): it waits for it, and if it is
+still in use when the backup's pause runs out, the backup stops with "The
+application could not pause background work in time…". End the meeting or
+dictation and run the backup again.
+
 A `parakeet-mlx` model name that is not installed here, including any name
 not on this list, is still downloaded by the library itself the first time
 you dictate.

@@ -181,6 +181,12 @@ def _fake_popen(marker: Path):
     return launch
 
 
+def _resolved(path: Path) -> Path:
+    """The lease path the parent sends must be absolute and resolved."""
+
+    return path.resolve()
+
+
 async def _ready() -> bool:
     return True
 
@@ -203,7 +209,7 @@ async def test_parent_sends_its_leased_directory_and_releases_after_the_child_ex
     tmp_path: Path,
 ) -> None:
     marker = tmp_path / "events"
-    lease = _Lease(tmp_path.resolve() / "managed-model")
+    lease = _Lease(_resolved(tmp_path) / "managed-model")
     asked: list[tuple[str, str | None]] = []
 
     def resolve(provider, model):
@@ -223,9 +229,14 @@ async def test_parent_sends_its_leased_directory_and_releases_after_the_child_ex
         # The label names the files the child loads (bootstrap had None).
         assert f"stt_model={lease.model_id}" in received
         assert lease.closed == 0
+        # Backup waits for a live session instead of pulling its model.
+        assert owner.release_idle_managed_speech_model(0) == (
+            console.HANDS_FREE_SPEECH_MODEL_IN_USE
+        )
         evidence = await asyncio.wait_for(owner.close(), 10)
         assert evidence.child_exited and evidence.tree_absent
         assert lease.closed == 1
+        assert owner.release_idle_managed_speech_model(0) is None
     finally:
         await _reap(owner)
     assert lease.closed == 1
@@ -255,7 +266,7 @@ async def test_parent_sends_no_directory_when_nothing_is_managed(
 
 @pytest.mark.asyncio
 async def test_a_failed_launch_releases_the_lease_it_took(tmp_path: Path) -> None:
-    lease = _Lease(tmp_path.resolve())
+    lease = _Lease(_resolved(tmp_path))
 
     def failed_launch(*_args, **_kwargs):
         raise OSError("private startup detail")
@@ -270,6 +281,41 @@ async def test_a_failed_launch_releases_the_lease_it_took(tmp_path: Path) -> Non
     await owner.close()
 
     assert lease.closed == 1
+
+
+@pytest.mark.asyncio
+async def test_a_busy_installed_pin_tells_hands_free_the_model_is_busy(
+    tmp_path: Path,
+) -> None:
+    """Hands-free names the busy model, not "Speculative voice could not start"."""
+
+    from tldw_chatbook.Chat.console_voice_preflight import (
+        VoicePreparationError,
+        voice_failure_message,
+    )
+    from tldw_chatbook.STT import speech_model_artifacts as speech
+
+    launched: list[object] = []
+
+    def busy(_provider, _model):
+        raise speech.ManagedSpeechModelBusy()
+
+    owner = console.ConsoleVoiceProcess(
+        console.DeviceLease(),
+        popen=lambda *args, **_kwargs: launched.append(args),
+        speech_model_lease=busy,
+    )
+    with pytest.raises(VoicePreparationError) as caught:
+        await owner.enter(_bootstrap(), preflight=_ready, current=lambda: True)
+    await owner.close()
+
+    # hands_free.py shows voice_failure_message() only for this exact type.
+    assert type(caught.value) is VoicePreparationError
+    assert caught.value.category == "speech_model_busy"
+    assert voice_failure_message(caught.value.category, startup=True) == (
+        "Hands-free could not start. " + speech.MANAGED_SPEECH_MODEL_BUSY
+    )
+    assert launched == []
 
 
 def test_a_child_not_confirmed_gone_keeps_the_lease(tmp_path: Path) -> None:

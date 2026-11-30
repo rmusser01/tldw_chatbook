@@ -402,7 +402,8 @@ def test_without_a_managed_install_the_library_download_is_unchanged(
 ) -> None:
     calls: list[tuple[str, object]] = []
     legacy_model = SimpleNamespace(
-        transcribe=lambda _path, **_kwargs: SimpleNamespace(text="", sentences=[])
+        transcribe=lambda _path, **_kwargs: SimpleNamespace(text="", sentences=[]),
+        parameters=dict,
     )
 
     def from_pretrained(name, *, dtype):
@@ -503,7 +504,7 @@ def test_a_child_told_nothing_is_managed_never_resolves_and_keeps_the_download(
 
     monkeypatch.setattr(speech, "lease_managed_speech_model", no_resolution)
     calls: list[str] = []
-    legacy_model = SimpleNamespace(transcribe=lambda *_a, **_k: None)
+    legacy_model = SimpleNamespace(transcribe=lambda *_a, **_k: None, parameters=dict)
 
     def from_pretrained(name, *, dtype):
         calls.append(name)
@@ -676,6 +677,26 @@ class _Recorder:
         return b""
 
 
+def _default_settings(monkeypatch):
+    """Config defaults for the transcriber and dictation service.
+
+    The per-test profile refuses guarded config reads.
+    """
+
+    from tldw_chatbook.Audio import dictation_service_lazy
+
+    monkeypatch.setattr(ts, "get_cli_setting", lambda _key, default=None: default)
+    monkeypatch.setattr(ts, "PARAKEET_MLX_AVAILABLE", True)
+
+    def settings(section, key=None, default=None):
+        if key is not None and not isinstance(key, str):
+            default = key
+        return default
+
+    monkeypatch.setattr(dictation_service_lazy, "get_cli_setting", settings)
+    return settings
+
+
 def _console_press(monkeypatch):
     """A real Console controller over the real dictation service and facade.
 
@@ -688,16 +709,7 @@ def _console_press(monkeypatch):
     from tldw_chatbook.Audio import dictation_service_lazy
     from tldw_chatbook.Chat import console_voice_input as cvi
 
-    monkeypatch.setattr(ts, "get_cli_setting", lambda _key, default=None: default)
-    monkeypatch.setattr(ts, "PARAKEET_MLX_AVAILABLE", True)
-
-    def settings(section, key=None, default=None):
-        if key is not None and not isinstance(key, str):
-            default = key
-        return default
-
-    # The per-test profile refuses guarded config reads; use the defaults.
-    monkeypatch.setattr(dictation_service_lazy, "get_cli_setting", settings)
+    settings = _default_settings(monkeypatch)
     monkeypatch.setattr(cvi, "get_cli_setting", settings)
     monkeypatch.setattr(cvi, "probe", lambda: cvi.Availability(ok=True))
     monkeypatch.setattr(
@@ -788,3 +800,321 @@ def test_a_console_press_on_a_busy_installed_pin_says_so_and_never_downloads(
     ]
     assert controller.state == cvi.STATE_IDLE
     assert hub.calls == []
+
+
+# ---------------------------------------------------------------------------
+# Backup never drops a model in use (review round 2: I1, M1-M3).
+# ---------------------------------------------------------------------------
+
+
+def _block_transcription(monkeypatch, model):
+    """Hold every ``model.transcribe`` call until released; count calls."""
+
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+    calls: list[str] = []
+    original = type(model).transcribe
+
+    def blocking(self, path, *args, **kwargs):
+        calls.append(str(path))
+        entered.set()
+        assert release.wait(30), "the test never released the transcription"
+        return original(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(type(model), "transcribe", blocking)
+    return SimpleNamespace(entered=entered, release=release, calls=calls)
+
+
+def _drain(seconds: float) -> bool:
+    import asyncio
+    import time
+
+    return asyncio.run(
+        speech.resident_speech_models._maintenance_drain(time.monotonic() + seconds)
+    )
+
+
+def _in_thread(target):
+    import threading
+
+    outcome: dict[str, object] = {}
+
+    def run() -> None:
+        try:
+            outcome["result"] = target()
+        except BaseException as error:  # noqa: BLE001 - reported to the test
+            outcome["error"] = error
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, outcome
+
+
+def test_backup_never_drops_a_model_mid_transcription_and_says_why(
+    boundary, store, hub, backend, tmp_path, monkeypatch
+) -> None:
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    participant = speech.resident_speech_models
+    baseline = _storage_baseline()
+    resident = _drive("stream", backend, DEFAULT_MODEL, tmp_path)
+    blocked = _block_transcription(monkeypatch, resident)
+    thread, outcome = _in_thread(
+        lambda: backend._transcribe_buffer_with_parakeet_mlx(
+            b"\x00\x00" * 8000, 16000, 1, 2, DEFAULT_MODEL, "en"
+        )
+    )
+    participant._maintenance_close_admission()
+    try:
+        assert blocked.entered.wait(30)
+        with pytest.raises(RecoveryRequired) as refused:
+            _drain(0.6)
+        assert refused.value.args == ("speech_model_in_use",)
+        assert participant.refusal == speech.SPEECH_TRANSCRIPTION_RUNNING
+        assert backend._parakeet_mlx_model is resident
+        with pytest.raises(ArtifactLeaseTimeoutError):
+            _exclusive(store, pin).acquire()
+
+        blocked.release.set()
+        thread.join(30)
+        # The segment in flight finished on its model: nothing lost.
+        assert "error" not in outcome, outcome
+        assert outcome["result"]["provider"] == "parakeet-mlx"
+
+        # Now idle: the next drain drops it and returns its store operation.
+        assert _drain(5)
+        assert backend._parakeet_mlx_model is None
+        assert _storage_baseline() == baseline
+    finally:
+        blocked.release.set()
+        participant._maintenance_resume()
+
+    _drive("stream", backend, DEFAULT_MODEL, tmp_path)
+    with pytest.raises(ArtifactLeaseTimeoutError):
+        _exclusive(store, pin).acquire()
+    assert hub.calls == []
+
+
+def test_a_file_transcription_keeps_its_own_model_when_cleanup_runs_mid_file(
+    boundary, store, hub, backend, tmp_path, monkeypatch
+) -> None:
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    resident = _drive("stream", backend, DEFAULT_MODEL, tmp_path)
+    blocked = _block_transcription(monkeypatch, resident)
+    clip = _wav(tmp_path / "three-chunks.wav", seconds=1.5)
+    thread, outcome = _in_thread(
+        lambda: backend._transcribe_with_parakeet_mlx(
+            str(clip),
+            model=DEFAULT_MODEL,
+            chunk_duration=0.5,
+            overlap_duration=0.0,
+            auto_chunk_threshold=0.5,
+        )
+    )
+    try:
+        assert blocked.entered.wait(30)
+        backend.cleanup()
+    finally:
+        blocked.release.set()
+    thread.join(30)
+
+    assert "error" not in outcome, outcome
+    assert outcome["result"]["provider"] == "parakeet-mlx"
+    assert len(blocked.calls) == 3
+    assert backend._parakeet_mlx_model is None
+
+
+def test_a_load_under_way_when_backup_starts_is_waited_for_then_dropped(
+    boundary, store, hub, backend, tmp_path, monkeypatch
+) -> None:
+    import threading
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    participant = speech.resident_speech_models
+    baseline = _storage_baseline()
+    library = sys.modules["parakeet_mlx.utils"]
+    real_from_config = library.from_config
+    loading, finish = threading.Event(), threading.Event()
+
+    def slow_from_config(config):
+        loading.set()
+        assert finish.wait(30)
+        return real_from_config(config)
+
+    monkeypatch.setattr(library, "from_config", slow_from_config)
+    load, loaded = _in_thread(
+        lambda: backend._load_parakeet_mlx(DEFAULT_MODEL, boundary.bfloat16())
+    )
+    assert loading.wait(30)
+    participant._maintenance_close_admission()
+    try:
+        drain, drained = _in_thread(lambda: _drain(20))
+        finish.set()
+        drain.join(30)
+        load.join(30)
+
+        assert "error" not in loaded, loaded
+        assert drained == {"result": True}
+        assert backend._parakeet_mlx_model is None
+        assert _storage_baseline() == baseline
+    finally:
+        finish.set()
+        participant._maintenance_resume()
+    assert hub.calls == []
+
+
+def test_a_meeting_capture_makes_backup_wait_and_names_the_meeting(
+    boundary, store, hub, tmp_path, monkeypatch
+) -> None:
+    """Meetings' own dictation factory claims the model for the capture."""
+
+    from tldw_chatbook.Audio import meeting_owner
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    _default_settings(monkeypatch)
+    participant = speech.resident_speech_models
+    baseline = _storage_baseline()
+    facade = ts.TranscriptionService(parakeet_source_service=SimpleNamespace())
+    cfg = SimpleNamespace(provider="parakeet-mlx", model=DEFAULT_MODEL, language="en")
+    meeting = meeting_owner._default_dictation_factory(_Recorder(), facade, cfg)
+    try:
+        assert meeting.start_dictation()
+        participant._maintenance_close_admission()
+        try:
+            with pytest.raises(RecoveryRequired, match="speech_model_in_use"):
+                _drain(0.4)
+            assert participant.refusal == (
+                "A meeting is still transcribing; run Backup after it ends."
+            )
+            with pytest.raises(ArtifactLeaseTimeoutError):
+                _exclusive(store, pin).acquire()
+
+            meeting.stop_dictation()
+            # The facade lives on, but its idle model is dropped.
+            assert _drain(5)
+            assert _storage_baseline() == baseline
+        finally:
+            participant._maintenance_resume()
+    finally:
+        facade.cleanup()
+    assert hub.calls == []
+
+
+def test_abandoning_a_console_press_mid_transcription_releases_after_it_ends(
+    boundary, store, hub, tmp_path, monkeypatch
+) -> None:
+    """Escape mid-segment: the lease is held until the segment finishes."""
+
+    import time
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    cvi, controller, events, settle = _console_press(monkeypatch)
+    baseline = _storage_baseline()
+    controller.start()
+    settle()
+    assert controller.state == cvi.STATE_LISTENING, events
+    # Let the warm-up daemon hand the capture over, so Escape takes the
+    # controller's own retire path, not the preparation's disposal.
+    deadline = time.monotonic() + 30
+    while not controller.maintenance_ready and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert controller._model_preparation.done.is_set()
+    service = controller._service
+    backend = service.built_transcription_service._bridge._get_backend()
+    blocked = _block_transcription(monkeypatch, backend._parakeet_mlx_model)
+    service._audio_callback(b"\x10\x00" * 1600)
+    try:
+        controller.abandon()
+        # The processor's tail flush is now inside transcribe_buffer.
+        assert blocked.entered.wait(30)
+        assert controller.maintenance_ready is False
+        assert _storage_baseline() != baseline
+        with pytest.raises(ArtifactLeaseTimeoutError):
+            _exclusive(store, pin).acquire()
+    finally:
+        blocked.release.set()
+
+    deadline = time.monotonic() + 30
+    while not controller.maintenance_ready and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert controller.maintenance_ready is True
+    assert _storage_baseline() == baseline
+    released = _exclusive(store, pin)
+    released.acquire()
+    released.release()
+    assert hub.calls == []
+
+
+def test_a_retire_thread_counts_as_pending_before_it_starts(monkeypatch) -> None:
+    import threading
+
+    _cvi, controller, _events, _settle = _console_press(monkeypatch)
+    pending = threading.Thread(target=lambda: None, daemon=True)
+    controller._retiring.add(pending)
+
+    assert controller.maintenance_ready is False
+    pending.start()
+    pending.join(10)
+    assert controller.maintenance_ready is True
+
+
+@pytest.mark.skipif(not REAL_LIBRARY, reason="needs the real MLX and parakeet-mlx")
+def test_a_library_loaded_model_transcribes_on_another_thread(
+    boundary, backend, tmp_path, monkeypatch
+) -> None:
+    """MLX streams are per thread; ``from_pretrained`` returns lazy arrays.
+
+    Console warms the model on its preparation daemon and transcribes on the
+    DictationProcessor thread. Unmaterialized, the first transcription off
+    the loading thread fails with "There is no Stream(cpu, N) in current
+    thread" (parakeet-mlx 0.5.2, MLX 0.32).
+    """
+
+    import threading
+
+    import parakeet_mlx.utils
+
+    local = tmp_path / "library-model"
+    local.mkdir()
+    for name, body in boundary.payloads.items():
+        (local / name).write_bytes(body)
+
+    def offline(*_args, **_kwargs):
+        raise OSError("offline: from_pretrained falls back to the local path")
+
+    # The real library's own load (hub first, then the local path), offline.
+    monkeypatch.setattr(parakeet_mlx.utils, "hf_hub_download", offline)
+    monkeypatch.setattr(
+        ts, "parakeet_from_pretrained", parakeet_mlx.utils.from_pretrained
+    )
+    name = str(local)
+    loaded: dict[str, object] = {}
+
+    def load() -> None:
+        try:
+            model = backend._load_parakeet_mlx(
+                name, boundary.bfloat16(), resolve_managed=False
+            )
+            model._model_name = name
+        except BaseException as error:  # noqa: BLE001 - reported to the test
+            loaded["error"] = error
+
+    loader = threading.Thread(target=load)
+    loader.start()
+    loader.join(60)
+    assert loaded == {}
+    assert backend._parakeet_mlx_lease is None
+
+    result = backend._transcribe_buffer_with_parakeet_mlx(
+        b"\x00\x01" * 16000, 16000, 1, 2, name, "en"
+    )
+
+    assert result["provider"] == "parakeet-mlx"
