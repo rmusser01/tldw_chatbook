@@ -64,7 +64,7 @@ Leaving Settings now asks before it drops an edit no draft holds.
 
 **Change of the quit order.** With drafts and a theme edit, a quit used to ask twice: drafts first, then the theme. It now asks once, naming both. Theme alone still gets its own prompt.
 
-**Red evidence.** At base, 22 of the 36 new nodes were red on assertions: every leave case "left without asking", the quit prompt named "Console Behavior" alone, and the Dreams save-in-flight quit ended at once. The 14 never-ask nodes were green, as base never asks. Negative controls on the fix: showing Save for a refused colour turned the three theme nodes red, and not waiting for the Dreams model write opened a prompt. The settle wait and the Workspaces resume fix each came from a red node on the first green run.
+**Red evidence.** At base, 22 of the 36 new nodes were red on assertions: every leave case "left without asking", the quit prompt named "Console Behavior" alone, and the Dreams save-in-flight quit ended at once. The 14 green ones were 13 never-ask nodes and the filter node. The 22nd red, `[agents-saved]`, was red on its precondition under `-n 4` load (the agent Save took over the 10 s bound) and passes at base serially; its precondition now has a named 30 s bound. Negative controls on the fix: showing Save for a refused colour turned the three theme nodes red, and not waiting for the Dreams model write opened a prompt. The settle wait and the Workspaces resume fix each came from a red node on the first green run.
 
 **Tests.** `Tests/UI/test_settings_leave_asks.py` (new, no lane yet):
 - each edit x quit, category switch and screen switch, Stay by Escape keeping the edit and Discard by click leaving;
