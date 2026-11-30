@@ -266,6 +266,10 @@ def _lanes() -> dict[str, tuple[str, ...]]:
         "Console P0 gate (restore)": _step_targets(
             "console-p0-gate", "Run the restore Console P0 regression tests"
         ),
+        # TASK-43740: named functions of the two large bootstrap_profile files.
+        "Console P0 gate (traced)": _step_targets(
+            "console-p0-gate", "Run the traced Console P0 regression tests"
+        ),
         "Console P0 gate (admission-sensitive)": _step_targets(
             "console-p0-gate", "Run the admission-sensitive Console P0 regression tests"
         ),
@@ -544,3 +548,111 @@ def test_bootstrap_detection_reads_a_class_body_pytestmark(tmp_path):
     assert _uses_bootstrap_profile("Tests/test_cls.py::TestBoot::test_a", tmp_path)
     assert _uses_bootstrap_profile("Tests/test_cls.py", tmp_path)
     assert not _uses_bootstrap_profile("Tests/test_cls.py::TestPlain::test_b", tmp_path)
+
+
+# --- TASK-43740: the two big files split over three profiles ---------------
+
+#: Owner decision 2026-11-30 ("Add one P0 profile"): each file runs whole in
+#: its home profile with some test functions deselected, and the traced
+#: profile runs exactly those functions by node id. A test function added to
+#: either file lands in its home profile with no lane edit.
+TRACED_STEP = "Run the traced Console P0 regression tests"
+SPLIT_HOMES = {
+    "Tests/UI/test_console_trace_recovery_after_provider_error.py": (
+        "Run the sandboxed Console P0 regression tests"
+    ),
+    "Tests/Chat/test_console_trace_action_calls.py": (
+        "Run the restore Console P0 regression tests"
+    ),
+}
+
+
+def _run_tokens(jobs: dict, name: str) -> list[str]:
+    step = next(s for s in jobs["console-p0-gate"]["steps"] if s.get("name") == name)
+    return shlex.split(step["run"].replace("\\\n", " "), comments=True)
+
+
+def _test_functions(source: str) -> list[str]:
+    tree = ast.parse(source)
+    assert not any(
+        isinstance(node, ast.ClassDef) and node.name.startswith("Test")
+        for node in tree.body
+    ), "a test class needs its own node ids in the split"
+    return [
+        node.name
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name.startswith("test")
+    ]
+
+
+def _split_problems(jobs: dict, sources: dict[str, str]) -> list[str]:
+    """Why some test of a split file would run in no profile or in two."""
+    problems = []
+    traced = [t for t in _run_tokens(jobs, TRACED_STEP) if t.startswith("Tests/")]
+    if len(set(traced)) != len(traced):
+        problems.append("the traced profile lists a node twice")
+    for target in traced:
+        if not any(target.startswith(path + "::") for path in SPLIT_HOMES):
+            problems.append(f"the traced profile runs {target}, outside the split files")
+    for path, home in SPLIT_HOMES.items():
+        tokens = _run_tokens(jobs, home)
+        if tokens.count(path) != 1:
+            problems.append(f"{home} does not run {path} whole exactly once")
+        deselected = [t.split("=", 1)[1] for t in tokens if t.startswith("--deselect=")]
+        problems += [
+            f"{home} deselects {node}, which the traced profile does not run"
+            for node in deselected
+            if node.startswith(path + "::") and node not in traced
+        ]
+        functions = _test_functions(sources[path])
+        for node in (t for t in traced if t.startswith(path + "::")):
+            name = node.split("::", 1)[1]
+            if node not in deselected:
+                problems.append(f"{node} runs in the traced profile and in {home}")
+            if name not in functions:
+                problems.append(f"{node} is not a test function of {path}")
+            # --deselect matches a node-id prefix: test_x also drops test_x_more.
+            problems += [
+                f"deselecting {node} also drops {path}::{other}, which runs nowhere"
+                for other in functions
+                if other != name and other.startswith(name) and f"{path}::{other}" not in traced
+            ]
+    return problems
+
+
+def _split_sources() -> dict[str, str]:
+    return {path: (PROJECT_ROOT / path).read_text(encoding="utf-8") for path in SPLIT_HOMES}
+
+
+def test_every_test_of_the_split_files_runs_in_exactly_one_p0_profile():
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    assert "traced" in jobs["console-p0-gate"]["strategy"]["matrix"]["profile"]
+    assert _split_problems(jobs, _split_sources()) == []
+    # Every traced target is bootstrap_profile, as its home files are.
+    traced = _step_targets("console-p0-gate", TRACED_STEP)
+    assert traced and all(map(_uses_bootstrap_profile, traced))
+
+
+@pytest.mark.parametrize(
+    "damage", ["undeselected", "orphan-deselect", "foreign", "prefix", "renamed"]
+)
+def test_the_split_pin_rejects_a_test_in_two_profiles_or_none(damage):
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    sources = _split_sources()
+    steps = {s.get("name"): s for s in jobs["console-p0-gate"]["steps"]}
+    traced = [t for t in _run_tokens(jobs, TRACED_STEP) if t.startswith("Tests/")]
+    node = traced[0]
+    path = node.split("::", 1)[0]
+    home = steps[SPLIT_HOMES[path]]
+    if damage == "undeselected":  # it would run in both profiles
+        home["run"] = home["run"].replace(f"--deselect={node} ", "")
+    elif damage == "orphan-deselect":  # it would run in neither
+        steps[TRACED_STEP]["run"] = steps[TRACED_STEP]["run"].replace(f"{node} ", "")
+    elif damage == "foreign":
+        steps[TRACED_STEP]["run"] += " Tests/Chat/test_console_trace_row_sources.py::test_x"
+    elif damage == "prefix":
+        sources[path] += f"\n\ndef {node.split('::', 1)[1]}_more():\n    pass\n"
+    else:
+        sources[path] = sources[path].replace(f"def {node.split('::', 1)[1]}(", "def renamed(")
+    assert _split_problems(jobs, sources)

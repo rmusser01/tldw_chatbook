@@ -634,7 +634,10 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
 
     def lane_reason(path: str) -> str | None:
         """Why the light job cannot run this test file as the PR lanes do, or None."""
-        if _names(path, deselected):
+        # TASK-43740: a node deselected in one step and run by another (the
+        # Console P0 gate's traced profile) still runs in a lane, so only a
+        # deselect no lane runs keeps the file from the light job.
+        if _names(path, deselected) - step_set:
             return f"Test file a PR lane runs with deselected nodes: {path}"
         if not _names(path, step_set) and _names(path, other):
             return f"Test file only push or nightly jobs run: {path}"

@@ -739,6 +739,7 @@ def test_every_pr_lane_pytest_step_has_disjoint_targets():
         "plugins-recovery-ui: Run managed native hook and MCP event suites",
         "console-p0-gate: Run the sandboxed Console P0 regression tests",
         "console-p0-gate: Run the restore Console P0 regression tests",
+        "console-p0-gate: Run the traced Console P0 regression tests",
         "console-p0-gate: Run the admission-sensitive Console P0 regression tests",
         "console-p0-gate: Run the admission-sensitive 2 Console P0 regression tests",
         "dreams-boundary: Run Dreams and Guardian boundary contracts",

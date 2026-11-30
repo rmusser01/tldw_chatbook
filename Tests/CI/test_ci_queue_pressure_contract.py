@@ -2067,10 +2067,12 @@ def test_console_p0_gate_runs_four_serial_minimal_python_312_profiles() -> None:
     # admission-sensitive 2.
     # TASK-34986 moved PR2921's two Dreams/Guardian steps to dreams-boundary
     # (with them this job measured max 18.7 min of 20 over 76 PR runs).
-    assert len(p0["steps"]) == 7
-    assert [step.get("name") for step in p0["steps"][-4:]] == [
+    # TASK-43740: the traced profile's step follows the restore one.
+    assert len(p0["steps"]) == 8
+    assert [step.get("name") for step in p0["steps"][-5:]] == [
         "Run the sandboxed Console P0 regression tests",
         "Run the restore Console P0 regression tests",
+        "Run the traced Console P0 regression tests",
         "Run the admission-sensitive Console P0 regression tests",
         "Run the admission-sensitive 2 Console P0 regression tests",
     ]
@@ -2080,6 +2082,7 @@ def test_console_p0_gate_runs_four_serial_minimal_python_312_profiles() -> None:
             "profile": [
                 "sandboxed",
                 "restore",
+                "traced",
                 "admission-sensitive",
                 "admission-sensitive 2",
             ]

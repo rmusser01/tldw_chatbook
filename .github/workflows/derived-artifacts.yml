@@ -1379,6 +1379,10 @@ jobs:
     # 1.40-1.46x that run (about 15 and 17-18 min a job); 45455465752 took
     # about 1.7x. One more runner per PR, about 1.5 more runner-minutes of
     # setup and collection.
+    # TASK-43740 (owner decision 2026-11-30, "Add one P0 profile"): a fifth
+    # profile, "traced", takes named test functions of the two large
+    # bootstrap_profile files from the sandboxed and restore profiles (see its
+    # step). One more runner on each nightly and each PR into main.
     name: Console P0 regression gate (${{ matrix.profile }})
     if: needs.preflight.outputs.full == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
@@ -1386,7 +1390,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [sandboxed, restore, admission-sensitive, admission-sensitive 2]
+        profile: [sandboxed, restore, traced, admission-sensitive, admission-sensitive 2]
 
     steps:
       - uses: actions/checkout@v4
@@ -1444,6 +1448,8 @@ jobs:
       # TASK-33621.173 (round 30): the mix-in binding node and the three durable
       # reconstructability nodes left this step; their whole files run in
       # dreams-boundary's admission-sensitive step.
+      # TASK-43740 (round 30): five of the trace-recovery file's test functions
+      # run in the traced profile below and are deselected here.
       - name: Run the sandboxed Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'sandboxed' }}
         run: |
@@ -1480,6 +1486,11 @@ jobs:
             Tests/Dreams/test_query_synthesis.py \
             Tests/Chat/test_console_trace_chained_replacement.py \
             Tests/UI/test_console_trace_recovery_after_provider_error.py \
+            --deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_anyway_is_disabled_when_the_send_changed_its_rows \
+            --deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_response_resumes_the_request_the_app_still_holds \
+            --deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_recovered_retry_keeps_regenerate_and_the_next_turn_captured \
+            --deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_replay_that_was_not_sent_changes_no_hook_row_and_no_choice \
+            --deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_retry_may_drop_rows_of_turns_off_its_branch \
             --timeout=180 \
             --tb=short
 
@@ -1509,6 +1520,8 @@ jobs:
       # (destination_alias), red the same way on dev c1eb4691ab in that
       # container and green in CI's restore job. At 1.40-1.46x, 21-22 min plus
       # setup of 35.
+      # TASK-43740 (round 30): seven of the traced actions file's test
+      # functions run in the traced profile below and are deselected here.
       - name: Run the restore Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'restore' }}
         run: |
@@ -1518,6 +1531,50 @@ jobs:
             "Tests/Backup_Recovery/test_response_rules_restore.py::test_restricted_historical_restore_migrates_only_disposable_copy[76]" \
             Tests/Backup_Recovery/test_registered_root_removed.py \
             Tests/Chat/test_console_trace_action_calls.py \
+            --deselect=Tests/Chat/test_console_trace_action_calls.py::test_an_action_is_traced_and_so_is_the_next_message \
+            --deselect=Tests/Chat/test_console_trace_action_calls.py::test_an_action_on_the_turn_after_a_skipped_failed_reply \
+            --deselect=Tests/Chat/test_console_trace_action_calls.py::test_after_a_failed_action_the_next_message_is_sent \
+            --deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_refused_action_leaves_the_chat_as_it_was \
+            --deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_keeps_the_next_messages_captured \
+            --deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_refused_unless_every_earlier_call_failed \
+            --deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it \
+            --timeout=180 \
+            --tb=short
+
+      # TASK-43740 (round 30, owner decision 2026-11-30 "Add one P0 profile"):
+      # since #3717 and #3844 the sandboxed and restore profiles each hold one
+      # large bootstrap_profile file, the mounted trace-recovery file (747-1135
+      # s a run in CI) and the traced actions file (1057-1671 s), and over the
+      # eight runs of each since then they took 19.7-28.3 and 20.0-31.9 of 35
+      # min. This profile runs a named set of each file's test functions; their
+      # home step runs the file whole with exactly that set deselected, so a new
+      # test function lands there with no lane edit, and
+      # Tests/CI/test_console_p0_regression_gate.py pins that every test of the
+      # two files runs in exactly one profile (and that no deselected name is a
+      # prefix of another function, since --deselect matches a prefix). Sized
+      # from per-function times measured serially with these flags at load
+      # 13-17 (trace-recovery 826.3 s, traced actions 1341.4 s), scaled to each
+      # file's slowest CI run (x1.374 and x1.246): at that runner speed this
+      # profile is about 1.5 + 7.9 + 12.4 = 21.8 min, sandboxed about
+      # 1.6 + 7.3 (its other targets, slowest run) + 11.1 = 20.0 and restore
+      # about 1.0 + 3.0 + 15.5 = 19.5. All bootstrap_profile, so no order rule
+      # changes; the home steps keep their files last.
+      - name: Run the traced Console P0 regression tests
+        if: ${{ !cancelled() && matrix.profile == 'traced' }}
+        run: |
+          pytest \
+            Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_anyway_is_disabled_when_the_send_changed_its_rows \
+            Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_response_resumes_the_request_the_app_still_holds \
+            Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_recovered_retry_keeps_regenerate_and_the_next_turn_captured \
+            Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_replay_that_was_not_sent_changes_no_hook_row_and_no_choice \
+            Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_retry_may_drop_rows_of_turns_off_its_branch \
+            Tests/Chat/test_console_trace_action_calls.py::test_an_action_is_traced_and_so_is_the_next_message \
+            Tests/Chat/test_console_trace_action_calls.py::test_an_action_on_the_turn_after_a_skipped_failed_reply \
+            Tests/Chat/test_console_trace_action_calls.py::test_after_a_failed_action_the_next_message_is_sent \
+            Tests/Chat/test_console_trace_action_calls.py::test_a_refused_action_leaves_the_chat_as_it_was \
+            Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_keeps_the_next_messages_captured \
+            Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_refused_unless_every_earlier_call_failed \
+            Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it \
             --timeout=180 \
             --tb=short
 

@@ -42,6 +42,8 @@ SELECTION = {
     # TASK-42533 (round 26): the admission-sensitive step's tail runs in its
     # own profile; it carries no response-rule target, only inherited ones.
     "admission-sensitive 2": [],
+    # TASK-43740 (round 30): likewise the traced profile.
+    "traced": [],
 }
 INHERITED = {
     "Run the restore Console P0 regression tests": [
@@ -52,6 +54,33 @@ INHERITED = {
         # TASK-42560 (round 27): the traced actions file (bootstrap_profile),
         # last, after the sandboxed targets, on the same headroom.
         "Tests/Chat/test_console_trace_action_calls.py",
+        # TASK-43740: its functions the traced profile runs.
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_an_action_is_traced_and_so_is_the_next_message",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_an_action_on_the_turn_after_a_skipped_failed_reply",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_after_a_failed_action_the_next_message_is_sent",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_refused_action_leaves_the_chat_as_it_was",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_keeps_the_next_messages_captured",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_refused_unless_every_earlier_call_failed",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it",
+        "--timeout=180",
+        "--tb=short",
+    ],
+    # TASK-43740 (round 30): the fifth profile, exactly the functions the two
+    # home steps above deselect.
+    "Run the traced Console P0 regression tests": [
+        "pytest",
+        "Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_anyway_is_disabled_when_the_send_changed_its_rows",
+        "Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_response_resumes_the_request_the_app_still_holds",
+        "Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_recovered_retry_keeps_regenerate_and_the_next_turn_captured",
+        "Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_replay_that_was_not_sent_changes_no_hook_row_and_no_choice",
+        "Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_retry_may_drop_rows_of_turns_off_its_branch",
+        "Tests/Chat/test_console_trace_action_calls.py::test_an_action_is_traced_and_so_is_the_next_message",
+        "Tests/Chat/test_console_trace_action_calls.py::test_an_action_on_the_turn_after_a_skipped_failed_reply",
+        "Tests/Chat/test_console_trace_action_calls.py::test_after_a_failed_action_the_next_message_is_sent",
+        "Tests/Chat/test_console_trace_action_calls.py::test_a_refused_action_leaves_the_chat_as_it_was",
+        "Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_keeps_the_next_messages_captured",
+        "Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_refused_unless_every_earlier_call_failed",
+        "Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it",
         "--timeout=180",
         "--tb=short",
     ],
@@ -89,6 +118,12 @@ INHERITED = {
         # durable node sets run with their whole files in dreams-boundary
         # (TASK-33621.173, round 30).
         "Tests/UI/test_console_trace_recovery_after_provider_error.py",
+        # TASK-43740: its functions the traced profile runs.
+        "--deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_anyway_is_disabled_when_the_send_changed_its_rows",
+        "--deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_response_resumes_the_request_the_app_still_holds",
+        "--deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_recovered_retry_keeps_regenerate_and_the_next_turn_captured",
+        "--deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_replay_that_was_not_sent_changes_no_hook_row_and_no_choice",
+        "--deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_retry_may_drop_rows_of_turns_off_its_branch",
         "--timeout=180",
         "--tb=short",
     ],
@@ -252,6 +287,7 @@ STEP_JOBS = {
     "Run the sandboxed Console P0 regression tests": "console-p0-gate",
     "Run the admission-sensitive Console P0 regression tests": "console-p0-gate",
     "Run the admission-sensitive 2 Console P0 regression tests": "console-p0-gate",
+    "Run the traced Console P0 regression tests": "console-p0-gate",
     "Run Dreams and Guardian boundary contracts": "dreams-boundary",
     "Run Dreams admission-sensitive contracts": "dreams-boundary",
 }
@@ -263,7 +299,7 @@ def validate(document):
     for job_name in sorted(set(STEP_JOBS.values())):
         job = jobs[job_name]
         assert job["timeout-minutes"] == 35
-        assert len(job["steps"]) == (7 if job_name == "console-p0-gate" else 5)
+        assert len(job["steps"]) == (8 if job_name == "console-p0-gate" else 5)
         assert (
             job["if"]
             == "needs.preflight.outputs.full == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))"
@@ -296,6 +332,12 @@ def validate(document):
             "--deselect",
             "--collect-only",
         }.intersection(tokens)
+        # TASK-43740: a deselect may only hand a node to the traced profile.
+        traced = commands.get("Run the traced Console P0 regression tests")
+        moved = set(shlex.split(traced["run"].replace("\\\n", " "))) if traced else set()
+        for token in tokens:
+            if token.startswith("--deselect="):
+                assert token.split("=", 1)[1] in moved, token
 
 
 def test_rule_critical_targets_execute_without_altering_inherited_processes():

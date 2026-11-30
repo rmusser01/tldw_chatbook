@@ -104,6 +104,7 @@ def test_p0_profiles_each_run_once_without_fail_fast(workflows):
             "profile": [
                 "sandboxed",
                 "restore",
+                "traced",
                 "admission-sensitive",
                 "admission-sensitive 2",
             ]
@@ -123,7 +124,7 @@ def test_p0_profiles_each_run_once_without_fail_fast(workflows):
         ]
         assert len(selected) == 1
         assert selected[0]["name"] == f"Run the {profile} Console P0 regression tests"
-    assert len(tests) == 4
+    assert len(tests) == 5  # TASK-43740: the traced profile
     assert p0["timeout-minutes"] == 35
     assert jobs["dreams-boundary"]["timeout-minutes"] == 35
     assert {"console-p0-gate", "dreams-boundary"} <= set(

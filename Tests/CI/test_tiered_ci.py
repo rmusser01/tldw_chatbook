@@ -2116,6 +2116,21 @@ def _lane_workflow(root, lanes, other=""):
     path.write_text(body)
 
 
+def test_a_file_split_by_a_deselect_another_step_runs_is_run_whole(tmp_path):
+    """TASK-43740: one step runs a file with nodes deselected and another runs
+    exactly those nodes, so every test is on a lane and the light job runs the
+    file whole. A deselected node no lane runs still keeps the file out."""
+    split = "Tests/Chat/test_split_p0.py"
+    root = _tree(tmp_path, [split])
+    home = f"pytest {split} --deselect={split}::test_b"
+    _lane_workflow(root, {"console-p0-gate": [home, f"pytest {split}::test_b"]})
+    assert split in policy.select_changes([("M", split)], root)["targets"]
+    _lane_workflow(root, {"console-p0-gate": [home]})
+    plan = policy.select_changes([("M", split)], root)
+    _noted(plan, f"Test file a PR lane runs with deselected nodes: {split}")
+    assert split not in plan["targets"]
+
+
 def test_a_file_the_lanes_run_only_by_node_runs_those_nodes(tmp_path):
     """Review N2: never run whole a file no PR lane runs whole; run its lane nodes."""
     root = _tree(tmp_path, ["Tests/UI/test_nodes.py", "Tests/UI/test_whole.py"])
