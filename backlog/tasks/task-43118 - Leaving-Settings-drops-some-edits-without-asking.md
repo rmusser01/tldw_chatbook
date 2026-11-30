@@ -43,7 +43,7 @@ Quitting or switching category drops edits that no draft holds without asking: t
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Leaving Settings now asks before it drops an edit no draft holds.
+Leaving Settings now asks before it drops the five edits the owner named (below). Other fields held only by their pane are still dropped without asking; they are listed under Proposed follow-ups for an owner decision.
 
 **The owner's decision (AC#1).** Asked "should quitting or leaving a Settings category ask before dropping these edits? They are the Dreams model, an agent definition, workspace forms, Exchange capture, and a colour the Theme editor refuses", the owner answered "2 yes" (2 is that question's number), on 2026-11-30. So both quitting and a category switch ask, for exactly those edits.
 
