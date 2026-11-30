@@ -26,6 +26,7 @@ from textual.widget import Widget
 from textual.widgets import (
     Checkbox,
     Input,
+    OptionList,
     RadioButton,
     Select,
     SelectionList,
@@ -477,9 +478,11 @@ def _refuse_unsettled(screen: SettingsScreen) -> None:
     ):
         raise TypeError("a settings save is in flight")
     stack = list(screen.app.screen_stack)
-    for dialog in stack[stack.index(screen) + 1 :][:1]:
+    for dialog in stack[stack.index(screen) + 1 :]:
+        if not isinstance(dialog, ModalScreen):
+            break  # a screen of its own, e.g. Backup & Restore
         # Its text is its own: a name, a rule or a prompt not saved yet.
-        if isinstance(dialog, ModalScreen) and any(dialog.query("*").results(EDITABLE)):
+        if any(dialog.query("*").results(EDITABLE)):
             raise TypeError("a dialog with fields is open over settings")
 
 
@@ -491,7 +494,8 @@ def _delivered(control: Widget, screen: SettingsScreen) -> bool:
     """Whether every message this control posted has reached its handler.
 
     A control posts Changed on its own queue, and the message bubbles through
-    each ancestor's to the screen. ``_pending_message`` is Textual's one-message
+    each ancestor's to the screen. A Select's list is an OptionList of its own,
+    asked like any control. ``_pending_message`` is Textual's one-message
     look-ahead, which ``message_queue_size`` does not count.
     """
     for node in control.ancestors_with_self:
@@ -526,10 +530,12 @@ def _pane_dirty(screen: SettingsScreen, pane: Pane) -> bool:
         dirty = pane.check(screen) or dirty
     if dirty:
         return True
-    for control in screen.query("*").results(EDITABLE):
-        if _matches(control, _SCREEN_VIEW + pane.view):
+    for control in screen.query("*").results((*EDITABLE, OptionList)):
+        if not isinstance(control, EDITABLE):
+            pass  # no value of its own, but a pick on it is an edit on its way
+        elif _matches(control, _SCREEN_VIEW + pane.view):
             continue
-        if _matches(control, pane.form):
+        elif _matches(control, pane.form):
             if _form_changed(control):
                 return True
         elif not (control in owned or _matches(control, pane.staged)):

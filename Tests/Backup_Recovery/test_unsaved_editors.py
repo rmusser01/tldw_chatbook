@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+from textual import events
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Checkbox, Input, Static, TextArea
 
@@ -1499,6 +1500,50 @@ async def test_a_dialog_with_fields_over_settings_is_unknown(request):
             await host.push_screen(above)
             assert _checked(screen) == answer, above
             await host.pop_screen()
+        # Every dialog over Settings counts, not only the first.
+        await host.push_screen(Question())
+        await host.push_screen(NameDialog())
+        assert _checked(screen) == _UNKNOWN
+        await host.pop_screen()
+        await host.pop_screen()
+        # Past a screen of its own, a dialog is that screen's.
+        await host.push_screen(Screen())
+        await host.push_screen(NameDialog())
+        assert _checked(screen) == ()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_pick_on_a_list_is_unknown_until_it_is_delivered(request):
+    """A Select's list and an OptionList that chooses hold the pick on a queue
+    no control's own value or ancestors show."""
+    from textual.widgets import OptionList, Select
+    from textual.widgets._select import SelectOverlay
+
+    host = _settings_host()
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "appearance")
+        density = screen.query_one("#settings-appearance-density", Select)
+        shown = density.value
+        assert _checked(screen) == ()
+        overlay = density.query_one(SelectOverlay)
+        pick = next(
+            i for i, (_, v) in enumerate(density._options) if v not in (shown, Select.NULL)
+        )
+        overlay.post_message(overlay.UpdateSelection(pick))
+        assert density.value == shown
+        assert _checked(screen) == _UNKNOWN
+        assert await _reads(pilot, screen, _UNSAVED)
+        density.value = shown
+        assert await _reads(pilot, screen, ())
+
+        await _open_category(pilot, "providers-models")
+        for name in ("settings-provider-picker", "model-search-picker-results"):
+            listed = screen.query_one(f"#{name}", OptionList)
+            listed.post_message(events.Key("x", "x"))
+            assert _checked(screen) == _UNKNOWN, name
+            assert await _reads(pilot, screen, ())
 
 
 @pytest.mark.asyncio
