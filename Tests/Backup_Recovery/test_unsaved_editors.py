@@ -1637,7 +1637,7 @@ async def test_a_saved_dreams_region_shows_what_was_stored(request):
             await _settle(pilot)
             assert screen._settings_dreams_result == "Region saved.", typed
             assert region.value == stored, typed
-            assert _checked(screen) == (), typed
+            assert await _reads(pilot, screen, ()), typed
         # Enter on a stored region typed another way changes nothing on disk.
         region.value = "Lon\u00addon"
         await pilot.pause()
@@ -1645,7 +1645,7 @@ async def test_a_saved_dreams_region_shows_what_was_stored(request):
         await pilot.pause()
         await _settle(pilot)
         assert region.value == "London"
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
 
 
 @pytest.mark.asyncio
@@ -1661,17 +1661,17 @@ async def test_console_capture_choices_count_until_applied(request):
         box = screen.query_one("#settings-console-trace-pii-redaction", Checkbox)
         box.value = not box.value
         await pilot.pause()
-        assert _checked(screen) == _UNSAVED
+        assert await _reads(pilot, screen, _UNSAVED)
         box.value = not box.value
         await pilot.pause()
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
         box.value = not box.value
         await pilot.pause()
         screen.query_one("#settings-console-exchange-capture-apply", Button).press()
         await pilot.pause()
         await _settle(pilot)
         assert screen._console_capture_policy.pii_redaction_enabled is box.value
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
 
 
 @pytest.mark.asyncio
@@ -1698,17 +1698,17 @@ async def test_ticked_models_count_until_added_shown_or_not(request, monkeypatch
         )
         screen._refresh_model_discovery_widgets()
         await pilot.pause()
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
         screen.query_one("#settings-discovered-models-list", SelectionList).select(
             "m-one"
         )
         await pilot.pause()
         assert screen._model_discovery_selected_model_ids == {"m-one"}
-        assert _checked(screen) == _UNSAVED
+        assert await _reads(pilot, screen, _UNSAVED)
         await _open_category(pilot, "about")
-        assert _checked(screen) == _UNSAVED
+        assert await _reads(pilot, screen, _UNSAVED)
         await _open_category(pilot, "providers-models")
-        assert _checked(screen) == _UNSAVED
+        assert await _reads(pilot, screen, _UNSAVED)
 
         monkeypatch.setattr(
             model_discovery_persistence,
@@ -1724,9 +1724,9 @@ async def test_ticked_models_count_until_added_shown_or_not(request, monkeypatch
         await _settle(pilot)
         assert screen._model_discovery_status.startswith("Added m-one")
         assert screen._model_discovery_selected_model_ids == {"m-one"}  # still ticked
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
         await _open_category(pilot, "about")
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
 
 
 @pytest.mark.asyncio
@@ -1763,7 +1763,7 @@ async def test_mcp_advanced_payload_counts_only_once_edited(request):
             Service(), [("Overview", "overview"), ("Inventory", "inventory")]
         )
         await _settle(pilot)
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
         payload = screen.query_one("#mcp-adv-payload", TextArea)
         for control, value, shown in (
             ("section", "inventory", "first"),
@@ -1773,16 +1773,16 @@ async def test_mcp_advanced_payload_counts_only_once_edited(request):
             await pilot.pause()
             await _settle(pilot)
             assert payload.text == '{"a": "%s"}' % shown
-            assert _checked(screen) == (), control
+            assert await _reads(pilot, screen, ()), control
         payload.text = '{"a": "mine"}'
         assert _checked(screen) == _UNSAVED
         await pilot.pause()
-        assert _checked(screen) == _UNSAVED
+        assert await _reads(pilot, screen, _UNSAVED)
         screen.query_one("#mcp-adv-section-select", Select).value = "overview"
         await pilot.pause()
         await _settle(pilot)
         assert payload.text == "{}"
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
 
 
 @pytest.mark.asyncio
@@ -1811,17 +1811,17 @@ async def test_a_dreams_provider_whose_save_failed_is_unsaved(request, monkeypat
         await pilot.pause()
         await _settle(pilot)
         assert "Provider was not changed" in screen._settings_dreams_result
-        assert _checked(screen) == _UNSAVED
+        assert await _reads(pilot, screen, _UNSAVED)
         provider.value = opened
         await pilot.pause()
         await _settle(pilot)
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
         applied = True
         provider.value = second
         await pilot.pause()
         await _settle(pilot)
         assert screen._settings_dreams_result == f"Provider saved: {second}."
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
 
 
 @pytest.mark.asyncio
@@ -1876,17 +1876,17 @@ async def test_an_agent_authority_whose_save_failed_is_unsaved(request):
     async with host.run_test(size=(160, 50)) as pilot:
         screen = await _open_settings(host, pilot)
         await _open_category(pilot, "personal-context")
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
         authority = screen.query_one("#personal-context-authority-0", Select)
         saved = authority.value
         authority.value = _other_value(authority)
         await pilot.pause()
         await _settle(pilot)
         assert authority.is_attached and authority.value != saved
-        assert _checked(screen) == _UNSAVED
+        assert await _reads(pilot, screen, _UNSAVED)
         authority.value = saved
         await pilot.pause()
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
 
 
 @pytest.mark.asyncio
