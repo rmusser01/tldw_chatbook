@@ -6,7 +6,7 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-09-09 18:16'
-updated_date: '2026-11-24 07:16'
+updated_date: '2026-11-30T16:25:57Z'
 labels:
   - library
   - notes
@@ -28,14 +28,14 @@ Reproduction: each named test fails at the specific assertion cited in its AC on
 <!-- AC:BEGIN -->
 - [x] #1 Filtering Database Notes to zero matches shows the #library-notes-empty state (test_library_shell.py::test_library_shell_notes_filtered_empty_keeps_clear_and_source_truth); typing a filter value and pressing Enter (with matches) shows #library-notes-filter-clear (test_library_notes_reader.py::test_database_notes_capability_inventory_and_modes)
 - [x] #2 Filtering narrows the rendered tree rows to matches only, excluding non-matching notes (test_library_shell.py::test_library_shell_filtered_delete_refreshes_list_without_ghost)
-- [ ] #3 Saving an in-canvas edit refreshes that note's displayed relative age in the tree (test_library_shell.py::test_library_shell_note_save_then_back_refreshes_list_title_and_age)
+- [x] #3 Saving an in-canvas edit refreshes that note's displayed relative age in the tree (test_library_shell.py::test_library_shell_note_save_then_back_refreshes_list_title_and_age)
 - [x] #4 Switching between Library notes and Folder files through the visible source strip or the two-step Escape preserves each workspace's editor, focus, scroll and browse state across compact and wide layouts, and resets only the transient work session.
 - [x] #5 Bulk/select mode's #library-note-bulk-status banner displays when expected (test_library_notes_reader.py::test_bulk_mode_keeps_last_note_as_labelled_read_only_preview)
 - [x] #6 Pressing Back while a note's detail/keywords load is still gated/pending discards the pending load and returns to list (screen._notes_state.view == "list", _library_note_session.snapshot is None) -- currently the view stays on "editor" with a live snapshot (test_library_shell.py::test_library_note_coordinator_pending_detail_keeps_back_action and ::test_library_note_coordinator_pending_load_keeps_back_and_discards_late_reply)
 - [x] #7 A pre-existing Database note emptied to blank content still saves through the real DB (test_library_shell.py::test_library_shell_pre_existing_note_emptied_out_still_saves_in_real_db passes)
 - [x] #8 A blank-title save round trip agrees with the row it came from (test_library_shell.py::test_library_shell_blank_title_save_round_trip_agrees_with_the_row passes)
 - [x] #9 Entering the Notes list focuses its first row and Up/Down move that focus (test_library_shell.py::test_library_notes_list_focuses_first_row_and_arrow_keys_move_it passes)
-- [ ] #10 Re-selecting the already-selected Notes rail row does not re-kick the folder tree's async reload and strand a row press issued right after it (double-click the rail row, then click a note -- nothing happens today; the tests worked around it by dropping their redundant browse-notes press)
+- [x] #10 Re-selecting the already-selected Notes rail row does not re-kick the folder tree's async reload and strand a row press issued right after it (double-click the rail row, then click a note -- nothing happens today; the tests worked around it by dropping their redundant browse-notes press)
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -58,6 +58,16 @@ Review follow-up for AC #4: exercise settled source-control focus, the
 independent Items pane beside an open editor, and user input during a pending
 restore. Reuse the existing Notes focus and restore contracts. The ADR decision
 above applies.
+
+**AC #3 and #10 follow-up**
+
+ADR required: no
+ADR path: existing [ADR-293](../decisions/293-portable-database-note-session-coordinator.md), [ADR-086](../decisions/086-library-adaptive-reader-shell.md) and [ADR-296](../decisions/296-file-notes-disk-authority.md)
+Reason: The existing save receipt supplies the age, and the retained Notes reader owns the active list.
+
+1. Gate the Back refetch in the saved-age journey. Check the first visible age after a rename in browse and a body save in an active filter. Follow TASK-32503 for the save timestamp and restore the regression to the dev push shard.
+2. Settle a real Notes Navigator, reselect Notes from the rail and open the same visible note while any unexpected replacement page is held. Keep the active list available to the next click. Verify compact entry, editor exit and Folder Files still follow their existing transitions.
+3. Run the affected Notes tests and task, architecture and CI-selection guards. Record the evidence against both open criteria.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -213,4 +223,8 @@ readiness deadline and round-trip assertions.
 The required smoke run on `7d79908e03` also caught the census floor still
 at 2,988 after the ten source-return cases were added. The floor is now
 the measured 2,998 entries, so removing an older entry fails the guard.
+
+**AC #3 and #10 follow-up.** TASK-32503 updates the saved timestamp in cached filtered placements before the Back refetch finishes. The ordinary browse projection already passed the held-refetch check. Reselecting an already visible Database Notes Navigator now preserves the mounted list. Holding the real placement read reproduced the old path removing the clicked note's row. The same pointer sequence opens the intended note with the fix. Compact entry, editor and Create exits, and both Notes authorities passed their existing mounted checks.
+
+Verification on dev `702260c9c3` plus the follow-up passed 25 mounted cases, a fresh 3-case regression repeat, and 249 Notes contracts and architecture checks. The unchanged SQLite fixture required the repository's bootstrap profile after its ordinary run refused the config source. Ruff's CI gate, affected format ranges, both file-size ratchets, and the existing dev-push shard selection passed. ADR-293, ADR-086 and ADR-296 govern the changes. The publication review and hosted checks are pending.
 <!-- SECTION:NOTES:END -->
