@@ -683,6 +683,9 @@ ARCHITECTURE_GUARD_TARGETS = (
     # TASK-42147: the timer-path `.update(` census, red on dev in no PR lane
     # (pure AST, sandboxed, so before the ChaChaNotesDB and Tests/DB files below).
     "Tests/Architecture/test_timer_path_static_update_inventory.py",
+    # TASK-42654: the real-profile guard file, before the bootstrap block (its
+    # one bootstrap_profile node is its second-last test); needs pytest-xdist.
+    "Tests/test_real_profile_guard.py",
     # TASK-41653 / TASK-41655 (2026-11-19): the ChaChaNotes historical bootstrap
     # sweep (versions 4..86) and the trigger census, on no lane before (102
     # tests, 99 s serially). Tests/conftest.py keeps the bootstrap profile for
@@ -2496,9 +2499,14 @@ def test_architecture_guards_lane_is_one_serial_minimal_python_312_job() -> None
     )
     assert setup["with"]["python-version"] == "3.12"
     install = _named_step(job, "Install fast-lane dependencies")["run"]
-    assert shlex.split(install) == shlex.split(
-        _named_step(workflow["jobs"]["pr-fast-lane"], "Install fast-lane dependencies")["run"]
-    )
+    # TASK-42654: plus pytest-xdist, for the real-profile guard file's child
+    # sessions; the step itself runs serially (no -n).
+    assert shlex.split(install) == [
+        *shlex.split(
+            _named_step(workflow["jobs"]["pr-fast-lane"], "Install fast-lane dependencies")["run"]
+        ),
+        "pytest-xdist",
+    ]
     step = _named_step(job, "Run Architecture guard contracts")
     assert "if" not in step
     assert tuple(shlex.split(step["run"].replace("\\\n", " "), comments=True)) == (

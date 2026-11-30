@@ -34,6 +34,34 @@ def _about(root: Path, refusal: str) -> bool:
     return f"{root}{os.sep}" in refusal or f"{root}'" in refusal
 
 
+def _private_dirs(base: Path, *parts: str) -> Path:
+    """Create ``base/parts...`` one level at a time, each directory at 0o700.
+
+    TASK-42654: ``mkdir(parents=True, mode=...)`` gives the mode to the leaf
+    only, so under umask 0002 (Ubuntu's default) the parents came out 0775 and
+    the app's private-path walk refused them (``shared_writable_parent``).
+    """
+    path = base
+    for part in parts:
+        path = path / part
+        path.mkdir(mode=0o700, exist_ok=True)
+    return path
+
+
+def _fake_profile_dirs(tmp_path: Path) -> Path:
+    """The stand-in profile root and its ``sub/``, every level private."""
+    root = _private_dirs(tmp_path, "home", ".config", "tldw_cli")
+    _private_dirs(root, "sub")
+    return root
+
+
+def _session_dirs(tmp_path: Path) -> tuple[Path, Path]:
+    """The xdist child session's project (with ``ui/``) and its config sandbox."""
+    child = _private_dirs(tmp_path, "child")
+    _private_dirs(child, "ui")
+    return child, _private_dirs(tmp_path, "sandbox")
+
+
 @pytest.fixture
 def fake_profile(tmp_path, monkeypatch):
     """Point the guard at a temporary stand-in for ``~/.config/tldw_cli``.
@@ -49,8 +77,7 @@ def fake_profile(tmp_path, monkeypatch):
     Yields:
         The stand-in profile root, the only path the guard protects meanwhile.
     """
-    root = tmp_path / "home" / ".config" / "tldw_cli"
-    (root / "sub").mkdir(parents=True)
+    root = _fake_profile_dirs(tmp_path)
     (root / "existing.txt").write_text("keep")
     (root / "ui_state.toml").write_text(OWNER_STATE)
     monkeypatch.setattr(guard, "_roots", (guard._norm(str(root)),))
@@ -722,8 +749,7 @@ def test_an_xdist_workers_session_end_refusal_fails_the_run(
     ``--confcutdir=Tests/UI``. The refusal must be reported exactly once,
     and a refusal after the session-end check is still reported at exit.
     """
-    child = tmp_path / "child"
-    (child / "ui").mkdir(parents=True)
+    child, sandbox = _session_dirs(tmp_path)
     (child / "pytest.ini").write_text("[pytest]\n")
     if "Tests.conftest" in layout:
         (child / "conftest.py").write_text(_CHILD_HOOKS.format(module="Tests.conftest"))
@@ -738,10 +764,9 @@ def test_an_xdist_workers_session_end_refusal_fails_the_run(
     (child / "ui" / "test_late.py").write_text(
         "def test_ok(late_session_writer):\n    pass\n"
     )
-    (tmp_path / "sandbox").mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
     env.pop("TLDW_TEST_CONFIG_ROOT_OWNER", None)
-    env["TLDW_TEST_CONFIG_ROOT"] = str(tmp_path / "sandbox")
+    env["TLDW_TEST_CONFIG_ROOT"] = str(sandbox)
     env["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
     env["PYTHONPATH"] = os.pathsep.join(
         filter(None, (str(REPO_ROOT), os.environ.get("PYTHONPATH")))
@@ -755,6 +780,8 @@ def test_an_xdist_workers_session_end_refusal_fails_the_run(
         f"--basetemp={tmp_path / 'basetemp'}",
         "ui/test_late.py",
     ]
+    # TASK-42654: the session runs under Ubuntu's default umask on every
+    # machine, so the conftests' own sandbox directories must be private too.
     result = subprocess.run(
         [sys.executable, "-m", "pytest", *pytest_args],
         cwd=child,
@@ -763,6 +790,7 @@ def test_an_xdist_workers_session_end_refusal_fails_the_run(
         text=True,
         timeout=180,
         check=False,
+        umask=0o002,
     )
     output = result.stdout + result.stderr
     assert result.returncode == 1, output
@@ -776,6 +804,28 @@ def test_an_xdist_workers_session_end_refusal_fails_the_run(
         "sub",
         "ui_state.toml",
     ]
+
+
+def test_the_guard_tests_directories_stay_private_under_a_shared_umask(tmp_path):
+    """TASK-42654: under umask 0002 the fixture's and the xdist test's own
+    directories must still be private, or the app refuses them before the
+    guard is ever exercised. The umask is set around the setup only."""
+    previous = os.umask(0o002)
+    try:
+        root = _fake_profile_dirs(tmp_path)
+        child, sandbox = _session_dirs(tmp_path)
+    finally:
+        os.umask(previous)
+    assert root == tmp_path / "home" / ".config" / "tldw_cli"
+    assert (child, sandbox) == (tmp_path / "child", tmp_path / "sandbox")
+    made = [root.parent.parent, root.parent, root, root / "sub", child, child / "ui"]
+    made.append(sandbox)
+    shared = {
+        str(p.relative_to(tmp_path)): oct(p.stat().st_mode & 0o777)
+        for p in made
+        if p.stat().st_mode & 0o022
+    }
+    assert shared == {}
 
 
 @pytest.mark.bootstrap_profile
