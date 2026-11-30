@@ -1155,7 +1155,10 @@ async def test_rag_mode_prefers_existing_app_rag_service(monkeypatch):
 # Race (task-249): two Library rag queries racing first-time initialization
 # must construct exactly one shared service. Uses the REAL
 # get_shared_rag_service (its process-wide lock is the guarantee) with a
-# slow, counting create_rag_service fake underneath.
+# slow, counting create_rag_service fake underneath. It reads the config, so it
+# keeps the collection-time profile (bootstrap_profile): under the per-test
+# sandbox the read raises RecoveryRequired("raw_source_selection_changed").
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_concurrent_rag_queries_initialize_one_shared_service(monkeypatch):
     import threading
@@ -1436,6 +1439,8 @@ def real_notes_app(tmp_path):
 
 # End-to-end UAT reproduction: a note containing "feedback loops." must be hit
 # by the query "feedback loop" (and the singular note by the plural query).
+# real_notes_app's add_note reads the config: bootstrap_profile, as above.
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("query", ["feedback loop", "feedback loops"])
 async def test_notes_keyword_search_matches_plural_and_singular_variants(
@@ -1565,6 +1570,8 @@ def _make_real_rag_service():
     return RAGService(cfg)
 
 
+# _make_real_rag_service's RAGConfig() reads the config: bootstrap_profile, as above.
+@pytest.mark.bootstrap_profile
 @pytest.mark.integration
 @pytest.mark.skipif(not _deps_installed(), reason="embeddings_rag deps not installed")
 class TestLibraryRagAnswerRealRuntime:
