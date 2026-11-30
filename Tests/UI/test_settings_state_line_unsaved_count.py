@@ -1080,6 +1080,7 @@ async def test_a_category_or_control_without_an_answer_is_unknown(
             assert _checked(screen) == _UNKNOWN
         patched = Input(id="settings-about-nickname")
         await screen.query_one("#settings-about-card").mount(patched)
+        await pilot.pause()  # its own mount messages are not what answers
         assert _checked(screen) == _UNKNOWN
         await patched.remove()
         assert _checked(screen) == ()
@@ -1269,7 +1270,7 @@ def test_every_settings_worker_group_is_a_save_or_read_only() -> None:
 @pytest.mark.asyncio
 @private_profile_test
 async def test_drafts_of_hidden_categories_count_until_saved_or_reverted(
-    request,
+    request, monkeypatch
 ) -> None:
     """Two categories are staged; each stays unsaved from any other category,
     and only a landed Save and a confirmed Revert clear them."""
@@ -1304,6 +1305,14 @@ async def test_drafts_of_hidden_categories_count_until_saved_or_reverted(
         await _settle_settings(pilot)
         assert _checked(screen) == ()
         await _click_settings_category(pilot, "console-behavior")
+        assert _checked(screen) == ()
+        # A message the pump has taken off the queue to look at is undelivered
+        # too, and message_queue_size does not count it.
+        runs = screen.query_one("#settings-console-max-parallel-runs", Input)
+        with monkeypatch.context() as patch:
+            patch.setattr(runs, "_pending_message", Input.Changed(runs, runs.value))
+            assert runs.message_queue_size == 0
+            assert _checked(screen) == _UNKNOWN
         assert _checked(screen) == ()
 
 
