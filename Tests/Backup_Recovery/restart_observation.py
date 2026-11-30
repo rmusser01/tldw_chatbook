@@ -43,6 +43,21 @@ def wait_for_restart(receipt: Path, deadline: float) -> int | None:
         raise TimeoutError("restart_process_timeout") from error
 
 
+def _kill_tree(process):
+    """Kill a ``Popen`` child and its descendants; nothing once it has exited."""
+    if process.poll() is not None:
+        return
+    try:
+        descendants = psutil.Process(process.pid).children(recursive=True)
+    except psutil.Error:
+        descendants = []
+    for member in descendants:
+        with contextlib.suppress(psutil.Error):
+            member.kill()
+    process.kill()
+    process.wait()
+
+
 def _wait_while_busy(process, *, idle, timeout):
     """Wait until ``process`` exits; kill it and its descendants once its process
     tree has used no CPU for ``idle`` seconds (a hang), or at ``timeout``
@@ -83,13 +98,4 @@ def _wait_while_busy(process, *, idle, timeout):
             if now - still > idle or now - started > timeout:
                 raise subprocess.TimeoutExpired(process.args, round(now - started))
     finally:
-        if process.poll() is None:
-            try:
-                descendants = watched.children(recursive=True)
-            except psutil.Error:
-                descendants = []
-            for member in descendants:
-                with contextlib.suppress(psutil.Error):
-                    member.kill()
-            process.kill()
-            process.wait()
+        _kill_tree(process)

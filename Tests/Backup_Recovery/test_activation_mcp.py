@@ -1,5 +1,6 @@
 """Restored MCP definitions stay inert through native accepted execution."""
 
+import psutil
 import pytest
 
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
@@ -280,6 +281,8 @@ def test_mcp_native_accepted_lifetime(tmp_path, route):
 _TRANSPORT = (
     _APPROVED_SETUP
     + r'''
+# TASK-41030: _run stops this script by 180 s; a killed pytest cannot.
+import faulthandler; faulthandler.dump_traceback_later(240, exit=True)
 from tldw_chatbook.Backup_Recovery.admission import AdmissionTimeout
 from tldw_chatbook.MCP import client as client_module
 
@@ -291,6 +294,8 @@ def assert_held():
 
 server = """
 import json, sys, time
+import os
+owner=os.getppid()
 for line in sys.stdin:
     p=json.loads(line)
     if 'id' not in p: continue
@@ -360,7 +365,10 @@ _REQUEST_SETTLEMENT = _REQUEST_SETTLEMENT.replace(
     """elif method=='tools/call':
         from pathlib import Path
         Path(sys.argv[2]).write_text('entered')
-        while not Path(sys.argv[3]).exists(): time.sleep(.01)
+        while not Path(sys.argv[3]).exists():
+            # TASK-41030: the script that started this stub is gone.
+            if os.getppid()!=owner: sys.exit()
+            time.sleep(.01)
         Path(sys.argv[4]).write_text('finished')
         result={'content':[]}""",
 ) + r'''
@@ -502,6 +510,39 @@ print('retired and reopened')
 
 def test_mcp_failed_termination_retains_admission_until_natural_exit(tmp_path):
     _run(tmp_path, 'failed_stop', 'approved', script=_FAILED_STOP)
+
+
+_SCRIPT_DIES = _REQUEST_SETTLEMENT.split('async def run():')[0] + r'''
+async def run():
+    entered=base/'entered'; release=base/'release'; finished=base/'finished'
+    assert await client.connect_to_server('real',sys.executable,['-u','-c',server,'ok',str(entered),str(release),str(finished)])
+    waiter=asyncio.create_task(client.call_tool('real','sentinel',{}))
+    for _ in range(200):
+        if entered.exists(): break
+        await asyncio.sleep(.01)
+    assert entered.exists()
+    (base/'stub').write_text(str(client.sessions['real'].process.pid))
+    os._exit(3)  # As a crash does: the finally that writes release never runs.
+asyncio.run(run())
+'''
+
+
+def test_mcp_stub_ends_with_a_script_that_dies(tmp_path):
+    """TASK-41030: nothing else can reach the stub once its script is gone."""
+    with pytest.raises(AssertionError, match='assert 3 == 0'):
+        _run(tmp_path, 'dies', 'approved', script=_SCRIPT_DIES)
+    home = tmp_path.resolve() / 'home'
+    try:
+        stub = psutil.Process(int((home / 'stub').read_text()))
+        try:
+            stub.wait(10)
+        except psutil.TimeoutExpired:
+            # The PID may be another process's by now; its argv says.
+            if str(home / 'entered') in stub.cmdline():
+                stub.kill()
+                pytest.fail('the stub outlived its script')
+    except psutil.NoSuchProcess:
+        pass
 
 
 _RESPONSE_OUTCOMES = _REQUEST_SETTLEMENT.split('async def run():')[0] + r'''

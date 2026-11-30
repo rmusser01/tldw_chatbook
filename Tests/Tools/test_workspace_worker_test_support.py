@@ -112,6 +112,7 @@ def test_in_process_dispatch_keeps_real_watchdog_in_threads_and_fork(
         reader, writer = os.pipe()
         pid = os.fork()
         if pid == 0:
+            signal.alarm(60)  # until arm_watchdog's own (TASK-41030)
             os.close(reader)
             try:
                 before = resource.getrlimit(resource.RLIMIT_CPU)

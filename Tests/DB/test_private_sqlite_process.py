@@ -523,6 +523,7 @@ def test_fork_refuses_inherited_owners_and_pipes_without_harming_parent(tmp_path
         )
         pid = os.fork()
         if pid == 0:
+            signal.alarm(60)  # never outlive a killed parent (TASK-41030)
             try:
                 for action in (
                     lambda: admission.reserve(

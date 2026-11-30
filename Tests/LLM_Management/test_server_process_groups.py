@@ -58,7 +58,9 @@ def _spawn_server_with_a_worker(marker: pathlib.Path) -> subprocess.Popen:
         "subprocess.Popen([sys.executable, '-c',\n"
         "    \"import os, pathlib, time\\n\"\n"
         f"    \"p = pathlib.Path({str(marker)!r})\\n\"\n"
-        "    \"while True:\\n\"\n"
+        # About a minute, like its parent: a setup that fails never stops it
+        # (TASK-41030). It must outlive the parent, or the tests prove nothing.
+        "    \"for _ in range(1200):\\n\"\n"
         "    \"    p.write_text(str(os.getpid()))\\n\"\n"
         "    \"    time.sleep(0.05)\"])\n"
         "time.sleep(60)\n"
