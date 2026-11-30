@@ -1040,6 +1040,7 @@ async def test_refused_chat_settings_test_blocks_console_until_one_retry(
 async def test_shared_evidence_change_refreshes_the_console_once(request):
     """TASK-33005.2 (AC#6): a result settled elsewhere reaches the Console
     through the idle poll's existing gate, in exactly one refresh."""
+    from Tests.UI.console_rail_section_helpers import _wait_for_console_quiet
     from Tests.UI.test_console_provider_apply_defaults_flow import (
         _ConsoleFlowHarness,
     )
@@ -1056,6 +1057,8 @@ async def test_shared_evidence_change_refreshes_the_console_once(request):
     async with harness.run_test(size=(211, 44)) as pilot:
         console = harness.screen
         await _wait_for_selector(console, pilot, "#console-settings-summary")
+        # The summary mounts before attach and the first credential pass finish.
+        await _wait_for_console_quiet(pilot, console)
         console._stop_console_credential_poll_timer()
         console._poll_console_credential_readiness()
         refreshes = []
