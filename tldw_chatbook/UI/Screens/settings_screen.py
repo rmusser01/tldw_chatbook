@@ -4478,13 +4478,15 @@ class SettingsScreen(BaseAppScreen):
         """Whether any Settings category holds work no save has kept.
 
         The backup probe asks this on the screen's thread (TASK-41049). It
-        only reads: no await, disk, database or message.
+        only reads: no await, database or message, and no disk but one look
+        for the CA file of a staged Network edit.
 
         Returns:
             True for unsaved work, False when every category is proved clean.
 
         Raises:
             TypeError: Neither can be proved; the message names the reason.
+            Exception: Any other error means the same.
         """
         from ..Settings_Modules.unsaved_state import has_unsaved_editor_state
 

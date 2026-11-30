@@ -3,14 +3,15 @@
 ``SettingsScreen.has_unsaved_editor_state`` asks here for the backup probe
 (``Backup_Recovery/unsaved_editors.py``): a wrong "nothing unsaved" loses the
 user's work, a wrong "unsaved" or "unknown" blocks their backup. Everything
-here only reads, on the screen's own thread, from memory: no await, no disk,
-no database, no message posted.
+here only reads, on the screen's own thread: no await, no database, no message
+posted, and no disk but one look for the CA file of a staged Network edit.
 
 ``PANES`` names every category. One that is missing, or a control in a pane
 that no row below accounts for, is unknown (``TypeError``), never clean.
 
-Filters and pickers are view state, as the probe's retained check already
-treats ``category_search_query`` and ``mcp_hub_view_state``.
+Search and filter boxes are view state, as the probe's retained check already
+treats ``category_search_query`` and ``mcp_hub_view_state``; a box that becomes
+an editor (the model picker's Custom ID) is not.
 """
 
 from __future__ import annotations
@@ -155,7 +156,7 @@ class Pane:
     staged: tuple[str, ...] = ()
     #: Read only when a button or Enter is pressed: compared with its build.
     form: tuple[str, ...] = ()
-    #: Filters and pickers: no unsaved value.
+    #: Search and filter boxes, and pickers of what to show: no unsaved value.
     view: tuple[str, ...] = ()
     #: Widgets that own their edits and answer for them. An id must be there;
     #: a type may be there any number of times.
@@ -564,6 +565,8 @@ def has_unsaved_editor_state(screen: SettingsScreen) -> bool:
 
     Raises:
         TypeError: The state cannot be proved either way; the message says why.
+        Exception: Any other error (a control that is gone, a baseline that was
+            never taken) means the same to the probe.
     """
     dirty = settings_drafts_dirty(screen._settings_drafts)
     dirty = speech_snapshot_dirty(screen._speech_tts_draft_snapshot) or dirty
@@ -700,7 +703,7 @@ def _pane_dirty(screen: SettingsScreen, pane: Pane) -> bool:
     dirty = False
     for selector in pane.owners:
         if selector.startswith("#"):
-            screen.query_one(selector)  # gone or doubled: no answer
+            screen.query_one(selector)  # gone: no answer
         for owner in screen.query(selector):
             answer = owner.has_unsaved_editor_state()
             if type(answer) is not bool:

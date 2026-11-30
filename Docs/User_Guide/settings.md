@@ -179,14 +179,17 @@ blocked; with nothing pending, the buttons read **Save (s) — no changes** and
 unless you explicitly run a network action, such as Manual sync from Overview
 or **Test saved settings** in Web Search.
 
-A backup of this installation, and **Continue in recovery mode**, wait for every
-category, not only the one you are on: they ask you to save or discard first
-while any category holds an unsaved edit, including text in a field that saves
-on **Enter** or by its own button (a Dreams model, a workspace name, an agent
-definition) and a theme colour that is not valid yet. They also wait while a
-Settings save is still running, or while a dialog with fields or a My Profile
-record editor is open: finish or close it and try again. Filters and search
-boxes never count.
+A backup of this installation fails while any Settings category holds an unsaved
+edit, not only the one you are on. That includes text in a field that saves on
+**Enter** or by its own button (a Dreams model, a workspace name, an agent
+definition), a Custom ID typed in the model picker, models ticked but not added
+to the model list, and a theme colour that is not valid yet. It also fails while
+a Settings save is still running, or while a dialog with fields or a My Profile
+record editor is open. The backup screen then says only **Failed: capturing**:
+nothing waits, and the backup is not tried again. Save or discard the edit, or
+close the dialog, and start a new backup. In the same cases **Continue in
+recovery mode** does not start either; it asks you to save or discard unsaved
+work first. Search and filter boxes never count.
 
 ### Web Search: first setup and additional backends
 

@@ -40,6 +40,12 @@ establish that a particular selection can be captured or restored.
 5. Choose **Review**, inspect coverage and exclusions, then confirm the reviewed
    backup. Acknowledging partial coverage does not make a partial archive complete.
 
+A backup fails, as **Failed: capturing**, while a screen holds unsaved work or
+work whose state cannot be told yet, such as a save still running or an open
+dialog with fields. Nothing waits, and the backup is not tried again: save or
+discard the work, or close the dialog, and start a new backup. Settings counts an
+unsaved edit in any of its categories, shown or not.
+
 Groups contain whole data stores. Conversations, notes, and personas share a
 database and are backed up together. Required linked groups appear in the review.
 **Complete selected coverage** means the chosen groups and their required data
@@ -144,9 +150,10 @@ bytes: this does not register, migrate, or open a working profile.
 
 Choose **Replace selected stored data** and identify the existing local profile
 configuration. From the normal application, **Continue in recovery mode** closes
-Chatbook before replacement review, once no screen holds unsaved work; Settings
-counts an unsaved edit in any of its categories, shown or not. Enter passwords and inspect the archive again
-in the fresh recovery screen; approval does not carry across the restart.
+Chatbook before replacement review. While a screen holds unsaved work, as under
+**Create a backup**, it only asks you to save or discard that work first. Enter
+passwords and inspect the archive again in the fresh recovery screen; approval
+does not carry across the restart.
 
 Selected groups replace their current data; individual records are not merged.
 Unselected groups are preserved. If **Settings** is unselected, existing local
