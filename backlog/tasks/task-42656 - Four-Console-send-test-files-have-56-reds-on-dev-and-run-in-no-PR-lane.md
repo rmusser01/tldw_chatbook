@@ -1,10 +1,11 @@
 ---
 id: TASK-42656
 title: "Four Console send test files have 56 reds on dev and run in no PR lane"
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+- '@claude'
 created_date: 2026-11-28 21:35
-updated_date: 2026-11-29 16:32
+updated_date: '2026-11-30 22:37'
 labels:
 - follow-up
 - tests
@@ -59,3 +60,32 @@ None of the four files is a whole-file PR-lane target. Only four `send_draft_sna
 - [ ] #2 Stale tests are updated to the current API with their assertions kept or explicitly retired with the commit that changed what they pinned; product defects are fixed or filed
 - [ ] #3 The four files and the restored-recovery node pass on dev under the scratch-profile wrapper, and each runs in a PR lane
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Re-run the four files and the restored-recovery node on dev under the wrapper, with a JUnit report, and group every red node by its failure.
+2. Map each group to its cause and to the tasks that already track it (TASK-36161, TASK-41958, TASK-42575, TASK-42680, TASK-42950).
+3. Fix the stale tests, keeping their assertions; fix or file the product defects; then lane the files.
+
+## Implementation Notes
+
+Round 30 (ci stream), 2026-11-30, dev a1e85a8fc9, scratch-profile wrapper, `-n 2`, load 14-21. **Partial: steps 1-2 only.** No test or lane change is made here: the files are still red, so laning them would put reds on a lane. AC#1 is open: these are groups by failure signature. A node-by-node verdict (stale test or product defect) for the sync-capture group needs a reading of each test against the async capture path, which did not fit this round.
+
+**Run.** The four files and the restored-recovery file gave 50 failed, 127 passed, 2 skipped. A second run of the three red files with JUnit gave the same 50 nodes.
+- `Tests/UI/test_console_prompt_queue.py`: 0 failed. The 2 skipped are TASK-42680's strict xfails (TASK-42950, a product defect). TASK-42680 fixed the rest of this file.
+- `Tests/UI/test_console_restored_dispatch_recovery.py::...[retry_anyway]`: red 3 of 3 alone (`resolve_calls` 0 == 1 in the private child). It passed once inside the combined run, so it is order- or load-dependent as well as red. Not traced. The Retry path changed in #3717/#3844 (`freeze_retry_capture`, the mix-in rebuild refusal), and TASK-43742 found a recovery Retry refused by `mixin_anchor_attempt_conflict`; check that first.
+
+**Groups (50 nodes).**
+- **20, async MCP snapshot, `RuntimeError: Console preparation source unavailable; Send again.`**
+  - Raised at `UI/Console_Modules/turn_admission.py:189`. Since 11d71e5db5 (#3480), the synchronous `capture_authority` refuses whenever the app has a managed Console runtime, or the controller's scratch provider is bound to a screen with one.
+  - The nodes: `test_actual_screen_wiring_prepares_native_mcp_sources_off_ui_loop[normal|queued]`, `test_actual_wired_preparation_refuses_drift_without_turn_or_draft_loss[*]` (10), `..._accepts_only_mirroring_of_unchanged_composer[*]` (3), `..._still_refuses_real_draft_drift[*]` (4), `test_actual_wired_user_entry_issues_archive_proof_without_changing_captured_configuration[normal|queued]`.
+  - The same refusal is TASK-42950's product defect for the queue editor's Save, and TASK-41958 tracks it for Send.
+- **4, `AttributeError: ... no attribute '_compose_local_provider_async'`:** `test_local_async_composer_retains_native_custody_and_refuses_changed_owner[cancel|path|session|app_config]`. `git log -S` finds the name in no commit under `tldw_chatbook/`. It came only with tests (3e618d7119, 2026-10-15, a wip checkpoint), so these four were red from birth: stale tests (TASK-36161).
+- **1, `AttributeError: 'MCPToolProvider' object has no attribute '_freeze_definition_maximum_on_compose'`** (`test_mcp_projected_names_match_original_provider_after_deny_and_collisions`): the test reaches a provider method that does not exist; probably stale, not traced.
+- **4, `RecoveryRequired: console_snapshot_owner_changed`**, in the helpers from `Tests/MCP/test_external_catalog_worker_ownership.py`: `test_async_snapshot_joins_sources_and_composes_on_actual_loop[True]`, `test_async_maximum_rejects_equal_callable_in_retained_binding_slot[inventory|permission_marker]`, `test_async_maximum_rejects_replaced_inventory_callback_during_native_read` (TASK-42575).
+- **3, async MCP snapshot, behaviour assertions:** "actual queue caller still blocks on native MCP source reads", "actual async local composer blocks on native permission state", and one `assert False` in `test_actual_queued_capture_rejects_replaced_controller_before_queue_or_draft_commit` (TASK-36161). These may be product defects (work on the UI loop); not traced.
+- **17, send draft snapshot:** 14 `assert False` waits that never settled, plus `'precious draft' == ''`, a notify list that holds an unawaited coroutine's warning (`[('coroutine ...', 'warning')]`), and `None is not None`. TASK-41958 traced at least 6 of them to the same sync-capture refusal.
+- **1, `test_console_default_send_capture.py::...[writable]`:** `OriginalSourceChanged` (original agent storage source changed), as TASK-41958 also records.
+
+**Not laned (AC#3).** Run them when they are green; each file's times are in the JUnit report of this run.
+
