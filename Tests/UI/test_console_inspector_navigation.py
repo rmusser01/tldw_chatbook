@@ -138,6 +138,33 @@ async def _open_inspector(pilot):
     return pilot.app.screen.query_one("#console-right-rail")
 
 
+def _own_run_inspector_state(inspector: ConsoleRunInspector):
+    """Hand the run inspector's state to the test and return the way to set it.
+
+    The Console screen pushes its own state into the run inspector whenever it
+    syncs the control bar: on a config-sync render, on the credential-readiness
+    poll, on a hooks refresh. Those pushes keep arriving for seconds after the
+    screen mounts. One that lands after a test has injected a state of its own
+    puts the screen's state back and rebuilds the inspector, so the control the
+    test is about to focus, or is waiting to see focused, is gone
+    (TASK-43298: 30 ms after the injection in a probed run, and CI on Linux).
+    ``_open_inspector`` stops the transcript sync timer for the same reason;
+    that timer is one of several sources.
+
+    From this call on the screen's pushes are dropped, and only the returned
+    callable changes the inspector's state.
+
+    Args:
+        inspector: The mounted run inspector.
+
+    Returns:
+        The inspector's own ``sync_state``, for the test's injections.
+    """
+    sync = inspector.sync_state
+    inspector.sync_state = lambda _state: None
+    return sync
+
+
 async def _focus_captured_by_rail(
     pilot, rail, section: ConsoleBoundedSection, widget: Widget, *, description: str
 ) -> None:
@@ -1005,6 +1032,7 @@ async def test_navigation_focuses_first_enabled_visible_control_in_nonoverflow_t
     async with make_console_pilot(size=(160, 45)) as pilot:
         rail = await _open_inspector(pilot)
         inspector = rail.query_one("#console-run-inspector-state", ConsoleRunInspector)
+        sync_run_inspector = _own_run_inspector_state(inspector)
         actions = tuple(
             replace(action, enabled=True, disabled_reason="")
             if action.widget_id == "console-inspector-save-chatbook"
@@ -1035,7 +1063,7 @@ async def test_navigation_focuses_first_enabled_visible_control_in_nonoverflow_t
                 "Delete confirmation",
             }
         )
-        inspector.sync_state(
+        sync_run_inspector(
             replace(
                 inspector.state,
                 rows=rows,
@@ -1111,6 +1139,7 @@ async def test_run_boundary_focus_never_leaks_to_sibling_group_control(
     async with make_console_pilot(size=(160, 45)) as pilot:
         rail = await _open_inspector(pilot)
         inspector = rail.query_one("#console-run-inspector-state", ConsoleRunInspector)
+        sync_run_inspector = _own_run_inspector_state(inspector)
         actions = tuple(
             replace(
                 action,
@@ -1139,7 +1168,7 @@ async def test_run_boundary_focus_never_leaks_to_sibling_group_control(
             CONSOLE_INSPECTOR_REVIEW_APPROVAL_ID,
             CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID,
         }
-        inspector.sync_state(
+        sync_run_inspector(
             replace(
                 inspector.state,
                 rows=(
@@ -1643,6 +1672,7 @@ async def test_structural_run_recompose_restores_same_stable_action_id():
     async with make_console_pilot(size=(160, 45)) as pilot:
         rail = await _open_inspector(pilot)
         inspector = rail.query_one("#console-run-inspector-state", ConsoleRunInspector)
+        sync_run_inspector = _own_run_inspector_state(inspector)
         initial_actions = tuple(
             replace(
                 action,
@@ -1664,7 +1694,7 @@ async def test_structural_run_recompose_restores_same_stable_action_id():
         previous_mount = rail.query_one(
             f"#{CONSOLE_INSPECTOR_REVIEW_APPROVAL_ID}", Button
         )
-        inspector.sync_state(initial_state)
+        sync_run_inspector(initial_state)
         await _wait_for_right_rail_condition(
             pilot,
             lambda: (
@@ -1705,7 +1735,7 @@ async def test_structural_run_recompose_restores_same_stable_action_id():
             for action in initial_actions
         )
         before_recompose = inspector.recompose_count
-        inspector.sync_state(replace(initial_state, actions=replacement_actions))
+        sync_run_inspector(replace(initial_state, actions=replacement_actions))
         await _wait_for_right_rail_condition(
             pilot,
             lambda: (
@@ -1734,6 +1764,7 @@ async def test_structural_control_and_boundary_removal_recovers_without_stale_re
     async with make_console_pilot(size=(160, 45)) as pilot:
         rail = await _open_inspector(pilot)
         inspector = rail.query_one("#console-run-inspector-state", ConsoleRunInspector)
+        sync_run_inspector = _own_run_inspector_state(inspector)
         first = ConsoleInspectorAction("recompose-action-first", "First", True)
         middle = ConsoleInspectorAction("recompose-action-middle", "Middle", True)
         inserted = ConsoleInspectorAction("recompose-action-inserted", "Inserted", True)
@@ -1743,7 +1774,7 @@ async def test_structural_control_and_boundary_removal_recovers_without_stale_re
             dictionary_rows=(),
             dictionary_actions=(first, middle, last),
         )
-        inspector.sync_state(initial_state)
+        sync_run_inspector(initial_state)
         await _wait_for_right_rail_condition(
             pilot,
             lambda: bool(list(rail.query("#recompose-action-middle"))),
@@ -1760,7 +1791,7 @@ async def test_structural_control_and_boundary_removal_recovers_without_stale_re
             description="middle structural recovery control focused",
         )
 
-        inspector.sync_state(
+        sync_run_inspector(
             replace(initial_state, dictionary_actions=(first, inserted, last))
         )
         await _wait_for_right_rail_condition(
@@ -1782,7 +1813,7 @@ async def test_structural_control_and_boundary_removal_recovers_without_stale_re
         assert pilot.app.focused is not current_last
         _assert_recovery_references_are_current(rail)
 
-        inspector.sync_state(
+        sync_run_inspector(
             replace(initial_state, dictionary_actions=(), dictionary_rows=())
         )
         await _wait_for_right_rail_condition(
@@ -1954,6 +1985,7 @@ async def test_run_sync_preserves_in_place_offsets_then_structural_shrink_clamps
         outer = rail.query_one("#console-inspector-rail-body")
         hint = rail.query_one(f"#{INSPECTOR_OUTER_HINT_ID}", Static)
         inspector = rail.query_one("#console-run-inspector-state", ConsoleRunInspector)
+        sync_run_inspector = _own_run_inspector_state(inspector)
         run_wrapper = inspector.parent
         for child in tuple(outer.children):
             if child is not run_wrapper:
@@ -2000,7 +2032,7 @@ async def test_run_sync_preserves_in_place_offsets_then_structural_shrink_clamps
             world_book_actions=(),
         )
         before_growth_recompose = inspector.recompose_count
-        inspector.sync_state(large_state)
+        sync_run_inspector(large_state)
         await _wait_for_right_rail_condition(
             pilot,
             lambda: (
@@ -2069,7 +2101,7 @@ async def test_run_sync_preserves_in_place_offsets_then_structural_shrink_clamps
             ),
         )
         before_recompose = inspector.recompose_count
-        inspector.sync_state(updated_state)
+        sync_run_inspector(updated_state)
         await _wait_for_right_rail_condition(
             pilot,
             lambda: (
@@ -2094,7 +2126,7 @@ async def test_run_sync_preserves_in_place_offsets_then_structural_shrink_clamps
         assert section.viewport.scroll_y == 4
         assert outer.scroll_y == 2
 
-        inspector.sync_state(replace(updated_state, dictionary_rows=large_rows[:2]))
+        sync_run_inspector(replace(updated_state, dictionary_rows=large_rows[:2]))
         await _wait_for_right_rail_condition(
             pilot,
             lambda: (
