@@ -2584,7 +2584,7 @@ async def test_no_edited_settings_control_reads_clean(request, group, tmp_path):
     host = _settings_host()
     async with host.run_test(size=(211, 44)) as pilot:
         screen = await _open_settings(host, pilot)
-        screen._speech_tts_leave_bypass = screen._theme_leave_bypass = True
+        screen._speech_tts_leave_bypass = screen._category_leave_bypass = True
         for category in list(SettingsCategoryId)[group::6]:
             await _open_category(pilot, category.value)
             views = (*PANES[category].view, "settings-category-search")

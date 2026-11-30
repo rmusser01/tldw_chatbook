@@ -744,7 +744,7 @@ async def test_ctrl_q_survives_a_covered_modal_popping_settings_theme_prompt(
         assert app.screen is settings
         assert editor.is_modified
         # Settings' one-prompt-at-a-time latch must not stay stuck either.
-        assert settings._theme_leave_in_progress is False
+        assert settings._category_leave_in_progress is False
 
         await pilot.press("ctrl+q")
         await _until(

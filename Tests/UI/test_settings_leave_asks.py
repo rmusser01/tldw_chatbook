@@ -1,0 +1,513 @@
+"""Leaving Settings asks before it drops an edit no draft holds (TASK-43118).
+
+Five edits live only in the pane that shows them: the Dreams fields until
+Enter or Add, an agent definition, routing or review team until Save, the
+workspace card's fields until applied, Exchange capture's choices until Apply,
+and a colour the Theme editor refuses. Drafts are kept when you leave a
+category or Settings; these were dropped without a word, though the backup's
+unsaved-work check (TASK-41049) counts them. The owner decided (2026-11-30)
+that quitting and a category switch ask first. A screen switch drops them too
+(measured), so it asks as well. A persona or Tool Profile picked for a
+workspace is kept across categories on the screen, and dropped with it.
+
+The guard reads them through the backup check's own pane check, so the two
+cannot disagree: an edit typed back, saved or never made is not asked about,
+and neither is a filter or search box.
+"""
+
+from __future__ import annotations
+
+import pytest
+from textual.widgets import Button, Checkbox, Input, TextArea
+
+from Tests.private_profile import private_profile_test
+from Tests.UI.test_destination_shells import _wait_for_selector
+from Tests.UI.test_settings_category_sweep import _wait_for
+from Tests.UI.test_settings_theme_picker_screen import (
+    _highlight,
+    _host,
+    _real_app_on,
+    _saved_theme,
+)
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+from tldw_chatbook.Widgets.settings_theme_editor import ThemeLeaveModal
+
+_QUIT_TITLE = "Quit and discard unsaved Settings changes?"
+
+
+@pytest.fixture(autouse=True)
+def _agents_store(monkeypatch, tmp_path):
+    """Agents shows its forms only with a file-backed runs store; the
+    harness app's ChaChaNotes is in memory, which means none."""
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from tldw_chatbook.Widgets import settings_agents_panel
+
+    monkeypatch.setattr(
+        settings_agents_panel,
+        "_derive_runs_db",
+        lambda _app: AgentRunsDB(tmp_path / "agent_runs.db", reconcile_on_init=False),
+    )
+
+
+async def _settle(pilot) -> None:
+    from textual.worker import WorkerCancelled
+
+    try:
+        await pilot.app.workers.wait_for_complete()
+    except WorkerCancelled:
+        pass
+    await pilot.pause()
+
+
+async def _open(pilot, category: str, *, press: bool = False) -> None:
+    """Open ``category``; ``press`` presses its rail row, as a click does."""
+    screen = pilot.app.screen
+    if press:
+        screen.query_one(f"#settings-category-{category}", Button).press()
+    else:
+        screen._select_category(category)
+    assert await _wait_for(
+        pilot,
+        lambda: screen.active_category == category
+        and not screen._category_pane_swap_pending,
+    ), category
+    await _settle(pilot)
+
+
+def _answer(screen):
+    try:
+        return screen.has_unsaved_editor_state()
+    except Exception as error:  # noqa: BLE001 - the probe reads any raise as unknown
+        return error
+
+
+# --- The five edits. Each makes its edit and returns (still there?, undo). ---
+
+
+async def _edit_dreams(host, pilot, edit=True):
+    await _open(pilot, "dreams")
+    field = host.screen.query_one("#settings-dreams-model", Input)
+    shown = field.value
+    if edit:
+        field.value = "typed-model"
+    return (lambda: field.is_attached and field.value == "typed-model"), (
+        lambda: setattr(field, "value", shown)
+    )
+
+
+async def _edit_agents(host, pilot, edit=True):
+    await _open(pilot, "agents")
+    screen = host.screen
+    assert await _wait_for(pilot, lambda: _answer(screen) is False)  # forms loaded
+    field = screen.query_one("#agents-name-input", Input)
+    shown = field.value
+    if edit:
+        field.value = "reader"
+    return (lambda: field.is_attached and field.value == "reader"), (
+        lambda: setattr(field, "value", shown)
+    )
+
+
+async def _edit_workspaces(host, pilot, edit=True):
+    screen = host.screen
+    registry = screen.app_instance.workspace_registry_service
+    if registry.get_workspace("leave-ws") is None:
+        registry.create_workspace(workspace_id="leave-ws", name="Leave WS")
+    await _open(pilot, "workspaces")
+    screen.query_one("#settings-workspace-row-leave-ws", Button).press()
+    await _wait_for_selector(screen, pilot, "#settings-workspace-rename-input")
+    await _settle(pilot)
+    field = screen.query_one("#settings-workspace-rename-input", Input)
+    shown = field.value
+    if edit:
+        field.value = "Renamed WS"
+    return (lambda: field.is_attached and field.value == "Renamed WS"), (
+        lambda: setattr(field, "value", shown)
+    )
+
+
+async def _edit_capture(host, pilot, edit=True):
+    await _open(pilot, "console-behavior")
+    box = host.screen.query_one("#settings-console-trace-pii-redaction", Checkbox)
+    shown = box.value
+    if edit:
+        box.value = not shown
+    return (lambda: box.is_attached and box.value is not shown), (
+        lambda: setattr(box, "value", shown)
+    )
+
+
+async def _edit_theme(host, pilot, edit=True):
+    await _highlight(host, pilot, "mine")
+    await pilot.press("e")  # a saved theme, opened unmodified
+    await pilot.pause(0.2)
+    editor = host.screen.query_one("#settings-theme-editor")
+    assert editor.is_modified is False
+    field = host.screen.query_one("#settings-theme-color-primary", Input)
+    shown = field.value
+    if edit:
+        field.value = "#zzz"  # refused: the palette keeps its colour
+    return (lambda: field.is_attached and field.value == "#zzz"), (
+        lambda: setattr(field, "value", shown)
+    )
+
+
+#: edit -> (make it, the category's rail title, words naming what is lost)
+EDITS = {
+    "dreams": (_edit_dreams, "Dreams", "not saved with Enter"),
+    "agents": (_edit_agents, "Agents", "agent definition"),
+    "workspaces": (_edit_workspaces, "Workspaces", "not applied"),
+    "capture": (_edit_capture, "Console Behavior", "Exchange capture"),
+    "theme": (_edit_theme, "Theme", "primary"),
+}
+
+
+def _prompts(host) -> list:
+    return [
+        screen
+        for screen in host.screen_stack
+        if isinstance(screen, (ConfirmationDialog, ThemeLeaveModal))
+    ]
+
+
+async def _the_prompt(host, pilot, edit: str):
+    """The one leave prompt that is open, checked for what it says."""
+    _make, title, lost = EDITS[edit]
+    assert await _wait_for(pilot, lambda: bool(_prompts(host)), timeout=3.0), (
+        f"{edit}: left without asking"
+    )
+    # Pushed is not composed: wait for its focus to land.
+    assert await _wait_for(pilot, lambda: _prompts(host)[-1].focused is not None)
+    [prompt] = _prompts(host)
+    assert prompt is host.screen
+    if edit == "theme":
+        assert isinstance(prompt, ThemeLeaveModal)
+        words = " ".join(str(s.content) for s in prompt.query("Static"))
+        assert lost in words, words
+        # Save cannot keep a refused colour, so it is not offered.
+        assert not prompt.query("#settings-theme-leave-save")
+        assert prompt.focused is prompt.query_one("#settings-theme-leave-stay")
+    else:
+        assert isinstance(prompt, ConfirmationDialog)
+        assert title in prompt.message and lost in prompt.message, prompt.message
+        assert prompt.focused is prompt.query_one("#cancel-button")  # Stay
+    return prompt
+
+
+def _discard_button(edit: str) -> str:
+    return "#settings-theme-leave-discard" if edit == "theme" else "#confirm-button"
+
+
+class _Quit:
+    """The app's real quit flow on the harness, stopped right after Settings."""
+
+    def __init__(self, host, screen, monkeypatch):
+        self.tldw, _switched = _real_app_on(host, screen, monkeypatch)
+        self.host = host
+        self.passed: list[bool] = []
+
+        async def next_quit_step():
+            self.passed.append(True)
+            return False  # stop the real flow right after the screens' answer
+
+        monkeypatch.setattr(self.tldw, "_confirm_console_runtime_quit", next_quit_step)
+
+    def start(self):
+        self.tldw._quit_in_progress = True
+        return self.host.run_worker(self.tldw._confirm_and_quit(), exit_on_error=False)
+
+
+async def _navigate(host, screen, monkeypatch):
+    """The app's real screen navigation; ``switched`` records the switch."""
+    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+    tldw, switched = _real_app_on(host, screen, monkeypatch)
+    worker = host.run_worker(
+        tldw.handle_screen_navigation(NavigateToScreen("console")),
+        exit_on_error=False,
+    )
+    return worker, switched
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("leave", ["category", "quit", "screen"])
+@pytest.mark.parametrize("edit", list(EDITS))
+@private_profile_test
+async def test_leaving_asks_before_it_drops_an_edit(request, monkeypatch, edit, leave):
+    """Stay (Escape) keeps the edit where it was; Discard (a click) leaves."""
+    host = _host()
+    _saved_theme(host)
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        make, _title, _lost = EDITS[edit]
+        still_there, _undo = await make(host, pilot)
+        await pilot.pause()
+        category = screen.active_category
+        quit_flow = _Quit(host, screen, monkeypatch) if leave == "quit" else None
+        for answer in ("escape", "discard"):
+            if leave == "category":
+                screen.query_one("#settings-category-about", Button).press()
+            elif leave == "quit":
+                running = quit_flow.start()
+            else:
+                running, switched = await _navigate(host, screen, monkeypatch)
+            prompt = await _the_prompt(host, pilot, edit)
+            if leave == "quit" and edit != "theme":
+                assert prompt.title == _QUIT_TITLE
+            if answer == "escape":
+                await pilot.press("escape")
+            else:
+                await pilot.click(_discard_button(edit))
+            await pilot.pause(0.2)
+            if leave != "category":
+                await running.wait()
+            await _settle(pilot)
+            assert _prompts(host) == []
+            if answer == "escape":
+                assert host.screen is screen and screen.active_category == category
+                assert still_there(), f"{edit}: Stay lost the edit"
+                if leave == "quit":
+                    assert quit_flow.passed == [] and not quit_flow.tldw._quit_in_progress
+                if leave == "screen":
+                    assert switched == []
+            elif leave == "category":
+                assert screen.active_category == "about"
+            elif leave == "quit":
+                assert quit_flow.passed == [True]  # the quit went on
+            else:
+                assert len(switched) == 1
+
+
+#: A refused colour has no save: it is typed back or discarded.
+_NOTHING_TO_LOSE = [
+    (edit, how)
+    for edit in EDITS
+    for how in ("untouched", "typed back", "saved")
+    if (edit, how) != ("theme", "saved")
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("edit", "how"), _NOTHING_TO_LOSE)
+@private_profile_test
+async def test_nothing_to_lose_is_never_asked_about(request, monkeypatch, edit, how):
+    """Untouched, typed back or saved: quit, a screen switch and a category
+    switch all go on at once."""
+    host = _host()
+    _saved_theme(host)
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        make, _title, _lost = EDITS[edit]
+        _still_there, undo = await make(host, pilot, edit=how != "untouched")
+        await pilot.pause()
+        if how == "typed back":
+            undo()
+        elif how == "untouched":
+            pass
+        elif edit == "dreams":
+            await screen.query_one("#settings-dreams-model", Input).action_submit()
+        elif edit == "agents":
+            # Save refuses a definition without instructions, and keeps it.
+            screen.query_one("#agents-instructions-area", TextArea).text = "Read."
+            await pilot.pause()
+            screen.query_one("#agents-save-button", Button).press()
+        elif edit == "workspaces":
+            screen.query_one("#settings-workspace-rename-apply", Button).press()
+        elif edit == "capture":
+            screen.query_one(
+                "#settings-console-exchange-capture-apply", Button
+            ).press()
+        await pilot.pause()
+        await _settle(pilot)
+        assert await _wait_for(pilot, lambda: _answer(screen) is False), _answer(screen)
+
+        quit_flow = _Quit(host, screen, monkeypatch)
+        await quit_flow.start().wait()
+        assert quit_flow.passed == [True] and _prompts(host) == []
+        running, switched = await _navigate(host, screen, monkeypatch)
+        await running.wait()
+        assert len(switched) == 1 and _prompts(host) == []
+        await _open(pilot, "about", press=True)
+        assert _prompts(host) == []
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_filter_or_search_box_is_never_asked_about(request, monkeypatch):
+    """View state by the coordinator's ruling on TASK-41049."""
+    host = _host()
+    _saved_theme(host)
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        await _open(pilot, "theme")
+        screen.query_one("#settings-theme-filter", Input).value = "dark"
+        await _open(pilot, "dreams")
+        screen.query_one("#settings-category-search", Input).value = "abo"  # About stays listed
+        await pilot.pause()
+        await _settle(pilot)
+        quit_flow = _Quit(host, screen, monkeypatch)
+        await quit_flow.start().wait()
+        assert quit_flow.passed == [True] and _prompts(host) == []
+        running, switched = await _navigate(host, screen, monkeypatch)
+        await running.wait()
+        assert len(switched) == 1 and _prompts(host) == []
+        await _open(pilot, "about", press=True)
+        assert _prompts(host) == []
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_quit_names_a_draft_and_a_dropped_edit_in_one_prompt(
+    request, monkeypatch
+):
+    """Console Behavior holds a staged draft and an unapplied capture choice:
+    one prompt names both, and Keep editing keeps both."""
+    host = _host()
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        still_there, _undo = await _edit_capture(host, pilot)
+        runs = screen.query_one("#settings-console-max-parallel-runs", Input)
+        runs.value = "7"
+        await pilot.pause()
+        await _settle(pilot)
+        quit_flow = _Quit(host, screen, monkeypatch)
+        running = quit_flow.start()
+        prompt = await _the_prompt(host, pilot, "capture")
+        assert "staged changes" in prompt.message, prompt.message
+        await pilot.click("#cancel-button")
+        await running.wait()
+        assert _prompts(host) == [] and quit_flow.passed == []
+        assert still_there() and runs.value == "7"
+        assert screen._category_has_unsaved_changes(
+            screen._active_category_id()
+        )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_keyboard_reaches_both_buttons(request):
+    """Stay has focus; Tab then Enter is Discard."""
+    host = _host()
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        await _edit_dreams(host, pilot)
+        await pilot.pause()
+        screen._select_category("about")
+        prompt = await _the_prompt(host, pilot, "dreams")
+        await pilot.press("tab")
+        assert prompt.focused is prompt.query_one("#confirm-button")
+        await pilot.press("enter")
+        assert await _wait_for(pilot, lambda: screen.active_category == "about")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_one_leave_prompt_at_a_time(request, monkeypatch):
+    """With a category-leave prompt open, another switch, a navigation and a
+    quit each end at once and open nothing; Stay still keeps the edit."""
+    host = _host()
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        still_there, _undo = await _edit_agents(host, pilot)
+        await pilot.pause()
+        screen._select_category("about")
+        await _the_prompt(host, pilot, "agents")
+        screen._select_category("appearance")
+        await pilot.pause(0.2)
+        assert await screen.confirm_navigation() is False
+        quit_flow = _Quit(host, screen, monkeypatch)
+        await quit_flow.start().wait()
+        assert quit_flow.passed == [] and not quit_flow.tldw._quit_in_progress
+        await _the_prompt(host, pilot, "agents")  # still the only one
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        assert _prompts(host) == [] and screen.active_category == "agents"
+        assert still_there()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_leave_prompt_that_vanishes_means_stay(request):
+    """Popped by something else, the prompt answers Stay: nothing is lost and
+    the next leave asks again."""
+    host = _host()
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        still_there, _undo = await _edit_workspaces(host, pilot)
+        await pilot.pause()
+        screen._select_category("about")
+        await _the_prompt(host, pilot, "workspaces")
+        await host.pop_screen()
+        assert await _wait_for(
+            pilot, lambda: screen._category_leave_in_progress is False
+        )
+        assert screen.active_category == "workspaces" and still_there()
+        screen._select_category("about")
+        await _the_prompt(host, pilot, "workspaces")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_ctrl_q_waits_for_a_dreams_save_in_flight(request, monkeypatch):
+    """Enter, then Ctrl+Q before the write lands: the quit waits for it and,
+    once saved, has nothing to ask about."""
+    from Tests.Backup_Recovery.test_unsaved_editors import _held_dreams_writes
+
+    release = _held_dreams_writes(monkeypatch)
+    host = _host()
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        await _edit_dreams(host, pilot)
+        await pilot.pause()
+        await screen.query_one("#settings-dreams-model", Input).action_submit()
+        await pilot.pause()
+        quit_flow = _Quit(host, screen, monkeypatch)
+        running = quit_flow.start()
+        try:
+            await pilot.pause(0.5)
+            assert _prompts(host) == [] and running.is_running
+        finally:
+            release["model"].set()
+        await running.wait()
+        assert quit_flow.passed == [True] and _prompts(host) == []
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_workspace_pick_is_asked_about_only_on_leaving_settings(
+    request, monkeypatch
+):
+    """A category switch keeps the pick (the screen holds it, measured); a
+    quit and a screen switch drop it, so they ask."""
+    host = _host()
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        await _edit_workspaces(host, pilot, edit=False)
+        pick = {"workspace_id": "leave-ws", "persona_id": "p", "memory_mode": "read_only"}
+        screen._settings_workspace_assistant_pending = pick
+        await _open(pilot, "about")
+        assert _prompts(host) == [] and screen._settings_workspace_assistant_pending == pick
+
+        quit_flow = _Quit(host, screen, monkeypatch)
+        running = quit_flow.start()
+        prompt = await _the_prompt(host, pilot, "workspaces")
+        assert "picked" in prompt.message, prompt.message
+        await pilot.press("escape")
+        await running.wait()
+        assert quit_flow.passed == []
+
+        running, switched = await _navigate(host, screen, monkeypatch)
+        prompt = await _the_prompt(host, pilot, "workspaces")
+        assert "picked" in prompt.message, prompt.message
+        await pilot.click("#confirm-button")
+        await running.wait()
+        assert len(switched) == 1

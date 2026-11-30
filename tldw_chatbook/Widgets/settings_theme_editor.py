@@ -8,7 +8,7 @@ import re
 import stat
 import threading
 import weakref
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
@@ -108,6 +108,14 @@ class ThemeLeaveModal(ModalScreen[ThemeLeaveChoice]):
         Binding("escape", "cancel", "Stay", show=False)
     ]
 
+    def __init__(self, refused: Sequence[str] = ()) -> None:
+        """Args:
+        refused: Colours whose field holds text the editor refused. Save
+            cannot keep them, so it is not offered (TASK-43118).
+        """
+        super().__init__()
+        self._refused = tuple(refused)
+
     def compose(self) -> ComposeResult:
         """Build the prompt: a title, one line of copy, Stay/Discard/Save.
 
@@ -119,14 +127,21 @@ class ThemeLeaveModal(ModalScreen[ThemeLeaveChoice]):
         ):
             yield Static("Unsaved theme changes", classes="destination-section")
             yield Static(
-                "Save this theme before leaving, or discard the changes?",
+                f"The {' and '.join(self._refused)} colour is not a #RRGGBB "
+                "value, so Save cannot keep it. Stay to correct it, or "
+                "discard the changes?"
+                if self._refused
+                else "Save this theme before leaving, or discard the changes?",
                 classes="settings-detail-row",
                 markup=False,
             )
             with Horizontal(classes="settings-action-row"):
                 yield Button("Stay", id="settings-theme-leave-stay")
                 yield Button("Discard", id="settings-theme-leave-discard")
-                yield Button("Save", id="settings-theme-leave-save", variant="primary")
+                if not self._refused:
+                    yield Button(
+                        "Save", id="settings-theme-leave-save", variant="primary"
+                    )
 
     def action_cancel(self) -> None:
         """Escape: dismiss with ``"cancel"`` (Stay), keeping the edits."""
@@ -553,10 +568,15 @@ class SettingsThemeEditor(Vertical):
         """
         if self.save_in_flight:
             raise TypeError("a theme save is in flight")
-        return self.is_modified or any(
-            box.value.strip() != self.current_theme_data.get(name, box.value.strip())
+        return self.is_modified or bool(self.refused_colours())
+
+    def refused_colours(self) -> list[str]:
+        """The colours whose field holds text the palette refused or lost."""
+        return [
+            name
             for name, box in self.color_inputs.items()
-        )
+            if box.value.strip() != self.current_theme_data.get(name, box.value.strip())
+        ]
 
     @property
     def save_in_flight(self) -> bool:

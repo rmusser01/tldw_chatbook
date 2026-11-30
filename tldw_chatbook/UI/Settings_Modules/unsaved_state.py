@@ -605,7 +605,7 @@ def has_unsaved_editor_state(screen: SettingsScreen) -> bool:
     if _kept_edits(screen):
         return True
     _refuse_unsettled(screen)
-    return _pane_dirty(screen, pane)
+    return pane_dirty(screen, pane)
 
 
 def _panel_states_dirty(screen: SettingsScreen) -> bool:
@@ -707,8 +707,13 @@ def _form_changed(control: Widget) -> bool:
     return value_of(control) != region.saved_values[control.id]
 
 
-def _pane_dirty(screen: SettingsScreen, pane: Pane) -> bool:
-    """The showing pane's own values: what no draft or save has heard of yet."""
+def pane_dirty(screen: SettingsScreen, pane: Pane, *, delivered: bool = True) -> bool:
+    """The showing pane's own values: what no draft or save has heard of yet.
+
+    The Settings leave guard asks this too (TASK-43118), so it and the
+    backup check cannot disagree. ``delivered=False`` skips the delivery
+    check: a rebuild drops a field's text whether its edit landed or not.
+    """
     dirty = False
     for selector in pane.owners:
         if selector.startswith("#"):
@@ -732,7 +737,7 @@ def _pane_dirty(screen: SettingsScreen, pane: Pane) -> bool:
                 return True
         elif not _matches(control, pane.staged):
             raise TypeError("a settings control has no unsaved answer")
-        if not _delivered(control, screen):
+        if delivered and not _delivered(control, screen):
             raise TypeError("a settings edit is not delivered yet")
     return False
 
