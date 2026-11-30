@@ -1691,6 +1691,10 @@ def _assert_required_aggregation(workflow: dict) -> None:
     assert ui["timeout-minutes"] <= 45
     assert not ui.get("continue-on-error", False)
     assert all(not step.get("continue-on-error", False) for step in ui["steps"])
+    setup = next(
+        step for step in ui["steps"] if step.get("uses") == "actions/setup-python@v5"
+    )
+    assert setup["with"] == {"python-version": "3.12"}
     ui_commands = "\n".join(str(step.get("run", "")) for step in ui["steps"])
     assert ui_commands.count("pip install") == 1
 

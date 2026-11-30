@@ -1147,10 +1147,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # In job 142074289669, setup used half the UI budget after a cache egress error.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: pip
 
       # Same line as pr-fast-lane, on purpose: the census is verified against
       # this dependency set. Adding a package here can only be done by
