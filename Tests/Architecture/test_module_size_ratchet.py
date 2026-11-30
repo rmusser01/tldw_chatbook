@@ -1662,7 +1662,8 @@ _BUDGETS: dict[str, int] = {
     # is wired (7,116 -> 7,122).
     # 2026-11-29, TASK-41049: ConsoleRuntime answers for the app's attachment
     # stash: +26; re-measured on dev 68984c789c (7,122 -> 7,148).
-    "tldw_chatbook/Chat/console_runtime.py": 7148,
+    # Review r1, same day: the stash's name moved here from its two writers: +16.
+    "tldw_chatbook/Chat/console_runtime.py": 7164,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

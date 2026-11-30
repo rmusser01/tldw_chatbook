@@ -358,6 +358,41 @@ def test_viewless_app_attachment_stash_survives_probe_without_store():
     assert attachment.data == b"unsaved clipboard bytes"
 
 
+def test_the_probe_reads_the_stash_chat_screen_writes():
+    """One name for the writers and the check: ChatScreen's own writer, and the
+    H3 image controller's filter, reach what the probe asks about."""
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
+    from tldw_chatbook.Chat.attachment_core import PendingAttachment
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+    from tldw_chatbook.UI.Console_Modules.image import ConsoleImageController
+
+    attachment = PendingAttachment(
+        "/synthetic", "clipboard", "image", "attachment", data=b"bytes"
+    )
+    store = SimpleNamespace(
+        sessions=lambda: [SimpleNamespace(id="session")],
+        pending_attachments=lambda _id: [attachment],
+    )
+    app = SimpleNamespace()
+    registry = SimpleNamespace(completions=lambda: ())
+    screen = SimpleNamespace(
+        app_instance=app,
+        _image=SimpleNamespace(_h3_image_edit_registry=lambda: registry),
+    )
+
+    def answers():
+        issues = probe_unsaved_editors(console_runtime=ConsoleRuntime(app))
+        return [issue.reason for issue in issues]
+
+    assert answers() == []
+    ChatScreen._stash_console_pending_attachments(screen, store)
+    assert answers() == ["needs-user-save-discard"]
+    ConsoleImageController._filter_h3_attachment_from_app_stash(
+        screen, "session", attachment.attachment_id
+    )
+    assert answers() == []
+
+
 @pytest.mark.parametrize("stash", [None, [], {"session": []}, {"session": (object(),)}])
 def test_malformed_app_attachment_stash_refuses(stash):
     from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors

@@ -1115,6 +1115,26 @@ CONSOLE_VIEW_HOOK_SLOTS: tuple[ConsoleViewHookSlot, ...] = (
 _RUNTIME_MAINTENANCE_SOURCE = _maintenance_source_sys.modules[__name__]
 
 
+def attachment_stash(app: Any, default: Any = None) -> Any:
+    """ChatScreen's stash of staged, unsent attachments, or ``default``.
+
+    The app keeps it across screen recreation. Full PendingAttachment objects
+    (bytes included, so clipboard grabs survive too) live in process memory
+    ONLY: the stash never enters screen-state serialization (the
+    no-bytes-in-screen-state spec constraint) and dies with the app (restart
+    drops pendings; accepted trade, TASK-218). Only these two functions name it.
+    """
+    try:
+        return app._console_pending_attachment_stash
+    except AttributeError:  # nothing stashed yet
+        return default
+
+
+def keep_attachment_stash(app: Any, stash: dict[str, tuple[Any, ...]]) -> None:
+    """Replace the app's stash of unsent attachments."""
+    app._console_pending_attachment_stash = stash
+
+
 class ConsoleRuntime:
     """The app-owned holder for one Console runtime.
 
@@ -1345,11 +1365,7 @@ class ConsoleRuntime:
         """
         from .attachment_core import PendingAttachment
 
-        app = self.app
-        try:
-            stash = app._console_pending_attachment_stash
-        except AttributeError:  # ChatScreen has stashed nothing yet
-            return False
+        stash = attachment_stash(self.app, {})
         if type(stash) is not dict:
             raise TypeError("unknown app attachment stash")
         for session_id, attachments in stash.items():
