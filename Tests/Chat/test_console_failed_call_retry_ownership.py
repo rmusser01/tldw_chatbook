@@ -2124,10 +2124,13 @@ async def test_the_next_message_rechecks_the_fallbacks_link(
     """TASK-42525: the next message follows the run back to its first chain
     and rechecks each link. The call a fallback followed must be a failed
     call that bore no response; read as anything else, the earlier chain's
-    tool history is not this run's, and the next message is refused before
-    the provider is asked."""
+    tool history is not this run's, so the completed-turn transition is not
+    offered. The message is then planned from the saved branch, as in a chat
+    without AGENTS.md, ending with its own project rows (ADR-337 amendment
+    2026-11-30, owner decision 5; before it, refused)."""
     from Tests.Chat.test_console_project_instruction_traces import _project_console
     from tldw_chatbook.Chat.console_trace_models import TraceCallState
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
 
     async with _project_console(tmp_path, monkeypatch) as app:
         calls, _result, turn_id, _lineage = await _fallback_run(
@@ -2160,14 +2163,25 @@ async def test_the_next_message_rechecks_the_fallbacks_link(
             return replace(call, state=TraceCallState.DISPATCH_UNKNOWN, outcome=None)
 
         monkeypatch.setattr(repository, "get_call", misread)
+        plan = ConsoleTraceService.prepare_current_surface_delta
+        offered = []
+
+        def planned(self, cursor, **kwargs):
+            offered.append(kwargs.get("completed_tool_turn"))
+            return plan(self, cursor, **kwargs)
+
+        monkeypatch.setattr(
+            ConsoleTraceService, "prepare_current_surface_delta", planned
+        )
         follow_up = await app.controller.submit_draft(
             "And now?", session_id=app.session.id
         )
 
         assert follow_up.accepted
-        assert app.reservation_errors == ["unsupported_surface_change"]
-        assert app.controller.run_state.status.value == "blocked"
-        assert len(calls) == sent
+        assert offered == [None]
+        assert app.reservation_errors == []
+        assert app.controller.run_state.status.value == "completed"
+        assert len(calls) == sent + 1
         assert _chain_calls(app, turn_id) == before
 
 
