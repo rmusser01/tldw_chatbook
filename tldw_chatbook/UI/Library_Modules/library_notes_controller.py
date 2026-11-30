@@ -6163,20 +6163,15 @@ class LibraryNotesController:
             self._dispatch_library_notes_work_session(
                 NotesWorkSessionEvent.FOLDER_ROOT_CHANGED
             )
-    def _try_switch_retained_library_notes_route(self, row_id: str) -> bool:
-        """Switch between retained Notes list/Create routes in place.
 
-        Navigator New and Create Back are in-reader mode transitions, not
-        destination replacements. All leave guards have already admitted the
-        transition before this method runs. Return ``False`` when the retained
-        Notes owners are unavailable so the caller can use the legacy route
-        fallback.
+    def _try_switch_retained_library_notes_route(self, row_id: str) -> bool:
+        """Handle Notes list/Create navigation within the retained reader.
 
         Args:
-            row_id: Admitted Library destination row.
+            row_id: Library destination after the leave guards admitted it.
 
         Returns:
-            ``True`` when the retained Notes shell accepted the transition.
+            True for an in-place transition or an already visible list.
         """
         entering_create = (
             row_id == LIBRARY_ROW_CREATE_NOTE
@@ -6188,8 +6183,7 @@ class LibraryNotesController:
             and self._library_selected_row_id == LIBRARY_ROW_CREATE_NOTE
         )
         reentering_browse = (
-            row_id == LIBRARY_ROW_BROWSE_NOTES
-            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
+            row_id == self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
         )
         if not (
             (entering_create or leaving_create or reentering_browse)
@@ -6203,6 +6197,12 @@ class LibraryNotesController:
             header = self.query_one("#library-header-line", Static)
         except (NoMatches, QueryError):
             return False
+        if (
+            reentering_browse
+            and self._library_notes_view == "list"
+            and self._library_notes_stage == "notes"
+        ):
+            return True
 
         self._acknowledge_library_destination_change()
         self._library_navigation_context_generation += 1
