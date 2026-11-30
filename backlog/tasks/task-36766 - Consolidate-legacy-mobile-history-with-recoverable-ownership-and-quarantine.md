@@ -17,7 +17,7 @@ documentation:
 - Docs/superpowers/plans/2026-10-25-shared-console-mobile-supervision-implementation.md
 - Docs/superpowers/specs/2026-10-25-shared-console-mobile-supervision-design.md
 - backlog/decisions/244-shared-console-ownership-and-mobile-supervision.md
-updated_date: 2026-11-30 13:49
+updated_date: 2026-11-30 14:21
 ---
 
 ## Description
@@ -304,6 +304,7 @@ Hosted Derived Artifacts run 46370665518 passed both managed plugin recovery UI 
 Recovered Suites found a stale Retry classification in the closed route census. The corrected expectation passed all 18 original provenance and real-controller capture cases, including both Retry paths. Sandboxed P0 reproduced a deferred skill read when the warm fixture reached Send before view discovery finished. The warm setup now awaits the existing managed trust publisher, and the same held-discovery probe passed. All six original warm, cold, queued and received-route controls passed without instrumentation. The original assertions and case limits still apply. The exact hosted gates and task closeout remain pending.
 UI shard 7 on `92ac144` exposed an early sample of the asynchronous Character refresh during a real Send. Holding one native refresh reproduced the original empty publication result. The test now waits for the exact loaded conversation within its existing ten-second completion wait, then keeps the one-second paint sample and every collapse, no-recompose, no-layout, and reopen check. All 159 cases in the original shard and 16 connected controls passed locally under the existing 180-second case limit. Production and the original software UAT inputs retain their qualified bindings.
 Rebased the shared Console work on `702260c` and preserved all 164 feature commits, the original 3,275 UI selector positions, and ten incoming Notes cases. The current full UI7 shard passed all 160 cases. The 15 native task controls passed, including physical claim and three-owner receipt recovery. Both phone and desktop exercised the shared native bridge with the light-surface reader guard. All 15 original browser cases passed. Mounted operation `7edf8f1d579342bda74f048511d1663a` verified ordinary reopen, all nine retained hash pairs, and runtime and gateway closure. The source still requires its own hosted qualification.
+The incoming macOS private SQLite helper now refuses to read a request if it cannot verify inherited descriptor cleanup. ADR-125 records the startup contract. The original launch, off-macOS fallback, and deadlines are preserved. All 123 native SQLite and activation checks, nine shared-bridge and reader checks, 15 native task controls, and 15 original browser cases passed without skips. Original mounted operation 4584f47cea1343ada4b6bfdf8f00cdac verified ordinary reopen, nine matching retained hash pairs, six empty guard records, runtime and gateway shutdown, and retirement of all four observed native processes. Hosted checks on the new source commit remain pending.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
