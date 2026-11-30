@@ -35,10 +35,8 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          # TASK-43400: no pip cache. This workflow runs only on pull requests, so
-          # no push run ever saves its key and each PR saved its own copy, never
-          # read by another (2026-11-30: with task-601's, 10 of the repo's 56, 0.7 GB).
           python-version: "3.12"
+          cache: pip
 
       - name: Initialize failure evidence
         shell: bash
