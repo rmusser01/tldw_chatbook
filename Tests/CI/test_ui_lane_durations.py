@@ -649,3 +649,133 @@ def test_the_census_check_requires_a_measured_contention_for_hybrid_runs(tmp_pat
     path.write_text(_file({"Tests/UI/test_a.py": {"seconds": 1}}, runs=runs), encoding="utf-8")
     problems = checker.durations_problems(path)
     assert (problems == []) is ok, problems
+
+
+# Third review of 2026-11-30, minor 4: a measured c far from the previous one.
+
+
+def _measured_run(c):
+    return {
+        "run_id": 5, "event": "workflow_dispatch", "head_branch": "dev",
+        "hybrid_runners": 6, "contention": c, "calibration_entries": 120,
+    }
+
+
+@pytest.mark.parametrize(
+    "previous,c,refused",
+    [(1.3, 1.45, False), (1.3, 1.6, False), (1.3, 1.7, True), (2.0, 1.45, True), (None, 2.4, False)],
+)
+def test_a_contention_far_from_the_previous_one_is_refused_unless_accepted(previous, c, refused):
+    stored = _stored(_STORED, [] if previous is None else [_measured_run(previous)])
+
+    def record(**kwargs):
+        return recorder.record(_CAL, [(_HYBRID_RUN, _hybrid_logs(c))], stored=stored, **kwargs)
+
+    if refused:
+        with pytest.raises(ValueError, match="from the previous measured .*stale.*--accept-contention-shift"):
+            record()
+        data = record(max_shift=None)
+    else:
+        data = record()
+    assert data["recorded_from"][-1]["contention"] == pytest.approx(c, abs=0.01)
+
+
+def test_the_recorders_cli_records_a_contention_shift_only_when_told(monkeypatch, tmp_path, capsys):
+    out = tmp_path / "ui_lane_durations.json"
+    out.write_text(json.dumps({**_stored(_STORED, [_measured_run(1.1)]), "layouts": {}}), encoding="utf-8")
+    monkeypatch.setattr(recorder, "run_jobs", lambda run_id: [{"id": 1, "name": "UI Fast Lane (hybrid) (runner, 0)", "conclusion": "success"}])
+    monkeypatch.setattr(recorder, "green_shards", lambda jobs: jobs)
+    monkeypatch.setattr(recorder._checker, "read_census", lambda path: list(_CAL))
+    monkeypatch.setattr(recorder, "_gh", lambda path: json.dumps(_HYBRID_RUN) if path.endswith("runs/9") else _hybrid_logs(1.6)[0])
+    assert recorder.main(["9", "--out", str(out)]) == 2
+    assert "+45% from the previous measured 1.100" in capsys.readouterr().err
+    assert recorder.main(["9", "--out", str(out), "--accept-contention-shift"]) == 0
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["recorded_from"][-1]["contention"] == pytest.approx(1.6, abs=0.01)
+    assert checker.durations_problems(out) == []
+
+
+# Third review of 2026-11-30, minor 5: the provenance keeps only the runs that
+# still supply a time.
+
+
+def _serial_log(*timed: tuple[str, int]) -> str:
+    """A green serial shard's log timing each (path, seconds), back to back."""
+    lines, clock = [(0, f"collected {len(timed)} items")], 0
+    for path, spent in timed:
+        clock += spent
+        lines.append((clock, f"{path} . [ 50%]"))
+    return _log(*lines)
+
+
+def test_each_time_names_its_run_and_only_runs_that_supply_one_stay():
+    a, b = "Tests/UI/test_a.py", "Tests/UI/test_b.py"
+    first = recorder.record([a, b], [({**_RUN, "id": 1}, [_serial_log((a, 10), (b, 20))])])
+    assert [(r["run_id"], r["times"]) for r in first["recorded_from"]] == [(1, 2)]
+    assert first["entries"][a]["seconds_run"] == first["entries"][b]["seconds_run"] == 1
+    # Run 2 times only a: run 1 still supplies b's time.
+    second = recorder.record([a, b], [({**_RUN, "id": 2}, [_serial_log((a, 12))])], stored=first)
+    assert [(r["run_id"], r["times"]) for r in second["recorded_from"]] == [(1, 1), (2, 1)]
+    # Run 3 times both: runs 1 and 2 supply nothing any more.
+    third = recorder.record([a, b], [({**_RUN, "id": 3}, [_serial_log((a, 11), (b, 19))])], stored=second)
+    assert [(r["run_id"], r["times"]) for r in third["recorded_from"]] == [(3, 2)]
+    # Within one recording each time is the slowest run's, and names it.
+    both = recorder.record(
+        [a, b],
+        [({**_RUN, "id": 4}, [_serial_log((a, 30), (b, 5))]), ({**_RUN, "id": 5}, [_serial_log((a, 6), (b, 25))])],
+        stored=third,
+    )
+    assert (both["entries"][a]["seconds_run"], both["entries"][b]["seconds_run"]) == (4, 5)
+    assert [r["run_id"] for r in both["recorded_from"]] == [4, 5]
+
+
+def test_weekly_recordings_keep_the_provenance_bounded():
+    entries = [f"Tests/UI/test_{n}.py" for n in range(5)]
+    data = None
+    for week in range(12):
+        log = _serial_log(*[(entry, 10 + week) for entry in entries])
+        data = recorder.record(entries, [({**_RUN, "id": 100 + week}, [log])], stored=data)
+    assert [run["run_id"] for run in data["recorded_from"]] == [111]
+
+
+def test_a_hybrid_runs_stream_times_and_estimates_name_it():
+    new = ("Tests/UI/test_new_file.py", 26.0)
+    data = recorder.record(_CAL + [new[0]], [(_HYBRID_RUN, _hybrid_logs(1.6, new))], stored=_stored(_STORED))
+    row = data["entries"][new[0]]
+    assert row["stream_run"] == row["seconds_run"] == 9 and row["estimated"] is True
+    assert "seconds_run" not in data["entries"][_CAL[0]]  # its stored serial time names no run
+    assert data["recorded_from"][-1]["times"] == len(_CAL) + 2
+
+
+def test_runs_of_the_first_recordings_stay_until_their_times_are_replaced():
+    """The committed file's rows name no run, and its runs carry no `times`:
+    they are kept while any time names no run."""
+    a, b = "Tests/UI/test_a.py", "Tests/UI/test_b.py"
+    legacy = [{**_GOOD_RUN[0], "run_id": 1}, {**_GOOD_RUN[0], "run_id": 2}]
+    stored = {"recorded_from": legacy, "entries": {a: {"seconds": 10.0}, b: {"seconds": 20.0}}}
+    some = recorder.record([a, b], [({**_RUN, "id": 9}, [_serial_log((a, 11))])], stored=stored)
+    assert [r["run_id"] for r in some["recorded_from"]] == [1, 2, 9]
+    assert "times" not in some["recorded_from"][0]
+    every = recorder.record([a, b], [({**_RUN, "id": 10}, [_serial_log((b, 21))])], stored=some)
+    assert [r["run_id"] for r in every["recorded_from"]] == [9, 10]
+    committed = json.loads(checker.DURATIONS_PATH.read_text(encoding="utf-8"))
+    assert recorder.supplying_runs(committed["recorded_from"], committed["entries"]) == committed["recorded_from"]
+
+
+@pytest.mark.parametrize(
+    "row,ok",
+    [
+        ({"seconds": 1, "seconds_run": 1}, True),
+        ({"seconds": 1}, True),  # the first recordings' rows
+        ({"seconds": 1, "seconds_run": 2}, False),  # a run the file does not name
+        ({"seconds": 1, "stream_run": 1}, False),  # no stream time to name it for
+        ({"seconds": 1, "seconds_run": "1"}, False),
+        ({"seconds": 1, "seconds_run": [1]}, False),
+    ],
+)
+def test_the_census_check_requires_each_named_run_to_be_listed(tmp_path, row, ok):
+    path = tmp_path / "d.json"
+    runs = [{**_GOOD_RUN[0], "run_id": 1, "times": 1}]
+    path.write_text(_file({"Tests/UI/test_a.py": row}, runs=runs), encoding="utf-8")
+    problems = checker.durations_problems(path)
+    assert (problems == []) is ok, problems

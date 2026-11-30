@@ -1494,10 +1494,12 @@ def read_rows(path: Path = DURATIONS_PATH) -> dict[str, dict]:
 
     Each row may hold: ``seconds``, its serial time (``estimated`` when it was
     derived from a stream time, until a serial run times it);
-    ``stream_seconds``, its raw time in a hybrid stream; and its places,
-    ``shard`` in the serial lane and ``stream`` or ``serial_shard`` in the
-    hybrid lane. A census entry without a row is untimed and is placed at
-    run time; a row whose entry left the census is ignored.
+    ``stream_seconds``, its raw time in a hybrid stream; ``seconds_run`` and
+    ``stream_run``, the ``recorded_from`` run each time came from (rows of
+    the first recordings name none); and its places, ``shard`` in the serial
+    lane and ``stream`` or ``serial_shard`` in the hybrid lane. A census
+    entry without a row is untimed and is placed at run time; a row whose
+    entry left the census is ignored.
     """
     return json.loads(path.read_text(encoding="utf-8"))["entries"]
 
@@ -1565,6 +1567,11 @@ def durations_problems(path: Path = DURATIONS_PATH) -> list[str]:
         return [f"durations file is unreadable: {path.name}: {error}"]
     problems: list[str] = []
     rows = data.get("entries") if isinstance(data, dict) else None
+    runs = data.get("recorded_from") if isinstance(data, dict) else None
+    listed = runs if isinstance(runs, list) else []
+    named = {
+        run["run_id"] for run in listed if isinstance(run, dict) and isinstance(run.get("run_id"), int)
+    }
     if not isinstance(rows, dict) or not any(
         isinstance(row, dict) and ("seconds" in row or "stream_seconds" in row)
         for row in rows.values()
@@ -1593,7 +1600,15 @@ def durations_problems(path: Path = DURATIONS_PATH) -> list[str]:
             place = row.get(key, 0)
             if not isinstance(place, int) or isinstance(place, bool) or place < 0:
                 problems.append(f"durations file places {entry} at {key} {place!r}")
-    runs = data.get("recorded_from")
+        for time_key, run_key in (("seconds", "seconds_run"), ("stream_seconds", "stream_run")):
+            source = row.get(run_key)
+            if run_key in row and (
+                time_key not in row or not isinstance(source, int) or source not in named
+            ):
+                problems.append(
+                    f"durations file attributes {entry}'s {time_key} to run {source!r}, "
+                    "which it does not name"
+                )
     if not isinstance(runs, list) or not runs:
         problems.append(f"durations file names no run it was recorded from: {path.name}")
     for run in runs if isinstance(runs, list) else []:

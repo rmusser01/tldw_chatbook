@@ -36,8 +36,16 @@ summed measured serial seconds of the entries that have both, over at least
 few entries (a first recording, say), refuses the recording and says why. c
 is stored with the run. An entry timed only in a stream gets an estimated
 serial time, stream / c, marked ``estimated`` until a serial run times it.
+A c more than `MAX_CONTENTION_SHIFT` from the previous measured one also
+refuses (stale serial times, or a runner change), unless
+`--accept-contention-shift` is passed.
+
 A recording merges onto the committed file: times no given run measured are
-kept, and the provenance accumulates.
+kept. Each time names the run it came from (``seconds_run``,
+``stream_run``), and ``recorded_from`` keeps only the runs that still supply
+one, each with how many (``times``). The first recordings' rows name no run;
+the runs recorded then (those without ``times``) are kept until every such
+time is replaced.
 
 Usage (read-only `gh api`; about 2 + shards calls per run):
 
@@ -82,6 +90,14 @@ UI_JOB_PREFIX = "UI Fast Lane"
 #: is the one recorded, rather than against a later census: entries appended
 #: since a recording are untimed by design and must not fail Tests/CI.
 MIN_TIMED_SHARE = 0.9
+#: A hybrid run's measured c may differ from the previous measured c by at
+#: most this ratio (review of 2026-11-30, minor 4). Stream times are refreshed
+#: every hybrid nightly and serial ones only by serial runs, so stale serial
+#: times move c; a jump means refreshing them (ADR-103, "Measurements per
+#: mode") or a runner change, which `--accept-contention-shift` records.
+MAX_CONTENTION_SHIFT = 0.25
+#: Each time a row holds, and the field naming the run it came from.
+ATTRIBUTION = (("seconds", "seconds_run"), ("stream_seconds", "stream_run"))
 
 
 def run_refusal(run: dict) -> str | None:
@@ -205,10 +221,57 @@ def _ran(entry: str, seconds: dict[str, float]) -> bool:
 def latest_contention(provenance: list[dict]) -> float:
     """The c of the latest run (highest id) that measured one, else the
     planning figure."""
+    measured = _measured_contention(provenance)
+    return _checker.PLANNING_CONTENTION if measured is None else measured
+
+
+def _measured_contention(provenance: list[dict]) -> float | None:
     measured = [run for run in provenance if "contention" in run]
     if not measured:
-        return _checker.PLANNING_CONTENTION
+        return None
     return float(max(measured, key=lambda run: run["run_id"])["contention"])
+
+
+def contention_shift_refusal(c: float, previous: float | None, max_shift: float | None) -> str | None:
+    """Why a hybrid run's measured `c` may not be recorded after the
+    `previous` measured one, or None (`MAX_CONTENTION_SHIFT`)."""
+    if previous is None or max_shift is None:
+        return None
+    shift = c / previous - 1
+    if abs(shift) <= max_shift:
+        return None
+    return (
+        f"the hybrid run's measured contention {c:.3f} is {shift:+.0%} from the previous "
+        f"measured {previous:.3f} (at most {max_shift:.0%} either way). The stored serial "
+        "seconds may be stale: refresh them with a serial run (ADR-103, Measurements per "
+        "mode). Or the runners changed: pass --accept-contention-shift to record it."
+    )
+
+
+def supplying_runs(runs: list[dict], rows: dict[str, dict]) -> list[dict]:
+    """The `runs` that still supply a time in `rows`, each with how many
+    (``times``), in order (review of 2026-11-30, minor 5).
+
+    A run without ``times`` was recorded before rows named their runs: it is
+    kept while any time names no run, and dropped once every such time has
+    been replaced.
+    """
+    counts: dict[int, int] = {}
+    unnamed = False
+    for row in rows.values():
+        for time_key, run_key in ATTRIBUTION:
+            if run_key in row:
+                counts[row[run_key]] = counts.get(row[run_key], 0) + 1
+            elif time_key in row:
+                unnamed = True
+    kept = []
+    for run in runs:
+        if "times" not in run:
+            if unnamed:
+                kept.append(run)
+        elif counts.get(run["run_id"]):
+            kept.append({**run, "times": counts[run["run_id"]]})
+    return kept
 
 
 def layouts_for(
@@ -250,7 +313,7 @@ def layouts_for(
     }
 
 
-_TIMES = ("seconds", "stream_seconds", "estimated")
+_TIMES = ("seconds", "seconds_run", "stream_seconds", "stream_run", "estimated")
 
 
 def file_data(provenance: list[dict], rows: dict[str, dict], layouts: dict) -> dict:
@@ -291,12 +354,24 @@ def dump(data: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _slowest(into: dict[str, tuple[float, int]], entry: str, spent: float, run_id: int) -> None:
+    if entry not in into or spent > into[entry][0]:
+        into[entry] = (spent, run_id)
+
+
+def _kept(row: dict, old: dict, time_key: str, run_key: str) -> None:
+    row[time_key] = old[time_key]
+    if run_key in old:
+        row[run_key] = old[run_key]
+
+
 def record(
     entries: list[str],
     runs: list[tuple[dict, list[str]]],
     serial_files: set[str] | None = None,
     previous_layouts: dict | None = None,
     stored: dict | None = None,
+    max_shift: float | None = MAX_CONTENTION_SHIFT,
 ) -> dict:
     """The durations file for `entries` after recording `runs`, each (run,
     green shard and runner logs), onto `stored` (the committed file's data,
@@ -304,20 +379,24 @@ def record(
 
     Per mode (review I-1): a run's serial times replace an entry's
     ``seconds``, and its stream times replace its ``stream_seconds``, each
-    the slowest over `runs`; times no run gave are kept. Each hybrid run
-    measures its contention c against the measured serial seconds (stored,
-    overlaid by these runs'), and c is stored with the run. An entry with a
-    stream time and no measured serial time gets ``seconds`` =
-    stream / c, marked ``estimated`` until a serial run times it.
-    `previous_layouts` places are kept (None re-deals every entry).
+    the slowest over `runs`; times no run gave are kept. Each time names its
+    run. Each hybrid run measures its contention c against the measured
+    serial seconds (stored, overlaid by these runs'), and c is stored with
+    the run. An entry with a stream time and no measured serial time gets
+    ``seconds`` = stream / c, marked ``estimated`` until a serial run times
+    it. Only runs that still supply a time stay in the provenance
+    (`supplying_runs`). `previous_layouts` places are kept (None re-deals
+    every entry).
 
     Raises:
-        ValueError: a run may not supply durations, or a hybrid run cannot be
-            calibrated.
+        ValueError: a run may not supply durations, a hybrid run cannot be
+            calibrated, or its c moved more than `max_shift` from the stored
+            one (None accepts any shift).
     """
     stored = stored or {}
     old_rows = stored.get("entries") or {}
-    provenance = [run for run in stored.get("recorded_from") or []]
+    old_runs = list(stored.get("recorded_from") or [])
+    previous_c = _measured_contention(old_runs)
     measured = {
         e: row["seconds"] for e, row in old_rows.items() if "seconds" in row and not row.get("estimated")
     }
@@ -327,24 +406,28 @@ def record(
         if refusal:
             raise ValueError(refusal)
         per_run.append((run, logs, *measure_run(entries, logs)))
-    new_serial: dict[str, float] = {}
-    for _, _, serial, _ in per_run:
+    new_serial: dict[str, tuple[float, int]] = {}
+    for run, _, serial, _ in per_run:
         for entry, spent in serial.items():
-            new_serial[entry] = max(new_serial.get(entry, 0.0), spent)
-    reference = {**measured, **new_serial}
-    new_stream: dict[str, float] = {}
-    estimate: dict[str, float] = {}
+            _slowest(new_serial, entry, spent, run["id"])
+    reference = {**measured, **{entry: spent for entry, (spent, _) in new_serial.items()}}
+    new_stream: dict[str, tuple[float, int]] = {}
+    estimate: dict[str, tuple[float, int]] = {}
+    new_runs = []
     for run, logs, serial, stream in per_run:
         calibration = {}
         if stream or any(split_streams(text) for text in logs):
             # A run with stream logs must calibrate, even if they timed nothing.
             c, used = measure_contention(stream, reference)
+            refusal = contention_shift_refusal(c, previous_c, max_shift)
+            if refusal:
+                raise ValueError(refusal)
             calibration = {"contention": round(c, 3), "calibration_entries": used}
             for entry, spent in stream.items():
-                new_stream[entry] = max(new_stream.get(entry, 0.0), spent)
-                estimate[entry] = max(estimate.get(entry, 0.0), spent / c)
-        provenance = [old for old in provenance if old.get("run_id") != run["id"]]
-        provenance.append(
+                _slowest(new_stream, entry, spent, run["id"])
+                _slowest(estimate, entry, spent / c, run["id"])
+        new_runs = [old for old in new_runs if old["run_id"] != run["id"]]
+        new_runs.append(
             {
                 "run_id": run["id"],
                 "event": run["event"],
@@ -353,6 +436,7 @@ def record(
                 "green_shards": len(logs),
                 "hybrid_runners": sum(bool(split_streams(text)) for text in logs),
                 **calibration,
+                "times": 0,
             }
         )
     rows: dict[str, dict] = {}
@@ -360,18 +444,22 @@ def record(
         old = old_rows.get(entry, {})
         row: dict = {}
         if entry in new_serial:
-            row["seconds"] = round(new_serial[entry], 2)
+            row["seconds"], row["seconds_run"] = round(new_serial[entry][0], 2), new_serial[entry][1]
         elif entry in measured:
-            row["seconds"] = old["seconds"]
+            _kept(row, old, "seconds", "seconds_run")
         elif entry in estimate:
-            row["seconds"], row["estimated"] = round(estimate[entry], 2), True
+            row["seconds"], row["seconds_run"] = round(estimate[entry][0], 2), estimate[entry][1]
+            row["estimated"] = True
         elif "seconds" in old:
-            row["seconds"], row["estimated"] = old["seconds"], True
+            _kept(row, old, "seconds", "seconds_run")
+            row["estimated"] = True
         if entry in new_stream:
-            row["stream_seconds"] = round(new_stream[entry], 2)
+            row["stream_seconds"], row["stream_run"] = round(new_stream[entry][0], 2), new_stream[entry][1]
         elif "stream_seconds" in old:
-            row["stream_seconds"] = old["stream_seconds"]
+            _kept(row, old, "stream_seconds", "stream_run")
         rows[entry] = row
+    recorded = {run["run_id"] for run in new_runs}
+    provenance = supplying_runs([old for old in old_runs if old.get("run_id") not in recorded] + new_runs, rows)
     layouts = layouts_for(
         entries, rows, serial_files or set(), latest_contention(provenance), previous_layouts
     )
@@ -406,6 +494,11 @@ def main(argv: list[str] | None = None) -> int:
         help="re-deal every entry instead of keeping the committed layouts",
     )
     parser.add_argument(
+        "--accept-contention-shift", action="store_true",
+        help="record a hybrid run whose c moved more than MAX_CONTENTION_SHIFT from the "
+        "previous measured c (a known runner change, say)",
+    )
+    parser.add_argument(
         "--layout-only", action="store_true",
         help="keep the committed times; only bring the layouts up to date "
         "(new census entries placed, a serial-list change applied)",
@@ -430,7 +523,10 @@ def main(argv: list[str] | None = None) -> int:
             logs = [_gh(f"repos/{REPOSITORY}/actions/jobs/{job['id']}/logs") for job in green_shards(run_jobs(run_id))]
             gathered.append((run, logs))
         try:
-            data = record(entries, gathered, serial_files, previous, committed)
+            data = record(
+                entries, gathered, serial_files, previous, committed,
+                max_shift=None if args.accept_contention_shift else MAX_CONTENTION_SHIFT,
+            )
         except ValueError as error:
             print(f"refused: {error}", file=sys.stderr)
             return 2
