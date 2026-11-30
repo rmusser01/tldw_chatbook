@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-29 21:10'
-updated_date: '2026-11-29 21:50'
+updated_date: '2026-11-29 23:10'
 labels:
   - performance
   - sqlite
@@ -77,7 +77,7 @@ Not measured: macOS; Python 3.12 on Linux; a quiet box against a loaded one; any
 - `DB/private_sqlite_helper.py`: shared mode (repeated `prepare`, nothing else), the 30 s idle limit in the child, the descriptor look after every reply.
 - `DB/private_sqlite_process.py`: `SharedPrepareHelper` and `HelperLease.prepared`. One lock for requests and reaping; retire at a local pause, at exit and when sharing is not allowed; after-fork hook; a 30 s backoff after a helper that ended on its own or could not start.
 - `DB/private_sqlite.py`: `prepare_in_helper` calls `HelperLease.prepared` (two lines shorter; ratchet 4,041 to 4,039).
-- `Tests/DB/test_private_sqlite_shared_helper.py`: 45 cases.
+- `Tests/DB/test_private_sqlite_shared_helper.py`: 45 cases when measured, 51 after the review.
 
 **Decisions.**
 - Any reply that is not "ok" ends the helper, including an ordinary refusal such as a missing database. In the journey that never happened (one helper per run). If a workload refuses often, each refusal costs one helper start, which is what every connect cost before.
@@ -91,6 +91,17 @@ Not measured: macOS; Python 3.12 on Linux; a quiet box against a loaded one; any
 - Windows (where this was written): the new file 6 passed, 39 skipped as POSIX only; the size ratchet passes; ruff 0.16.6 clean; preflight 12 of 13 (the Mermaid asset check fails on this machine on unchanged `dev` too).
 - The journey passed 11 of 11 runs on the box (2 untimed, 9 timed).
 - Logs: the session's shared notes folder, `task-43480-linux-runs/` (job scripts, their output, the progress files). The journey test and its trace are local measurement files and are not in the tree.
+
+**Review before the pull request was marked ready (2026-11-29).** One independent reviewer read the change; it found no path on which a preparation succeeds without the whole batch having run in a helper for that request. What it did find, and what was done:
+- The shared path did not repeat the one-shot path's look for bytes after a reply, and a reply carried nothing that tied it to its request. Fixed: the look is there, and every `prepare` to the shared helper carries a number the reply must repeat (`sequence`, on `prepare` and its reply only); the helper refuses a `prepare` without one.
+- `usable()` was read before the lock, so a call that was waiting when a pause began could start a helper during the pause. Fixed: read again under the lock.
+- An attempt that the shared helper handed back got a second five-second phase. Fixed: the attempt and its fallback share one.
+- Where a helper cannot list its descriptors, the look between requests was silently off. Fixed: such a helper refuses the opening frame, so there is no shared helper there.
+- A helper that survives a kill signal was signalled again on every connect (found on my own second read). Fixed: a connect only looks; `retire` signals.
+- Timing-sensitive tests were loosened (one budget per case, longer idle limits, no exact descriptor count), one weak test now proves the shared helper gave the refusal, and three statements in ADR-125 were corrected (a forked child is refused every helper, as before; seven helpers is the ordinary case and nine is possible while a helper survives a kill; a queued connect can time out without its check having run).
+- Not done: a test of a real connect in a forked child (the refusal there is the older `HelperAdmission` rule, tested in `test_private_sqlite_process.py`).
+
+The test file now has 51 cases (8 run on Windows, 43 are POSIX only). The Linux box ran the 45 it had at `909eea009a`; the review's changes have run only in CI.
 
 **Left for the owner.**
 - Option 2b (fewer connects by sharing one connection across a chain of owned calls) and option 3 (control-record reuse on POSIX) are untouched. After this change a Linux turn is about 0.3 to 0.5 s above Windows.

@@ -27,6 +27,11 @@ TTS_CONTROL_OPERATIONS = TTS_OPERATIONS - {"tts_exact_current"}
 #: First frame of the one helper that may answer ``prepare`` more than once
 #: (ADR-125, 2026-11-29 amendment). It carries no path and returns no result.
 SHARED_OPERATION = "serve_prepare"
+#: Optional on a ``prepare`` request and on its reply, and only there: the
+#: shared helper repeats the request's number, so a reply cannot be taken for
+#: the answer to another request on the same pipes.
+SEQUENCE_FIELD = "sequence"
+MAX_SEQUENCE = 2**53
 OPERATIONS = (
     frozenset({"prepare", "pin_source", "recheck_source", "close", SHARED_OPERATION})
     | TTS_OPERATIONS
@@ -266,6 +271,21 @@ def validate_payload(payload: object) -> dict[str, object]:
     operation = payload.get("operation")
     if type(operation) is not str or operation not in OPERATIONS:
         raise ProtocolError()
+    if SEQUENCE_FIELD in payload:
+        # The shared helper's channel is reused, so each ``prepare`` there
+        # carries a number its reply must repeat. Everything else about the
+        # frame is checked exactly as a frame without it.
+        sequence = payload[SEQUENCE_FIELD]
+        if (
+            operation != "prepare"
+            or type(sequence) is not int
+            or not 0 <= sequence <= MAX_SEQUENCE
+        ):
+            raise ProtocolError()
+        validate_payload(
+            {key: value for key, value in payload.items() if key != SEQUENCE_FIELD}
+        )
+        return payload
     base = {"version", "operation"}
     if "status" not in payload:
         if operation in {"prepare", "pin_source", "tts_exact_current"}:
