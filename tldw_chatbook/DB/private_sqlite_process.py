@@ -1004,7 +1004,8 @@ class SharedPrepareHelper:
         self._install_hooks()
         child = None
         try:
-            # Trusted launch-only identity, as in ``HelperLease.start``.
+            # Trusted launch-only identity and the platform's launch choice,
+            # both exactly as in ``HelperLease.start`` (TASK-33620.15.55).
             environment = os.environ.copy()
             environment["_TLDW_PRIVATE_SQLITE_PARENT_PID"] = str(os.getpid())
             child = subprocess.Popen(
@@ -1012,7 +1013,7 @@ class SharedPrepareHelper:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                close_fds=True,
+                close_fds=not _SPAWN_WITHOUT_FORK,
                 bufsize=0,
                 env=environment,
             )
