@@ -784,4 +784,5 @@ async def test_save_and_save_as_refuse_while_a_colour_is_refused(request, monkey
         await pilot.pause()
         screen.query_one("#settings-theme-save", Button).press()
         assert await _wait_for(pilot, lambda: "#123456" in path.read_text(encoding="utf-8"))
-        assert any("saved" in note for note in notes), notes
+        # The file is written in a thread; its toast follows when that returns.
+        assert await _wait_for(pilot, lambda: any("saved" in n for n in notes)), notes
