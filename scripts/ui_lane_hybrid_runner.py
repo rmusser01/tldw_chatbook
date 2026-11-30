@@ -10,18 +10,19 @@ TLDW_TEST_CONFIG_ROOT, so each stream's conftest makes its own config root.
 No pytest-xdist: inside a stream the order is the serial lane's and the
 plugin set is too, less the cache provider (TASK-32908). Each stream runs in
 its own session. The deadlines count from the job's start, which the
-workflow's first step stamps in `JOB_START_ENV`. A stream still running as
-`STREAM_DEADLINE_MINUTES` nears is stopped with its process group (SIGINT, so
-pytest writes its junit and short summary, then TERM, then KILL) and reported
-(`::error::stream N timed out ...`).
+workflow's first step stamps in `JOB_START_ENV`. A stream still running
+`STOP_BUDGET_SECONDS` before `STREAM_DEADLINE_MINUTES` is stopped with its
+process group (SIGINT, so pytest writes its junit and short summary, then
+TERM, then KILL) and reported (`::error::stream N timed out ...`).
 
 Every output line of stream N goes to this job's log as `[stream N] <line>`,
 so GitHub's timestamps time each stream as one sequence, and the shard replay
 and `scripts/ui_lane_durations.py` split the log back into streams.
 
 The job fails if any stream fails. After all streams finish, each test file
-that failed in a stream (at most `MAX_RERUN_FILES`, and none after
-`RUNNER_DEADLINE_MINUTES`) runs again alone, serially, with the same entries.
+that failed in a stream (at most `MAX_RERUN_FILES`, and none in the last
+`STOP_BUDGET_SECONDS` before `RUNNER_DEADLINE_MINUTES`) runs again alone,
+serially, with the same entries.
 A file that passes then is reported at once as a serial-list candidate: a
 warning annotation naming the run's event and branch, a job-summary line, and
 a `CANDIDATE_MARK` line `scripts/ui_lane_serial_candidates.py` reads. It may
@@ -68,19 +69,28 @@ MAX_RERUN_FILES = 5
 #: the deadlines count from the job's start rather than this script's, which
 #: begins after checkout and the install (review of 2026-11-30, minor 3).
 JOB_START_ENV = "UI_LANE_JOB_START"
-#: Every stream is gone this long after the job's start. One still running
-#: `2 * STOP_GRACE_SECONDS` earlier is stopped with its process group
-#: (`stop_groups`): SIGINT first, so pytest still writes its junit and its
-#: short summary's FAILED lines, which the serial re-runs read. The job then
-#: reports which stream hung and uploads its junit instead of dying at the
-#: job cap (45 min; Tests/CI pins "Set up job" + this <= cap - 4).
-STREAM_DEADLINE_MINUTES = 39
-#: No serial re-run starts after, and every re-run is gone by, this long after
-#: the job's start (Tests/CI pins "Set up job" + this <= cap - 1).
-RUNNER_DEADLINE_MINUTES = 42
+#: The hybrid job's cap (Tests/CI pins it to the workflow's): a stamp older
+#: than this is not this job's, and is ignored.
+JOB_CAP_MINUTES = 45
 #: How long a stopped process group gets after SIGINT, and again after
 #: SIGTERM, before SIGKILL.
 STOP_GRACE_SECONDS = 10.0
+#: How long, in all, the output pumps get once their processes are gone.
+JOIN_SECONDS = 30.0
+#: What a stop can take: both graces, then the pumps (`run_tagged`).
+STOP_BUDGET_SECONDS = 2 * STOP_GRACE_SECONDS + JOIN_SECONDS
+#: Every stream has been stopped and its output read this long after the
+#: job's start. One still running `STOP_BUDGET_SECONDS` earlier is stopped
+#: with its process group (`stop_groups`): SIGINT first, so pytest still
+#: writes its junit and its short summary's FAILED lines, which the serial
+#: re-runs read. The job then reports which stream hung and uploads its junit
+#: instead of dying at the job cap (Tests/CI pins "Set up job" + this <=
+#: cap - 4).
+STREAM_DEADLINE_MINUTES = 39
+#: Every serial re-run has returned this long after the job's start: none
+#: starts in the last `STOP_BUDGET_SECONDS` before it (Tests/CI pins "Set up
+#: job" + this <= cap - 1).
+RUNNER_DEADLINE_MINUTES = 42
 #: The exit code reported for a process killed at its deadline (as timeout(1)).
 TIMEOUT_CODE = 124
 _FAILED = re.compile(r"^(?:FAILED|ERROR) (Tests/UI/[^\s:]+\.py)(?:::(\S+))?")
@@ -102,16 +112,20 @@ def failed_tests(lines: list[str]) -> dict[str, list[str]]:
 
 def job_start(env: dict[str, str] | None = None) -> float:
     """The job's start as a `time.monotonic()` value: `JOB_START_ENV`'s epoch
-    stamp, or now when it is missing or unreadable (a local run)."""
+    stamp, or now when it is missing (a local run), unreadable, or older
+    than the job's cap (0, say, or a stamp left by an earlier job)."""
     raw = (os.environ if env is None else env).get(JOB_START_ENV, "")
     now = time.monotonic()
+    if not raw:
+        return now
     try:
-        stamp = float(raw)
+        age = max(0.0, time.time() - float(raw))
     except ValueError:
+        age = math.nan
+    if not age <= JOB_CAP_MINUTES * 60:  # also refuses NaN
+        print(f"::warning::{JOB_START_ENV}={raw!r} is not this job's start; the deadlines count from now.")
         return now
-    if not math.isfinite(stamp):
-        return now
-    return now - max(0.0, time.time() - stamp)
+    return now - age
 
 
 def run_context() -> str:
@@ -201,16 +215,17 @@ def run_tagged(
     cwd: Path,
     envs: list[dict[str, str] | None] | None = None,
     deadline: float | None = None,
-    join_timeout: float = 30.0,
+    join_timeout: float = JOIN_SECONDS,
     grace: float = STOP_GRACE_SECONDS,
 ) -> tuple[list[int], list[list[str]]]:
     """Run each (tag, argv) at once, each in its own session; print every
     output line with its tag.
 
-    Every process is gone by `deadline` (a `time.monotonic()` value): those
-    still running `2 * grace` before it are stopped together with their
-    process groups (`stop_groups`) and reported as timed out. The output
-    pumps then get `join_timeout` seconds in all, so a leaked grandchild
+    Returns by `deadline` (a `time.monotonic()` value), when called at least
+    `2 * grace + join_timeout` before it: the processes still running then
+    are stopped together with their process groups (`stop_groups`) and
+    reported as timed out, and the output pumps get `join_timeout` seconds
+    in all, never past `deadline`, so a grandchild that left its group
     holding a pipe open cannot hang the job.
 
     Returns:
@@ -230,7 +245,7 @@ def run_tagged(
         pump.start()
         procs.append(proc)
         pumps.append(pump)
-    cutoff = None if deadline is None else deadline - 2 * grace
+    cutoff = None if deadline is None else deadline - 2 * grace - join_timeout
     codes: list[int | None] = []
     for proc in procs:
         try:
@@ -245,6 +260,8 @@ def run_tagged(
         print(f"::error::{name} timed out at its deadline; it was stopped with its process group.")
         codes[index] = TIMEOUT_CODE
     joined_by = time.monotonic() + join_timeout
+    if deadline is not None:
+        joined_by = min(joined_by, deadline)
     for (tag, _), pump in zip(commands, pumps, strict=True):
         pump.join(max(0.0, joined_by - time.monotonic()))
         if pump.is_alive():
@@ -315,7 +332,8 @@ def main(argv: list[str] | None = None) -> int:
     serial_candidates(
         mine, codes, outputs, rerun,
         on_candidate=lambda path, tests, stream: _annotate(path, tests, stream, args.runner, context),
-        deadline=runner_deadline,
+        # A re-run started later could not be stopped and read by the deadline.
+        deadline=runner_deadline - STOP_BUDGET_SECONDS,
     )
     return 1 if any(codes) else 0
 
