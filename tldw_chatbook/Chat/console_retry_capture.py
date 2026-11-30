@@ -212,7 +212,7 @@ async def stream_retry(
         rows = controller.store.messages_for_session(session_id)
     except KeyError:
         return controller._session_closed_result(session_id=session_id)
-    if not recovering and all(row.id != assistant_id for row in rows):
+    if all(row.id != assistant_id for row in rows):
         # The branch was switched while the Retry prepared.
         from tldw_chatbook.Chat.console_turn_resend import TURN_CHANGED_COPY
 

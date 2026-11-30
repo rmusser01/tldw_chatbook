@@ -784,7 +784,8 @@ async def test_a_retry_replaces_only_its_own_turns_rows(
     reply_id, reply = ledger.message("partial", sender="assistant", parent=hello_id)
     replied = [*rows, ({"role": "assistant", "content": "partial"}, reply)]
     if shape == "later_turn":
-        _, later = ledger.message("later", parent=reply_id)
+        later_id, later = ledger.message("later", parent=reply_id)
+        ledger.database.set_conversation_active_leaf(ledger.conversation, later_id)
         replied.append(({"role": "user", "content": "later"}, later))
         await ledger.send(ConsoleRequestRoute.FRESH, replied)
     else:
@@ -805,14 +806,14 @@ async def test_a_retry_replaces_only_its_own_turns_rows(
     assert await ledger.send(ConsoleRequestRoute.REGENERATE, rows) == ["answered"]
 
 
-#: A saved chat around the retried turn, whose active leaf is the failed reply:
-#: id -> (parent, role, how it stands).
+#: A saved chat around the retried turn, whose saved active leaf is the later
+#: turn's reply: id -> (parent, role, how it stands).
 _CHAT = {
     "u0": (None, "user", ""),
     "a0": ("u0", "assistant", ""),
     "turn": ("a0", "user", ""),
     "failed": ("turn", "assistant", ""),
-    # on the branch, below the failed reply
+    # on the leaf's branch, below the failed reply
     "later": ("failed", "user", ""),
     "later_reply": ("later", "assistant", ""),
     # deleted, under the failed reply
@@ -905,7 +906,7 @@ _REMOVED = {
 }
 
 
-def _removes(removed, *, conversation="c", links=1, chat=_CHAT, leaf="failed"):
+def _removes(removed, *, conversation="c", links=1, chat=_CHAT, leaf="later_reply"):
     """Ask the rule about ``removed``; also count its saved-message reads."""
     import sqlite3
     from types import SimpleNamespace
@@ -1027,27 +1028,17 @@ def test_which_rows_a_retry_may_remove():
     # An Edit & resend of the first message: only the new root is marked.
     chat = _CHAT | {"u0": (None, "user", "fork")}
     assert _removes([_TURN, ("turn", "flat")], chat=chat)[0]
-    # Below the turn's own message the saved active leaf says which is the
-    # branch. It may lag behind (below it nothing is proved), be elsewhere,
-    # deleted or unset; a note may stand below the failed reply.
-    chat = _CHAT | {"note": ("failed", "system", "")}
-    for name, leaf, expected in (
-        ("under_other", "note", True),
-        ("later", "note", True),
-        ("under_other", "turn", False),
-        ("later", "later_reply", False),
-        ("under_other", "later_reply", True),
-        ("under_other", "under_other", False),
-        ("under_other", "edited", False),
-        ("edited", "edited", True),
-        ("under_other", "gone_reply", False),
-        ("under_other", None, False),
-        ("under_other", "missing", False),
-        ("edited", None, True),
-    ):
-        admitted, _reads = _removes([_TURN, ("turn", name)], chat=chat, leaf=leaf)
-        assert admitted is expected, (name, leaf)
-    assert not _removes([("turn", "later"), _TURN], leaf="later_reply")[0]
+    # The press found the retried reply last on the active path. Only a turn
+    # the saved leaf hangs below says otherwise; a leaf that is unset (the
+    # cursor stands on an unsaved notice), at the reply, above it, elsewhere,
+    # deleted or lost does not.
+    for leaf in (None, "failed", "turn", "a0", "edited_reply", "gone_reply", "lost"):
+        for name in ("later", "under_other", "gone", "edited"):
+            removed = [_TURN, ("turn", name), (name, "artifact")]
+            assert _removes(removed, leaf=leaf)[0], (leaf, name)
+        assert not _removes([_TURN, ("turn", "a0")], leaf=leaf)[0], leaf
+    assert not _removes([_TURN, ("turn", "under_other")], leaf="under_other")[0]
+    assert _removes([_TURN, ("turn", "gone")], leaf="gone")[0]
 
 
 async def test_a_run_that_ends_at_once_still_settles_what_its_request_began(

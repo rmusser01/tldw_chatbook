@@ -2312,6 +2312,11 @@ async def test_a_row_added_while_a_refused_replay_prepares_stays(
         ("other_reply", "bare", False),
         ("failed_reply", "bare", False),
         ("failed_reply", "agents_md", False),
+        ("rewound", "bare", False),
+        ("rewound", "agents_md+mixins", False),
+        ("rewound", "mixins", True),
+        ("regenerated", "agents_md", False),
+        ("regenerated", "mixins", True),
     ],
     ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
 )
@@ -2319,8 +2324,10 @@ async def test_a_retry_may_drop_rows_of_turns_off_its_branch(
     tmp_path, monkeypatch, left, shape, plain_path
 ):
     """Owner decision 2026-11-29: the trace still ends with a turn that has
-    left the branch (deleted, below an Edit & resend, or below another reply of
-    the turn, answered or failed itself). The Retry is captured, as an ordinary
+    left the branch: deleted, below an Edit & resend, below another reply of
+    the turn (answered or failed itself), or below the retried reply, whose
+    branch the user went back to (/rewind, whose cursor stands on an unsaved
+    notice, or a Regenerate that failed). The Retry is captured, as an ordinary
     message is, and so are the messages after it."""
     replies = []
     async with _console(
@@ -2347,6 +2354,15 @@ async def test_a_retry_may_drop_rows_of_turns_off_its_branch(
             app.store.delete_message(_last(app, "user").id)
         elif left == "edited":
             app.store.set_active_leaf(app.session.id, reply.id)
+        elif left == "rewound":
+            path = app.store.active_path_message_ids(app.session.id)
+            later = path.index(_last(app, "user").id)
+            app.store.set_active_leaf(app.session.id, path[later - 1])
+        elif left == "regenerated":
+            replies.append(_unauthorized())
+            _one_time_capture(app, False)
+            await app.controller.regenerate_message(reply.id)
+            assert _last(app, "assistant").id == reply.id
         else:
             replies.append(_unauthorized())
             _one_time_capture(app, False)

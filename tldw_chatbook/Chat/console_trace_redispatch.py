@@ -54,11 +54,12 @@ _OWN, _OFF_BRANCH, _EARLIER, _LATER = "own", "off_branch", "earlier", "later"
 class _SavedTurns:
     """Places saved turns against the retried turn's branch.
 
-    The branch is the way up from the chat's saved active leaf, through the
-    retried turn's message (without such a leaf, the way up from that message).
-    Another turn is off it only when the saved messages prove that: its user
-    message is deleted, or its way up joins the branch above the leaf. Below
-    the leaf nothing is proved: the branch may already have grown there.
+    The retried turn is the branch's last: its press found no later message on
+    the active path (``freeze_retry_capture``). So the branch is the way up
+    from the turn's message, and another turn is off it when the saved messages
+    prove that it is not above: its user message is deleted, or its way up
+    joins the branch. A turn that the chat's saved active leaf hangs below,
+    after the retried one, contradicts the press and refuses.
     """
 
     def __init__(
@@ -71,7 +72,8 @@ class _SavedTurns:
         self._conversation_id = conversation_id
         self._turn_id = turn_id
         self._rows: dict[str, tuple | None] = {}
-        self._branch: dict[str, int] | None = None  # positions from its end
+        self._branch: dict[str, None] | None = None  # the turn and those above
+        self._after: frozenset[str] = frozenset()  # those down to the saved leaf
 
     def _row(self, message_id: str) -> tuple | None:
         if message_id not in self._rows:
@@ -108,12 +110,14 @@ class _SavedTurns:
         if turn == self._turn_id:
             return _OWN
         if self._branch is None:
-            self._branch = self._active_branch()
+            self._branch = self._read_branch()
         branch = self._branch
         if turn in branch:
-            return _LATER if branch[turn] < branch[self._turn_id] else _EARLIER
+            return _EARLIER
         if self._row(turn)[2]:
             return _OFF_BRANCH
+        if turn in self._after:
+            return _LATER
         way = self._way_up(turn, branch.__contains__)
         if any((row := self._row(step)) is None or row[2] for step in way):
             return None
@@ -123,19 +127,17 @@ class _SavedTurns:
             root = self._row(next(reversed(branch)))
             forked = self._row(way[-1])[3] or (root is not None and root[3])
             return _OFF_BRANCH if forked else None
-        return _OFF_BRANCH if branch[way[-1]] else _LATER
+        return _OFF_BRANCH
 
-    def _active_branch(self) -> dict[str, int]:
+    def _read_branch(self) -> dict[str, None]:
         (leaf,) = self._cursor.execute(
             _ACTIVE_LEAF_SQL, (self._conversation_id,)
         ).fetchone() or (None,)
-        row = None if leaf is None else self._row(leaf)
-        way = []
-        if row is not None and not row[2]:
-            way = self._way_up(leaf, lambda _step: False)
-        if self._turn_id not in way:
-            way = self._way_up(self._turn_id, lambda _step: False)
-        return {step: position for position, step in enumerate(way)}
+        if leaf is not None:
+            way = self._way_up(leaf, lambda step: step == self._turn_id)
+            if way[-1] == self._turn_id:
+                self._after = frozenset(way[:-1])
+        return dict.fromkeys(self._way_up(self._turn_id, lambda _step: False))
 
 
 def record_redispatch(
