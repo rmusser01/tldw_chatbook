@@ -4,7 +4,7 @@ title: "The remaining screens report their own unsaved-editor state"
 status: Done
 assignee: ['@claude']
 created_date: 2026-11-15 02:03
-updated_date: 2026-11-30 02:30
+updated_date: 2026-11-30 02:06
 labels:
 - follow-up
 - architecture-review-2026-10-25
