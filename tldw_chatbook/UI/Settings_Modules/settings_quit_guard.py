@@ -210,6 +210,13 @@ def pane_holds_typed_edits(screen: SettingsScreen) -> bool:
     """Whether the showing pane's fields differ from their build, landed or not.
 
     A rebuild drops them; Workspaces' rebuild on resume asks this first.
+
+    Args:
+        screen: The Settings screen.
+
+    Returns:
+        True when they differ, or when the check cannot say (keep what is on
+        screen); False when every field shows what it was built with.
     """
     from .unsaved_state import PANES, pane_dirty
 
@@ -249,7 +256,11 @@ def leave_losses(
             for summary in screen._category_summaries()
             if summary.category is SettingsCategoryId.WORKSPACES
         )
-        losses.append((SettingsCategoryId.WORKSPACES, title, WORKSPACE_PICK))
+        # One entry per category: the showing pane's, when it is Workspaces.
+        if losses and losses[0][0] is SettingsCategoryId.WORKSPACES:
+            losses[0] = (losses[0][0], title, f"{losses[0][2]}, and {WORKSPACE_PICK}")
+        else:
+            losses.append((SettingsCategoryId.WORKSPACES, title, WORKSPACE_PICK))
     return losses
 
 
@@ -261,6 +272,13 @@ async def _settled_losses(
     An edit on its way to the screen, and this leave's own worker, read
     unknown for a turn; that is no reason to ask. An answer still unknown
     after ``_SETTLE_TURNS`` is asked about, never dropped silently.
+
+    Args:
+        screen: The Settings screen being left.
+        leaving_settings: As ``leave_losses``.
+
+    Returns:
+        What the leave drops, as ``leave_losses`` names it.
     """
     for _turn in range(_SETTLE_TURNS):
         answer = pane_answer(screen)
@@ -300,9 +318,17 @@ def _undo_theme_try(screen: SettingsScreen) -> None:
 
 
 async def _ask_theme_leave_or_quit(screen: SettingsScreen, *, quitting: bool) -> bool:
-    """The theme editor's Stay / Discard / Save prompt; True to leave.
+    """The theme editor's Stay / Discard / Save prompt.
 
     Save is not offered while a colour is refused: it cannot keep it.
+
+    Args:
+        screen: The Settings screen showing the theme editor.
+        quitting: The quit flow asks; a prompt that vanished then says so.
+
+    Returns:
+        True to leave (saved, or discarded with the Try undone); False to
+        stay, including a Save that did not write and a prompt that vanished.
     """
     editor = _theme_editor(screen)
     choice = await await_quit_prompt(
@@ -374,7 +400,17 @@ async def confirm_settings_quit(screen: SettingsScreen) -> bool:
 
 
 async def _ask_before_leaving(screen: SettingsScreen, *, leaving_settings: bool) -> bool:
-    """One Stay / Discard prompt for what the leave drops; True to leave."""
+    """One prompt for what a category or screen switch drops.
+
+    Args:
+        screen: The Settings screen being left.
+        leaving_settings: A screen switch (also a workspace pick) rather than
+            a category switch.
+
+    Returns:
+        True to leave (nothing to lose, saved, or discarded); False to stay,
+        including a prompt that vanished or a theme Save that did not write.
+    """
     if not await saves_settled(screen):
         return False
     losses = await _settled_losses(screen, leaving_settings=leaving_settings)

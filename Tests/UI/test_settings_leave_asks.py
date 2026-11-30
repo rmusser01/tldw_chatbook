@@ -711,3 +711,31 @@ async def test_two_refused_colours_are_named_in_the_plural(request, monkeypatch)
         ), message
         await pilot.press("escape")
         await _finishes(pilot, running)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_category_with_two_losses_is_named_once(request, monkeypatch):
+    """Review r1 M-7: typed workspace fields and a pick named Workspaces twice."""
+    host = _host()
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        await _edit_workspaces(host, pilot)
+        await pilot.pause()
+        screen._settings_workspace_assistant_pending = {
+            "workspace_id": "leave-ws",
+            "persona_id": "p",
+            "memory_mode": "read_only",
+        }
+        quit_flow = _Quit(host, screen, monkeypatch)
+        for leave in ("quit", "screen"):
+            if leave == "quit":
+                running = quit_flow.start()
+            else:
+                running, _switched = await _navigate(host, screen, monkeypatch)
+            prompt = await _the_prompt(host, pilot, "workspaces")
+            assert prompt.message.count("Workspaces") == 1, prompt.message
+            assert "fields" in prompt.message and "picked" in prompt.message
+            await pilot.press("escape")
+            await _finishes(pilot, running)
