@@ -143,6 +143,21 @@ reservation, while accepted/completed/uncertain attempts retain links and charge
 The existing restart audit requires review and cannot recover ephemeral bundles.
 Source, report and grant bodies are never stored in this link.
 
+## Provider-call chains indexed by run_id (TASK-42857)
+
+ChaChaNotes v90 installs `chachanotes_v89_to_v90_trace_call_run_index.sql`,
+which adds `idx_console_trace_calls_run_sequence` on
+`console_trace_calls(run_id, call_sequence)`. Every earlier index on the table
+led with another column, so without `sqlite_stat1` the two chain lookups by
+`run_id` walked the whole table: `ConsoleTraceRepository.get_run_origin` (once
+per chain the trace walks while it validates a captured send, through
+`run_chains`) and `read_next_call_sequence` (once per reservation).
+`Tests/DB/test_chachanotes_v56_console_trace_query_plans.py::test_chain_lookups_by_run_id_use_their_index_without_statistics`
+plans the statement each method executes, on a fresh file and on one upgraded
+from v89, with the index dropped as its negative control. The restore sandbox
+admits only that `CREATE INDEX`, on its own table, during the v89-to-v90 step
+(`Tests/Backup_Recovery/test_locator_indexes_sandbox.py`).
+
 ## Superseded response-revision index dropped (TASK-42544)
 
 ChaChaNotes v89 installs

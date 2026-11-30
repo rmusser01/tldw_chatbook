@@ -1335,3 +1335,30 @@ CORE_SCHEMAS = tuple(
 CHACHANOTES_DROP_RESPONSE_REVISION_V88_TO_V89_SQL = (
     "UPDATE db_schema_version SET version=89 WHERE schema_name='rag_char_chat_schema' AND version=88",
 )
+
+
+# TASK-42857: v90 indexes provider-call chains by run_id
+# (chachanotes_v89_to_v90_trace_call_run_index.sql). The exact installed
+# declaration, as a fresh constructor writes it; v89 stays historical.
+CHACHANOTES_V90_ADDITIONS = (
+    "CREATE INDEX idx_console_trace_calls_run_sequence\n  ON console_trace_calls(run_id, call_sequence)",
+)
+#: Index name -> table for the restore sandbox's v89->v90 step, the only
+#: CREATE INDEX it admits.
+CHACHANOTES_V90_RUN_INDEXES = {
+    sql.split()[2]: sql.split()[4].split("(")[0] for sql in CHACHANOTES_V90_ADDITIONS
+}
+CHACHANOTES_V90_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_V90_ADDITIONS, key=_installed_schema_order))
+    for schema in CHACHANOTES_V89_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V90_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 90, CHACHANOTES_V90_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL = (
+    "UPDATE db_schema_version SET version=90 WHERE schema_name='rag_char_chat_schema' AND version=89",
+)

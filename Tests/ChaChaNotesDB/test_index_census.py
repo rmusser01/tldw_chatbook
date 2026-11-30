@@ -262,6 +262,10 @@ EXPECTED_CHACHANOTES_INDEXES: dict[str, IndexPin] = {
         False,
         ("owner_id", "turn_id", "run_id", "call_sequence"),
     ),
+    # TASK-42857 (schema 90): provider-call chains by run_id.
+    "idx_console_trace_calls_run_sequence": IndexPin(
+        "console_trace_calls", False, ("run_id", "call_sequence")
+    ),
     "idx_console_trace_calls_segment_order": IndexPin(
         "console_trace_calls",
         False,
