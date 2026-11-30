@@ -1745,9 +1745,11 @@ Settings category while the editor is open, or leave Settings altogether
 overwrite confirmation or a valid name keeps you on the editor either way.
 A colour that is not a valid `#RRGGBB` value counts as unsaved too; while one
 is there, **Back**, switching category, leaving Settings and quitting ask with
-only **Stay** and **Discard**, since Save cannot keep that colour, and the
-editor's own **Save** keeps you in the editor. **Discard** puts the theme's
-colours back, so nothing is asked about once you are on the picker.
+only **Stay** and **Discard**, since Save cannot keep that colour. The
+editor's own **Save** and **Save as…** refuse too and write nothing: "Theme not
+saved: the primary colour is not a #RRGGBB value. Correct it first." **Discard**
+puts the theme's colours back, so nothing is asked about once you are on the
+picker.
 Changing only the **Name** box counts as an unsaved edit. The editor's
 **Try** lasts only while you're in the editor: leaving it any way but
 **Save** — **Back** with nothing unsaved, **Discard**, a category switch or
