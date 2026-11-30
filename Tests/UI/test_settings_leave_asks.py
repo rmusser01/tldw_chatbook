@@ -198,6 +198,11 @@ def _discard_button(edit: str) -> str:
     return "#settings-theme-leave-discard" if edit == "theme" else "#confirm-button"
 
 
+async def _finishes(pilot, worker) -> None:
+    """``worker`` ends within the wait's bound (never the pytest timeout)."""
+    assert await _wait_for(pilot, lambda: worker.is_finished), worker
+
+
 async def _ends_without_asking(host, pilot, worker) -> None:
     """``worker`` (a quit or a navigation) ends and opens no prompt.
 
@@ -273,7 +278,7 @@ async def test_leaving_asks_before_it_drops_an_edit(request, monkeypatch, edit, 
                 await pilot.click(_discard_button(edit))
             await pilot.pause(0.2)
             if leave != "category":
-                await running.wait()
+                await _finishes(pilot, running)
             await _settle(pilot)
             assert _prompts(host) == []
             if answer == "escape":
@@ -336,11 +341,11 @@ async def test_nothing_to_lose_is_never_asked_about(request, monkeypatch, edit, 
         assert await _wait_for(pilot, lambda: _answer(screen) is False), _answer(screen)
 
         quit_flow = _Quit(host, screen, monkeypatch)
-        await quit_flow.start().wait()
-        assert quit_flow.passed == [True] and _prompts(host) == []
+        await _ends_without_asking(host, pilot, quit_flow.start())
+        assert quit_flow.passed == [True]
         running, switched = await _navigate(host, screen, monkeypatch)
-        await running.wait()
-        assert len(switched) == 1 and _prompts(host) == []
+        await _ends_without_asking(host, pilot, running)
+        assert len(switched) == 1
         await _open(pilot, "about", press=True)
         assert _prompts(host) == []
 
@@ -361,11 +366,11 @@ async def test_a_filter_or_search_box_is_never_asked_about(request, monkeypatch)
         await pilot.pause()
         await _settle(pilot)
         quit_flow = _Quit(host, screen, monkeypatch)
-        await quit_flow.start().wait()
-        assert quit_flow.passed == [True] and _prompts(host) == []
+        await _ends_without_asking(host, pilot, quit_flow.start())
+        assert quit_flow.passed == [True]
         running, switched = await _navigate(host, screen, monkeypatch)
-        await running.wait()
-        assert len(switched) == 1 and _prompts(host) == []
+        await _ends_without_asking(host, pilot, running)
+        assert len(switched) == 1
         await _open(pilot, "about", press=True)
         assert _prompts(host) == []
 
@@ -391,7 +396,7 @@ async def test_quit_names_a_draft_and_a_dropped_edit_in_one_prompt(
         prompt = await _the_prompt(host, pilot, "capture")
         assert "staged changes" in prompt.message, prompt.message
         await pilot.click("#cancel-button")
-        await running.wait()
+        await _finishes(pilot, running)
         assert _prompts(host) == [] and quit_flow.passed == []
         assert still_there() and runs.value == "7"
         assert screen._category_has_unsaved_changes(
@@ -434,7 +439,7 @@ async def test_one_leave_prompt_at_a_time(request, monkeypatch):
         await pilot.pause(0.2)
         assert await screen.confirm_navigation() is False
         quit_flow = _Quit(host, screen, monkeypatch)
-        await quit_flow.start().wait()
+        await _finishes(pilot, quit_flow.start())
         assert quit_flow.passed == [] and not quit_flow.tldw._quit_in_progress
         await _the_prompt(host, pilot, "agents")  # still the only one
         await pilot.press("escape")
@@ -488,8 +493,8 @@ async def test_ctrl_q_waits_for_a_dreams_save_in_flight(request, monkeypatch):
             assert _prompts(host) == [] and running.is_running
         finally:
             release["model"].set()
-        await running.wait()
-        assert quit_flow.passed == [True] and _prompts(host) == []
+        await _ends_without_asking(host, pilot, running)
+        assert quit_flow.passed == [True]
 
 
 @pytest.mark.asyncio
@@ -514,14 +519,14 @@ async def test_a_workspace_pick_is_asked_about_only_on_leaving_settings(
         prompt = await _the_prompt(host, pilot, "workspaces")
         assert "picked" in prompt.message, prompt.message
         await pilot.press("escape")
-        await running.wait()
+        await _finishes(pilot, running)
         assert quit_flow.passed == []
 
         running, switched = await _navigate(host, screen, monkeypatch)
         prompt = await _the_prompt(host, pilot, "workspaces")
         assert "picked" in prompt.message, prompt.message
         await pilot.click("#confirm-button")
-        await running.wait()
+        await _finishes(pilot, running)
         assert len(switched) == 1
 
 
