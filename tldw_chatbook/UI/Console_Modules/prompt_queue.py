@@ -1642,16 +1642,9 @@ __all__ = [
 
 def _preparation_refusal_detail(error: RuntimeError | ValueError) -> str:
     """Keep the internal preparation reason out of the composer notice."""
-    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
-    from tldw_chatbook.Chat.console_prompt_mixin_models import (
-        CHAT_CHANGED_COPY,
-        mixin_refusal_copy,
+    # TASK-42655: shared with the received route (TASK-33621.230).
+    from tldw_chatbook.Chat.console_received_dispatch import (
+        preparation_refusal_copy,
     )
 
-    if (
-        isinstance(error, RecoveryRequired)
-        and str(error) == "console_snapshot_owner_changed"
-    ):
-        return CHAT_CHANGED_COPY
-    # TASK-42655: the mix-in capture refuses with a code; say what it means.
-    return mixin_refusal_copy(error) or str(error) or "Console runtime refused this turn."
+    return preparation_refusal_copy(error)

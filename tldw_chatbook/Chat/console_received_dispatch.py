@@ -275,20 +275,49 @@ async def run_received_intent(runtime, record, source):
     with scope:
         try:
             return await _run_received_intent_bound(runtime, record, source)
-        except ValueError as error:
-            from .console_prompt_mixin_models import mixin_refusal_copy
-
-            # TASK-42657 (ADR-286 rule 11): a mix-in refusal before the turn
-            # is promoted has no request for runtime recovery to show, so it
-            # says why here; later refusals are the custodied turn's own.
-            copy = mixin_refusal_copy(error)
+        except (RuntimeError, ValueError) as error:
+            # TASK-42657 (ADR-286 rule 11), TASK-33621.230: a refusal before
+            # the turn is promoted has no request for runtime recovery to
+            # show, so it says why here, as the ordinary route does; later
+            # refusals are the custodied turn's own. The attachment refusal
+            # already added its SYSTEM row.
             project = getattr(runtime.view, "_project_console_received_finished", None)
-            if copy is not None and record.request is None and callable(project):
+            if (
+                record.request is None
+                and str(error) != ATTACHMENT_REFUSAL_COPY
+                and callable(project)
+            ):
                 try:
-                    project(record.session_id, copy)
+                    project(record.session_id, preparation_refusal_copy(error))
                 except Exception:  # noqa: BLE001 - presentation keeps the refusal.
-                    logger.debug("Received mix-in refusal projection failed")
+                    logger.debug("Received refusal projection failed")
             raise
+
+
+#: The received route's attachment refusal, shown as a SYSTEM row instead.
+ATTACHMENT_REFUSAL_COPY = "The selected model cannot accept this attachment; draft kept."
+
+
+def preparation_refusal_copy(error: BaseException) -> str:
+    """Say why a Send's preparation refused it, on either route.
+
+    Args:
+        error: The refusal.
+
+    Returns:
+        The notice copy: a changed chat or setting, a mix-in refusal's copy,
+        or the refusal's own text.
+    """
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+
+    from .console_prompt_mixin_models import CHAT_CHANGED_COPY, mixin_refusal_copy
+
+    if (
+        isinstance(error, RecoveryRequired)
+        and str(error) == "console_snapshot_owner_changed"
+    ):
+        return CHAT_CHANGED_COPY
+    return mixin_refusal_copy(error) or str(error) or "Console runtime refused this turn."
 
 
 async def _run_received_intent_bound(runtime, record, source):
@@ -442,9 +471,7 @@ async def _run_received_intent_bound(runtime, record, source):
         store.append_message(
             record.session_id, role=ConsoleMessageRole.SYSTEM, content=str(refusal)
         )
-        raise RuntimeError(
-            "The selected model cannot accept this attachment; draft kept."
-        )
+        raise RuntimeError(ATTACHMENT_REFUSAL_COPY)
 
     if intent.queue_revision is not None:
         # ADR-356 rule 4 (TASK-41643): a wrapped class method is stock; an

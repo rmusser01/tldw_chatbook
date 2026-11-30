@@ -628,3 +628,159 @@ def test_every_received_route_mixin_refusal_reads_as_copy(error, code, retry):
     # A changed source needs the user's choice first ("Choose its mix-in again").
     assert ("try again" in copy or "send again" in copy) is retry, copy
     assert models.mixin_refusal_copy(ValueError(code)) is None
+
+
+def _hooks_change_while_reviewed(monkeypatch):
+    """The hook review answers ready, but the re-read is still not ready."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat import console_received_dispatch as received
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+
+    read = received.run_preparation_read
+
+    async def not_ready(callback, *args, **kwargs):
+        if getattr(callback, "__name__", "") == "snapshot":
+            return SimpleNamespace(ready=False)
+        return await read(callback, *args, **kwargs)
+
+    async def answered(self, *args, **kwargs):
+        return SimpleNamespace(kind="ready")
+
+    monkeypatch.setattr(received, "run_preparation_read", not_ready)
+    monkeypatch.setattr(ConsoleRuntime, "request_initial_hook_review", answered)
+
+
+def _owner_changes_after_the_mixins(monkeypatch):
+    """``require_received_source`` refuses after the mix-in capture."""
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Chat import console_received_dispatch as received
+
+    check, calls = received.require_received_source, []
+
+    def changed(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 2:
+            raise RecoveryRequired("console_snapshot_owner_changed")
+        return check(*args, **kwargs)
+
+    monkeypatch.setattr(received, "require_received_source", changed)
+
+
+def _configuration_refused(h, monkeypatch):
+    async def refused(*_args, **_kwargs):
+        raise ValueError("Turn configuration belongs to another session.")
+
+    monkeypatch.setattr(h.controller, "capture_turn_configuration_snapshot", refused)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "copy"),
+    [
+        ("hooks-changed", "Hooks changed; Send again."),
+        (
+            "owner-changed",
+            "Chat or settings changed while preparing Send. Your draft was kept; "
+            "send again.",
+        ),
+        ("configuration", "Turn configuration belongs to another session."),
+    ],
+)
+async def test_every_received_route_refusal_before_promotion_says_why(
+    tmp_path, monkeypatch, refusal, copy
+):
+    """TASK-33621.230: a received-route Send refused before its turn has a
+    request showed nothing, whatever the refusal (TASK-42657 covered the
+    mix-ins). Each now shows the copy the ordinary route shows for it, and
+    nothing is sent or saved."""
+    from Tests.UI.test_console_blocked_send_recovery import (
+        _mounted_console as _trace_console,
+        _until as _pilot_until,
+    )
+    from Tests.UI.test_console_provider_error_copy import (
+        answer_http,
+        real_provider_adapter,
+    )
+    from Tests.UI.test_console_trace_recovery_after_provider_error import (
+        DRAFT,
+        _notices,
+        _nothing_was_sent_or_saved,
+        _press_send,
+        _received_send_held,
+    )
+
+    async with _trace_console(tmp_path, monkeypatch, (160, 52)) as h:
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        notices = _notices(h, monkeypatch)
+        runtime = h.console._console_runtime()
+        received: list[object] = []
+        accept = runtime.accept_received_intent
+        monkeypatch.setattr(
+            runtime,
+            "accept_received_intent",
+            lambda *args, **kwargs: received.append(args) or accept(*args, **kwargs),
+        )
+        await _pilot_until(
+            h.pilot,
+            lambda: not _received_send_held(h),
+            timeout=30.0,
+            what="the emergency-stop arrival read did not land",
+        )
+        if refusal == "hooks-changed":
+            _hooks_change_while_reviewed(monkeypatch)
+        elif refusal == "owner-changed":
+            _owner_changes_after_the_mixins(monkeypatch)
+        else:
+            _configuration_refused(h, monkeypatch)
+        await _press_send(h, DRAFT)
+        await _pilot_until(
+            h.pilot,
+            lambda: not runtime.has_custodied_turns(h.session.id),
+            timeout=30.0,
+            what="the refused Send kept its custody",
+        )
+        await h.pilot.pause(0.3)
+
+        assert len(received) == 1  # the received route took the Send
+        assert notices == [copy], notices
+        assert h.console._console_composer_or_none().draft_text() == DRAFT
+        _nothing_was_sent_or_saved(h, posts)
+
+
+@pytest.mark.parametrize(
+    ("error", "shown"),
+    [
+        ("attachment", []),  # its SYSTEM row says it already
+        ("hooks", [("chat", "Hooks changed; Send again.")]),
+        ("promoted", []),  # the custodied turn's own recovery shows it
+    ],
+)
+async def test_a_received_refusal_is_shown_once(monkeypatch, error, shown):
+    """TASK-33621.230: no second notice for the attachment refusal, and none
+    for a refusal after the turn has a request."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat import console_received_dispatch as received
+
+    async def refuse(_runtime, record, _source):
+        if error == "promoted":
+            record.request = object()
+        raise RuntimeError(
+            received.ATTACHMENT_REFUSAL_COPY
+            if error == "attachment"
+            else "Hooks changed; Send again."
+        )
+
+    monkeypatch.setattr(received, "_run_received_intent_bound", refuse)
+    projected: list[tuple[str, str]] = []
+    view = SimpleNamespace(
+        _project_console_received_finished=lambda *args: projected.append(args)
+    )
+    record = SimpleNamespace(received_claim=None, request=None, session_id="chat")
+
+    with pytest.raises(RuntimeError):
+        await received.run_received_intent(SimpleNamespace(view=view), record, None)
+
+    assert projected == shown
