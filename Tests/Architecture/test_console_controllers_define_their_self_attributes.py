@@ -25,7 +25,9 @@ It is the ``self`` analogue of ``test_no_undefined_module_globals.py``.
 from __future__ import annotations
 
 import ast
+import re
 import textwrap
+import warnings
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -274,3 +276,200 @@ def test_a_real_binding_defines_the_name(body: str) -> None:
     """Negative control: every way a class really binds ``self.x`` still clears it."""
 
     assert _probe_reads(body) == set()
+
+
+# --- TASK-36947.4.1: tests reach a Console controller's app through one helper ---
+#
+# TASK-36947.4 replaces ``controller.app`` with a host of services. Until it
+# lands, tests set and read the app only through
+# ``Tests/Chat/console_controller_factory.py``, so that change edits one module
+# instead of every test file. This is #3476's test scan (f33962e576) plus
+# ``delattr`` and method ``setattr`` calls (``monkeypatch.setattr``) and local
+# names bound to a controller (``ctrl = ConsoleChatController(...)``).
+#
+# Blind spots: a controller reached under a name that is neither
+# controller-named nor bound to one in the same scope (a function parameter
+# ``ctrl``, ``rig.ctrl``), and ``vars(controller)["app"]``.
+
+_TESTS = _REPO_ROOT / "Tests"
+_APP_HELPER = "Tests/Chat/console_controller_factory.py"
+#: Other names Chat/ code and tests give the Console chat controller.
+_CONTROLLER_ALIASES = {"creator", "preparation_owner"}
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+#: Every site spells ``.app`` or the string ``"app"``.
+_MENTIONS_APP = re.compile(r"""\.app\b|['"]app['"]""")
+
+
+def _terminal_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return ""
+
+
+def _controller_named(node: ast.AST) -> bool:
+    name = _terminal_name(node)
+    return "controller" in name.lower() or name in _CONTROLLER_ALIASES
+
+
+def _is_controller(node: ast.AST, aliases: set[str]) -> bool:
+    """Whether ``node`` evaluates to a Console controller, as far as the AST says.
+
+    A controller-named name or attribute, a local alias of one, or a call to
+    something named ``...controller`` (``ConsoleChatController(...)``,
+    ``runtime.ensure_chat_controller(...)``) or ``copy``/``copy.copy`` of one.
+    """
+    if isinstance(node, (ast.Await, ast.NamedExpr)):
+        return _is_controller(node.value, aliases)
+    if isinstance(node, ast.Name) and node.id in aliases:
+        return True
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        return _controller_named(node)
+    if isinstance(node, ast.Call):
+        callee = _terminal_name(node.func)
+        if callee.lower().endswith("controller"):
+            return True
+        return callee == "copy" and bool(node.args) and _is_controller(node.args[0], aliases)
+    return False
+
+
+def _app_receiver(node: ast.AST) -> ast.AST | None:
+    """The receiver of ``<x>.app``, or of ``getattr``/``setattr``/... ``(<x>, "app")``."""
+    if isinstance(node, ast.Attribute) and node.attr == "app":
+        return node.value
+    if not (
+        isinstance(node, ast.Call)
+        and len(node.args) > 1
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value == "app"
+    ):
+        return None
+    func = node.func
+    if isinstance(func, ast.Name) and func.id in {"getattr", "hasattr", "setattr", "delattr"}:
+        return node.args[0]
+    if isinstance(func, ast.Attribute) and func.attr in {"setattr", "delattr", "__setattr__"}:
+        return node.args[0]
+    return None
+
+
+def _scope_nodes(scope: ast.AST) -> list[ast.AST]:
+    """The nodes of ``scope`` outside the functions and classes nested in it."""
+    nodes, stack = [], list(ast.iter_child_nodes(scope))
+    while stack:
+        node = stack.pop()
+        nodes.append(node)
+        if not isinstance(node, _SCOPES):
+            stack.extend(ast.iter_child_nodes(node))
+    return nodes
+
+
+def _scope_aliases(nodes: list[ast.AST], inherited: set[str]) -> set[str]:
+    """``inherited`` plus the names this scope binds to a controller."""
+    aliases = set(inherited)
+    for _ in range(3):  # an alias of an alias, in any statement order
+        for node in nodes:
+            if isinstance(node, ast.Assign):
+                pairs = [(target, node.value) for target in node.targets]
+            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value:
+                pairs = [(node.target, node.value)]
+            else:
+                continue
+            for target, value in pairs:
+                if isinstance(target, ast.Name) and _is_controller(value, aliases):
+                    aliases.add(target.id)
+    return aliases
+
+
+def controller_app_sites(source: str) -> list[ast.AST]:
+    """Every node that sets, reads or deletes a Console controller's ``app``."""
+    with warnings.catch_warnings():  # a module's invalid escapes are not ours
+        warnings.simplefilter("ignore", SyntaxWarning)
+        tree = ast.parse(source)
+    sites: list[ast.AST] = []
+
+    def visit(scope: ast.AST, inherited: set[str]) -> None:
+        nodes = _scope_nodes(scope)
+        aliases = _scope_aliases(nodes, inherited)
+        for node in nodes:
+            receiver = _app_receiver(node)
+            if receiver is not None and _is_controller(receiver, aliases):
+                sites.append(node)
+            if isinstance(node, _SCOPES):
+                visit(node, aliases)
+
+    visit(tree, set())
+    return sites
+
+
+def _controller_app_lines(source: str) -> list[int]:
+    return sorted(node.lineno for node in controller_app_sites(source))
+
+
+def test_no_test_sets_or_reads_the_console_controllers_app() -> None:
+    """Only ``Tests/Chat/console_controller_factory.py`` touches ``controller.app``."""
+
+    offenders, scanned = [], 0
+    for path in sorted(_TESTS.rglob("*.py")):
+        rel = path.relative_to(_REPO_ROOT).as_posix()
+        if rel == _APP_HELPER:
+            continue
+        scanned += 1
+        text = path.read_text(encoding="utf-8")
+        if _MENTIONS_APP.search(text):  # parse only files that can hold a site
+            offenders += [f"{rel}:{line}" for line in _controller_app_lines(text)]
+    assert scanned > 1000, f"only {scanned} test modules were scanned"
+    assert not offenders, (
+        f"{offenders} set or read a Console controller's ``app``; use bind_app, "
+        "bound_app or update_app from Tests/Chat/console_controller_factory.py "
+        "(TASK-36947.4.1)"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "controller.app = fake",
+        "x = case.rig.controller.app.notify",
+        "del host.controller.app",
+        "controller.app.unified_mcp_service = service",
+        "setattr(controller, 'app', fake)",
+        "monkeypatch.setattr(self._chat_controller, 'app', fake)",
+        "x = getattr(preparation_owner, 'app', None)",
+        "ctrl = ConsoleChatController(store=s)\nctrl.app = fake",
+        "def f(c):\n    ctrl = copy.copy(c.controller)\n    return ctrl.app",
+        "ctrl = await runtime.ensure_chat_controller()\ndef g():\n    ctrl.app = x",
+    ],
+    ids=[
+        "write",
+        "read",
+        "delete",
+        "member-write",
+        "setattr",
+        "monkeypatch-setattr",
+        "getattr-alias-name",
+        "constructed-alias",
+        "copied-alias",
+        "alias-in-closure",
+    ],
+)
+def test_controller_app_scan_flags_each_shape(source: str) -> None:
+    """Negative control: each shape the guard exists for is caught."""
+
+    assert len(_controller_app_lines(textwrap.dedent(source))) == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "app = controller.store.app_config",
+        "screen.app = fake",
+        "app.unified_mcp_service = service",
+        "bind_app(controller, fake)",
+        "ctrl = controller.app_instance\nctrl.app = x",
+    ],
+)
+def test_controller_app_scan_leaves_other_receivers(source: str) -> None:
+    """Negative control: apps that are not a controller's are not flagged."""
+
+    assert _controller_app_lines(source) == []
