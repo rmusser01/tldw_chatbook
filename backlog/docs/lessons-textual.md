@@ -10,6 +10,12 @@ decays into folklore, and folklore gets ignored. If you add one, bring the incid
 
 ---
 
+## A worker on a screen queues its own state messages there, so a delivery check inside it reads "not delivered" (TASK-43118, 2026-11-30)
+
+**Incident.** TASK-43118's Settings leave guard asked TASK-41049's pane check, which calls a control unknown while any ancestor up to the screen has a queued message (`message_queue_size`, or Textual's one-message look-ahead `_pending_message`). The category-switch question ran in a worker started on the screen (`screen.run_worker`). Textual posts that worker's `Worker.StateChanged` to its node, the screen. So when the worker's first synchronous step ran the check, the screen's queue held three messages, and every pane read unknown. The guard then asked about a clean Dreams pane: 13 never-ask nodes went red on the first green run. A debug write of each node's queue size showed `SettingsScreen q=3` on every control.
+
+**What to do.** A check that reads queue emptiness must not run in the first step of a worker on the same node, and should not run straight after anything that posts to that node. Wait for a settled answer: yield (`await asyncio.sleep(...)`) in a bounded loop until the check stops raising, and treat an answer still unknown at the bound as unknown. `settings_quit_guard._settled_losses` does this, 20 turns of 50 ms.
+
 ## A widget `query_one` can find has not necessarily composed its own children
 
 **TASK-36382, 2026-10-23.** `test_unfed_remount_restores_depth_and_running_state`

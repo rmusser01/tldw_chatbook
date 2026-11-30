@@ -1,10 +1,10 @@
 ---
 id: TASK-43118
 title: Leaving Settings drops some edits without asking
-status: In Progress
+status: Done
 assignee: ['@claude']
 created_date: '2026-11-30 03:10'
-updated_date: '2026-11-30 06:15'
+updated_date: '2026-11-30 08:03'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -26,8 +26,8 @@ Quitting or switching category drops edits that no draft holds without asking: t
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The owner's decision is recorded: which of these edits ask on quit, on a category switch, or neither
-- [ ] #2 The app does what was decided, shown red first
+- [x] #1 The owner's decision is recorded: which of these edits ask on quit, on a category switch, or neither
+- [x] #2 The app does what was decided, shown red first
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -39,3 +39,56 @@ Quitting or switching category drops edits that no draft holds without asking: t
 4. `UI/Screens/settings_screen.py`: the Theme leave path (`_select_category`, its worker, `confirm_navigation`) serves all five; its flags become `_category_leave_*`. Raise the size row by the change's own lines with a dated comment.
 5. User Guide Settings page; covering tests, serial `Tests/Architecture`, preflight, ruff gates, markup check; live check through `vfa.sh` for each edit, by category switch and by quit.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Leaving Settings now asks before it drops an edit no draft holds.
+
+**The owner's decision (AC#1).** Asked "should quitting or leaving a Settings category ask before dropping these edits? They are the Dreams model, an agent definition, workspace forms, Exchange capture, and a colour the Theme editor refuses", the owner answered "2 yes" (2 is that question's number), on 2026-11-30. So both quitting and a category switch ask, for exactly those edits.
+
+**Measured at base (the head of arch/fu-unsaved)** (throwaway test: the real app at 211x51 for four edits, and the private-profile harness for Agents, where `save_state`/`restore_state` into a fresh Settings screen stands in for a screen switch, since neither has a runs store). A category switch and a screen switch both drop the Dreams model text, the agent definition, the workspace rename field, an Exchange capture choice and a refused colour. A persona or Tool Profile picked for a workspace is kept by a category switch (it lives on the screen and shows again when the workspace is reselected) and dropped by a screen switch. So a screen switch asks for all five, and quitting and a screen switch also ask about the pick; a category switch does not.
+
+**How it asks.**
+- `UI/Settings_Modules/settings_quit_guard.py` holds the questions; `SettingsScreen.confirm_navigation`, `confirm_quit` and `_select_category` call them. `DROPPED_ON_LEAVE` names the five categories and what each loses.
+- The guard asks the backup check's own pane check, `unsaved_state.pane_dirty` (renamed from `_pane_dirty`), for the showing pane, so the two cannot disagree. Untouched, typed back, saved and search or filter boxes read clean, so nothing is asked.
+- An unknown answer is never a silent drop. A message on its way to the screen reads unknown for a turn, and so does the leave's own worker, whose state messages queue on the screen. So the leave waits up to 1 s (20 turns of 50 ms) for a settled answer, and asks if it stays unknown. Before this wait, a clean pane was asked about.
+- One prompt per leave:
+  - A category switch or screen switch uses the existing `ConfirmationDialog` ("Leave Dreams and discard unsaved changes?" / "Leave Settings ..."), naming the category and what is lost, with Stay (focused; Escape) and Discard.
+  - A quit uses the existing quit prompt, which names the drafts and the losses together ("Console Behavior (staged changes, and Exchange capture choices not applied)"). Its Discard and quit also undoes the theme editor's Try.
+  - A theme edit alone keeps `ThemeLeaveModal` (Stay, Discard, Save). With a refused colour it names the colour and offers no Save, because Save cannot keep that colour (`SettingsThemeEditor.refused_colours`). No other edit has a one-press save that cannot fail silently: Dreams saves each field on its own Enter, Agents has three Saves, Workspaces one button per form, and capture's Apply can open a confirmation.
+- Before asking, a quit or leave waits for a Dreams write in flight (as for the snapshot save; `saves_settled`, was `snapshot_save_settled`), and for a theme Save (review M-4, unchanged).
+- Never trapped: one latch (`_category_leave_in_progress`, was `_theme_leave_in_progress`) gives one prompt at a time; a second switch, a navigation and a quit end at once. Every prompt is awaited through `await_quit_prompt`, so one that vanishes answers Stay and clears the latch. Escape is Stay. The quit flow's own rules (TASK-33628.1, TASK-33622.10) are unchanged and their tests pass.
+
+**Deviation: one more drop fixed.** Workspaces rebuilt its pane on every resume (`_maybe_refresh_workspaces_pane_on_show`), so closing any dialog over it dropped the typed fields, and Stay on the new prompt lost the edit. It now skips the rebuild while the pane's fields differ from their build (`pane_dirty(..., delivered=False)`). Registry changes made meanwhile show at the next rebuild.
+
+**Change of the quit order.** With drafts and a theme edit, a quit used to ask twice: drafts first, then the theme. It now asks once, naming both. Theme alone still gets its own prompt.
+
+**Red evidence.** At base, 22 of the 36 new nodes were red on assertions: every leave case "left without asking", the quit prompt named "Console Behavior" alone, and the Dreams save-in-flight quit ended at once. The 14 never-ask nodes were green, as base never asks. Negative controls on the fix: showing Save for a refused colour turned the three theme nodes red, and not waiting for the Dreams model write opened a prompt. The settle wait and the Workspaces resume fix each came from a red node on the first green run.
+
+**Tests.** `Tests/UI/test_settings_leave_asks.py` (new, no lane yet):
+- each edit x quit, category switch and screen switch, Stay by Escape keeping the edit and Discard by click leaving;
+- each edit untouched, typed back and saved (but the colour, which has no save) never asked;
+- a filter or search box never asked;
+- one prompt naming a draft and a dropped edit;
+- the keyboard reaching both buttons;
+- one prompt at a time;
+- a vanished prompt meaning Stay;
+- Ctrl+Q waiting for a Dreams write;
+- the workspace pick.
+
+Category leaves press the real rail button, so the screen's handler and its queue are exercised.
+
+**Changed test.** `test_settings_capture_journeys.py::test_full_view_save_failure_or_stale_consent_is_retriable`: after a failed Full-viewer apply the choice is still unapplied, so leaving Console Behavior now asks, and the journey answers Discard. This is the decided behaviour.
+
+**Ratchets.** `settings_screen.py` lowered 35,041 -> 34,947: the theme leave and navigation prompts moved to the quit guard (-99), and the Workspaces resume fix added 5. The Settings category comparisons ceiling is lowered 202 -> 200, dropping the Theme arm's two. The quit choke-point scan now also requires `_ask_theme_leave_or_quit`.
+
+**Verified** on branch arch/fu-quit-ask, 2026-11-30, against the head of arch/fu-unsaved:
+- New file and capture journeys: 50/50.
+- Covering run, 58 files (Theme, Dreams, Agents, Workspaces, Console Behavior, quit flow, navigation, sweep, unsaved check): 1,864 passed and 12 failed. Eight of the 12 fail the same way at base: configuration hub x2, theme switch cost, workspace exclusions x2 (the RecoveryRequired local trap), folder journeys, project index card x2. Three were the capture journey above; one paint node passed on rerun.
+- Serial `Tests/Architecture`: 1,535 passed and 2 failed, both the size pins above. After re-pinning, their two files pass (220).
+- Preflight (3.12), `ruff_gate.py`, `ruff --select F` and both boot-import ratchets pass.
+- Live check (`vfa.sh`, own tmux server, 211x51, scratch home): each of the five asked on a category switch, on Ctrl+Q and on F3. Stay kept the edit each time. Workspaces' typed rename survived every Stay, and the refused colour's prompt had no Save. Discard and quit quit the app. No chat sent, no provider contacted.
+
+**Files:** `UI/Settings_Modules/settings_quit_guard.py`, `UI/Settings_Modules/unsaved_state.py`, `UI/Screens/settings_screen.py`, `Widgets/settings_theme_editor.py`, `Tests/UI/test_settings_leave_asks.py` (new), `Tests/UI/test_settings_capture_journeys.py`, renamed flags and worker group in `Tests/UI/test_app_quit_under_modal.py`, `Tests/Backup_Recovery/test_unsaved_editors.py` and `Tests/UI/test_settings_state_line_unsaved_count.py`, `Tests/Architecture/test_quit_flow_prompt_choke_point.py`, `Tests/Architecture/test_module_size_ratchet.py`, `Docs/User_Guide/settings.md`, and lessons in `backlog/docs/lessons-textual.md` (a worker's own messages make a delivery check read unknown) and `backlog/docs/lessons-live-verification.md` (Textual draws on stderr under tmux).
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->
