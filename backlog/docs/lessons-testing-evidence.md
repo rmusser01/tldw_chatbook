@@ -8391,6 +8391,23 @@ that mattered: does the widget eventually appear at all?
 
 ---
 
+## A wait for the first of several rows returns in the middle of the load, and the tests had passed on one loop pass (TASK-43561, 2026-11-30)
+
+**Incident.** `_settled_card` in `Tests/UI/test_console_turn_file_card.py` returned when `ConsoleTurnFileCard` had one file row, and four tests then read every row and needed two. No CI failure was known. The card's loader awaits each mount (a row, its diff body, the next row). A trace of the unchanged tests on Windows showed the margin they ran on.
+
+- The first row was alone in the tree for 6 loop passes, about 20 ms of a 25 ms load. The hosts load the app's real CSS, so each mount costs milliseconds.
+- The helper's first look came straight after `run_test`'s own screen wait. That wait began 1 pass after the first row entered the tree and ended 1 pass after the second, in 32 of 36 two-row tests over two runs. In none of the 36 had the load finished. The fake provider's read ends while the app is still starting, and nothing else lines the two up.
+- With the loader held after the first row until the test looked, the four tests failed 40 of 40 (`assert 1 == 2`, `IndexError`). With nothing held and the provider's read 2 to 50 ms slower, they failed 24 of 24 in one set of six runs and 18 of 24 in another.
+
+Three toggle-all tests also failed when a hold after the second row was kept through their key press. That order was not shown reachable: unforced, the second diff body entered the tree 9 passes before the card handled the press. The first version of the hold gave two false failures of the same kind. It was released only by a query, so a test that polls a button's `disabled` never released it. And it could begin after the test had already found a row and pressed a key.
+
+**What to do.**
+- Wait for the end of a load, by the product's own signal (here Undo All is enabled only after the last awaited mount). The first item is the start of the load. The expected count is not the end either: with both rows in the tree, the second diff body was still missing.
+- A test that has never failed can sit one loop pass from failing. Trace where its look falls relative to the work it reads, then move the work a little. A provider read 2 ms slower was enough here, and a real provider is slower than a fake.
+- A hold stands for "the test's look falls in this window". Release it when the test has looked in any way, including going back to `pilot.pause()`, and do not begin it once the test has moved on. A hold kept across the test's next action answers a different question, and a failure under it needs its own evidence.
+
+---
+
 ## A full GC pause can fill a fixed sub-second wait — adding tests upstream moves it onto a fixed victim (TASK-33008.5, 2026-10-05)
 
 **Incident.** TASK-33008.5 added one parametrized test (six cases) to
