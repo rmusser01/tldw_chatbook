@@ -355,6 +355,7 @@ class CommandStrip(Horizontal):
 
     #: Last action tuple actually pushed into the buttons (task-15452).
     _synced_actions: Any = _UNSYNCED
+    _initial_children_ready = False
 
     def __init__(
         self,
@@ -401,8 +402,14 @@ class CommandStrip(Horizontal):
         )
 
     def compose(self) -> ComposeResult:
-        for action in self.actions:
+        actions = self.actions
+        for action in actions:
             yield self._build_button(action)
+        self._synced_actions = actions
+
+    def on_mount(self) -> None:
+        self._initial_children_ready = True
+        self.sync_actions(self.actions)
 
     def sync_actions(self, actions: Iterable[WorkbenchAction]) -> None:
         """Refresh action buttons while preserving the strip widget.
@@ -415,7 +422,7 @@ class CommandStrip(Horizontal):
         """
         actions = tuple(actions)
         self.actions = actions
-        if actions == self._synced_actions:
+        if actions == self._synced_actions or not self._initial_children_ready:
             return
         actions_by_id = {action.id: action for action in actions}
         desired_button_ids = {action.id: self._button_id(action) for action in actions}
@@ -476,6 +483,7 @@ class ModeStrip(Horizontal):
 
     #: Last mode tuple actually pushed into the chips (task-15452).
     _synced_modes: Any = _UNSYNCED
+    _initial_children_ready = False
 
     def __init__(
         self,
@@ -518,8 +526,14 @@ class ModeStrip(Horizontal):
         _sync_status_classes(label, mode.status)
 
     def compose(self) -> ComposeResult:
-        for mode in self.modes:
+        modes = self.modes
+        for mode in modes:
             yield self._build_mode(mode)
+        self._synced_modes = modes
+
+    def on_mount(self) -> None:
+        self._initial_children_ready = True
+        self.sync_modes(self.modes)
 
     def sync_modes(self, modes: Iterable[WorkbenchMode]) -> None:
         """Refresh mode labels without remounting unchanged mode IDs.
@@ -530,7 +544,7 @@ class ModeStrip(Horizontal):
         """
         modes = tuple(modes)
         self.modes = modes
-        if modes == self._synced_modes:
+        if modes == self._synced_modes or not self._initial_children_ready:
             return
         modes_by_id = {mode.id: mode for mode in modes}
         mounted = 0

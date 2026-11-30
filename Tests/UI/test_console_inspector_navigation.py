@@ -1048,18 +1048,24 @@ async def test_navigation_focuses_first_enabled_visible_control_in_nonoverflow_t
         inspector.sync_state(
             screen._build_console_inspector_state(screen._pending_console_launch_context)
         )
+        artifact_selector = f"#{CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID}"
+
+        def artifacts_ready() -> bool:
+            controls = list(rail.query(artifact_selector).results(Button))
+            return (
+                len(controls) == 1
+                and controls[0].is_attached
+                and rail._is_enabled_focus_target(controls[0])
+                and not inspector._recompose_required
+                and not inspector.recompose_in_flight
+                and not rail._outer_layout_settling()
+                and not screen.console_pending_startup_work()
+            )
+
         await _wait_for_right_rail_condition(
-            pilot,
-            lambda: (
-                bool(list(rail.query("#console-inspector-save-chatbook")))
-                and not rail.query_one(
-                    "#console-inspector-save-chatbook", Button
-                ).disabled
-                and rail.query_one("#console-inspector-save-chatbook", Button).display
-            ),
-            description="real enabled Artifacts control",
+            pilot, artifacts_ready, description="real enabled Artifacts control"
         )
-        artifacts = rail.query_one("#console-inspector-save-chatbook", Button)
+        artifacts = rail.query_one(artifact_selector, Button)
         artifacts.focus()
         await _wait_for_right_rail_condition(
             pilot,

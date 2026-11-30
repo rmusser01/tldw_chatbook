@@ -4,8 +4,10 @@ import asyncio
 from copy import deepcopy
 
 import pytest
+from textual.app import App
 from textual.events import Resize
 from textual.geometry import Size
+from textual.widgets import Button
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.pump_probe import console_attach_ended, until
@@ -15,6 +17,8 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
 from tldw_chatbook.Chat.console_runtime import dispose_console_runtime
+from tldw_chatbook.UI.Workbench.workbench_state import WorkbenchAction, WorkbenchMode
+from tldw_chatbook.UI.Workbench.workbench_widgets import CommandStrip, ModeStrip
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -282,3 +286,69 @@ async def test_real_terminal_resize_after_partial_recompose_updates_new_rails():
             assert not console.query_one("#console-right-rail").display
     finally:
         await dispose_console_runtime(app)
+
+
+@pytest.mark.parametrize(
+    "strip_type, publish, initial, updated, child_id",
+    [
+        pytest.param(
+            ModeStrip,
+            "sync_modes",
+            WorkbenchMode(id="provider", label="Provider"),
+            WorkbenchMode(id="provider", label="Provider ready", active=True),
+            "workbench-mode-provider",
+            id="mode",
+        ),
+        pytest.param(
+            CommandStrip,
+            "sync_actions",
+            WorkbenchAction(id="configure", label="Configure", disabled=True),
+            WorkbenchAction(id="configure", label="Configure now"),
+            "workbench-action-configure",
+            id="command",
+        ),
+    ],
+)
+async def test_workbench_strip_replays_the_latest_state_after_initial_compose(
+    strip_type, publish, initial, updated, child_id
+):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    composed_ids = []
+
+    class HeldStrip(strip_type):
+        async def mount_composed_widgets(self, widgets):
+            composed_ids.extend(widget.id for widget in widgets)
+            entered.set()
+            await release.wait()
+            await super().mount_composed_widgets(widgets)
+
+    def label(widget):
+        return str(widget.label if isinstance(widget, Button) else widget.content)
+
+    host = App()
+    strip = HeldStrip((initial,))
+    async with host.run_test() as pilot:
+        mounted = host.mount(strip)
+        try:
+            await asyncio.wait_for(entered.wait(), 2.0)
+            assert strip.is_attached and not strip.is_mounted
+            assert composed_ids == [child_id]
+            assert not strip.children
+            sync = getattr(strip, publish)
+            sync((initial,))
+            sync((updated,))
+            early_ids = [child.id for child in strip.children]
+        finally:
+            release.set()
+            await mounted
+
+        assert not early_ids
+        assert strip.is_mounted
+        (child,) = strip.children
+        assert child.id == child_id and label(child) == updated.label
+
+        sync((initial,))
+        await pilot.pause()
+        assert list(strip.children) == [child]
+        assert label(child) == initial.label
