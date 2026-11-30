@@ -1817,6 +1817,67 @@ async def test_a_panel_write_in_flight_is_unknown(request, monkeypatch):
         assert await _reads(pilot, screen, ())
 
 
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_custom_model_id_counts_and_a_model_search_does_not(request):
+    """The picker's field searches until Custom ID makes it the editor; an id
+    the save refuses reaches neither the adapter nor a draft."""
+    host = _settings_host()
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "providers-models")
+        picker = screen.query_one("#settings-model-picker")
+        field = screen.query_one("#model-search-picker-input", Input)
+        adapter = screen.query_one("#settings-model-value", Input)
+        field.value = "searched"
+        await pilot.pause()
+        assert _checked(screen) == ()
+        picker.set_model_value(adapter.value)
+        await pilot.pause()
+
+        picker.toggle_custom_mode()
+        await pilot.pause()
+        assert _checked(screen) == ()
+        field.value = "typed-id"
+        answers = [_checked(screen)]
+        for _ in range(3):
+            await pilot.pause(0)
+            answers.append(_checked(screen))
+        assert () not in answers
+        await pilot.pause()
+        assert adapter.value == "typed-id"
+        assert await _reads(pilot, screen, _UNSAVED)
+        screen._settings_drafts.clear()  # as a save does
+        assert await _reads(pilot, screen, ())
+        field.value = "x"
+        field.value = "typed-id"  # typed back before either edit was delivered
+        assert _checked(screen) == _UNKNOWN
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_custom_model_id_the_picker_refuses_counts(request):
+    """With no default model it stages nothing, and the field still shows it."""
+    host = _settings_host()
+    host.app_instance.app_config["chat_defaults"] = {"provider": "openai", "model": ""}
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _open_category(pilot, "providers-models")
+        picker = screen.query_one("#settings-model-picker")
+        field = screen.query_one("#model-search-picker-input", Input)
+        assert screen.query_one("#settings-model-value", Input).value == ""
+        picker.toggle_custom_mode()
+        await pilot.pause()
+        assert _checked(screen) == ()
+        field.value = "bad \u202e id"
+        await pilot.pause()
+        await pilot.pause()
+        assert picker.custom_mode and not screen._settings_drafts
+        assert await _reads(pilot, screen, _UNSAVED)
+        field.value = ""
+        assert await _reads(pilot, screen, ())
+
+
 # --- Settings panels that own their edits (TASK-41049) -------------------
 # SettingsScreen asks each for its own answer; nothing stages these edits.
 

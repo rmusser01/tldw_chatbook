@@ -206,11 +206,24 @@ def _profile_panel(screen: SettingsScreen) -> bool:
 
 
 def _provider_rows(screen: SettingsScreen) -> bool:
-    """Snapshot preferences as shown."""
-    return (
+    """Snapshot preferences as shown, and a Custom ID being typed."""
+    snapshot = (
         screen.query_one("#settings-snapshot-enabled", Checkbox).value,
         screen.query_one("#settings-snapshot-keep", Input).value,
-    ) != screen._snapshot_preferences_raw
+    )
+    if snapshot != screen._snapshot_preferences_raw:
+        return True
+    picker = screen.query_one("#settings-model-picker")
+    if not picker.custom_mode:
+        return False  # its field only searches
+    # The field is ahead of the adapter by what it has not delivered, and by
+    # an id the picker refuses, which reaches neither the adapter nor a draft.
+    field = picker.query_one("#model-search-picker-input", Input)
+    if value_of(field) != value_of(screen.query_one("#settings-model-value", Input)):
+        return True
+    if not _delivered(field, screen):
+        raise TypeError("a settings edit is not delivered yet")
+    return False
 
 
 def _models_to_add(screen: SettingsScreen) -> bool:
