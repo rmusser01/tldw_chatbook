@@ -1147,6 +1147,10 @@ async def test_the_inspector_setup_row_and_send_hint_read_the_readiness_word(
     from tldw_chatbook.UI.Console_Modules.config_sync import (
         run_console_presentation_sync,
     )
+    from tldw_chatbook.UI.Console_Modules.console_spend_projection import (
+        ConsoleReadinessConfigProjection,
+        live_config_read_is_cold,
+    )
 
     harness = _ConsoleFlowHarness(_persisted_console_app())
     async with harness.run_test(size=(211, 44)) as pilot:
@@ -1189,6 +1193,12 @@ async def test_the_inspector_setup_row_and_send_hint_read_the_readiness_word(
                     if not lock.acquire(blocking=False):
                         return False
                     acquired.callback(lock.release)
+                # A checked display can outlive the live settings cache.
+                # Warm it before settling evidence that this poll must paint.
+                if live_config_read_is_cold(console):
+                    projection = ConsoleReadinessConfigProjection.for_screen(console)
+                    projection.run(lambda: None, life=0)
+                    return False
                 if not run_console_presentation_sync(console, lambda: None):
                     return False
                 # A queued repaint cannot see the new evidence before this poll.
