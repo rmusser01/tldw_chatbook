@@ -251,10 +251,13 @@ def test_workflow_uses_only_the_exact_bounded_three_os_matrix() -> None:
     assert _nonempty_lines(defaults) == ["      run:", "        shell: bash"]
     assert workflow.count("shell:") == 1
     assert _yaml_scalar(setup, 8, "uses") == "actions/setup-python@v5"
-    assert _nonempty_lines(_yaml_block(setup, "        with:")) == [
-        '          python-version: "3.12"',
-        "          cache: pip",
-    ]
+    # TASK-43400: no pip cache; a PR-only workflow's key is never restored by
+    # another PR, so each PR saved its own copy.
+    assert [
+        line
+        for line in _nonempty_lines(_yaml_block(setup, "        with:"))
+        if not line.lstrip().startswith("#")
+    ] == ['          python-version: "3.12"']
     assert "actions/cache" not in workflow
     assert "HF_HOME" not in workflow
     assert "TRANSFORMERS_CACHE" not in workflow
