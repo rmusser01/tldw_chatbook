@@ -668,9 +668,9 @@ async def test_a_continue_of_an_earlier_message_keeps_capture_off(
     tmp_path, monkeypatch, target, project
 ):
     """A Continue of an earlier message sends only the rows through it, but
-    its reply is appended at the end of the chat, so it keeps Capture Off and
-    the next message is as before this change: sent without project
-    instructions, refused with them (TASK-42586)."""
+    its reply is appended at the end of the chat, so it keeps Capture Off
+    (TASK-42586). The next message is captured, with project instructions too
+    (ADR-337 amendment 2026-11-30, owner decision 5)."""
     async with _console(tmp_path, monkeypatch, project=project) as app:
         await _send(app, "Hello")
         await _send(app, "And now?")
@@ -688,10 +688,7 @@ async def test_a_continue_of_an_earlier_message_keeps_capture_off(
         assert len(app.sent) == sent + 1
         assert _calls(app) == before
         await app.controller.submit_draft("One more?", session_id=app.session.id)
-        if project:
-            assert app.reservation_errors == ["unsupported_surface_change"]
-        else:
-            _assert_traced_as_sent(app, every_request=False)
+        _assert_traced_as_sent(app, every_request=False)
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
@@ -2080,9 +2077,10 @@ def test_only_an_agent_or_resend_route_names_an_action(fields):
         )
 
 
-def test_a_rewritten_tail_of_an_ordinary_send_never_ends_with_project_context():
-    """Project context in a rewritten tail is only an action's, or the send
-    after an action's run: without that evidence the builder refuses."""
+def test_a_rewritten_tail_of_an_ordinary_send_ends_with_context_of_its_policy():
+    """An ordinary send's rewritten tail may end with its own turn's context
+    rows (ADR-337 amendment 2026-11-30, owner decision 5), only under the
+    call's frozen policy: a row of another policy refuses."""
     from tldw_chatbook.Chat.console_trace_models import (
         FrozenTracePolicy,
         new_opaque_id,
@@ -2118,7 +2116,7 @@ def test_a_rewritten_tail_of_an_ordinary_send_never_ends_with_project_context():
             retained=(),
             incoming=incoming,
             current_turn_id="user",
-            policy_id=policy.policy_id,
+            policy_id=new_opaque_id(),
         )
         is None
     )
@@ -4564,3 +4562,48 @@ async def test_the_same_text_twice_with_a_mix_in_is_captured_both_times(
                 app.restart_factory()
             await _send(app, text)
             _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("how", "shape"),
+    [
+        ("send_without_capture", "agents_md"),
+        ("one_time_capture_off", "agents_md"),
+        ("capture_off_edit", "agents_md+mixins"),
+    ],
+)
+async def test_the_message_after_a_request_sent_with_capture_off_is_captured(
+    tmp_path, monkeypatch, how, shape
+):
+    """After a request sent with Capture Off, the next captured messages
+    record their own turn's project rows at the end of the rewritten history
+    (ADR-337 amendment 2026-11-30, owner decision 5)."""
+    from Tests.Chat.test_console_hook_context_trace_capture import (
+        _refuse_first_trace_reservation,
+    )
+
+    async with _console(
+        tmp_path, monkeypatch, hosted=True, mixins="mixins" in shape
+    ) as app:
+        await _send(app, "Hello")
+        if how == "send_without_capture":
+            _refuse_first_trace_reservation(monkeypatch)
+            paused = await app.controller.submit_draft(
+                "And now?", session_id=app.session.id
+            )
+            sent = await app.controller.send_without_capture(paused.preparation_id)
+            assert sent.accepted
+            app.reservation_errors.clear()
+        elif how == "one_time_capture_off":
+            _one_time_capture(app, False)
+            await _send(app, "And now?")
+        else:
+            await _send(app, "And now?")
+            _one_time_capture(app, False)
+            assert (await _act(app, "edit")).accepted
+        before = len(_calls(app))
+
+        await _two_captured(app)
+
+        assert len(_calls(app)) == before + 2

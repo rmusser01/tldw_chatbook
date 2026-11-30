@@ -329,9 +329,11 @@ transcript:
   sends none and is captured), any of these and Continue in a chat whose
   provider replays its own reasoning checkpoints (Kimi), and Continue of a
   message that has later messages after it (its reply is added at the end of
-  the chat; with project instructions your next message then stops at **Trace
-  capture could not start**, as before, TASK-42586). These leave a one-time
-  **Next send** choice of Capture on for your next send. In a temporary chat
+  the chat). These leave a one-time **Next send** choice of Capture on for your
+  next send, and your next message is captured as usual, with project
+  instructions too; after such a Regenerate, though, in a chat with project
+  instructions on the agent path, it stops at **Trace capture could not
+  start**, and **Send without capture** sends it. In a temporary chat
   with Capture On, an action that would be captured asks you to save the chat
   or turn Capture off first.
 - **Retry** of a failed reply, **Retry anyway**, and a **Retry response** that

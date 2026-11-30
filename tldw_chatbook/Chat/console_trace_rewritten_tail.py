@@ -27,6 +27,7 @@ from tldw_chatbook.Chat.console_trace_final_values import (
     rewritten_history_revision_id,
 )
 from tldw_chatbook.Chat.console_trace_provenance import (
+    TURN_CONTEXT_SOURCES,
     ProviderArtifactTraceProvenance,
     TraceProvenance,
     TraceProvenanceSource,
@@ -188,7 +189,7 @@ def _shape(
 def _is_project_row(descriptor: TraceProvenance) -> bool:
     return (
         type(descriptor) is ProviderArtifactTraceProvenance
-        and descriptor.source is TraceProvenanceSource.PROJECT_INSTRUCTION
+        and descriptor.source in TURN_CONTEXT_SOURCES
     )
 
 
@@ -352,10 +353,9 @@ def build_rewritten_tail_witness(
         ):
             return None
     history = tuple(incoming[:position])
-    if user_index is None and (
-        after_action is None
-        and project
-        or after_action is not None
+    if (
+        user_index is None
+        and after_action is not None
         and (
             segment_id is None
             or not _after_action_proof(

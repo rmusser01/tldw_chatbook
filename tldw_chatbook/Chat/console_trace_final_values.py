@@ -26,6 +26,7 @@ from tldw_chatbook.Chat.console_provider_support import (
     CUSTOM_OPENAI_EXECUTION_KEYS,
 )
 from tldw_chatbook.Chat.console_trace_provenance import (
+    TURN_CONTEXT_SOURCES,
     DerivedTraceProvenance,
     OmittedTraceProvenance,
     ProviderArtifactTraceProvenance,
@@ -642,7 +643,7 @@ class RewrittenTailWitness:
             and (self.instruction is None or descriptors[reply_end] == self.instruction)
             and all(
                 type(item) is ProviderArtifactTraceProvenance
-                and item.source is TraceProvenanceSource.PROJECT_INSTRUCTION
+                and item.source in TURN_CONTEXT_SOURCES
                 for item in descriptors[context:]
             )
         )

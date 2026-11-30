@@ -1274,7 +1274,8 @@ unchanged: Retry is TASK-42555's; Impersonate never adds to the transcript.
 Still refused: an action call over provider continuations in the replaced
 range (as for any rewritten tail); a re-record whose matched prefix stops
 before history the rewritten tail cannot prove; project context in a
-rewritten tail of any other send; and every shape the rules above do not
+rewritten tail of any other send (lifted for the send's own turn by the
+amendment of 2026-11-30, owner decision 5); and every shape the rules above do not
 name. An action the trace refused before dispatch no longer leaves a failed,
 empty reply on the path (point 7, 2026-11-26), so the sends after it are
 planned as after no action; a kept reply's next send is planned by point 5.
@@ -1558,6 +1559,40 @@ in the trace history."
 
 This supersedes the documented limits of 2026-11-29 for a crash or a Stop during a
 Retry, and TASK-42658's refusal after Send without capture. No schema change.
+
+### Amendment recorded 2026-11-30 (owner-approved): after a request sent with Capture Off, the next message records its own turn's context rows (TASK-33621.220)
+
+The owner decided on 2026-11-30 (decision 5 of that day, from the hook-context
+design TASK-33620.1.18.1.9), "Admit them (Recommended)". The question, verbatim:
+"With full support, a prompt hook's context is recorded like AGENTS.md. Today
+AGENTS.md agent chats already stop the next captured message at 'Trace capture
+could not start' after any request sent with Capture Off: Send without capture,
+Continue from an earlier message, a one-time Capture Off send or Edit & resend
+(measured on dev). Hook chats would inherit that. Proposed ADR-337 change: a
+message after such a request may record its own turn's context rows (hook
+context and AGENTS.md) at the end of the rewritten history, under its frozen
+policy, as Edit & resend and Retry already may." The option, verbatim: "Measured:
+all four journeys are sent and captured in every shape (hook, AGENTS.md, mix-ins,
+agent and plain path). It also fixes four AGENTS.md reds that are on dev today.
+About 4 product lines; the earlier history is proved as before."
+
+1. **Rule.** An ordinary rewritten tail (2026-10-27) may end with the current
+   turn's own context rows, under the call's frozen policy. Everything before
+   them is proved as before: the saved branch, parent-linked through the current
+   user, with its anchor; one replacement of at most 256 stored sequences. The
+   dispatch binding rechecks the rows' kind.
+2. **The turn's context rows** are one named family
+   (`console_trace_provenance.TURN_CONTEXT_SOURCES`): today project
+   instructions; a prompt hook's context joins it with TASK-33620.1.18.1.9.
+3. **Lifted.** "Project context in a rewritten tail of any other send" (Still
+   refused, 2026-11-26) for the send's own turn, and the documented limit of a
+   Continue of an earlier message (TASK-42586).
+4. **Still refused.** Context rows of another policy; history the rewritten tail
+   cannot prove. The message after a Regenerate sent with Capture Off in an
+   AGENTS.md chat on the agent path stays refused (`completed_tool_turn_revision`):
+   the completed-turn transition is chosen there although the reply before the
+   new user is not the one its finished call bore. That is an applicability
+   clarification of the transition, left to TASK-33620.1.18.1.9.
 
 ## Current-owner integration amendment (2026-10-13)
 
