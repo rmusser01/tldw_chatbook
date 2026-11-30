@@ -85,9 +85,10 @@ and the header, run chip and Inspector **Run** line read **Blocked**
 Every reply this device sends keeps a recovery record until it settles: a
 normal send, and a **Regenerate**, **Edit & resend** or **Continue** reply. If
 the app stops mid-reply, reopening the conversation offers recovery for it.
-Retry rebuilds a Regenerate or Edit & resend from the conversation. It cannot
-rebuild a Continue reply, so that card offers only **Discard**; Retry stays
-disabled and its tooltip says why.
+Retry rebuilds a Regenerate or Edit & resend from the conversation, under the
+same rule as a send (below): when prompt mix-ins, a skill, a chat dictionary
+or world info changed the action's request, it cannot be rebuilt exactly. It cannot rebuild a Continue reply either. Those cards offer only
+**Discard**; Retry stays disabled and its tooltip says why.
 
 Some replies have no recovery record on this device: a conversation synced or
 imported from another device, or a reply to a scheduled wake or a goal. The

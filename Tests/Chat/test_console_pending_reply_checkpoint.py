@@ -295,6 +295,9 @@ async def test_a_crashed_reply_reopens_with_retry_and_one_retry_sends_once(
 
     assert result.accepted, result.visible_copy
     assert restored.gateway.calls == 1
+    # The rows the checkpoint was judged on are the rows the Retry rebuilt:
+    # it sent exactly the request the action had sent.
+    assert restored.gateway.seen[-1] == console.gateway.seen[-1]
     assert row(db, stale)["content"] == REPLY
     assert row(db, stale)["assistant_generation_state"] == "complete"
     assert checkpoints(db) == []
@@ -559,3 +562,122 @@ async def test_a_lock_never_outlives_its_reply_when_the_chat_closes_mid_stream(
     await asyncio.wait_for(task, 10)
 
     assert lock_files(console.db) == []
+
+
+# -- rebase onto #3717 (2026-11-30): the exact-rebuild rule ---------------------
+
+
+def change_the_request(console, monkeypatch, changed: str) -> None:
+    """Make the action send something its saved rows do not hold.
+
+    #3717's rule for a normal send (``send_reconstructability``): a Retry
+    rebuilds from the saved rows, so prompt mix-ins, a bound skill and rows a
+    per-send transform added (here world info) make it unrebuildable.
+    """
+    if changed == "mixins":
+        from Tests.Chat.test_console_prompt_mixin_retry import select
+
+        select(console, monkeypatch, session_id=console.session_id)
+    elif changed == "skill":
+        async def bind_a_skill(messages, _turn_context):
+            return messages, None, (), ("an-example-skill",), ""
+
+        monkeypatch.setattr(
+            console.controller, "_apply_skill_substitution", bind_a_skill
+        )
+    else:
+        async def add_world_info(messages, _session_id, _turn_context):
+            return [*messages, {"role": "system", "content": "World info: rivers."}]
+
+        monkeypatch.setattr(console.controller, "_apply_world_info", add_world_info)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["regenerate", "edit"])
+@pytest.mark.parametrize("changed", ["mixins", "skill", "world_info"])
+async def test_a_changed_request_reopens_with_discard_and_the_rebuild_reason(
+    tmp_path, databases, monkeypatch, route, changed
+) -> None:
+    """A Regenerate or Edit & resend the action changed on its way is discard-only.
+
+    Its checkpoint says so, the reopened card disables Retry with #3717's one
+    reason and offers Discard, and a Retry press is refused with that same
+    reason and no provider call. Before the rebase the checkpoint always said
+    rebuildable: the card offered Retry and the Retry rebuilt a different
+    request (or, for mix-ins, was refused only once pressed).
+    """
+    console = window(tmp_path, databases)
+    user_id, reply_id = await first_turn(console)
+    change_the_request(console, monkeypatch, changed)
+    action = (
+        (lambda: console.controller.regenerate_message(reply_id))
+        if route == "regenerate"
+        else (lambda: console.controller.edit_and_resend_message(user_id, "edited"))
+    )
+    task, stale = await start_hanging(console, action)
+    [(_assistant, _state, _user, _origin, _rev, rebuild)] = checkpoints(console.db)
+    assert json.loads(rebuild)["evidence_reconstructable"] is False
+    db = crash_copy(console, tmp_path, "crashed", databases)
+    await finish(console, task)
+
+    restored = await relaunch(db, conversation_of(console))
+    recovery = restored.store.dispatch_recovery_for_presentation(restored.session_id)
+
+    assert recovery is not None and recovery.assistant_message_id == stale
+    assert actions(recovery) == [
+        ("Retry anyway", False, CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON),
+        ("Discard", True, ""),
+    ]
+    retried = await restored.controller.retry_dispatch_recovery(restored.session_id)
+    assert (retried.accepted, retried.visible_copy) == (
+        False,
+        CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
+    )
+    assert restored.gateway.calls == 0
+
+    discarded = await restored.controller.discard_dispatch_recovery(
+        restored.session_id
+    )
+    assert discarded.accepted, discarded.visible_copy
+    assert checkpoints(db) == [] and lock_files(db) == []
+
+
+def test_a_reply_with_mixins_is_never_rebuildable_even_when_its_rows_match() -> None:
+    """The offer follows #3717's claim, which refuses a recorded mix-in attempt.
+
+    Composing mix-ins normally changes the anchor row, so the row comparison
+    already catches them; this pins the rule itself, so a mix-in that leaves
+    the rows unchanged is not offered a Retry the claim would then refuse.
+    """
+    from tldw_chatbook.Chat.console_pending_reply_checkpoint import (
+        pending_reply_checkpoint,
+    )
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleRequestRoute
+
+    authority = SimpleNamespace(attempt_id="attempt-1")
+    controller = SimpleNamespace(
+        store=SimpleNamespace(session_is_ephemeral=lambda _session_id: False)
+    )
+    rows = ({"role": "user", "content": "question"},)
+
+    def rebuildable(mixins: tuple) -> bool:
+        spec = pending_reply_checkpoint(
+            controller,
+            owner_id="session-1",
+            route=ConsoleRequestRoute.REGENERATE,
+            prefill=None,
+            prefill_from_one_shot=False,
+            turn_context=SimpleNamespace(
+                library_authority=authority,
+                resolved_destination=object(),
+                prompt_mixins=SimpleNamespace(items=mixins),
+            ),
+            attempt_id="attempt-1",
+            sent_messages=rows,
+            source_messages=rows,
+        )
+        assert spec is not None
+        return spec.reconstructability.evidence_reconstructable
+
+    assert rebuildable(()) is True
+    assert rebuildable(("a-mixin",)) is False
