@@ -198,6 +198,18 @@ def _discard_button(edit: str) -> str:
     return "#settings-theme-leave-discard" if edit == "theme" else "#confirm-button"
 
 
+async def _ends_without_asking(host, pilot, worker) -> None:
+    """``worker`` (a quit or a navigation) ends and opens no prompt.
+
+    Bounded: a prompt nobody answers would otherwise hold the worker until
+    the pytest timeout, with no word of what was asked.
+    """
+    assert await _wait_for(pilot, lambda: worker.is_finished or bool(_prompts(host)))
+    assert _prompts(host) == [], [
+        getattr(prompt, "message", type(prompt).__name__) for prompt in _prompts(host)
+    ]
+
+
 class _Quit:
     """The app's real quit flow on the harness, stopped right after Settings."""
 
@@ -511,3 +523,47 @@ async def test_a_workspace_pick_is_asked_about_only_on_leaving_settings(
         await pilot.click("#confirm-button")
         await running.wait()
         assert len(switched) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("named", [False, True], ids=["colour", "colour-and-name"])
+@private_profile_test
+async def test_back_asks_about_a_refused_colour_and_leaves_nothing_behind(
+    request, monkeypatch, named
+):
+    """Review r1 I-1: Back went to the picker past a refused colour, which then
+    stayed in the hidden editor: every later leave asked about a colour the
+    user could not see, and with the name edited too, Back offered a Save that
+    dropped the colour. Back now asks (no Save while a colour is refused);
+    Stay keeps the editor, Discard leaves nothing for a later leave to ask."""
+    host = _host()
+    _saved_theme(host)
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        still_there, _undo = await _edit_theme(host, pilot)
+        if named:
+            screen.query_one("#settings-theme-name", Input).value = "mine-renamed"
+        await pilot.pause()
+        pane = screen.query_one("#settings-theme-pane")
+        for answer in ("escape", "discard"):
+            screen.query_one("#settings-theme-back", Button).press()
+            await _the_prompt(host, pilot, "theme")
+            if answer == "escape":
+                await pilot.press("escape")
+                await pilot.pause(0.2)
+                assert pane.current == "settings-theme-editor-view" and still_there()
+            else:
+                await pilot.click("#settings-theme-leave-discard")
+        assert await _wait_for(pilot, lambda: pane.current == "settings-theme-picker")
+        assert await _wait_for(pilot, lambda: _answer(screen) is False), _answer(screen)
+
+        quit_flow = _Quit(host, screen, monkeypatch)
+        await _ends_without_asking(host, pilot, quit_flow.start())
+        assert quit_flow.passed == [True]
+        running, switched = await _navigate(host, screen, monkeypatch)
+        await _ends_without_asking(host, pilot, running)
+        assert len(switched) == 1
+        await _open(pilot, "about", press=True)
+        assert _prompts(host) == []
+

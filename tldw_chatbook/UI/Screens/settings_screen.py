@@ -25667,7 +25667,8 @@ class SettingsScreen(BaseAppScreen):
             pane = self.query_one("#settings-theme-pane", ThemePane)
         except QueryError:
             return
-        if not editor.is_modified:
+        # TASK-43118 review I-1: a refused colour is unsaved too.
+        if not editor.is_modified and not editor.refused_colours():
             pane.show_picker()
             return
         if editor.save_in_flight:
@@ -25684,9 +25685,11 @@ class SettingsScreen(BaseAppScreen):
     async def _confirm_theme_back(
         self, pane: ThemePane, editor: SettingsThemeEditor
     ) -> None:
-        choice = await self.app.push_screen_wait(ThemeLeaveModal())
-        if choice == "cancel":
-            return
+        choice = await self.app.push_screen_wait(
+            ThemeLeaveModal(editor.refused_colours())
+        )
+        if choice not in ("save", "discard"):
+            return  # Stay, or closed with no answer: keep the edits
         if choice == "save":
             await editor.save_theme()
             if editor.is_modified:
