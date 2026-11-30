@@ -31,6 +31,39 @@ class MixinSourceChangedError(ValueError):
     """The source authority changed while resolving a selection."""
 
 
+CHAT_CHANGED_COPY = (
+    "Chat or settings changed while preparing Send. Your draft was kept; send again."
+)
+
+
+def mixin_refusal_copy(error: BaseException) -> str | None:
+    """Say what a mix-in refusal of a Send means (TASK-42655, TASK-42657).
+
+    Both Send routes share this table. It asks for another try only when one
+    can succeed.
+
+    Args:
+        error: The exception the Send's mix-in capture raised.
+
+    Returns:
+        The notice copy, or None when ``error`` is not a mix-in refusal.
+    """
+    if not isinstance(
+        error,
+        (MixinPreferenceConflictError, MixinSnapshotUnavailableError, MixinSourceChangedError),
+    ):
+        return None
+    code = str(error)
+    if code == "mixin_session_changed":
+        return CHAT_CHANGED_COPY
+    if code == "mixin_source_changed":
+        # Also a mix-in chosen from another prompt source, which stays so.
+        return "Mix-in source changed; draft kept. Choose its mix-in again or turn it off, then send."
+    if code == "mixin_preference_conflict":
+        return "Mix-in source or choices changed; try again. Draft kept."
+    return "Mix-ins unavailable; draft kept."
+
+
 def _text(value: object) -> None:
     if type(value) is not str or not value or "\x00" in value:
         raise ValueError("mixin_invalid_text")

@@ -273,7 +273,22 @@ async def run_received_intent(runtime, record, source):
         else nullcontext()
     )
     with scope:
-        return await _run_received_intent_bound(runtime, record, source)
+        try:
+            return await _run_received_intent_bound(runtime, record, source)
+        except ValueError as error:
+            from .console_prompt_mixin_models import mixin_refusal_copy
+
+            # TASK-42657 (ADR-286 rule 11): a mix-in refusal before the turn
+            # is promoted has no request for runtime recovery to show, so it
+            # says why here; later refusals are the custodied turn's own.
+            copy = mixin_refusal_copy(error)
+            project = getattr(runtime.view, "_project_console_received_finished", None)
+            if copy is not None and record.request is None and callable(project):
+                try:
+                    project(record.session_id, copy)
+                except Exception:  # noqa: BLE001 - presentation keeps the refusal.
+                    logger.debug("Received mix-in refusal projection failed")
+            raise
 
 
 async def _run_received_intent_bound(runtime, record, source):

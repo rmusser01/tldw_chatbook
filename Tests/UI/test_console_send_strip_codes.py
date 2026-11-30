@@ -468,3 +468,154 @@ async def test_clicking_the_full_context_strip_opens_chat_settings_on_max_tokens
 
     assert wizard_runs == []
     assert opened, f"top screen {top}, focus {focused_id}"
+
+
+@pytest.mark.parametrize("failure", ["missing", "unreadable"])
+async def test_a_mixin_refusal_on_the_received_route_reads_as_copy(
+    tmp_path, monkeypatch, failure
+):
+    """TASK-42657: the received route said nothing when it refused a mix-in.
+
+    ADR-286 rule 11 asks for a visible failure, as the ordinary route gives
+    (TASK-42655). The Send is pressed after the emergency-stop arrival read,
+    so the received route takes it; the mix-in's record is gone, or reading
+    it raises. Nothing is sent or saved and the draft stays.
+    """
+    from Tests.UI.test_console_blocked_send_recovery import (
+        _mounted_console as _trace_console,
+        _until as _pilot_until,
+    )
+    from Tests.UI.test_console_provider_error_copy import (
+        answer_http,
+        real_provider_adapter,
+    )
+    from Tests.UI.test_console_trace_recovery_after_provider_error import (
+        DRAFT,
+        _notices,
+        _nothing_was_sent_or_saved,
+        _press_send,
+        _received_send_held,
+        select_a_mixin,
+    )
+
+    async with _trace_console(tmp_path, monkeypatch, (160, 52)) as h:
+        scope, _ = select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        if failure == "missing":
+            scope.records.clear()
+        else:
+
+            async def unreadable(**_kwargs):
+                raise OSError("fixture: the Library could not be read")
+
+            monkeypatch.setattr(scope, "read_mixin_records", unreadable)
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        notices = _notices(h, monkeypatch)
+        runtime = h.console._console_runtime()
+        received: list[object] = []
+        accept = runtime.accept_received_intent
+        monkeypatch.setattr(
+            runtime,
+            "accept_received_intent",
+            lambda *args, **kwargs: received.append(args) or accept(*args, **kwargs),
+        )
+        await _pilot_until(
+            h.pilot,
+            lambda: not _received_send_held(h),
+            timeout=30.0,
+            what="the emergency-stop arrival read did not land",
+        )
+        await _press_send(h, DRAFT)
+        await _pilot_until(
+            h.pilot,
+            lambda: not runtime.has_custodied_turns(h.session.id),
+            timeout=30.0,
+            what="the refused Send kept its custody",
+        )
+        await h.pilot.pause(0.3)
+
+        assert len(received) == 1  # the received route took the Send
+        assert "Mix-ins unavailable; draft kept." in notices, notices
+        assert not any("mixin_" in notice for notice in notices), notices
+        assert h.console._console_composer_or_none().draft_text() == DRAFT
+        _nothing_was_sent_or_saved(h, posts)
+
+
+async def test_a_mixin_source_the_received_route_cannot_check_reads_as_copy(
+    tmp_path, monkeypatch
+):
+    """TASK-42657 AC#2: ``accept_received_intent`` refuses a mix-in whose source
+    identity cannot be read (``mixin_source_unavailable``). The Send answered
+    "Draft or chat changed; Send again.", which asks for a retry that cannot
+    help; it says the mix-ins are unavailable, as the ordinary route does."""
+    from Tests.UI.test_console_blocked_send_recovery import (
+        _mounted_console as _trace_console,
+        _until as _pilot_until,
+    )
+    from Tests.UI.test_console_provider_error_copy import (
+        answer_http,
+        real_provider_adapter,
+    )
+    from Tests.UI.test_console_trace_recovery_after_provider_error import (
+        DRAFT,
+        _notices,
+        _nothing_was_sent_or_saved,
+        _press_send,
+        _received_send_held,
+        select_a_mixin,
+    )
+
+    async with _trace_console(tmp_path, monkeypatch, (160, 52)) as h:
+        scope, _ = select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        notices = _notices(h, monkeypatch)
+        await _pilot_until(
+            h.pilot,
+            lambda: not _received_send_held(h),
+            timeout=30.0,
+            what="the emergency-stop arrival read did not land",
+        )
+
+        def unavailable(*, mode):
+            raise OSError("fixture: the prompt source is offline")
+
+        monkeypatch.setattr(scope, "mixin_source_identity", unavailable)
+        await _press_send(h, DRAFT)
+        await h.pilot.pause(0.5)
+
+        assert "Mix-ins unavailable; draft kept." in notices, notices
+        assert "Draft or chat changed; Send again." not in notices, notices
+        assert h.console._console_composer_or_none().draft_text() == DRAFT
+        _nothing_was_sent_or_saved(h, posts)
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "retry"),
+    [
+        # accept_received_intent, and the capture's source check.
+        ("MixinSnapshotUnavailableError", "mixin_source_unavailable", False),
+        # The received route's own check of the pressed preferences.
+        ("MixinSnapshotUnavailableError", "mixin_preferences_unavailable", False),
+        ("MixinPreferenceConflictError", "mixin_preferences_unavailable", False),
+        ("MixinSnapshotUnavailableError", "mixin_snapshot_unavailable", False),
+        ("MixinSourceChangedError", "mixin_source_changed", False),
+        ("MixinPreferenceConflictError", "mixin_preference_conflict", True),
+        ("MixinSourceChangedError", "mixin_session_changed", True),
+    ],
+)
+def test_every_received_route_mixin_refusal_reads_as_copy(error, code, retry):
+    """TASK-42657 AC#2: each code the received route raises reads as copy, and
+    asks for another try only when one can succeed."""
+    from tldw_chatbook.Chat import console_prompt_mixin_models as models
+
+    copy = models.mixin_refusal_copy(getattr(models, error)(code))
+
+    assert copy and "mixin_" not in copy and "draft" in copy.lower()
+    # A changed source needs the user's choice first ("Choose its mix-in again").
+    assert ("try again" in copy or "send again" in copy) is retry, copy
+    assert models.mixin_refusal_copy(ValueError(code)) is None
