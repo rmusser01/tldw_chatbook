@@ -36,7 +36,7 @@ import tempfile
 import threading
 import traceback
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import pytest
 
@@ -97,11 +97,15 @@ def _scratch_env(
     load_settings(force_reload=True)
 
 
-async def _settle(pilot: Any, passes: int = 30) -> None:
-    """Let mount work finish so it is not billed to the typing burst."""
+async def _settle(
+    pilot: Any, passes: int = 30, *, until: Callable[[], bool] | None = None
+) -> None:
+    """Let unmeasured setup settle within the existing pause count."""
     for _ in range(passes):
         await asyncio.sleep(0.05)
         await pilot.pause()
+        if until is not None and until():
+            return
 
 
 #: Worker groups through which a cold projection read publishes. Each ends in a
@@ -706,7 +710,22 @@ async def _census(
 
         monkeypatch.setattr(app.media_db, "get_deletion_candidates", counted_candidates)
     async with app.run_test(size=(170, 48)) as pilot:
-        await _settle(pilot)
+        def startup_has_settled() -> bool:
+            startup = app._initial_screen_setup_task
+            pending = getattr(app.screen, "console_pending_startup_work", None)
+            return (
+                app._ui_ready
+                and startup is not None
+                and startup.done()
+                and not startup.cancelled()
+                and startup.exception() is None
+                and callable(pending)
+                and not pending()
+            )
+
+        # This wait precedes transcript seeding and every measured phase.
+        # Keep all original pauses if native readiness has not settled yet.
+        await _settle(pilot, until=startup_has_settled)
         if storage_units:
             # The monitor awaits probes serially: its first held call proves
             # any native probe already in flight finished before billing.

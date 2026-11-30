@@ -1373,6 +1373,7 @@ async def test_conditional_demotion_does_not_steal_newer_context_focus(
                 and not inspector._recompose_required
                 and not inspector.recompose_in_flight
                 and not rail._outer_layout_settling()
+                and not screen.console_pending_startup_work()
                 and len(controls) == 1
                 and rail._is_enabled_focus_target(controls[0])
                 and inspector.query_one("#console-inspector-more-body")
@@ -1380,7 +1381,7 @@ async def test_conditional_demotion_does_not_steal_newer_context_focus(
             )
 
         # The count advances when replacement is queued. Focus only after
-        # the mounted action and its rail layout have settled.
+        # the mounted action, rail layout, and owed Console refreshes settle.
         await _wait_for_right_rail_condition(
             pilot,
             promoted_action_ready,

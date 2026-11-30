@@ -720,6 +720,13 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
         )
         from tldw_chatbook.Widgets import compact_model_bar
 
+        source_pins = []
+
+        def pin(function):
+            captured = self._capture_pin(function)
+            source_pins.append(captured)
+            return captured[0][1]
+
         # The gate edits the config file and holds the read that notices the
         # edit. On Windows one positive posture check covers every thread for
         # a second (TASK-40608, owner decision O3), so that read came up to a
@@ -731,7 +738,7 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
         # These helpers define the exact selected Main/issued-worker route.
         for name in ("_ancestry", "_worker_ancestry", "_edit_before_reader"):
             function = inspect.getattr_static(type(self), name)
-            self._pin(function)
+            pin(function)
             self.slots.append((type(self), name, function))
         self.config, self.participants, self.raw, self.storage = (
             config,
@@ -748,9 +755,9 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
             private_paths.atomic_private_write_text,
             private_paths.atomic_private_write_bytes,
         ):
-            self._pin(function)
+            pin(function)
             if hasattr(function, "__wrapped__"):
-                self._pin(inspect.getattr_static(function, "__wrapped__"))
+                pin(inspect.getattr_static(function, "__wrapped__"))
         for owner, name in (
             (sys.modules[__name__], "coordinate_fixture_editor"),
             (config, "_settings_rebuild_lock"),
@@ -777,12 +784,12 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
             (config, "get_cli_providers_and_models", "reader_code"),
         ):
             function = _pinned(owner, name)
-            setattr(self, label, self._pin(function))
+            setattr(self, label, pin(function))
             if label == "mount_code":
                 self.mount_namespace = function.__globals__
             self.slots.append((owner, name, function))
-        self._pin(self.wrapper)
-        self.body_code = self._pin(self.body)
+        pin(self.wrapper)
+        self.body_code = pin(self.body)
         self.slots.extend(
             (
                 (config, "_load_settings_guarded", self.wrapper),
@@ -800,25 +807,25 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
             (self.raw, "scope"),
         ):
             function = _pinned(owner, name)
-            self._pin(function)
+            pin(function)
             self.slots.append((owner, name, function))
             if hasattr(function, "__wrapped__"):
                 body = inspect.getattr_static(function, "__wrapped__")
-                self._pin(body)
+                pin(body)
                 self.slots.append((function, "__wrapped__", body))
         self.worker_namespace = vars(compact_model_bar)
         worker = compact_model_bar.__dict__.get("_read_compact_setup")
         if worker is not None:
             self.worker_function = worker
-            self.worker_code = self._pin(worker)
+            self.worker_code = pin(worker)
             self.worker_namespace = worker.__globals__
             self.setup_type = compact_model_bar._CompactSetup
             from types import CodeType
 
             from tldw_chatbook.Chat import console_preparation_reads as preparation
 
-            self._pin(preparation.run_preparation_read)
-            self._pin(preparation.preparation_source_for)
+            pin(preparation.run_preparation_read)
+            pin(preparation.preparation_source_for)
             self.slots.extend(
                 (
                     (
@@ -860,7 +867,7 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
         self.parent_descriptor = _pinned(MessagePump, "_parent")
         assert type(self.parent_descriptor) is property
         getter = self.parent_descriptor.fget
-        self._pin(getter)
+        pin(getter)
         assert getter.__closure__ is None and getter.__globals__ is vars(
             __import__("textual.message_pump", fromlist=["MessagePump"])
         )
@@ -897,14 +904,14 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
             if worker is None and name not in vars(compact_model_bar):
                 continue  # Baseline has no issued-worker eligibility route yet.
             function = _pinned(compact_model_bar, name)
-            code = self._pin(function)
+            code = pin(function)
             self.slots.append((compact_model_bar, name, function))
             self.eligibility_codes[code] = role
             self.codes[code] = "original_compact_eligibility_" + role
             if role == "capture":
                 self.capture_code = code
         sidebar = _pinned(self.widget_type, "sync_from_sidebar")
-        self.sidebar_code = self._pin(sidebar)
+        self.sidebar_code = pin(sidebar)
         self.slots.append((self.widget_type, "sync_from_sidebar", sidebar))
         self.codes[self.sidebar_code] = "original_automatic_or_direct_sidebar_sync"
         self.codes[self.reader_code] = "original_public_reader"
@@ -912,7 +919,7 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
         # no global exception/native-work event set.
         operation = _pinned(self.participants, "operation")
         generator = _pinned(operation, "__wrapped__")
-        self.operation_stage_code = self._pin(generator)
+        self.operation_stage_code = pin(generator)
         self.slots.append((operation, "__wrapped__", generator))
         self.lock_stage_lines = frozenset(
             node.lineno
@@ -931,7 +938,7 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
             (generator, "config.operation.generator"),
             (config._settings_cache_hit, "config._settings_cache_hit"),
         ):
-            code = self._pin(function)
+            code = pin(function)
             self.loop_stage_sources[code] = label, function.__globals__
             self.codes[code] = "original_compact_Main_stage"
         for code, label, namespace in (
@@ -1021,7 +1028,7 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
             self.slots.append((module, class_name, owner))
             for name in names:
                 function = _pinned(owner, name)
-                code = self._pin(function)
+                code = pin(function)
                 self.slots.append((owner, name, function))
                 self.external_caller_sources[code] = (
                     class_name + "." + name,
@@ -1042,7 +1049,7 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
                 continue
             for name in names:
                 function = _pinned(module, name)
-                code = self._pin(function)
+                code = pin(function)
                 self.slots.append((module, name, function))
                 self.external_caller_sources[code] = (
                     module_name.rsplit(".", 1)[-1] + "." + name,
@@ -1056,7 +1063,7 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
             assert namespace is vars(runtime)
             assert namespace.get("_provider_config_for_app") is function
             assert function.__code__ is code and function.__globals__ is namespace
-            self._pin(function)
+            pin(function)
             self.slots.append((runtime, "_provider_config_for_app", function))
             self.external_caller_sources[code] = (
                 "console_runtime._provider_config_for_app",
@@ -1068,7 +1075,7 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
         if type(presentation) is ModuleType:
             name = "provider_readiness_app_config"
             function = _pinned(presentation, name)
-            code = self._pin(function)
+            code = pin(function)
             self.slots.append((presentation, name, function))
             self.external_caller_sources[code] = (
                 "console_spend_projection." + name,
@@ -1086,8 +1093,13 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
             self.external_caller_sources[code] = label, namespace
         for name in ("_observe_main_stage", "_line", "_probe"):
             function = inspect.getattr_static(type(self), name)
-            self._pin(function)
+            pin(function)
             self.slots.append((type(self), name, function))
+        self._verify_pins(source_pins)
+        assert all(
+            inspect.getattr_static(owner, name) is value
+            for owner, name, value in self.slots
+        )
         for tool in range(5, 0, -1):
             if tool == self.monitor.DEBUGGER_ID:
                 continue
