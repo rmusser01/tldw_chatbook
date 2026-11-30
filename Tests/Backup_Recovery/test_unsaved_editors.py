@@ -2042,14 +2042,12 @@ async def test_a_custom_model_id_counts_and_a_model_search_does_not(request):
         field = screen.query_one("#model-search-picker-input", Input)
         adapter = screen.query_one("#settings-model-value", Input)
         field.value = "searched"
-        await pilot.pause()
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
         picker.set_model_value(adapter.value)
         await pilot.pause()
 
         picker.toggle_custom_mode()
-        await pilot.pause()
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
         field.value = "typed-id"
         answers = [_checked(screen)]
         for _ in range(3):
@@ -2079,8 +2077,7 @@ async def test_a_custom_model_id_the_picker_refuses_counts(request):
         field = screen.query_one("#model-search-picker-input", Input)
         assert screen.query_one("#settings-model-value", Input).value == ""
         picker.toggle_custom_mode()
-        await pilot.pause()
-        assert _checked(screen) == ()
+        assert await _reads(pilot, screen, ())
         field.value = "bad \u202e id"
         await pilot.pause()
         await pilot.pause()
@@ -2597,7 +2594,8 @@ async def test_no_edited_settings_control_reads_clean(request, group, tmp_path):
                 found = screen.query(f"#{name}")
                 if not found or found.first().disabled:
                     continue
-                if not clean():
+                # Any message on its way to the screen reads unknown for a turn.
+                if not await _wait_for(pilot, clean):
                     failures.append(f"{category}: {name} began as {answer()!r}")
                     await reset()
                     break
