@@ -24712,7 +24712,6 @@ class ConsoleChatController:
         compaction_ask_bypassed: bool = False,
         wake_authorization: AgentWakeAuthorization | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
-        pending_source_messages: tuple[dict[str, Any], ...] | None = None,
     ) -> ConsoleSubmitResult:
         from tldw_chatbook.Agents.automatic_work_runtime import manual_work_scope
 
@@ -24764,7 +24763,6 @@ class ConsoleChatController:
                     mixin_replaces_attempt_id=mixin_replaces_attempt_id,
                     mixin_observation_revision=mixin_observation_revision,
                     compaction_ask_bypassed=compaction_ask_bypassed,
-                    pending_source_messages=pending_source_messages,
                 )
         finally:
             if (
@@ -24819,7 +24817,6 @@ class ConsoleChatController:
         compaction_ask_bypassed: bool = False,
         wake_authorization: AgentWakeAuthorization | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
-        pending_source_messages: tuple[dict[str, Any], ...] | None = None,
     ) -> ConsoleSubmitResult:
         try:
             owner_id = self.store.session_id_for_message(assistant_message_id)
@@ -24936,7 +24933,6 @@ class ConsoleChatController:
                         route=route, prefill=prefill, turn_context=turn_context,
                         prefill_from_one_shot=prefill_from_one_shot, attempt_id=attempt_id,
                         skill_bindings=skill_bindings, sent_messages=provider_messages,
-                        source_messages=pending_source_messages,
                     )
                 saved = await self.prompt_mixin_service().accept_attempt(
                     owner_id,
