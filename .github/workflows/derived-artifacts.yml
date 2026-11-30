@@ -1080,9 +1080,10 @@ jobs:
     # At most 21 UI jobs ran at once, so the 42 ran in two waves.
     # Complete duration rows let replay charge function selectors by node.
     #
-    # Current UI lane: 16 shards (TASK-43400, owner decision 2026-11-30: fewer UI
+    # Current UI lane: 17 shards (TASK-43400, owner decision 2026-11-30: fewer UI
     # jobs and runner-minutes, with shards balanced by recorded duration; the
-    # count is the task's measured pick). Each shard is dealt by
+    # count is the task's measured pick, 16 until the review of 2026-11-30 found
+    # 16 left only 4 points of headroom above the pin). Each shard is dealt by
     # check_ui_pr_gate_census.py --shard from scripts/ui_lane_durations.json and
     # runs its entries serially in census order, as before. Each recorded entry
     # keeps the shard stored for it; only an entry added since is dealt, longest
@@ -1090,15 +1091,18 @@ jobs:
     # thirds of the census). Measured on 2026-11-29 runs: a shard pays 51 s of
     # setup and 48 s of collection whatever it holds, and the census is about
     # 450 test-minutes a run (525 at each entry's worst recorded run). The
-    # heaviest shard records 30.9 worst-case test-minutes (32.7 min a job): 81%
-    # of the 38.25 min a 45-min cap leaves after the fixed 1.75 and 5 min for a
-    # hung test's report, so about 19% of growth fits before the next sizing;
-    # the stated margin is 15%. Untimed entries never count against the cap
-    # (Tests/CI/test_ui_lane_durations.py). All 16 run at once: 16 jobs instead
-    # of 42, 16 runners at peak instead of 21, about 9% fewer runner-minutes,
-    # and about the wall time of the old two waves. The durations come only
-    # from green UI shards of dev or main runs (the nightly), never a pull
-    # request (scripts/ui_lane_durations.py).
+    # heaviest of 17 shards records 29.2 worst-case serial test-minutes (30.9
+    # min a job): 76% of the 38.25 min a 45-min cap leaves after the fixed 1.75
+    # and 5 min for a hung test's report; Tests/CI keeps 15% of it free
+    # (GROWTH_MARGIN), about 570 new entries at 6 s. Untimed entries never count
+    # against the cap (Tests/CI/test_ui_lane_durations.py). All 17 run at once:
+    # 17 jobs instead of 42, 17 runners at peak instead of 21, about 9% fewer
+    # runner-minutes, and about the wall time of the old two waves. This lane
+    # reads each entry's serial seconds only (review I-1: a hybrid run's stream
+    # times are kept apart). They come only from green UI jobs of dev or main
+    # runs (the nightly), never a pull request (scripts/ui_lane_durations.py).
+    # Since the hybrid amendment this lane is the fallback while UI_LANE_MODE is
+    # unset; the owner accepted its 45-min cap on that ground.
     #
     # TASK-43230 (owner decision 2026-11-29): the one lane a light dev PR may
     # add. It runs with the full tier, or when preflight's `ui` output says the
@@ -1116,9 +1120,9 @@ jobs:
     strategy:
       # Report every shard, so one red shard does not hide another.
       fail-fast: false
-      max-parallel: 16
+      max-parallel: 17
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
 
     steps:
       - uses: actions/checkout@v4
@@ -1167,20 +1171,25 @@ jobs:
     #
     # Rollout: this job runs only when the repository variable
     # UI_LANE_MODE=hybrid, or on the nightly dispatch, which runs it whatever
-    # the variable says. The owner sets the variable after a few green hybrid
-    # nightlies; until then pull requests run ui-fast-lane. A file that fails in
-    # a stream and passes when the runner re-runs it alone is reported as a
-    # serial-list candidate, never added and never retried to green
-    # (scripts/ui_lane_serial_candidates.py drafts the list change).
+    # the variable says. The owner sets the variable after 3 consecutive green
+    # hybrid nightlies with every stream green and no new serial-list
+    # candidate, and only while no UI run is in flight (a flip mid-run reds it:
+    # the verdicts fail closed). Until then pull requests run ui-fast-lane. A
+    # file that fails in a stream and passes when the runner re-runs it alone is
+    # reported as a serial-list candidate, never added and never retried to
+    # green (scripts/ui_lane_serial_candidates.py drafts the list change for a
+    # reviewed PR).
     #
     # Sizing (2026-11-30): the census is about 450 serial test-minutes a run
-    # (525 at each entry's recorded worst). 6 runners x 4 streams carry at most
-    # 20.6 recorded worst-case serial minutes a stream; at the planning slowdown
-    # of 1.3 for four streams on four vCPUs that is 26.8, a 28.8-min runner job
-    # (about 26 at the median): 70% of the 38.0 min the 45-min cap leaves after
-    # setup, four contended collections and 5 min for a hung test's report, so
-    # slowdowns up to about 1.85 still fit. About 160 runner-minutes a run, 7
-    # jobs, 7 runners at peak.
+    # (525 at each entry's recorded worst). This job reads stream seconds, and an
+    # entry with none its serial seconds times the latest measured contention c
+    # (each hybrid recording measures its own; 1.3, the planning figure, until
+    # one has). 6 runners x 4 streams carry at most 20.6 recorded serial minutes
+    # a stream; at c = 1.3 that is 26.8, a 28.8-min runner job (about 26 at the
+    # median): 70% of the 38.0 min the 45-min cap leaves after setup, four
+    # contended collections and 5 min for a hung test's report. With the 15%
+    # margin the pin holds up to c of about 1.56; a measured c above that means
+    # a 7th runner leg. About 160 runner-minutes a run, 7 jobs, 7 runners at peak.
     name: UI Fast Lane (hybrid)
     if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && (vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}

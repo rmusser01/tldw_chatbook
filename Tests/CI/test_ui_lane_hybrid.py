@@ -48,8 +48,7 @@ def _real_deal():
     entries = checker.read_census(checker.CENSUS_PATH)
     seconds = checker.read_durations()
     serial = set(checker.read_serial_only())
-    layout = checker.read_layouts().get("hybrid")
-    return entries, seconds, serial, checker.hybrid_deal(entries, seconds, serial, layout=layout)
+    return entries, seconds, serial, checker.stored_hybrid_deal(entries)
 
 
 def test_every_census_entry_runs_exactly_once_across_streams_and_serial_shards():
@@ -79,22 +78,46 @@ def test_each_stream_and_serial_shard_keeps_census_order():
 
 
 def test_every_stream_and_serial_shard_fits_the_cap_at_its_recorded_worst():
-    """A runner waits for its slowest stream: its four collections and its
-    tests run beside the others, so both are charged CONTENTION; a serial
-    shard pays one collection. Each stays 5 min under the hybrid job's cap.
-    Only recorded seconds count (review I2): entries no nightly has timed
-    cannot fail a PR, which could not time them."""
+    """A runner waits for its slowest stream. Its four collections run beside
+    each other, so they are charged the contention c (the latest measured one,
+    else the planning figure); its tests are charged their recorded stream
+    seconds, else their serial seconds times c (review I-1). A serial shard
+    pays one collection and its serial seconds. Each keeps GROWTH_MARGIN of
+    the budget the hybrid job's cap leaves after 5 min for a hung test's
+    report. Only recorded seconds count (review I2): entries no nightly has
+    timed cannot fail a PR, which could not time them."""
     _, seconds, _, (streams, serial) = _real_deal()
     cap = _jobs()["ui-fast-lane-hybrid"]["timeout-minutes"]
-    cost = lambda part: sum(seconds.get(e, 0.0) for e in part) / 60
-    c = checker.CONTENTION
+    c = checker.contention()
+    in_stream = checker.stream_costs(seconds, checker.read_stream_seconds(), c)
     keep = 1 - checker.GROWTH_MARGIN  # free for entries added before the next recording
     for runner_streams in streams:
         budget = cap - 5 - SETUP_MINUTES - COLLECTION_MINUTES * c - TEARDOWN_MINUTES
-        assert max(map(cost, runner_streams)) * c <= keep * budget
+        worst = max(sum(in_stream.get(e, 0.0) for e in part) for part in runner_streams) / 60
+        assert worst <= keep * budget
     for shard in serial:
         budget = cap - 5 - SETUP_MINUTES - COLLECTION_MINUTES - TEARDOWN_MINUTES
-        assert cost(shard) <= keep * budget
+        assert sum(seconds.get(e, 0.0) for e in shard) / 60 <= keep * budget
+
+
+def test_the_hybrid_pin_breaks_at_the_contention_the_adr_names():
+    """ADR-103 tells the owner that a measured c above about 1.56 means a 7th
+    runner at today's layout; this keeps that figure honest."""
+    _, seconds, _, (streams, _) = _real_deal()
+    cap = _jobs()["ui-fast-lane-hybrid"]["timeout-minutes"]
+    stream = checker.read_stream_seconds()
+    keep = 1 - checker.GROWTH_MARGIN
+
+    def fits(c):
+        in_stream = checker.stream_costs(seconds, stream, c)
+        budget = cap - 5 - SETUP_MINUTES - COLLECTION_MINUTES * c - TEARDOWN_MINUTES
+        return all(
+            sum(in_stream.get(e, 0.0) for e in part) / 60 <= keep * budget
+            for runner in streams
+            for part in runner
+        )
+
+    assert fits(1.55) and not fits(1.58)
 
 
 def test_the_deal_is_deterministic_and_balances_streams():
@@ -166,11 +189,24 @@ def test_a_tagged_runner_log_splits_back_into_streams_and_drops_reruns():
     first, second = recorder.split_streams(log)
     assert "test_a.py" in first and "test_b.py" not in first and "[stream" not in first
     assert "test_b.py" in second and "rerun" not in first + second
-    # Times beside three other streams are stored serial-equivalent.
-    costs = recorder.run_costs(["Tests/UI/test_a.py", "Tests/UI/test_b.py"], [log])
-    assert costs == pytest.approx(
-        {"Tests/UI/test_a.py": 26 / checker.CONTENTION, "Tests/UI/test_b.py": 11 / checker.CONTENTION}
+    # Each stream is timed as its own sequence: test_a 26 s, test_b 11 s.
+    assert recorder._replay.log_seconds(first)["Tests/UI/test_a.py"] == 26.0
+    assert recorder._replay.log_seconds(second)["Tests/UI/test_b.py"] == 11.0
+
+
+def test_gh_run_view_lines_split_into_streams_too():
+    """Review minor 5: `gh run view --log` prefixes each line with the job and
+    step names and a tab."""
+    prefix = "UI Fast Lane (hybrid) (runner, 0)\tRun the gated Tests/UI streams\t"
+    log = (
+        f"{prefix}2026-11-30T01:00:01.0000000Z [stream 0] collected 1 item\n"
+        f"{prefix}2026-11-30T01:00:02.0000000Z [stream 1] collected 1 item\n"
+        f"{prefix}2026-11-30T01:00:13.0000000Z [stream 1] Tests/UI/test_b.py . [100%]\n"
+        f"{prefix}2026-11-30T01:00:27.0000000Z [stream 0] Tests/UI/test_a.py . [100%]\n"
     )
+    first, second = recorder.split_streams(log)
+    assert recorder._replay.log_seconds(first)["Tests/UI/test_a.py"] == 26.0
+    assert recorder._replay.log_seconds(second)["Tests/UI/test_b.py"] == 11.0
 
 
 def test_failed_tests_are_read_from_pytest_short_summaries():
@@ -219,14 +255,127 @@ def test_serial_reruns_stop_at_the_cap():
 
 def test_a_red_stream_fails_the_runner_even_when_its_rerun_passes(monkeypatch, tmp_path):
     """Never retried to green: the job's exit is the streams' verdict."""
-    monkeypatch.setattr(runner, "run_tagged", lambda commands, cwd: (
+    monkeypatch.setattr(runner, "run_tagged", lambda commands, cwd, envs=None, deadline=None: (
         ([0, 1, 0, 0], [[], ["FAILED Tests/UI/test_x.py::t"], [], []]) if len(commands) > 1 else ([0], [[]])
     ))
-    monkeypatch.setattr(runner._checker, "hybrid_deal", lambda *a, **k: (
+    monkeypatch.setattr(runner._checker, "stored_hybrid_deal", lambda *a, **k: (
         [[["Tests/UI/test_w.py"], ["Tests/UI/test_x.py"], ["Tests/UI/test_y.py"], ["Tests/UI/test_z.py"]]], [[]]
     ))
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     assert runner.main(["--runner", "0", "--work", str(tmp_path)]) == 1
+
+
+def test_a_stream_past_its_deadline_is_killed_with_its_children(tmp_path, capsys):
+    """Review minor 1: the stream and a grandchild holding its stdout are
+    killed as a group; the job reports it and does not hang on the pipe."""
+    import time
+
+    child = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); time.sleep(60)"
+    started = time.monotonic()
+    codes, _ = runner.run_tagged(
+        [("[stream 0] ", [sys.executable, "-c", "print('ok')"]), ("[stream 1] ", [sys.executable, "-c", child])],
+        tmp_path,
+        deadline=time.monotonic() + 2,
+        join_timeout=2,
+    )
+    assert codes == [0, runner.TIMEOUT_CODE]
+    assert time.monotonic() - started < 30
+    assert "::error::stream 1 timed out" in capsys.readouterr().out
+
+
+def test_the_runner_deadlines_fit_the_hybrid_jobs_cap():
+    cap = _jobs()["ui-fast-lane-hybrid"]["timeout-minutes"]
+    setup = 2  # checkout, setup-python, install (51 s measured), rounded up
+    assert setup + runner.STREAM_DEADLINE_MINUTES <= cap - 4
+    assert setup + runner.RUNNER_DEADLINE_MINUTES <= cap - 1
+    assert runner.STREAM_DEADLINE_MINUTES < runner.RUNNER_DEADLINE_MINUTES
+
+
+def test_each_stream_is_isolated(monkeypatch, tmp_path):
+    """Review minor 4: no shared config root, its own TMPDIR, no cache provider."""
+    monkeypatch.setenv("TLDW_TEST_CONFIG_ROOT", "/shared")
+    monkeypatch.setenv("TLDW_TEST_CONFIG_ROOT_OWNER", "1")
+    seen = {}
+
+    def fake(commands, cwd, envs=None, deadline=None):
+        seen.setdefault("commands", commands)
+        seen.setdefault("envs", envs)
+        seen.setdefault("deadline", deadline)
+        return [0] * len(commands), [[] for _ in commands]
+
+    monkeypatch.setattr(runner, "run_tagged", fake)
+    assert runner.main(["--runner", "0", "--work", str(tmp_path)]) == 0
+    envs = seen["envs"]
+    assert len(envs) == checker.HYBRID_STREAMS
+    assert len({env["TMPDIR"] for env in envs}) == checker.HYBRID_STREAMS
+    for index, ((_, argv), env) in enumerate(zip(seen["commands"], envs)):
+        assert "TLDW_TEST_CONFIG_ROOT" not in env and "TLDW_TEST_CONFIG_ROOT_OWNER" not in env
+        assert env["TMPDIR"].startswith(str(tmp_path))
+        assert argv[argv.index("-p") + 1] == "no:cacheprovider"
+        assert f"--basetemp={tmp_path / f'pytest-stream-{index}'}" in argv
+        assert "-n" not in argv and not any(a.startswith("--numprocesses") for a in argv)
+    assert seen["deadline"] is not None
+
+
+@pytest.mark.parametrize("args", [["--runner", "-1"], ["--runner", str(checker.HYBRID_RUNNERS)]])
+def test_the_runner_refuses_an_index_outside_its_legs(tmp_path, args):
+    with pytest.raises(ValueError, match="not in range"):
+        runner.main([*args, "--work", str(tmp_path)])
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--hybrid-stream", "-1", "0"],
+        ["--hybrid-stream", "0", "-1"],
+        ["--hybrid-stream", str(checker.HYBRID_RUNNERS), "0"],
+        ["--hybrid-stream", "0", str(checker.HYBRID_STREAMS)],
+        ["--hybrid-serial", "-1"],
+        ["--hybrid-serial", str(checker.HYBRID_SERIAL_SHARDS)],
+        ["--shard", "-1", str(checker.SERIAL_SHARDS)],
+    ],
+)
+def test_the_lane_refuses_an_index_outside_its_parts(args):
+    """Review minor 6: a negative index would pick a part from the end and
+    run it twice."""
+    with pytest.raises(ValueError, match="not in range"):
+        checker.main(args)
+
+
+def test_each_candidate_is_annotated_as_soon_as_its_rerun_passes():
+    """Review minor 2: reported at once, and no re-run starts past the deadline."""
+    paths = ["Tests/UI/test_a.py", "Tests/UI/test_b.py", "Tests/UI/test_c.py"]
+    events = []
+    clock = iter([0, 1, 99]).__next__
+
+    def rerun(targets):
+        events.append(("rerun", targets[0]))
+        return 0
+
+    found = runner.serial_candidates(
+        [paths], [1], [[f"FAILED {p}::t" for p in paths]], rerun,
+        on_candidate=lambda path, tests, stream: events.append(("annotate", path)),
+        deadline=10, clock=clock,
+    )
+    assert events == [
+        ("rerun", "Tests/UI/test_a.py"), ("annotate", "Tests/UI/test_a.py"),
+        ("rerun", "Tests/UI/test_b.py"), ("annotate", "Tests/UI/test_b.py"),
+    ]
+    assert [path for path, _, _ in found] == paths[:2]
+
+
+def test_a_candidate_annotation_names_its_run_and_both_explanations(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_HEAD_REF", "feature/x")
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    runner._annotate("Tests/UI/test_a.py", ["t"], 2, 4, runner.run_context())
+    out = capsys.readouterr().out
+    assert "::warning title=Serial-list candidate::" in out
+    assert "(pull_request on feature/x)" in out
+    assert "passes alone" in out and "timing race" in out and "leaked from a stream predecessor" in out
+    assert "| pull_request on feature/x" in out
+    assert "pull_request on feature/x" in summary.read_text(encoding="utf-8")
 
 
 # The candidate report and its proposed list change.
@@ -236,23 +385,25 @@ def test_candidates_are_read_from_a_job_log_and_proposed_once():
     log = (
         "2026-11-30T09:40:00.0000000Z ##[warning]Tests/UI/test_a.py: t failed in parallel stream 2\n"
         "2026-11-30T09:40:00.0000001Z "
-        + runner.candidate_line("Tests/UI/test_a.py", ["test_one", "test_two"], 2, 4)
+        + runner.candidate_line("Tests/UI/test_a.py", ["test_one", "test_two"], 2, 4, "workflow_dispatch on dev")
         + "\n2026-11-30T09:40:01.0000000Z "
-        + runner.candidate_line("Tests/UI/test_gone.py", ["t"], 0, 1)
+        + runner.candidate_line("Tests/UI/test_gone.py", ["t"], 0, 1, "pull_request on feature/x")
         + "\n"
     )
     found = candidates.candidates_from_log(log)
     assert found == [
-        {"path": "Tests/UI/test_a.py", "tests": ["test_one", "test_two"], "stream": 2, "runner": 4},
-        {"path": "Tests/UI/test_gone.py", "tests": ["t"], "stream": 0, "runner": 1},
+        {"path": "Tests/UI/test_a.py", "tests": ["test_one", "test_two"], "stream": 2, "runner": 4,
+         "context": "workflow_dispatch on dev"},
+        {"path": "Tests/UI/test_gone.py", "tests": ["t"], "stream": 0, "runner": 1,
+         "context": "pull_request on feature/x"},
     ]
     listed = "# header\nTests/UI/test_old.py # evidence\n"
     proposed = candidates.propose(
         listed, found + found, {"Tests/UI/test_a.py", "Tests/UI/test_old.py"}, "123", "2026-11-30"
     )
     assert proposed == listed + (
-        "Tests/UI/test_a.py # test_one, test_two failed in hybrid run 123 (runner 4, stream 2)"
-        " and passed serially in the same job (2026-11-30)\n"
+        "Tests/UI/test_a.py # test_one, test_two failed in hybrid run 123 (runner 4, stream 2,"
+        " workflow_dispatch on dev) and passed serially in the same job (2026-11-30)\n"
     )
     assert candidates.propose(listed, [], set(), "1", "d") == listed
 
@@ -348,6 +499,15 @@ def test_the_runner_runs_the_stored_layout(monkeypatch, tmp_path):
         return [[["Tests/UI/test_a.py"]] * checker.HYBRID_STREAMS], [["Tests/UI/test_b.py"]]
 
     monkeypatch.setattr(runner._checker, "hybrid_deal", deal)
-    monkeypatch.setattr(runner, "run_tagged", lambda commands, cwd: ([0] * len(commands), [[] for _ in commands]))
+    monkeypatch.setattr(
+        runner, "run_tagged",
+        lambda commands, cwd, envs=None, deadline=None: ([0] * len(commands), [[] for _ in commands]),
+    )
     assert runner.main(["--runner", "0", "--work", str(tmp_path)]) == 0
     assert seen["layout"] == runner._checker.read_layouts().get("hybrid")
+    # Review I-1: the streams are balanced by stream costs, at the latest c.
+    c = runner._checker.contention()
+    assert seen["stream_untimed"] == runner._checker.UNTIMED_SECONDS * c
+    assert seen["stream_cost"] == runner._checker.stream_costs(
+        runner._checker.read_durations(), runner._checker.read_stream_seconds(), c
+    )

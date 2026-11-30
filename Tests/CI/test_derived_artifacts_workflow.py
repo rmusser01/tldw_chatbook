@@ -221,12 +221,12 @@ def test_ui_fast_lane_runs_the_census_in_serial_round_robin_shards():
     # (Recommended)"): with round 15's 97 new entries the census floor at 38
     # was 13.67 pytest min a shard; 42 re-deals to 11.66-12.80, still two waves.
     # TASK-43400 (owner decision 2026-11-30: fewer UI jobs and runner-minutes,
-    # shards balanced by recorded duration): 16 shards, all at once, at
-    # 30.9 worst-case recorded test-minutes plus 1.75 min of setup and
-    # collection a shard, under a 45-min cap with about 19% to grow
+    # shards balanced by recorded duration): 17 shards, all at once, at
+    # 29.2 worst-case recorded test-minutes plus 1.75 min of setup and
+    # collection a shard, under a 45-min cap with about 24% to grow
     # (test_every_shard_fits_its_cap_at_its_recorded_worst pins that sum).
-    assert strategy["matrix"]["shard"] == list(range(1, 17))
-    assert strategy["max-parallel"] == 16
+    assert strategy["matrix"]["shard"] == list(range(1, 18))
+    assert strategy["max-parallel"] == 17
     assert job["timeout-minutes"] == 45
 
     install = next(

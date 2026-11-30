@@ -13,4 +13,4 @@
 # file to make a red run green without that serial pass. The census check in
 # preflight rejects a line whose file the census does not list, or a duplicate.
 Tests/UI/test_console_character_section_collapsed_render.py # test_opening_after_a_collapsed_refresh_shows_its_chats_without_refreshing failed in both local 4-stream trials of 42-way shard 7, and test_send_with_the_character_section_collapsed_renders_nothing_there in the second; both passed serially (2026-11-30)
-Tests/UI/test_settings_console_thinking.py # test_reasoning_history_defaults_auto_and_remembers_current_model_override[local_ollama] failed (KeyError: the saved reasoning_history_overrides not yet in app_config) in stream 2 of a local trial of hybrid runner 5's four streams, and passed serially (2026-11-30)
+Tests/UI/test_settings_console_thinking.py # test_reasoning_history_defaults_auto_and_remembers_current_model_override[local_ollama] failed (KeyError: the saved reasoning_history_overrides not yet in app_config) in stream 2 of a local trial of hybrid runner 5's four streams, and passed serially (2026-11-30); TASK-43517 makes it wait for the save, then delists it

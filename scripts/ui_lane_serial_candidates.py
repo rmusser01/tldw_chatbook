@@ -41,7 +41,7 @@ _recorder = _load("ui_lane_durations")
 REPOSITORY = "rmusser01/tldw_chatbook"
 _MARK = re.compile(
     re.escape(_runner.CANDIDATE_MARK)
-    + r"(\S+) \| (.*?) \| stream (\d+) \| runner (\d+)\s*$"
+    + r"(\S+) \| (.*?) \| stream (\d+) \| runner (\d+)(?: \| (.+?))?\s*$"
 )
 
 
@@ -57,6 +57,7 @@ def candidates_from_log(text: str) -> list[dict]:
                     "tests": [t for t in match.group(2).split(", ") if t],
                     "stream": int(match.group(3)),
                     "runner": int(match.group(4)),
+                    "context": match.group(5) or "",
                 }
             )
     return found
@@ -73,9 +74,10 @@ def propose(listed_text: str, candidates: list[dict], census_files: set[str], ru
         if path in listed or path not in census_files:
             continue
         listed.add(path)
+        context = f", {candidate['context']}" if candidate.get("context") else ""
         lines.append(
             f"{path} # {', '.join(candidate['tests'])} failed in hybrid run {run_id} "
-            f"(runner {candidate['runner']}, stream {candidate['stream']}) and passed "
+            f"(runner {candidate['runner']}, stream {candidate['stream']}{context}) and passed "
             f"serially in the same job ({date})"
         )
     if not lines:
@@ -98,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     after = before
     today = datetime.date.today().isoformat()
     for run_id in args.runs:
-        for job in _recorder._jobs(run_id):  # every page of the run's jobs
+        for job in _recorder.run_jobs(run_id):  # every page of the run's jobs
             if not str(job.get("name", "")).startswith("UI Fast Lane (hybrid)"):
                 continue
             found = candidates_from_log(_gh(f"repos/{REPOSITORY}/actions/jobs/{job['id']}/logs"))

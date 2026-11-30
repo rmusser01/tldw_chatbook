@@ -1,5 +1,5 @@
 # Dated task notes retain insertion-time counts and grouping claims.
-# Current UI lane: 16 shards (TASK-43400; 42 under TASK-39144); evidence: 2026-10-28-textual-followups-implementation.md.
+# Current UI lane: 17 shards (TASK-43400; 42 under TASK-39144); evidence: 2026-10-28-textual-followups-implementation.md.
 # TASK-43400 (owner decision 2026-11-30): the lane deals this census by recorded
 # duration, not by position. Each recorded entry keeps the shard (and hybrid
 # stream) stored for it in ui_lane_durations.json; a new entry goes, longest
@@ -50,9 +50,13 @@
 # Re-record from the green shards of recent nightlies (a nightly with one red
 # shard still counts its other shards): scripts/ui_lane_durations.py <run-id>...
 # Recorded entries keep their shard; only new ones are dealt (TASK-43400 I1),
-# so appending entries at the tail moves no other entry. Moving entries in
-# this file no longer changes the deal. When a re-recording leaves a shard
-# (or a hybrid stream at x1.3) above 85% of its job's test budget,
+# so appending entries at the tail moves no other entry, and a PR that
+# appends or removes entries, or lists a serial-only file, need not touch
+# ui_lane_durations.json: entries without a row are placed at run time and
+# rows of removed entries are ignored. Moving entries in this file no longer
+# changes the deal. When a re-recording leaves a shard (or a hybrid stream,
+# charged its stream seconds or its serial seconds at the latest measured
+# contention) above 85% of its job's test budget,
 # Tests/CI/test_ui_lane_durations.py and test_ui_lane_hybrid.py fail on that
 # PR: re-deal it (scripts/ui_lane_durations.py --layout-only --redeal), then,
 # if still over, add a shard or a hybrid runner leg (a count change re-deals
@@ -74,7 +78,7 @@
 # TASK-33007 (PR #3057, Phase 7 of the model-configuration redesign): the 92
 # slots below originated in that PR; later timing-qualified deals may put
 # newer selectors in them. No earlier entry's shard depends on these slots,
-# dealt over 16 shards by recorded duration since TASK-43400, and round-robin
+# dealt over 17 shards by recorded duration since TASK-43400, and round-robin
 # before it (scripts/ui_lane_shard_replay.py; see check_ui_pr_gate_census.py).
 # Each keeps the comment that names what it pins, which the replay's --write
 # moves with it; the blank line below ends this header, so it stays here.

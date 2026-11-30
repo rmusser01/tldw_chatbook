@@ -29,8 +29,8 @@ Usage:
     # entries appended after it; such entries must not be blank-separated,
     # or --write carries the blank into the block):
     gh run view <run-id> --job <job-id> --log > run1/shard1.log
-    python scripts/ui_lane_shard_replay.py --shards 16 run1 run2
-    python scripts/ui_lane_shard_replay.py --shards 16 --tail 92 --write run1 run2
+    python scripts/ui_lane_shard_replay.py --shards 17 run1 run2
+    python scripts/ui_lane_shard_replay.py --shards 17 --tail 92 --write run1 run2
 
 TASK-39144: ``--rebalance MINUTES`` swaps entries between shards, across the
 whole census, until no shard's replay passes MINUTES of pytest (the census
@@ -119,7 +119,9 @@ def file_seconds(log_text: str) -> dict[str, float]:
     return seconds
 
 
-_STREAM_LINE = re.compile(r"^(\S+Z) \[stream (\d+)\] (.*)$")
+# Searched, not anchored: `gh api .../logs` lines start with the stamp, and
+# `gh run view --log` lines with "<job>\t<step>\t" before it (review minor 5).
+_STREAM_LINE = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z) \[stream (\d+)\] (.*)$")
 
 
 def split_streams(text: str) -> list[str]:
@@ -128,7 +130,7 @@ def split_streams(text: str) -> list[str]:
     runner's serial re-runs (`[rerun] `) belong to no stream."""
     streams: dict[int, list[str]] = {}
     for line in text.splitlines():
-        match = _STREAM_LINE.match(line)
+        match = _STREAM_LINE.search(line)
         if match:
             streams.setdefault(int(match.group(2)), []).append(
                 f"{match.group(1)} {match.group(3)}"
@@ -141,7 +143,9 @@ def run_seconds(run_dir: Path) -> dict[str, float]:
 
     A file whose node ids land in several shards is timed in each of their
     logs; its seconds are the sum. A hybrid runner's log is timed stream by
-    stream, as measured (beside the other streams).
+    stream, as measured beside the other streams: the replay does not scale
+    stream times by the contention c, so a hybrid run's seconds are stream
+    seconds, not serial ones (scripts/ui_lane_durations.py keeps the two apart).
     """
     seconds: dict[str, float] = {}
     for log in sorted(run_dir.glob("*.log")):

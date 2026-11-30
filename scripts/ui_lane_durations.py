@@ -25,9 +25,18 @@ charges it `UNTIMED_SECONDS`.
 
 A hybrid runner's log (TASK-43400) holds its streams' lines interleaved, each
 prefixed `[stream N] ` by scripts/ui_lane_hybrid_runner.py; it is split back
-into one timed sequence per stream, and those times, measured beside three
-other streams, are divided by `CONTENTION`, so the file keeps serial-equivalent
-seconds. The runner's serial re-runs (`[rerun] `) are left out.
+into one timed sequence per stream. The runner's serial re-runs (`[rerun] `)
+are left out. Each mode keeps its own measurements (review I-1): a row's
+``seconds`` are serial times (serial-lane shards, the hybrid serial shard), its
+``stream_seconds`` raw stream times. Each hybrid run's contention c (owner
+decision 2026-11-30: self-calibrated) is its summed stream seconds over the
+summed measured serial seconds of the entries that have both, over at least
+`MIN_CALIBRATION_ENTRIES`; c outside `MIN_CONTENTION`..`MAX_CONTENTION`, or too
+few entries (a first recording, say), refuses the recording and says why. c
+is stored with the run. An entry timed only in a stream gets an estimated
+serial time, stream / c, marked ``estimated`` until a serial run times it.
+A recording merges onto the committed file: times no given run measured are
+kept, and the provenance accumulates.
 
 Usage (read-only `gh api`; about 2 + shards calls per run):
 
@@ -103,17 +112,60 @@ def split_streams(text: str) -> list[str]:
 
 
 def run_costs(entries: list[str], logs: list[str]) -> dict[str, float]:
-    """Seconds per census entry from one run's green shard and runner logs:
-    only the entries whose file those logs timed, in serial-equivalent seconds."""
-    seconds: dict[str, float] = {}
+    """Seconds per census entry that one run's serial logs (serial-lane
+    shards, a hybrid run's serial shard) timed (see `measure_run`)."""
+    return measure_run(entries, logs)[0]
+
+
+def measure_run(
+    entries: list[str], logs: list[str]
+) -> tuple[dict[str, float], dict[str, float]]:
+    """One run's seconds per entry, kept per mode (review I-1): its serial
+    logs' times, and its hybrid runner logs' raw stream times (each stream
+    timed as its own sequence; the `[rerun] ` lines left out). Only entries a
+    green log timed are included (`_ran`)."""
+    serial: dict[str, float] = {}
+    streamed: dict[str, float] = {}
     for text in logs:
         streams = split_streams(text)
-        parts = [(stream, 1 / _checker.CONTENTION) for stream in streams] or [(text, 1.0)]
-        for part, scale in parts:
+        target = streamed if streams else serial
+        for part in streams or [text]:
             for name, spent in _replay.log_seconds(part).items():
-                seconds[name] = seconds.get(name, 0.0) + spent * scale
-    timed = [entry for entry in entries if _ran(entry, seconds)]
-    return _replay.entry_seconds(timed, seconds)
+                target[name] = target.get(name, 0.0) + spent
+    return (
+        _replay.entry_seconds([e for e in entries if _ran(e, serial)], serial),
+        _replay.entry_seconds([e for e in entries if _ran(e, streamed)], streamed),
+    )
+
+
+def measure_contention(
+    stream: dict[str, float], serial: dict[str, float]
+) -> tuple[float, int]:
+    """A hybrid run's contention c: its summed stream seconds over the summed
+    serial seconds of the entries that have both (measured serial times only;
+    an estimated one was derived from a c).
+
+    Returns:
+        c and the number of entries it was measured over.
+
+    Raises:
+        ValueError: too few such entries, or a c outside the bounds.
+    """
+    both = [entry for entry in stream if serial.get(entry, 0.0) > 0]
+    if len(both) < _checker.MIN_CALIBRATION_ENTRIES:
+        raise ValueError(
+            f"cannot calibrate the hybrid run's contention: {len(both)} of its stream "
+            f"entries have a measured serial time, and it needs "
+            f"{_checker.MIN_CALIBRATION_ENTRIES}. Record serial runs first."
+        )
+    c = sum(stream[e] for e in both) / sum(serial[e] for e in both)
+    if not _checker.MIN_CONTENTION <= c <= _checker.MAX_CONTENTION:
+        raise ValueError(
+            f"the hybrid run's measured contention {c:.3f} (over {len(both)} entries) is "
+            f"outside [{_checker.MIN_CONTENTION}, {_checker.MAX_CONTENTION}]: its times "
+            "are not comparable with the stored serial ones."
+        )
+    return c, len(both)
 
 
 def _ran(entry: str, seconds: dict[str, float]) -> bool:
@@ -129,22 +181,39 @@ def _ran(entry: str, seconds: dict[str, float]) -> bool:
     )
 
 
+def latest_contention(provenance: list[dict]) -> float:
+    """The c of the latest run (highest id) that measured one, else the
+    planning figure."""
+    measured = [run for run in provenance if "contention" in run]
+    if not measured:
+        return _checker.PLANNING_CONTENTION
+    return float(max(measured, key=lambda run: run["run_id"])["contention"])
+
+
 def layouts_for(
     entries: list[str],
-    seconds: dict[str, float],
+    rows: dict[str, dict],
     serial_files: set[str],
+    c: float,
     previous: dict | None = None,
 ) -> dict:
     """Each mode's assignment of every census entry, keeping `previous`
     places (pass None to re-deal every entry)."""
     previous = previous or {}
+    seconds = {e: row["seconds"] for e, row in rows.items() if "seconds" in row}
+    stream = {e: row["stream_seconds"] for e, row in rows.items() if "stream_seconds" in row}
     serial = _checker.serial_deal(
         entries, _checker.SERIAL_SHARDS, seconds, previous.get("serial")
     )
     streams, serial_shards = _checker.hybrid_deal(
-        entries, seconds, serial_files, layout=previous.get("hybrid")
+        entries,
+        seconds,
+        serial_files,
+        layout=previous.get("hybrid"),
+        stream_cost=_checker.stream_costs(seconds, stream, c),
+        stream_untimed=_checker.UNTIMED_SECONDS * c,
     )
-    flat = [stream for runner in streams for stream in runner]
+    flat = [part for runner in streams for part in runner]
     return {
         "serial": {
             "shards": _checker.SERIAL_SHARDS,
@@ -154,30 +223,37 @@ def layouts_for(
             "runners": _checker.HYBRID_RUNNERS,
             "streams": _checker.HYBRID_STREAMS,
             "serial_shards": _checker.HYBRID_SERIAL_SHARDS,
-            "streams_assigned": {e: i for i, stream in enumerate(flat) for e in stream},
+            "streams_assigned": {e: i for i, part in enumerate(flat) for e in part},
             "serial_assigned": {e: i for i, shard in enumerate(serial_shards) for e in shard},
         },
     }
 
 
-def file_data(provenance: list[dict], seconds: dict[str, float], layouts: dict) -> dict:
+_TIMES = ("seconds", "stream_seconds", "estimated")
+
+
+def file_data(provenance: list[dict], rows: dict[str, dict], layouts: dict) -> dict:
     """The durations file: provenance, the layout counts, and one row per
-    census entry with its seconds (when timed) and its places."""
-    rows: dict[str, dict] = {}
+    census entry with its times (`rows`) and its places."""
+    out: dict[str, dict] = {
+        entry: {key: row[key] for key in _TIMES if key in row} for entry, row in rows.items()
+    }
     for entry, shard in layouts["serial"]["assigned"].items():
-        rows.setdefault(entry, {})["shard"] = shard
+        out.setdefault(entry, {})["shard"] = shard
     for entry, stream in layouts["hybrid"]["streams_assigned"].items():
-        rows.setdefault(entry, {})["stream"] = stream
+        out.setdefault(entry, {})["stream"] = stream
     for entry, shard in layouts["hybrid"]["serial_assigned"].items():
-        rows.setdefault(entry, {})["serial_shard"] = shard
-    for entry, spent in seconds.items():
-        if entry in rows:
-            rows[entry]["seconds"] = spent
+        out.setdefault(entry, {})["serial_shard"] = shard
+    placed = set(layouts["serial"]["assigned"])
     counts = {
         "serial": {"shards": layouts["serial"]["shards"]},
         "hybrid": {k: layouts["hybrid"][k] for k in ("runners", "streams", "serial_shards")},
     }
-    return {"recorded_from": provenance, "layouts": counts, "entries": rows}
+    return {
+        "recorded_from": provenance,
+        "layouts": counts,
+        "entries": {entry: row for entry, row in out.items() if entry in placed},
+    }
 
 
 def dump(data: dict) -> str:
@@ -199,19 +275,54 @@ def record(
     runs: list[tuple[dict, list[str]]],
     serial_files: set[str] | None = None,
     previous_layouts: dict | None = None,
+    stored: dict | None = None,
 ) -> dict:
-    """The durations file for `entries` from `runs`, each (run, green shard
-    and runner logs), with each mode's layout: `previous_layouts` places are
-    kept (None re-deals every entry). Raises ValueError for a run that may not
-    supply durations."""
-    merged: dict[str, float] = {}
-    provenance = []
+    """The durations file for `entries` after recording `runs`, each (run,
+    green shard and runner logs), onto `stored` (the committed file's data,
+    or None).
+
+    Per mode (review I-1): a run's serial times replace an entry's
+    ``seconds``, and its stream times replace its ``stream_seconds``, each
+    the slowest over `runs`; times no run gave are kept. Each hybrid run
+    measures its contention c against the measured serial seconds (stored,
+    overlaid by these runs'), and c is stored with the run. An entry with a
+    stream time and no measured serial time gets ``seconds`` =
+    stream / c, marked ``estimated`` until a serial run times it.
+    `previous_layouts` places are kept (None re-deals every entry).
+
+    Raises:
+        ValueError: a run may not supply durations, or a hybrid run cannot be
+            calibrated.
+    """
+    stored = stored or {}
+    old_rows = stored.get("entries") or {}
+    provenance = [run for run in stored.get("recorded_from") or []]
+    measured = {
+        e: row["seconds"] for e, row in old_rows.items() if "seconds" in row and not row.get("estimated")
+    }
+    per_run = []
     for run, logs in runs:
         refusal = run_refusal(run)
         if refusal:
             raise ValueError(refusal)
-        for entry, spent in run_costs(entries, logs).items():
-            merged[entry] = max(merged.get(entry, 0.0), spent)
+        per_run.append((run, logs, *measure_run(entries, logs)))
+    new_serial: dict[str, float] = {}
+    for _, _, serial, _ in per_run:
+        for entry, spent in serial.items():
+            new_serial[entry] = max(new_serial.get(entry, 0.0), spent)
+    reference = {**measured, **new_serial}
+    new_stream: dict[str, float] = {}
+    estimate: dict[str, float] = {}
+    for run, logs, serial, stream in per_run:
+        calibration = {}
+        if stream or any(split_streams(text) for text in logs):
+            # A run with stream logs must calibrate, even if they timed nothing.
+            c, used = measure_contention(stream, reference)
+            calibration = {"contention": round(c, 3), "calibration_entries": used}
+            for entry, spent in stream.items():
+                new_stream[entry] = max(new_stream.get(entry, 0.0), spent)
+                estimate[entry] = max(estimate.get(entry, 0.0), spent / c)
+        provenance = [old for old in provenance if old.get("run_id") != run["id"]]
         provenance.append(
             {
                 "run_id": run["id"],
@@ -220,11 +331,30 @@ def record(
                 "head_sha": run["head_sha"],
                 "green_shards": len(logs),
                 "hybrid_runners": sum(bool(split_streams(text)) for text in logs),
+                **calibration,
             }
         )
-    seconds = {entry: round(merged[entry], 2) for entry in sorted(merged)}
-    layouts = layouts_for(entries, seconds, serial_files or set(), previous_layouts)
-    return file_data(provenance, seconds, layouts)
+    rows: dict[str, dict] = {}
+    for entry in entries:
+        old = old_rows.get(entry, {})
+        row: dict = {}
+        if entry in new_serial:
+            row["seconds"] = round(new_serial[entry], 2)
+        elif entry in measured:
+            row["seconds"] = old["seconds"]
+        elif entry in estimate:
+            row["seconds"], row["estimated"] = round(estimate[entry], 2), True
+        elif "seconds" in old:
+            row["seconds"], row["estimated"] = old["seconds"], True
+        if entry in new_stream:
+            row["stream_seconds"] = round(new_stream[entry], 2)
+        elif "stream_seconds" in old:
+            row["stream_seconds"] = old["stream_seconds"]
+        rows[entry] = row
+    layouts = layouts_for(
+        entries, rows, serial_files or set(), latest_contention(provenance), previous_layouts
+    )
+    return file_data(provenance, rows, layouts)
 
 
 def _gh(path: str) -> str:
@@ -233,8 +363,8 @@ def _gh(path: str) -> str:
     ).stdout
 
 
-def _jobs(run_id: str) -> list[dict]:
-    """Every job of the run's latest attempt, page by page."""
+def run_jobs(run_id: str) -> list[dict]:
+    """Every job of the run's latest attempt, page by page (read-only `gh api`)."""
     jobs, page = [], 1
     while True:
         batch = json.loads(
@@ -256,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--layout-only", action="store_true",
-        help="keep the committed seconds; only bring the layouts up to date "
+        help="keep the committed times; only bring the layouts up to date "
         "(new census entries placed, a serial-list change applied)",
     )
     args = parser.parse_args(argv)
@@ -265,9 +395,7 @@ def main(argv: list[str] | None = None) -> int:
     committed = json.loads(args.out.read_text(encoding="utf-8")) if args.out.is_file() else {}
     previous = None if args.redeal else _checker.read_layouts(args.out) if committed else None
     if args.layout_only:
-        seconds = _checker.read_durations(args.out)
-        layouts = layouts_for(entries, seconds, serial_files, previous)
-        data = file_data(committed["recorded_from"], seconds, layouts)
+        data = record(entries, [], serial_files, previous, committed)
     else:
         if not args.runs:
             parser.error("name the runs to record from, or pass --layout-only")
@@ -278,9 +406,13 @@ def main(argv: list[str] | None = None) -> int:
             if refusal:
                 print(f"refused: {refusal}", file=sys.stderr)
                 return 2
-            logs = [_gh(f"repos/{REPOSITORY}/actions/jobs/{job['id']}/logs") for job in green_shards(_jobs(run_id))]
+            logs = [_gh(f"repos/{REPOSITORY}/actions/jobs/{job['id']}/logs") for job in green_shards(run_jobs(run_id))]
             gathered.append((run, logs))
-        data = record(entries, gathered, serial_files, previous)
+        try:
+            data = record(entries, gathered, serial_files, previous, committed)
+        except ValueError as error:
+            print(f"refused: {error}", file=sys.stderr)
+            return 2
     args.out.write_text(dump(data), encoding="utf-8")
     timed = sum("seconds" in row for row in data["entries"].values())
     print(f"{timed} of {len(entries)} entries timed; layouts {'re-dealt' if args.redeal else 'kept'}")

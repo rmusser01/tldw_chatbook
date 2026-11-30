@@ -89,7 +89,9 @@ MAX_ENTRY_SECONDS = 2400.0
 #: header and the TASK-43400 amendments in ADR-103 give the procedure).
 GROWTH_MARGIN = 0.15
 #: The serial lane's shard count (ui-fast-lane's matrix; Tests/CI pins it).
-SERIAL_SHARDS = 16
+#: 17 since the review of 2026-11-30: at 16 the heaviest shard recorded 81% of
+#: its budget, 4 points under the pin's 85%; at 17 it records 76%.
+SERIAL_SHARDS = 17
 #: The runs durations may come from: dev's or main's own code, never a pull
 #: request, so a test that hangs or slows on a PR cannot raise its own
 #: shard's share (scripts/ui_lane_durations.py applies them when recording).
@@ -106,10 +108,25 @@ HYBRID_RUNNERS = 6
 HYBRID_STREAMS = 4
 HYBRID_SERIAL_SHARDS = 1
 #: How much slower a test runs beside three others on a 4-vCPU runner than
-#: alone: the owner's planning figure until hybrid nightlies measure it. The
-#: durations file holds serial-equivalent seconds; a time recorded in a
-#: parallel stream is divided by this before it is stored.
-CONTENTION = 1.3
+#: alone (c). Each mode keeps its own measurements (review I-1): an entry's
+#: ``seconds`` are serial times (serial-lane shards, the hybrid serial shard),
+#: its ``stream_seconds`` raw hybrid stream times, and neither is converted
+#: into the other. c is needed only where one is missing: the hybrid deal and
+#: pin charge ``seconds * c`` to an entry with no stream time, and an entry
+#: timed only in a stream gets an estimated serial time ``stream_seconds / c``.
+#: Owner decision 2026-11-30: each recording of a hybrid run measures that
+#: run's c (scripts/ui_lane_durations.py) and stores it with the run;
+#: `contention` is the latest one, and this planning figure applies only
+#: until one exists.
+PLANNING_CONTENTION = 1.3
+#: A measured c outside these bounds means the run's times are not comparable
+#: with the stored ones (a different runner class, stale stored times, a
+#: starved runner): the recording refuses rather than store them.
+MIN_CONTENTION = 1.0
+MAX_CONTENTION = 2.5
+#: A run's c is its summed stream time over the summed stored serial time of
+#: the entries that have both; it needs at least this many.
+MIN_CALIBRATION_ENTRIES = 100
 
 #: Ratchet floor. Raise it when the census grows; never lower it without
 #: saying why in the commit message. This is deliberately a literal rather
@@ -553,7 +570,7 @@ CONTENTION = 1.3
 # TASK-36512 lists four heavy whole-file entries by function (the MCP
 # permissions handoff by parametrize case), so no shard takes one whole:
 # every test still runs once, and the floor follows the entry count.
-# Current UI lane: 16 shards, dealt by recorded duration (TASK-43400; 42 under TASK-39144).
+# Current UI lane: 17 shards, dealt by recorded duration (TASK-43400; 42 under TASK-39144).
 # TASK-36454..36458 append all 58 exact mounted regressions after dev's
 # measured split-file tail (TASK-36512), preserving its slots and coverage.
 # 2026-10-24, TASK-36479 appends two static node ids at the tail -- the
@@ -1472,19 +1489,64 @@ def read_census(path: Path) -> list[str]:
     return entries
 
 
-def read_durations(path: Path = DURATIONS_PATH) -> dict[str, float]:
-    """The recorded seconds per census entry (``DURATIONS_PATH``).
+def read_rows(path: Path = DURATIONS_PATH) -> dict[str, dict]:
+    """The durations file's row per entry (``DURATIONS_PATH``).
 
-    The file holds one row per census entry under ``entries``: its recorded
-    ``seconds`` (absent while untimed), its ``shard`` in the serial lane, and
-    its ``stream`` (or ``serial_shard``) in the hybrid lane.
+    Each row may hold: ``seconds``, its serial time (``estimated`` when it was
+    derived from a stream time, until a serial run times it);
+    ``stream_seconds``, its raw time in a hybrid stream; and its places,
+    ``shard`` in the serial lane and ``stream`` or ``serial_shard`` in the
+    hybrid lane. A census entry without a row is untimed and is placed at
+    run time; a row whose entry left the census is ignored.
     """
-    data = json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8"))["entries"]
+
+
+def read_durations(path: Path = DURATIONS_PATH) -> dict[str, float]:
+    """The serial seconds per entry, measured or estimated (`read_rows`)."""
     return {
-        entry: float(row["seconds"])
-        for entry, row in data["entries"].items()
-        if "seconds" in row
+        entry: float(row["seconds"]) for entry, row in read_rows(path).items() if "seconds" in row
     }
+
+
+def read_stream_seconds(path: Path = DURATIONS_PATH) -> dict[str, float]:
+    """The raw hybrid stream seconds per entry (`read_rows`)."""
+    return {
+        entry: float(row["stream_seconds"])
+        for entry, row in read_rows(path).items()
+        if "stream_seconds" in row
+    }
+
+
+def stream_costs(
+    seconds: dict[str, float], stream_seconds: dict[str, float], c: float
+) -> dict[str, float]:
+    """What an entry costs in a hybrid stream: its stream time, else its
+    serial time times the contention `c`."""
+    costs = {entry: spent * c for entry, spent in seconds.items()}
+    costs.update(stream_seconds)
+    return costs
+
+
+def stored_hybrid_deal(
+    entries: list[str],
+    path: Path | None = None,
+    serial_path: Path | None = None,
+) -> tuple[list[list[list[str]]], list[list[str]]]:
+    """The hybrid lane's deal as it runs: the committed rows and layout, the
+    serial-only list, stream costs for the streams and serial seconds for the
+    serial shards."""
+    path = path or DURATIONS_PATH
+    seconds = read_durations(path)
+    c = contention(path)
+    return hybrid_deal(
+        entries,
+        seconds,
+        set(read_serial_only(serial_path or SERIAL_ONLY_PATH)),
+        layout=read_layouts(path).get("hybrid"),
+        stream_cost=stream_costs(seconds, read_stream_seconds(path), c),
+        stream_untimed=UNTIMED_SECONDS * c,
+    )
 
 
 def durations_problems(path: Path = DURATIONS_PATH) -> list[str]:
@@ -1504,21 +1566,29 @@ def durations_problems(path: Path = DURATIONS_PATH) -> list[str]:
     problems: list[str] = []
     rows = data.get("entries") if isinstance(data, dict) else None
     if not isinstance(rows, dict) or not any(
-        isinstance(row, dict) and "seconds" in row for row in rows.values()
+        isinstance(row, dict) and ("seconds" in row or "stream_seconds" in row)
+        for row in rows.values()
     ):
         return [f"durations file has no seconds: {path.name}"]
     for entry, row in rows.items():
         if not isinstance(row, dict):
             problems.append(f"durations file has no row for {entry}: {row!r}")
             continue
-        value = row.get("seconds", 0.0)
-        if (
-            not isinstance(value, (int, float))
-            or isinstance(value, bool)
-            or not math.isfinite(value)
-            or not 0 <= value <= MAX_ENTRY_SECONDS
+        for key in ("seconds", "stream_seconds"):
+            value = row.get(key, 0.0)
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not math.isfinite(value)
+                or not 0 <= value <= MAX_ENTRY_SECONDS
+            ):
+                problems.append(f"durations file times {entry} as {value!r} ({key})")
+        if "estimated" in row and (
+            row["estimated"] is not True or "stream_seconds" not in row or "seconds" not in row
         ):
-            problems.append(f"durations file times {entry} as {value!r}")
+            problems.append(
+                f"durations file marks {entry} estimated without a stream time to estimate from"
+            )
         for key in ("shard", "stream", "serial_shard"):
             place = row.get(key, 0)
             if not isinstance(place, int) or isinstance(place, bool) or place < 0:
@@ -1535,7 +1605,41 @@ def durations_problems(path: Path = DURATIONS_PATH) -> list[str]:
                 f"durations file was recorded from a run that may not supply them: {run!r}\n"
                 "    Record only from dev or main runs (scripts/ui_lane_durations.py)."
             )
+            continue
+        if run.get("hybrid_runners"):
+            c, n = run.get("contention"), run.get("calibration_entries")
+            if (
+                not isinstance(c, (int, float))
+                or isinstance(c, bool)
+                or not MIN_CONTENTION <= c <= MAX_CONTENTION
+                or not isinstance(n, int)
+                or n < MIN_CALIBRATION_ENTRIES
+            ):
+                problems.append(
+                    f"durations file stores hybrid run {run.get('run_id')} without a measured "
+                    f"contention in [{MIN_CONTENTION}, {MAX_CONTENTION}] over at least "
+                    f"{MIN_CALIBRATION_ENTRIES} entries: contention {c!r}, entries {n!r}"
+                )
     return problems
+
+
+def check_index(name: str, index: int, total: int) -> None:
+    """Refuse an index outside range(total): a negative one would otherwise
+    pick a part from the end and run it twice."""
+    if not 0 <= index < total:
+        raise ValueError(f"{name} index {index} is not in range({total})")
+
+
+def contention(path: Path = DURATIONS_PATH) -> float:
+    """The c that cap and layout math use: the one measured by the latest
+    recorded hybrid run (highest run id), else PLANNING_CONTENTION."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    measured = [
+        run for run in data.get("recorded_from") or [] if isinstance(run, dict) and "contention" in run
+    ]
+    if not measured:
+        return PLANNING_CONTENTION
+    return float(max(measured, key=lambda run: run["run_id"])["contention"])
 
 
 def balanced_shards(
@@ -1716,8 +1820,14 @@ def hybrid_deal(
     serial_shards: int = HYBRID_SERIAL_SHARDS,
     untimed: float = UNTIMED_SECONDS,
     layout: dict | None = None,
+    stream_cost: dict[str, float] | None = None,
+    stream_untimed: float | None = None,
 ) -> tuple[list[list[list[str]]], list[list[str]]]:
     """Deal the census for hybrid mode (TASK-43400).
+
+    The streams are balanced by `stream_cost` (charging `stream_untimed` to an
+    entry it lacks), the serial shards by `seconds` (`untimed`); both default
+    to the serial figures.
 
     With a stored `layout` of the same counts, every entry it places in a
     stream (or a serial shard) stays there, as in `sticky_shards`; an entry
@@ -1739,7 +1849,13 @@ def hybrid_deal(
         layout.get("runners"), layout.get("streams"), layout.get("serial_shards")
     ) == (runners, streams, serial_shards) else {}
     flat = (
-        sticky_shards(parallel, runners * streams, seconds, kept.get("streams_assigned") or {}, untimed)
+        sticky_shards(
+            parallel,
+            runners * streams,
+            seconds if stream_cost is None else stream_cost,
+            kept.get("streams_assigned") or {},
+            untimed if stream_untimed is None else stream_untimed,
+        )
         if parallel
         else [[] for _ in range(runners * streams)]
     )
@@ -2248,24 +2364,23 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["--shard"]:
         index, total = int(args[1]), int(args[2])
-        if not 0 <= index < total:
-            raise ValueError(f"shard index {index} is not in range({total})")
+        check_index("shard", index, total)
         shards = serial_deal(
             entries, total, read_durations(DURATIONS_PATH), read_layouts(DURATIONS_PATH).get("serial")
         )
         print("\n".join(shards[index]))
         return 0
     if args[:1] in (["--hybrid-stream"], ["--hybrid-serial"]):
-        streams, serial = hybrid_deal(
-            entries,
-            read_durations(DURATIONS_PATH),
-            set(read_serial_only(SERIAL_ONLY_PATH)),
-            layout=read_layouts(DURATIONS_PATH).get("hybrid"),
-        )
+        streams, serial = stored_hybrid_deal(entries, DURATIONS_PATH, SERIAL_ONLY_PATH)
         if args[0] == "--hybrid-stream":
-            picked = streams[int(args[1])][int(args[2])]
+            runner, stream = int(args[1]), int(args[2])
+            check_index("runner", runner, len(streams))
+            check_index("stream", stream, len(streams[runner]))
+            picked = streams[runner][stream]
         else:
-            picked = serial[int(args[1])]
+            index = int(args[1])
+            check_index("serial shard", index, len(serial))
+            picked = serial[index]
         print("\n".join(picked))
         return 0
     problems: list[str] = []

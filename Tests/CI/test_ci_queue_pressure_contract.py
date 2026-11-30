@@ -1486,10 +1486,11 @@ def _pytest_targets(run: str) -> tuple[str, ...]:
 
 def _assert_ui_capacity(workflow: dict) -> None:
     strategy = workflow["jobs"]["ui-fast-lane"]["strategy"]
-    # TASK-43400 (owner decision 2026-11-30): 16 shards dealt by recorded
-    # duration, all at once (42 at 21 before).
-    assert strategy["matrix"] == {"shard": list(range(1, 17))}
-    assert strategy.get("max-parallel") == 16
+    # TASK-43400 (owner decision 2026-11-30): shards dealt by recorded
+    # duration, all at once (42 at 21 before); 17 since the review's headroom
+    # finding (16 left 4 points above the pin).
+    assert strategy["matrix"] == {"shard": list(range(1, 18))}
+    assert strategy.get("max-parallel") == 17
 
 
 def test_ui_capacity_preserves_peak_runner_budget() -> None:

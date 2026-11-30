@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import random
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -38,6 +39,13 @@ SECONDS = {entry: float((n * 37) % 23 + 1) for n, entry in enumerate(ENTRIES)}
 #: Measured on 2026-11-29 runs: a shard's setup (checkout, setup-python, the
 #: install), pytest's collection, and its teardown, whatever the shard holds.
 FIXED_MINUTES = (51 + 48 + 6) / 60
+
+
+def _load_script(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _lane():
@@ -275,9 +283,10 @@ def test_a_shard_count_change_or_a_redeal_deals_every_entry_anew():
 def test_recording_keeps_the_committed_places_and_places_new_entries():
     entries = ENTRIES[:12]
     seconds = {e: SECONDS[e] for e in entries}
-    first = recorder.layouts_for(entries, seconds, set())
+    rows = {e: {"seconds": s} for e, s in seconds.items()}
+    first = recorder.layouts_for(entries, rows, set(), 1.3)
     grown = entries + ["Tests/UI/test_new.py"]
-    again = recorder.layouts_for(grown, {**seconds, entries[0]: 99.0}, set(), first)
+    again = recorder.layouts_for(grown, {**rows, entries[0]: {"seconds": 99.0}}, set(), 1.3, first)
     for entry in entries:
         assert again["serial"]["assigned"][entry] == first["serial"]["assigned"][entry]
         assert again["hybrid"]["streams_assigned"][entry] == first["hybrid"]["streams_assigned"][entry]
@@ -337,19 +346,19 @@ def test_appending_to_the_real_census_moves_no_entry():
         assert [e for e in twice[index] if e not in (first_new, later_new)] == shard
         # A later append does not move an earlier untimed one either.
         assert (first_new in once[index]) == (first_new in twice[index])
-    serial = set(checker.read_serial_only())
-    streams, _ = checker.hybrid_deal(entries, seconds, serial, layout=layout["hybrid"])
-    grown, _ = checker.hybrid_deal(entries + [first_new], seconds, serial, layout=layout["hybrid"])
+    streams, _ = checker.stored_hybrid_deal(entries)
+    grown, _ = checker.stored_hybrid_deal(entries + [first_new])
     flat = [s for r in streams for s in r]
     assert [[e for e in s if e != first_new] for r in grown for s in r] == flat
 
 
-def test_the_committed_layouts_place_every_census_entry_and_match_the_counts():
+def test_every_stored_place_is_valid_for_the_committed_counts():
+    """Review I-2: only what the run time needs. Rows of entries that left the
+    census are ignored, census entries without a row are placed at run time,
+    and a serial-list file's stream place is ignored (its entries go to the
+    serial shards), so a PR that appends or removes entries, or lists a file,
+    need not touch the durations file."""
     data = json.loads(checker.DURATIONS_PATH.read_text(encoding="utf-8"))
-    rows = data["entries"]
-    census = checker.read_census(checker.CENSUS_PATH)
-    serial_files = set(checker.read_serial_only())
-    assert set(rows) == set(census)
     assert data["layouts"] == {
         "serial": {"shards": checker.SERIAL_SHARDS},
         "hybrid": {
@@ -358,13 +367,65 @@ def test_the_committed_layouts_place_every_census_entry_and_match_the_counts():
             "serial_shards": checker.HYBRID_SERIAL_SHARDS,
         },
     }
-    for entry, row in rows.items():
-        assert 0 <= row["shard"] < checker.SERIAL_SHARDS
-        if entry.split("::", 1)[0] in serial_files:
-            assert "stream" not in row and 0 <= row["serial_shard"] < checker.HYBRID_SERIAL_SHARDS
-        else:
-            assert "serial_shard" not in row
-            assert 0 <= row["stream"] < checker.HYBRID_RUNNERS * checker.HYBRID_STREAMS
+    for entry, row in data["entries"].items():
+        assert 0 <= row.get("shard", 0) < checker.SERIAL_SHARDS, entry
+        assert 0 <= row.get("stream", 0) < checker.HYBRID_RUNNERS * checker.HYBRID_STREAMS, entry
+        assert 0 <= row.get("serial_shard", 0) < checker.HYBRID_SERIAL_SHARDS, entry
+
+
+def _assert_runtime_deals_hold(entries, serial_files, serial_path=None):
+    """What a PR's lanes run: each mode's deal from the committed file covers
+    the census exactly once, in census order, with no empty part, serial-list
+    files only on serial shards, and the recorded loads under their pins."""
+    position = {entry: index for index, entry in enumerate(entries)}
+    shards = checker.serial_deal(
+        entries, checker.SERIAL_SHARDS, checker.read_durations(), checker.read_layouts().get("serial")
+    )
+    streams, serial = checker.stored_hybrid_deal(entries, serial_path=serial_path)
+    parts = [*shards]
+    hybrid_parts = [s for r in streams for s in r] + serial
+    for group in (parts, hybrid_parts):
+        assert sorted(e for part in group for e in part) == sorted(entries)
+        assert all(group)
+        for part in group:
+            assert [position[e] for e in part] == sorted(position[e] for e in part)
+    assert not {e.split("::", 1)[0] for s in hybrid_parts[: -len(serial)] for e in s} & serial_files
+    seconds = checker.read_durations()
+    budget = _lane()["timeout-minutes"] - 5 - FIXED_MINUTES
+    worst = max(sum(seconds.get(e, 0.0) for e in shard) for shard in shards)
+    assert worst / 60 <= (1 - checker.GROWTH_MARGIN) * budget
+
+
+def test_an_append_passes_without_touching_the_durations_file():
+    entries = checker.read_census(checker.CENSUS_PATH)
+    _assert_runtime_deals_hold(entries + ["Tests/UI/test_appended.py"], set(checker.read_serial_only()))
+
+
+def test_a_removal_passes_without_touching_the_durations_file():
+    entries = checker.read_census(checker.CENSUS_PATH)
+    _assert_runtime_deals_hold(entries[:100] + entries[103:], set(checker.read_serial_only()))
+
+
+def test_a_serial_list_addition_passes_without_touching_the_durations_file(tmp_path):
+    """As a reviewed `ui_lane_serial_candidates.py --write` PR would make it."""
+    candidates = _load_script("ui_lane_serial_candidates")
+    entries = checker.read_census(checker.CENSUS_PATH)
+    listed = checker.SERIAL_ONLY_PATH.read_text(encoding="utf-8")
+    added = "Tests/UI/test_screen_navigation.py"
+    assert added in {e.split("::", 1)[0] for e in entries}
+    proposed = candidates.propose(
+        listed,
+        [{"path": added, "tests": ["test_x"], "stream": 1, "runner": 2}],
+        {e.split("::", 1)[0] for e in entries},
+        "46400000000",
+        "2026-12-01",
+    )
+    path = tmp_path / "ui_lane_serial_only.txt"
+    path.write_text(proposed, encoding="utf-8")
+    assert checker.serial_only_problems(entries, path) == []
+    serial_files = set(checker.read_serial_only(path))
+    assert added in serial_files
+    _assert_runtime_deals_hold(entries, serial_files, serial_path=path)
 
 
 # Review M6: the recorder.
@@ -393,10 +454,152 @@ def test_the_recorder_pages_through_the_jobs_list(monkeypatch):
         return json.dumps({"jobs": pages.get(page, [])})
 
     monkeypatch.setattr(recorder, "_gh", gh)
-    assert [job["id"] for job in recorder._jobs("1")] == list(range(102))
+    assert [job["id"] for job in recorder.run_jobs("1")] == list(range(102))
     assert asked == [1, 2]
 
 
 def test_the_recorder_uses_only_the_replays_public_parsing():
     source = (ROOT / "scripts" / "ui_lane_durations.py").read_text(encoding="utf-8")
     assert "_replay._" not in source
+
+
+# Owner decision 2026-11-30: each recording of a hybrid run measures its own
+# contention against the stored serial-equivalent seconds.
+
+
+def _stream_log(streams: list[list[tuple[str, float]]]) -> str:
+    """A hybrid runner's job log: each stream's files, back to back, tagged."""
+    import datetime
+
+    start = datetime.datetime(2026, 11, 30, 1, 0, 0)
+    stamp = lambda s: (start + datetime.timedelta(seconds=s)).strftime("%Y-%m-%dT%H:%M:%S.%f0Z")
+    lines = []
+    for index, files in enumerate(streams):
+        clock = 0.0
+        lines.append((clock, f"{stamp(clock)} [stream {index}] collected {len(files)} items"))
+        for path, spent in files:
+            clock += spent
+            lines.append((clock, f"{stamp(clock)} [stream {index}] {path} . [ 50%]"))
+    # The raw job log `gh api .../jobs/{id}/logs` returns: "<stamp> <line>".
+    return "".join(f"{line}\n" for _, line in sorted(lines, key=lambda x: x[0]))
+
+
+_CAL = [f"Tests/UI/test_cal_{n:03d}.py" for n in range(120)]
+_STORED = {entry: 10.0 + (n % 7) for n, entry in enumerate(_CAL)}
+
+
+def _stored(seconds, runs=()):
+    return {"recorded_from": list(runs), "entries": {e: {"seconds": s} for e, s in seconds.items()}}
+_HYBRID_RUN = {**_RUN, "id": 9}
+
+
+def _hybrid_logs(c: float, extra: tuple[str, float] | None = None):
+    files = [(entry, _STORED[entry] * c) for entry in _CAL]
+    if extra:
+        files.append(extra)
+    return [_stream_log([files[0::2], files[1::2]])]
+
+
+def test_a_hybrid_recording_keeps_each_modes_times_and_measures_its_contention():
+    """Review I-1: stream times are stored raw; serial times stay serial; c is
+    the summed stream time over the summed serial time of the entries with
+    both, and only an entry with no measured serial time gets one estimated."""
+    new = ("Tests/UI/test_new_file.py", 26.0)
+    data = recorder.record(
+        _CAL + [new[0]], [(_HYBRID_RUN, _hybrid_logs(1.6, new))], stored=_stored(_STORED)
+    )
+    (run,) = data["recorded_from"]
+    assert run["hybrid_runners"] == 1
+    assert run["contention"] == pytest.approx(1.6, abs=0.01)
+    assert run["calibration_entries"] == len(_CAL)
+    rows = data["entries"]
+    cal = rows[_CAL[3]]
+    assert cal["seconds"] == _STORED[_CAL[3]] and "estimated" not in cal
+    assert cal["stream_seconds"] == pytest.approx(_STORED[_CAL[3]] * 1.6, abs=0.05)
+    fresh = rows[new[0]]
+    assert fresh["stream_seconds"] == pytest.approx(26.0, abs=0.05)
+    assert fresh["seconds"] == pytest.approx(26.0 / 1.6, abs=0.1) and fresh["estimated"] is True
+    # A later serial run's time replaces the estimate.
+    log = _log((0, "collected 1 item"), (17, f"{new[0]} . [100%]"))
+    again = recorder.record(_CAL + [new[0]], [({**_RUN, "id": 10}, [log])], stored=data)
+    assert again["entries"][new[0]] == {**again["entries"][new[0]], "seconds": 17.0}
+    assert "estimated" not in again["entries"][new[0]]
+    assert again["entries"][new[0]]["stream_seconds"] == fresh["stream_seconds"]
+    assert [r["run_id"] for r in again["recorded_from"]] == [9, 10]
+
+
+def test_a_serial_recording_needs_no_calibration():
+    log = _log((0, "collected 1 item"), (12, "Tests/UI/test_cal_000.py . [100%]"))
+    data = recorder.record(["Tests/UI/test_cal_000.py"], [(_RUN, [log])])
+    assert "contention" not in data["recorded_from"][0]
+    assert data["entries"]["Tests/UI/test_cal_000.py"]["seconds"] == 12.0
+
+
+@pytest.mark.parametrize(
+    "stored,c,reason",
+    [
+        ({}, 1.4, "cannot calibrate"),  # a first recording: nothing stored
+        (dict(list(_STORED.items())[:60]), 1.4, "needs 100"),
+        ({e: 1.5 for e in _CAL}, 1.4, "outside [1.0, 2.5]"),  # stored times not comparable
+        (_STORED, 0.8, "outside [1.0, 2.5]"),
+        (_STORED, 3.1, "outside [1.0, 2.5]"),
+    ],
+)
+def test_a_hybrid_run_that_cannot_be_calibrated_refuses_the_recording(stored, c, reason):
+    with pytest.raises(ValueError, match=re.escape(reason)):
+        recorder.record(_CAL, [(_HYBRID_RUN, _hybrid_logs(c))], stored=_stored(stored))
+
+
+def test_estimated_serial_times_never_calibrate():
+    """An estimate was derived from a c; calibrating against it is circular."""
+    stored = {"recorded_from": [], "entries": {e: {"seconds": s, "stream_seconds": s * 1.3, "estimated": True} for e, s in _STORED.items()}}
+    with pytest.raises(ValueError, match="cannot calibrate"):
+        recorder.record(_CAL, [(_HYBRID_RUN, _hybrid_logs(1.4))], stored=stored)
+
+
+def test_the_recorders_cli_says_why_it_refuses(monkeypatch, tmp_path, capsys):
+    out = tmp_path / "ui_lane_durations.json"
+    out.write_text(checker.DURATIONS_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    before = out.read_text(encoding="utf-8")
+    monkeypatch.setattr(recorder, "run_jobs", lambda run_id: [{"id": 1, "name": "UI Fast Lane (hybrid) (runner, 0)", "conclusion": "success"}])
+    monkeypatch.setattr(recorder, "green_shards", lambda jobs: jobs)
+    monkeypatch.setattr(recorder._checker, "read_census", lambda path: list(_CAL))
+    # The committed seconds do not time these synthetic entries: no calibration.
+    monkeypatch.setattr(recorder, "_gh", lambda path: json.dumps(_HYBRID_RUN) if path.endswith("runs/9") else _hybrid_logs(1.4)[0])
+    assert recorder.main(["9", "--out", str(out)]) == 2
+    assert "cannot calibrate" in capsys.readouterr().err
+    assert out.read_text(encoding="utf-8") == before
+
+
+def test_cap_math_uses_the_latest_measured_contention(tmp_path):
+    path = tmp_path / "d.json"
+
+    def write(runs):
+        path.write_text(json.dumps({"recorded_from": runs, "layouts": {}, "entries": {}}), encoding="utf-8")
+
+    write([{"run_id": 5, "hybrid_runners": 0}])
+    assert checker.contention(path) == checker.PLANNING_CONTENTION == 1.3
+    write([{"run_id": 7, "hybrid_runners": 6, "contention": 1.52}, {"run_id": 5, "hybrid_runners": 6, "contention": 1.41}])
+    assert checker.contention(path) == 1.52
+    assert checker.contention() in (checker.PLANNING_CONTENTION, *[
+        run.get("contention") for run in json.loads(checker.DURATIONS_PATH.read_text())["recorded_from"]
+    ])
+
+
+@pytest.mark.parametrize(
+    "run,ok",
+    [
+        ({"hybrid_runners": 0}, True),
+        ({"hybrid_runners": 6, "contention": 1.4, "calibration_entries": 2000}, True),
+        ({"hybrid_runners": 6}, False),
+        ({"hybrid_runners": 6, "contention": 1.4, "calibration_entries": 50}, False),
+        ({"hybrid_runners": 6, "contention": 9.0, "calibration_entries": 2000}, False),
+        ({"hybrid_runners": 6, "contention": True, "calibration_entries": 2000}, False),
+    ],
+)
+def test_the_census_check_requires_a_measured_contention_for_hybrid_runs(tmp_path, run, ok):
+    path = tmp_path / "d.json"
+    runs = [{"event": "workflow_dispatch", "head_branch": "dev", "run_id": 1, **run}]
+    path.write_text(_file({"Tests/UI/test_a.py": {"seconds": 1}}, runs=runs), encoding="utf-8")
+    problems = checker.durations_problems(path)
+    assert (problems == []) is ok, problems
