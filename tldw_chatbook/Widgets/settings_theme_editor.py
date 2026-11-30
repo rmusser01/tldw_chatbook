@@ -1270,7 +1270,30 @@ class SettingsThemeEditor(Vertical):
     def on_save_as_pressed(self, event: Button.Pressed) -> None:
         """Ask the screen for a new name (it owns the prompt)."""
         event.stop()
+        if self._refuses_a_refused_colour():
+            return
         self.post_message(self.SaveAsRequested(self.current_theme_name))
+
+    def _refuses_a_refused_colour(self) -> bool:
+        """Refuse to save while a colour is refused, and say which (TASK-43118).
+
+        The palette never took the refused text, so a save would write the
+        theme without it and claim success.
+
+        Returns:
+            True when a save must not run; the user was told why.
+        """
+        refused = self.refused_colours()
+        if not refused:
+            return False
+        them = "it" if len(refused) == 1 else "them"
+        self.app.notify(
+            f"Theme not saved: {refused_colours_text(refused)}. "
+            f"Correct {them} first.",
+            severity="warning",
+            markup=False,
+        )
+        return True
 
     async def save_as(self, name: str) -> None:
         """Write the working palette as a new theme ``name``.
@@ -1293,6 +1316,8 @@ class SettingsThemeEditor(Vertical):
         self, theme_name: str, *, always_confirm: bool = False
     ) -> None:
         """Validate ``theme_name``, confirm an overwrite, then write it."""
+        if self._refuses_a_refused_colour():
+            return
         if not theme_name:
             self.app.notify("Please enter a theme name", severity="warning")
             return
