@@ -180,3 +180,42 @@ assert drains(2.0)
 print('DRAINED-OK')
 """,
     )
+
+
+def test_a_load_inside_the_storage_pause_reports_the_busy_model(tmp_path):
+    """Review round 2 N1: no raw ``storage_locally_paused`` reaches a load.
+
+    A holder no producer fences (a Meeting, a Dictation window) can load
+    after the participant drained, while Backup holds the storage pause. The
+    store refuses its reads then; that is a busy model, never a raw code and
+    never a hub download.
+    """
+    _child(
+        tmp_path,
+        r"""
+install_fake_library()
+participant = speech.resident_speech_models
+participant._maintenance_close_admission()
+pause = storage._begin_local_pause()
+try:
+    assert pause.drain(time.monotonic() + 2.0)
+    try:
+        speech.lease_managed_speech_model('parakeet-mlx', MODEL)
+    except speech.ManagedSpeechModelBusy:
+        pass
+    else:
+        raise AssertionError('a load inside the storage pause must report busy')
+    backend = ts._LegacyTranscriptionBackend()
+    try:
+        backend._transcribe_buffer_with_parakeet_mlx(b'\x00\x00' * 8000, 16000, 1, 2, MODEL, 'en')
+    except ts.TranscriptionError as error:
+        assert speech.MANAGED_SPEECH_MODEL_BUSY in str(error), str(error)
+    else:
+        raise AssertionError('the buffer load must fail plainly inside the pause')
+    assert backend._parakeet_mlx_lease is None
+finally:
+    pause.resume()
+    participant._maintenance_resume()
+print('DRAINED-OK')
+""",
+    )

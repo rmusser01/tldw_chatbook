@@ -659,6 +659,27 @@ def test_backup_pause_drops_resident_models_and_refuses_loads_until_resume(
     assert hub.calls == []
 
 
+def test_a_pin_that_is_not_installed_is_not_busy_during_the_pause(
+    boundary, store, hub, tmp_path, monkeypatch
+) -> None:
+    """Only an installed pin reports busy while Backup is paused (review M5).
+
+    A pin with no managed install keeps the library download, paused or not.
+    """
+
+    participant = speech.resident_speech_models
+    participant._maintenance_close_admission()
+    try:
+        assert speech.lease_managed_speech_model("parakeet-mlx", DEFAULT_MODEL) is None
+        pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+        _install(store, tmp_path, pin, boundary.payloads)
+        with pytest.raises(speech.ManagedSpeechModelBusy):
+            speech.lease_managed_speech_model("parakeet-mlx", DEFAULT_MODEL)
+    finally:
+        participant._maintenance_resume()
+    assert hub.calls == []
+
+
 class _Recorder:
     """The microphone; never opens a device."""
 
@@ -1007,10 +1028,55 @@ def test_a_meeting_capture_makes_backup_wait_and_names_the_meeting(
     assert hub.calls == []
 
 
+def test_a_stop_that_raises_still_releases_the_capture_claim(
+    boundary, store, hub, tmp_path, monkeypatch
+) -> None:
+    """Review round 2 N3: a failing stop never strands the model claim.
+
+    Meetings keep their backend for the app's lifetime, so a claim left
+    behind would refuse every later Backup.
+    """
+
+    from tldw_chatbook.Audio import meeting_owner
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    _default_settings(monkeypatch)
+    participant = speech.resident_speech_models
+    facade = ts.TranscriptionService(parakeet_source_service=SimpleNamespace())
+    cfg = SimpleNamespace(provider="parakeet-mlx", model=DEFAULT_MODEL, language="en")
+    meeting = meeting_owner._default_dictation_factory(_Recorder(), facade, cfg)
+    try:
+        assert meeting.start_dictation()
+
+        def broken_finalize():
+            raise RuntimeError("finalize failed")
+
+        monkeypatch.setattr(meeting, "_finalize_current_segment", broken_finalize)
+        with pytest.raises(RuntimeError, match="finalize failed"):
+            meeting.stop_dictation()
+
+        participant._maintenance_close_admission()
+        try:
+            assert _drain(5)
+        except RecoveryRequired:
+            pytest.fail(f"a stranded claim refused Backup: {participant.refusal}")
+        finally:
+            participant._maintenance_resume()
+    finally:
+        facade.cleanup()
+    assert hub.calls == []
+
+
 def test_abandoning_a_console_press_mid_transcription_releases_after_it_ends(
     boundary, store, hub, tmp_path, monkeypatch
 ) -> None:
-    """Escape mid-segment: the lease is held until the segment finishes."""
+    """Abandoned mid-segment: the lease is held until the segment finishes.
+
+    ``abandon()`` runs on unmount, on quit, and after a spoken "Console,
+    discard."; Escape does not end a one-shot recording.
+    """
 
     import time
 
@@ -1021,7 +1087,7 @@ def test_abandoning_a_console_press_mid_transcription_releases_after_it_ends(
     controller.start()
     settle()
     assert controller.state == cvi.STATE_LISTENING, events
-    # Let the warm-up daemon hand the capture over, so Escape takes the
+    # Let the warm-up daemon hand the capture over, so abandon() takes the
     # controller's own retire path, not the preparation's disposal.
     deadline = time.monotonic() + 30
     while not controller.maintenance_ready and time.monotonic() < deadline:
