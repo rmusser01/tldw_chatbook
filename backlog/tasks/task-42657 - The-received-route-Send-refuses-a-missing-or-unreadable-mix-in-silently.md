@@ -1,11 +1,11 @@
 ---
 id: TASK-42657
 title: "The received-route Send refuses a missing or unreadable mix-in silently"
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: 2026-11-28 23:25
-updated_date: '2026-11-30 21:40'
+updated_date: '2026-11-30 22:45'
 labels:
 - follow-up
 - console
@@ -38,9 +38,9 @@ No text on the screen mentioned the mix-in or an unsent message, so pressing Sen
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A Send the received route refuses for a missing or unreadable mix-in shows readable copy that says the mix-ins are unavailable and the draft was kept
-- [ ] #2 Every mix-in refusal code the received route can raise reads as copy, never a raw code, and asks for another try only when one can succeed
-- [ ] #3 Mounted tests for a missing record and a failed read are red on dev and green after the fix, and show no request, row, attempt, trace call or checkpoint
+- [x] #1 A Send the received route refuses for a missing or unreadable mix-in shows readable copy that says the mix-ins are unavailable and the draft was kept
+- [x] #2 Every mix-in refusal code the received route can raise reads as copy, never a raw code, and asks for another try only when one can succeed
+- [x] #3 Mounted tests for a missing record and a failed read are red on dev and green after the fix, and show no request, row, attempt, trace call or checkpoint
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -70,4 +70,6 @@ No text on the screen mentioned the mix-in or an unsent message, so pressing Sen
 - `test_a_mixin_source_the_received_route_cannot_check_reads_as_copy` (AC#2): red on dev with `['Draft or chat changed; Send again.']`.
 - `test_every_received_route_mixin_refusal_reads_as_copy` (AC#2): the seven (class, code) pairs the received route can raise read as copy and ask for another try only for `mixin_preference_conflict` and `mixin_session_changed`.
 - The ordinary route's copy tests (`test_every_mixin_capture_refusal_reads_as_copy`, `test_a_mixin_capture_failure_on_the_ordinary_route_reads_as_copy`) pass unchanged.
+- *Runs* (`-n 2`, load 20-31): the whole `test_console_send_strip_codes.py` with the two ordinary-route copy tests, 18 passed; the received tests took 7.4, 7.2 and 4.4 s at `-n 2`. `Tests/Docs` 44 passed.
+- *Diagnostics:* the new debug line is in the inventory commit after `.83` (fixed text, nothing interpolated).
 <!-- SECTION:NOTES:END -->
