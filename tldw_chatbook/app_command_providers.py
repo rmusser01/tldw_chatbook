@@ -1090,7 +1090,6 @@ class DeveloperProvider(Provider):
         """Show a generated keybindings panel built from the app's BINDINGS."""
         try:
             from .UI.Workbench.help import WorkbenchHelpPanel, WorkbenchHelpState
-
             state = WorkbenchHelpState(
                 route_id="keybindings",
                 title="App Keybindings",

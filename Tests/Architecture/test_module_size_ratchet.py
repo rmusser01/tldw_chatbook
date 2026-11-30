@@ -1501,7 +1501,8 @@ _BUDGETS: dict[str, int] = {
     # The ordinary send route captures the chat's mix-ins and their revision
     # (its one capture is here), and refused selection feedback goes to
     # sent_draft.py.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4000,
+    # PR #3345: exact source size after composing the native bridge and Retry.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4011,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
