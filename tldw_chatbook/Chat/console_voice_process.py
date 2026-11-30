@@ -195,6 +195,30 @@ def bootstrap_record(
     return record
 
 
+def _lease_voice_speech_model(provider: str, model: str | None):
+    """Resolve and lease the managed model the voice child should load.
+
+    The child runs with ``child_environment()`` and cannot find this
+    profile's managed store, so the parent resolves it (TASK-33621.110.1).
+
+    Args:
+        provider: The bootstrap's STT provider.
+        model: The bootstrap's model name, or ``None`` for the default.
+
+    Returns:
+        A held lease with an absolute ``path``, or ``None`` when the provider
+        has no managed install for that model (the child then keeps the
+        library's own download).
+    """
+    if provider != "parakeet-mlx":
+        return None
+    from tldw_chatbook.STT import speech_model_artifacts as speech
+
+    return speech.lease_managed_speech_model(
+        provider, speech.configured_speech_model(provider, model)
+    )
+
+
 class ConsoleVoiceProcess:
     """One-shot facade; retain enter and close owners across caller cancellation.
 
@@ -221,8 +245,12 @@ class ConsoleVoiceProcess:
         clear_preview=None,
         preserve_draft=None,
         on_runtime_failure=None,
+        speech_model_lease=_lease_voice_speech_model,
     ) -> None:
         self.device_lease = device_lease
+        # Held from before spawn until the child tree is confirmed gone.
+        self._speech_model_lease = speech_model_lease
+        self._speech_model_lease_held = None
         self._popen = popen
         self._tree_factory = tree_factory
         self._effects = effects
@@ -352,6 +380,14 @@ class ConsoleVoiceProcess:
                 raise VoiceProcessError()
             self.device_lease.acquire(self)
             self._gate = StartupGate(identity)
+            model_lease = await asyncio.to_thread(
+                self._speech_model_lease, h["stt_provider"], h["stt_model"]
+            )
+            if self._stop.is_set():
+                if model_lease is not None:
+                    model_lease.close()
+                raise VoiceProcessError("stale")
+            self._speech_model_lease_held = model_lease
             self.process = self._popen(
                 [sys.executable, "-m", "tldw_chatbook.Audio.voice_process_entry"],
                 stdin=subprocess.PIPE,
@@ -382,6 +418,10 @@ class ConsoleVoiceProcess:
                 for key, value in h.items()
                 if key not in {"version", "op", "generation", "request_id", "sequence"}
             }
+            if model_lease is not None:
+                # Absolute already (the managed store root is); the protocol
+                # refuses anything else.
+                fields["stt_model_dir"] = str(model_lease.path)
             self.pipe.send("bootstrap", **fields)
             if not await asyncio.to_thread(self.pipe.writer.wait_written, 1, 0.5):
                 raise VoiceProcessError("transport_failed")
@@ -1045,9 +1085,18 @@ class ConsoleVoiceProcess:
                 self._terminate_tree()
             await asyncio.sleep(0.02)
 
+    def _settle_speech_model_lease(self, *, child_gone: bool) -> None:
+        """Release the model lease only once no child can still read the files."""
+        lease = self._speech_model_lease_held
+        if lease is None or not child_gone:
+            return
+        self._speech_model_lease_held = None
+        lease.close()
+
     async def _close(self):
         deadline = time.monotonic() + GRACE_SECONDS
         if self.process is None:
+            self._settle_speech_model_lease(child_gone=True)
             evidence = CloseEvidence(
                 True,
                 True,
@@ -1125,5 +1174,6 @@ class ConsoleVoiceProcess:
             self.resources_outcome,
             self.transport_failure_code,
         )
+        self._settle_speech_model_lease(child_gone=child_exited and tree_absent)
         self.device_lease.finish(self, evidence)
         return evidence

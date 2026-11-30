@@ -1947,8 +1947,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 284,
-      "diagnostic_digest": "28552320cc26e548150e",
+      "call_count": 285,
+      "diagnostic_digest": "cf45de5a06a15ab8aab8",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Local_Ingestion/transcription_service.py",
       "reason": "remaining Chatbook production diagnostic owner"

@@ -282,6 +282,44 @@ async def test_dependency_descriptors_do_not_render_as_standalone_models(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("system", "machine", "shown"),
+    [("Darwin", "arm64", True), ("Linux", "x86_64", False), ("Windows", "AMD64", False)],
+)
+async def test_platform_specific_models_render_only_on_their_platform(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    system: str,
+    machine: str,
+    shown: bool,
+) -> None:
+    """TASK-33621.110.1 (G9): an Apple-Silicon-only model stays off other hosts."""
+    from tldw_chatbook.Model_Artifacts import curated_registry as registry_module
+
+    everywhere = _descriptor(ArtifactRef("model-any", "a" * 40, "int8"))
+    apple_only = replace(
+        _descriptor(ArtifactRef("model-apple", "b" * 40, "f32")),
+        supported_os=("darwin",),
+        supported_architectures=("arm64",),
+    )
+    registry = _registry_with(everywhere, apple_only)
+    monkeypatch.setattr(registry_module, "_platform_target", lambda: (system, machine))
+    view = CuratedView(
+        service_factory=lambda: ModelArtifactService(tmp_path / "store"),
+        registry_factory=lambda: registry,
+    )
+    app = _ViewApp(view)
+
+    async with app.run_test() as pilot:
+        view.ensure_loaded()
+        assert await _wait_until(lambda: view._loaded, pilot=pilot)
+        text = _all_text(app)
+        assert "example/model-any" in text
+        assert ("example/model-apple" in text) is shown
+        assert len(_install_buttons(app)) == (2 if shown else 1)
+
+
+@pytest.mark.asyncio
 async def test_ensure_loaded_without_force_does_not_rerun_the_expensive_reads(
     tmp_path: Path, monkeypatch
 ) -> None:

@@ -25,6 +25,16 @@ shows the bytes received, the speed and the time left. Only one model
 downloads at a time: an install started while another is running says which
 model is still downloading, by the name this screen shows for it.
 
+**Curated** lists only models that run on this computer. On an Apple Silicon
+Mac it also offers the dictation models for the `parakeet-mlx` speech provider:
+`mlx-community/parakeet-tdt-0.6b-v2` (the provider's default, 2357.1 MiB) and
+the smaller `mlx-community/parakeet-tdt_ctc-110m` (437.4 MiB), both CC-BY-4.0
+MLX conversions of NVIDIA's Parakeet models. Once one is installed, dictation
+with that model name loads it from this computer without contacting Hugging
+Face, and the model cannot be deleted while it is loaded. A `parakeet-mlx`
+model name that is not installed here, including any name not on this list,
+is still downloaded by the library itself the first time you dictate.
+
 ## Getting there
 
 - Press **F2**, click **F2 Lab** in the nav bar, or press **Ctrl+P** →

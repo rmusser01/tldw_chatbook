@@ -18,6 +18,7 @@ from textual.widgets import Button, Collapsible, Static
 from tldw_chatbook.Model_Artifacts.curated_registry import (
     CuratedRegistry,
     curated_registry,
+    descriptor_supports_platform,
 )
 from tldw_chatbook.Model_Artifacts.service import (
     ArtifactDescriptor,
@@ -729,6 +730,7 @@ class CuratedView(Widget):
                 )
                 for descriptor in registry.list()
                 if descriptor.role is ArtifactRole.ROOT
+                and descriptor_supports_platform(descriptor)
                 and (
                     self._consumer_filter is None
                     or descriptor.consumer == self._consumer_filter
