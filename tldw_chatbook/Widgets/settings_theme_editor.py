@@ -109,9 +109,11 @@ class ThemeLeaveModal(ModalScreen[ThemeLeaveChoice]):
     ]
 
     def __init__(self, refused: Sequence[str] = ()) -> None:
-        """Args:
-        refused: Colours whose field holds text the editor refused. Save
-            cannot keep them, so it is not offered (TASK-43118).
+        """Offer Save only while no colour is refused (TASK-43118).
+
+        Args:
+            refused: Colours whose field holds text the editor refused; Save
+                cannot keep them.
         """
         super().__init__()
         self._refused = tuple(refused)
