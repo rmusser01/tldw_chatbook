@@ -414,7 +414,7 @@ def record(
     new_stream: dict[str, tuple[float, int]] = {}
     estimate: dict[str, tuple[float, int]] = {}
     new_runs = []
-    for run, logs, serial, stream in per_run:
+    for run, logs, _, stream in per_run:
         calibration = {}
         if stream or any(split_streams(text) for text in logs):
             # A run with stream logs must calibrate, even if they timed nothing.

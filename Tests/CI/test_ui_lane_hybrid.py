@@ -487,7 +487,7 @@ def test_each_stream_is_isolated(monkeypatch, tmp_path):
     envs = seen["envs"]
     assert len(envs) == checker.HYBRID_STREAMS
     assert len({env["TMPDIR"] for env in envs}) == checker.HYBRID_STREAMS
-    for index, ((_, argv), env) in enumerate(zip(seen["commands"], envs)):
+    for index, ((_, argv), env) in enumerate(zip(seen["commands"], envs, strict=True)):
         assert "TLDW_TEST_CONFIG_ROOT" not in env and "TLDW_TEST_CONFIG_ROOT_OWNER" not in env
         assert env["TMPDIR"].startswith(str(tmp_path))
         assert argv[argv.index("-p") + 1] == "no:cacheprovider"
