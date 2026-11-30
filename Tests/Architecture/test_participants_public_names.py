@@ -355,16 +355,27 @@ def _owner_internals(path: str, name: str | None) -> tuple[set[str], set[str]]:
     return private, ids
 
 
+def _names_in(node: ast.AST) -> list[str]:
+    """The names a node reads: an attribute, an imported name, a class
+    pattern's attributes, or a string (``getattr``, ``attrgetter("a.b")``)."""
+    if isinstance(node, ast.Attribute):
+        return [node.attr]
+    if isinstance(node, ast.alias):
+        return node.name.split(".")
+    if isinstance(node, ast.MatchClass):
+        return node.kwd_attrs
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value, *node.value.split(".")]
+    return []
+
+
 def probe_reads_of(path: str, name: str | None, tree: ast.Module | None = None) -> set[str]:
-    """Every private name or DOM id of one owner that the probe names, as an
-    attribute or as a string (getattr, query_one, query)."""
-    tree = tree or _probe_tree()
-    strings = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
-    named = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)} | strings
+    """Every private name or DOM id of one owner that the probe names."""
+    named = {name for node in ast.walk(tree or _probe_tree()) for name in _names_in(node)}
     private, ids = _owner_internals(path, name)
     # ponytail: a computed name (getattr(owner, "_console_" + "pending_send"))
     # is invisible to this scan; add a runtime attribute-access spy if one appears.
-    return (named & private) | {f"#{i}" for i in ids if f"#{i}" in strings}
+    return (named & private) | {f"#{i}" for i in ids if {i, f"#{i}"} & named}
 
 
 @pytest.mark.parametrize("owner", PROBED_OWNERS)
@@ -375,25 +386,29 @@ def test_unsaved_editor_probe_reads_no_owner_private_state(owner):
     assert probe_reads_of(path, name) == set()
 
 
+def _private_reads(tree: ast.Module) -> list[str]:
+    return [
+        f"{getattr(node, 'lineno', '')} {name}"
+        for node in ast.walk(tree)
+        for name in _names_in(node)
+        if _private(name)
+        and name.isidentifier()
+        and name not in ("_original", "_draft")  # suffixes of a snapshot's field pairs
+    ]
+
+
 def test_unsaved_editor_probe_reads_no_private_state_at_all():
     """No owner is left whose private state it reads: no private attribute, no
     private name in a string (the app's attachment stash among them), and no
     DOM query but the two editors that are no owner yet."""
     tree = _probe_tree()
-    reads = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and _private(n.attr)]
-    reads += [
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Constant)
-        and _private(n.value)
-        and n.value.isidentifier()
-        and n.value not in ("_original", "_draft")  # suffixes of a snapshot's field pairs
-    ]
-    assert [f"{n.lineno} {ast.unparse(n)}" for n in reads] == []
+    assert _private_reads(tree) == []
     queries = {
         ast.unparse(n.args[0])
         for n in ast.walk(tree)
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr.startswith("query")
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and (n.func.attr.startswith("query") or n.func.attr in ("get_widget_by_id", "get_child_by_id"))
     }
     assert queries == {
         "'#library-note-title'",
@@ -408,7 +423,23 @@ def test_the_unsaved_editor_guard_sees_each_way_of_reading_an_owner(owner):
     path, name = PROBED_OWNERS[owner]
     private, ids = _owner_internals(path, name)
     secret = sorted(private)[0]
-    for source in (f"owner.{secret}", f"getattr(owner, {secret!r})", f"vars(owner)[{secret!r}]"):
-        assert probe_reads_of(path, name, ast.parse(source)) == {secret}
+    for source in (
+        f"owner.{secret}",
+        f"getattr(owner, {secret!r})",
+        f"vars(owner)[{secret!r}]",
+        f"from ..owner import {secret} as ok",
+        f"import owner.{secret} as ok",
+        f"operator.attrgetter('a.{secret}')(owner)",
+        f"match owner:\n    case Owner({secret}=ok):\n        pass",
+    ):
+        tree = ast.parse(source)
+        assert probe_reads_of(path, name, tree) == {secret}, source
+        assert _private_reads(tree), source
     for dom_id in sorted(ids)[:1]:
-        assert probe_reads_of(path, name, ast.parse(f"owner.query_one('#{dom_id}', X)")) == {f"#{dom_id}"}
+        for source in (
+            f"owner.query_one('#{dom_id}', X)",
+            f"owner.get_widget_by_id('{dom_id}')",
+            f"owner.get_child_by_id({dom_id!r})",
+            f"wanted = {dom_id!r}",
+        ):
+            assert probe_reads_of(path, name, ast.parse(source)) == {f"#{dom_id}"}, source
