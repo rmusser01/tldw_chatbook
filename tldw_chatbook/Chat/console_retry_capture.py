@@ -85,10 +85,7 @@ def freeze_retry_capture(
         # (TASK-42583).
         prefill
         # Its request leaves out what comes after it (TASK-42586).
-        or any(
-            row.role is ConsoleMessageRole.USER or _answered(controller, row)
-            for row in rows[position + 1 :]
-        )
+        or _goes_on(controller, session_id, assistant_message_id)
         # A call belongs to a saved user turn.
         or not any(row.role is ConsoleMessageRole.USER for row in rows[:position])
         # A plugin hook's input rows, which a new send cannot trace either.
@@ -96,6 +93,18 @@ def freeze_retry_capture(
     ):
         return capture, ACTION_NOT_SENT_COPY
     return capture, None
+
+
+def _goes_on(controller: ConsoleChatController, session_id: str, reply_id: str) -> bool:
+    """Whether the active branch has a later message after the reply."""
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+
+    rows = controller.store.messages_for_session(session_id)
+    position = next(i for i, row in enumerate(rows) if row.id == reply_id)
+    return any(
+        row.role is ConsoleMessageRole.USER or _answered(controller, row)
+        for row in rows[position + 1 :]
+    )
 
 
 def _answered(controller: ConsoleChatController, row: Any) -> bool:
@@ -207,17 +216,23 @@ async def stream_retry(
     session_id = turn_context.session_id
     assistant_id = stream["assistant_message_id"]
     recovering = trace_source_messages is None
+    mode, snapshot = capture
     try:
         before = controller.store.get_message(assistant_id)
         path = controller.store.active_path_message_ids(session_id)
     except KeyError:
         return controller._session_closed_result(session_id=session_id)
-    if assistant_id not in path:
+    if assistant_id not in path or (
+        # The trace relies on the press's check. A pending card lets no message
+        # or branch switch in, and its Retry's attempt is saved already.
+        not recovering
+        and mode is ConsoleTraceCaptureMode.CAPTURE_ON
+        and _goes_on(controller, session_id, assistant_id)
+    ):
         # The branch was switched while the Retry prepared.
         from tldw_chatbook.Chat.console_turn_resend import TURN_CHANGED_COPY
 
         return _keep_failed_reply(controller, session_id, before, TURN_CHANGED_COPY)
-    mode, snapshot = capture
     if mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
         return await _stream_uncaptured(controller, stream, snapshot, notes)
     user_id = turn_user_id(controller, session_id, assistant_id)

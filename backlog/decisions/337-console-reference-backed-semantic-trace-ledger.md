@@ -1488,7 +1488,8 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   Retry (point 9). TASK-33620.1.18.1.9 (a captured turn that carries the context)
   replaces this.
 
-- **A run hook's rows in the branch.** The proof of a re-recorded turn
+- **A run hook's rows in the branch (owner decision 2026-11-29, "Approve
+  (Recommended)").** The proof of a re-recorded turn
   (2026-10-27; 2026-11-26, point 4) links each row's message to the next row's
   parent. A run hook's SYSTEM row (the context it printed, that notice, or "Send
   blocked by hook: ...") is saved below the reply it follows, and the next user
@@ -1496,8 +1497,9 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   over no other row. Before, every Regenerate,
   Edit & resend, Continue and Retry was refused from the chat's second message on.
 
-- **A crash or a Stop during a Retry (owner decision 2026-11-29 for the crash:
-  keep the documented limit).** A Retry has no recovery card. Pressing Retry or
+- **A crash or a Stop during a Retry (owner decisions 2026-11-29: the documented
+  limit stays for a crash, "ok do so", and for a Stop, "Same: document it
+  (Recommended)").** A Retry has no recovery card. Pressing Retry or
   Resend again goes ahead (point 8). A new message instead is refused where one
   after a crash or a Stop of a send or a Regenerate is: the Retry's call may have
   been answered. After a crash that is a chat with prompt mix-ins, or with

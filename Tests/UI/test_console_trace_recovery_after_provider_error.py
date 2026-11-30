@@ -2475,6 +2475,79 @@ async def test_a_retry_below_which_the_turn_was_answered_is_refused(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+async def test_a_later_turn_back_on_the_branch_while_a_retry_prepares_refuses_it(
+    tmp_path, monkeypatch
+):
+    """The press found no later message; the later turn (failed, so its notice
+    is unsaved and the saved leaf unset) comes back before the trace plans. A
+    captured Retry is refused and drops nothing; a Capture Off one is sent."""
+    from tldw_chatbook.Chat.console_turn_resend import TURN_CHANGED_COPY
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, replies=replies
+    ) as app:
+        controller, session = app.controller, app.session.id
+        await _send_text(app, "Hello")
+        replies.append(_unauthorized())
+        await controller.submit_draft("And now?", session_id=session)
+        failed = _last(app, "assistant")
+        replies.append(_unauthorized())
+        await controller.submit_draft("Later", session_id=session)
+        path = list(app.store.active_path_message_ids(session))
+        before_later = path[path.index(_last(app, "user").id) - 1]
+
+        async def back(messages, *_args, **_kwargs):
+            app.store.set_active_leaf(session, path[-1])
+            return messages
+
+        for capture in (True, False):
+            app.store.set_active_leaf(session, before_later)
+            _one_time_capture(app, capture)
+            sent, calls = len(app.sent), _calls(app)
+            with monkeypatch.context() as patch:
+                patch.setattr(controller, "_apply_chat_dictionaries", back)
+                result = await controller.retry_message(failed.id)
+
+            assert _calls(app) == calls
+            if capture:
+                assert not result.accepted and result.visible_copy == TURN_CHANGED_COPY
+                assert len(app.sent) == sent and _next_capture(app) is True
+                assert app.store.get_message(failed.id).status == "failed"
+            else:
+                assert result.accepted and len(app.sent) == sent + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+async def test_a_row_below_a_retry_anyway_does_not_stop_it(tmp_path, monkeypatch):
+    """A generated image lands below the reply once the Retry's attempt is
+    saved: the Retry is sent and captured, its card settles."""
+    async with _reopened_after_a_kill(tmp_path, monkeypatch, "bare") as app:
+        start = app.store.transition_dispatch_recovery_for_retry
+
+        def start_then_image(*args, **kwargs):
+            started = start(*args, **kwargs)
+            app.store.append_message(
+                app.session.id, role=ConsoleMessageRole.ASSISTANT, content="An image."
+            )
+            return started
+
+        monkeypatch.setattr(
+            app.store, "transition_dispatch_recovery_for_retry", start_then_image
+        )
+        result = await _retry_anyway(app)
+
+        assert result.accepted, result.visible_copy
+        assert "An image." in [
+            row.content for row in app.store.messages_for_session(app.session.id)
+        ]
+        assert [call[1] for call in _calls(app)].count("complete") == 2
+        assert app.store.dispatch_recovery_for_presentation(app.session.id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
 @pytest.mark.parametrize("during", ["hook", "dictionary"])
 async def test_a_branch_switch_while_a_retry_prepares_refuses_it(
     tmp_path, monkeypatch, during
