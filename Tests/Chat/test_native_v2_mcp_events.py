@@ -143,15 +143,29 @@ async def test_session_end_nested_workers_consume_original_holds_after_capacity_
 ):
     case = mcp_case
     marker = tmp_path / "nested"
+    post_marker = tmp_path / "nested-post"
+    # Small real subprocesses verify the event and mark each retained worker.
+    command_argv = [
+        sys.executable,
+        "-I",
+        "-S",
+        "-B",
+        "-c",
+        "import json, sys; from pathlib import Path; "
+        "assert json.load(sys.stdin)['event'] == sys.argv[1]; "
+        "Path(sys.argv[2]).touch()",
+    ]
     engine = case.runtime.ensure_hooks_v2(
         case.rig.session.id,
         (
             mcp_handler("SessionEnd", required=False),
+            command(required=True, argv=[*command_argv, "PreToolUse", str(marker)]),
             command(
-                f"from pathlib import Path;Path({str(marker)!r}).touch()",
+                name="PostToolUse",
+                id="post",
                 required=True,
+                argv=[*command_argv, "PostToolUse", str(post_marker)],
             ),
-            command(name="PostToolUse", id="post", required=True),
         ),
         lambda *_: True,
     )
@@ -185,6 +199,7 @@ async def test_session_end_nested_workers_consume_original_holds_after_capacity_
     await until(lambda: not engine.cleanup_pending)
     assert marker.exists(), (dict(engine.notification_failures), errors)
     assert case.service.execution_log.read_recent(), dict(engine.notification_failures)
+    assert post_marker.exists(), (dict(engine.notification_failures), errors)
     assert case.runtime.execution_capacity.snapshot().tool_workers == 0
     assert not opaque_busy(case.runtime)
 
