@@ -739,3 +739,49 @@ async def test_a_category_with_two_losses_is_named_once(request, monkeypatch):
             assert "fields" in prompt.message and "picked" in prompt.message
             await pilot.press("escape")
             await _finishes(pilot, running)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_save_and_save_as_refuse_while_a_colour_is_refused(request, monkeypatch):
+    """Review r2 N-1: Save wrote the theme without the refused colour and said
+    "Theme 'mine' saved"; Save as wrote mine-two.toml the same way. Both now
+    refuse, write nothing and name the colour; once it is valid, Save saves."""
+    from tldw_chatbook.UI.Screens.settings_screen import RagProfileNameModal
+
+    host = _host()
+    path = _saved_theme(host)
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        await _edit_theme(host, pilot)
+        await pilot.pause()
+        notes: list[str] = []
+        monkeypatch.setattr(
+            host, "notify", lambda message, **_kwargs: notes.append(str(message))
+        )
+        editor = screen.query_one("#settings-theme-editor")
+        before = path.read_text(encoding="utf-8")
+        refused = "Theme not saved: the primary colour is not a #RRGGBB value"
+
+        screen.query_one("#settings-theme-save", Button).press()
+        assert await _wait_for(pilot, lambda: bool(notes)), "Save said nothing"
+        assert any(refused in note for note in notes), notes
+        assert path.read_text(encoding="utf-8") == before
+        notes.clear()
+
+        screen.query_one("#settings-theme-save-as", Button).press()
+        await pilot.pause(0.3)
+        assert not isinstance(host.screen, RagProfileNameModal)  # no name asked
+        assert any(refused in note for note in notes), notes
+        notes.clear()
+        await editor.save_as("mine-two")  # a name given before the colour broke
+        assert any(refused in note for note in notes), notes
+        assert not (path.parent / "mine-two.toml").exists()
+        notes.clear()
+
+        screen.query_one("#settings-theme-color-primary", Input).value = "#123456"
+        await pilot.pause()
+        screen.query_one("#settings-theme-save", Button).press()
+        assert await _wait_for(pilot, lambda: "#123456" in path.read_text(encoding="utf-8"))
+        assert any("saved" in note for note in notes), notes
