@@ -62,8 +62,8 @@ from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 
 UNRECONSTRUCTABLE_REASON = (
-    "Retry response is unavailable because one-shot prefill or transient evidence "
-    "cannot be reconstructed exactly."
+    "Retry is unavailable because the original request cannot be rebuilt exactly. "
+    "Discard, then Resend the message."
 )
 DISCARD_COPY = "Response discarded."
 TERMINAL_RECEIPT = "44444444-4444-4444-8444-444444444444"
@@ -875,6 +875,8 @@ def _restored_store(
                 if row.get("parent_message_id") is not None
                 else None
             ),
+            # As the app reopens a chat: the reply's mix-in attempt marker.
+            metadata=MessageMetadata.from_json(row.get("metadata_json")),
         )
         for row in rows
     ]

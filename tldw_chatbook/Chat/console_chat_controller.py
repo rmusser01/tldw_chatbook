@@ -81,6 +81,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     CONSOLE_CAP_REFUSAL_TITLE_LIMIT,
     CONSOLE_DEFAULT_MAX_PARALLEL_RUNS,
     CONSOLE_DISPATCH_DISCARDED_COPY,
+    CONSOLE_DISPATCH_NOT_HELD_REASON,
     CONSOLE_SESSION_CLOSE_RECOVERY_REFUSAL,
     CONSOLE_GLOBAL_WORKSPACE_ID,
     ConsoleChatMessage,
@@ -245,7 +246,6 @@ from tldw_chatbook.DB.assistant_generation_state import (
 )
 from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleDispatchCheckpointState,
-    ConsoleDispatchReconstructability,
     ConsoleDispatchResultStatus,
     ConsoleDispatchTransition,
     ConsoleDispatchWriteResult,
@@ -254,6 +254,7 @@ from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleProviderIntent,
     ConsoleResolvedDestination,
     ConsoleTurnLibraryAuthority,
+    send_reconstructability,
 )
 from tldw_chatbook.Chat.console_library_policy import (
     AUTOMATIC_LIBRARY_SOURCE_TYPES,
@@ -3726,6 +3727,10 @@ class ConsoleChatController:
         self._durable_postcommit_continuations: dict[
             str, _DurablePostcommitContinuation
         ] = {}
+        # The store's Retry offer must match what its controller can resume.
+        self.store.holds_accepted_request = (
+            self._durable_postcommit_continuations.__contains__
+        )
         self._trace_call_boundaries_by_preparation: dict[str, object] = {}
         #: TASK-33621.5: whether each trace-paused send reached the provider.
         self._trace_call_provider_contacts: dict[str, object] = {}
@@ -6310,7 +6315,7 @@ class ConsoleChatController:
             if result.applied:
                 self.prompt_mixin_service().publish_accepted_usage(
                     session_id, configuration.prompt_mixins,
-                    observed_revision=mixin_current.revision if mixin_current is not None else None,
+                    observed_revision=mixin_current.revision if mixin_current is not None else configuration.prompt_mixins_revision,
                 )
             if result.applied and self.response_rules is not None:
                 self.response_rules.invalidate(session_id, "user_input")
@@ -11098,16 +11103,30 @@ class ConsoleChatController:
             provider_messages = await self._apply_world_info(
                 provider_messages, session.id, turn_context
             )
+            evidence_instructions = (
+                CONSOLE_CITATION_INSTRUCTIONS
+                if citation_repair_contract is not None
+                and not citation_repair_contract.require_markers
+                else ()
+            )
             if citation_context and has_exact_citation_context:
                 provider_messages = self._prepend_evidence_context(
                     provider_messages,
                     citation_context,
-                    instructions=(
-                        CONSOLE_CITATION_INSTRUCTIONS
-                        if citation_repair_contract is not None
-                        and not citation_repair_contract.require_markers
-                        else ()
-                    ),
+                    instructions=evidence_instructions,
+                )
+            # TASK-33621.70: what Retry rebuilds. Automatic evidence is set
+            # aside on both sides of its check: Retry searches again.
+            retry_messages = list(trace_source_messages)
+            if (
+                citation_context
+                and preparation_outcome is not None
+                and preparation_outcome.evidence_bundle is not None
+            ):
+                retry_messages = self._prepend_evidence_context(
+                    retry_messages,
+                    citation_context,
+                    instructions=evidence_instructions,
                 )
             # TASK-33621.8: name only a retrieval event this turn wrote; the
             # staged (frozen) and prepared-bundle routes write none.
@@ -11248,7 +11267,6 @@ class ConsoleChatController:
         # This await remains before acceptance. A refusal or cancellation must
         # release the exact optimistic echo and preparation, preserving custody.
         hook_context = ""
-        hook_context_withheld = False
         if origin is ConsoleSubmissionOrigin.MANUAL:
             try:
                 outcome = await self._legacy_submission_hook_input(
@@ -11303,7 +11321,7 @@ class ConsoleChatController:
             # row (TASK-33620.1.18.1.6/.9): withhold it, and say so in its row.
             # The whole turn keeps it withheld, including Send without capture
             # after a trace pause: the row stays true and recovery stays exact.
-            hook_context, hook_context_withheld = HOOK_CONTEXT_WITHHELD_NOTICE, True
+            hook_context = HOOK_CONTEXT_WITHHELD_NOTICE
         elif hook_context:
             # Freeze the model-visible half before either acceptance path seals
             # its request. The SYSTEM audit row is excluded from future history.
@@ -11375,6 +11393,7 @@ class ConsoleChatController:
                 resolution=resolution,
                 provider_messages=provider_messages,
                 trace_source_messages=trace_source_messages,
+                retry_messages=retry_messages,
                 prefill=prefill,
                 prefill_from_one_shot=prefill_from_one_shot,
                 one_shot_prefill_revision=one_shot_prefill_revision,
@@ -11388,7 +11407,6 @@ class ConsoleChatController:
                 committed_context_epoch=committed_context_epoch,
                 custody_acceptance_hook=custody_acceptance_hook,
                 hook_context=hook_context,
-                hook_context_withheld=hook_context_withheld,
                 chat_start_authorization=chat_start_authorization,
                 **({
                     "_require_mixin_current": require_mixin_current,
@@ -11563,21 +11581,19 @@ class ConsoleChatController:
                     queue_entry_id=queue_entry_id,
                     frozen_authority=turn_context.library_authority,
                     resolved_destination=turn_context.resolved_destination,
-                    reconstructability=ConsoleDispatchReconstructability(
-                        attachments_reconstructable=True,
-                        evidence_reconstructable=not bool(
-                            prepared_continuation is not None
-                            and (
-                                prepared_continuation.staged_evidence_frozen
-                                or prepared_continuation.staged_evidence is not None
-                            )
-                        ),
-                        prefill_reconstructable=(
-                            prefill is None and not prefill_from_one_shot
-                        ),
-                        opaque_reference=(f"opaque:{preparation.preparation_id}"),
+                    reconstructability=send_reconstructability(
+                        preparation=preparation,
+                        echoed_user=echoed_user,
+                        sent_messages=provider_messages,
+                        saved_messages=retry_messages,
+                        skill_bindings=skill_bindings,
+                        mixins=turn_context.prompt_mixins.items,
+                        prepared=prepared_continuation,
+                        prefilled=prefill is not None or prefill_from_one_shot,
+                        hook_owner=hook_owner,
                     ),
                     runtime_active=True,
+                    library_bypassed=preparation.one_shot_bypass,
                 )
             if preparation is not None and not self._transition_preparation(
                 preparation.preparation_id,
@@ -12547,6 +12563,7 @@ class ConsoleChatController:
         resolution: ConsoleProviderResolution,
         provider_messages: list[dict[str, Any]],
         trace_source_messages: tuple[dict[str, Any], ...],
+        retry_messages: list[dict[str, Any]],
         prefill: str | None,
         prefill_from_one_shot: bool,
         one_shot_prefill_revision: int | None,
@@ -12560,7 +12577,6 @@ class ConsoleChatController:
         committed_context_epoch: int,
         custody_acceptance_hook: Callable[[], None] | None,
         hook_context: str = "",
-        hook_context_withheld: bool = False,
         _require_mixin_current: Callable[[], None] | None = None,
         _mixin_observation_revision: int | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
@@ -12568,7 +12584,7 @@ class ConsoleChatController:
         """Commit one durable owner, then enter its idempotent effect chain."""
         from .console_native_commit import _controller_accept_durable_turn
 
-        return await _controller_accept_durable_turn(self, session=session, preparation=preparation, preparation_outcome=preparation_outcome, prepared_continuation=prepared_continuation, echoed_user=echoed_user, staged_title=staged_title, staged_attachments=staged_attachments, resolution=resolution, provider_messages=provider_messages, trace_source_messages=trace_source_messages, prefill=prefill, prefill_from_one_shot=prefill_from_one_shot, one_shot_prefill_revision=one_shot_prefill_revision, skill_bindings=skill_bindings, skill_bundle_block=skill_bundle_block, citation_repair_contract=citation_repair_contract, terminal_citation_finalizer=terminal_citation_finalizer, turn_context=turn_context, origin=origin, queue_entry_id=queue_entry_id, committed_context_epoch=committed_context_epoch, custody_acceptance_hook=custody_acceptance_hook, hook_context=hook_context, hook_context_withheld=hook_context_withheld, chat_start_authorization=chat_start_authorization, _require_mixin_current=_require_mixin_current, _mixin_observation_revision=_mixin_observation_revision)
+        return await _controller_accept_durable_turn(self, session=session, preparation=preparation, preparation_outcome=preparation_outcome, prepared_continuation=prepared_continuation, echoed_user=echoed_user, staged_title=staged_title, staged_attachments=staged_attachments, resolution=resolution, provider_messages=provider_messages, trace_source_messages=trace_source_messages, retry_messages=retry_messages, prefill=prefill, prefill_from_one_shot=prefill_from_one_shot, one_shot_prefill_revision=one_shot_prefill_revision, skill_bindings=skill_bindings, skill_bundle_block=skill_bundle_block, citation_repair_contract=citation_repair_contract, terminal_citation_finalizer=terminal_citation_finalizer, turn_context=turn_context, origin=origin, queue_entry_id=queue_entry_id, committed_context_epoch=committed_context_epoch, custody_acceptance_hook=custody_acceptance_hook, hook_context=hook_context, chat_start_authorization=chat_start_authorization, _require_mixin_current=_require_mixin_current, _mixin_observation_revision=_mixin_observation_revision)
 
     def _postcommit_stopped_by_close(
         self,
@@ -12647,7 +12663,7 @@ class ConsoleChatController:
             return ConsoleSubmitResult(
                 False,
                 False,
-                "Committed turn continuation is unavailable.",
+                CONSOLE_DISPATCH_NOT_HELD_REASON,
                 preparation_id=preparation_id,
             )
         commit = continuation.commit
@@ -13664,7 +13680,12 @@ class ConsoleChatController:
             annotate_ids=True,
             turn_context=turn_context,
         )
-        if authority.policy.auto_retrieve is ConsoleAutoRetrieve.AUTOMATIC:
+        from .console_library_preparation import retry_searches_library
+
+        if (
+            authority.policy.auto_retrieve is ConsoleAutoRetrieve.AUTOMATIC
+            and await retry_searches_library(self, session_id, recovery)
+        ):
             user = self.store.get_message(checkpoint.user_message_id)
             request = LibraryRagSearchRequest(
                 query=user.content,
@@ -13769,7 +13790,10 @@ class ConsoleChatController:
             }
             else ConsoleDispatchRecoveryActionId.RETRY_RESPONSE
         )
-        from tldw_chatbook.Chat.console_predispatch_block import claim_offered_action
+        from tldw_chatbook.Chat.console_predispatch_block import (
+            claim_offered_action,
+            rebuild_refusal,
+        )
 
         # TASK-34100.5 review (F13): claim only what the presented card offers.
         claimed, refusal = claim_offered_action(self.store, session_id, recovery, action_id)
@@ -13781,9 +13805,7 @@ class ConsoleChatController:
             if self._recovery_has_live_postcommit_continuation(session_id, claimed):
                 preparation_id = claimed.preparation_id
                 if preparation_id is None:  # pragma: no cover - authenticated above
-                    raise _DispatchRecoveryRefusal(
-                        "Committed turn continuation is unavailable."
-                    )
+                    raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
                 continuation = self._durable_postcommit_continuations[preparation_id]
                 if continuation.origin is ConsoleSubmissionOrigin.AGENT_CHAT_START:
                     self._durable_postcommit_continuations[preparation_id] = replace(
@@ -13797,6 +13819,10 @@ class ConsoleChatController:
                     session_id, claimed, result
                 )
                 return replace(result, queue_notice=notice)
+            if refusal := await rebuild_refusal(
+                self.prompt_mixin_service(), session_id, claimed
+            ):
+                raise _DispatchRecoveryRefusal(refusal)
             context = await self._resolve_dispatch_retry_context(session_id, claimed)
             thinking_block = self._thinking_persistence_preflight(
                 session_id=session_id,
@@ -13955,28 +13981,16 @@ class ConsoleChatController:
     ) -> bool:
         """Authenticate an accepted owner against its app-lifetime effect ledger."""
 
-        if recovery.kind is not ConsoleDispatchRecoveryKind.ACCEPTED:
+        from .console_predispatch_block import resumes_exactly
+
+        if not resumes_exactly(self.store, recovery):
             return False
         preparation_id = recovery.preparation_id
-        if preparation_id is None:
-            return False
         fingerprint = self.store.durable_acceptance_fingerprint_for(preparation_id)
-        if fingerprint is None:
-            # A process restart reconstructs from SQLite and has no live effect
-            # ledger. Its accepted owner follows the ordinary durable Retry path.
-            return False
-        effects = self.store.durable_postcommit_effects_for(
-            preparation_id,
-            fingerprint=fingerprint,
-        )
-        if effects is None or "checkpoint_transition" in effects.completed:
-            return False
         with self.store.durable_preparation_lock:
             continuation = self._durable_postcommit_continuations.get(preparation_id)
             if continuation is None:
-                raise _DispatchRecoveryRefusal(
-                    "Committed turn continuation is unavailable."
-                )
+                raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
             self.store.validate_durable_acceptance_fingerprint(continuation.fingerprint)
             if (
                 continuation.fingerprint != fingerprint
@@ -14011,9 +14025,7 @@ class ConsoleChatController:
             if self._recovery_has_live_postcommit_continuation(session_id, claimed):
                 preparation_id = claimed.preparation_id
                 if preparation_id is None:  # pragma: no cover - authenticated above
-                    raise _DispatchRecoveryRefusal(
-                        "Committed turn continuation is unavailable."
-                    )
+                    raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
                 prerequisite_result = await self.resume_durable_postcommit(
                     preparation_id,
                     continue_to_provider=False,

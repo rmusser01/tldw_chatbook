@@ -24,6 +24,7 @@ from Tests.Chat.test_console_durable_turn_fix_round1 import (
 )
 from Tests.Chat.test_console_first_send_atomicity import _controller
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+from tldw_chatbook.Chat.console_chat_models import CONSOLE_DISPATCH_NOT_HELD_REASON
 from tldw_chatbook.Chat.console_library_policy import ConsoleAutoRetrieve
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.UI.Console_Modules import retrieval as retrieval_module
@@ -305,7 +306,7 @@ async def test_replacement_controller_cannot_discard_unfinished_live_continuatio
     refused = await replacement.discard_dispatch_recovery("session-1")
 
     assert refused.accepted is False
-    assert "continuation is unavailable" in refused.visible_copy.lower()
+    assert refused.visible_copy == CONSOLE_DISPATCH_NOT_HELD_REASON
     assert counts == {"attempts": 1, "successes": 0}
     assert gateway.calls == 0
     assert _checkpoint_count(db) == 1

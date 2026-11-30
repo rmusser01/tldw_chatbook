@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING, Literal
 from loguru import logger
 
 from tldw_chatbook.Chat.library_preparation import (
+    LIBRARY_PREPARATION_EVENT_KIND,
     LibraryPreparationContribution,
+    decode_library_preparation_event,
     library_preparation_event_for_outcome,
 )
 from tldw_chatbook.Library.library_rag_service import LibraryRagSearchRequest
@@ -28,6 +30,7 @@ if TYPE_CHECKING:
         ConsoleChatController,
         ConsolePreparationOutcome,
     )
+    from .console_chat_models import ConsoleDispatchRecoveryState
 
 #: TASK-33621.51: a paused search's error code -> the reason its "Send once
 #: without Library" record keeps (the card already says it; the turn now too).
@@ -90,6 +93,76 @@ def bypass_contribution(
     return preparation_contribution(
         controller, "bypassed", ready, bypass_reason=reason
     )
+
+
+async def retry_searches_library(
+    controller: ConsoleChatController,
+    session_id: str,
+    recovery: ConsoleDispatchRecoveryState,
+) -> bool:
+    """Whether the Retry of an Automatic turn searches, as the send could.
+
+    A send never searches for a message that starts with ``/`` or ``$``, or for
+    one with no text, so its Retry does not either. Nor does the Retry of a turn
+    sent by "Send once without Library" (TASK-33621.83): a saved turn's
+    acceptance wrote that choice; a temporary chat's checkpoint holds it. A
+    choice that cannot be read refuses the Retry, which must never search
+    against it.
+
+    Args:
+        controller: The Console chat controller retrying the turn.
+        session_id: The turn's session.
+        recovery: The turn's claimed dispatch owner.
+
+    Returns:
+        True when the turn's Retry searches the Library.
+
+    Raises:
+        _DispatchRecoveryRefusal: The turn's record could not be read.
+    """
+
+    from .console_chat_controller import _DispatchRecoveryRefusal
+    from .console_chat_models import (
+        CONSOLE_DISPATCH_UNREADABLE_REASON,
+        ConsoleDispatchRecoveryKind,
+        ConsoleSubmissionOrigin,
+    )
+    from .console_preparation_reads import run_preparation_read
+
+    checkpoint = recovery.checkpoint
+    if not controller._ordinary_library_text(
+        controller.store.get_message(checkpoint.user_message_id).content,
+        ConsoleSubmissionOrigin(checkpoint.origin),
+        has_pending_attachment=False,  # decides nothing: only text is searched
+    ):
+        return False
+    if recovery.kind in {
+        ConsoleDispatchRecoveryKind.EPHEMERAL_ACCEPTED,
+        ConsoleDispatchRecoveryKind.EPHEMERAL_DISPATCH_STARTED,
+    }:
+        return not checkpoint.library_bypassed
+    database = getattr(controller.store.persistence, "db", None)
+
+    def read() -> bool:
+        return not any(
+            decode_library_preparation_event(row.payload_json).outcome == "bypassed"
+            for row in database.get_trajectory_rows(checkpoint.conversation_id)
+            if row.event_kind == LIBRARY_PREPARATION_EVENT_KIND
+            and row.message_id == checkpoint.user_message_id
+        )
+
+    try:
+        if getattr(database, "is_memory_db", False):
+            return read()  # its connection belongs to this thread
+        return await run_preparation_read(
+            read,
+            creator=controller,
+            session_id=session_id,
+            reads=controller._preparation_reads,
+            require_current=lambda: None,
+        )
+    except Exception:  # noqa: BLE001 -- any unread choice refuses alike
+        raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_UNREADABLE_REASON) from None
 
 
 async def prepare_library_for_turn(

@@ -1121,7 +1121,11 @@ your message:
   recovery card described below.
 
 The line is read from a small record saved with your message, so it is still
-there after you reopen the chat, switch branches or restart the app.
+there after you reopen the chat, switch branches or restart the app. It says
+what the first send's search did. A retry that rebuilds the request (**Retry
+anyway**, or **Retry response** after the chat was closed or the app restarted)
+searches again, unless the turn was sent once without Library, and the line
+stays as it was.
 
 A turn has no line when no automatic search ran for it, or when nothing
 recorded one:
@@ -1129,7 +1133,8 @@ recorded one:
 - Auto was set to **Never**.
 - Evidence was already staged (a manual **Search Library** run or a Library
   **Use in Console** handoff), so the send used that instead of searching.
-- The message was an **Edit & resend**, or started with `/` or `@`.
+- The message was an **Edit & resend**, started with `/` or `$`, or had no text
+  (only an image).
 - The chat was temporary when you sent it, or the turn was sent before this
   record existed.
 
@@ -1142,7 +1147,8 @@ sent"), the run chip reads **Run: Blocked — Library timeout** (or *error* /
 - **Retry Library search** makes one fresh retrieval attempt and, if it
   finishes, sends the message with what it found.
 - **Send once without Library** skips automatic retrieval for only this
-  message and sends it; the Auto setting is unchanged.
+  message and sends it; the Auto setting is unchanged. If that message later
+  needs **Retry anyway** or **Retry response**, the retry does not search either.
 - **Cancel send** sends nothing and puts the message back in the composer,
   attachments included (when the composer is empty or still shows that
   message), and takes it off the unsent-turn list.

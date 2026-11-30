@@ -197,6 +197,8 @@ reach the exact traced origin, and the selected latest revision must equal the
 sealed result. Subsequent user edits cannot inherit result authority from retained
 metadata. Existing trace origin/terminal/policy/range/descriptor checks remain.
 
+Clarification (2026-11-28, owner-approved with ADR-337's amendment of the same date; TASK-33621.6): the bound `trace_call_id` proves which call first sent the attempt, not which call answered it. When the trace card's Retry re-dispatches the turn, the attempt keeps that first binding (the schema makes it immutable), and the answering run's first call counts as the same attempt sent again.
+
 Result sealing shares the existing complete-generation settlement transaction;
 rollback includes the seal. Capture Off retains the operational result identity
 without creating diagnostic bodies. Fork copies retry snapshots but clears all
@@ -227,6 +229,10 @@ The focused publication port targets dev `2acbcd42f3e7b07fd122f5f6dc6b22e7385f10
 ### Accepted usage facts (PR3346 review)
 
 Source capture and Preview only build provisional immutable snapshots. Accepted manual input publishes last-used revision at native acceptance (or ephemeral acceptance); queue input publishes these facts when custody admission succeeds. Current-choice Regenerate, Edit and Continue publish after their operational receipt is accepted. Original Retry and queue drain never refresh current-choice facts. Publication reads no source, skips unavailable preferences and never re-adds removed selections. Current-capture witnesses authorize accepted placement/order observations only while their captured preference revision remains current; a changed layout advances that revision and rejects stale Workbench intents. Workbench project/save retain name presentation and explicit layout CAS. Used-version-only facts do not advance the intent revision. Current received input commits its draft before publishing accepted layout; accepted execution no longer applies pre-acceptance input-currentness checks. Frozen Retry, queued drain and externally supplied configurations have no current-layout observation authority; queue current observations publish once at admission. A newer user intent wins over delayed layout publication. A placement already used by the accepted revision is not labeled updated since last send. Refused hooks, provider resolution and preparation preserve all choice facts.
+
+Clarification (2026-11-28, TASK-42655): every manual route publishes the same accepted-usage facts. The received, ordinary and Console-queue routes each carry the preference revision they captured on the turn configuration (`prompt_mixins_revision`); it grants the layout observation when native acceptance or queue admission publishes. A configuration without it (Retry, an external caller) still has none, and a queued drain publishes nothing.
+
+Clarification (2026-11-29, TASK-42655): rule 5 also holds for a queued prompt whose capture was deferred. Its drain still requires the chat it was captured in (settings, workspace, identity), but not the chat's mix-in revision: the prompt already carries its frozen mix-ins. Before, a mix-in turned off, or a layout a later send published, paused the queue with the prompt unsent.
 
 ### Accepted operational identity during capture recovery
 

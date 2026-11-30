@@ -1280,6 +1280,52 @@ empty reply on the path (point 7, 2026-11-26), so the sends after it are
 planned as after no action; a kept reply's next send is planned by point 5.
 Out of scope: citation repair (TASK-42585).
 
+### Amendment recorded 2026-11-28 (owner-approved): a trace card's Retry re-dispatches its turn (TASK-33621.6)
+
+The owner approved this amendment on 2026-11-28 ("Approve (Recommended)"). Its
+first text named only the prompt mix-in rows and the `AGENTS.md` rows, while the
+code also accepted the rows of a turn a chat dictionary or another turn
+transformation changed. On 2026-11-29 UTC (2026-11-28, the owner's date) the owner
+approved naming those rows as well ("Approve (Recommended)"): the code stays as it
+is, under the same conditions.
+
+A turn's first call fails, the agent's in-place retry reserves nothing, and the
+send pauses on the trace card. The card's Retry re-dispatches the same turn in a
+new run. Nothing changed in the request, so the new run appends nothing: it
+reuses the rows the failed first call appended. The completed-turn transition
+(amendment 2026-09-05; clarification 2026-09-07 for project context) required
+every removed row to have been appended under a call of the answered run, and
+so refused the next captured message (`completed_tool_turn_lineage`).
+
+A removed row may now have been appended under the earlier failed first call:
+
+- It is the turn's own transformed row (the prompt mix-ins composed into the
+  user message, or the `active_request` row of a turn a chat dictionary or
+  another turn transformation changed), a project-instruction row (`AGENTS.md`)
+  of the turn, or both.
+- The earlier call is the first call (sequence 0) of another run, under the
+  same owner, segment, turn and disclosure policy, with the answered run's first
+  route.
+- The answered run's first call re-dispatches it: same turn, same segment, with a
+  later call boundary.
+- Every other sent call of the turn in that segment before the answered run's
+  first call ended in `error`: the earlier run's own calls, its provider fallback
+  chains and llama.cpp resends (each on a run id of its own), and the runs of any
+  cards in between. One call that is open, has an unknown delivery, was stopped or
+  was answered refuses the next message. A never-sent call (settled not dispatched
+  before it bound any row; amendment 2026-11-26, point 5) is passed over.
+- Ported on 2026-11-29 from the PR's parallel rebase (957fc4c769; the owner chose
+  this version, with the other's refusals ported): a call with no call boundary, a
+  call of one of those earlier runs after the answered run's first call, and a turn
+  of more than 256 calls refuse.
+
+The reply that answered the turn still passes its own proof, and the other rules
+of the transition (range, order, values, tool history, surface replacement,
+foreign calls) are unchanged. Historical calls and heads stay as they were. A
+re-dispatched attempt's `trace_call_id` is ADR-286's (Operational replacement
+proof). The trace records no explicit re-dispatch: TASK-33621.181 replaces the
+inference with a record.
+
 ## Current-owner integration amendment (2026-10-13)
 
 Canonical message/revision identity and predecessor ancestry remain reachable independently of archived payload. The existing admitted checkpoint roots and graph-epoch invalidation remain authoritative before reservation; metadata roots cannot retain deleted payload through another call sharing a policy. Retry capture compares canonical JSON bytes (including boolean/integer/float identity), and frozen arrays thaw only when forming PersistRequest fields.

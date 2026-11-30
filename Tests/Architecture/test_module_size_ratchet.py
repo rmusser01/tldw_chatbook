@@ -375,7 +375,16 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-28: re-measured to the exact line count after the withheld hook context re-add was reversed (TASK-33620.1.18.1.6; owner rule: exact): 28923 -> 28899.
     # 2026-11-29, TASK-41040: the preview no longer gates the chat tools on view
     # hooks: -4.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28895,
+    # 2026-11-29, TASK-33621.70: -6. What Retry can rebuild or resume moved to
+    # console_dispatch_checkpoint.py and console_predispatch_block.py; another
+    # -3: its request comparison replaced the withheld-hook-context flag.
+    # 2026-11-29, TASK-33621.70/.83 (owner rule 2026-10-04: raise by the
+    # change's own lines): +21. An Automatic Library send sets its evidence
+    # aside for the Retry gate at both acceptance sites, Retry asks
+    # console_library_preparation.py whether it searches again, and the store
+    # learns which accepted requests it holds. Dev's 28,895 + 12 = 28,907,
+    # exact measurement.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28907,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -424,7 +433,18 @@ _BUDGETS: dict[str, int] = {
     # +5 -- has_live_reply_output counts only DisplayableThinkingBlock text (a
     # content-free proprietary block crashed the status sync); dev's 22,251 +
     # 5 = 22,256, the exact measurement.
-    "tldw_chatbook/Chat/console_chat_store.py": 22256,
+    # 2026-11-29, TASK-33621.70 (owner rule 2026-10-04: raise by the change's
+    # own lines): +9. The recovery card and the claim both offer Retry while the
+    # accepted request is still held (console_predispatch_block.current_offer),
+    # under the store's lock.
+    # 2026-11-29, TASK-33621.83: +2. A temporary chat's recovery keeps "Send
+    # once without Library".
+    # 2026-11-29, TASK-33621.70 (review round 3): +3. The Retry offer asks the
+    # store's current controller whether it holds the accepted request
+    # (holds_accepted_request). Dev's 22,256 + 14 = 22,270, exact measurement.
+    # 2026-11-29, TASK-33621.70: +8. A Retry anyway that stopped before its
+    # reply keeps its saved attempt's marker when its recovery card comes back.
+    "tldw_chatbook/Chat/console_chat_store.py": 22278,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1346,6 +1366,12 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-20: re-measured after rebasing onto dev d85e90bc9e (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 9230 -> 9233.
     # 2026-11-22: re-measured after rebasing onto dev 2f7790873a (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8958 -> 9230.
     "tldw_chatbook/UI/Console_Modules/workspace.py": 9230,
+    # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
+    # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
+    # The ordinary send route captures the chat's mix-ins and their revision
+    # (its one capture is here), and refused selection feedback goes to
+    # sent_draft.py.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4000,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1592,7 +1618,11 @@ _BUDGETS: dict[str, int] = {
     # caps an action's prefix at its user row, skips the suffix and append
     # rules for it, requires its rewritten-tail proof, and passes the send
     # after an action's run to that proof (console_trace_action_calls.py).
-    "tldw_chatbook/Chat/console_trace_service.py": 7099,
+    # 2026-11-28, TASK-33621.6 (rebased onto dev on 2026-11-29; owner rule
+    # 2026-10-04: raise by the change's own lines): 7099 -> 7109 (+10), exact
+    # measurement. The replacement proof accepts the binding a Retry's
+    # re-dispatch keeps (DB/console_prompt_mixins.redispatches_bound_call).
+    "tldw_chatbook/Chat/console_trace_service.py": 7109,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and

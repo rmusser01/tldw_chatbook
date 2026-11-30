@@ -13,6 +13,7 @@ trace factory; only provider HTTP (llama.cpp) or the hosted handler is faked.
 from __future__ import annotations
 
 import json
+import sqlite3
 from contextlib import asynccontextmanager
 
 import pytest
@@ -2149,3 +2150,455 @@ async def test_an_actions_committed_rewrite_is_read_back_after_a_post_commit_fai
         _assert_traced_as_sent(app)
         await _send(app, "One more?")
         _assert_traced_as_sent(app)
+
+
+# A trace card's Retry (TASK-33621.6; ADR-337 amendment 2026-11-28). The first
+# call fails (HTTP 429, or a llama.cpp stream and its resend both refused), the
+# agent's in-place retry reserves nothing, and the card's Retry answers in a
+# later run of the turn. Only provider HTTP and that reservation are faked.
+
+_TOOL_REPLY = (
+    "```tool_call\n"
+    + json.dumps({"name": "calculator", "arguments": {"expression": "6*7"}})
+    + "\n```"
+)
+#: (provider answers, refused reservations, card Retries, then)
+_RETRIES = {
+    "one_card": ([429, 200], (2,), 1, None),
+    "two_cards": ([429, 429, 200], (2, 4), 2, None),
+    "tools": ([429, _TOOL_REPLY, 200], (2,), 1, None),
+    "failing_retry": ([429, 429, 429, 429, 200], (2,), 1, None),
+    "then_continue": ([429, 200], (2,), 1, "continue"),
+    "then_edit": ([429, 200], (2,), 1, "edit"),
+    "then_regenerate": ([429, 200], (2,), 1, "regenerate"),
+}
+_SHAPES = ("agents_md", "mixins", "agents_md+mixins")
+
+
+@asynccontextmanager
+async def _retry_console(tmp_path, monkeypatch, shape, **kwargs):
+    from Tests.Chat.test_console_prompt_mixin_retry import select
+
+    async with _project_console(
+        tmp_path,
+        monkeypatch,
+        source_name="AGENTS.md" if "agents_md" in shape else "NOTES.md",
+        **kwargs,
+    ) as app:
+        if "mixins" in shape:
+            select(app, monkeypatch, session_id=app.session.id)
+        if "dictionary" in shape:
+            # Applied once the chat is saved (turn 2).
+            app.controller._chat_dictionary_applier = lambda _chat, text, *_frozen: (
+                text.replace("Hello", "Howdy")
+            )
+        yield app
+
+
+async def _retry_the_card(app, times):
+    for _ in range(times):
+        card = app.controller.trace_call_recovery_preparation()
+        assert card is not None, app.controller.run_state
+        await app.controller.retry_library_preparation(card.preparation_id)
+    app.reservation_errors.clear()
+
+
+def _fails(app, monkeypatch, nth):
+    from Tests.UI.test_console_trace_recovery_after_provider_error import (
+        fail_the_retry_reservation,
+    )
+
+    fail_the_retry_reservation(app, monkeypatch, "refused", nth)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("retried", "shape", "turn"),
+    [
+        *(
+            (retried, shape, turn)
+            for retried in _RETRIES
+            for shape, turn in (("agents_md", 1), ("agents_md", 2), ("mixins", 1))
+        ),
+        *(("one_card", shape, 2) for shape in ("dictionary", "agents_md+dictionary")),
+    ],
+)
+async def test_a_recovered_retry_keeps_the_next_messages_captured(
+    tmp_path, monkeypatch, retried, shape, turn
+):
+    """The Retry's run reuses the rows the failed first call appended: the
+    turn's transformed row (a mix-in, a chat dictionary), and the
+    project-instruction rows of a chat with AGENTS.md and no mix-in, where
+    every later captured message was refused
+    (``completed_tool_turn_lineage``)."""
+    from Tests.UI.test_console_provider_error_copy import answer_http
+
+    answers, refused, cards, then = _RETRIES[retried]
+    async with _retry_console(tmp_path, monkeypatch, shape, hosted=True) as app:
+        posts = []
+        answer_http(monkeypatch, [200] * (turn - 1) + answers, posts)
+        _fails(app, monkeypatch, tuple(nth + turn - 1 for nth in refused))
+        if turn == 2:
+            await _send(app, "Zero")
+        await _send(app, "Hello")
+        await _retry_the_card(app, cards)
+        if "dictionary" in shape:
+            with app.db.transaction() as cursor:
+                kinds = cursor.execute(
+                    "SELECT DISTINCT component_kind FROM console_trace_surface_nodes"
+                ).fetchall()
+            assert ("active_request",) in [tuple(kind) for kind in kinds]
+        assert app.controller.run_state.status.value == (
+            "failed" if retried == "failing_retry" else "completed"
+        )
+        if then is not None:
+            await _act(app, then)
+            assert app.controller.run_state.status.value == "completed"
+        for text in ("And now?", "And then?"):
+            sent = len(posts)
+            await _send(app, text)
+            assert app.reservation_errors == []
+            assert app.controller.run_state.status.value == "completed"
+            assert len(posts) == sent + 1
+            assert _calls(app)[-1][1] == "complete"
+
+
+async def _recovered_turn(app, monkeypatch, *, resend=False):
+    """A turn a card's Retry answered; returns its failed calls, oldest first.
+
+    Hosted: two cards, so run 1's and run 2's first calls failed. llama.cpp
+    (``resend``): run 1's stream and its non-streaming resend both failed.
+    """
+    from Tests.UI.test_console_provider_error_copy import answer_http
+
+    if resend:
+        _fails(app, monkeypatch, (3,))
+    else:
+        answer_http(monkeypatch, [429, 429, 200], [])
+        _fails(app, monkeypatch, (2, 4))
+    await _send(app, "Hello")
+    await _retry_the_card(app, 1 if resend else 2)
+    assert app.controller.run_state.status.value == "completed"
+    with app.db.transaction() as cursor:
+        failed = [
+            row[0]
+            for row in cursor.execute(
+                "SELECT call_id FROM console_trace_calls WHERE state='error' "
+                "ORDER BY rowid"
+            ).fetchall()
+        ]
+    assert len(failed) == 2, _calls(app)
+    return failed
+
+
+def _llama_stream_and_resend_refused():
+    from Tests.Chat.test_console_project_instruction_traces import _llama_failure
+
+    return dict(
+        response_mode="stream", first_failure=_llama_failure("http503"), failures=2
+    )
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("shape", _SHAPES[:2])
+async def test_a_retry_after_a_refused_llamacpp_resend_keeps_the_next_message(
+    tmp_path, monkeypatch, shape
+):
+    async with _retry_console(
+        tmp_path, monkeypatch, shape, **_llama_stream_and_resend_refused()
+    ) as app:
+        await _recovered_turn(app, monkeypatch, resend=True)
+        await _send(app, "And now?")
+        assert app.reservation_errors == []
+        assert app.controller.run_state.status.value == "completed"
+
+
+_ANSWERED = "state='complete', outcome='complete', response_started_at=settled_at"
+#: Forged earlier calls of the recovered turn: which failed call, and its state.
+_FORGED = {
+    "first_left_open": (
+        0,
+        "state='reserved', outcome=NULL, dispatch_started_at=NULL, "
+        "response_started_at=NULL, settled_at=NULL",
+    ),
+    "first_delivery_unknown": (0, "state='dispatch_unknown', outcome=NULL"),
+    "first_answered": (0, _ANSWERED),
+    "middle_run_answered": (1, _ANSWERED),
+    "resend_answered": (1, _ANSWERED),
+}
+
+
+def _forge(app, call_id, state):
+    with app.db.transaction() as cursor:
+        for guard in ("lifecycle", "terminal", "immutable", "set_once"):
+            cursor.execute(f"DROP TRIGGER console_trace_calls_{guard}_guard")
+        cursor.execute(
+            f"UPDATE console_trace_calls SET {state} WHERE call_id=?", (call_id,)
+        )
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("forged", "shape"),
+    [
+        (forged, shape)
+        for forged in _FORGED
+        for shape in (_SHAPES[:2] if forged.startswith("first") else _SHAPES)
+    ],
+)
+async def test_a_recovered_retry_is_refused_unless_every_earlier_call_failed(
+    tmp_path, monkeypatch, forged, shape
+):
+    """Negative controls: one earlier sent call of the turn did not end in
+    error (it keeps its call boundary, so only the state refuses it). The
+    recovered answer is then not proved and the next message is refused."""
+    index, state = _FORGED[forged]
+    resend = forged == "resend_answered"
+    async with _retry_console(
+        tmp_path,
+        monkeypatch,
+        shape,
+        **(_llama_stream_and_resend_refused() if resend else {"hosted": True}),
+    ) as app:
+        failed = await _recovered_turn(app, monkeypatch, resend=resend)
+        _forge(app, failed[index], state)
+        await _send(app, "And now?")
+        assert app.reservation_errors == ["completed_tool_turn_lineage"]
+        assert app.controller.run_state.status.value == "blocked"
+
+
+#: A further call of the recovered turn, forged beside its first failed call:
+#: (run id, columns that differ from that call's, boundary). The boundary takes
+#: the first call's outcome event (the slot between its boundary and the next
+#: call's), or is missing. ``run`` is that call's run id.
+_SETTLED = object()
+_RESEND = {"route_identity": "llama_fallback"}
+_NOT_STARTED = {"usage_json": None, "response_started_at": None}
+_REPLIED = {
+    "state": "complete",
+    "outcome": "complete",
+    "response_started_at": _SETTLED,
+}
+_UNBOUND = {
+    **_NOT_STARTED,
+    "surface_node_id": None,
+    "request_header_id": None,
+    "dispatch_started_at": None,
+    "outcome": None,
+}
+_RESERVED = {
+    **_UNBOUND,
+    "state": "reserved",
+    "provider_name": None,
+    "model_name": None,
+    "route_identity": None,
+    "settled_at": None,
+}
+_CHAIN = {"route_identity": "tool_loop", "model_name": "gpt-4.1-mini"}
+_STOPPED = {"state": "stopped", "outcome": "stopped", "response_started_at": _SETTLED}
+_UNKNOWN = {**_NOT_STARTED, "state": "dispatch_unknown", "outcome": None}
+_FORGED_CALLS = {
+    # Not proved: something the turn sent before its answer did not fail.
+    "chain_answered": ("{run}:forged", {**_CHAIN, **_REPLIED}, "slot"),
+    "resend_stopped": ("resend", {**_RESEND, **_STOPPED}, "slot"),
+    "resend_unknown": ("resend", {**_RESEND, **_UNKNOWN}, "slot"),
+    "resend_of_another_policy": (
+        "resend",
+        {**_RESEND, **_REPLIED, "policy_id": "forged-policy"},
+        "slot",
+    ),
+    # Nor what cannot be placed before the answer.
+    "resend_without_a_boundary": ("resend", {**_RESEND, **_REPLIED}, None),
+    "failed_call_without_a_boundary": ("other", {}, None),
+    "resend_reserved": ("resend", _RESERVED, "slot"),
+    # Proved: everything else the turn sent failed, or was never sent.
+    "chain_failed": ("{run}:forged", {**_CHAIN, **_NOT_STARTED}, "slot"),
+    "retry_never_sent": (
+        "{run}",
+        {**_UNBOUND, "call_sequence": 1, "state": "not_dispatched"},
+        "slot",
+    ),
+}
+_PROVED = ("chain_failed", "retry_never_sent")
+
+
+def _forge_a_call(app, first, forged):
+    run, fields, boundary = _FORGED_CALLS[forged]
+    with app.db.transaction() as cursor:
+        (run_id,) = cursor.execute(
+            "SELECT run_id FROM console_trace_calls WHERE call_id=?", (first,)
+        ).fetchone()
+        for trigger in ("calls_insert_reserved", "events_no_update"):
+            cursor.execute(f"DROP TRIGGER console_trace_{trigger}")
+        if "policy_id" in fields:
+            cursor.execute(
+                "INSERT INTO console_trace_policies (policy_id, "
+                "credential_filter_version, pii_redaction_enabled, "
+                "pii_ruleset_revision_id) SELECT ?, credential_filter_version, "
+                "pii_redaction_enabled, pii_ruleset_revision_id "
+                "FROM console_trace_policies p JOIN console_trace_calls c "
+                "USING (policy_id) WHERE c.call_id=?",
+                (fields["policy_id"], first),
+            )
+        values = {
+            "call_id": "forged-call",
+            "idempotency_key": "forged-call",
+            "run_id": run.format(run=run_id),
+            **fields,
+        }
+        columns = [
+            row[1] for row in cursor.execute("PRAGMA table_info(console_trace_calls)")
+        ]
+        selected = ", ".join(
+            name
+            if name not in values
+            else "settled_at"
+            if values[name] is _SETTLED
+            else "?"
+            for name in columns
+        )
+        cursor.execute(
+            f"INSERT INTO console_trace_calls ({', '.join(columns)}) "
+            f"SELECT {selected} FROM console_trace_calls WHERE call_id=?",
+            (
+                *(
+                    values[name]
+                    for name in columns
+                    if name in values and values[name] is not _SETTLED
+                ),
+                first,
+            ),
+        )
+        if boundary == "slot":
+            cursor.execute(
+                "UPDATE console_trace_events SET event_type='call_boundary', "
+                "call_id='forged-call' WHERE call_id=? AND event_type='call_outcome'",
+                (first,),
+            )
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("forged", "shape"),
+    [(forged, "mixins") for forged in _FORGED_CALLS]
+    + [("resend_stopped", "agents_md"), ("chain_failed", "agents_md")],
+)
+async def test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it(
+    tmp_path, monkeypatch, forged, shape
+):
+    """A resend or a fallback chain runs on a run id of its own, and the rule
+    reads every call of the turn, whichever run it belongs to (ported from the
+    PR's parallel rebase, 957fc4c769)."""
+    async with _retry_console(tmp_path, monkeypatch, shape, hosted=True) as app:
+        failed = await _recovered_turn(app, monkeypatch)
+        _forge_a_call(app, failed[0], forged)
+        await _send(app, "And now?")
+        proved = forged in _PROVED
+        assert app.reservation_errors == (
+            [] if proved else ["completed_tool_turn_lineage"]
+        )
+        assert app.controller.run_state.status.value == (
+            "completed" if proved else "blocked"
+        )
+
+
+#: Further calls of the turn: (run id, call boundary). The earlier run's one
+#: call is at 1, its answer's at 5; boundaries are the events' sequences.
+_PLACED_CALLS = {
+    "none": [],
+    "a_failed_run_after_the_answer": [("later-run", 7)],
+    "the_earlier_run_after_the_answer": [("run-1", 7)],
+    "a_middle_run_after_the_answer": [("middle-run", 3), ("middle-run", 7)],
+    "up_to_the_bound": [(f"later-{n}", 10 + n) for n in range(254)],
+    "past_the_bound": [(f"later-{n}", 10 + n) for n in range(255)],
+}
+
+
+@pytest.mark.parametrize("calls", list(_PLACED_CALLS))
+def test_where_the_calls_of_a_recovered_turn_may_be(calls):
+    """Pinned on the rule itself: events are append-only, so a chat's trace
+    cannot be forged to hold one of these. Every call here failed."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_trace_continuation import _redispatched_head_call
+    from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
+
+    database = sqlite3.connect(":memory:")
+    database.execute(
+        "CREATE TABLE console_trace_calls (call_id, owner_id, segment_id, turn_id, "
+        "run_id, state, route_identity, surface_node_id)"
+    )
+    database.execute(
+        "CREATE TABLE console_trace_events (call_id, event_type, sequence)"
+    )
+    placed = [("run-1", 1), ("answer-run", 5), *_PLACED_CALLS[calls]]
+    for number, (run_id, sequence) in enumerate(placed):
+        database.execute(
+            "INSERT INTO console_trace_calls VALUES (?, 'o', 's', 't', ?, 'error', 'r', 'n')",
+            (number, run_id),
+        )
+        database.execute(
+            "INSERT INTO console_trace_events VALUES (?, 'call_boundary', ?)",
+            (number, sequence),
+        )
+    head = (9, "o", "s", "t", "run-1", "p", "agent_first", 0, "surface_append", "k", 0)
+    proved = _redispatched_head_call(
+        ConsoleTraceRepository,
+        database.cursor(),
+        (head,),
+        SimpleNamespace(run_id="answer-run", owner_id="o", segment_id="s", turn_id="t"),
+        SimpleNamespace(sequence=9),
+        5,
+    )
+    database.close()
+    assert proved == (
+        0
+        if calls in ("none", "a_failed_run_after_the_answer", "up_to_the_bound")
+        else None
+    )
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("shape", _SHAPES[:2])
+async def test_a_recovered_retry_passes_over_a_never_sent_call(
+    tmp_path, monkeypatch, shape
+):
+    """A call settled not dispatched before it bound any row reached no
+    provider (forged here: the middle run's call), so it is not evidence
+    against the turn."""
+    async with _retry_console(tmp_path, monkeypatch, shape, hosted=True) as app:
+        failed = await _recovered_turn(app, monkeypatch)
+        _forge(
+            app,
+            failed[1],
+            "state='not_dispatched', outcome=NULL, surface_node_id=NULL, request_header_id=NULL, "
+            "dispatch_started_at=NULL, response_started_at=NULL",
+        )
+        await _send(app, "And now?")
+        assert app.reservation_errors == []
+        assert app.controller.run_state.status.value == "completed"
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("shape", ["mixins", "agents_md+mixins"])
+async def test_a_capture_off_regenerate_after_a_traced_one_refuses_the_next_message(
+    tmp_path, monkeypatch, shape
+):
+    """A traced Regenerate's call is the first call of a later run of its turn
+    and binds no attempt, so ``redispatches_bound_call`` takes it for a Retry's
+    re-dispatch. The reply a Capture Off Regenerate then wrote is not that
+    run's: the send after an action's run refuses it (ADR-337 amendment
+    2026-11-26, point 5), and with that rule off the lineage rule does
+    (``completed_tool_turn_lineage``, measured 2026-11-28)."""
+    async with _retry_console(tmp_path, monkeypatch, shape, hosted=True) as app:
+        from Tests.UI.test_console_provider_error_copy import answer_http
+
+        answer_http(monkeypatch, [200], [])
+        await _send(app, "Hello")
+        assert (await _act(app, "regenerate")).accepted
+        _one_time_capture(app, False)
+        assert (await _act(app, "regenerate")).accepted
+        assert [call[:2] for call in _calls(app)] == [("agent_first", "complete")] * 2
+        await _send(app, "And now?")
+        assert app.reservation_errors == ["unsupported_surface_change"]
+        assert app.controller.run_state.status.value == "blocked"

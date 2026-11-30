@@ -432,6 +432,7 @@ class ConsoleReceivedConfigurationPreparation:
 
 
 def _configuration_session_identity(session):
+    """The chat's configuration identity; its mix-in revision comes last."""
     return (
         session.incarnation_id,
         session.conversation_binding_revision,
@@ -439,11 +440,24 @@ def _configuration_session_identity(session):
         session.ephemeral,
         session.identity_revision,
         session.generation_settings_revision,
+        session.settings,
         session.prompt_mixin_preferences.preferences.revision
         if session.prompt_mixin_preferences.preferences is not None
         else None,
-        session.settings,
     )
+
+
+def _same_configuration_session(identity, session):
+    """Whether ``session`` still has the configuration ``identity`` captured.
+
+    A claimed queued prompt carries the mix-ins it froze when it was queued, so
+    a later toggle, edit or published layout is not its concern (ADR-286 rule
+    5); everything else about the chat must still match.
+    """
+    current = _configuration_session_identity(session)
+    if type(_mcp_capture_witness.get()) is _ClaimedCaptureTransfer:
+        return identity[:-1] == current[:-1]
+    return identity == current
 
 
 def _resident_skill_wiring():
@@ -1181,8 +1195,9 @@ def require_received_configuration_preparation(
         or preparation.session.id != session_id
         or next((item for item in store.sessions() if item.id == session_id), None)
         is not preparation.session
-        or _configuration_session_identity(preparation.session)
-        != preparation.session_identity
+        or not _same_configuration_session(
+            preparation.session_identity, preparation.session
+        )
         or sys.modules.get("tldw_chatbook.config") is not preparation.config
         or preparation.config.current_config_identity() != preparation.config_identity
     ):
@@ -2062,7 +2077,7 @@ def original_mcp_capture_matches(
         or app is not controller.app
         or store is not controller.store
         or captured_session is not session
-        or identity != _configuration_session_identity(session)
+        or not _same_configuration_session(identity, session)
         or config_identity != config.current_config_identity()
     ):
         return False
@@ -2326,7 +2341,17 @@ def stamp_queue_user_origin(configuration, origin):
     copy takes its place there. That registered copy is the token the seal
     accepts (TASK-41649, ADR-356 rule 4); an equal copy made elsewhere is not.
     """
-    copy = replace(configuration, recovery_user_origin=origin)
+    return adopt_configuration_copy(configuration, recovery_user_origin=origin)
+
+
+def adopt_configuration_copy(configuration, **changes):
+    """Copy ``configuration`` with ``changes``; the capture witness adopts the copy.
+
+    The UI send's prompt mix-ins (TASK-42655) and the queue's user origin
+    are added after the capture, and a deferred skill capture admits only the
+    witness's own original, so the copy takes the original's place there.
+    """
+    copy = replace(configuration, **changes)
     state = _mcp_capture_witness.get()
     if type(state) is tuple and state[-4] is configuration:
         _mcp_capture_witness.set((*state[:-4], copy, *state[-3:]))
@@ -2365,8 +2390,9 @@ def seal_pending_queue_capture(controller, session, configuration):
     ):
         raise RuntimeError("Original queued skill capture changed; send again.")
     # Only the witness's own original passes: the captured snapshot, or the copy
-    # `stamp_queue_user_origin` put in its place for the queue. An equal copy
-    # made anywhere else is refused (TASK-41649).
+    # `adopt_configuration_copy` put in its place (the UI capture's mix-ins, the
+    # queue's user origin). An equal copy made anywhere else is refused
+    # (TASK-41649).
     if deferred is not None and (
         not configuration.skill_capture_pending or witness[-4] is not configuration
     ):

@@ -1991,6 +1991,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             str, ConsoleDurablePostcommitEffects
         ] = {}
         self._durable_effects_in_flight: set[tuple[str, str]] = set()
+        #: The current controller's answer to "do you hold this accepted turn's
+        #: request?", by preparation id. No controller holds none.
+        self.holds_accepted_request: Callable[[str], bool] = lambda _id: False
         self._durable_commit_in_flight: dict[str, _ConsoleDurableCommitReservation] = {}
         self._native_commit_owners_by_preparation: dict[str, object] = {}
         self._durable_fingerprint_by_preparation: dict[
@@ -3464,10 +3467,16 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
     ) -> ConsoleDispatchRecoveryState | None:
         """Return only an owner that currently needs user recovery."""
 
-        recovery = self.dispatch_recovery_for_session(session_id)
-        if recovery is None or not recovery.recovery_needed:
-            return None
-        return recovery
+        with self._preparation_lock:
+            recovery = self.dispatch_recovery_for_session(session_id)
+            if recovery is None or not recovery.recovery_needed:
+                return None
+            from .console_predispatch_block import current_offer  # not at boot
+
+            # Keep one object per offer: the card compares it by identity.
+            offered = current_offer(self, recovery)
+            self._dispatch_recoveries_by_session[session_id] = offered
+            return offered
 
     def dispatch_recovery_blocks_submission(self, session_id: str | None) -> bool:
         """Return whether one UNRESOLVED source-local owner blocks the next send.
@@ -3600,6 +3609,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         resolved_destination: ConsoleResolvedDestination,
         reconstructability: ConsoleDispatchReconstructability,
         runtime_active: bool = False,
+        library_bypassed: bool = False,
     ) -> ConsoleDispatchRecoveryState:
         """Install the no-SQL analogue of one accepted dispatch checkpoint."""
 
@@ -3632,6 +3642,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             frozen_authority=frozen_authority,
             resolved_destination=resolved_destination,
             reconstructability=reconstructability,
+            library_bypassed=library_bypassed,
         )
         recovery = console_dispatch_recovery_from_checkpoint(
             checkpoint,
@@ -3662,6 +3673,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             current = self._dispatch_recoveries_by_session.get(session_id)
             if current is None or current.in_flight or not current.recovery_needed:
                 return None
+            from .console_predispatch_block import current_offer
+
+            current = current_offer(self, current)
             action = next(
                 (item for item in current.actions if item.action_id is action_id),
                 None,
@@ -3733,11 +3747,19 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 message = self._message_or_raise(assistant_message_id)
             except KeyError:
                 return current.in_flight
+            saved = message.metadata
             for message_field in fields(message):
                 setattr(
                     message,
                     message_field.name,
                     getattr(baseline, message_field.name),
+                )
+            if saved is not None and saved.mixin_attempt_id:
+                # A retry saves its attempt on the row before the provider.
+                message.metadata = replace(
+                    message.metadata or MessageMetadata(),
+                    mixin_attempt_id=saved.mixin_attempt_id,
+                    mixin_snapshot_schema_version=saved.mixin_snapshot_schema_version,
                 )
             self._stream_chunks_by_message.pop(message.id, None)
             self._stream_materialized_counts.pop(message.id, None)

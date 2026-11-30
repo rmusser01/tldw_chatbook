@@ -439,13 +439,41 @@ def test_bootstrap_profile_p0_tests_stay_out_of_sandboxed_invocations(task, targ
     """TASK-32873: a bootstrap_profile suite's enrollment poisons the sandboxed
     suites that share its pytest process, so a P0 one runs in an
     admission-sensitive step or in the census (which already runs
-    bootstrap-marked files green), never in a sandboxed step."""
+    bootstrap-marked files green), not in a sandboxed step.
+
+    Two steps run other bootstrap_profile targets after their sandboxed ones:
+    the restore step its traced actions file (TASK-42560), and the sandboxed
+    step the mix-in binding, the durable reconstructability nodes and the
+    trace-recovery file (TASK-33621.6).
+    ``test_no_sandboxed_target_follows_a_bootstrap_profile_one`` keeps them
+    last."""
     lanes = _lanes()
     found = [name for name, targets in lanes.items() if _selected_by(target, targets)]
     assert found and set(found) <= set(_BOOTSTRAP_OK), (
         f"{task}: {target} is bootstrap_profile but runs in {found}; gate it in "
         "an admission-sensitive step."
     )
+
+
+def _after_a_bootstrap_target(targets: tuple[str, ...]) -> list[str]:
+    """The sandboxed targets a bootstrap_profile one would run before."""
+    marked = [_uses_bootstrap_profile(target) for target in targets]
+    if True not in marked:
+        return []
+    first = marked.index(True)
+    return [target for target, mark in zip(targets[first:], marked[first:]) if not mark]
+
+
+@pytest.mark.parametrize("profile", ["sandboxed", "restore"])
+def test_no_sandboxed_target_follows_a_bootstrap_profile_one(profile):
+    """The two steps that mix profiles keep their bootstrap_profile ones last."""
+    targets = _step_targets(
+        "console-p0-gate", f"Run the {profile} Console P0 regression tests"
+    )
+    assert any(map(_uses_bootstrap_profile, targets))
+    assert _after_a_bootstrap_target(targets) == []
+    # The check sees a misplaced one.
+    assert _after_a_bootstrap_target((*targets, targets[0])) == [targets[0]]
 
 
 @pytest.mark.parametrize(("task", "target"), _CASES)

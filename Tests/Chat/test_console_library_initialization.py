@@ -11,7 +11,10 @@ from Tests.Chat.test_console_automatic_library_preparation import (
     _preparation,
 )
 from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
-from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleDispatchRecoveryKind,
+    ConsoleMessageRole,
+)
 from tldw_chatbook.Chat.console_chat_controller import _DispatchRecoveryRefusal
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -120,8 +123,11 @@ async def test_dispatch_retry_uses_the_same_bounded_initialization(
         controller, "_provider_messages_for_session", lambda *_args, **_kwargs: []
     )
     recovery = SimpleNamespace(
+        kind=ConsoleDispatchRecoveryKind.EPHEMERAL_DISPATCH_STARTED,
         assistant_message_id="assistant-retry",
         checkpoint=SimpleNamespace(
+            library_bypassed=False,
+            origin="manual",
             user_message_id=user.id,
             frozen_authority=context.library_authority,
             resolved_destination=context.resolved_destination,

@@ -1419,7 +1419,7 @@ def validate_completed_tool_turn(
     rows = cursor.execute(
         """SELECT n.sequence, c.owner_id, c.segment_id, c.turn_id, c.run_id,
                       c.policy_id, c.route_identity, c.call_sequence, e.event_type,
-                      n.component_kind
+                      n.component_kind, c.call_id
                  FROM console_trace_surface_nodes n
                  LEFT JOIN console_trace_surface_replacements r ON r.replacement_node_id = n.node_id
                       AND r.segment_id = n.segment_id
@@ -1457,12 +1457,20 @@ def validate_completed_tool_turn(
         sequences=rewritten_rows,
     ):
         raise ValueError("completed_tool_turn_lineage")
+    redispatched = (
+        _redispatched_head_call(
+            self.repository, cursor, rows, origin, origin_head, origin_event_sequence
+        )
+        if restoring_source or project_transition
+        else None
+    )
     if tuple(row[0] for row in rows) != tuple(
         sorted({sequence for sequence, _ in suffix} | replay_continuations | rewritten_dead)
     ) or any(
         (row[1], row[2], row[3], row[5])
         != (owner_id, segment_id, terminal.turn_id, terminal.policy_id)
         or row[4] not in runs
+        and row[10] != redispatched
         or (
             (row[6], row[7]) != (origin.route_identity, 0)
             if (
@@ -1543,6 +1551,57 @@ def validate_completed_tool_turn(
         for row in foreign
     ):
         raise ValueError("completed_tool_turn_lineage")
+
+
+def _redispatched_head_call(
+    repository, cursor, rows, origin, origin_head, origin_event_sequence
+):
+    """The earlier failed first call whose rows a Retry reused (TASK-33621.6).
+
+    The trace card's Retry answers in a later run of the same turn. That run
+    reuses the rows the turn's first call appended: the turn's own transformed
+    row (``prompt_mixins``, or ``active_request`` after a chat dictionary or
+    another transform), its project-instruction rows, or both. The caller lets
+    rows appended under the returned call name the earlier run; they still
+    need that call's route and sequence 0 (ADR-337 amendment 2026-11-28).
+
+    The call is returned only when it is the first call of another run and
+    every sent call of the turn in this segment before the origin's ended in
+    error: the earlier run's own calls, its provider fallback chains and
+    llama.cpp resends (each on a run id of its own), and the runs of the cards
+    in between. So no call has to be placed in a run. A call with no call
+    boundary, a call of one of those runs that is not before the origin's, and
+    a turn of more than 256 calls refuse. A never-sent call
+    (``NEVER_SENT_CALL``) reached no provider and is passed over. An error call
+    may have started a response (a stream cut mid-way); that is harmless here,
+    because the reply that answered the turn still has to pass its own proof.
+    """
+    head = next((row for row in rows if row[0] == origin_head.sequence), None)
+    if head is None or head[4] == origin.run_id or head[7] != 0:
+        return None
+    calls = cursor.execute(
+        """SELECT c.call_id, c.run_id, c.state, (
+                      SELECT MAX(e.sequence) FROM console_trace_events e
+                       WHERE e.call_id = c.call_id
+                         AND e.event_type = 'call_boundary')
+                 FROM console_trace_calls c
+                WHERE c.owner_id = ? AND c.segment_id = ? AND c.turn_id = ?
+                  AND NOT ("""
+        + repository.NEVER_SENT_CALL
+        + """)
+                LIMIT 257""",
+        (origin.owner_id, origin.segment_id, origin.turn_id),
+    ).fetchall()
+    earlier = [row for row in calls if row[3] is None or row[3] < origin_event_sequence]
+    earlier_runs = {row[1] for row in earlier}
+    if (
+        len(calls) > 256
+        or head[10] not in {row[0] for row in earlier}
+        or any(row[2] != "error" or row[3] is None for row in earlier)
+        or any(row[1] in earlier_runs for row in calls if row not in earlier)
+    ):
+        return None
+    return head[10]
 
 
 def completed_tool_turn_parent(

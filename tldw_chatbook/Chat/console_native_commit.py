@@ -619,6 +619,7 @@ async def _controller_accept_durable_turn(
     resolution: ConsoleProviderResolution,
     provider_messages: list[dict[str, Any]],
     trace_source_messages: tuple[dict[str, Any], ...],
+    retry_messages: list[dict[str, Any]],
     prefill: str | None,
     prefill_from_one_shot: bool,
     one_shot_prefill_revision: int | None,
@@ -632,7 +633,6 @@ async def _controller_accept_durable_turn(
     committed_context_epoch: int,
     custody_acceptance_hook: Callable[[], None] | None,
     hook_context: str = "",
-    hook_context_withheld: bool = False,
     _require_mixin_current: Callable[[], None] | None = None,
     _mixin_observation_revision: int | None = None,
     chat_start_authorization: AgentChatStartAuthorization | None = None,
@@ -727,21 +727,18 @@ async def _controller_accept_durable_turn(
         queue_entry_id=queue_entry_id,
         frozen_authority=turn_context.library_authority,
         resolved_destination=turn_context.resolved_destination,
-        reconstructability=_source_controller.ConsoleDispatchReconstructability(
-            attachments_reconstructable=True,
-            # Only context the request actually carries cannot be rebuilt; a
-            # withheld one leaves just its notice row, for the whole turn
-            # (TASK-33620.1.18.1.6).
-            evidence_reconstructable=not (hook_context and not hook_context_withheld)
-            and not bool(
-                prepared_continuation is not None
-                and (
-                    prepared_continuation.staged_evidence_frozen
-                    or prepared_continuation.staged_evidence is not None
-                )
+        reconstructability=_source_controller.send_reconstructability(
+            preparation=preparation,
+            echoed_user=echoed_user,
+            sent_messages=provider_messages,
+            saved_messages=retry_messages,
+            skill_bindings=skill_bindings,
+            mixins=turn_context.prompt_mixins.items,
+            prepared=prepared_continuation,
+            prefilled=prefill is not None or prefill_from_one_shot,
+            hook_owner=getattr(self, "_hooks_v2_submissions", {}).get(
+                asyncio.current_task()
             ),
-            prefill_reconstructable=(prefill is None and not prefill_from_one_shot),
-            opaque_reference=f"opaque:{preparation.preparation_id}",
         ),
         contributions=contributions,
         continuation_receipt=self.prompt_queue_coordinator.continuation_receipt(

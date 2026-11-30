@@ -271,8 +271,8 @@ def test_queue_presentation_cannot_offer_resume_while_dispatch_recovery_blocks()
 def test_unreconstructable_reason_is_model_owned_and_markup_neutral() -> None:
     action_type, action_id, kind, state_type = _model_symbols()
     reason = (
-        "Retry response is unavailable because one-shot prefill or transient evidence "
-        "cannot be reconstructed exactly."
+        "Retry is unavailable because the original request cannot be rebuilt exactly. "
+        "Discard, then Resend the message."
     )
     state = state_type(
         kind=kind.ACCEPTED,

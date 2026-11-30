@@ -363,6 +363,9 @@ class ConsoleTurnConfigurationSnapshot:
         repr=False,
     )
     prompt_mixins: MixinAttemptSnapshot = field(default_factory=MixinAttemptSnapshot, repr=False)
+    # The live preference revision a current capture observed; None grants no
+    # layout observation (ADR-286, Accepted usage facts).
+    prompt_mixins_revision: int | None = field(default=None, repr=False, compare=False)
     prompt_transform_inputs: Mapping[str, Any] = field(
         default_factory=lambda: MappingProxyType({}),
         repr=False,

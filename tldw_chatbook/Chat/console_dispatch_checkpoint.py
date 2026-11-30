@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import urlsplit
 
 from tldw_chatbook.Chat.message_metadata import AgentChatStartMetadata
@@ -163,6 +163,61 @@ class ConsoleDispatchReconstructability:
     opaque_reference: str | None
 
 
+def send_reconstructability(
+    *,
+    preparation: Any,
+    echoed_user: Any,
+    sent_messages: Sequence[Mapping[str, object]],
+    saved_messages: Sequence[Mapping[str, object]],
+    skill_bindings: Sequence[object],
+    mixins: Sequence[object],
+    prepared: Any | None,
+    prefilled: bool,
+    hook_owner: tuple[Any, ...] | None,
+) -> ConsoleDispatchReconstructability:
+    """Say what Retry can rebuild of one accepted send (TASK-33621.70).
+
+    A Retry of an accepted or interrupted send rebuilds it from the saved rows.
+    Anything else the send changed on the way to the provider is lost, so it
+    makes the request unreconstructable: prompt mix-ins, a skill, chat
+    dictionaries, world info, staged Library evidence and hook context. So does
+    an ``@file`` reference: the chat's live row keeps the typed text, and only
+    the request and the saved row hold the file. A frozen "nothing staged"
+    decision adds nothing. Evidence an Automatic search found does not count
+    either: the Retry searches the Library again, so its evidence may differ
+    (owner decision 2026-11-29), and ``saved_messages`` already carries it.
+
+    Args:
+        preparation: The accepted turn's preparation.
+        echoed_user: The turn's user row as the chat shows it.
+        sent_messages: The request rows as accepted for dispatch.
+        saved_messages: The saved rows those were built from, with the
+            evidence this send's Automatic Library search found, if any.
+        skill_bindings: Skills bound to the turn.
+        mixins: The turn's prompt mix-ins.
+        prepared: The prepared send, whose ``staged_evidence`` is its carried
+            evidence lease, or None.
+        prefilled: Whether the send used a response prefill.
+        hook_owner: The submission's hook owner, whose lifecycle may still hold
+            rows for the turn to claim once it is accepted, or None.
+
+    Returns:
+        The checkpoint's reconstructability flags.
+    """
+    lifecycle = hook_owner[0] if hook_owner else None
+    return ConsoleDispatchReconstructability(
+        attachments_reconstructable=True,
+        evidence_reconstructable=preparation.executed_draft == echoed_user.content
+        and not getattr(lifecycle, "handoff_pending", False)
+        and not skill_bindings
+        and not mixins
+        and getattr(prepared, "staged_evidence", None) is None
+        and list(sent_messages) == list(saved_messages),
+        prefill_reconstructable=not prefilled,
+        opaque_reference=f"opaque:{preparation.preparation_id}",
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ConsoleDispatchCheckpoint:
     """One validated active-path durable dispatch recovery owner."""
@@ -183,6 +238,9 @@ class ConsoleDispatchCheckpoint:
     reconstructability: ConsoleDispatchReconstructability
     agent_chat_start_attempt_id: str | None = None
     mixin_snapshot_schema_version: int | None = None
+    #: "Send once without Library" in a temporary chat, whose checkpoint lives
+    #: in memory only. A saved turn's ``library_preparation`` record says it.
+    library_bypassed: bool = False
 
 
 @dataclass(frozen=True, slots=True)

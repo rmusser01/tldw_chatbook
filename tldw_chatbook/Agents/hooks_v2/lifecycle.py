@@ -430,6 +430,11 @@ class HookSessionLifecycle:
         self.context.close(owner)
         self.checkpoints.retire_owner(owner)
 
+    @property
+    def handoff_pending(self) -> bool:
+        """Whether the next accepted turn may claim hook rows."""
+        return self._handoff is not None
+
     def claim_handoff(self, owner: str) -> tuple[dict, ...]:
         """Claim only at accepted-turn publication under the admission lock."""
         with self.checkpoints._condition:
