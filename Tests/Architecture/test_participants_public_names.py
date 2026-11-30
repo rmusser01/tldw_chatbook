@@ -397,20 +397,28 @@ def _private_reads(tree: ast.Module) -> list[str]:
     ]
 
 
-def test_unsaved_editor_probe_reads_no_private_state_at_all():
-    """No owner is left whose private state it reads: no private attribute, no
-    private name in a string (the app's attachment stash among them), and no
-    DOM query but the two editors that are no owner yet."""
-    tree = _probe_tree()
-    assert _private_reads(tree) == []
-    queries = {
+def _dom_queries(tree: ast.Module) -> set[str]:
+    return {
         ast.unparse(n.args[0])
         for n in ast.walk(tree)
         if isinstance(n, ast.Call)
         and isinstance(n.func, ast.Attribute)
         and (n.func.attr.startswith("query") or n.func.attr in ("get_widget_by_id", "get_child_by_id"))
     }
-    assert queries == {
+
+
+@pytest.mark.parametrize("call", ["query", "query_one", "query_exactly_one", "get_widget_by_id", "get_child_by_id"])
+def test_the_unsaved_editor_guard_sees_a_query_for_an_id_no_owner_names(call):
+    assert _dom_queries(ast.parse(f"screen.{call}('made-elsewhere')")) == {"'made-elsewhere'"}
+
+
+def test_unsaved_editor_probe_reads_no_private_state_at_all():
+    """No owner is left whose private state it reads: no private attribute, no
+    private name in a string (the app's attachment stash among them), and no
+    DOM query but the two editors that are no owner yet."""
+    tree = _probe_tree()
+    assert _private_reads(tree) == []
+    assert _dom_queries(tree) == {
         "'#library-note-title'",
         "'#library-note-body'",
         "'#library-note-keywords'",
