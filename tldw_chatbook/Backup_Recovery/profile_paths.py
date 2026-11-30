@@ -701,16 +701,40 @@ def _reject_preview_connection(connection, family, deadline):
         connection.set_progress_handler(None, 0)
 
 
+def _reject_incompatible_runs_preview(db_path: str | Path) -> None:
+    """Read the selected runs schema before loading the repository owner."""
+    from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
+
+    target = _existing_preview_target(db_path)
+    if target is None:
+        return
+    selected, identity = target
+    deadline = time.monotonic() + 5.0
+    connection = connect_private_sqlite(
+        "db.agent_runs.read",
+        selected,
+        read_only=True,
+        must_exist=True,
+        immutable=False,
+        expected_identity=identity,
+        operation_deadline=deadline,
+        timeout=5.0,
+    )
+    try:
+        _reject_preview_connection(connection, "runs", deadline)
+    finally:
+        connection.close()
+
+
 def reject_incompatible_console_stores(
     chat_path: str | Path,
     workspace_path: str | Path,
     run_path: str | Path,
 ) -> None:
     """Preflight all actual selected stores before any coordinated owner upgrade."""
-    from tldw_chatbook.DB.AgentRuns_DB import reject_incompatible_preview as runs
     from tldw_chatbook.DB.ChaChaNotes_DB import reject_incompatible_preview as chat
     from tldw_chatbook.DB.Workspace_DB import reject_incompatible_preview as workspaces
 
     chat(chat_path)
     workspaces(workspace_path)
-    runs(run_path)
+    _reject_incompatible_runs_preview(run_path)

@@ -1,7 +1,10 @@
 """Pre-constructor preview collisions reject through the actual native read seam."""
 
 import hashlib
+import os
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,6 +115,75 @@ def test_all_selected_stores_checked_before_first_owner_upgrade(tmp_path):
     with pytest.raises(IncompatiblePreviewError):
         reject_incompatible_console_stores(*paths)
     assert tuple(_main_wal(path) for path in paths) == before
+
+
+@pytest.mark.parametrize(
+    "version, refuse",
+    [(33, False), (26, True)],
+    ids=["canonical", "obsolete-preview"],
+)
+def test_cohort_runs_preview_keeps_native_owner_cold(tmp_path, version, refuse):
+    path = tmp_path / "agent_runs.db"
+    code = """
+import sys
+from pathlib import Path
+
+from tldw_chatbook.Backup_Recovery.profile_paths import (
+    IncompatiblePreviewError,
+    reject_incompatible_console_stores,
+)
+
+owner_modules = {
+    "tldw_chatbook.DB.AgentRuns_DB",
+    "tldw_chatbook.DB.console_execution_owner",
+    "tldw_chatbook.DB.mobile_preview_lineage",
+    "tldw_chatbook.Agents.run_log",
+    "tldw_chatbook.Agents.run_log_format",
+}
+assert owner_modules.isdisjoint(sys.modules)
+path = Path(sys.argv[1])
+refuse = sys.argv[2] == "True"
+try:
+    reject_incompatible_console_stores(
+        path.with_name("absent-chat.db"), path.with_name("absent-workspaces.db"), path
+    )
+except IncompatiblePreviewError as error:
+    assert refuse and "matching build" in str(error)
+else:
+    assert not refuse
+assert owner_modules.isdisjoint(sys.modules), sorted(owner_modules & sys.modules.keys())
+"""
+    root = Path(__file__).resolve().parents[2]
+    env = {
+        **os.environ,
+        "HOME": str(tmp_path),
+        "USERPROFILE": str(tmp_path),
+        "XDG_CONFIG_HOME": str(tmp_path),
+        "XDG_DATA_HOME": str(tmp_path),
+        "TLDW_CONFIG_PATH": str(tmp_path / "config.toml"),
+        "TLDW_TEST_MODE": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+        "PYTHONPATH": os.pathsep.join(
+            (str(root), str(root / "packages/tldw_profile_core/src"))
+        ),
+    }
+    with closing(
+        _preview(path, "runs", version, "mobile_consolidation_batches", wal=True)
+    ):
+        before = _main_wal(path)
+        assert "-wal" in before
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(path), str(refuse)],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=20,
+            check=False,
+        )
+        assert _main_wal(path) == before
+        assert result.returncode == 0, result.stderr
 
 
 def test_authoritative_snapshot_and_explicit_owner_paths(tmp_path, monkeypatch):

@@ -2,6 +2,7 @@
 
 import inspect
 import sqlite3
+import sys
 import threading
 import time
 import weakref
@@ -125,10 +126,13 @@ def require_participant_coverage(
 _installed_repositories = weakref.WeakSet()
 
 
-def _held(name):
-    """Bind a ``held_connections`` function lazily (it imports storage admission)."""
+def _held(name, absent=None):
+    """Call the held-connection owner once the platform or live state needs it."""
+    module_name = f"{__package__}.held_connections"
 
     def call(*args, **kwargs):
+        if sys.platform != "win32" and module_name not in sys.modules:
+            return absent
         from . import held_connections
 
         return getattr(held_connections, name)(*args, **kwargs)
@@ -138,10 +142,10 @@ def _held(name):
 
 
 # TASK-40608 D1: the DB layer reaches the held-handle owner through here.
-hold_operation_connection = _held("hold_operation_connection")
+hold_operation_connection = _held("hold_operation_connection", absent=False)
 owned_call_entered = _held("owned_call_entered")
 owned_call_left = _held("owned_call_left")
-retire_held_connections = _held("retire_held_connections")
+retire_held_connections = _held("retire_held_connections", absent=True)
 
 
 def run_finite_local_worker(function, /, *args, **kwargs):

@@ -3433,6 +3433,15 @@ the existing whole-owner move clause: the integrated allowlist changes from
 4 added/12 removed to 5 added/12 removed, net seven fewer rows. This is not a
 numerical exception. The actual layer/stale-row guards must verify composition.
 
+The coordinated warm-start preflight reads the selected Runs schema through
+the profile-path owner before importing the Runs repository or its execution
+and log modules. The direct Runs constructor uses the same check before
+writer setup. It retains the native `db.agent_runs.read` connector, file
+identity, WAL visibility, five-second limits and connection close. Chat and
+Workspace consult the canonical classifier directly. The existing DB
+compatibility exports still resolve to the same operations. The transport
+inventory records the relocated call under the same classification.
+
 The complete restricted candidate-validation coordinator moves into the existing
 SQLite validation owner, with its DB public contextmanager retaining the same
 signature and forwarding. Native DB connectors/outcome objects remain live

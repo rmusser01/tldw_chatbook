@@ -992,7 +992,7 @@ def reject_incompatible_preview(db_path: str | Path) -> None:
     """Refuse unmerged preview metadata before any schema-ready writer access."""
     import time
 
-    from .mobile_preview_lineage import (
+    from tldw_chatbook.Backup_Recovery.profile_paths import (
         _existing_preview_target,
         _reject_preview_connection,
     )

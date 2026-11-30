@@ -298,7 +298,6 @@ tldw_chatbook.DB.keyword_store
 tldw_chatbook.DB.library_search_engine
 tldw_chatbook.DB.media_db_errors
 tldw_chatbook.DB.mobile_import_authority
-tldw_chatbook.DB.mobile_preview_lineage
 tldw_chatbook.DB.private_sqlite
 tldw_chatbook.DB.private_sqlite_process
 tldw_chatbook.DB.private_sqlite_protocol
@@ -875,6 +874,7 @@ tldw_chatbook.Utils.terminal_utils
 tldw_chatbook.Utils.text
 tldw_chatbook.Utils.text_selection_crash_guard
 tldw_chatbook.Utils.textual_css_fastpath
+tldw_chatbook.Utils.textual_dispatch_fastpath
 tldw_chatbook.Utils.tiktoken_runtime
 tldw_chatbook.Utils.timestamps
 tldw_chatbook.Utils.tls_trust

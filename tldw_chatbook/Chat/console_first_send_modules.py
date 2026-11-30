@@ -239,12 +239,10 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Agents.archive_recovery_tool_provider",
     "tldw_chatbook.Personal_Context.proposal_service",
     "tldw_chatbook.Chat.console_personal_context",
+    # Restore-status metadata is used during a send. The backup adapter
+    # imports the SQLite recovery catalogs when the backup registry calls it.
     "tldw_chatbook.Personal_Context.recovery",
-    "tldw_chatbook.DB.recovery_operations",
     "tldw_chatbook.UI.Console_Modules.view_workers",
-    "tldw_chatbook.DB.recovery_review_boundary_schema",
-    "tldw_chatbook.DB.recovery_goal_schema",
-    "tldw_chatbook.DB.recovery_core_schema",
     "tldw_chatbook.Personal_Context.native_compatibility",
     "tldw_chatbook.Personal_Context.bootstrap",
     "tldw_chatbook.Personal_Context.paths",

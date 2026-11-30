@@ -4125,8 +4125,8 @@ Manual (inert) extraction never offers or writes credential material.
 
 | Module | Producer symbol | Call | Count | Classification | Resolver / adapter cohort |
 | --- | --- | --- | --- | --- | --- |
-| tldw_chatbook/Personal_Context/recovery.py | _Repository.capture | copy_private_sqlite | 1 | qualified | personal_context.repository |
-| tldw_chatbook/Personal_Context/recovery.py | _Repository.validate | connect_private_sqlite | 1 | qualified | personal_context.repository; read-only catalog validation and first-link check |
+| tldw_chatbook/Personal_Context/recovery_repository.py | _Repository.capture | copy_private_sqlite | 1 | qualified | personal_context.repository |
+| tldw_chatbook/Personal_Context/recovery_repository.py | _Repository.validate | connect_private_sqlite | 1 | qualified | personal_context.repository; read-only catalog validation and first-link check |
 | tldw_chatbook/Personal_Context/recovery.py | _archived_key | ZipFile | 1 | qualified | personal_context.repository; reads the sealed archive's own copy and key record to plan and recheck a restore (TASK-40135) |
 | tldw_chatbook/Personal_Context/recovery.py | _archived_key | connect_private_sqlite | 1 | qualified | personal_context.repository; in-memory image only, no file (TASK-40135) |
 | tldw_chatbook/Personal_Context/recovery.py | verify_restored_key | connect_private_sqlite | 1 | qualified | personal_context.repository; read-only check of the published copy (TASK-40135) |
@@ -4186,11 +4186,12 @@ classification under its actual new implementation path.
 | tldw_chatbook/Backup_Recovery/mobile_runs_history.py | _qualify_history_census | ZipFile | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/Backup_Recovery/mobile_runs_selector.py | _source_config | open | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/Backup_Recovery/native_files.py | _create_private_file_at | open | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
+| tldw_chatbook/Backup_Recovery/profile_paths.py | _reject_incompatible_runs_preview | connect_private_sqlite | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/Backup_Recovery/sqlite_validation.py | _open_recovery_validation | connect_private_sqlite_descriptor | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/Backup_Recovery/storage_admission.py | _MobileScope._harden_path | open | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/Backup_Recovery/storage_admission.py | _MobileScope.recover_mode | open | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
-| tldw_chatbook/Backup_Recovery/storage_admission.py | _mobile_create_path | mkdir | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
-| tldw_chatbook/Backup_Recovery/storage_admission.py | _mobile_create_path | open | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
+| tldw_chatbook/Backup_Recovery/storage_mobile_consolidation.py | _mobile_create_path | mkdir | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
+| tldw_chatbook/Backup_Recovery/storage_mobile_consolidation.py | _mobile_create_path | open | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/Backup_Recovery/storage_sqlite_copies.py | _capture_sqlite_target | mkdir | 2 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/Backup_Recovery/storage_sqlite_copies.py | _capture_sqlite_target | open | 2 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/Backup_Recovery/storage_sqlite_copies.py | _capture_sqlite_target | write | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
@@ -4198,7 +4199,6 @@ classification under its actual new implementation path.
 | tldw_chatbook/Backup_Recovery/storage_sqlite_copies.py | _preview_sqlite_target | open | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/Backup_Recovery/storage_sqlite_copies.py | _preview_sqlite_target | write | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/DB/AgentRuns_DB.py | AgentRunsDB._open_connection | connect_private_sqlite | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
-| tldw_chatbook/DB/AgentRuns_DB.py | reject_incompatible_preview | connect_private_sqlite | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/DB/ChaChaNotes_DB.py | reject_incompatible_preview | connect_private_sqlite | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/DB/Workspace_DB.py | reject_incompatible_preview | connect_private_sqlite | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/DB/console_execution_owner.py | ConsoleExecutionOwner.acquire | open_private_binary | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |

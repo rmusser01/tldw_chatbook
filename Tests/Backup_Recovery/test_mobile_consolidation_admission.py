@@ -918,6 +918,8 @@ def test_killed_native_owner_reopens_same_journal_under_fresh_exclusion(
 
     marker = os.environ.get("TLDW_TASK8B_CRASH_MARKER")
     if marker:
+        # Child pytest has its own default; select the crash fixture explicitly.
+        monkeypatch.setenv("TLDW_CONFIG_PATH", str(tmp_path / "profile" / "config.toml"))
         with prepared(tmp_path, monkeypatch) as (
             session,
             journal,
@@ -971,27 +973,30 @@ def test_killed_native_owner_reopens_same_journal_under_fresh_exclusion(
     evidence = json.loads(marker.read_text())
     root = Path(evidence["bootstrap"])
     config = Path(evidence["config"])
+    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config))
     monkeypatch.setattr(bootstrap, "default_bootstrap_root", lambda: root)
     assert bootstrap.startup_permission(config, root) == (False, "recovery_pending")
     journal = Journal(Path(evidence["control"]), "mobile-test")
     with journal._locked(exclusive=False) as parent:
         assert journal._records(parent)[-1].event == "mobile_owner_opened"
+        prepared_scope = journal._records(parent)[0].evidence["inventory_digest"]
+        assert prepared_scope == evidence["inventory"]
     authority = admission_authority(root)
-    preview = SimpleNamespace(
-        source_fingerprint=evidence["fingerprint"],
-        destination_sidecars=tuple(
-            (path, tuple(tuple(item) for item in rows))
-            for path, rows in evidence["sidecars"]
-        ),
-        destination_witnesses=tuple(
-            (
-                (path, tuple((tuple(item) for item in chain)))
-                for path, chain in evidence["witnesses"]
-            )
-        ),
+    from tldw_chatbook.Backup_Recovery.mobile_consolidation_apply import (
+        _review_mobile_operation,
     )
+
     inventory = SimpleNamespace(scope_digest=evidence["inventory"])
     with authority.maintenance(("bootstrap.unbound", "mobile.profile"), 2) as session:
+        preview = _review_mobile_operation(session, journal)
+        assert preview.source_selector == preview.target_selector == config
+        assert preview.source_fingerprint == evidence["fingerprint"]
+        assert json.loads(json.dumps(preview.destination_witnesses)) == (
+            evidence["witnesses"]
+        )
+        assert json.loads(json.dumps(preview.destination_sidecars)) == (
+            evidence["sidecars"]
+        )
         prepare(session, journal, config, preview, inventory)
         with (
             session.mobile_consolidation_owner(journal, "db.agent_runs") as database,

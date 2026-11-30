@@ -208,7 +208,7 @@ _BUDGETS: dict[str, int] = {
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
     # PR3345: explicit owner source-count waiver; exact measurements, no runtime changes.
     "tldw_chatbook/app_served.py": 150,
-    "tldw_chatbook/Backup_Recovery/storage_admission.py": 4239,
+    "tldw_chatbook/Backup_Recovery/storage_admission.py": 4201,
     # TASK-37173 report readers crossed the inventory threshold. Pin exact sizes.
     "tldw_chatbook/DB/AgentRuns_DB.py": 4053,
     "tldw_chatbook/Chat/console_trace_repository.py": 4046,
