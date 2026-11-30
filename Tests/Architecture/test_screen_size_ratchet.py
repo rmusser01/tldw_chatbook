@@ -1758,7 +1758,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: 2026-11-28: rebased onto dev 2df861ec7d (same owner decision -- expand
     #: limits, don't contort code): dev's TASK-38227 row 32853/1289 +
     #: polish-1b's +715/+26 = 33568/1315 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33568, 1315),
+    #: 2026-11-30, TASK-41049 (owner rule 2026-10-04: raise by the change's own
+    #: lines; rebased onto dev 6b2d71de7a): LibraryScreen answers the backup
+    #: check for its note and prompts: 33568 -> 33569 lines, 1315 -> 1316 methods
+    #: (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33569, 1316),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

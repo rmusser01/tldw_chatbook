@@ -1418,7 +1418,9 @@ _BUDGETS: dict[str, int] = {
     # own +40; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 9873 -> 9913 (polish-1b's
     # own +40; same owner decision: expand limits, don't contort code).
-    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 9913,
+    # 2026-11-30, TASK-41049 (same waiver; rebased onto dev 6b2d71de7a): 9913 ->
+    # 9925 (+12). The workspace answers the backup check from its live editor.
+    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 9925,
     # 2026-11-02: +3 shared store-error import (TASK-36949.5).
     # TASK-38714 re-review, 2026-11-05: 9429 -> 9436 (+7). A failed
     # connection build closes the connection it opened instead of leaking it.
