@@ -437,7 +437,9 @@ async def test_one_leave_prompt_at_a_time(request, monkeypatch):
         await _the_prompt(host, pilot, "agents")
         screen._select_category("appearance")
         await pilot.pause(0.2)
-        assert await screen.confirm_navigation() is False
+        running, switched = await _navigate(host, screen, monkeypatch)
+        await _finishes(pilot, running)
+        assert switched == [] and len(_prompts(host)) == 1
         quit_flow = _Quit(host, screen, monkeypatch)
         await _finishes(pilot, quit_flow.start())
         assert quit_flow.passed == [] and not quit_flow.tldw._quit_in_progress
