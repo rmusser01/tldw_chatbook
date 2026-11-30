@@ -149,7 +149,12 @@ def presented_owner(
         The not-sent presentation when this exact turn was refused before
         dispatch, otherwise ``recovery`` unchanged.
     """
-    if recovery is None or recovery.assistant_message_id not in _NOTED:
+    if (
+        recovery is None
+        or recovery.assistant_message_id not in _NOTED
+        # TASK-33621.195: another window is writing it; that is its one reason.
+        or getattr(recovery, "held_elsewhere", False)
+    ):
         return recovery
     return present_predispatch_block(recovery)
 
