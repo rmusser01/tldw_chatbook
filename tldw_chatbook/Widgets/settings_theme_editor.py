@@ -98,6 +98,22 @@ def _toml_position(exc: Exception) -> str:
     return ""
 
 
+def refused_colours_text(names: Sequence[str]) -> str:
+    """Say which colours the editor refused (TASK-43118).
+
+    Args:
+        names: The refused colours, at least one.
+
+    Returns:
+        "the primary colour is not a #RRGGBB value", or for two or more
+        "the primary and secondary colours are not #RRGGBB values".
+    """
+    if len(names) == 1:
+        return f"the {names[0]} colour is not a #RRGGBB value"
+    listed = f"{', '.join(names[:-1])} and {names[-1]}"
+    return f"the {listed} colours are not #RRGGBB values"
+
+
 class ThemeLeaveModal(ModalScreen[ThemeLeaveChoice]):
     """Ask before leaving Theme with unsaved edits (TASK-32941).
 
@@ -128,10 +144,11 @@ class ThemeLeaveModal(ModalScreen[ThemeLeaveChoice]):
             id="settings-theme-leave-modal", classes="settings-rag-profile-modal"
         ):
             yield Static("Unsaved theme changes", classes="destination-section")
+            refused = refused_colours_text(self._refused) if self._refused else ""
+            them = "it" if len(self._refused) == 1 else "them"
             yield Static(
-                f"The {' and '.join(self._refused)} colour is not a #RRGGBB "
-                "value, so Save cannot keep it. Stay to correct it, or "
-                "discard the changes?"
+                f"{refused[:1].upper()}{refused[1:]}, so Save cannot keep {them}. "
+                f"Stay to correct {them}, or discard the changes?"
                 if self._refused
                 else "Save this theme before leaving, or discard the changes?",
                 classes="settings-detail-row",

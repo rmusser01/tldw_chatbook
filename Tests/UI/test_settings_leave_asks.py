@@ -658,3 +658,56 @@ async def test_an_answer_unknown_for_a_moment_asks_nothing(request):
             pilot, lambda: screen.active_category == "about" or bool(_prompts(host))
         )
         assert _prompts(host) == [] and screen.active_category == "about"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_two_refused_colours_are_named_in_the_plural(request, monkeypatch):
+    """Review r1 M-6: "The primary and secondary colour is not a #RRGGBB value"."""
+    from tldw_chatbook.state.settings_config_models import (
+        SettingsCategoryId,
+        SettingsDraft,
+    )
+
+    from tldw_chatbook import config
+    from Tests.UI.test_settings_theme_picker_screen import _loaded
+
+    host = _host()
+    # Both colours defined: a colour the file leaves out is never counted as
+    # refused (TASK-41049's comparison; a proposed follow-up).
+    themes = config._get_effective_config_path().parent / "themes"
+    themes.mkdir(exist_ok=True)
+    path = themes / "two.toml"
+    path.write_text(
+        '[theme]\nname = "two"\ndark = true\n'
+        '[colors]\nprimary = "#0099FF"\nsecondary = "#004578"\n',
+        encoding="utf-8",
+    )
+    host.register_theme(_loaded(path))
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = host.screen
+        await _highlight(host, pilot, "two")
+        await pilot.press("e")
+        await pilot.pause(0.2)
+        for colour, text in (("primary", "#zzz"), ("secondary", "#yyy")):
+            screen.query_one(f"#settings-theme-color-{colour}", Input).value = text
+        await pilot.pause()
+        screen.query_one("#settings-category-about", Button).press()
+        prompt = await _the_prompt(host, pilot, "theme")
+        words = " ".join(str(static.content) for static in prompt.query("Static"))
+        assert "The primary and secondary colours are not #RRGGBB values" in words
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        draft = SettingsDraft(category=SettingsCategoryId.PROVIDERS_MODELS)
+        draft.set_value("provider", "openai", "anthropic")
+        screen._settings_drafts[SettingsCategoryId.PROVIDERS_MODELS] = draft
+        quit_flow = _Quit(host, screen, monkeypatch)
+        running = quit_flow.start()
+        assert await _wait_for(pilot, lambda: bool(_prompts(host)))
+        message = _prompts(host)[0].message
+        assert "Theme (the primary and secondary colours are not #RRGGBB values)" in (
+            message
+        ), message
+        await pilot.press("escape")
+        await _finishes(pilot, running)

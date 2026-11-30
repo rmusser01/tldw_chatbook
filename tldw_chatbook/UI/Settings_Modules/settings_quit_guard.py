@@ -34,7 +34,11 @@ from ...Widgets.confirmation_dialog import (
     await_quit_prompt,
     confirm_quit_discarding_edits,
 )
-from ...Widgets.settings_theme_editor import SettingsThemeEditor, ThemeLeaveModal
+from ...Widgets.settings_theme_editor import (
+    SettingsThemeEditor,
+    ThemeLeaveModal,
+    refused_colours_text,
+)
 from ..Navigation.main_navigation import NavigateToScreen
 from ...state.settings_config_models import SettingsCategoryId
 
@@ -237,7 +241,7 @@ def leave_losses(
         if pane_dropped:
             editor = _theme_editor(screen) if category is SettingsCategoryId.THEME else None
             if editor is not None and (refused := editor.refused_colours()):
-                what = f"the {' and '.join(refused)} colour, not a #RRGGBB value"
+                what = refused_colours_text(refused)
             losses.append((category, screen._active_summary().title, what))
     if leaving_settings and screen._settings_workspace_assistant_pending is not None:
         title = next(
