@@ -611,6 +611,7 @@ class LibraryNotesState:
     last_user_scroll_focus: LibraryNotesFocusIdentity | None = None
     last_user_focus: LibraryNotesFocusIdentity | None = None
     browse_return_receipt: LibraryNotesTreeReceipt | None = None
+    source_return_items_focus: LibraryNotesFocusIdentity | None = None
     recompose_generation: int = 0
     shortcut_status: str = ""
     presentation_syncing: bool = False

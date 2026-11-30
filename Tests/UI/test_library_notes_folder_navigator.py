@@ -1769,6 +1769,7 @@ def test_semantic_receipt_captures_exact_duplicate_membership_and_folder_ids() -
     fake._notes_state.last_user_focus = None
     fake._notes_state.interaction_focus = None
     fake._notes_state.last_presented_focus = None
+    fake._notes_state.responsive_focus_memory = None
     fake._library_notes_scroll_owner = lambda *_args: None
     fake._build_library_notes_tree_projection = lambda: (
         LibraryScreen._build_library_notes_tree_projection(fake)

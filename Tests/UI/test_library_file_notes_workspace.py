@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from rich.cells import cell_len
+from textual import events
 from textual.app import App, ComposeResult
 from textual.screen import ModalScreen, Screen
 
@@ -1394,9 +1395,9 @@ async def test_notes_authority_round_trip_retains_both_workspaces(
         )
 
         assert await workspace.flush_pending_work()
-        task_return = screen.query_one("#library-notes-task-return", Button)
-        assert task_return.display
-        await pilot.click("#library-notes-task-return")
+        database_source = screen.query_one("#library-notes-source-database", Button)
+        assert database_source.display
+        await pilot.click(database_source)
         await _wait_until(
             pilot,
             lambda: screen._notes_state.source == "database",
@@ -1695,7 +1696,7 @@ async def test_folder_files_low_height_rail_scrolls_to_last_action(
 @pytest.mark.parametrize(
     ("return_path", "size"),
     (
-        ("task-return", (160, 45)),
+        ("source-button", (160, 45)),
         ("source-button", (100, 35)),
         ("escape", (160, 45)),
     ),
@@ -1706,7 +1707,7 @@ async def test_notes_authority_switch_restores_visible_focus_and_typing_owner(
     return_path: str,
     size: tuple[int, int],
 ) -> None:
-    """Every Files exit evacuates hidden focus and restores both editors."""
+    """Files exits restore the visible focus owner and the retained editors."""
     root = tmp_path / "notes"
     root.mkdir()
     (root / "file.md").write_text("folder body", encoding="utf-8")
@@ -1765,7 +1766,7 @@ async def test_notes_authority_switch_restores_visible_focus_and_typing_owner(
         screen.set_focus(database_editor)
         await pilot.pause()
 
-        screen.query_one("#library-notes-source-files", Button).press()
+        await pilot.click("#library-notes-source-files")
         await _wait_until(
             pilot,
             lambda: workspace.initialized and workspace.is_mounted,
@@ -1782,20 +1783,24 @@ async def test_notes_authority_switch_restores_visible_focus_and_typing_owner(
         screen.set_focus(folder_editor)
         await pilot.pause()
 
-        if return_path == "task-return":
-            assert screen.query_one("#library-notes-task-return", Button).display
-            await pilot.click("#library-notes-task-return")
-        elif return_path == "source-button":
+        folder_return_focus = folder_editor
+        if return_path == "source-button":
             database_source = screen.query_one("#library-notes-source-database", Button)
             assert database_source.display
-            await pilot.click("#library-notes-source-database")
+            await pilot.click(database_source)
         else:
+            await pilot.press("escape")
+            await pilot.pause()
+            folder_return_focus = workspace.query_one("#file-notes-tree", Tree)
+            assert screen._notes_state.source == "files"
+            assert screen.focused is folder_return_focus
             await pilot.press("escape")
         await _wait_until(
             pilot,
             lambda: screen._notes_state.source == "database",
             f"{return_path} did not return to Database Notes",
         )
+        assert screen.query_one("#library-note-body", TextArea) is database_editor
         await _wait_until(
             pilot,
             lambda: screen.focused is database_editor,
@@ -1818,13 +1823,17 @@ async def test_notes_authority_switch_restores_visible_focus_and_typing_owner(
         )
         await _wait_until(
             pilot,
-            lambda: screen.focused is folder_editor,
-            "Folder Files did not restore its retained editor focus",
+            lambda: screen.focused is folder_return_focus,
+            "Folder Files did not restore its retained focus",
         )
-        assert screen.focused is folder_editor
+        assert screen.focused is folder_return_focus
         assert screen.focused.visible
         assert workspace.display
         assert not screen.query_one(".library-notes-route").display
+        assert workspace.query_one("#file-notes-editor", TextArea) is folder_editor
+        if return_path == "escape":
+            folder_editor.focus()
+            await pilot.pause()
         database_before_folder_type = database_editor.text
         await pilot.press("y")
         assert folder_editor.text == f"{folder_before_database_type}y"
@@ -2912,7 +2921,7 @@ async def test_notes_authority_round_trip_resets_only_transient_work_session(
             message="Folder work session did not activate",
         )
 
-        await pilot.click("#library-notes-task-return")
+        await pilot.click("#library-notes-source-database")
         await _wait_for_condition(
             pilot,
             lambda: screen._notes_state.source == "database",
@@ -4310,9 +4319,23 @@ async def test_initial_root_scan_projects_checking_authority_while_actions_are_g
     replica.close()
 
 
+@pytest.mark.parametrize(
+    "entry",
+    (
+        "wide-browse",
+        "compact-browse",
+        "wide-editor-items",
+        "wide-editor-clear-filter",
+        "newer-filter",
+        "newer-items-scroll",
+    ),
+)
 @pytest.mark.asyncio
-async def test_wide_files_task_return_restores_database_browse_receipt() -> None:
-    """Files returns to the prior Database row and both independent scroll owners."""
+async def test_wide_files_source_switch_restores_database_browse_receipt(
+    entry: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Files returns to the prior Database Items control and scroll owners."""
     notes = [
         {
             "id": f"note-{index:02d}",
@@ -4333,10 +4356,15 @@ async def test_wide_files_task_return_restores_database_browse_receipt() -> None
     async with LibraryHarness(app, screen=screen).run_test(size=(170, 24)) as pilot:
         await _wait_for_library_shell(screen, pilot)
         await screen._select_library_rail_row(LIBRARY_ROW_BROWSE_NOTES)
-        await _wait_until(
+        await _wait_for_condition(
             pilot,
-            lambda: len(screen.query(".library-notes-row")) >= 20,
-            "Database Notes did not render the browse rows.",
+            lambda: (
+                len(screen.query(".library-notes-row")) >= 20
+                and screen.query_one("#library-notes-list").max_scroll_y >= 7
+                and screen.query_one("#library-rail").max_scroll_y >= 2
+                and not screen._library_pending_list_entry_focus
+            ),
+            message="Database Notes browse rows and scroll owners did not settle.",
         )
         # This used to press #library-notes-sort ("title") for a
         # deterministic row order. Since task-32172 the Sort value IS the
@@ -4344,52 +4372,183 @@ async def test_wide_files_task_return_restores_database_browse_receipt() -> None
         # already deterministic at whatever Sort holds -- the receipt this
         # test is about does not depend on which order that is, and the
         # sort key itself is pinned at the end of the test.
-        row = list(screen.query(".library-notes-row"))[18]
-        note_id = str(row.note_id)
+        editor = None
+        if entry in {
+            "wide-editor-items",
+            "wide-editor-clear-filter",
+            "newer-items-scroll",
+        }:
+            list(screen.query(".library-notes-row"))[0].press()
+            # Opening the note focuses its body after it mounts.
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    screen._notes_state.editor_armed
+                    and screen.focused
+                    is screen.query_one("#library-note-body", TextArea)
+                ),
+                message="Database Notes editor did not complete its opening focus handoff.",
+            )
+            editor = screen.query_one("#library-note-body", TextArea)
+            target = screen.query_one("#library-notes-filter", Input)
+            if entry == "wide-editor-clear-filter":
+                target.focus()
+                target.value = "Browse note"
+                await pilot.press("enter")
+                await _wait_for_condition(
+                    pilot,
+                    lambda: (
+                        bool(screen.query("#library-notes-filter-clear"))
+                        and screen.query_one("#library-notes-list").max_scroll_y >= 7
+                    ),
+                    message="Filtered Database Items did not settle.",
+                )
+                target = screen.query_one("#library-notes-filter-clear", Button)
+                editor = screen.query_one("#library-note-body", TextArea)
+        else:
+            target = list(screen.query(".library-notes-row"))[18]
+        note_id = getattr(target, "note_id", None)
+        placement_id = getattr(target, "placement_id", None)
         notes_list = screen.query_one("#library-notes-list")
         rail = screen.query_one("#library-rail")
         notes_list.scroll_to(y=7, animate=False, force=True, immediate=True)
         rail.scroll_to(y=2, animate=False, force=True, immediate=True)
         screen._mark_library_notes_user_interaction()
-        row.focus(scroll_visible=False)
+        screen.set_focus(target, scroll_visible=False)
         await pilot.pause()
         before_list_scroll = int(notes_list.scroll_y)
         before_rail_scroll = int(rail.scroll_y)
-        await pilot.resize_terminal(100, 30)
-        await _wait_until(
-            pilot,
-            lambda: screen._notes_state.compact,
-            "Notes did not enter the compact presentation.",
-        )
+        assert screen.focused is target
+        assert before_list_scroll == 7
+        assert before_rail_scroll == 2
+        if entry in {"compact-browse", "newer-filter"}:
+            await pilot.resize_terminal(100, 30)
 
-        screen.query_one("#library-notes-source-files", Button).press()
+            def compact_browse_ready() -> bool:
+                listing = screen.query_one("#library-notes-list")
+                return (
+                    screen._notes_state.compact
+                    and getattr(screen.focused, "note_id", None) == note_id
+                    and listing.max_scroll_y > 0
+                    and listing.scroll_y
+                    == min(before_list_scroll, listing.max_scroll_y)
+                )
+
+            await _wait_for_condition(
+                pilot,
+                compact_browse_ready,
+                message="Database browse focus and scroll did not settle after resizing.",
+            )
+
+        source_button = screen.query_one("#library-notes-source-files", Button)
+        if entry == "wide-browse" or editor is not None:
+            # Give the control a settled focus turn before it is activated.
+            assert await pilot.mouse_down(source_button)
+            await pilot.pause()
+            assert screen.focused is source_button
+            assert screen._notes_state.source == "database"
+        assert await pilot.click(source_button)
         await _wait_until(
             pilot,
             lambda: workspace.is_mounted,
             "Files workspace did not mount.",
         )
         browse_receipt = screen._notes_state.browse_return_receipt
-        assert browse_receipt is not None
-        assert screen._notes_state.browse_return_receipt is browse_receipt
-        await pilot.resize_terminal(170, 24)
-        await _wait_until(
+        if editor is None:
+            assert browse_receipt is not None
+            assert browse_receipt.selected_note_id == note_id
+            assert browse_receipt.scroll_offset == (0, before_list_scroll)
+            assert browse_receipt.rail_scroll_offset == (0, before_rail_scroll)
+        if entry in {"compact-browse", "newer-filter"}:
+            await pilot.resize_terminal(170, 24)
+            await _wait_until(
+                pilot,
+                lambda: not screen._notes_state.compact,
+                "Notes did not return to the wide presentation.",
+            )
+            assert screen._notes_state.browse_return_receipt is browse_receipt
+        if entry in {"newer-filter", "newer-items-scroll"}:
+            controller_type = type(screen._notes_controller)
+            restore = controller_type._restore_library_notes_settled_focus
+            pending = []
+            monkeypatch.setattr(
+                controller_type,
+                "_restore_library_notes_settled_focus",
+                lambda *args: pending.append(args),
+            )
+        assert await pilot.click("#library-notes-source-database")
+        await _wait_for_condition(
             pilot,
-            lambda: not screen._notes_state.compact,
-            "Notes did not return to the wide presentation.",
+            lambda: screen._notes_state.source == "database",
+            message="Folder Files did not return to Database Notes.",
         )
-        screen.query_one("#library-notes-task-return", Button).press()
-        await _wait_until(
-            pilot,
-            lambda: (
-                screen._notes_state.source == "database"
-                and getattr(screen.focused, "note_id", None) == note_id
-            ),
-            "Files return did not restore the prior Database note row.",
-        )
-        await pilot.pause()
+        expected_list_scroll = before_list_scroll
+        if entry == "newer-filter":
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(pending),
+                message="Database return did not queue settled focus restoration.",
+            )
+            await pilot.press("/")
+            filter_input = screen.query_one("#library-notes-filter", Input)
+            assert screen.focused is filter_input
+            expected_list_scroll = int(screen.query_one("#library-notes-list").scroll_y)
+            for callback_args in pending:
+                restore(*callback_args)
+            await pilot.pause()
+            assert screen.focused is filter_input
+        elif entry == "newer-items-scroll":
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(pending),
+                message="Database return did not queue settled Items restoration.",
+            )
+            owner = screen.query_one("#library-notes-list")
+            await _wait_for_condition(
+                pilot,
+                lambda: owner.max_scroll_y > before_list_scroll,
+                message="The visible Items pane was not laid out for wheel input.",
+            )
+            wheel_up = owner.scroll_y >= before_list_scroll
+            wheel = events.MouseScrollUp if wheel_up else events.MouseScrollDown
+            expected_list_scroll = int(
+                max(0, owner.scroll_target_y - app.scroll_sensitivity_y)
+                if wheel_up
+                else min(
+                    owner.max_scroll_y, owner.scroll_target_y + app.scroll_sensitivity_y
+                )
+            )
+            assert expected_list_scroll != before_list_scroll
+            owner.post_message(
+                wheel(owner, 1, 1, 0, -1 if wheel_up else 1, 0, False, False, False)
+            )
+            await _wait_for_condition(
+                pilot,
+                lambda: owner.scroll_y == expected_list_scroll,
+                message="The wheel did not scroll the visible Items pane beside the editor.",
+            )
+            for callback_args in pending:
+                restore(*callback_args)
+            await pilot.pause()
+        elif editor is None:
+            await _wait_until(
+                pilot,
+                lambda: getattr(screen.focused, "note_id", None) == note_id,
+                "Files return did not restore the prior Database note row.",
+            )
+            if placement_id:
+                assert screen.focused.placement_id == placement_id
+                assert browse_receipt.focus_role == "note-placement"
+                assert browse_receipt.focus_semantic_id == placement_id
+        else:
+            await pilot.pause()
+            assert screen.query_one("#library-note-body", TextArea) is editor
+            assert screen.focused is screen.query_one(f"#{target.id}")
 
+        await pilot.pause()
         assert (
-            int(screen.query_one("#library-notes-list").scroll_y) == before_list_scroll
+            int(screen.query_one("#library-notes-list").scroll_y)
+            == expected_list_scroll
         )
         assert int(screen.query_one("#library-rail").scroll_y) == before_rail_scroll
         assert screen.query_one("#library-rail").display is True
@@ -4398,6 +4557,201 @@ async def test_wide_files_task_return_restores_database_browse_receipt() -> None
         # assertion at the same cost -- the Files round trip must not
         # scramble the sort key (task-32175, review round 1, finding 6).
         assert screen._notes_state.sort == "newest"
+        if entry == "wide-editor-items":
+            assert await pilot.click("#library-notes-source-files")
+            await _wait_until(
+                pilot,
+                lambda: workspace.display and screen._notes_state.source == "files",
+                "Retained Folder Files did not take source ownership.",
+            )
+            assert await pilot.click("#library-notes-source-database")
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    screen.focused is screen.query_one("#library-notes-filter", Input)
+                    and screen.query_one("#library-notes-list").scroll_y
+                    == before_list_scroll
+                ),
+                message="Retained return lost the Items filter or its scroll offset.",
+            )
+            assert screen.query_one("#library-note-body", TextArea) is editor
+            assert screen.focused is screen.query_one("#library-notes-filter", Input)
+            assert (
+                screen.query_one("#library-notes-list").scroll_y == before_list_scroll
+            )
+
+    await workspace.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_database_source_return_restores_exact_duplicate_placement() -> None:
+    from Tests.UI.test_library_notes_folder_navigator import _TreeCapableNotesService
+
+    app = _build_test_app()
+    notes = _two_notes()
+    _seed_conversations(app, _two_conversations(), notes=notes)
+    app.notes_scope_service = _TreeCapableNotesService(notes)
+    workspace = LibraryFileNotesWorkspace(root=None)
+    screen = LibraryScreen(app, file_notes_workspace_factory=lambda: workspace)
+    async with LibraryHarness(app, screen=screen).run_test(size=(170, 40)) as pilot:
+        await _wait_for_library_shell(screen, pilot)
+        await screen._select_library_rail_row(LIBRARY_ROW_BROWSE_NOTES)
+        for folder_id in ("ideas", "reading"):
+            await _wait_for_condition(
+                pilot,
+                lambda folder_id=folder_id: any(
+                    row.folder_id == folder_id
+                    for row in screen.query(".library-notes-folder-row")
+                ),
+                message=f"Database folder {folder_id} did not mount.",
+            )
+            next(
+                row
+                for row in screen.query(".library-notes-folder-row")
+                if row.folder_id == folder_id
+            ).press()
+            await _wait_for_condition(
+                pilot,
+                lambda folder_id=folder_id: any(
+                    row.folder_id == folder_id
+                    for row in screen.query(".library-notes-row")
+                ),
+                message=f"Database folder {folder_id} did not load its note.",
+            )
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                sum(row.note_id == "n-1" for row in screen.query(".library-notes-row"))
+                == 2
+            ),
+            message="Both placements of the same note did not mount.",
+        )
+        first, second = [
+            row for row in screen.query(".library-notes-row") if row.note_id == "n-1"
+        ]
+        assert first.placement_id != second.placement_id
+        selected = screen._notes_state.tree_selected_placement_id
+        assert selected != second.placement_id
+        second.focus()
+        await pilot.pause()
+        assert screen.focused is second
+        assert await pilot.click("#library-notes-source-files")
+        await _wait_until(pilot, lambda: workspace.is_mounted, "Files did not mount.")
+        assert await pilot.click("#library-notes-source-database")
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                getattr(screen.focused, "placement_id", None) == second.placement_id
+            ),
+            message="Database returned to the wrong placement of the note.",
+        )
+        assert screen._notes_state.tree_selected_placement_id == selected
+
+    await workspace.shutdown()
+
+
+@pytest.mark.parametrize("focus_after_handoff", ("editor", "items", "files"))
+@pytest.mark.asyncio
+async def test_database_source_return_completes_hidden_note_load(
+    monkeypatch: pytest.MonkeyPatch,
+    focus_after_handoff: str,
+) -> None:
+    app = _build_test_app()
+    _seed_conversations(app, _two_conversations(), notes=_two_notes()[:1])
+    workspace = LibraryFileNotesWorkspace(root=None)
+    screen = LibraryScreen(app, file_notes_workspace_factory=lambda: workspace)
+    started = threading.Event()
+    release = threading.Event()
+    detail_calls = 0
+
+    def note_detail(**_kwargs):
+        nonlocal detail_calls
+        detail_calls += 1
+        started.set()
+        assert release.wait(timeout=5)
+        return {"id": "n-1", "title": "Loaded while hidden", "content": "Exact note"}
+
+    monkeypatch.setattr(app.notes_scope_service, "get_note_detail", note_detail)
+    async with LibraryHarness(app, screen=screen).run_test(size=(170, 32)) as pilot:
+        await _wait_for_library_shell(screen, pilot)
+        await screen._select_library_rail_row(LIBRARY_ROW_BROWSE_NOTES)
+        row = await _wait_for_selector(screen, pilot, ".library-notes-row")
+        try:
+            row.press()
+            await _wait_until(pilot, started.is_set, "Database detail did not start.")
+            screen.query_one("#library-notes-source-files", Button).press()
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._notes_state.source == "files",
+                message="Folder Files did not take source ownership.",
+            )
+        finally:
+            release.set()
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                workspace.is_mounted
+                and not any(
+                    worker.group == "library_note_detail" and not worker.is_finished
+                    for worker in screen.workers
+                )
+            ),
+            message="The hidden Database detail did not finish.",
+        )
+        assert screen._notes_state.source == "files"
+        assert screen._library_note_session.snapshot is not None
+        assert not screen.query("#library-note-body")
+
+        pending = []
+        if focus_after_handoff != "editor":
+            project = screen._project_library_note_entry_result
+
+            async def hold_focus(*, entry_origin, then=None):
+                return await project(
+                    entry_origin=entry_origin,
+                    then=(lambda: pending.append(then)) if then else None,
+                )
+
+            monkeypatch.setattr(
+                screen, "_project_library_note_entry_result", hold_focus
+            )
+        assert await pilot.click("#library-notes-source-database")
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(screen.query("#library-note-body")),
+            message="Database return left the note on the loading surface.",
+        )
+        assert screen._notes_state.selected_note_id == "n-1"
+        assert screen.query_one("#library-note-body", TextArea).text == "Exact note"
+        assert detail_calls == 1
+        if focus_after_handoff != "editor":
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(pending),
+                message="The resumed editor did not queue focus.",
+            )
+            selector = (
+                "#library-notes-filter"
+                if focus_after_handoff == "items"
+                else "#library-notes-source-files"
+            )
+            assert await pilot.click(selector)
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    screen.focused is not None
+                    and (
+                        screen.focused.id == "library-notes-filter"
+                        if focus_after_handoff == "items"
+                        else workspace in screen.focused.ancestors
+                    )
+                ),
+                message="The newer focus did not settle before releasing the editor.",
+            )
+            focused = screen.focused
+            pending.pop(0)()
+            await pilot.pause()
+            assert screen.focused is focused
 
     await workspace.shutdown()
 

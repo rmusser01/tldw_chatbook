@@ -2599,6 +2599,16 @@ The first overflow probe reported no overflow at all. `Strip.cell_length` gave t
 **What to do.**
 - To know about a click before its focus lands, override the public `Screen.get_focusable_widget_at`. Textual 8.2.8 calls it only in that MouseDown branch, synchronously, just before `set_focus`. Mark the input there and return `super()`'s result. Do not override `_forward_event`.
 - Pin any "the user moved focus" rule with `pilot.click`, not with a mark plus `.focus()`. `pilot.click` calls `screen._forward_event` directly, so it takes the same path.
+- TASK-32185’s source-switch review found that a settled MouseDown on the
+  Folder Files button replaced the browse focus before the switch captured
+  it. To test that order, let `pilot.mouse_down` settle before activating the
+  button. Capture the outgoing Items target from its own live pane and keep
+  the exact placement when one note has several rows.
+- The same task’s hosted wide-editor case moved to the Items filter while
+  the open-note callback was still waiting after the body mounted. The
+  callback then focused the body before the test even switched sources.
+  Wait for the editor to arm and receive focus before choosing a different
+  pane during test setup.
 
 ## A resumed screen restyles every node unless its own `ScreenResume` handler clears `refresh_styles` first (TASK-38950, 2026-11-06)
 
@@ -2718,6 +2728,8 @@ nodes had been red for weeks; a `set_focus` wrapper with a short stack, plus a l
 **Incident.** The compact Notes Preview lost its remembered offset after a compact -> wide -> compact round trip on a busy machine. A probe of every `_restore_library_notes_scroll_offset` call showed the whole restore chain (`call_later` and `call_after_refresh` hops) running while the Preview was still 0 wide with `max_scroll_y` 0, so `scroll_to(y=2)` clamped to 0; the Preview laid out seconds later and nothing restored again. A first fix re-queued the last restore through `call_after_refresh` up to 40 more times: all 40 ran in about 200 ms with the owner still unlaid out (45 of 46 restores at range 0), because a hop with no pending layout returns at once. What worked: when the restore clamps, park it on the owner and `watch(owner, "virtual_size", ...)`; the layout that gives the owner its range fires the watcher and the rerun lands.
 
 **What to do.** When a deferred restore depends on a widget's layout, key it on that widget's own layout signal (`virtual_size`, a `Resize`, or a widget message such as `Markdown.TableOfContentsUpdated`), not on a count of refresh hops. Check whether the restore actually held (`round(scroll_y) == target`) instead of assuming it.
+
+**Notes list follow-up (TASK-32185).** At 170×24 → 100×30, both screen resize restores landed on the old row before the Items toolbar queued its own rebuild. That rebuild moved focus to the grip and reset the list's offset. Run the guarded semantic restore from the Items canvas's actual recompose. When the compact range clamps an offset from 7 to 6, keep 7 in the Files return receipt only while the same browse intent remains current.
 
 ## Hiding a subtree that holds focus moves focus to a HIDDEN sibling, not to None (TASK-41129, 2026-11-15)
 

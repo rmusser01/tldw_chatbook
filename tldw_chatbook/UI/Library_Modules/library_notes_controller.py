@@ -1856,6 +1856,8 @@ class LibraryNotesController:
                     break
         if target is None:
             return False
+        if self.focused is not target:
+            self._library_notes_programmatic_focus_target = target
         self.set_focus(target, scroll_visible=False)
         return True
     def _library_notes_focus_stage(
@@ -1944,6 +1946,7 @@ class LibraryNotesController:
         ):
             self._library_note_shortcut_status = ""
             self._schedule_library_note_autosave()
+
     def _library_notes_role_target(
         self, identity: LibraryNotesFocusIdentity
     ) -> Widget | None:
@@ -1963,9 +1966,7 @@ class LibraryNotesController:
             "load-retry": "#library-note-load-retry",
             "conflict-callout": "#library-note-conflict-copy",
             "delete-cancel": "#library-note-delete-cancel",
-            # task-32539: see the matching pair in
-            # ``_library_notes_semantic_role``.
-            "delete-undo": "#library-notes-delete-undo",
+            "delete-undo": "#library-notes-delete-undo",  # TASK-32539
             "delete-dismiss": "#library-notes-delete-receipt-dismiss",
             "lasting-display-name": "#notes-sync-display-name",
             "lasting-folder-choose": "#notes-sync-folder-choose",
@@ -1980,11 +1981,8 @@ class LibraryNotesController:
             "import-retry": "#note-import-retry",
             "import-back": "#library-notes-import-back",
             "create-template:blank": "#library-notes-create-blank",
-            # TASK-34000.28 (N-30): see the matching pair in
-            # ``_library_notes_semantic_role``.
-            "sort": "#library-notes-sort",
-            # TASK-34000.28: the folder-conflict notice's Refresh control.
-            "notice-refresh": "#library-notes-notice-refresh",
+            "sort": "#library-notes-sort",  # TASK-34000.28 N-30
+            "notice-refresh": "#library-notes-notice-refresh",  # TASK-34000.28
             "link-back": "#library-note-link-back",  # TASK-34000.28 N-21
         }.get(role)
         if role.startswith("context-action:"):
@@ -1998,10 +1996,8 @@ class LibraryNotesController:
             except (NoMatches, QueryError):
                 # TASK-34000.28 (N-30): the strip closes on choose/Escape, so
                 # a slice page that landed while a choice still had focus
-                # replays an identity whose button is gone. Its opener is
-                # where that focus belongs -- not the navigator fallback (the
-                # filter), which is what the live walk showed after Enter on
-                # Oldest (capture 07, first round).
+                # replays a vanished choice. Focus its opener. The live walk
+                # moved focus to the filter after selecting Oldest (capture 07).
                 selector = "#library-notes-sort"
         elif role.startswith("sync-direction:"):
             selector = f"#notes-sync-direction-{role.removeprefix('sync-direction:').replace('_', '-')}"
@@ -2016,13 +2012,17 @@ class LibraryNotesController:
             control_id = role.removeprefix("landing-control:")
             if control_id:
                 selector = f"#{control_id}"
-        elif role.startswith("file-notes:"):
-            widget_id = role.removeprefix("file-notes:")
-            workspace = self._library_file_notes_workspace
-            if workspace is None or not widget_id:
+        elif role.startswith(("file-notes:", "notes-items:")):
+            scope, widget_id = role.split(":", 1)
+            root = (
+                self._library_file_notes_workspace
+                if scope == "file-notes"
+                else self._library_layout_ref("#library-notes-canvas")
+            )
+            if root is None or not widget_id:
                 return None
             try:
-                return workspace.query_one(f"#{widget_id}", Widget)
+                return root.query_one(f"#{widget_id}", Widget)
             except (NoMatches, QueryError):
                 return None
         elif role.startswith(("media-row:", "media-preview-open:")):
@@ -2270,25 +2270,24 @@ class LibraryNotesController:
         return True
 
     def _restore_library_notes_after_targeted_sync(
-        self, identity: LibraryNotesFocusIdentity
+        self,
+        identity: LibraryNotesFocusIdentity,
+        guard: _LibraryNotesRestoreGuard | None = None,
     ) -> None:
         """Restore portable Notes focus + scroll after a canvas-scoped sync.
 
-        task-15457 review round 1. The whole-screen seam does this through
-        ``_rehydrate_library_notes_after_recompose``; a canvas-scoped sync
-        never reaches ``LibraryScreen.refresh``, so it needs its own entry
-        into the same restore. No ``_LibraryNotesRestoreGuard`` is passed:
-        the guard exists to invalidate a DEFERRED restore that a newer
-        navigation intent has superseded, and this one runs synchronously
-        from the canvas's own ``recompose``, against the state that was
-        captured moments earlier in the same handler.
+        The canvas owns the recompose (task-15457). A late resize repaint
+        carries a guard so newer focus or scroll intent wins.
 
         Args:
             identity: The portable identity captured before the sync.
-
-        Returns:
-            None.
+            guard: The captured resize intent when restoring a resize.
         """
+        if guard is not None and (
+            not self._library_notes_restore_guard_is_current(guard)
+            or self._file_notes_active()
+        ):
+            return
         # task-32052 AC#1: never replay an identity captured on a DIFFERENT
         # surface. ``_sync_library_canvas``'s own skip only watches the WORK
         # pane's mode, so a list -> create switch slipped through and the
@@ -2323,19 +2322,19 @@ class LibraryNotesController:
             # land on a hidden Database control.
             or self._file_notes_active()
         ):
-            self._restore_library_notes_focus_identity(identity)
+            self._restore_library_notes_focus_identity(identity, guard)
             # Review r15lf-rev3: name this landing; an entry armed by the
             # sync's own ``then`` must not be revoked by its focus event.
             self._screen._library_entry_restore_landing = self.focused
-        # Scroll SECOND and deferred. The restore above already attempts it,
-        # but at this point the freshly mounted children have not been laid
-        # out yet -- the container's max scroll is still 0, so ``scroll_to``
-        # clamps the offset away (measured: a 12-row offset restored as 0).
-        # The whole-screen seam never hits this because it restores from
-        # ``call_after_refresh``, i.e. after a display refresh; re-applying
-        # from the same primitive here gives the offset a laid-out container
-        # to land in. Idempotent, so the earlier attempt costs nothing.
-        self.call_after_refresh(self._restore_library_notes_scroll_offset, identity)
+        # A freshly mounted list has no scroll range until layout. The
+        # resize path also watches the owner if that layout arrives later.
+        if guard is None:
+            self.call_after_refresh(self._restore_library_notes_scroll_offset, identity)
+        else:
+            self.call_after_refresh(
+                self._restore_library_notes_scroll_after_layout, identity, guard
+            )
+
     def _restore_library_notes_scroll_offset(
         self,
         identity: LibraryNotesFocusIdentity,
@@ -2344,9 +2343,7 @@ class LibraryNotesController:
         """Apply the owner's offset without moving focus; the owner if it clamped."""
         if not self._library_notes_restore_guard_is_current(guard):
             return None
-        owner_region = (
-            "rail" if identity.stage == "rail" else self._library_notes_focus_region()
-        )
+        owner_region = "rail" if identity.stage == "rail" else identity.region
         owner = self._library_notes_scroll_owner(owner_region)
         if identity.semantic_role.startswith(("media-row:", "media-preview-open:")):
             try:
@@ -2657,6 +2654,7 @@ class LibraryNotesController:
         if source == self._library_notes_source:
             return False
         self._library_notes_source = source
+        self._library_notes_focus_intent_generation += 1
         self._dispatch_library_notes_work_session(
             NotesWorkSessionEvent.AUTHORITY_CHANGED,
             sync_layout=False,
@@ -2901,14 +2899,7 @@ class LibraryNotesController:
             self._library_notes_last_presented_focus = current
             self._library_notes_interaction_focus = current
     def _install_library_notes_scroll_observers(self) -> None:
-        """Watch current named scroll owners only while their mounted tree lives.
-
-        TASK-23025: probe only regions the current route can mount. Every
-        non-rail region here is a Notes-workflow surface (Database Notes or
-        File Notes canvases); outside those routes each probe was a
-        guaranteed-failing whole-tree ``query_one`` walk, seven of them per
-        focus change on the landing/list routes.
-        """
+        """Watch only scroll owners the current route can mount (TASK-23025)."""
         regions: tuple[str, ...] = ("rail",)
         if self._library_notes_compact_workflow_active():
             regions = (
@@ -2942,6 +2933,7 @@ class LibraryNotesController:
                 partial(self._queue_library_notes_scroll_interaction, owner),
                 init=False,
             )
+
     def _queue_library_notes_scroll_interaction(
         self, owner: Widget, old_value: float, new_value: float
     ) -> None:
@@ -2953,15 +2945,22 @@ class LibraryNotesController:
         )
         stage = self._library_notes_focus_stage(self.focused)
         region = "rail" if stage == "rail" else self._library_notes_focus_region()
-        relevant = self._library_notes_workflow_active() or stage == "rail"
-        user_intent = bool(
+        active = self._library_notes_workflow_active()
+        user_intent = (
             not programmatic
-            and relevant
-            and self._library_notes_scroll_owner(region) is owner
+            and (active or stage == "rail")
+            and (
+                self._library_notes_scroll_owner(region) is owner
+                or (
+                    active
+                    and any(
+                        self._library_notes_scroll_owner(pane) is owner
+                        for pane in ("rail", "navigator")
+                    )
+                )
+            )
         )
         if user_intent:
-            # Invalidate any older deferred resize/recompose restore before
-            # its callback can overwrite this explicit scroll interaction.
             self._library_notes_scroll_intent_generation += 1
         self.call_later(
             self._record_library_notes_scroll_interaction,
@@ -2969,6 +2968,7 @@ class LibraryNotesController:
             epoch,
             user_intent,
         )
+
     def _record_library_notes_scroll_interaction(
         self, owner: Widget, epoch: int, user_intent: bool
     ) -> None:
@@ -5564,22 +5564,21 @@ class LibraryNotesController:
         await self._flush_library_note_save()
         if self._library_note_dirty:
             return
+        items_focus = self._capture_library_notes_focus_identity(source_items=True)
+        self._notes_state.source_return_items_focus = (
+            items_focus if self._library_notes_view == "editor" else None
+        )
         if self._library_notes_view == "list":
             self._library_notes_browse_return_receipt = (
-                self._capture_library_notes_browse_return_receipt()
+                self._capture_library_notes_browse_return_receipt(focus=items_focus)
             )
-        # task-32142 AC#4: a delete-undo receipt is scoped to the Database
-        # Notes list session -- it survived a whole Add-from-files/Folder-
-        # files journey in the critique, stale by the time the user got
-        # back to it (its Undo target may no longer even be the visible
-        # list). Leaving the list for another workflow dismisses it, same
-        # as pressing Dismiss would.
+        # Leaving the list dismisses its Delete Undo receipt (task-32142).
         self._library_note_delete_receipt = None
         self._evacuate_library_notes_authority_focus("database")
-        self._supersede_library_notes_navigation()
-        # Database Notes and Folder Files are independent retained authorities.
-        # The database coordinator has already flushed above; keep its loaded
-        # selection/editor projection so returning from Folder Files resumes it.
+        self._supersede_library_notes_navigation(render=False)
+        _sync_library_canvas(
+            self, "notes", allow_screen_fallback=False, sync_notes_work=False
+        )
         if self._library_file_notes_workspace is None:
             self._library_file_notes_workspace = (
                 self._library_file_notes_workspace_factory()
