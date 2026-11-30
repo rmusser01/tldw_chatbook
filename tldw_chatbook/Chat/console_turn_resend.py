@@ -390,7 +390,7 @@ async def _replay_message(
                 )
                 # The hooks ran: the user may have switched the branch.
                 or message_id
-                not in {row.id for row in controller.store.messages_for_session(session_id)}
+                not in controller.store.active_path_message_ids(session_id)
                 or (
                     owner is not None
                     and (

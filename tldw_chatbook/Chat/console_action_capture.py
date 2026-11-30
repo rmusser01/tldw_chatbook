@@ -12,7 +12,6 @@ prompt mix-ins composed into the request. Retry does the same in
 from __future__ import annotations
 
 import asyncio
-import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
@@ -106,15 +105,12 @@ class _OnceSent:
         self._snapshot = snapshot
         self._context, self._withheld, self._notes = context, withheld, notes
         self._loop = asyncio.get_running_loop()
-        self._went_out = threading.Event()
         self._acted = self._used_up = False
-        self._row_id: str | None = None
         signals = stream.get("stream_signals") or controller._new_run_stream_signals()
         signals.provider_dispatch_callback = self._report
         stream["stream_signals"] = signals
 
     def _report(self) -> None:
-        self._went_out.set()
         self._loop.call_soon_threadsafe(self._act)
 
     def use_up_choice(self) -> None:
@@ -143,10 +139,9 @@ class _OnceSent:
         """Add the notes, and a hook row when the chat's last one would be false.
 
         The last hook row since the turn's user row tells about the chat's last
-        request, also for a reply with later turns: a row cannot be put between
-        saved ones. A row below a saved reply is saved at once. A new reply is
-        saved when it settles, and the row after it (:meth:`settle`), or it
-        would stand above the reply in the saved branch.
+        request. A row cannot be put between saved ones, so that of a reply
+        with later turns stands at the end and names its message. The reply is
+        saved before its request goes out, so the row is saved at once.
         """
         from tldw_chatbook.Chat.console_chat_controller import (
             HOOK_CONTEXT_WITHHELD_NOTICE,
@@ -169,37 +164,27 @@ class _OnceSent:
             (i for i in range(reply, -1, -1) if rows[i].role is ConsoleMessageRole.USER),
             0,
         )
-        shown = next(
+        if any(row.role is ConsoleMessageRole.USER for row in rows[reply:]):
+            # Only a Retry sent with Capture Off; SYSTEM rows render literally.
+            words = " ".join(rows[turn].content.split()) or "an image"
+            named = words if len(words) <= 60 else words[:59].rstrip() + "…"
+            text = f'Hook context sent with the retry of "{named}":\n{text}'
+        elif text == next(
             (
                 row.content
                 for row in reversed(rows[turn:])
                 if getattr(row.metadata, "origin", None) == MESSAGE_ORIGIN_HOOK
             ),
             None,
-        )
-        if shown == text:
+        ):
             return
-        self._row_id = store.append_message(
+        store.append_message(
             self._session_id,
             role=ConsoleMessageRole.SYSTEM,
             content=text,
+            persist=store.persistence is not None,
             metadata=MessageMetadata(origin=MESSAGE_ORIGIN_HOOK),
-        ).id
-        if store.get_message(self._assistant_id).persisted_message_id is not None:
-            store.persist_message_if_needed(self._row_id)
-
-    def settle(self) -> None:
-        """After the run: finish what the request's dispatch began."""
-        if self._went_out.is_set():
-            self._act()
-        if self._row_id is None:
-            return
-        try:
-            self._controller.store.persist_message_if_needed(self._row_id)
-        except Exception as error:  # noqa: BLE001 -- the row stays unsaved
-            from loguru import logger
-
-            logger.bind(error_type=type(error).__name__).warning("action_hook_row_kept")
+        )
 
 
 async def _stream_uncaptured(
@@ -209,13 +194,8 @@ async def _stream_uncaptured(
     notes: Sequence[str] = (),
 ) -> ConsoleSubmitResult:
     """Stream with Capture Off, where a hook's context is sent."""
-    once = _OnceSent(
-        controller, stream, snapshot, context=_hook_context(stream), notes=notes
-    )
-    try:
-        return await controller._stream_assistant_response(**stream)
-    finally:
-        once.settle()
+    _OnceSent(controller, stream, snapshot, context=_hook_context(stream), notes=notes)
+    return await controller._stream_assistant_response(**stream)
 
 
 def saved_rows(provider_messages: Sequence[Mapping[str, Any]]) -> tuple[dict, ...]:
@@ -558,8 +538,6 @@ async def stream_action(
             once.use_up_choice()
             return _fail_unsent(controller, session_id, assistant_id, kept_copy)
         return _refused(controller, session_id, assistant_id, undo, exc)
-    finally:
-        once.settle()
 
 
 @dataclass(frozen=True, slots=True)
@@ -723,7 +701,7 @@ def _refused(
         except Exception:  # noqa: BLE001 -- fail it where it is
             pass
         return _fail_unsent(controller, session_id, assistant_id, undo.kept_copy)
-    _drop_notes(controller, undo.note_ids)
+    _drop_notes(controller, session_id, undo.note_ids)
     controller._set_run_state(ConsoleRunState.blocked(undo.copy), session_id=session_id)
     return ConsoleSubmitResult(
         False,
@@ -735,7 +713,7 @@ def _refused(
 
 
 def _is_whole(
-    controller: ConsoleChatController, root_id: str, reply_id: str = ""
+    controller: ConsoleChatController, root_id: str, reply_id: str
 ) -> bool:
     """Whether only the action's own rows hang there: a row added meanwhile (a
     generated image, a compaction's disclosure) would be deleted with them."""
@@ -747,14 +725,22 @@ def _is_whole(
         return True
 
 
-def _drop_notes(controller: ConsoleChatController, note_ids: tuple[str, ...]) -> None:
-    """Remove the skipped-skill notes of an action that was not sent."""
+def _drop_notes(
+    controller: ConsoleChatController, session_id: str, note_ids: tuple[str, ...]
+) -> None:
+    """Remove the skipped-skill notes of an action that was not sent.
+
+    A note that a row added meanwhile hangs off stays, and so does that row in
+    view.
+    """
     from loguru import logger
 
     for note_id in reversed(note_ids):  # each note hangs off the one before
         try:
-            if not _is_whole(controller, note_id):
-                return  # a row added meanwhile hangs off it
+            *_, last_id = controller.store.subtree_message_ids(note_id)
+            if last_id != note_id:
+                controller.store.set_active_leaf(session_id, last_id)
+                return
             controller.store.delete_message(note_id)
         except Exception as error:  # noqa: BLE001 -- the note stays off the branch
             logger.bind(error_type=type(error).__name__).warning("action_note_kept")

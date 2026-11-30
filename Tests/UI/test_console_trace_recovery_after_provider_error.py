@@ -2118,6 +2118,50 @@ async def test_the_last_hook_row_tells_what_the_last_request_did_with_the_contex
                 _assert_traced_as_sent(app, every_request=False)
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+@pytest.mark.parametrize("later_captured", [True, False])
+async def test_a_retry_of_an_earlier_reply_names_its_message_in_its_hook_row(
+    tmp_path, monkeypatch, later_captured
+):
+    """A row cannot be put into the earlier turn, so it stands at the end of
+    the chat and says whose Retry sent the context, whatever the later turn's
+    own row says. The name is bounded and literal."""
+    from Tests.Chat.test_console_hook_context_trace_capture import (
+        HOOK_CONTEXT,
+        NOTICE,
+    )
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, replies=replies
+    ) as app:
+        _hooks(app)
+        earlier = "[b]Say\nwhy[/b] " + "x" * 80
+        replies.append(_unauthorized())
+        await app.controller.submit_draft(earlier, session_id=app.session.id)
+        failed = _last(app, "assistant")
+        _one_time_capture(app, later_captured)
+        await _send_text(app, "And then?")
+        own = [NOTICE if later_captured else HOOK_CONTEXT]
+        assert _hook_rows_of_turn(app) == own
+        _one_time_capture(app, False)
+
+        assert (await app.controller.retry_message(failed.id)).accepted
+
+        name = "[b]Say why[/b] " + "x" * 44 + "…"
+        label = f'Hook context sent with the retry of "{name}":'
+        assert _hook_rows_of_turn(app) == [*own, f"{label}\n{HOOK_CONTEXT}"]
+        assert HOOK_CONTEXT in json.dumps(app.wire())
+        # A row of the last turn itself is not named.
+        replies.append(_unauthorized())
+        _one_time_capture(app, False)
+        await app.controller.submit_draft("Finally?", session_id=app.session.id)
+        _one_time_capture(app, False)
+        assert (await app.controller.retry_message(_last(app, "assistant").id)).accepted
+        assert _hook_rows_of_turn(app) == [HOOK_CONTEXT]
+
+
 def _system_rows(app):
     return [
         row.content
@@ -2251,8 +2295,8 @@ async def test_a_row_added_while_a_refused_replay_prepares_stays(
         controller, session = app.controller, app.session.id
         _hooks(app)
         await _send_text(app, "Hello")
-        _one_time_capture(app, False)
         if how == "retry":
+            _one_time_capture(app, False)
             replies.append(_unauthorized())
         await controller.submit_draft("And now?", session_id=session)
         added = []
@@ -2291,11 +2335,17 @@ async def test_a_row_added_while_a_refused_replay_prepares_stays(
                 (row.persisted_message_id,),
             ).fetchone()
         assert tuple(saved) == ("An added row.", 0)
-        # An action that did not go out shows the branch it left.
+        # A kept Regenerate that stops shows the earlier reply again.
         on_branch = row_id in app.store.active_path_message_ids(session)
-        assert on_branch is (how in ("retry", "continue"))
+        assert on_branch is ((how, below) != ("regenerate", "reply"))
         # A Retry's note is shown once it is sent.
         assert how != "retry" or "Skill fixture was skipped." not in _system_rows(app)
+        if below == "note":
+            app.reservation_errors.clear()
+            await _send_text(app, "And then?")
+            assert app.reservation_errors == []
+            _assert_traced_as_sent(app, every_request=False)
+            assert row_id in app.store.active_path_message_ids(session)
 
 
 @pytest.mark.asyncio
@@ -2406,6 +2456,7 @@ async def test_a_retry_below_which_the_turn_was_answered_is_refused(
         replies.append(_unauthorized())
         await app.controller.continue_from_message(failed.id)
         assert _last(app, "assistant").id != failed.id
+        app.store.update_message_content(_last(app, "assistant").id, "Half an ans")
         calls = _calls(app)
 
         replies.append(_unauthorized())

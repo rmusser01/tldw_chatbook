@@ -209,10 +209,10 @@ async def stream_retry(
     recovering = trace_source_messages is None
     try:
         before = controller.store.get_message(assistant_id)
-        rows = controller.store.messages_for_session(session_id)
+        path = controller.store.active_path_message_ids(session_id)
     except KeyError:
         return controller._session_closed_result(session_id=session_id)
-    if all(row.id != assistant_id for row in rows):
+    if assistant_id not in path:
         # The branch was switched while the Retry prepared.
         from tldw_chatbook.Chat.console_turn_resend import TURN_CHANGED_COPY
 
@@ -308,8 +308,6 @@ async def stream_retry(
         if recovering:
             raise  # its delivery is unknown: the card stays
         return fail_stopped()
-    finally:
-        once.settle()
 
 
 __all__ = ["freeze_retry_capture", "stream_retry"]

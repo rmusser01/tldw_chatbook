@@ -1041,12 +1041,10 @@ def test_which_rows_a_retry_may_remove():
     assert _removes([_TURN, ("turn", "gone")], leaf="gone")[0]
 
 
-async def test_a_run_that_ends_at_once_still_settles_what_its_request_began(
-    monkeypatch,
-):
-    """The provider's thread reports the request, and the run ends before the
-    loop has got to it: the choice is used up and the note and the hook's row
-    are added, once. A row whose reply is not saved yet waits for it."""
+async def test_what_a_request_begins_is_done_once(monkeypatch):
+    """Each provider call of a run (a tool loop's too) reports itself on its
+    own thread; the choice, the note and the hook's row follow on the loop,
+    for the first one."""
     from types import SimpleNamespace
 
     from tldw_chatbook.Chat import console_action_capture as capture
@@ -1057,21 +1055,16 @@ async def test_a_run_that_ends_at_once_still_settles_what_its_request_began(
         capture, "_use_up_next_send_choice", lambda *args: did.append(args[-1])
     )
 
-    def append(_session, *, role, content, metadata=None):
-        did.append((role.value, content))
-        return SimpleNamespace(id=content)
+    def append(_session, *, role, content, metadata=None, persist=False):
+        did.append((role.value, content, persist))
 
     reply = SimpleNamespace(
-        id="reply",
-        role=ConsoleMessageRole.ASSISTANT,
-        metadata=None,
-        persisted_message_id=None,
+        id="reply", role=ConsoleMessageRole.ASSISTANT, metadata=None
     )
     store = SimpleNamespace(
         append_message=append,
         messages_for_session=lambda _session: [reply],
-        get_message=lambda _id: reply,
-        persist_message_if_needed=lambda row_id: did.append(("saved", row_id)),
+        persistence=object(),
     )
     signals = SimpleNamespace(provider_dispatch_callback=None)
     stream = {
@@ -1079,33 +1072,30 @@ async def test_a_run_that_ends_at_once_still_settles_what_its_request_began(
         "assistant_message_id": "reply",
         "stream_signals": signals,
     }
-    once = capture._OnceSent(
+    capture._OnceSent(
         SimpleNamespace(store=store),
         stream,
         "choice",
         context=capture.HookContextRow(role="user", content="context"),
         notes=("note",),
     )
-    once.settle()
-    assert did == []
-
-    signals.provider_dispatch_callback()
-    signals.provider_dispatch_callback()
-    assert did == []
+    await asyncio.to_thread(signals.provider_dispatch_callback)
+    await asyncio.to_thread(signals.provider_dispatch_callback)
     await asyncio.sleep(0)
-    shown = ["choice", ("system", "note"), ("system", "context")]
-    assert did == shown
-    once.settle()
-    assert did == [*shown, ("saved", "context")]
+    assert did == ["choice", ("system", "note", False), ("system", "context", True)]
 
+    # A retried message that was only an image, with a later turn.
     did.clear()
-    once = capture._OnceSent(SimpleNamespace(store=store), stream, "choice")
+    user = SimpleNamespace(role=ConsoleMessageRole.USER, metadata=None, id="")
+    later = SimpleNamespace(role=ConsoleMessageRole.USER, metadata=None, id="later")
+    user.content = ""
+    store.messages_for_session = lambda _session: [user, reply, later]
+    context = capture.HookContextRow(role="user", content="context")
+    capture._OnceSent(SimpleNamespace(store=store), stream, None, context=context)
     signals.provider_dispatch_callback()
-    once.settle()
-    assert did == ["choice"]
     await asyncio.sleep(0)
-    once.settle()
-    assert did == ["choice"]
+    label = 'Hook context sent with the retry of "an image":'
+    assert did[1:] == [("system", f"{label}\ncontext", True)]
 
 
 async def test_a_retry_whose_chat_closed_while_it_prepared_only_says_so():
