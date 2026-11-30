@@ -1469,7 +1469,6 @@ MINIMUM_FILES = 2988
 # TASK-32185 adds ten mounted Notes source-return cases. Pin the new census count.
 MINIMUM_FILES = 2998
 
-
 # 2026-10-26, TASK-34000.29 (polish-1b batch), appended at the tail, so no
 # existing entry changes shard:
 # - task 6: Tests/UI/test_library_note_editor_feedback_is_honest.py (four
@@ -1564,9 +1563,9 @@ MINIMUM_FILES = 2998
 #   its control is laid out: one production-CSS Library boot at 100x30 over a
 #   real ChaChaNotes database, about 12-20 s alone, w1b plugin), at the tail:
 #   2804 -> 2805.
-# - PR #3423 rebase 28 (2026-11-29): re-based onto dev 3b7af8cd64, whose
-#   census holds 2988 entries: 2988 + 39 = 3027.
-MINIMUM_FILES = 3027
+# - PR #3423 rebase 32 (2026-11-30): re-based onto dev a1e85a8fc9, whose
+#   census holds 2998 entries: 2998 + 39 = 3037.
+MINIMUM_FILES = 3037
 
 
 def read_census(path: Path) -> list[str]:
