@@ -269,15 +269,15 @@ transcript:
   message to the llama.cpp server is captured: its first call puts the system
   prompt back as the first message, and the trace records it there. The same
   holds when you switch a captured chat from a hosted provider to a llama.cpp
-  server. Only a message's first call can do this; a retry, a fallback or a
-  tool call cannot.
+  server. Only a message's first call, or the first call of its **Retry**, can
+  do this; an automatic retry, a fallback or a tool call cannot.
 - Switching a captured chat from a llama.cpp server to a hosted provider is
   captured too, with or without project instructions (AGENTS.md): the
   message's first call drops the system prompt from the message list, since
   the hosted provider takes it separately, and the trace records the
   removal. Earlier calls keep the system prompt as they sent it, and
   switching back to llama.cpp puts it back, as above. Here too only a
-  message's first call can do this.
+  message's first call, or the first call of its **Retry**, can do this.
 - **Edit & resend**, **Regenerate** and **Continue** are captured as calls of
   their turn, with or without project instructions (AGENTS.md) and with prompt
   mix-ins, on the agent path and on the plain provider path. The action's call
@@ -316,25 +316,60 @@ transcript:
   be saved, your next message after a Regenerate or Continue is captured as
   usual; after an Edit & resend it may stop at **Trace capture could not
   start**, and **Send without capture** sends it. **Resend** of a broken turn
-  that starts again from your message is captured the same way. An action that
+  that starts again from your message is captured the same way, also when the
+  turn's last request may have been answered (you discarded it after a crash, or
+  stopped it). An action that
   follows the chat's Capture setting, captured or not, uses up the one-time
   **Next send** choice as a send does.
-- Some actions still send with capture off, whatever the Capture setting:
-  Edit & resend, Regenerate and Resend in a chat with a pinned response
-  prefill (they send the prefill; a plain Continue sends none and is
-  captured), any action in a chat whose provider replays its own reasoning
-  checkpoints (Kimi), and Continue of a message that has later messages
-  after it (its reply is added at the end of the chat; with project
-  instructions your next message then stops at **Trace capture could not
-  start**, as before, TASK-42586). These leave a one-time **Next send**
-  choice of Capture on for your next send. In a
-  temporary chat with Capture On, an action that would be captured asks you
-  to save the chat or turn Capture off first.
-- **Retry** of a failed reply also still sends with capture off. With project
-  instructions (AGENTS.md), your next message after a Retry of a failed reply
-  may stop at **Trace capture could not start**; after a Retry of a reply that
-  a captured Continue left failed it stops there with or without them.
-  **Send without capture** sends it. A captured Retry is planned in TASK-42555.
+- Some actions still send with capture off, whatever the Capture setting: Edit
+  & resend, Regenerate and a Resend that starts again from your message in a
+  chat with a pinned response prefill (they send the prefill; a plain Continue
+  sends none and is captured), any of these and Continue in a chat whose
+  provider replays its own reasoning checkpoints (Kimi), and Continue of a
+  message that has later messages after it (its reply is added at the end of
+  the chat; with project instructions your next message then stops at **Trace
+  capture could not start**, as before, TASK-42586). These leave a one-time
+  **Next send** choice of Capture on for your next send. In a temporary chat
+  with Capture On, an action that would be captured asks you to save the chat
+  or turn Capture off first.
+- **Retry** of a failed reply, **Retry anyway**, and a **Retry response** that
+  rebuilds its request, are captured as a new run of their turn. So is a
+  **Resend** of a reply that failed since you opened the chat, which retries
+  it in place; any other Resend starts again from your message, as described
+  above. The Retry's call records the turn again from your message, so the
+  turn lists the failed or interrupted calls, which keep their requests, and
+  the Retry. Rows only the failed run recorded, such as its tool calls, are
+  replaced, and so are rows of a turn that is no longer on the branch you see.
+  Pressing **Retry anyway** closes the interrupted call as delivery unknown.
+  Regenerate and Continue of the retried reply, and your next messages, are
+  captured as usual. A Retry follows the chat's Capture setting and uses up
+  the one-time **Next send** choice, as a send does. If Chatbook closed or
+  crashed while a Retry was out, or you stopped it, press **Retry** or
+  **Resend** again; a new message instead may stop at **Trace capture could
+  not start** with project instructions or prompt mix-ins, as after a stopped
+  send (**Send without capture** sends it). In a character chat a captured
+  Retry, as a captured send, does not carry the instruction that asks for an
+  `Emote:` line.
+- A Retry that the trace cannot record is not sent: "Not sent: trace capture
+  could not start. Choose Capture off for the next send, or turn Capture off
+  for this chat." The failed reply keeps its text and its Retry, and a
+  recovery card stays (a **Retry response** card may come back as **Retry
+  anyway**, although nothing was sent). That holds for a failed reply with
+  later messages after it (yours, or an answered reply, such as a Continue of
+  it or a generated image) or with no message of yours before it, in a chat
+  with a pinned response prefill (a **Retry response** that still holds its
+  request is sent), when a plugin's hook adds its own input to the request (a
+  run hook's context is withheld instead; see [Run
+  hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points)),
+  when the Retry would replace more than 256 recorded trace rows (those of
+  history that Compact now or another branch changed count too), and in a chat
+  whose provider replays its own reasoning checkpoints (Kimi) unless the
+  Retry's request is exactly the failed one's. (A Resend that starts again
+  from your message is sent with capture off with a pinned prefill or in a
+  Kimi chat.) In a temporary chat with Capture On, a Retry asks you to save
+  the chat or turn Capture off first. If the trace refuses a later call of the
+  Retry's run, after a tool, the reply stops with "Trace capture could not be
+  saved, so this reply stopped." and keeps its Retry.
 - **Impersonate** sends with capture off, so the trace has no call for it. A
   citation repair ("Citations repaired") is sent with capture off too; the
   reply it repairs keeps its own trace call. Your next send in the chat is

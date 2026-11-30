@@ -470,8 +470,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 7,
-      "diagnostic_digest": "6f4d270492caf7711126",
+      "call_count": 8,
+      "diagnostic_digest": "7aa6c54394ccf5dec943",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_action_capture.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
@@ -789,6 +789,13 @@
       "diagnostic_digest": "7bd6e145eefcb4046c7f",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_received_dispatch.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
+      "call_count": 2,
+      "diagnostic_digest": "f1c22fc8079f45666d68",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_retry_capture.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {

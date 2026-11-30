@@ -289,6 +289,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceTransformKind,
     admit_message_provenance,
     compaction_transform_provenance,
+    mark_redispatch,
     current_turn_source_revision_id as current_turn_source_revision_id,  # noqa: PLC0414 - retained live trace patch seam
     frozen_policy_from_provenance,
 )
@@ -13252,7 +13253,7 @@ class ConsoleChatController:
                     ),
                     capture_mode_override=effective_capture_mode,
                     trace_request=(
-                        continuation.trace_request
+                        mark_redispatch(continuation.trace_request)
                         if effective_capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON
                         else None
                     ),
@@ -13794,6 +13795,7 @@ class ConsoleChatController:
             claim_offered_action,
             rebuild_refusal,
         )
+        from .console_retry_capture import freeze_retry_capture, stream_retry
 
         # TASK-34100.5 review (F13): claim only what the presented card offers.
         claimed, refusal = claim_offered_action(self.store, session_id, recovery, action_id)
@@ -13840,6 +13842,11 @@ class ConsoleChatController:
                 raise _DispatchRecoveryRefusal(
                     "Dispatch recovery checkpoint is unavailable."
                 )
+            capture, refusal = freeze_retry_capture(
+                self, session_id, claimed.assistant_message_id
+            )
+            if refusal:
+                raise _DispatchRecoveryRefusal(refusal)  # TASK-33621.171
             authority = context.authority
             retry_attempt_id = authority.attempt_id
             started = self.store.transition_dispatch_recovery_for_retry(
@@ -13865,7 +13872,9 @@ class ConsoleChatController:
                     context.resolution,
                 )
             with manual_work_scope():
-                result = await self._stream_assistant_response(
+                result = await stream_retry(
+                    self,
+                    capture=capture,
                     route=ConsoleRequestRoute.RETRY,
                     resolution=context.resolution,
                     provider_messages=context.provider_messages,
@@ -13899,7 +13908,10 @@ class ConsoleChatController:
             )
             return ConsoleSubmitResult(False, False, str(exc))
         except Exception:
-            visible_copy = "Response recovery failed. Try again or discard."
+            visible_copy = self._preflight_block_copies.get(
+                claimed.assistant_message_id,
+                "Response recovery failed. Try again or discard.",
+            )
             if self._retry_checkpoint_cas_completed(
                 session_id,
                 claimed,
@@ -18272,6 +18284,14 @@ class ConsoleChatController:
         )
         if thinking_block is not None:
             return thinking_block
+        from .console_retry_capture import freeze_retry_capture, stream_retry
+
+        prefill = self._pinned_prefill_for_session(session_id)
+        capture, refusal = freeze_retry_capture(
+            self, session_id, message_id, prefill=prefill, hook_rows=hook_rows
+        )
+        if refusal:
+            return self._block(session_id, refusal)  # TASK-42555
 
         provider_messages = self._provider_messages_for_session(
             session_id,
@@ -18282,6 +18302,7 @@ class ConsoleChatController:
         mixin_anchor_id = self._ensure_user_continuation_instruction(
             provider_messages, attempt_id=turn_context.library_authority.attempt_id
         )
+        trace_source = saved_rows(provider_messages)
         (
             provider_messages,
             refuse,
@@ -18291,12 +18312,6 @@ class ConsoleChatController:
         ) = await self._apply_skill_substitution(provider_messages, turn_context)
         if refuse is not None:
             return self._block(session_id, refuse)
-        for note in skill_notes:
-            # An embedded skipped-skill note is never an abort: append the
-            # same system-row copy `_block` would, then let the turn proceed.
-            self.store.append_message(
-                session_id, role=ConsoleMessageRole.SYSTEM, content=note
-            )
         provider_messages = await self._apply_chat_dictionaries(
             provider_messages, session_id, turn_context
         )
@@ -18311,8 +18326,11 @@ class ConsoleChatController:
             turn_skill_bindings=skill_bindings,
         ):
             return refusal  # TASK-33621.4: no new attempt to fail
-        prefill = self._pinned_prefill_for_session(session_id)
-        return await self._stream_assistant_response(
+        return await stream_retry(
+            self,
+            capture=capture,
+            trace_source_messages=trace_source,
+            notes=skill_notes,  # shown once it is sent, never an abort
             route=ConsoleRequestRoute.RETRY,
             mixin_anchor_id=mixin_anchor_id,
             resolution=resolution,
@@ -18544,6 +18562,7 @@ class ConsoleChatController:
             earlier=earlier,
             previous_leaf_id=leaf,
             note_ids=notes,
+            redispatch=resend,
             route=ConsoleRequestRoute.CONTINUE,
             mixin_observation_revision=mixin_current.revision if mixin_current is not None else None,
             mixin_anchor_id=mixin_anchor_id,

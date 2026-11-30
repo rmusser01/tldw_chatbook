@@ -5,12 +5,13 @@ with no turn preparation, so they sent with Capture Off, and the next captured
 send in a chat with project instructions was refused. Each action now freezes
 the Capture-On request a normal send of its route builds: the chat's effective
 capture policy, the saved rows it read before any per-send transform, and its
-prompt mix-ins composed into the request. Retry is TASK-42555's and is not
-routed here.
+prompt mix-ins composed into the request. Retry does the same in
+:mod:`console_retry_capture` (TASK-42555), with the helpers here.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
@@ -20,6 +21,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
     ConsoleTraceCaptureMode,
     TraceProvenancePersistenceError,
+    mark_redispatch,
 )
 
 if TYPE_CHECKING:
@@ -50,6 +52,150 @@ ACTION_NOT_SENT_COPY = (
 EDIT_NOT_SENT_COPY = ACTION_NOT_SENT_COPY + " Your edit was not kept."
 #: The reply path's own copy when the mix-ins cannot be composed.
 MIXIN_UNAVAILABLE_COPY = "Mix-in attempt could not be saved; response was not sent."
+
+
+class HookContextRow(dict):
+    """The request row of a UserPromptSubmit hook's context in a replayed turn.
+
+    A request dispatched with Capture On leaves it out, as a new send does
+    (TASK-33620.1.18.1.6; owner decision 2026-11-29).
+    """
+
+
+def _hook_context(stream: Mapping[str, Any]) -> HookContextRow | None:
+    return next(
+        (row for row in stream["provider_messages"] if isinstance(row, HookContextRow)),
+        None,
+    )
+
+
+def _withhold_hook_context(stream: dict[str, Any]) -> HookContextRow | None:
+    """Take the hook's context row out of a captured request, and return it."""
+    context = _hook_context(stream)
+    if context is not None:
+        stream["provider_messages"] = [
+            row for row in stream["provider_messages"] if row is not context
+        ]
+    return context
+
+
+class _OnceSent:
+    """What a replay does once its request goes out, and only then.
+
+    It uses up the one-time next-send choice its capture mode honoured, adds
+    its skipped-skill notes and shows what became of a hook's context. The
+    gateway reports the request on the thread that enters the provider; the
+    chat changes on the loop. A replay that stops before that has changed
+    nothing, so there is nothing to take back.
+    """
+
+    def __init__(
+        self,
+        controller: ConsoleChatController,
+        stream: dict[str, Any],
+        snapshot: Any,
+        *,
+        context: HookContextRow | None = None,
+        withheld: bool = False,
+        notes: Sequence[str] = (),
+    ) -> None:
+        self._controller = controller
+        self._session_id = stream["turn_context"].session_id
+        self._assistant_id = stream["assistant_message_id"]
+        self._snapshot = snapshot
+        self._context, self._withheld, self._notes = context, withheld, notes
+        self._loop = asyncio.get_running_loop()
+        self._acted = self._used_up = False
+        signals = stream.get("stream_signals") or controller._new_run_stream_signals()
+        signals.provider_dispatch_callback = self._report
+        stream["stream_signals"] = signals
+
+    def _report(self) -> None:
+        self._loop.call_soon_threadsafe(self._act)
+
+    def use_up_choice(self) -> None:
+        """Use up the one-time choice of a request that may have gone out."""
+        if not self._used_up:
+            self._used_up = True
+            _use_up_next_send_choice(
+                self._controller, self._session_id, self._snapshot
+            )
+
+    def _act(self) -> None:
+        if self._acted:
+            return
+        self._acted = True
+        self.use_up_choice()
+        try:
+            self._show_rows()
+        except Exception as error:  # noqa: BLE001 -- the run goes on
+            from loguru import logger
+
+            logger.bind(error_type=type(error).__name__).warning(
+                "action_hook_row_not_shown"
+            )
+
+    def _show_rows(self) -> None:
+        """Add the notes, and a hook row when the chat's last one would be false.
+
+        The last hook row since the turn's user row tells about the chat's last
+        request. A row cannot be put between saved ones, so that of a reply
+        with later turns stands at the end and names its message. The reply is
+        saved before its request goes out, so the row is saved at once.
+        """
+        from tldw_chatbook.Chat.console_chat_controller import (
+            HOOK_CONTEXT_WITHHELD_NOTICE,
+            MESSAGE_ORIGIN_HOOK,
+            MessageMetadata,
+        )
+        from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+
+        store = self._controller.store
+        for note in self._notes:
+            store.append_message(
+                self._session_id, role=ConsoleMessageRole.SYSTEM, content=note
+            )
+        if self._context is None:
+            return
+        text = HOOK_CONTEXT_WITHHELD_NOTICE if self._withheld else self._context["content"]
+        rows = store.messages_for_session(self._session_id)
+        reply = next(i for i, row in enumerate(rows) if row.id == self._assistant_id)
+        turn = next(
+            (i for i in range(reply, -1, -1) if rows[i].role is ConsoleMessageRole.USER),
+            0,
+        )
+        if any(row.role is ConsoleMessageRole.USER for row in rows[reply:]):
+            # Only a Retry sent with Capture Off; SYSTEM rows render literally.
+            words = " ".join(rows[turn].content.split()) or "an image"
+            named = words if len(words) <= 60 else words[:59].rstrip() + "…"
+            text = f'Hook context sent with the retry of "{named}":\n{text}'
+        elif text == next(
+            (
+                row.content
+                for row in reversed(rows[turn:])
+                if getattr(row.metadata, "origin", None) == MESSAGE_ORIGIN_HOOK
+            ),
+            None,
+        ):
+            return
+        store.append_message(
+            self._session_id,
+            role=ConsoleMessageRole.SYSTEM,
+            content=text,
+            persist=store.persistence is not None,
+            metadata=MessageMetadata(origin=MESSAGE_ORIGIN_HOOK),
+        )
+
+
+async def _stream_uncaptured(
+    controller: ConsoleChatController,
+    stream: dict[str, Any],
+    snapshot: Any,
+    notes: Sequence[str] = (),
+) -> ConsoleSubmitResult:
+    """Stream with Capture Off, where a hook's context is sent."""
+    _OnceSent(controller, stream, snapshot, context=_hook_context(stream), notes=notes)
+    return await controller._stream_assistant_response(**stream)
 
 
 def saved_rows(provider_messages: Sequence[Mapping[str, Any]]) -> tuple[dict, ...]:
@@ -218,6 +364,42 @@ def _trace_request(
     )
 
 
+def _freeze_request(
+    controller: ConsoleChatController,
+    snapshot: Any,
+    stream: Mapping[str, Any],
+    *,
+    user_id: str,
+    trace_source_messages: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], Any]:
+    """Compose the mix-ins and freeze the request; returns (rows, request).
+
+    The reply path composes the mix-ins too; composing them first freezes the
+    request with the body the provider receives.
+    """
+    from tldw_chatbook.Chat.console_prepared_request import (
+        compose_current_mixin_messages,
+    )
+
+    turn_context = stream["turn_context"]
+    provider_messages = compose_current_mixin_messages(
+        stream["provider_messages"],
+        turn_context.prompt_mixins,
+        user_message_id=stream.get("mixin_anchor_id") or user_id,
+        attempt_id=turn_context.library_authority.attempt_id,
+    )
+    return provider_messages, _trace_request(
+        controller,
+        snapshot,
+        route=stream["route"],
+        resolution=stream["resolution"],
+        turn_context=turn_context,
+        provider_messages=provider_messages,
+        trace_source_messages=tuple(trace_source_messages),
+        user_id=user_id,
+    )
+
+
 def _use_up_next_send_choice(
     controller: ConsoleChatController, session_id: str, snapshot: Any
 ) -> None:
@@ -260,6 +442,7 @@ async def stream_action(
     earlier: bool = False,
     previous_leaf_id: str | None = None,
     note_ids: tuple[str, ...] = (),
+    redispatch: bool = False,
     **stream: Any,
 ) -> ConsoleSubmitResult:
     """Stream an action's reply, traced under Capture On like a normal send.
@@ -271,6 +454,7 @@ async def stream_action(
         earlier: A Continue of a message with later rows after it.
         previous_leaf_id: The active leaf before the action added any row.
         note_ids: Transcript-only skipped-skill notes the action added.
+        redispatch: A Resend, which sends its turn again (TASK-33621.171).
         **stream: The action's ``_stream_assistant_response`` arguments.
 
     Returns:
@@ -280,67 +464,49 @@ async def stream_action(
         A mix-in composition failure is blocked with
         :data:`MIXIN_UNAVAILABLE_COPY`.
     """
-    from tldw_chatbook.Chat.console_prepared_request import (
-        compose_current_mixin_messages,
-    )
     from tldw_chatbook.Chat.console_prompt_mixin_models import (
         MixinSnapshotUnavailableError,
     )
     from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 
-    turn_context = stream["turn_context"]
-    session_id = turn_context.session_id
+    session_id = stream["turn_context"].session_id
     mode, snapshot = _capture_mode(controller, session_id)
     excepted = controller.store.session_is_ephemeral(session_id) or _keeps_capture_off(
         controller, session_id, stream["resolution"], stream.get("prefill"), earlier
     )
     if mode is ConsoleTraceCaptureMode.CAPTURE_OFF or excepted:
-        if mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
-            # The action follows the chat's capture mode, so it uses up a
-            # one-time choice as a normal send does.
-            _use_up_next_send_choice(controller, session_id, snapshot)
-        return await controller._stream_assistant_response(**stream)
+        # An action that follows the chat's capture mode uses up a one-time
+        # choice as a normal send does; an excepted one leaves it.
+        follows = mode is ConsoleTraceCaptureMode.CAPTURE_OFF
+        return await _stream_uncaptured(
+            controller, stream, snapshot if follows else None
+        )
     assistant_id = stream["assistant_message_id"]
     # An Edit & resend also created its edited message.
     root_id = user_id if stream["route"] is ConsoleRequestRoute.EDIT else assistant_id
     kept_copy = kept_reply_copy(stream["route"])
-    undo = _Undo(
+    undo = _turn_undo(
+        controller,
+        session_id,
+        user_id,
         root_id=root_id,
         previous_leaf_id=previous_leaf_id,
         note_ids=note_ids,
-        conversation_id=next(
-            (
-                row.persisted_conversation_id
-                for row in controller.store.sessions()
-                if row.id == session_id
-            ),
-            None,
-        ),
-        turn_id=controller.store.get_message(user_id).persisted_message_id,
-        calls_before=None,
         copy=EDIT_NOT_SENT_COPY if root_id == user_id else ACTION_NOT_SENT_COPY,
         kept_copy=kept_copy,
     )
-    undo = replace(undo, calls_before=_turn_calls(controller, undo))
     try:
-        # The reply path composes the mix-ins too; composing them first
-        # freezes the request with the body the provider receives.
-        provider_messages = compose_current_mixin_messages(
-            stream["provider_messages"],
-            turn_context.prompt_mixins,
-            user_message_id=stream.get("mixin_anchor_id") or user_id,
-            attempt_id=turn_context.library_authority.attempt_id,
-        )
-        request = _trace_request(
+        context = _withhold_hook_context(stream)
+        provider_messages, request = _freeze_request(
             controller,
             snapshot,
-            route=stream["route"],
-            resolution=stream["resolution"],
-            turn_context=turn_context,
-            provider_messages=provider_messages,
-            trace_source_messages=tuple(trace_source_messages),
+            stream,
             user_id=user_id,
+            trace_source_messages=trace_source_messages,
         )
+        if redispatch:
+            request = mark_redispatch(request)
+        once = _OnceSent(controller, stream, snapshot, context=context, withheld=True)
     except MixinSnapshotUnavailableError:
         # As the reply path refuses its own composition; nothing was sent, so
         # a one-time choice stays armed.
@@ -355,9 +521,9 @@ async def stream_action(
         logger.bind(error_type=type(exc).__name__).warning(
             "action_trace_request_failed"
         )
-        return _refused(controller, session_id, snapshot, assistant_id, undo)
+        return _refused(controller, session_id, assistant_id, undo)
     try:
-        result = await controller._stream_assistant_response(
+        return await controller._stream_assistant_response(
             **(stream | {"provider_messages": provider_messages}),
             capture_mode_override=mode,
             trace_request=request,
@@ -366,17 +532,12 @@ async def stream_action(
             propagate_trace_call_persistence_errors=True,
         )
     except TraceProvenancePersistenceError:
-        return _refused(controller, session_id, snapshot, assistant_id, undo)
+        return _refused(controller, session_id, assistant_id, undo)
     except TraceCallPersistenceError as exc:
         if _dispatch_may_have_started(exc):
-            _use_up_next_send_choice(controller, session_id, snapshot)
+            once.use_up_choice()
             return _fail_unsent(controller, session_id, assistant_id, kept_copy)
-        return _refused(controller, session_id, snapshot, assistant_id, undo, exc)
-    except BaseException:
-        _use_up_next_send_choice(controller, session_id, snapshot)
-        raise
-    _use_up_next_send_choice(controller, session_id, snapshot)
-    return result
+        return _refused(controller, session_id, assistant_id, undo, exc)
 
 
 @dataclass(frozen=True, slots=True)
@@ -392,6 +553,29 @@ class _Undo:
     calls_before: frozenset[str] | None
     copy: str
     kept_copy: str
+
+
+def _turn_undo(
+    controller: ConsoleChatController,
+    session_id: str,
+    user_id: str,
+    **fields: Any,
+) -> _Undo:
+    """Describe a refused dispatch of ``user_id``'s turn, as of now."""
+    undo = _Undo(
+        conversation_id=next(
+            (
+                row.persisted_conversation_id
+                for row in controller.store.sessions()
+                if row.id == session_id
+            ),
+            None,
+        ),
+        turn_id=controller.store.get_message(user_id).persisted_message_id,
+        calls_before=None,
+        **fields,
+    )
+    return replace(undo, calls_before=_turn_calls(controller, undo))
 
 
 #: The turn's calls, through the owner (``idx_console_trace_calls_owner_order``).
@@ -480,7 +664,6 @@ def _holds_nothing(controller: ConsoleChatController, message_id: str) -> bool:
 def _refused(
     controller: ConsoleChatController,
     session_id: str,
-    snapshot: Any,
     assistant_id: str,
     undo: _Undo,
     exc: Exception | None = None,
@@ -496,10 +679,12 @@ def _refused(
     )
 
     settled = _settle_refused_call(controller, undo, exc)
-    dispatched = _since(controller, undo, dispatched=True)
-    if not settled or dispatched or not _holds_nothing(controller, assistant_id):
-        if dispatched:  # a call of the turn reached the provider
-            _use_up_next_send_choice(controller, session_id, snapshot)
+    if (
+        not settled
+        or _since(controller, undo, dispatched=True)
+        or not _holds_nothing(controller, assistant_id)
+        or not _is_whole(controller, undo.root_id, assistant_id)
+    ):
         return _fail_unsent(controller, session_id, assistant_id, undo.kept_copy)
     try:
         # A pending reply cannot be deleted; it never streamed.
@@ -516,11 +701,7 @@ def _refused(
         except Exception:  # noqa: BLE001 -- fail it where it is
             pass
         return _fail_unsent(controller, session_id, assistant_id, undo.kept_copy)
-    for note_id in undo.note_ids[:1]:  # each note hangs off the one before
-        try:
-            controller.store.delete_message(note_id)
-        except Exception as error:  # noqa: BLE001 -- the note stays off the branch
-            logger.bind(error_type=type(error).__name__).warning("action_note_kept")
+    _drop_notes(controller, session_id, undo.note_ids)
     controller._set_run_state(ConsoleRunState.blocked(undo.copy), session_id=session_id)
     return ConsoleSubmitResult(
         False,
@@ -529,6 +710,40 @@ def _refused(
         session_id=session_id,
         terminal_status=ConsoleRunStatus.BLOCKED,
     )
+
+
+def _is_whole(
+    controller: ConsoleChatController, root_id: str, reply_id: str
+) -> bool:
+    """Whether only the action's own rows hang there: a row added meanwhile (a
+    generated image, a compaction's disclosure) would be deleted with them."""
+    try:
+        return {root_id, reply_id}.issuperset(
+            controller.store.subtree_message_ids(root_id)
+        )
+    except KeyError:
+        return True
+
+
+def _drop_notes(
+    controller: ConsoleChatController, session_id: str, note_ids: tuple[str, ...]
+) -> None:
+    """Remove the skipped-skill notes of an action that was not sent.
+
+    A note that a row added meanwhile hangs off stays, and so does that row in
+    view.
+    """
+    from loguru import logger
+
+    for note_id in reversed(note_ids):  # each note hangs off the one before
+        try:
+            *_, last_id = controller.store.subtree_message_ids(note_id)
+            if last_id != note_id:
+                controller.store.set_active_leaf(session_id, last_id)
+                return
+            controller.store.delete_message(note_id)
+        except Exception as error:  # noqa: BLE001 -- the note stays off the branch
+            logger.bind(error_type=type(error).__name__).warning("action_note_kept")
 
 
 def take_original_attempts(
@@ -591,8 +806,14 @@ def _fail_unsent(
     session_id: str,
     assistant_id: str,
     copy: str = TRACE_REFUSED_COPY,
+    *,
+    recovering: bool = False,
 ) -> ConsoleSubmitResult:
-    """Keep and fail the reply of an action the trace refused."""
+    """Keep and fail the reply of an action the trace refused.
+
+    ``recovering``: a recovery card owns the reply, so a failure that cannot
+    be saved is raised and the card comes back.
+    """
     from loguru import logger
 
     from tldw_chatbook.Chat.console_chat_controller import (
@@ -609,6 +830,8 @@ def _fail_unsent(
         if not any(row.id == session_id for row in controller.store.sessions()):
             return controller._session_closed_result(session_id=session_id)
     except Exception as error:  # noqa: BLE001
+        if recovering:
+            raise
         logger.bind(error_type=type(error).__name__).warning("action_reply_not_failed")
     try:
         controller._append_failure_system_row(session_id, copy)
@@ -618,7 +841,9 @@ def _fail_unsent(
         ConsoleRunState(ConsoleRunStatus.FAILED, copy),
         session_id=session_id,
     )
-    return ConsoleSubmitResult(True, False, copy)
+    return ConsoleSubmitResult(
+        True, False, copy, terminal_status=ConsoleRunStatus.FAILED
+    )
 
 
 __all__ = [

@@ -690,7 +690,9 @@ class FallbackRewriteWitness:
 
 
 #: A direct-path action call may carry its rewritten tail (TASK-42560).
-_WITNESS_ROUTES = frozenset({"agent_first", "fresh", "edit", "regenerate", "continue"})
+_WITNESS_ROUTES = frozenset(
+    {"agent_first", "fresh", "edit", "regenerate", "continue", "retry"}
+)
 
 
 def replacement_descriptor_count(

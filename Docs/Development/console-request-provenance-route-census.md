@@ -34,20 +34,19 @@ route does today, and `Tests/Chat/test_console_route_census_capture.py`
 drives each user action through the real controller to check it. A fresh
 send is traced; the test checks this on the agent and plain paths. Edit &
 resend, Regenerate and Continue are traced as calls of their turn (ADR-337
-amendment 2026-11-26, TASK-42560). Retry, Impersonate and citation repair
-carry no turn preparation or capture mode, so they dispatch Capture Off
-(Retry of a failed turn under Capture On is TASK-42555: the owner decided on
-2026-11-26 to trace it as a new run of the same turn, built after PR #3717).
+amendment 2026-11-26, TASK-42560), and Retry as a new run of it (amendment
+2026-11-29, TASK-42555). Impersonate and citation repair carry no turn
+preparation or capture mode, so they dispatch Capture Off.
 
 The census rows for the agent's first call, the tool loop, direct prefill and
 the llama fallback describe a fresh send; each takes the capture mode of the
 action it serves. On the agent path every action's provider call carries the
-agent-first or tool-loop route. An agent-path Edit & resend, Regenerate or
-Continue dispatches a traced agent-first call whose route descriptor names
-the action; an agent-path Retry dispatches an agent-first call with capture
-off. An action with a pinned prefill (direct prefill), or in a chat whose
-provider replays its own continuation checkpoints, still sends with capture
-off.
+agent-first or tool-loop route. An agent-path Edit & resend, Regenerate,
+Continue or Retry dispatches a traced agent-first call whose route descriptor
+names the action. An Edit & resend, Regenerate or Continue with a pinned
+prefill (direct prefill), or in a chat whose provider replays its own
+continuation checkpoints, still sends with capture off; a Retry the trace
+cannot record is refused instead.
 
 The explicitly excluded preparation owners are Console side chat, visual
 evaluation, and prompt improvement. Persona preview and character generation

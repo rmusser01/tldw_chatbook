@@ -11,14 +11,15 @@ This module admits that one shape only when the replacement rows are the
 current branch's exact saved history: each row's message is the direct parent
 of the next, the last row is the current user, and the oldest row hangs off a
 proven anchor (the last retained saved row, the active conversation memory's
-boundary, or the conversation root). It reads messages and memory records
-only; it writes nothing.
+boundary, or the conversation root). A run hook's SYSTEM row between two of
+them is not history (no request carries it) and is passed over. It reads
+messages and memory records only; it writes nothing.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 from tldw_chatbook.Chat.console_trace_final_values import (
@@ -45,18 +46,59 @@ def _conversation_id(
     return None if owner is None else owner.conversation_id
 
 
-def _message_rows(
+_PARENTS_SQL = """SELECT id, parent_message_id FROM messages
+ WHERE conversation_id = ? AND deleted = 0 AND id IN ({ids})"""
+_HOOK_PARENTS_SQL = (
+    _PARENTS_SQL
+    + """ AND role = 'system' AND CASE WHEN json_valid(metadata_json)
+  THEN json_extract(metadata_json, '$.origin') END = 'hook'"""
+)
+
+
+def history_parents(
     cursor: sqlite3.Cursor, conversation_id: str, message_ids: Sequence[str]
 ) -> dict[str, str | None] | None:
-    """Map each undeleted message to its parent, or None if any is missing."""
-    placeholders = ",".join("?" for _ in message_ids)
-    rows = cursor.execute(
-        "SELECT id, parent_message_id FROM messages "
-        f"WHERE conversation_id = ? AND deleted = 0 AND id IN ({placeholders})",
-        (conversation_id, *message_ids),
-    ).fetchall()
-    parents = {str(row[0]): row[1] for row in rows}
-    return parents if len(parents) == len(set(message_ids)) else None
+    """Map each undeleted message to its history parent.
+
+    That is its parent, or the first ancestor past the run hook's SYSTEM rows
+    above it: the context a prompt hook printed, the notice that it was
+    withheld, and "Send blocked by hook: ...". No request carries them
+    (ADR-337 amendment 2026-11-29).
+
+    Args:
+        cursor: Cursor in the caller-owned transaction.
+        conversation_id: The messages' conversation.
+        message_ids: The messages.
+
+    Returns:
+        The parents, or None if any message is missing.
+    """
+
+    def read(sql: str, ids: Iterable[str]) -> dict[str, str | None]:
+        ids = tuple(ids)
+        rows = cursor.execute(
+            sql.format(ids=",".join("?" for _ in ids)), (conversation_id, *ids)
+        ).fetchall()
+        return {str(row[0]): row[1] for row in rows}
+
+    parents = read(_PARENTS_SQL, message_ids)
+    if len(parents) != len(set(message_ids)):
+        return None
+    # Most parents are among the messages; the others may be hook rows, and
+    # each round finds the hook rows directly above the ones it has.
+    hooks: dict[str, str | None] = {}
+    above = set(parents.values()) - {None, *parents}
+    while above:
+        found = read(_HOOK_PARENTS_SQL, above)
+        hooks |= found
+        above = set(found.values()) - {None, *parents, *hooks}
+    for message_id, parent in parents.items():
+        passed = set()
+        while parent in hooks and parent not in passed:  # a cycle proves nothing
+            passed.add(parent)
+            parent = hooks[parent]
+        parents[message_id] = parent
+    return parents
 
 
 def _active_memory_boundary(
@@ -100,7 +142,7 @@ def _chain_messages(
     user = len(messages) - 1 - replies
     if messages[user] != current_turn_id:
         return None
-    parents = _message_rows(cursor, conversation_id, messages)
+    parents = history_parents(cursor, conversation_id, messages)
     if parents is not None and skipped_reply_id is not None:
         if (
             user < 1
@@ -310,7 +352,7 @@ def build_rewritten_tail_witness(
         # The run bore nothing and its user was a transform: the request
         # restores the user's saved source, and the new user hangs off the
         # run's failed, empty reply after it, which the request skips.
-        parents = _message_rows(cursor, conversation_id, (current_turn_id,))
+        parents = history_parents(cursor, conversation_id, (current_turn_id,))
         skipped_reply_id = None if parents is None else parents[current_turn_id]
         chain = (
             None
@@ -487,7 +529,7 @@ def validate_rewritten_tail(
         raise ValueError("rewritten_tail_unavailable")
     anchor = witness.anchor_message_id
     if anchor is not None and (
-        _message_rows(cursor, conversation_id, (anchor,)) is None
+        history_parents(cursor, conversation_id, (anchor,)) is None
         or (
             witness.memory_anchor
             and not _active_memory_boundary(cursor, conversation_id, anchor)

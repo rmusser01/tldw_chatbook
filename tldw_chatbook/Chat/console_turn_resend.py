@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
 RESEND_NOT_BROKEN_COPY = "Only the last broken turn can be resent."
 RESEND_OTHER_SESSION_COPY = "Open the original session before resending this message."
+TURN_CHANGED_COPY = "Turn changed before replay; try again."
 RESEND_COMPOSER_BUSY_COPY = (
     "Send or clear the composer draft before resending this message."
 )
@@ -95,7 +96,8 @@ async def resend_turn(
     it is retried in place; otherwise the empty reply and the rows after the
     user message are tombstoned and the turn re-runs from the user message.
     Hook review, required initialization/input and readiness run under the
-    normal submission owner before clearing. Skill refusal and the thinking
+    normal submission owner before clearing, and a retry in place that the
+    trace cannot record is refused before it. Skill refusal and the thinking
     preflight run in the Retry/Continue bodies after the clear: a refusal
     there leaves the turn still broken (Resend stays on offer) but the cleared
     rows stay cleared. In a temporary chat nothing is persisted, so a cleared
@@ -171,6 +173,19 @@ async def _resend_turn(
             return ConsoleSubmitResult(False, False, RESEND_NOT_BROKEN_COPY)
         in_place = reply is not None and reply.status == "failed"
         anchor_id = reply.id if in_place else message_id
+        if in_place:
+            from .console_retry_capture import freeze_retry_capture
+
+            # Before the rows after the reply go (TASK-42555).
+            _capture, refusal = freeze_retry_capture(
+                controller,
+                session_id,
+                reply.id,
+                prefill=controller._pinned_prefill_for_session(session_id),
+                hook_rows=hook_rows,
+            )
+            if refusal:
+                return controller._block(session_id, refusal)
         refusal = _delete_rows_after(store, session_id, anchor_id)
         if refusal:
             return ConsoleSubmitResult(False, False, refusal)
@@ -354,9 +369,11 @@ async def _replay_message(
                 if outcome is not None and outcome.blocked:
                     return refused(f"Blocked by hook: {outcome.reason}")
                 if outcome is not None and outcome.context:
+                    from .console_action_capture import HookContextRow
+
                     hook_rows = [
                         *hook_rows,
-                        {"role": "user", "content": outcome.context},
+                        HookContextRow(role="user", content=outcome.context),
                     ]
             reason = await controller.hook_admission_reason()
             if reason is not None:
@@ -371,6 +388,9 @@ async def _replay_message(
                     origin is ConsoleSubmissionOrigin.MANUAL
                     and controller.store.active_session_id != session_id
                 )
+                # The hooks ran: the user may have switched the branch.
+                or message_id
+                not in controller.store.active_path_message_ids(session_id)
                 or (
                     owner is not None
                     and (
@@ -379,7 +399,7 @@ async def _replay_message(
                     )
                 )
             ):
-                return refused("Turn changed before replay; try again.")
+                return refused(TURN_CHANGED_COPY)
             if refusal := controller._current_mixin_refusal(session_id, mixin_current):
                 return refusal
             return await operation(resolution, context, hook_rows, mixin_current)

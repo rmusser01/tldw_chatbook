@@ -7,9 +7,9 @@ payload, authority, permission, or a durable copy/fingerprint of message text.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
 
@@ -170,11 +170,9 @@ class ConsoleRequestRouteRecord:
 #: ``capture`` is what a Capture-On chat's call on the route does today
 #: (``Tests/Chat/test_console_route_census_capture.py`` drives each action).
 #: Edit & resend, Regenerate and Continue are traced as calls of their turn
-#: (ADR-337 amendment 2026-11-26, TASK-42560). Retry, Impersonate and citation
-#: repair carry no turn preparation or capture mode, so they dispatch Capture
-#: Off (TASK-42552). The owner decided on 2026-11-26 that Retry of a failed
-#: turn under Capture On will be traced as a new run of the same turn
-#: (TASK-42555, built after PR #3717).
+#: (ADR-337 amendment 2026-11-26, TASK-42560), and Retry as a new run of it
+#: (amendment 2026-11-29, TASK-42555). Impersonate and citation repair carry no
+#: turn preparation or capture mode, so they dispatch Capture Off (TASK-42552).
 #:
 #: The AGENT_FIRST, TOOL_LOOP, DIRECT_PREFILL and LLAMA_FALLBACK rows describe
 #: a fresh send; those routes take the capture mode of the action they serve.
@@ -202,7 +200,7 @@ CONSOLE_REQUEST_ROUTE_CENSUS = (
         "_retry_message_body",
         "route=ConsoleRequestRoute.RETRY,",
         "retry_requested",
-        ConsoleRouteCaptureDisposition.CAPTURE_OFF,
+        ConsoleRouteCaptureDisposition.CONVERSATION_TRACE,
     ),
     ConsoleRequestRouteRecord(
         ConsoleRequestRoute.CONTINUE,
@@ -506,9 +504,11 @@ class SavedRevisionTraceProvenance:
         SemanticRevisionRef(self.revision_id)
 
 
-#: Actions traced as their own calls (ADR-337 amendment 2026-11-26).
+#: Actions traced as their own calls (ADR-337 amendment 2026-11-26; Retry since
+#: the amendment of 2026-11-29).
 TRACED_ACTION_ROUTES = frozenset(
     {
+        ConsoleRequestRoute.RETRY,
         ConsoleRequestRoute.EDIT,
         ConsoleRequestRoute.REGENERATE,
         ConsoleRequestRoute.CONTINUE,
@@ -520,6 +520,16 @@ _ACTION_CARRIER_ROUTES = frozenset(
         ConsoleRequestRoute.AGENT_FIRST,
         ConsoleRequestRoute.TOOL_LOOP,
         ConsoleRequestRoute.LLAMA_FALLBACK,
+    }
+)
+
+
+#: First calls that may dispatch a turn again (TASK-33621.181).
+_REDISPATCH_ROUTES = frozenset(
+    {
+        ConsoleRequestRoute.FRESH,
+        ConsoleRequestRoute.AGENT_FIRST,
+        ConsoleRequestRoute.CONTINUE,
     }
 )
 
@@ -539,10 +549,20 @@ class RequestRouteTraceProvenance:
     # (ADR-337 amendment 2026-11-26, TASK-42560). A direct call's own route
     # names its action instead.
     action: ConsoleRequestRoute | None = field(default=None, repr=False)
+    # A first call that dispatches its turn again when the turn already holds
+    # a call (ADR-337 amendment 2026-11-29, TASK-33621.181): an accepted
+    # send's (the trace card's Retry), or a Resend's. Not part of the route's
+    # identity: a recovered reservation is compared with the request that made
+    # it, marked or not.
+    redispatch: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if type(self.route) is not ConsoleRequestRoute:
             raise ValueError("route must be a ConsoleRequestRoute")
+        if type(self.redispatch) is not bool or (
+            self.redispatch and self.route not in _REDISPATCH_ROUTES
+        ):
+            raise TraceProvenanceAlignmentError("redispatch does not match route")
         if self.action is not None and (
             self.action not in TRACED_ACTION_ROUTES
             or self.route not in _ACTION_CARRIER_ROUTES
@@ -586,6 +606,7 @@ def request_route_provenance(
     chain_id: str | None = None,
     parent_revision_id: str | None = None,
     action: ConsoleRequestRoute | None = None,
+    redispatch: bool = False,
 ) -> RequestRouteTraceProvenance:
     """Build the structural route descriptor from the closed route census."""
 
@@ -599,6 +620,7 @@ def request_route_provenance(
         chain_id=chain_id,
         parent_revision_id=parent_revision_id,
         action=action,
+        redispatch=redispatch,
     )
 
 
@@ -607,6 +629,60 @@ def route_action(record: RequestRouteTraceProvenance) -> ConsoleRequestRoute | N
     if record.route in TRACED_ACTION_ROUTES:
         return record.route
     return record.action
+
+
+def mark_redispatch(request: Any) -> Any:
+    """Mark a frozen Capture-On request as dispatching its turn again.
+
+    Every send's accepted request passes here on the UI loop: a trace card's
+    Retry, or a Retry response that still holds its request, dispatches it
+    again, and the reservation records that only when the turn already holds
+    a call. A route that cannot re-dispatch a turn (a direct prefill) keeps
+    its descriptor.
+
+    Args:
+        request: The frozen ``PreparedConsoleRequest``, or None.
+
+    Returns:
+        The same request with the mark on its route descriptor (None stays).
+    """
+    if request is None or request.provenance is None:
+        return request
+    return replace(
+        request,
+        provenance=replace(
+            request.provenance,
+            metadata=tuple(
+                replace(item, redispatch=True)
+                if type(item) is RequestRouteTraceProvenance
+                and item.route in _REDISPATCH_ROUTES
+                else item
+                for item in request.provenance.metadata
+            ),
+        ),
+    )
+
+
+def route_redispatches(record: RequestRouteTraceProvenance) -> bool:
+    """Whether a call dispatches its turn again in a new run (TASK-33621.181).
+
+    A marked first call does, and so does a Retry's own first call.
+    """
+    return record.redispatch or (
+        route_action(record) is ConsoleRequestRoute.RETRY
+        and record.route
+        in {ConsoleRequestRoute.RETRY, ConsoleRequestRoute.AGENT_FIRST}
+    )
+
+
+def carries_redispatch(
+    metadata: Iterable[object], route: ConsoleRequestRoute
+) -> bool:
+    """Whether a run's call on ``route`` carries its request's redispatch mark."""
+    return route is ConsoleRequestRoute.AGENT_FIRST and any(
+        type(item) is RequestRouteTraceProvenance and item.redispatch
+        for item in metadata
+    )
 
 
 def stream_fallback_route_provenance(

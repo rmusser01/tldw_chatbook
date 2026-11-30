@@ -958,16 +958,19 @@ restrictions, never permissions.
   you choose **Send without capture**, it goes out without the hook's context,
   and the row still says so. A temporary chat's "Trace capture needs a saved
   chat" stop comes before the hook runs: **Send without capture** there runs
-  the hook with capture off and sends its context. The message actions
-  **Retry** and **Resend** of a failed reply, and
-  **Continue** from an earlier message, run the hook again and always send
-  with capture off, so their requests carry its context. **Continue** of the
-  latest reply, **Regenerate**, **Edit & resend**, and a **Resend** that starts
-  again from your message, follow the Capture setting. While Capture is On, and
-  the hook prints context, they currently stop with "Not sent: trace capture
-  could not start" (Regenerate and Edit & resend from the chat's second message
-  on); turn Capture off for that action. (Trace capture cannot yet record a
-  turn that carries hook context; that support is planned.)
+  the hook with capture off and sends its context.
+  The message actions **Retry**, **Resend** and **Continue** run the hook again
+  and follow the Capture setting in the same way: while Capture is On the
+  action is sent and captured without the hook's context, and with Capture Off
+  its request carries it. The chat's last hook-origin row says which: the one
+  your message already has, or a new one when that row would no longer be true
+  or **Resend** cleared it. A **Retry** of an earlier reply, with later messages
+  below it, adds its row at the end of the chat and names your message there:
+  `Hook context sent with the retry of "...":`. (**Continue** from an earlier
+  message always sends with capture off, so its request carries the context.)
+  **Regenerate**, **Edit & resend**, **Retry anyway** and **Retry response** do
+  not run the hook. (Trace capture cannot yet record a turn that carries hook
+  context; that support is planned.)
   After consent succeeds, execution failures for this event **fail open**:
   a broken hook logs a warning and the send proceeds. Missing or changed consent
   is a separate refusal and always keeps the Send blocked. If the hook

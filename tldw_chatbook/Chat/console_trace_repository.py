@@ -3433,6 +3433,23 @@ class ConsoleTraceRepository:
         ).fetchall()
         return self._call(rows[0]) if len(rows) == 1 else None
 
+    #: A call before its turn's re-dispatch record is superseded.
+    UNRESOLVED_CALL_SQL = """SELECT 1 FROM console_trace_calls AS call
+                WHERE owner_id = ? AND turn_id = ? AND state IN (?, ?, ?, ?)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM console_trace_child_segments AS link
+                     WHERE link.segment_id = call.segment_id)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM console_trace_events AS sent
+                      JOIN console_trace_events AS again
+                        ON again.segment_id = sent.segment_id
+                       AND again.sequence > sent.sequence
+                     WHERE sent.call_id = call.call_id
+                       AND sent.event_type = 'call_boundary'
+                       AND again.event_type = 'turn_boundary'
+                       AND again.turn_id = call.turn_id)
+                LIMIT 1"""
+
     def has_unresolved_call_for_turn(
         self,
         cursor: sqlite3.Cursor,
@@ -3449,17 +3466,14 @@ class ConsoleTraceRepository:
 
         Returns:
             Whether any of the owner's own calls for this turn remains
-            unresolved. A spawned child's calls never block it (TASK-41310).
+            unresolved. A spawned child's calls never block it (TASK-41310),
+            nor does a call from before the turn was recorded as dispatched
+            again (ADR-337 amendment 2026-11-29, TASK-33621.171).
         """
         # The existing owner-order index starts with (owner_id, turn_id).
         return (
             cursor.execute(
-                """SELECT 1 FROM console_trace_calls AS call
-                WHERE owner_id = ? AND turn_id = ? AND state IN (?, ?, ?, ?)
-                  AND NOT EXISTS (
-                    SELECT 1 FROM console_trace_child_segments AS link
-                     WHERE link.segment_id = call.segment_id)
-                LIMIT 1""",
+                self.UNRESOLVED_CALL_SQL,
                 (
                     owner_id,
                     turn_id,

@@ -483,6 +483,14 @@ async def _spawn_turn(
                 " FROM console_trace_child_segments"
             )
         ]
+        facts.redispatches = (
+            chat.get_connection()
+            .execute(
+                "SELECT COUNT(*) FROM console_trace_events"
+                " WHERE event_type = 'turn_boundary'"
+            )
+            .fetchone()[0]
+        )
         facts.omitted_nodes = (
             chat.get_connection()
             .execute(
@@ -550,6 +558,8 @@ async def test_child_request_after_native_spawn_reaches_provider(
     assert {call[1:3] for call in child} == {(owner_id, turn_id)}, why
     assert {call[3] for call in child} != {parent_run}, why
     assert [link[1:] for link in facts.links] == [(owner_id, turn_id, child[0][3])], why
+    # A child's first call does not dispatch its turn again (TASK-33621.181).
+    assert facts.redispatches == 0, why
 
 
 async def test_parent_surface_still_refuses_a_changed_history_beside_a_child(

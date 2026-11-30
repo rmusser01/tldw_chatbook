@@ -50,7 +50,8 @@ class _Branch:
             """
             CREATE TABLE messages(
                 id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,
-                parent_message_id TEXT, deleted INTEGER NOT NULL DEFAULT 0);
+                parent_message_id TEXT, deleted INTEGER NOT NULL DEFAULT 0,
+                role TEXT, metadata_json TEXT);
             CREATE TABLE console_conversation_memories(
                 id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,
                 boundary_message_id TEXT, active INTEGER NOT NULL DEFAULT 1);
@@ -325,6 +326,90 @@ def test_final_binding_rechecks_the_proof(branch, anchor, change):
     else:
         with pytest.raises(ValueError, match="^rewritten_tail_unavailable$"):
             recheck()
+
+
+def _hook_row(branch, parent, **columns):
+    """A saved run-hook row below ``parent``, as a prompt hook's notice is."""
+    row = {"role": "system", "metadata_json": '{"origin": "hook"}'} | columns
+    message_id = branch.message(parent)
+    branch.db.execute(
+        f"UPDATE messages SET {', '.join(f'{name} = ?' for name in row)} WHERE id = ?",
+        (*row.values(), message_id),
+    )
+    return message_id
+
+
+@pytest.mark.parametrize(
+    ("columns", "passed"),
+    [
+        ({}, True),
+        ({"metadata_json": '{"origin": "agent_wake"}'}, False),
+        ({"metadata_json": None}, False),
+        ({"metadata_json": "not json"}, False),
+        ({"role": "user"}, False),
+        ({"role": "assistant"}, False),
+        ({"deleted": 1}, False),
+        ({"conversation_id": "another"}, False),
+    ],
+    ids=[
+        "hook",
+        "wake",
+        "none",
+        "malformed",
+        "user",
+        "assistant",
+        "deleted",
+        "another_chat",
+    ],
+)
+@pytest.mark.parametrize("place", ["anchor", "chain"])
+def test_only_a_run_hooks_row_between_history_rows_is_passed_over(
+    branch, place, columns, passed
+):
+    """A prompt hook's SYSTEM row (its context, the notice that it was withheld,
+    or "Send blocked by hook: ...") hangs between the rows a request carries and is in no request:
+    the proof passes over one or several, at the anchor and in the chain, when
+    the witness is built and when it is bound (ADR-337 amendment 2026-11-29).
+    Any other row there refuses it, as before."""
+    parent, child = (
+        (branch.a1, branch.q2_edit) if place == "anchor" else (branch.a2_edit, branch.q3)
+    )
+    row = _hook_row(branch, _hook_row(branch, parent), **columns)
+    branch.db.execute(
+        "UPDATE messages SET parent_message_id = ? WHERE id = ?", (row, child)
+    )
+    retained = [branch.saved(branch.q1), branch.saved(branch.a1)]
+    incoming = _edited_tail(branch)
+
+    witness = branch.build(retained, incoming, branch.q3)
+
+    assert (witness is not None) is passed
+    if passed:
+        assert witness.anchor_message_id == branch.a1
+        validate_rewritten_tail(
+            branch.db.cursor(),
+            branch,
+            owner_id=OWNER,
+            witness=witness,
+            descriptors=tuple(incoming),
+            current_turn_id=branch.q3,
+        )
+
+
+def test_a_cycle_of_hook_rows_ends_the_walk(branch):
+    """A damaged tree refuses the proof instead of hanging the send."""
+    first = _hook_row(branch, branch.a1)
+    second = _hook_row(branch, first)
+    branch.db.execute(
+        "UPDATE messages SET parent_message_id = ? WHERE id = ?", (second, first)
+    )
+    branch.db.execute(
+        "UPDATE messages SET parent_message_id = ? WHERE id = ?",
+        (second, branch.q2_edit),
+    )
+    retained = [branch.saved(branch.q1), branch.saved(branch.a1)]
+
+    assert branch.build(retained, _edited_tail(branch), branch.q3) is None
 
 
 @pytest.mark.parametrize("field_name", ["completed_tool_turn", "rewritten_tail"])

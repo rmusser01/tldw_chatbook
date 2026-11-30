@@ -213,6 +213,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceProvenance,
     TraceProvenanceAlignmentError,
     TraceProvenanceSource,
+    carries_redispatch,
     request_route_provenance,
 )
 from tldw_chatbook.Chat.console_trace_models import new_opaque_id  # noqa: F401 - lazy request helper compatibility seam
@@ -3104,6 +3105,8 @@ class ConsoleAgentTraceRequestFactory:
                     chain_id=chain_id,
                     parent_revision_id=self._turn_revision_id() if child else None,
                     action=None if child else self._action(),
+                    redispatch=not child
+                    and carries_redispatch(provenance.metadata, route),
                 ),
             ),
             capture_policy=provenance.capture_policy,

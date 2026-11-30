@@ -563,6 +563,7 @@ def _markers(database):
     [
         "valid",
         "valid_fresh",
+        "valid_retry_route",
         "keeps_system_row",
         "not_a_slot",
         "tool_loop",
@@ -581,8 +582,8 @@ async def test_the_system_slot_is_dropped_only_by_a_new_turns_first_call(
 
     The first turn went to llama.cpp (the system prompt is its first
     message), so the surface leads with the rendered-system slot. The next
-    turn's first call, AGENT_FIRST or FRESH, with no leading system row,
-    drops it: its removal marker is written before the call's rows, and
+    turn's first call, AGENT_FIRST, FRESH or a Retry's own (amendment
+    2026-11-29), with no leading system row, drops it: its removal marker is written before the call's rows, and
     the trace keeps the call's request as sent. Every other shape keeps the
     existing rules, each pinned by its outcome: a request that still leads
     with a system row keeps the slot (the existing header-owned rule); a
@@ -703,6 +704,8 @@ async def test_the_system_slot_is_dropped_only_by_a_new_turns_first_call(
     turn = list(history)
     if scenario == "valid_fresh":
         route, actor_id, chain_id = ConsoleRequestRoute.FRESH, None, None
+    elif scenario == "valid_retry_route":
+        route, actor_id, chain_id = ConsoleRequestRoute.RETRY, None, None
     elif scenario == "keeps_system_row":
         turn = [system("Native tool protocol"), *history]
     elif scenario in {"tool_loop", "retry"}:

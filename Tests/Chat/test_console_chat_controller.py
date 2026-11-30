@@ -8506,30 +8506,29 @@ async def test_two_saved_turns_keep_history_references_through_production_trace(
                 assert retry_dispatches == [
                     (
                         ConsoleRequestRoute.AGENT_FIRST,
-                        ConsoleTraceCaptureMode.CAPTURE_OFF,
+                        ConsoleTraceCaptureMode.CAPTURE_ON,
                     ),
                     (
                         ConsoleRequestRoute.TOOL_LOOP,
-                        ConsoleTraceCaptureMode.CAPTURE_OFF,
+                        ConsoleTraceCaptureMode.CAPTURE_ON,
                     ),
                 ]
                 assert store.dispatch_recovery_for_session(session.id) is None
+                # TASK-33621.171: the Retry is traced, and the call it
+                # replaces is closed as delivery unknown.
                 with chat_db.transaction() as cursor:
-                    assert (
-                        factory.repository.get_call(cursor, committed.call_id)
-                        == committed
-                    )
-                    assert (
-                        tuple(
-                            cursor.execute(
-                                "SELECT (SELECT COUNT(*) FROM console_trace_calls), "
-                                "(SELECT COUNT(*) FROM console_trace_events), "
-                                "(SELECT COUNT(*) FROM console_trace_surface_nodes), "
-                                "(SELECT COUNT(*) FROM console_trace_request_headers)"
-                            ).fetchone()
-                        )
-                        == counts
-                    )
+                    closed = factory.repository.get_call(cursor, committed.call_id)
+                    assert closed.state is TraceCallState.DISPATCH_UNKNOWN
+                    assert closed.dispatch_started_at == committed.dispatch_started_at
+                    assert closed.response_started_at is None
+                    assert [
+                        row[0]
+                        for row in cursor.execute(
+                            "SELECT state FROM console_trace_calls "
+                            "WHERE turn_id = ? ORDER BY rowid",
+                            (committed.turn_id,),
+                        ).fetchall()
+                    ][-2:] == ["complete", "complete"]
                 assert reader.read_calls(first_user_id) == first_trace
             return
         if recovery_scenario is not None:

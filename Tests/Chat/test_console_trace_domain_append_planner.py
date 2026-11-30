@@ -27,7 +27,8 @@ actor chain in its provenance; that route is covered end to end by
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -526,6 +527,64 @@ def test_sends_outside_the_amendment_keep_the_existing_rules(
     assert _node_count(chat) == before
 
 
+@pytest.mark.parametrize(
+    "request_",
+    [
+        "unchanged",
+        "changed_message",
+        "changed_checkpoint",
+        "dropped_checkpoint",
+        "one_more_checkpoint",
+        "regenerate",
+    ],
+)
+def test_a_retry_of_an_unchanged_kimi_request_appends_nothing(
+    db, repository, request_
+) -> None:
+    """ADR-337 amendment 2026-11-29: a Retry whose request is exactly the
+    recorded one is admitted over provider continuations, which no re-record
+    can span, and appends nothing. A request that changed, and the same
+    request of any other action, are refused as before."""
+    chat, _ = _three_traced_turns(db, repository)
+    # Turn 3's send was the last one traced; its request is sent again.
+    chat.messages, chat.checkpoints = chat.messages[:5], chat.checkpoints[:2]
+    if request_ == "changed_message":
+        chat.messages[4] = (chat.messages[2][0], *chat.messages[4][1:])
+    if request_ == "changed_checkpoint":
+        chat.checkpoints[1] = (3, _checkpoint(2, "other reasoning"))
+    if request_ == "dropped_checkpoint":
+        chat.checkpoints = chat.checkpoints[:1]
+    if request_ == "one_more_checkpoint":
+        chat.checkpoints = [*chat.checkpoints, (3, _checkpoint(2, "one more"))]
+    service = ConsoleTraceService(repository)
+    before = _node_count(chat)
+    provenance, values = chat.request()
+    route = ConsoleRequestRoute(
+        "regenerate" if request_ == "regenerate" else "retry"
+    )
+    provenance = replace(provenance, metadata=(request_route_provenance(route),))
+    kwargs = {
+        "route_identity": route.value,
+        "action_user_index": 4,
+        "current_turn_id": chat.messages[4][2],
+        "current_policy_id": chat.policy.policy_id,
+        "retry": route is ConsoleRequestRoute.RETRY,
+    }
+
+    if request_ != "unchanged":
+        with pytest.raises(ValueError, match=REFUSED):
+            with db.transaction() as cursor:
+                _plan(service, cursor, chat, provenance, values, **kwargs)
+        assert _node_count(chat) == before
+        return
+    with db.transaction() as cursor:
+        admission, boundary = _plan(service, cursor, chat, provenance, values, **kwargs)
+        persisted = _persist(service, cursor, chat, admission, boundary)
+    assert admission.replacement_range is None
+    assert _node_count(chat) == before
+    assert _read_back(chat, persisted) == chat.sent()
+
+
 def test_a_completed_tool_turn_that_changed_nothing_appends_exactly(
     db, repository
 ) -> None:
@@ -691,3 +750,572 @@ def test_tool_loop_messages_keep_their_place_in_the_admitted_delta(
     # Warm, the delta names reply 2 as its first message; either way the
     # verified surface reads it back as message 3 of the request.
     assert boundary.provenance.tool_loop == (3,)
+
+
+# --- A Retry's ledger rules (TASK-42555, TASK-33621.171; ADR-337 2026-11-29) --
+
+
+from Tests.Chat.test_console_trace_action_calls import (  # noqa: E402,F401
+    _forge_call,
+    _kill,
+    ledger,
+    make_database,
+    make_gateway,
+)
+
+
+@pytest.mark.parametrize("shape", ["own_run", "later_turn", "two_links"])
+async def test_a_retry_replaces_only_its_own_turns_rows(
+    ledger,  # noqa: F811
+    monkeypatch,
+    shape,
+):
+    """A Retry re-records its turn over rows its own runs appended, in one
+    link. A later turn's rows, or a range over the link bound, refuse it
+    before the provider is asked; the same rows sent by a Regenerate, which
+    may remove later turns, are admitted."""
+    from tldw_chatbook.Chat import console_trace_service
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleRequestRoute
+
+    hello_id, hello = ledger.message("hello")
+    rows = [({"role": "user", "content": "hello"}, hello)]
+    await ledger.send(ConsoleRequestRoute.FRESH, rows)
+    reply_id, reply = ledger.message("partial", sender="assistant", parent=hello_id)
+    replied = [*rows, ({"role": "assistant", "content": "partial"}, reply)]
+    if shape == "later_turn":
+        later_id, later = ledger.message("later", parent=reply_id)
+        ledger.database.set_conversation_active_leaf(ledger.conversation, later_id)
+        replied.append(({"role": "user", "content": "later"}, later))
+        await ledger.send(ConsoleRequestRoute.FRESH, replied)
+    else:
+        replied.append(ledger.instruction())
+        await ledger.send(ConsoleRequestRoute.CONTINUE, replied)
+    if shape == "two_links":
+        monkeypatch.setattr(console_trace_service, "MAX_SURFACE_REPLACEMENT_SPAN", 2)
+    asked = len(ledger.asked)
+
+    if shape == "own_run":
+        assert await ledger.send(ConsoleRequestRoute.RETRY, rows) == ["answered"]
+        assert ledger.calls()[-1] == "retry"
+        return
+    with pytest.raises(TraceCallPersistenceError):
+        await ledger.send(ConsoleRequestRoute.RETRY, rows)
+    assert ledger.refusals == ["unsupported_surface_change"]
+    assert len(ledger.asked) == asked
+    assert await ledger.send(ConsoleRequestRoute.REGENERATE, rows) == ["answered"]
+
+
+#: A saved chat around the retried turn, whose saved active leaf is the later
+#: turn's reply: id -> (parent, role, how it stands).
+_CHAT = {
+    "u0": (None, "user", ""),
+    "a0": ("u0", "assistant", ""),
+    "turn": ("a0", "user", ""),
+    "failed": ("turn", "assistant", ""),
+    # on the leaf's branch, below the failed reply
+    "later": ("failed", "user", ""),
+    "later_reply": ("later", "assistant", ""),
+    # deleted, under the failed reply
+    "gone": ("failed", "user", "deleted"),
+    "gone_reply": ("gone", "assistant", "deleted"),
+    # another branch above the turn (an Edit & resend of it)
+    "edited": ("a0", "user", ""),
+    "edited_reply": ("edited", "assistant", ""),
+    "after_edit": ("edited_reply", "user", ""),
+    # below another reply of the turn
+    "other_reply": ("turn", "assistant", ""),
+    "under_other": ("other_reply", "user", ""),
+    # roots: a branch of the first message, and a row saved without its parent
+    "root_fork": (None, "user", "fork"),
+    "flat": (None, "user", ""),
+    # not provable
+    "orphan": ("missing", "user", ""),
+    "dead": ("a0", "assistant", "deleted"),
+    "under_dead": ("dead", "user", ""),
+    "loop": ("loop_reply", "user", ""),
+    "loop_reply": ("loop", "assistant", ""),
+}
+_OWN, _TURN = ("turn", "artifact"), ("turn", "turn")
+#: (turn of the call the row was appended under, the row), in surface order.
+#: The call: None when the row is inherited, "" when no call wrote it, "-" when
+#: no event did, "!" when another owner's call did. The row: a saved message
+#: (its revision), a transform of the user row, another artifact, or "unknown"
+#: (a revision the trace lost).
+_REMOVED = {
+    "the turn's own rows": ([_TURN, _OWN, ("turn", "failed")], True),
+    "history first": ([("u0", "u0"), ("after_edit", "a0"), _TURN, _OWN], True),
+    "its call wrote history": ([("turn", "u0"), ("turn", "a0"), _TURN], True),
+    "unprovable history": ([("wake", "artifact"), ("turn", "flat"), _TURN], True),
+    "inherited history": ([(None, "later"), (None, "flat"), _TURN], True),
+    "an inherited row": ([_TURN, (None, "artifact")], True),
+    # a turn off the branch
+    "a deleted turn": (
+        [_TURN, ("gone", "gone"), ("gone", "artifact"), ("gone", "gone_reply")],
+        True,
+    ),
+    "another branch": (
+        [
+            ("after_edit", "edited"),
+            ("after_edit", "edited_reply"),
+            ("after_edit", "artifact"),
+        ],
+        True,
+    ),
+    "a branch recorded again by the turn": ([_TURN, ("turn", "edited")], True),
+    "a branch recorded by no saved turn": ([_TURN, ("wake", "edited")], True),
+    "a deleted turn's transform first": (
+        [("gone", "prompt_mixins"), ("u0", "artifact"), _TURN],
+        True,
+    ),
+    "its user row recorded by a deleted turn": ([("gone", "turn"), _OWN], True),
+    "its reply recorded by a deleted turn": ([_TURN, ("gone", "failed")], True),
+    "below another reply": (
+        [_TURN, ("under_other", "other_reply"), ("under_other", "under_other")],
+        True,
+    ),
+    "another first message": ([_TURN, ("root_fork", "root_fork")], True),
+    # a turn on the branch, after the turn's own user row
+    "an earlier turn's call": ([_TURN, ("u0", "artifact")], False),
+    "an earlier message": ([_TURN, ("turn", "a0")], False),
+    "after a transformed user row": (
+        [("turn", "prompt_mixins"), ("u0", "artifact")],
+        False,
+    ),
+    "after an active request": ([("turn", "active_request"), ("turn", "a0")], False),
+    "a later turn's call": ([_TURN, ("later", "artifact")], False),
+    "a later message": ([_TURN, ("turn", "later")], False),
+    "a later reply": ([_TURN, ("gone", "later_reply")], False),
+    "its reply recorded by a later turn": ([_TURN, ("later", "failed")], False),
+    # wherever it sits
+    "a later turn's call first": ([("later", "artifact"), _TURN], False),
+    "a later message first": ([("turn", "later"), _TURN], False),
+    # nothing proves it
+    "a row saved without its parent": ([_TURN, ("turn", "flat")], False),
+    "a missing parent": ([_TURN, ("turn", "orphan")], False),
+    "below a deleted row": ([_TURN, ("turn", "under_dead")], False),
+    "a loop of parents": ([_TURN, ("turn", "loop")], False),
+    "another chat's message": ([_TURN, ("turn", "elsewhere")], False),
+    "a lost revision": ([_TURN, ("turn", "unknown")], False),
+    "no saved turn": ([_TURN, ("wake", "artifact")], False),
+    "no call": ([_TURN, ("", "artifact")], False),
+    "no event": ([_TURN, ("-", "artifact")], False),
+    "another owner's call": ([_TURN, ("!", "artifact")], False),
+    "a call of a turn saved as a reply": ([_TURN, ("failed", "artifact")], False),
+    "a user row saved as a reply": ([_TURN, ("turn", "failed as user")], False),
+}
+
+
+def _removes(removed, *, conversation="c", links=1, chat=_CHAT, leaf="later_reply"):
+    """Ask the rule about ``removed``; also count its saved-message reads."""
+    import sqlite3
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_trace_redispatch import removes_only_its_turn
+
+    database = sqlite3.connect(":memory:")
+    database.executescript(
+        "CREATE TABLE conversations (id, active_leaf_message_id);"
+        "CREATE TABLE messages (id, conversation_id, parent_message_id, role, "
+        "deleted, metadata_json);"
+        "CREATE TABLE console_trace_events (segment_id, sequence, event_type, "
+        "call_id, surface_node_id, surface_replacement_id);"
+        "CREATE TABLE console_trace_surface_nodes (node_id, segment_id, sequence);"
+        "CREATE TABLE console_trace_surface_replacements (replacement_id, "
+        "replacement_node_id);"
+        "CREATE TABLE console_trace_calls (call_id, owner_id, turn_id);"
+    )
+    database.execute("INSERT INTO conversations VALUES ('c', ?)", (leaf,))
+    for name, (parent, role, how) in (
+        chat | {"elsewhere": (None, "user", "deleted")}
+    ).items():
+        database.execute(
+            "INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                name,
+                "another" if name == "elsewhere" else "c",
+                parent,
+                role,
+                how == "deleted",
+                '{"root_fork": true}' if how == "fork" else None,
+            ),
+        )
+    events, entries = 0, []
+    for sequence, (turn, row) in enumerate(removed):
+        kind = "artifact" if row in ("artifact", *_TRANSFORMS) else "revision"
+        source = row if row in _TRANSFORMS else "message"
+        entries.append((sequence, sequence, (source, kind, row)))
+        if turn is None:
+            continue  # a fork's source holds the row
+        database.execute(
+            "INSERT INTO console_trace_surface_nodes VALUES (?, 's', ?)",
+            (f"n{sequence}", sequence),
+        )
+        if turn == "-":
+            continue
+        call = f"call{sequence}"
+        if turn:
+            database.execute(
+                "INSERT INTO console_trace_calls VALUES (?, ?, ?)",
+                (call, "other" if turn == "!" else "o", "turn" if turn == "!" else turn),
+            )
+        replacement = f"r{sequence}" if sequence % 2 else None
+        if replacement:
+            database.execute(
+                "INSERT INTO console_trace_surface_replacements VALUES (?, ?)",
+                (replacement, f"n{sequence}"),
+            )
+        for event_type, call_id, node_id, replacement_id in (
+            ("call_boundary", call, None, None),
+            (
+                "surface_replace" if replacement else "surface_append",
+                None,
+                None if replacement else f"n{sequence}",
+                replacement,
+            ),
+        ):
+            events += 1
+            database.execute(
+                "INSERT INTO console_trace_events VALUES ('s', ?, ?, ?, ?, ?)",
+                (events, event_type, call_id, node_id, replacement_id),
+            )
+
+    def revision(_cursor, reference):
+        message, _as, role = reference.partition(" as ")
+        if message == "unknown":
+            return None
+        saved = chat.get(message, (None, "user"))
+        return SimpleNamespace(
+            normalized_role=role or saved[1], source_message_id=message
+        )
+
+    reads = []
+    database.set_trace_callback(
+        lambda sql: reads.append(sql) if "FROM messages" in sql else None
+    )
+    admitted = removes_only_its_turn(
+        SimpleNamespace(
+            get_semantic_revision=revision,
+            get_owner=lambda _cursor, _owner: SimpleNamespace(
+                conversation_id=conversation
+            ),
+        ),
+        database.cursor(),
+        owner_id="o",
+        segment_id="s",
+        turn_id="turn",
+        removed=entries,
+        links=[(0, 1)] * links,
+    )
+    database.close()
+    return admitted, len(reads)
+
+
+_TRANSFORMS = ("prompt_mixins", "active_request")
+
+
+def test_which_rows_a_retry_may_remove():
+    """ADR-337 (2026-11-29, point 5, with the owner's addition): after its
+    turn's own user row a Retry removes only rows its turn's calls wrote, or
+    rows of turns the saved messages prove are off the branch; a row of a turn
+    still on it never goes. One link, whatever the rows."""
+    assert {name: _removes(removed)[0] for name, (removed, _) in _REMOVED.items()} == {
+        name: admitted for name, (_, admitted) in _REMOVED.items()
+    }
+    assert _removes([_TURN, _OWN])[1] == 0  # the usual Retry reads no message
+    assert not _removes([_TURN, _OWN], links=2)[0]
+    assert not _removes([_TURN, _OWN], conversation=None)[0]
+    # An Edit & resend of the first message: only the new root is marked.
+    chat = _CHAT | {"u0": (None, "user", "fork")}
+    assert _removes([_TURN, ("turn", "flat")], chat=chat)[0]
+    # The press found the retried reply last on the active path. Only a turn
+    # the saved leaf hangs below says otherwise; a leaf that is unset (the
+    # cursor stands on an unsaved notice), at the reply, above it, elsewhere,
+    # deleted or lost does not.
+    for leaf in (None, "failed", "turn", "a0", "edited_reply", "gone_reply", "lost"):
+        for name in ("later", "under_other", "gone", "edited"):
+            removed = [_TURN, ("turn", name), (name, "artifact")]
+            assert _removes(removed, leaf=leaf)[0], (leaf, name)
+        assert not _removes([_TURN, ("turn", "a0")], leaf=leaf)[0], leaf
+    assert not _removes([_TURN, ("turn", "under_other")], leaf="under_other")[0]
+    assert _removes([_TURN, ("turn", "gone")], leaf="gone")[0]
+
+
+async def test_what_a_request_begins_is_done_once(monkeypatch):
+    """Each provider call of a run (a tool loop's too) reports itself on its
+    own thread; the choice, the note and the hook's row follow on the loop,
+    for the first one."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat import console_action_capture as capture
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+
+    did = []
+    monkeypatch.setattr(
+        capture, "_use_up_next_send_choice", lambda *args: did.append(args[-1])
+    )
+
+    def append(_session, *, role, content, metadata=None, persist=False):
+        did.append((role.value, content, persist))
+
+    reply = SimpleNamespace(
+        id="reply", role=ConsoleMessageRole.ASSISTANT, metadata=None
+    )
+    store = SimpleNamespace(
+        append_message=append,
+        messages_for_session=lambda _session: [reply],
+        persistence=object(),
+    )
+    signals = SimpleNamespace(provider_dispatch_callback=None)
+    stream = {
+        "turn_context": SimpleNamespace(session_id="session"),
+        "assistant_message_id": "reply",
+        "stream_signals": signals,
+    }
+    capture._OnceSent(
+        SimpleNamespace(store=store),
+        stream,
+        "choice",
+        context=capture.HookContextRow(role="user", content="context"),
+        notes=("note",),
+    )
+    await asyncio.to_thread(signals.provider_dispatch_callback)
+    await asyncio.to_thread(signals.provider_dispatch_callback)
+    await asyncio.sleep(0)
+    assert did == ["choice", ("system", "note", False), ("system", "context", True)]
+
+    # A retried message that was only an image, with a later turn.
+    did.clear()
+    user = SimpleNamespace(role=ConsoleMessageRole.USER, metadata=None, id="")
+    later = SimpleNamespace(role=ConsoleMessageRole.USER, metadata=None, id="later")
+    user.content = ""
+    store.messages_for_session = lambda _session: [user, reply, later]
+    context = capture.HookContextRow(role="user", content="context")
+    capture._OnceSent(SimpleNamespace(store=store), stream, None, context=context)
+    signals.provider_dispatch_callback()
+    await asyncio.sleep(0)
+    label = 'Hook context sent with the retry of "an image":'
+    assert did[1:] == [("system", f"{label}\ncontext", True)]
+
+
+async def test_a_retry_whose_chat_closed_while_it_prepared_only_says_so():
+    """Its rows are gone before anything is dispatched, with Capture On or Off."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_retry_capture import stream_retry
+
+    def gone(_message_id):
+        raise KeyError("gone")
+
+    controller = SimpleNamespace(
+        store=SimpleNamespace(get_message=gone),
+        _session_closed_result=lambda *, session_id: ("closed", session_id),
+    )
+    result = await stream_retry(
+        controller,
+        capture=(None, None),
+        turn_context=SimpleNamespace(session_id="session"),
+        assistant_message_id="reply",
+    )
+    assert result == ("closed", "session")
+
+
+def test_only_an_answered_reply_below_refuses_a_retry():
+    """A reply that failed, with partial text or not, and one that holds
+    nothing (stopped before any response) are no later messages."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_chat_models import (
+        ConsoleChatMessage,
+        ConsoleMessageRole,
+    )
+    from tldw_chatbook.Chat.console_retry_capture import _answered
+
+    def answered(status, state, content, role=ConsoleMessageRole.ASSISTANT):
+        row = ConsoleChatMessage(
+            role=role,
+            content=content,
+            status=status,
+            assistant_generation_state=state,
+        )
+        store = SimpleNamespace(get_message=lambda _id: row)
+        return _answered(SimpleNamespace(store=store), row)
+
+    assert answered("complete", "complete", "An answer.")
+    assert answered("stopped", "stopped", "Half an answer.")
+    assert not answered("failed", "failed", "Half an answer.")
+    assert not answered("complete", "failed", "Half an answer.")  # reopened
+    assert not answered("stopped", "stopped", "")
+    assert not answered("complete", None, "A note.", ConsoleMessageRole.SYSTEM)
+
+
+def test_a_retry_with_no_saved_user_turn_is_refused(monkeypatch):
+    """A call belongs to a saved user turn; a failed reply without one (a chat
+    that opens with a wake or an automatic turn) has none to record."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_action_capture import ACTION_NOT_SENT_COPY
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat import console_action_capture
+    from tldw_chatbook.Chat import console_retry_capture as retry
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleTraceCaptureMode
+
+    def refusal(*roles, mode=ConsoleTraceCaptureMode.CAPTURE_ON):
+        monkeypatch.setattr(
+            console_action_capture, "_capture_mode", lambda *_args: (mode, None)
+        )
+        rows = [
+            SimpleNamespace(id=str(index), role=role) for index, role in enumerate(roles)
+        ]
+        store = SimpleNamespace(
+            session_is_ephemeral=lambda _session: False,
+            messages_for_session=lambda _session: rows,
+        )
+        capture, refusal = retry.freeze_retry_capture(
+            SimpleNamespace(store=store), "session", rows[-1].id
+        )
+        assert capture == (mode, None)
+        return refusal
+
+    user, reply, system = (
+        ConsoleMessageRole.USER,
+        ConsoleMessageRole.ASSISTANT,
+        ConsoleMessageRole.SYSTEM,
+    )
+    assert refusal(system, reply) == ACTION_NOT_SENT_COPY
+    assert refusal(user, reply) is None
+    assert refusal(system, reply, mode=ConsoleTraceCaptureMode.CAPTURE_OFF) is None
+
+
+@pytest.mark.parametrize(
+    ("retried", "action"),
+    [
+        (retried, action)
+        for retried in ("retried", "not_retried")
+        for action in ("regenerate", "continue", "fresh")
+    ]
+    + [("retry_killed", "regenerate")],
+)
+async def test_a_call_from_before_a_retry_no_longer_blocks_its_turn(
+    ledger,  # noqa: F811
+    retried,
+    action,
+):
+    """A killed call blocks its turn's first calls. A Retry is the user's own
+    decision to send again: it goes ahead, records the re-dispatch, and the
+    calls before that record block nothing later. Negative controls: without
+    the Retry, or over the Retry's own killed call, a first call is refused
+    before the provider is asked."""
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleRequestRoute
+
+    hello_id, hello = ledger.message("hello")
+    rows = [({"role": "user", "content": "hello"}, hello)]
+    await ledger.send(ConsoleRequestRoute.FRESH, rows)
+    (killed,) = ledger.database.get_connection().execute(
+        "SELECT call_id FROM console_trace_calls"
+    ).fetchone()
+    _kill(ledger.database, killed)
+    if retried != "not_retried":
+        assert await ledger.send(ConsoleRequestRoute.RETRY, rows) == ["answered"]
+    if retried == "retry_killed":
+        (killed,) = ledger.database.get_connection().execute(
+            "SELECT call_id FROM console_trace_calls WHERE route_identity = 'retry'"
+        ).fetchone()
+        _kill(ledger.database, killed)
+    _, reply = ledger.message("partial", sender="assistant", parent=hello_id)
+    if action == "continue":
+        rows = [
+            *rows,
+            ({"role": "assistant", "content": "partial"}, reply),
+            ledger.instruction(),
+        ]
+    asked = len(ledger.asked)
+
+    if retried == "retried":
+        assert await ledger.send(ConsoleRequestRoute(action), rows) == ["answered"]
+    else:
+        with pytest.raises(TraceCallPersistenceError):
+            await ledger.send(ConsoleRequestRoute(action), rows)
+        assert ledger.refusals == ["trace_fresh_turn_requires_owned_recovery"]
+        assert len(ledger.asked) == asked
+    with ledger.database.transaction() as cursor:
+        records = cursor.execute(
+            "SELECT r.turn_id, c.route_identity, b.sequence - r.sequence "
+            "FROM console_trace_events r JOIN console_trace_events b "
+            "ON b.segment_id = r.segment_id AND b.event_type = 'call_boundary' "
+            "JOIN console_trace_calls c ON c.call_id = b.call_id "
+            "WHERE r.event_type = 'turn_boundary' AND c.route_identity = 'retry'"
+        ).fetchall()
+    assert [tuple(row) for row in records] == (
+        [] if retried == "not_retried" else [(hello_id, "retry", 1)]
+    )
+
+
+@pytest.mark.parametrize(
+    "call",
+    ["dispatched", "reserved", "answering", "another_turns", "a_childs"],
+)
+async def test_a_retry_anyway_closes_only_its_own_turns_unknown_calls(
+    ledger,  # noqa: F811
+    call,
+):
+    """Only a dispatched call of the retried turn without a response is closed
+    (as delivery unknown, with its outcome event). A reservation and a call
+    whose response started have their own settlement, and another turn's or a
+    spawned child's call is not the one the user confirmed."""
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleRequestRoute
+    from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
+    from tldw_chatbook.Chat.console_trace_settlement import (
+        ConsoleTraceSettlementCoordinator,
+    )
+
+    hello_id, hello = ledger.message("hello")
+    other_id, _other = ledger.message("elsewhere")
+    await ledger.send(
+        ConsoleRequestRoute.FRESH, [({"role": "user", "content": "hello"}, hello)]
+    )
+    connection = ledger.database.get_connection()
+    call_id, owner_id, segment_id = connection.execute(
+        "SELECT call_id, owner_id, segment_id FROM console_trace_calls"
+    ).fetchone()
+    _forge_call(
+        ledger.database,
+        call_id,
+        "outcome=NULL, usage_json=NULL, settled_at=NULL, "
+        + {
+            "reserved": "state='reserved', dispatch_started_at=NULL, "
+            "response_started_at=NULL",
+            "answering": "state='response_started'",
+        }.get(call, "state='dispatch_started', response_started_at=NULL"),
+    )
+    if call == "a_childs":
+        with ledger.database.transaction() as cursor:
+            cursor.execute("DROP TRIGGER console_trace_child_segments_insert_guard")
+            cursor.execute(
+                "INSERT INTO console_trace_child_segments"
+                "(segment_id, owner_id, turn_id, run_id) VALUES (?, ?, ?, 'child')",
+                (segment_id, owner_id, hello_id),
+            )
+
+    closed = ConsoleTraceSettlementCoordinator(
+        ConsoleTraceRepository()
+    ).close_unknown_deliveries(
+        ledger.database,
+        conversation_id=ledger.conversation,
+        turn_id=other_id if call == "another_turns" else hello_id,
+        occurred_at="2026-11-29T00:00:00Z",
+    )
+
+    closes = call == "dispatched"
+    assert [row.call_id for row in closed] == [call_id] * closes
+    (state,) = connection.execute(
+        "SELECT state FROM console_trace_calls"
+    ).fetchone()
+    assert (state == "dispatch_unknown") is closes
+    (outcomes,) = connection.execute(
+        "SELECT COUNT(*) FROM console_trace_events "
+        "WHERE event_type = 'call_outcome' AND call_id = ?",
+        (call_id,),
+    ).fetchone()
+    assert outcomes == 1 + closes

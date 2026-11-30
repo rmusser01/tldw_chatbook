@@ -44,6 +44,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     current_turn_source_revision_id,
     frozen_policy_from_provenance,
     route_action,
+    route_redispatches,
     stream_fallback_route_provenance,
     saved_response_source_revision_id,
 )
@@ -52,6 +53,7 @@ from tldw_chatbook.Chat.console_trace_action_calls import (
     after_action_call,
     continued_turn_index,
 )
+from tldw_chatbook.Chat.console_trace_redispatch import record_redispatch
 from tldw_chatbook.Chat.console_trace_repository import (
     ConsoleTraceRepository,
     TraceCallRecord,
@@ -442,8 +444,9 @@ class ConsoleTraceBoundaryFactory:
             ):
                 raise ValueError("trace_turn_unavailable")
         # ADR-337 amendment 2026-11-26 (TASK-42560): an action's call names
-        # its action. A Continue ends with an instruction after the saved
-        # reply it extends; the call belongs to the user that reply answers.
+        # its action (Retry's since 2026-11-29). A Continue ends with an
+        # instruction after the saved reply it extends; the call belongs to
+        # the user that reply answers.
         action = route_action(route_record)
         first_action_call = action is not None and route_record.route in {
             ConsoleRequestRoute.AGENT_FIRST,
@@ -624,6 +627,9 @@ class ConsoleTraceBoundaryFactory:
                         }
                         or first_action_call
                     )
+                    # A Retry or a Resend is the user's own decision to send
+                    # the turn again (ADR-337 amendment 2026-11-29, point 8).
+                    and not (first_action_call and route_redispatches(route_record))
                     and self.repository.has_unresolved_call_for_turn(
                         cursor, owner_id=owner.owner_id, turn_id=turn_id
                     )
@@ -1012,6 +1018,10 @@ class ConsoleTraceBoundaryFactory:
                                 active_descriptor_index if first_action_call else None
                             ),
                             after_action=after_action,
+                            retry=(
+                                first_action_call
+                                and action is ConsoleRequestRoute.RETRY
+                            ),
                         )
                     )
                 except ValueError as exc:
@@ -1101,10 +1111,22 @@ class ConsoleTraceBoundaryFactory:
                 # same prompt. Record the reservation in the existing ordered
                 # ledger, atomically with the call, before provider dispatch.
                 event_tail = self.repository.get_event_tail(cursor, segment_id)
+                boundary_sequence = 0 if event_tail is None else event_tail.sequence + 1
+                if route_redispatches(route_record):
+                    # Before the bind below, which reads it (TASK-33621.181).
+                    boundary_sequence = record_redispatch(
+                        self.repository,
+                        cursor,
+                        segment_id=segment_id,
+                        sequence=boundary_sequence,
+                        owner_id=owner.owner_id,
+                        turn_id=turn_id,
+                        call_id=reserved.call_id,
+                    )
                 self.repository.append_event(
                     cursor,
                     segment_id=segment_id,
-                    sequence=0 if event_tail is None else event_tail.sequence + 1,
+                    sequence=boundary_sequence,
                     event_type="call_boundary",
                     call_id=reserved.call_id,
                     semantic_revision_id=current_revision_id,
