@@ -1117,6 +1117,28 @@ async def test_a_run_that_ends_at_once_still_settles_what_its_request_began(
     assert did == ["choice"]
 
 
+async def test_a_retry_whose_chat_closed_while_it_prepared_only_says_so():
+    """Its rows are gone before anything is dispatched, with Capture On or Off."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_retry_capture import stream_retry
+
+    def gone(_message_id):
+        raise KeyError("gone")
+
+    controller = SimpleNamespace(
+        store=SimpleNamespace(get_message=gone),
+        _session_closed_result=lambda *, session_id: ("closed", session_id),
+    )
+    result = await stream_retry(
+        controller,
+        capture=(None, None),
+        turn_context=SimpleNamespace(session_id="session"),
+        assistant_message_id="reply",
+    )
+    assert result == ("closed", "session")
+
+
 def test_only_an_answered_reply_below_refuses_a_retry():
     """A reply that failed, with partial text or not, and one that holds
     nothing (stopped before any response) are no later messages."""
