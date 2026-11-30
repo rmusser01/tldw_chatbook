@@ -232,8 +232,11 @@ def _provider_rows(screen: SettingsScreen) -> bool:
 
 
 def _models_to_add(screen: SettingsScreen) -> bool:
-    """Discovered models ticked and not in the saved list yet."""
-    ticked = screen._model_discovery_selected_model_ids
+    """Discovered models ticked and not in the saved list yet, but for the
+    shipped sample ids, which Add never puts there."""
+    from ...config import SHIPPED_SAMPLE_MODEL_IDS
+
+    ticked = screen._model_discovery_selected_model_ids - SHIPPED_SAMPLE_MODEL_IDS
     if not ticked:
         return False
     saved = screen._provider_saved_model_ids(screen._provider_widget_value())

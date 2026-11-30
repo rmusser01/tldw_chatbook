@@ -1761,6 +1761,7 @@ async def test_ticked_models_count_until_added_shown_or_not(request, monkeypatch
     counts in any category; one whose model is in the list has nothing to save."""
     from textual.widgets import SelectionList
 
+    from tldw_chatbook.config import SHIPPED_SAMPLE_MODEL_IDS
     from tldw_chatbook.LLM_Provider_Catalog import model_discovery_persistence
 
     async def persist(**kwargs):
@@ -1808,6 +1809,13 @@ async def test_ticked_models_count_until_added_shown_or_not(request, monkeypatch
         await _open_category(pilot, "about")
         assert await _reads(pilot, screen, ())
 
+        # Add keeps a shipped sample id out of the list, so its tick is no work.
+        sample = sorted(SHIPPED_SAMPLE_MODEL_IDS)[0]
+        screen._model_discovery_models = (SimpleNamespace(model_id=sample),)
+        screen._model_discovery_selected_model_ids = {sample}
+        assert _checked(screen) == ()
+        screen._model_discovery_selected_model_ids = {sample, "m-two"}
+        assert _checked(screen) == _UNSAVED
 
 
 @pytest.mark.asyncio
