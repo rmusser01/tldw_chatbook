@@ -985,6 +985,8 @@ class ThemePane(ContentSwitcher):
     def show_picker(self, highlight: str | None = None) -> None:
         # Review I-1: every Back undoes an unsaved Try and ends the session.
         self._editor().end_session()
+        # TASK-43118: every way here asked first, or had no refused colour.
+        self._editor().drop_refused_colours()
         self.current = "settings-theme-picker"
         picker = self.query_one(ThemePicker)
         picker.refresh_catalog(highlight=highlight)
@@ -1080,8 +1082,8 @@ class ThemePane(ContentSwitcher):
             ):
                 editor.is_modified = True
                 return
-            if editor.is_modified:
-                return
+            if editor.is_modified or editor.refused_colours():
+                return  # TASK-43118: the Save could not keep a refused colour
             # TASK-33241: one rescan, not show_picker's plus a second one.
             self.show_picker(highlight=event.theme_name)
         except QueryError:
