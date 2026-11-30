@@ -357,6 +357,14 @@ quit, the parent's death and a fork. None of it can run on the Windows machine
 the work was done on; CI's Linux and macOS jobs and the owner's Linux box are
 the evidence, recorded in TASK-43480.
 
+**Measured** (owner's Linux box, 2026-11-29, three alternating runs each,
+seconds less human waits): README question 3.55, 3.31, 3.60 before and 2.84,
+2.96, 2.78 after; approved edit 4.13, 3.61, 4.29 before and 3.20, 3.40, 3.17
+after. Each run after started one shared helper and no one-shot helper; the
+same branch with sharing pinned off started 262 to 269 by the edit reply and
+timed like the code before. All 45 new cases passed there. Not measured:
+macOS, Python 3.12 on Linux.
+
 ## Links
 
 - [Task15 static qualification evidence](../../Docs/superpowers/reviews/2026-09-08-sqlite-no-new-static-debt.md)
