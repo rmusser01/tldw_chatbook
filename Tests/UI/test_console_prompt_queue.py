@@ -54,7 +54,7 @@ from tldw_chatbook.Widgets.Console.console_prompt_queue_modal import (
 from tldw_chatbook.Widgets.Console.console_session_surface import (
     ConsoleSessionSurface,
 )
-from Tests.Chat.console_controller_factory import bound_app
+from Tests.Chat.console_controller_factory import update_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -1378,9 +1378,7 @@ async def test_wired_queue_admission_freezes_view_source_filter(
             requests.append((query, source_types, mode, kwargs))
             return {"results": []}
 
-        monkeypatch.setattr(
-            bound_app(controller), "library_rag_search_service", SimpleNamespace(search=search)
-        )
+        update_app(controller, library_rag_search_service=SimpleNamespace(search=search))
         result = await controller.prepare_library_for_turn(preparation.preparation_id)
         assert result.state is ConsoleTurnPreparationState.READY
         assert requests[0][0] == request.draft
