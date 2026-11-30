@@ -20274,33 +20274,37 @@ class LibraryScreen(BaseAppScreen):
                 order=LibraryScreen._library_notes_placement_order(self),
             )
         )
-        # Qodo #4: the notes filter is an FTS MATCH over title+body+keywords
-        # (and folder paths), so a rename can change filter membership in ways
-        # a client-side, title-only edit cannot compute -- an in-place retitle
-        # of the filter window would keep showing a now-nonmatching note (or a
-        # stale title) until the user reran the query. When a genuine rename
-        # touches a note the active filter is currently showing, clear the
-        # now-stale filter and drop to the unfiltered tree, exactly as the
-        # create/delete note mutations already do (see _delete_library_note_
-        # claimed). The unfiltered branch view above already carries the fresh,
-        # re-sorted title.
         title_changed = cached_title is not None and cached_title != persisted_title
         filter_state = self._notes_state.tree_filter_state
-        filter_active = (
-            bool(getattr(self._notes_state, "filter", "").strip())
-            and filter_state is not None
-        )
         if (
-            title_changed
-            and filter_active
-            and self._active_notes_filter_shows_note(filter_state, baseline.note_id)
+            filter_state is None
+            or not getattr(self._notes_state, "filter", "").strip()
+            or not self._active_notes_filter_shows_note(filter_state, baseline.note_id)
         ):
+            return title_changed
+        if title_changed:
+            # A rename can invalidate FTS membership. Clear the filter as
+            # create/delete do and show the freshly sorted browse branches.
             self._notes_state.filter = ""
             self._notes_state.filter_records = None
             self._notes_state.filter_generation = (
                 getattr(self._notes_state, "filter_generation", 0) + 1
             )
             self._notes_state.tree_filter_state = None
+        else:
+            # Patch the displayed age in the existing query order.
+            self._notes_state.tree_filter_state = dataclasses.replace(
+                filter_state,
+                placements=tuple(
+                    dataclasses.replace(
+                        placement,
+                        note={**placement.note, "last_modified": baseline.modified_at},
+                    )
+                    if self._placement_note_id(placement) == baseline.note_id
+                    else placement
+                    for placement in filter_state.placements
+                ),
+            )
         return title_changed
 
     @staticmethod

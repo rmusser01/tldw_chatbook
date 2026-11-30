@@ -1,5 +1,11 @@
 # Lessons: what counts as evidence a change works
 
+## A save fixture can hide the timestamp fallback (TASK-32503, 2026-11-30)
+
+**Incident.** The filtered Notes regression still showed `21w` after the cache patch. Tracing the saved baseline showed that the fixture returned its pre-save `last_modified` alongside the new version. The real local editor save reply omits that field. Once the fixture matched the reply, the original filter projection still displayed `21w` with the Back refetch held, and the patched projection displayed `now` under the same hold.
+
+**What to do.** Keep persisted records and save replies distinct in fixtures. Exercise an omitted timestamp explicitly when the host supplies the fallback, and hold the later read when the check concerns the first render.
+
 ## A `RecoveryRequired` that survives the profile marker can be the test's own open transaction (TASK-41772, 2026-11-29)
 
 **Incident.** `test_contended_write_never_paints_a_success_receipt` held `other.transaction(immediate=True)` on the event loop's thread while the app ran. TASK-36952.3.2 could not reach its assert, "`RecoveryRequired` plain and under the marker", and it was filed with 62 tests that only lacked the marker. The plain run stops at `raw_source_selection_changed`; the marked run stops at a different code, `operation_provenance_invalid`. A storage operation is found through a thread-local and checked against the task that opened it (`Backup_Recovery/storage_admission.py`), so while one task holds a transaction, every other task on that thread fails its next config read. Holding the transaction on a thread of its own made the test pass unchanged.
