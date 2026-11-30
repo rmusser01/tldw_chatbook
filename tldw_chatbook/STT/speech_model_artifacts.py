@@ -22,8 +22,13 @@ module scope (``Tests/Model_Artifacts/test_credentials_and_boundaries.py``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import asyncio
+import threading
+import time
+import weakref
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 
 from tldw_chatbook.Model_Artifacts.leases import ArtifactLeaseError
 from tldw_chatbook.Model_Artifacts.service import (
@@ -90,7 +95,7 @@ def _parakeet_mlx_notice(base_model: str) -> str:
         f"MLX conversion by mlx-community of NVIDIA's {base_model} "
         f"(https://huggingface.co/{base_model}), licensed CC-BY-4.0. "
         "Pinned to one upstream commit and verified against recorded "
-        "sizes and SHA-256 digests before use."
+        "sizes and SHA-256 digests before install."
     )
 
 
@@ -379,25 +384,110 @@ def active_managed_speech_dir(
     return None
 
 
+#: Shown when an installed pin's files cannot be leased right now. Once a pin
+#: is installed its loads never fall back to a library download (2026-11-30).
+MANAGED_SPEECH_MODEL_BUSY = (
+    "The speech model is busy (being deleted or checked). Try again in a moment."
+)
+
+
+class ManagedSpeechModelBusy(RuntimeError):
+    """An installed pinned speech model cannot be leased at the moment."""
+
+    def __init__(self) -> None:
+        super().__init__(MANAGED_SPEECH_MODEL_BUSY)
+
+
 @dataclass
 class ManagedSpeechModelLease:
     """A shared artifact lease over one installed speech model.
 
     Attributes:
         reference: The leased artifact.
+        model_id: The pinned model name the files belong to.
         path: Its installed directory, valid while the lease is held.
     """
 
     reference: ArtifactRef
+    model_id: str
     path: Path
     _leased: LeasedArtifactHandle | None
+    _finalizer: weakref.finalize | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        # Safety net: a holder dropped without close() still releases the
+        # lease and its store operation, which Backup's pause waits on.
+        if self._leased is not None:
+            self._finalizer = weakref.finalize(self, self._leased.close)
+
+    @property
+    def held(self) -> bool:
+        """Whether this lease is still held."""
+
+        return self._leased is not None
 
     def close(self) -> None:
         """Release the lease idempotently."""
 
         leased, self._leased = self._leased, None
+        if self._finalizer is not None:
+            self._finalizer.detach()
         if leased is not None:
             leased.close()
+
+
+class ResidentSpeechModelHolder(Protocol):
+    """An owner that keeps a leased speech model resident."""
+
+    def release_managed_speech_model(self, timeout: float) -> bool:
+        """Drop the resident model and its lease; False if busy past ``timeout``."""
+
+
+class ResidentSpeechModels:
+    """Backup/Restore participant for resident managed speech models.
+
+    A resident model keeps its artifact lease (ADR-025), and a held lease keeps
+    a store operation open that Backup's local pause waits on. On pause every
+    registered holder drops its model and lease; loads refuse until resume,
+    and the next load after resume leases again.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._holders: weakref.WeakSet[ResidentSpeechModelHolder] = weakref.WeakSet()
+        self._paused = False
+
+    def register(self, holder: ResidentSpeechModelHolder) -> None:
+        """Track one holder weakly, so the registry never keeps it alive."""
+
+        with self._lock:
+            self._holders.add(holder)
+
+    @property
+    def paused(self) -> bool:
+        """Whether Backup or Restore has closed admission."""
+
+        return self._paused
+
+    def _maintenance_close_admission(self) -> None:
+        self._paused = True
+
+    async def _maintenance_drain(self, deadline: float) -> bool:
+        with self._lock:
+            holders = tuple(self._holders)
+        for holder in holders:
+            timeout = max(0.0, deadline - time.monotonic())
+            if not await asyncio.to_thread(
+                holder.release_managed_speech_model, timeout
+            ):
+                return False
+        return True
+
+    def _maintenance_resume(self) -> None:
+        self._paused = False
+
+
+resident_speech_models = ResidentSpeechModels()
 
 
 def lease_managed_speech_model(
@@ -419,25 +509,30 @@ def lease_managed_speech_model(
 
     Returns:
         The held lease and its directory, or ``None`` when the model is
-        off-manifest, not installed, or its lease cannot be taken (for
-        example while it is being deleted).
+        off-manifest or not installed (the caller keeps the library download).
+
+    Raises:
+        ManagedSpeechModelBusy: The pin is installed but cannot be leased now
+            (being deleted, checked, or paused for Backup or Restore). It
+            never falls back to a library download.
     """
 
-    if speech_model_pin(provider, model) is None:
+    pin = speech_model_pin(provider, model)
+    if pin is None:
         return None
+    if resident_speech_models.paused:
+        raise ManagedSpeechModelBusy()
     try:
         core = _managed_service(service)
     except (ArtifactError, TypeError, ValueError, OSError):
         return None
     if active_managed_speech_dir(provider, model, service=core) is None:
         return None
-    pin = speech_model_pin(provider, model)
-    assert pin is not None
     reference = speech_model_reference(pin)
     try:
         leased = core.acquire(reference)
     except (ArtifactError, ArtifactLeaseError, OSError):
-        return None
+        raise ManagedSpeechModelBusy() from None
     try:
         handle = leased.handle
         path = dict(handle.paths).get(reference)
@@ -446,14 +541,18 @@ def lease_managed_speech_model(
         raise
     if handle.root != reference or path is None:
         leased.close()
-        return None
-    return ManagedSpeechModelLease(reference, path, leased)
+        raise ManagedSpeechModelBusy()
+    return ManagedSpeechModelLease(reference, pin.model_id, path, leased)
 
 
 __all__ = [
     "PARAKEET_MLX_DEFAULT_MODEL",
     "PARAKEET_MLX_PROVIDER",
+    "MANAGED_SPEECH_MODEL_BUSY",
+    "ManagedSpeechModelBusy",
     "ManagedSpeechModelLease",
+    "ResidentSpeechModels",
+    "resident_speech_models",
     "SpeechModelCatalog",
     "SpeechModelPin",
     "active_managed_speech_dir",

@@ -289,6 +289,7 @@ def _load_parakeet_mlx_from_dir(directory: Path, dtype: Any) -> Any:
     runs only its local half (``from_config`` -> ``load_weights`` -> dtype
     cast), so a managed install never contacts the hub (TASK-33621.110.1).
     """
+    import mlx.core as mx
     from mlx.utils import tree_flatten, tree_unflatten
     from parakeet_mlx.utils import from_config
 
@@ -299,6 +300,8 @@ def _load_parakeet_mlx_from_dir(directory: Path, dtype: Any) -> Any:
         (key, value.astype(dtype)) for key, value in tree_flatten(model.parameters())
     ]
     model.update(tree_unflatten(cast))
+    # Materialize now: once its lease is released nothing may still read the files.
+    mx.eval(model.parameters())
     return model
 
 
@@ -2557,7 +2560,33 @@ class _LegacyTranscriptionBackend:
             self._parakeet_mlx_model = loaded
             if previous is not None:
                 previous.close()
+            if lease is not None:
+                speech_artifacts.resident_speech_models.register(self)
             return loaded
+
+    def release_managed_speech_model(self, timeout: float) -> bool:
+        """Drop a resident managed parakeet-mlx model and release its lease.
+
+        Backup/Restore's pause calls this (``resident_speech_models``). An
+        in-flight transcription keeps its own reference to the in-memory
+        weights; the next load leases again.
+
+        Args:
+            timeout: Seconds to wait for a load that holds the model lock.
+
+        Returns:
+            False when a load still held the lock after ``timeout``.
+        """
+        if not self._parakeet_mlx_model_lock.acquire(timeout=timeout):
+            return False
+        try:
+            lease, self._parakeet_mlx_lease = self._parakeet_mlx_lease, None
+            if lease is not None:
+                self._parakeet_mlx_model = None
+                lease.close()
+        finally:
+            self._parakeet_mlx_model_lock.release()
+        return True
 
     def _transcribe_with_parakeet_mlx(
         self,

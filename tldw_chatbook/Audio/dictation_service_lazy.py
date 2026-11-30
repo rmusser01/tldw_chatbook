@@ -637,6 +637,11 @@ class LazyLiveDictationService:
         return self._audio_service
 
     @property
+    def built_transcription_service(self):
+        """The transcription service if one was built, without building one."""
+        return self._transcription_service
+
+    @property
     def transcription_service(self):
         """Lazy-load transcription service."""
         if (

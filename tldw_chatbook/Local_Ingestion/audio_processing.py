@@ -960,9 +960,21 @@ class LocalAudioProcessor:
             logger.info("[AUDIO] TranscriptionService imported successfully")
 
             logger.info("[AUDIO] Calling TranscriptionService.transcribe()")
-            result = service.transcribe(
-                audio_path, progress_callback=cancellable_progress_callback, **kwargs
-            )
+            try:
+                result = service.transcribe(
+                    audio_path,
+                    progress_callback=cancellable_progress_callback,
+                    **kwargs,
+                )
+            finally:
+                # One service per file: release its resident model and any
+                # managed artifact lease it holds (TASK-33621.110.1).
+                try:
+                    service.cleanup()
+                except Exception:  # noqa: BLE001 - never mask the transcription
+                    logger.opt(exception=True).warning(
+                        "[AUDIO] TranscriptionService cleanup failed"
+                    )
             logger.info("[AUDIO] TranscriptionService.transcribe() completed")
 
             if result:

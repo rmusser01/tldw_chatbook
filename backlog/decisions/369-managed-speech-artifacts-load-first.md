@@ -36,16 +36,31 @@ library download.
 4. Every parakeet-mlx load (file, buffer, stream) goes through one loader. When
    the exact pin is installed and active, it takes a shared artifact lease and
    loads the managed directory with the library's own local branch
-   (`from_config` → `load_weights` → dtype cast). It never calls
-   `from_pretrained`, which tries the hub before a local path. The lease is held
-   while the model is resident and released when the model is replaced or the
-   service is cleaned up.
+   (`from_config` → `load_weights` → dtype cast, then materialized). It never
+   calls `from_pretrained`, which tries the hub before a local path. The lease
+   is held while the model is resident and released when the model is replaced
+   or the service is cleaned up.
 5. Any other model name, or a pin that is not installed, keeps
-   `from_pretrained` unchanged.
-6. The hands-free voice child runs with `child_environment()` and cannot see the
+   `from_pretrained` unchanged. An installed pin whose lease cannot be taken
+   (being deleted, checked, or paused for Backup or Restore) fails the attempt
+   with "The speech model is busy (being deleted or checked). Try again in a
+   moment." and never falls back to a library download.
+6. A held lease keeps a store operation open, which Backup's local pause waits
+   on, so every holder releases at its real ownership boundary:
+   - Console dictation builds a fresh service per press and cleans up its
+     transcriber when the press ends (after its processors exit), so the model
+     and lease are released when dictation stops or is abandoned.
+   - A per-file Library transcription cleans up its service when the file ends.
+   - Any other resident holder registers with `resident_speech_models`, a
+     Backup/Restore participant that drops the resident model and its lease
+     when maintenance pauses the app; the next load after resume leases again.
+   - A lease whose holder is dropped without cleanup is released by a
+     finalizer.
+7. The hands-free voice child runs with `child_environment()` and cannot see the
    profile's managed store. The parent (`ConsoleVoiceProcess`) resolves and
    leases the managed directory before spawning the child, sends its absolute
-   path in the bootstrap record (optional `stt_model_dir`), and releases the
+   path in the bootstrap record (optional `stt_model_dir`, with the resolved
+   model id in `stt_model`), and releases the
    lease only after the child tree is confirmed gone; a child that is not
    confirmed gone keeps the lease for the life of the process. The child never
    resolves a store itself: with no directory from the parent it keeps the
@@ -55,7 +70,12 @@ library download.
 
 - Installing a pinned model from Lab ▸ Models gives an offline parakeet-mlx
   load with no hub access and nothing written to the Hugging Face cache.
-- Deleting a managed speech model is blocked while it is resident.
+- Deleting a managed speech model is blocked while it is resident, which for
+  Console dictation means while a press is preparing, recording or
+  transcribing.
+- A Backup or Restore unloads models other holders keep resident; a load
+  during the pause reports the busy message, and the next load after it
+  reloads from the managed store.
 - A dictation press on a pinned model that is not installed still downloads
   through the library, without progress, until the dictation-owned download
   (TASK-33621.110.2) lands.

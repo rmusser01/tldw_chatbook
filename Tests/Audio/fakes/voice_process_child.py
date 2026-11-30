@@ -489,6 +489,7 @@ class FakeSession:
         header = getattr(bootstrap, "header", None) or {}
         if "stt_model_dir" in header:
             self.event(f"stt_model_dir={header['stt_model_dir']}")
+            self.event(f"stt_model={header['stt_model']}")
 
     def event(self, name):
         with self.marker.open("a") as stream:

@@ -2096,7 +2096,10 @@ _BUDGETS: dict[str, int] = {
     # +88 -- one managed-first parakeet-mlx loader for the file, buffer and
     # stream sites (local-branch load, resident artifact lease, the voice
     # child's parent-resolved directory) and its release in cleanup().
-    "tldw_chatbook/Local_Ingestion/transcription_service.py": 4629,
+    # owner decision 2026-10-04 (expand limits): 2026-11-30 TASK-33621.110.1
+    # review I1 +29 -- weights materialized at load, and the resident holder
+    # Backup's pause asks to drop its model and lease.
+    "tldw_chatbook/Local_Ingestion/transcription_service.py": 4658,
     # 2026-10-29 (TASK-33620.3, owner decision: a fix over a size ratchet
     # raises the row): 4263 -> 4272 (+9) -- the durable turn commit writes
     # a legacy/imported chat's missing Library-policy row (the safe

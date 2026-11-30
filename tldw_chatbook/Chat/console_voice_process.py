@@ -420,8 +420,9 @@ class ConsoleVoiceProcess:
             }
             if model_lease is not None:
                 # Absolute already (the managed store root is); the protocol
-                # refuses anything else.
+                # refuses anything else. The label names the files it loads.
                 fields["stt_model_dir"] = str(model_lease.path)
+                fields["stt_model"] = model_lease.model_id
             self.pipe.send("bootstrap", **fields)
             if not await asyncio.to_thread(self.pipe.writer.wait_written, 1, 0.5):
                 raise VoiceProcessError("transport_failed")

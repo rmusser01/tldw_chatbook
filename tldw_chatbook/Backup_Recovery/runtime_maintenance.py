@@ -383,6 +383,20 @@ class RuntimeMaintenance:
         await _settle_stage(producers, self.closed, deadline)
         if not await delivery.drain(delivery.owner, deadline):
             raise RecoveryRequired("runtime_work_not_settled")
+        # TASK-33621.110.1: resident managed speech models hold artifact leases
+        # (ADR-025/369); with their producers quiet, drop them and the leases.
+        speech = sys.modules.get("tldw_chatbook.STT.speech_model_artifacts")
+        await _settle_stage(
+            [
+                _bind(
+                    None if speech is None else speech.resident_speech_models,
+                    "STT.speech_model_artifacts",
+                    "ResidentSpeechModels",
+                )
+            ],
+            self.closed,
+            deadline,
+        )
         await _settle_stage(views, self.closed, deadline)
         await _settle_stage(
             [_bind(content_lifetime, "Backup_Recovery.local_content_lifetime", "LocalContentLifetime")],
