@@ -964,11 +964,13 @@ restrictions, never permissions.
   action is sent and captured without the hook's context, and with Capture Off
   its request carries it. The chat's last hook-origin row says which: the one
   your message already has, or a new one when that row would no longer be true
-  or **Resend** cleared it. (**Continue** from an earlier message always sends
-  with capture off, so its request carries the context.) **Regenerate**,
-  **Edit & resend**, **Retry anyway** and **Retry response** do not run the
-  hook. (Trace capture cannot yet record a turn that carries hook context; that
-  support is planned.)
+  or **Resend** cleared it. A **Retry** of an earlier reply, with later messages
+  below it, adds its row at the end of the chat and names your message there:
+  `Hook context sent with the retry of "...":`. (**Continue** from an earlier
+  message always sends with capture off, so its request carries the context.)
+  **Regenerate**, **Edit & resend**, **Retry anyway** and **Retry response** do
+  not run the hook. (Trace capture cannot yet record a turn that carries hook
+  context; that support is planned.)
   After consent succeeds, execution failures for this event **fail open**:
   a broken hook logs a warning and the send proceeds. Missing or changed consent
   is a separate refusal and always keeps the Send blocked. If the hook

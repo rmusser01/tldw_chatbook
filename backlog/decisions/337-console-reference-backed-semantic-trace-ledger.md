@@ -1480,11 +1480,12 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   the send's own notice, or one added when the row before says something else or
   is gone. The added row, a Retry's skipped-skill note and the use of the one-time
   choice wait until the request goes out; a replay that stops before that has
-  nothing to take back. For a reply with later turns the row stands at the end of
-  the chat: a row cannot be put between saved ones without moving a later message
-  off its siblings. A request sent with Capture Off carries the context. What a plugin hook
-  adds to the request is not withheld, as for a new send, and refuses a Retry
-  (point 9). TASK-33620.1.18.1.9 (a captured turn that carries the context)
+  nothing to take back. For a reply with later turns (a Capture Off Retry) the row
+  stands at the end of the chat, as a row cannot be put between saved ones without
+  moving a later message off its siblings; it names the retried message, so it
+  reads true there. A request sent with Capture Off carries the context. What a
+  plugin hook adds to the request is not withheld, as for a new send, and refuses a
+  Retry (point 9). TASK-33620.1.18.1.9 (a captured turn that carries the context)
   replaces this.
 
 - **A run hook's rows in the branch.** The proof of a re-recorded turn
@@ -1501,7 +1502,7 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   after a crash or a Stop of a send or a Regenerate is: the Retry's call may have
   been answered. After a crash that is a chat with prompt mix-ins, or with
   AGENTS.md on the agent path (TASK-33621.207); after a Stop likewise
-  (TASK-33621.210). Before, the Retry was untraced, so a message after one
+  (TASK-33621.216). Before, the Retry was untraced, so a message after one
   stopped in a mix-in chat was captured.
 
 ## Current-owner integration amendment (2026-10-13)
