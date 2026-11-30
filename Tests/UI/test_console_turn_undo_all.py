@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from textual.css.query import NoMatches
 from textual.widgets import Button, Static
 
 import tldw_chatbook.UI.Screens.chat_screen as chat_screen_module
@@ -348,6 +349,32 @@ async def _wait_for(pilot, predicate, description: str, attempts: int = 150):
     raise AssertionError(f"timed out waiting for {description}")
 
 
+async def _wait_for_child(pilot, parent, selector: str, expect_type):
+    """Return ``parent``'s ``selector`` descendant once it is mounted.
+
+    A widget that a poll has just found is not yet a widget with children.
+    Textual puts a mounted widget in the tree first. What its ``compose()``
+    yields inside a container arrives two steps later: the widget's own step
+    mounts the container, and the container's step mounts what is inside.
+    When other work mounts the widget (a Console sync that the test's own
+    sync call was folded into, or a confirmation the app pushes), a poll can
+    run in between (TASK-43450: ``NoMatches`` in the UI fast lane).
+    """
+
+    def mounted_child():
+        try:
+            return parent.query_one(selector, expect_type)
+        except NoMatches:
+            return None
+
+    return await _wait_for(pilot, mounted_child, f"{selector} to be mounted")
+
+
+async def _wait_for_undo_button(pilot, card: ConsoleTurnFileCard) -> Button:
+    """Return the card's Undo All button, which sits inside its header row."""
+    return await _wait_for_child(pilot, card, ".console-turn-file-undo-all-btn", Button)
+
+
 def _record_real_turn(db, tracker, root: Path, run_id: str) -> None:
     handle = tracker.begin_turn([root])
     handle.await_baseline()
@@ -436,7 +463,7 @@ async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thr
             ),
             "turn file card",
         )
-        undo = card.query_one(".console-turn-file-undo-all-btn", Button)
+        undo = await _wait_for_undo_button(pilot, card)
         await _wait_for(
             pilot,
             lambda: undo if not undo.disabled else None,
@@ -475,9 +502,10 @@ async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thr
             ),
             "Undo All confirmation",
         )
-        warning = str(
-            modal.query_one("#change-revert-edited-warning", Static).renderable
+        warning_text = await _wait_for_child(
+            pilot, modal, "#change-revert-edited-warning", Static
         )
+        warning = str(warning_text.renderable)
         assert "edited.txt" in warning and "overwrites" in warning
 
         await click_modal_button(pilot, "#change-revert-no")
@@ -572,7 +600,7 @@ async def test_mounted_duplicate_root_undo_refuses_inline_and_routes_to_review(
             ),
             "ambiguous turn file card",
         )
-        undo = card.query_one(".console-turn-file-undo-all-btn", Button)
+        undo = await _wait_for_undo_button(pilot, card)
         await _wait_for(
             pilot,
             lambda: undo if not undo.disabled else None,
@@ -644,7 +672,7 @@ async def test_mounted_partial_and_provider_failures_name_problem_and_allow_retr
             ),
             "partial-failure turn file card",
         )
-        undo = card.query_one(".console-turn-file-undo-all-btn", Button)
+        undo = await _wait_for_undo_button(pilot, card)
         await _wait_for(
             pilot,
             lambda: undo if not undo.disabled else None,
