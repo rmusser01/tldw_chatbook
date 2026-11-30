@@ -4054,3 +4054,63 @@ async def test_a_captured_character_chat_asks_for_its_emote_line(tmp_path, monke
         assert system.startswith("You are Ava.")
         assert _EMOTE_INSTRUCTION in system
     assert systems[-1] == captured[0]  # the Capture Off send carries the same
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("reply", "artifact"),
+    [
+        ("Emote: happy\nGlad to meet you.", "matches"),
+        ("I am Ava.\nEmote: happy\nGlad to meet you.", "matches"),
+        ("I am Ava.\nEmote: happy\nGlad to meet you.", "differs"),
+    ],
+    ids=["emote-first", "emote-middle", "artifact-differs"],
+)
+async def test_the_message_after_a_captured_continue_with_an_emote_line_is_sent(
+    tmp_path, monkeypatch, reply, artifact
+):
+    """Fix round 1 of TASK-33621.214 (review A-I1).
+
+    The reply path saves a character's reply without its ``Emote:`` lines, so
+    settlement keeps the response as a sanitized artifact. The send after a
+    Continue carries that saved reply in place of the Continue's own rows, and
+    its proof accepted only a verified reply, so the message stopped at "Trace
+    capture could not start". It now accepts the saved reply when it is the
+    response less its directive lines, byte for byte; when the stored response
+    and the saved reply differ otherwise (the negative control), it refuses.
+    """
+    from dataclasses import replace
+
+    from tldw_chatbook.Character_Chat import emote_directives
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, replies=replies
+    ) as app:
+        await _send(app, "Hello")
+        _make_character_chat(app)
+        systems = _record_systems(app)
+        replies.append({"role": "assistant", "content": "I am"})
+        await _send(app, "Who are you?")
+        replies.append({"role": "assistant", "content": reply})
+        assert (await _act(app, "continue")).accepted
+        assert "Emote:" not in _last(app, "assistant").content
+        assert [call[:2] for call in _calls(app)[-1:]] == [("continue", "complete")]
+        if artifact == "differs":
+            parse = emote_directives.parse_character_emote_directives
+            monkeypatch.setattr(
+                emote_directives,
+                "parse_character_emote_directives",
+                lambda text: replace(parse(text), clean_text=parse(text).clean_text + "!"),
+            )
+
+        result = await app.controller.submit_draft("Finally?", session_id=app.session.id)
+
+        if artifact == "differs":
+            assert app.reservation_errors == ["unsupported_surface_change"]
+            assert app.controller.run_state.status.value == "blocked"
+            return
+        assert result.accepted
+        assert [call[:2] for call in _calls(app)[-1:]] == [("fresh", "complete")]
+        _assert_traced_as_sent(app, every_request=False)
+        assert _traced_system(app) == systems[-1]
