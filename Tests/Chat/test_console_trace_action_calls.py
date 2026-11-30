@@ -3951,3 +3951,106 @@ async def test_a_retry_and_a_fork(tmp_path, monkeypatch, retried_before, plain_p
         for text in ("And then?", "Finally?"):
             await _send(app, text)
             _assert_traced_as_sent(app, every_request=False)
+
+
+#: What the plain path adds to a character chat's system row (TASK-33621.214).
+_EMOTE_INSTRUCTION = "emit a standalone line exactly like `Emote: <state>`"
+
+
+def _make_character_chat(app):
+    """Rebind the harness chat to a character, as the Console picker does."""
+    store = app.store
+    character_id = int(app.db.add_character_card({"name": "Ava"}))
+    session = next(item for item in store.sessions() if item.id == app.session.id)
+    session.runtime_backend = "local"
+    session.assistant_kind = "character"
+    session.assistant_id = str(character_id)
+    session.assistant_authority_id = None
+    session.character_id = character_id
+    _, _, persisted = store.swap_session_character_roleplay(
+        app.session.id,
+        character_name="Ava",
+        system_template="You are {{char}}.",
+        greeting_template="",
+        global_default="User",
+    )
+    assert persisted
+
+
+def _record_systems(app):
+    """Record the leading system rows each provider request carried."""
+    handler = app.gateway._chat_api_call_fn
+    systems = []
+
+    def recording(*args, **kwargs):
+        systems.append(kwargs.get("system_message"))
+        return handler(*args, **kwargs)
+
+    app.gateway._chat_api_call_fn = recording
+    return systems
+
+
+def _traced_system(app):
+    """The latest call's rebuilt system message."""
+    from tldw_chatbook.Chat.console_trace_native_reader import (
+        ConsoleTraceNativeReader,
+    )
+
+    with app.db.transaction() as cursor:
+        (turn,) = cursor.execute(
+            "SELECT turn_id FROM console_trace_calls ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+    request = ConsoleTraceNativeReader(app.db).read_calls(turn)[-1].capture.request
+    return request.get("system_message")
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_captured_character_chat_asks_for_its_emote_line(tmp_path, monkeypatch):
+    """TASK-33621.214 (owner decision 2026-11-30, "Carry it, captured").
+
+    A character chat's reply path adds the instruction that asks for an
+    ``Emote:`` line, but a captured send, Regenerate and Retry sent the request
+    frozen for the trace before it was added, so the character never changed
+    expression. Each now carries it, as a Capture Off send does, and its trace
+    call rebuilds exactly what the provider received.
+    """
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, replies=replies
+    ) as app:
+        await _send(app, "Hello")
+        _make_character_chat(app)
+        systems = _record_systems(app)
+        before = len(_calls(app))
+
+        await _send(app, "Who are you?")
+        # Each trace call rebuilds the request the provider received.
+        _assert_traced_as_sent(app)
+        assert _traced_system(app) == systems[-1]
+        await _act(app, "regenerate")
+        _assert_traced_as_sent(app, every_request=False)
+        assert _traced_system(app) == systems[-1]
+        replies.append(_unauthorized())
+        await app.controller.submit_draft("And now?", session_id=app.session.id)
+        failed = _last(app, "assistant")
+        assert failed.status == "failed"
+        assert (await app.controller.retry_message(failed.id)).accepted
+        _assert_traced_as_sent(app, every_request=False)
+        assert _traced_system(app) == systems[-1]
+        captured = list(systems)
+        traced = [call[:2] for call in _calls(app)[before:]]
+        _chat_capture_off(app)
+        await _send(app, "One more?")
+
+    # The send, the Regenerate, the failed turn and its Retry.
+    assert traced == [
+        ("fresh", "complete"),
+        ("regenerate", "complete"),
+        ("fresh", "error"),
+        ("retry", "complete"),
+    ]
+    assert len(captured) == 4  # the send, the Regenerate, the failed turn, the Retry
+    for system in captured:
+        assert system.startswith("You are Ava.")
+        assert _EMOTE_INSTRUCTION in system
+    assert systems[-1] == captured[0]  # the Capture Off send carries the same

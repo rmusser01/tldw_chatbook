@@ -397,7 +397,10 @@ _BUDGETS: dict[str, int] = {
     # what the trace cannot record, keep the saved rows they read, and stream
     # through Chat/console_retry_capture.py, whose refusal copy Retry anyway
     # reports; a resumed send and a Resend mark their turn as dispatched again.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28926,
+    # 2026-11-30, TASK-33621.214 (owner decision 3, "Carry it, captured"; owner
+    # rule 2026-10-04: raise by the change's own lines): +5. The captured
+    # request is frozen with the character's Emote instruction.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28931,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +

@@ -12048,6 +12048,11 @@ class ConsoleChatController:
 
         if preparation.capture_mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
             return None
+        # TASK-33621.214 (owner decision 3): the plain path sends this frozen
+        # request, so it carries the emote instruction the reply path adds.
+        emote = getattr(preparation.execution_context.character_authority, "emote_snapshot", None)
+        if emote is not None:
+            provider_messages = self._apply_character_emote_prompt(provider_messages, emote)
         persistence = self.store.persistence
         database = getattr(persistence, "db", None)
         coordinator = getattr(persistence, "semantic_revision_coordinator", None)
