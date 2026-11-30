@@ -23,7 +23,7 @@ test checks that the thirds together are all of it.
 from typing import ClassVar
 
 import pytest
-from textual.widgets import Button
+from textual.widgets import Button, Input
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.consolidated_css import APP_STYLESHEETS
@@ -89,6 +89,26 @@ def _answer(screen):
         return screen.has_unsaved_editor_state()
     except Exception as error:  # noqa: BLE001 - the probe reads any raise as unknown
         return error
+
+
+async def _a_control_nobody_listed_is_unknown(pilot, screen, category_value) -> None:
+    """TASK-41049: a new control gets no answer from a row that names its
+    neighbours, in the pane or in a widget that answers for its own edits."""
+    from tldw_chatbook.UI.Settings_Modules.unsaved_state import PANES, SettingsCategoryId
+
+    pane = PANES[SettingsCategoryId(category_value)]
+    rows = (*pane.staged, *pane.form, *pane.view, "settings-x")
+    neighbour = next(row for row in rows if not set(row) & set("*[."))
+    made_up = neighbour.rsplit("-", 1)[0] + "-made-up"
+    owners = [owner for owner in pane.owners if owner.startswith("#")]
+    for home in ("#settings-detail-pane", *owners):
+        control = Input(id=made_up)
+        await screen.query_one(home).mount(control)
+        assert await _wait_for(
+            pilot,
+            lambda: "a settings control has no unsaved answer" in str(_answer(screen)),
+        ), f"{category_value}: {made_up} in {home}: {_answer(screen)}"
+        await control.remove()
 
 
 async def _click_settings_category(pilot, category_value: str) -> None:
@@ -175,6 +195,7 @@ async def test_every_settings_category_renders_and_restores_focus(size, group, r
             assert await _wait_for(pilot, lambda screen=screen: _answer(screen) is False), (
                 f"{category_value}: {_answer(screen)}"
             )
+            await _a_control_nobody_listed_is_unknown(pilot, screen, category_value)
 
 
 class _BundledSettingsHarness(DestinationHarness):

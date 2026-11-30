@@ -146,18 +146,19 @@ def form_values(region: Widget) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Pane:
-    """How a category's pane holds its edits; patterns match control ids."""
+    """How a category's pane holds its edits: rows of control ids, or of a
+    class (``.name``) for a control without an id."""
 
     #: The Changed handler stages it (or applies it at once): the screen's
-    #: drafts, the save in flight or ``check`` answer for it once that message
-    #: arrived.
+    #: drafts, the save in flight, ``check`` or the owner answer for it once
+    #: that message arrived.
     staged: tuple[str, ...] = ()
     #: Read only when a button or Enter is pressed: compared with its build.
     form: tuple[str, ...] = ()
     #: Filters and pickers: no unsaved value.
     view: tuple[str, ...] = ()
-    #: Widgets that own their edits and answer for them; their controls need
-    #: no row. An id must be there; a type may be there any number of times.
+    #: Widgets that own their edits and answer for them. An id must be there;
+    #: a type may be there any number of times.
     owners: tuple[str, ...] = ()
     #: A check of its own, run with the screen; True is unsaved.
     check: Callable[[SettingsScreen], bool] | None = None
@@ -263,7 +264,22 @@ def _advanced_payload(screen: SettingsScreen) -> bool:
 
 
 _C = SettingsCategoryId
+
+
+def _ids(prefix: str, names: str) -> tuple[str, ...]:
+    return tuple(prefix + name for name in names.split())
+
+
+#: The model settings' fields, under either of their prefixes.
+_MODEL_FIELDS = (
+    "temperature max-tokens streaming reasoning-effort reasoning-summary verbosity "
+    "thinking-effort thinking-budget-tokens top-p min-p top-k seed "
+    "presence-penalty frequency-penalty"
+)
+
 #: No category has an answer by default: one added without a row is unknown.
+#: A row names its controls; a pattern stands only where their ids are made
+#: from data, named beside it.
 PANES: dict[SettingsCategoryId, Pane] = {
     # No editable control in the pane: buttons that act at once, and read-only
     # rows. A control added to one of these is unknown until it gets a row.
@@ -286,93 +302,254 @@ PANES: dict[SettingsCategoryId, Pane] = {
     _C.OVERVIEW: Pane(form=("settings-notes-adoption-new-name",), check=_overview_card),
     _C.PROVIDERS_MODELS: Pane(
         staged=(
-            "settings-provider-*",
-            "settings-model-*",
-            "settings-mc-*",
-            "settings-snapshot-*",
-            "settings-session-summary-enabled",
+            *_ids(
+                "settings-provider-",
+                "value auth-source api-key credential-env-var endpoint-value api-mode",
+            ),
+            *_ids(
+                "settings-model-",
+                "value context-window catalog-auto-refresh catalog-stale-hours",
+            ),
+            *_ids("settings-model-profile-", _MODEL_FIELDS),
+            # AUTO_REFRESH_PROVIDER_LIST_KEYS: a pair of boxes per provider.
+            "settings-mc-auto-*",
+            "settings-mc-write-*",
+            *_ids("settings-", "snapshot-enabled snapshot-keep session-summary-enabled"),
             "settings-discovered-models-list",
         ),
-        # A manual id no provider answers to stages nothing.
         form=(
-            "settings-provider-manual-value",
+            "settings-provider-manual-value",  # an id no provider has stages nothing
             "settings-session-summary-duration",
-            "settings-cep-*",
+            *_ids("settings-cep-", "rename-value edit-url edit-key-env edit-models"),
         ),
         view=("settings-provider-search", "model-search-picker-input"),
         check=_provider_rows,
     ),
     _C.WEB_SEARCH: Pane(
-        view=("web-search-backend",), owners=("#settings-web-search-panel",)
+        # BACKENDS' field keys, e.g. web-search-brave_search_api_key.
+        staged=("web-search-default", "web-search-*_*"),
+        view=("web-search-backend",),
+        owners=("#settings-web-search-panel",),
     ),
     _C.SPEECH_TTS: Pane(
-        staged=("settings-speech-*",),
+        staged=(
+            *_ids(
+                "settings-speech-",
+                "default-profile default-provider model-policy model-value "
+                "voice-policy voice-value output-format speed "
+                "pipeline-response-eagerness-ms pipeline-aec-enabled "
+                "handsfree-send-delay handsfree-acoustic-barge-in",
+            ),
+            *_ids(
+                "settings-speech-realtime-",
+                "enabled provider model voice idle-timeout-minutes turn-detection "
+                "vad-threshold vad-silence-ms handsfree-engine",
+            ),
+            # GLOBAL_TTS_PROVIDER_FIELD_IDS: each provider's fields.
+            *_ids(
+                "settings-speech-",
+                "audio_cpp-* openai-* elevenlabs-* kokoro-* chatterbox-* higgs-* "
+                "alltalk-* omnivoice-*",
+            ),
+        ),
         view=("settings-speech-configure-provider",),
         check=_speech_panel,
     ),
-    _C.APPEARANCE: Pane(staged=("settings-appearance-*",)),
+    _C.APPEARANCE: Pane(
+        staged=(
+            *_ids(
+                "settings-appearance-",
+                "palette-theme-limit font-size density transcript-style "
+                "character-expression-mode animations-enabled",
+            ),
+            *_ids(
+                "settings-appearance-library-",
+                "media-library-width media-items-width collections-items-width "
+                "conversations-items-width notes-items-width notes-files-tree-width "
+                "prompts-items-width skills-items-width",
+            ),
+        )
+    ),
     _C.THEME: Pane(
+        staged=(
+            *_ids("settings-theme-", "name dark-mode"),
+            *_ids(
+                "settings-theme-color-",
+                "primary secondary accent background surface panel foreground "
+                "success warning error",
+            ),
+        ),
         view=("settings-theme-filter", "settings-theme-preset-target"),
         owners=("#settings-theme-editor",),
     ),
-    _C.SPLASH_SCREEN: Pane(owners=("#settings-splash-screen-viewer",)),
-    _C.STORAGE: Pane(staged=("settings-storage-*",), check=_storage_form),
+    _C.SPLASH_SCREEN: Pane(
+        staged=_ids(
+            "settings-splash-",
+            "default-select enabled show-progress skip-on-keypress duration "
+            "animation-speed",
+        ),
+        owners=("#settings-splash-screen-viewer",),
+    ),
+    _C.STORAGE: Pane(
+        staged=_ids(
+            "settings-storage-",
+            "user-db-base-dir chachanotes-db-path prompts-db-path media-db-path "
+            "research-db-path writing-db-path library-collections-db-path "
+            "workspaces-db-path",
+        ),
+        check=_storage_form,
+    ),
     _C.WORKSPACES: Pane(
+        # The index card's two fields have classes and no ids.
+        staged=(".project-index-prefixes", ".project-index-suffixes"),
         view=("settings-workspaces-show-archived",),
-        form=("settings-workspace-*",),
+        form=(
+            *_ids(
+                "settings-workspace-",
+                "restore-name rename-input folder-path ssh-target ssh-path ssh-python",
+            ),
+            "settings-workspace-excl-path-*",  # one per folder binding
+        ),
         owners=("ProjectIndexBindingCard",),
     ),
     _C.TOOLS: Pane(
-        staged=("mcp-builtin-*", "mcp-adv-payload"),
-        view=(
-            "mcp-rail-*",
-            "mcp-tools-filter-*",
-            "mcp-perm-tool-profile",
-            "mcp-perm-filter-text",
-            "mcp-audit-filter-*",
-            "mcp-adv-section-select",
-            "mcp-adv-action-select",
+        staged=(
+            *_ids(
+                "mcp-builtin-",
+                "enabled expose-tools expose-resources expose-prompts",
+            ),
+            "mcp-adv-payload",
+            "mcp-tools-workspace-root",
+        ),
+        view=_ids(
+            "mcp-",
+            "rail-source rail-scope-select rail-scope-ref tools-filter-text "
+            "tools-filter-server perm-tool-profile perm-filter-text "
+            "audit-filter-text audit-filter-decision audit-filter-initiator "
+            "adv-section-select adv-action-select",
         ),
         owners=("#mcp-mode-canvas-tools",),
         check=_advanced_payload,
     ),
-    _C.PRIVACY_SECURITY: Pane(staged=("settings-canvas-*", "settings-raw-cli-permitted")),
-    _C.NETWORK: Pane(staged=("settings-network-*",)),
+    _C.PRIVACY_SECURITY: Pane(
+        staged=_ids("settings-", "canvas-enabled canvas-auto-open raw-cli-permitted")
+    ),
+    _C.NETWORK: Pane(staged=_ids("settings-network-", "ssl-mode ca-path")),
     _C.PERSONAL_CONTEXT: Pane(
-        staged=("personal-context-authority-*",),
-        view=("personal-context-scope-filter", "personal-context-interview-mode"),
+        staged=("personal-context-authority-[0-9]*",),  # one per scope, by index
+        view=_ids("personal-context-", "scope-filter interview-mode"),
         check=_profile_panel,
     ),
     _C.CONSOLE_BEHAVIOR: Pane(
         staged=(
-            "settings-console-*",
-            "settings-permission-summary-*",
-            "settings-goal-runs-enabled",
-            "settings-workflow-runs-enabled",
-            "settings-max-goal-*",
-            "settings-max-workflow-*",
+            *_ids("settings-", "goal-runs-enabled workflow-runs-enabled"),
+            *_ids(
+                "settings-max-goal-",
+                "generations model-calls budget-tokens output-tokens wall-seconds",
+            ),
+            *_ids(
+                "settings-max-workflow-",
+                "generations child-launches model-calls budget-tokens output-tokens "
+                "wall-seconds",
+            ),
+            *_ids("settings-permission-summary-", "mode provider model"),
+            *_ids(
+                "settings-console-",
+                "show-model-thinking reasoning-history reasoning-override "
+                "reasoning-native-tools exchange-capture-enabled "
+                "exchange-capture-detail trace-pii-redaction trace-viewer-profile "
+                "rail-layout-scope stack-collapsed-rail-labels "
+                "status-row-position-toggle collapse-large-pastes-toggle "
+                "paste-collapse-threshold remote-images-toggle max-parallel-runs "
+                "tool-result-display-chars sidechat-model sidechat-prompt-template "
+                "default-user-display-name",
+            ),
+            *_ids("settings-console-default-", _MODEL_FIELDS),
+            *_ids(
+                "settings-console-agent-",
+                "max-total-tokens max-wall-seconds max-tool-call-seconds "
+                "max-model-turns max-steps",
+            ),
+            *_ids(
+                "settings-console-context-",
+                "budget-mode budget-tokens compaction-mode compaction-representation "
+                "trigger-percent target-percent summary-max-tokens failure-behavior "
+                "carry-forward-mode",
+            ),
+            *_ids(
+                "settings-console-background-effect-",
+                "enabled type scope intensity fps",
+            ),
+            *_ids(
+                "settings-console-os-notifications-",
+                "enabled run-finished run-failed needs-approval",
+            ),
         ),
         check=_capture_controls,
     ),
-    _C.HOOKS: Pane(owners=("#settings-hooks-panel",)),
+    _C.HOOKS: Pane(
+        staged=_ids(
+            "settings-hooks-", "enabled row-enabled event command matcher timeout"
+        ),
+        owners=("#settings-hooks-panel",),
+    ),
     _C.LIBRARY_RAG: Pane(
-        staged=("settings-library-rag-*",),
+        staged=_ids(
+            "settings-library-rag-",
+            "auto-retrieve-default assistant-access-default direct-library-tools "
+            "search-mode default-top-k fts-top-k vector-top-k hybrid-alpha "
+            "score-threshold include-citations citation-style snippet-max-chars "
+            "max-context-size embedding-model embedding-device embedding-batch-size "
+            "embedding-max-length chunk-size chunk-overlap chunking-method "
+            "distance-metric enable-reranking reranker-provider reranker-model "
+            "reranker-top-k",
+        ),
         view=("settings-library-rag-profile-select",),
     ),
     _C.DREAMS: Pane(
-        form=(
-            "settings-dreams-provider",
-            "settings-dreams-model",
-            "settings-dreams-region",
-            "settings-dreams-topic-text",
-            "settings-dreams-topic-weight",
-        ),
+        form=_ids("settings-dreams-", "provider model region topic-text topic-weight")
     ),
-    _C.ADVANCED_CONFIG: Pane(owners=("#settings-advanced-config-card",)),
+    _C.ADVANCED_CONFIG: Pane(
+        staged=("settings-advanced-config-editor",),
+        owners=("#settings-advanced-config-card",),
+    ),
     _C.INTERNAL_PROMPTS: Pane(view=("internal-prompts-search",)),
-    _C.IMAGE_GENERATION: Pane(staged=("settings-imagegen-*",)),
-    _C.VIDEO_GENERATION: Pane(staged=("settings-videogen-*",)),
-    _C.AGENTS: Pane(owners=("#settings-agents-panel",)),
+    _C.IMAGE_GENERATION: Pane(
+        staged=(
+            *_ids(
+                "settings-imagegen-",
+                "default_backend context_llm_enabled default_batch "
+                "max_variants_per_message context_llm_turns "
+                "context_llm_timeout_seconds",
+            ),
+            # The image backends, and each one's fields.
+            "settings-imagegen-enabled-*",
+            "settings-imagegen-field-*",
+        )
+    ),
+    _C.VIDEO_GENERATION: Pane(
+        staged=(
+            *_ids(
+                "settings-videogen-",
+                "default_backend retention confirm_cost_estimate retention_ttl_hours "
+                "max_store_mb",
+            ),
+            # The video backends, and each one's fields.
+            "settings-videogen-enabled-*",
+            "settings-videogen-field-*",
+        )
+    ),
+    _C.AGENTS: Pane(
+        staged=_ids(
+            "agents-",
+            "name-input description-input instructions-area model-input "
+            "provider-select params-area fallback-models-area wall-seconds-input "
+            "tools-input enabled-switch preset-select default-provider-select "
+            "default-model-input override-enabled-checkbox override-allowlist-area "
+            "review-preset review-focus review-verifier",
+        ),
+        owners=("#settings-agents-panel",),
+    ),
 }
 
 
@@ -487,7 +664,12 @@ def _refuse_unsettled(screen: SettingsScreen) -> None:
 
 
 def _matches(control: Widget, patterns: tuple[str, ...]) -> bool:
-    return any(fnmatchcase(control.id or "", pattern) for pattern in patterns)
+    return any(
+        control.has_class(pattern[1:])
+        if pattern.startswith(".")
+        else fnmatchcase(control.id or "", pattern)
+        for pattern in patterns
+    )
 
 
 def _delivered(control: Widget, screen: SettingsScreen) -> bool:
@@ -515,13 +697,11 @@ def _form_changed(control: Widget) -> bool:
 
 def _pane_dirty(screen: SettingsScreen, pane: Pane) -> bool:
     """The showing pane's own values: what no draft or save has heard of yet."""
-    owned: set[Widget] = set()
     dirty = False
     for selector in pane.owners:
         if selector.startswith("#"):
             screen.query_one(selector)  # gone or doubled: no answer
         for owner in screen.query(selector):
-            owned.update(owner.query("*").results(EDITABLE))
             answer = owner.has_unsaved_editor_state()
             if type(answer) is not bool:
                 raise TypeError("unknown settings panel answer")
@@ -538,7 +718,7 @@ def _pane_dirty(screen: SettingsScreen, pane: Pane) -> bool:
         elif _matches(control, pane.form):
             if _form_changed(control):
                 return True
-        elif not (control in owned or _matches(control, pane.staged)):
+        elif not _matches(control, pane.staged):
             raise TypeError("a settings control has no unsaved answer")
         if not _delivered(control, screen):
             raise TypeError("a settings edit is not delivered yet")

@@ -1085,6 +1085,42 @@ async def test_a_category_or_control_without_an_answer_is_unknown(
         assert _checked(screen) == ()
 
 
+def test_a_pane_row_is_a_pattern_only_where_ids_are_made_from_data() -> None:
+    from fnmatch import fnmatchcase
+
+    from tldw_chatbook.UI.Settings_Modules.unsaved_state import PANES
+    from tldw_chatbook.UI.Speech.settings_speech_tts import GLOBAL_TTS_PROVIDER_FIELD_IDS
+    from tldw_chatbook.Web_Scraping.search_backend_settings import BACKENDS
+
+    def rows(pane):
+        return (*pane.staged, *pane.form, *pane.view)
+
+    patterns = {row for pane in PANES.values() for row in rows(pane) if set(row) & set("*?[")}
+    assert patterns == {
+        "settings-mc-auto-*",  # one per provider
+        "settings-mc-write-*",
+        "web-search-*_*",  # one per search backend field
+        *(f"settings-speech-{provider}-*" for provider in GLOBAL_TTS_PROVIDER_FIELD_IDS),
+        "settings-workspace-excl-path-*",  # one per folder binding
+        "personal-context-authority-[0-9]*",  # one per scope
+        "settings-imagegen-enabled-*",  # one per backend
+        "settings-imagegen-field-*",  # one per backend field
+        "settings-videogen-enabled-*",
+        "settings-videogen-field-*",
+    }
+    fields = [field.key for spec in BACKENDS.values() for field in spec.fields]
+    assert fields and all(fnmatchcase(f"web-search-{key}", "web-search-*_*") for key in fields)
+    for made_up in (
+        "settings-console-rvfk",
+        "settings-provider-rvfk",
+        "settings-library-rag-rvfk",
+        "mcp-rail-rvfk",
+    ):
+        assert not any(
+            fnmatchcase(made_up, row) for pane in PANES.values() for row in rows(pane)
+        ), made_up
+
+
 #: Every worker group these modules name that only reads, loads, asks or
 #: discards. A new group goes here or in ``unsaved_state.SAVE_WORKER_GROUPS``.
 _READ_ONLY_WORKER_GROUPS = {
