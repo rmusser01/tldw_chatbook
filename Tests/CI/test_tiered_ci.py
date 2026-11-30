@@ -2309,6 +2309,25 @@ def test_only_ui_source_runs_the_ui_lane(change, ui):
     assert reason == (f"UI source: {change[1]}" if ui else "No UI source change")
 
 
+@pytest.mark.parametrize(
+    "path", ["scripts/ui_lane_durations.json", "scripts/ui_lane_serial_only.txt"]
+)
+def test_a_change_to_the_ui_lane_deal_runs_the_ui_lane(path):
+    """TASK-43400 review I1: a durations refresh or a serial-list change moves
+    entries between shards and streams, so its own PR runs the lane on the
+    new deal."""
+    assert path in policy.UI_DEAL_FILES
+    assert (ROOT / path).is_file()
+    for kind in ("M", "A", "D"):
+        assert policy.ui_lane([(kind, path)], "a" * 40, "b" * 40) == (
+            True, f"UI lane deal: {path}"
+        )
+    assert policy.ui_lane(
+        [("M", "Docs/x.md"), ("M", "scripts/ui_lane_serial_only.txt"), ("M", "scripts/ui_lane_durations.json")],
+        "a" * 40, "b" * 40,
+    ) == (True, "UI lane deal: scripts/ui_lane_durations.json, scripts/ui_lane_serial_only.txt")
+
+
 def test_many_ui_sources_are_named_briefly():
     changes = [("M", f"tldw_chatbook/UI/m{n}.py") for n in range(5)]
     assert policy.ui_lane(changes, "a" * 40, "b" * 40) == (

@@ -50,6 +50,11 @@ def _checker(
     census = base / "census.txt"
     census.write_text("\n".join(lines) + "\n", encoding="utf-8")
     module.CENSUS_PATH = census
+    # TASK-43400: the real serial-only list names real census files, not this
+    # throwaway census's; give it an empty list of its own.
+    serial_only = base / "ui_lane_serial_only.txt"
+    serial_only.write_text("# none\n", encoding="utf-8")
+    module.SERIAL_ONLY_PATH = serial_only
     if root is not None:
         module.REPO_ROOT = root
     if floor is not None:
@@ -693,3 +698,20 @@ def test_source_parse_reuse_sees_same_stamp_changes(
         else "uses the parametrized fixture 'shared_fixture'"
     )
     assert expected in error
+
+
+@pytest.mark.parametrize(
+    "listed,problem",
+    [
+        ("Tests/UI/test_gone.py # failed beside other streams (2026-11-30)", "does not list"),
+        ("Tests/UI/test_a.py # x (2026-11-30)\nTests/UI/test_a.py # y (2026-11-30)", "twice"),
+        ("Tests/UI/test_a.py", "evidence"),
+    ],
+)
+def test_the_census_check_fails_on_a_bad_serial_only_list(tmp_path, capsys, listed, problem):
+    """TASK-43400: preflight validates the hybrid lane's serial-only list."""
+    root = _tree(tmp_path, "Tests/UI/test_a.py", "Tests/UI/test_b.py")
+    m = _checker(tmp_path, ["Tests/UI/test_a.py", "Tests/UI/test_b.py"], floor=2, root=root)
+    m.SERIAL_ONLY_PATH.write_text(listed + "\n", encoding="utf-8")
+    assert m.main() == 1
+    assert problem in capsys.readouterr().err

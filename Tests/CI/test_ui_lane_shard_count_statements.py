@@ -56,10 +56,12 @@ def _counts() -> dict[str, int]:
     jobs = _jobs(WORKFLOW)
     # Count the broad dev tier. The light job is mutually exclusive on PRs;
     # release qualification runs only for main promotion and has its own matrix.
+    # TASK-43400: the hybrid UI lane replaces ui-fast-lane only with
+    # UI_LANE_MODE=hybrid (and on the nightly); the counts are the default mode's.
     needs = [
         name
         for name in jobs["derived-artifacts"]["needs"]
-        if name not in {"preflight", "dev-light", "release-qualification"}
+        if name not in {"preflight", "dev-light", "release-qualification", "ui-fast-lane-hybrid"}
     ]
     if "preflight" in jobs:
         assert all(jobs[name].get("needs") == ["preflight"] for name in needs)

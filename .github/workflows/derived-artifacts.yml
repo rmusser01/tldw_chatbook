@@ -1043,10 +1043,10 @@ jobs:
     # the census, in census order, on the same minimal dependency set. What
     # changes is only which files run before a given file -- a file that needed
     # a particular predecessor was relying on leaked state, which is a bug the
-    # split surfaces, not hides. When a shard nears the cap, do not raise the
-    # minutes: replay the shard logs (scripts/ui_lane_shard_replay.py) and
-    # re-order the census first. A different shard count re-deals every entry
-    # and is not always lighter (on #3057 eight replayed heavier than seven).
+    # split surfaces, not hides. Until TASK-43400 a shard nearing the cap was
+    # fixed by replaying the shard logs (scripts/ui_lane_shard_replay.py) and
+    # re-ordering the census; the lane now deals by recorded duration, so
+    # census order no longer moves the deal (see the TASK-43400 note below).
     #
     # TASK-34917: four shards measured median 13.8 / 9.7 / 16.5 / 15.3 min and
     # shard 3 max 19.7 over 91 PR runs (to 2026-10-14). Shard 3 holds the
@@ -1083,27 +1083,36 @@ jobs:
     # Current UI lane: 16 shards (TASK-43400, owner decision 2026-11-30: fewer UI
     # jobs and runner-minutes, with shards balanced by recorded duration; the
     # count is the task's measured pick). Each shard is dealt by
-    # check_ui_pr_gate_census.py --shard from scripts/ui_lane_durations.json,
-    # longest entry first onto the least-loaded shard, and runs its entries
-    # serially in census order, as before. Measured on 2026-11-29 runs: a
-    # shard pays 51 s of setup and 48 s of collection whatever it holds, and
-    # the census is about 450 test-minutes a run (525 at each entry's worst
-    # recorded run). 16 shards carry 32.8 worst-case test-minutes each (34.6 min
-    # a job), so the 40-min cap keeps a job 5 min under it. All 16 run at once:
-    # 16 jobs instead of 42, 16 runners at peak instead of 21, about 9% fewer
-    # runner-minutes, and about the wall time of the old two waves. The
-    # durations come only from green UI shards of dev or main runs (the
-    # nightly), never a pull request (scripts/ui_lane_durations.py).
+    # check_ui_pr_gate_census.py --shard from scripts/ui_lane_durations.json and
+    # runs its entries serially in census order, as before. Each recorded entry
+    # keeps the shard stored for it; only an entry added since is dealt, longest
+    # first, onto the least-loaded shard (review I1: a full re-deal moved two
+    # thirds of the census). Measured on 2026-11-29 runs: a shard pays 51 s of
+    # setup and 48 s of collection whatever it holds, and the census is about
+    # 450 test-minutes a run (525 at each entry's worst recorded run). The
+    # heaviest shard records 30.9 worst-case test-minutes (32.7 min a job): 81%
+    # of the 38.25 min a 45-min cap leaves after the fixed 1.75 and 5 min for a
+    # hung test's report, so about 19% of growth fits before the next sizing;
+    # the stated margin is 15%. Untimed entries never count against the cap
+    # (Tests/CI/test_ui_lane_durations.py). All 16 run at once: 16 jobs instead
+    # of 42, 16 runners at peak instead of 21, about 9% fewer runner-minutes,
+    # and about the wall time of the old two waves. The durations come only
+    # from green UI shards of dev or main runs (the nightly), never a pull
+    # request (scripts/ui_lane_durations.py).
     #
     # TASK-43230 (owner decision 2026-11-29): the one lane a light dev PR may
     # add. It runs with the full tier, or when preflight's `ui` output says the
     # PR changed UI source or edited this job; the aggregate's UI verdict uses
     # the same condition, so a legitimately skipped lane passes and a lane that
     # should have run must succeed.
+    #
+    # TASK-43400 hybrid mode: with the repository variable UI_LANE_MODE=hybrid,
+    # and on the nightly, ui-fast-lane-hybrid runs the census instead and this
+    # job is skipped; unset, this job runs as above.
     name: UI Fast Lane
-    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))
+    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && !(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 40
+    timeout-minutes: 45
     strategy:
       # Report every shard, so one red shard does not hide another.
       fail-fast: false
@@ -1142,6 +1151,92 @@ jobs:
             --timeout=180 \
             --durations=0 --durations-min=0 \
             --tb=short
+
+  ui-fast-lane-hybrid:
+    needs: [preflight]
+    # TASK-43400 (owner decision 2026-11-30, the hybrid): the census as
+    # HYBRID_RUNNERS runners of HYBRID_STREAMS concurrent pytest processes,
+    # plus HYBRID_SERIAL_SHARDS serial shards (check_ui_pr_gate_census.py).
+    # Each stream is one pytest process over its own census-ordered
+    # subsequence, with the serial lane's install line and flags and no
+    # pytest-xdist (TASK-32908); scripts/ui_lane_hybrid_runner.py starts the
+    # four, prefixes each one's lines with its stream, and fails the job if any
+    # fails. The files in scripts/ui_lane_serial_only.txt, which failed beside
+    # other streams and passed alone, run on the serial shard exactly as the
+    # serial lane runs them.
+    #
+    # Rollout: this job runs only when the repository variable
+    # UI_LANE_MODE=hybrid, or on the nightly dispatch, which runs it whatever
+    # the variable says. The owner sets the variable after a few green hybrid
+    # nightlies; until then pull requests run ui-fast-lane. A file that fails in
+    # a stream and passes when the runner re-runs it alone is reported as a
+    # serial-list candidate, never added and never retried to green
+    # (scripts/ui_lane_serial_candidates.py drafts the list change).
+    #
+    # Sizing (2026-11-30): the census is about 450 serial test-minutes a run
+    # (525 at each entry's recorded worst). 6 runners x 4 streams carry at most
+    # 20.6 recorded worst-case serial minutes a stream; at the planning slowdown
+    # of 1.3 for four streams on four vCPUs that is 26.8, a 28.8-min runner job
+    # (about 26 at the median): 70% of the 38.0 min the 45-min cap leaves after
+    # setup, four contended collections and 5 min for a hung test's report, so
+    # slowdowns up to about 1.85 still fit. About 160 runner-minutes a run, 7
+    # jobs, 7 runners at peak.
+    name: UI Fast Lane (hybrid)
+    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && (vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    strategy:
+      # Report every leg, so one red leg does not hide another.
+      fail-fast: false
+      matrix:
+        include:
+          - {leg: runner, slot: 0}
+          - {leg: runner, slot: 1}
+          - {leg: runner, slot: 2}
+          - {leg: runner, slot: 3}
+          - {leg: runner, slot: 4}
+          - {leg: runner, slot: 5}
+          - {leg: serial, slot: 0}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      # Same line as pr-fast-lane and ui-fast-lane, on purpose (see ui-fast-lane).
+      - name: Install fast-lane dependencies
+        run: python -m pip install -e . pytest pytest-asyncio pytest-timeout packaging aiohttp-jinja2
+
+      - name: Run the gated Tests/UI streams
+        if: matrix.leg == 'runner'
+        run: python scripts/ui_lane_hybrid_runner.py --runner "${{ matrix.slot }}"
+
+      - name: Run the gated Tests/UI serial shard
+        if: matrix.leg == 'serial'
+        run: |
+          # As ui-fast-lane runs a shard: census order, one pytest process.
+          python scripts/check_ui_pr_gate_census.py --hybrid-serial "${{ matrix.slot }}" \
+            > "$RUNNER_TEMP/ui-shard.txt"
+          mapfile -t SHARD < "$RUNNER_TEMP/ui-shard.txt"
+          # An empty shard would make bare `pytest` collect the whole tree.
+          test "${#SHARD[@]}" -gt 0
+          echo "Serial shard $(( ${{ matrix.slot }} + 1 )): ${#SHARD[@]} Tests/UI entries."
+          pytest "${SHARD[@]}" \
+            --timeout=180 \
+            --durations=0 --durations-min=0 \
+            --tb=short
+
+      - name: Keep the stream results
+        if: always() && matrix.leg == 'runner'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-lane-streams-${{ github.run_id }}-${{ github.run_attempt }}-runner-${{ matrix.slot }}
+          if-no-files-found: ignore
+          retention-days: 7
+          path: ${{ runner.temp }}/ui-stream-*.xml
 
   plugins-recovery-ui:
     needs: [preflight]
@@ -2337,7 +2432,7 @@ jobs:
     # required status checks. Renaming it silently detaches the gate, so keep it
     # stable.
     name: Derived artifacts reproduce from their sources
-    needs: [preflight, dev-light, release-qualification, pr-fast-lane, pr-fast-lane-admission, pr-fast-lane-admission-2, pr-fast-lane-admission-3, pr-fast-lane-admission-4, ui-fast-lane, plugins-recovery-ui, console-p0-gate, dreams-boundary, dreams-tracking, architecture-guards, pr-fast-lane-arch, recovered-suites]
+    needs: [preflight, dev-light, release-qualification, pr-fast-lane, pr-fast-lane-admission, pr-fast-lane-admission-2, pr-fast-lane-admission-3, pr-fast-lane-admission-4, ui-fast-lane, ui-fast-lane-hybrid, plugins-recovery-ui, console-p0-gate, dreams-boundary, dreams-tracking, architecture-guards, pr-fast-lane-arch, recovered-suites]
     if: ${{ always() }}
     # Keep the immutable Python build available as ubuntu-latest advances.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_CONTROL_RUNNER || 'ubuntu-latest' }}
@@ -2432,10 +2527,20 @@ jobs:
       # avoid. TASK-43230: its condition is the UI lane's own `if`, so a light
       # dev PR with `ui` must pass the lane and one without may skip it.
       - name: Require successful UI fast lane
-        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))) && needs.ui-fast-lane.result != 'success' }}
+        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && !(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))) && needs.ui-fast-lane.result != 'success' }}
         run: |
           echo "UI Fast Lane result: ${{ needs.ui-fast-lane.result }}"
           echo "::error::The required UI fast lane did not succeed."
+          exit 1
+
+      # TASK-43400: the hybrid lane's verdict repeats its `if`, as the serial
+      # lane's does: a red, cancelled or skipped leg (any stream or the serial
+      # shard) fails the required check whenever the hybrid lane should run.
+      - name: Require successful UI fast lane (hybrid)
+        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && (vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))) && needs.ui-fast-lane-hybrid.result != 'success' }}
+        run: |
+          echo "UI Fast Lane (hybrid) result: ${{ needs.ui-fast-lane-hybrid.result }}"
+          echo "::error::The required UI fast lane (hybrid) did not succeed."
           exit 1
 
       - name: Require successful managed plugin recovery UI

@@ -94,19 +94,29 @@ def test_a_shard_outside_the_split_is_refused():
         checker.balanced_shards(ENTRIES, 0, SECONDS)
 
 
-def test_every_shard_fits_its_cap_at_its_recorded_worst():
-    """The cap is the heaviest shard's recorded worst plus its fixed setup and
-    collection, 5 min under: a hung test's report (about 3.3 min) still fits."""
-    lane = _lane()
-    total = len(lane["strategy"]["matrix"]["shard"])
+def _real_shards(total=None):
     entries = checker.read_census(checker.CENSUS_PATH)
     seconds = checker.read_durations()
-    shards = checker.balanced_shards(entries, total, seconds)
+    layout = checker.read_layouts().get("serial")
+    return entries, seconds, checker.serial_deal(entries, total or checker.SERIAL_SHARDS, seconds, layout)
+
+
+def test_every_shard_fits_its_cap_at_its_recorded_worst():
+    """The cap is the heaviest shard's recorded worst plus its fixed setup and
+    collection, 5 min under: a hung test's report (about 3.3 min) still fits.
+    Only recorded seconds count (review I2): an entry no nightly has timed yet
+    cannot fail a PR, which could not time it."""
+    lane = _lane()
+    total = len(lane["strategy"]["matrix"]["shard"])
+    assert total == checker.SERIAL_SHARDS
+    entries, seconds, shards = _real_shards()
     assert sorted(entry for shard in shards for entry in shard) == sorted(entries)
-    worst = max(
-        sum(seconds.get(entry, checker.UNTIMED_SECONDS) for entry in shard) for shard in shards
-    )
-    assert FIXED_MINUTES + worst / 60 + 5 <= lane["timeout-minutes"]
+    assert all(shards)
+    worst = max(sum(seconds.get(entry, 0.0) for entry in shard) for shard in shards)
+    budget = lane["timeout-minutes"] - 5 - FIXED_MINUTES
+    # GROWTH_MARGIN of the budget stays free for entries added before the next
+    # recording; only a re-recording can change this sum.
+    assert worst / 60 <= (1 - checker.GROWTH_MARGIN) * budget
     # All shards at once: the fewer, longer shards run in one wave.
     assert lane["strategy"]["max-parallel"] == total
 
@@ -120,8 +130,8 @@ def test_the_lane_prints_the_balanced_shard_from_the_committed_durations(index):
         [sys.executable, str(ROOT / "scripts/check_ui_pr_gate_census.py"), "--shard", str(index), str(total)],
         capture_output=True, text=True, check=True,
     ).stdout.split()
-    entries = checker.read_census(checker.CENSUS_PATH)
-    assert printed == checker.balanced_shard(entries, index, total, checker.read_durations())
+    _, _, shards = _real_shards(total)
+    assert printed == shards[index]
 
 
 # Where durations may come from.
@@ -173,8 +183,12 @@ def test_record_keeps_each_entrys_slowest_green_run_and_names_its_runs():
     first = _log((0, "collected 2 items"), (10, "Tests/UI/test_a.py . [ 50%]"), (40, "Tests/UI/test_b.py . [100%]"))
     second = _log((0, "collected 1 item"), (25, "Tests/UI/test_a.py . [100%]"))
     data = recorder.record(entries, [(_RUN, [first]), ({**_RUN, "id": 8, "event": "push"}, [second])])
-    # test_c.py ran in no green shard: no row, so the deal charges it the default.
-    assert data["seconds"] == {"Tests/UI/test_a.py": 25.0, "Tests/UI/test_b.py": 30.0}
+    # test_c.py ran in no green shard: a row with its places but no seconds,
+    # so the deal charges it the default.
+    seconds = {e: row["seconds"] for e, row in data["entries"].items() if "seconds" in row}
+    assert seconds == {"Tests/UI/test_a.py": 25.0, "Tests/UI/test_b.py": 30.0}
+    assert set(data["entries"]) == set(entries)
+    assert all("shard" in row and "stream" in row for row in data["entries"].values())
     assert [run["run_id"] for run in data["recorded_from"]] == [7, 8]
     assert all(run["green_shards"] == 1 for run in data["recorded_from"])
     with pytest.raises(ValueError, match="pull_request"):
@@ -187,23 +201,34 @@ def test_the_committed_durations_came_from_dev_or_main_runs():
     for run in data["recorded_from"]:
         assert recorder.run_refusal({**_RUN, **run, "id": run["run_id"]}) is None
     census = set(checker.read_census(checker.CENSUS_PATH))
-    assert len(census & set(data["seconds"])) >= 0.9 * len(census)
+    assert len(census & set(checker.read_durations())) >= 0.9 * len(census)
+    # The file is what the recorder writes, one line per entry.
+    assert checker.DURATIONS_PATH.read_text(encoding="utf-8") == recorder.dump(data)
+
+
+_GOOD_RUN = [{"event": "push", "head_branch": "dev"}]
+
+
+def _file(rows, runs=_GOOD_RUN):
+    return json.dumps({"recorded_from": runs, "layouts": {}, "entries": rows})
 
 
 @pytest.mark.parametrize(
     "text,problem",
     [
         ("{not json", "unreadable"),
-        (json.dumps({"seconds": {}}), "no seconds"),
-        (json.dumps({"recorded_from": [], "seconds": {"Tests/UI/test_a.py": 1}}), "names no run"),
+        (_file({}), "no seconds"),
+        (_file({"Tests/UI/test_a.py": {"seconds": 1}}, runs=[]), "names no run"),
         (
-            json.dumps({"recorded_from": [{"event": "pull_request", "head_branch": "dev"}], "seconds": {"Tests/UI/test_a.py": 1}}),
+            _file({"Tests/UI/test_a.py": {"seconds": 1}}, runs=[{"event": "pull_request", "head_branch": "dev"}]),
             "may not supply them",
         ),
-        (
-            json.dumps({"recorded_from": [{"event": "push", "head_branch": "dev"}], "seconds": {"Tests/UI/test_a.py": -1}}),
-            "times Tests/UI/test_a.py as -1",
-        ),
+        (_file({"Tests/UI/test_a.py": {"seconds": -1}}), "times Tests/UI/test_a.py as -1"),
+        # Review M1: not finite, or absurd.
+        (_file({"Tests/UI/test_a.py": {"seconds": 1e308}}), "times Tests/UI/test_a.py as 1e+308"),
+        ('{"recorded_from": [], "entries": {"Tests/UI/test_a.py": {"seconds": NaN}}}', "unreadable"),
+        ('{"recorded_from": [], "entries": {"Tests/UI/test_a.py": {"seconds": Infinity}}}', "unreadable"),
+        (_file({"Tests/UI/test_a.py": {"seconds": 1, "shard": -2}}), "places Tests/UI/test_a.py at shard -2"),
     ],
 )
 def test_the_census_check_fails_on_durations_the_lane_cannot_use(tmp_path, text, problem):
@@ -211,3 +236,167 @@ def test_the_census_check_fails_on_durations_the_lane_cannot_use(tmp_path, text,
     path.write_text(text, encoding="utf-8")
     problems = checker.durations_problems(path)
     assert problems and any(problem in found for found in problems), problems
+
+
+# Review I1: the deal is sticky.
+
+
+def test_a_new_entry_moves_no_recorded_entry():
+    seconds = dict(SECONDS)
+    first = checker.balanced_shards(ENTRIES, 6, seconds)
+    assigned = {entry: index for index, shard in enumerate(first) for entry in shard}
+    grown = ENTRIES + ["Tests/UI/test_new.py"]
+    after = checker.sticky_shards(grown, 6, seconds, assigned)
+    for index, shard in enumerate(first):
+        assert set(shard) <= set(after[index])
+    lightest = min(range(6), key=lambda i: sum(seconds[e] for e in first[i]))
+    assert "Tests/UI/test_new.py" in after[lightest]
+
+
+def test_a_changed_duration_moves_no_entry():
+    first = checker.balanced_shards(ENTRIES, 6, SECONDS)
+    assigned = {entry: index for index, shard in enumerate(first) for entry in shard}
+    slower = {**SECONDS, ENTRIES[5]: SECONDS[ENTRIES[5]] + 1.0}
+    assert checker.sticky_shards(ENTRIES, 6, slower, assigned) == first
+
+
+def test_a_shard_count_change_or_a_redeal_deals_every_entry_anew():
+    first = checker.balanced_shards(ENTRIES, 6, SECONDS)
+    assigned = {entry: index for index, shard in enumerate(first) for entry in shard}
+    layout = {"shards": 6, "assigned": assigned}
+    assert checker.serial_deal(ENTRIES, 6, SECONDS, layout) == first
+    assert checker.serial_deal(ENTRIES, 5, SECONDS, layout) == checker.balanced_shards(ENTRIES, 5, SECONDS)
+    # A place outside the shard count is not a place.
+    assert checker.sticky_shards(ENTRIES, 6, SECONDS, {ENTRIES[0]: 9}) == checker.balanced_shards(
+        ENTRIES, 6, SECONDS
+    )
+
+
+def test_recording_keeps_the_committed_places_and_places_new_entries():
+    entries = ENTRIES[:12]
+    seconds = {e: SECONDS[e] for e in entries}
+    first = recorder.layouts_for(entries, seconds, set())
+    grown = entries + ["Tests/UI/test_new.py"]
+    again = recorder.layouts_for(grown, {**seconds, entries[0]: 99.0}, set(), first)
+    for entry in entries:
+        assert again["serial"]["assigned"][entry] == first["serial"]["assigned"][entry]
+        assert again["hybrid"]["streams_assigned"][entry] == first["hybrid"]["streams_assigned"][entry]
+    assert "Tests/UI/test_new.py" in again["serial"]["assigned"]
+
+
+# Review M7: the real census with stale, empty or partial durations.
+
+
+@pytest.mark.parametrize("kind", ["stale", "empty", "partial"])
+def test_the_real_census_deals_whatever_the_durations_hold(kind):
+    entries = checker.read_census(checker.CENSUS_PATH)
+    recorded = checker.read_durations()
+    layout = checker.read_layouts().get("serial")
+    seconds, places = {
+        "stale": ({"Tests/UI/test_gone.py": 50.0, **recorded}, {**layout, "assigned": {**layout["assigned"], "Tests/UI/test_gone.py": 3}}),
+        "empty": ({}, None),
+        "partial": (dict(list(recorded.items())[::3]), {**layout, "assigned": dict(list(layout["assigned"].items())[::2])}),
+    }[kind]
+    shards = checker.serial_deal(entries, checker.SERIAL_SHARDS, seconds, places)
+    assert sorted(e for shard in shards for e in shard) == sorted(entries)
+    assert all(shards)
+
+
+def test_the_lane_fails_on_a_durations_file_it_cannot_read(tmp_path, monkeypatch):
+    broken = tmp_path / "ui_lane_durations.json"
+    broken.write_text("{truncated", encoding="utf-8")
+    monkeypatch.setattr(checker, "DURATIONS_PATH", broken)
+    with pytest.raises(ValueError):
+        checker.main(["--shard", "0", str(checker.SERIAL_SHARDS)])
+    with pytest.raises(ValueError):
+        checker.main(["--hybrid-stream", "0", "0"])
+    assert checker.main([]) == 1  # and the census check in preflight fails
+
+
+def test_a_shard_index_outside_the_split_fails_the_lane():
+    with pytest.raises(ValueError):
+        checker.main(["--shard", str(checker.SERIAL_SHARDS), str(checker.SERIAL_SHARDS)])
+
+
+def test_appending_to_the_real_census_moves_no_entry():
+    """The review's case: one appended untimed entry moved 1,953 of 2,988
+    entries under a full re-deal, and 1 s more on one entry about 1,400."""
+    entries, seconds, shards = _real_shards()
+    layout = checker.read_layouts()
+    first_new, later_new = "Tests/UI/test_appended_first.py", "Tests/UI/test_appended_later.py"
+    once = checker.serial_deal(entries + [first_new], checker.SERIAL_SHARDS, seconds, layout["serial"])
+    twice = checker.serial_deal(
+        entries + [first_new, later_new], checker.SERIAL_SHARDS, seconds, layout["serial"]
+    )
+    slower = checker.serial_deal(
+        entries, checker.SERIAL_SHARDS, {**seconds, entries[100]: seconds.get(entries[100], 0) + 1}, layout["serial"]
+    )
+    assert slower == shards
+    for index, shard in enumerate(shards):
+        assert [e for e in once[index] if e != first_new] == shard
+        assert [e for e in twice[index] if e not in (first_new, later_new)] == shard
+        # A later append does not move an earlier untimed one either.
+        assert (first_new in once[index]) == (first_new in twice[index])
+    serial = set(checker.read_serial_only())
+    streams, _ = checker.hybrid_deal(entries, seconds, serial, layout=layout["hybrid"])
+    grown, _ = checker.hybrid_deal(entries + [first_new], seconds, serial, layout=layout["hybrid"])
+    flat = [s for r in streams for s in r]
+    assert [[e for e in s if e != first_new] for r in grown for s in r] == flat
+
+
+def test_the_committed_layouts_place_every_census_entry_and_match_the_counts():
+    data = json.loads(checker.DURATIONS_PATH.read_text(encoding="utf-8"))
+    rows = data["entries"]
+    census = checker.read_census(checker.CENSUS_PATH)
+    serial_files = set(checker.read_serial_only())
+    assert set(rows) == set(census)
+    assert data["layouts"] == {
+        "serial": {"shards": checker.SERIAL_SHARDS},
+        "hybrid": {
+            "runners": checker.HYBRID_RUNNERS,
+            "streams": checker.HYBRID_STREAMS,
+            "serial_shards": checker.HYBRID_SERIAL_SHARDS,
+        },
+    }
+    for entry, row in rows.items():
+        assert 0 <= row["shard"] < checker.SERIAL_SHARDS
+        if entry.split("::", 1)[0] in serial_files:
+            assert "stream" not in row and 0 <= row["serial_shard"] < checker.HYBRID_SERIAL_SHARDS
+        else:
+            assert "serial_shard" not in row
+            assert 0 <= row["stream"] < checker.HYBRID_RUNNERS * checker.HYBRID_STREAMS
+
+
+# Review M6: the recorder.
+
+
+def test_a_selector_no_green_log_timed_stays_untimed():
+    """test_y ran only in a red shard: no green log has its nodes, so it gets
+    no row (the deal charges it the default) instead of a share of test_x's
+    file time."""
+    entries = ["Tests/UI/test_a.py::test_x", "Tests/UI/test_a.py::test_y"]
+    green = _log(
+        (0, "collected 1 item"),
+        (30, "Tests/UI/test_a.py . [100%]"),
+        (31, "29.00s call     Tests/UI/test_a.py::test_x"),
+    )
+    assert recorder.run_costs(entries, [green]) == {"Tests/UI/test_a.py::test_x": 30.0}
+
+
+def test_the_recorder_pages_through_the_jobs_list(monkeypatch):
+    pages = {1: [{"id": n} for n in range(100)], 2: [{"id": 100}, {"id": 101}]}
+    asked = []
+
+    def gh(path):
+        page = int(path.rsplit("page=", 1)[1])
+        asked.append(page)
+        return json.dumps({"jobs": pages.get(page, [])})
+
+    monkeypatch.setattr(recorder, "_gh", gh)
+    assert [job["id"] for job in recorder._jobs("1")] == list(range(102))
+    assert asked == [1, 2]
+
+
+def test_the_recorder_uses_only_the_replays_public_parsing():
+    source = (ROOT / "scripts" / "ui_lane_durations.py").read_text(encoding="utf-8")
+    assert "_replay._" not in source

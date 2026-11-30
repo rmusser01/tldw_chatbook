@@ -1,8 +1,9 @@
 # Dated task notes retain insertion-time counts and grouping claims.
 # Current UI lane: 16 shards (TASK-43400; 42 under TASK-39144); evidence: 2026-10-28-textual-followups-implementation.md.
 # TASK-43400 (owner decision 2026-11-30): the lane deals this census by recorded
-# duration, not by position: longest entry first onto the least-loaded shard
-# (balanced_shards in check_ui_pr_gate_census.py, from ui_lane_durations.json).
+# duration, not by position. Each recorded entry keeps the shard (and hybrid
+# stream) stored for it in ui_lane_durations.json; a new entry goes, longest
+# first, onto the least-loaded shard (sticky_shards in check_ui_pr_gate_census.py).
 # Each shard still runs its entries in the order listed here, so census order
 # is still the run order inside a shard. Position no longer decides the shard,
 # so the swap and tail-reorder notes below are history.
@@ -45,11 +46,18 @@
 # for the 63 entries of 5 s or more, p90 1.27x and max 1.67x. In sum, loaded
 # local charges overstate CI time.
 # To append (TASK-43400): add entries at the tail as before. Until the next
-# recording times them, each is charged UNTIMED_SECONDS (12 s) in the deal.
-# Re-record after a green nightly (scripts/ui_lane_durations.py <run-id>...).
-# If a shard's recorded load then passes its budget (the lane's note in
-# derived-artifacts.yml), the shard count needs another decision; moving
-# entries in this file no longer changes the deal. Before TASK-43400: replay
+# recording times them, each is charged UNTIMED_SECONDS (6 s) in the deal.
+# Re-record from the green shards of recent nightlies (a nightly with one red
+# shard still counts its other shards): scripts/ui_lane_durations.py <run-id>...
+# Recorded entries keep their shard; only new ones are dealt (TASK-43400 I1),
+# so appending entries at the tail moves no other entry. Moving entries in
+# this file no longer changes the deal. When a re-recording leaves a shard
+# (or a hybrid stream at x1.3) above 85% of its job's test budget,
+# Tests/CI/test_ui_lane_durations.py and test_ui_lane_hybrid.py fail on that
+# PR: re-deal it (scripts/ui_lane_durations.py --layout-only --redeal), then,
+# if still over, add a shard or a hybrid runner leg (a count change re-deals
+# every entry). A PR that only appends entries cannot fail them: untimed
+# entries count in the deal, never against the cap. Before TASK-43400: replay
 # with --charge ENTRY=SECONDS and run --rebalance 13.0 --write, which swapped
 # entries between round-robin shards until none passed 13.0 min.
 

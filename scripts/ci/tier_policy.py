@@ -114,12 +114,20 @@ UI_SOURCE_PREFIXES = (
     "tldw_chatbook/css/",
 )
 UI_LANE_JOB = "ui-fast-lane"
+# TASK-43400: the hybrid lane is the same lane in its other mode; an edit
+# inside either job runs whichever mode the PR's run is in.
+UI_LANE_JOBS = (UI_LANE_JOB, "ui-fast-lane-hybrid")
 # Dependency manifests at the repository root: the UI lane installs the
 # package (`pip install -e .`), so a change to what it installs (a Textual or
 # Rich bump) runs the lane too (TASK-43230 review I3). pyproject.toml counts
 # only when its [project] dependencies change; a requirements file counts on
 # any change. Rare, so cheap.
 UI_DEPENDENCY_MANIFESTS = ("pyproject.toml", "requirements*.txt")
+# The files that decide how the UI lane deals the census (TASK-43400 review
+# I1): a durations refresh or a serial-list change moves entries between
+# shards and streams, so the PR that makes it runs the lane on the new deal
+# instead of leaving its first run to the next unrelated UI PR.
+UI_DEAL_FILES = ("scripts/ui_lane_durations.json", "scripts/ui_lane_serial_only.txt")
 # At most this many `broad input` notes, so a wide PR's reason stays readable.
 BROAD_NOTES = 5
 # Preflight annotates each of them (TASK-43230 review I2), so a PR author
@@ -1094,14 +1102,19 @@ def ui_lane(changes: list[tuple[str, str]], base: str, head: str) -> tuple[bool,
         if sources:
             more = f", ... and {len(sources) - 3} more" if len(sources) > 3 else ""
             return True, "UI source: " + ", ".join(sources[:3]) + more
+        deal = sorted(p for _, p in changes if p in UI_DEAL_FILES)
+        if deal:
+            return True, "UI lane deal: " + ", ".join(deal)
         for _, path in sorted(changes, key=lambda change: change[1]):
             if _dependency_manifest(path) and (
                 path != "pyproject.toml" or project_dependencies_changed(base, head)
             ):
                 return True, f"Dependency manifest: {path}"
         if any(path == LANE_WORKFLOW for _, path in changes):
-            if UI_LANE_JOB in edited_jobs(base, head):
-                return True, f"An edit inside {UI_LANE_JOB} in {LANE_WORKFLOW}"
+            edited = edited_jobs(base, head)
+            for job in UI_LANE_JOBS:
+                if job in edited:
+                    return True, f"An edit inside {job} in {LANE_WORKFLOW}"
         return False, "No UI source change"
     except Exception as error:  # fail safe: never skip the lane on a guess
         return True, f"UI change detection failed ({type(error).__name__}: {error})"

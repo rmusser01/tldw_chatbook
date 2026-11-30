@@ -1546,6 +1546,7 @@ def _assert_required_aggregation(workflow: dict) -> None:
         "pr-fast-lane-admission-3",
         "pr-fast-lane-admission-4",
         "ui-fast-lane",
+        "ui-fast-lane-hybrid",  # TASK-43400: ui-fast-lane's hybrid mode
         "plugins-recovery-ui",
         "console-p0-gate",
         "dreams-boundary",
@@ -1613,13 +1614,21 @@ def _assert_required_aggregation(workflow: dict) -> None:
         assert not job.get("continue-on-error", False)
         assert all(not step.get("continue-on-error", False) for step in job["steps"])
 
-    ui_verdict = _named_step(required, "Require successful UI fast lane")
-    assert not ui_verdict.get("continue-on-error", False)
-    assert ui_verdict["if"] == (
-        f"${{{{ !cancelled() && ({UI_LANE}) && needs.ui-fast-lane.result != 'success' }}}}"
-    )
-    assert "needs.ui-fast-lane.result" in ui_verdict["run"]
-    assert "exit 1" in ui_verdict["run"]
+    # TASK-43400: UI_LANE_MODE=hybrid (and the nightly) runs the hybrid job in
+    # the serial lane's place; each has its own verdict, under its job's `if`.
+    hybrid = "(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))"
+    for name, job, condition in (
+        ("Require successful UI fast lane", "ui-fast-lane", f"{UI_LANE} && !{hybrid}"),
+        ("Require successful UI fast lane (hybrid)", "ui-fast-lane-hybrid", f"{UI_LANE} && {hybrid}"),
+    ):
+        ui_verdict = _named_step(required, name)
+        assert not ui_verdict.get("continue-on-error", False)
+        assert ui_verdict["if"] == (
+            f"${{{{ !cancelled() && ({condition}) && needs.{job}.result != 'success' }}}}"
+        )
+        assert workflow["jobs"][job]["if"] == condition
+        assert f"needs.{job}.result" in ui_verdict["run"]
+        assert "exit 1" in ui_verdict["run"]
 
     # The UI lane is bounded the same way the fast lane is: serial jobs,
     # minimal install, its own timeout. TASK-32908 put it in its own job
@@ -1641,9 +1650,9 @@ def _assert_required_aggregation(workflow: dict) -> None:
     ui = workflow["jobs"]["ui-fast-lane"]
     assert ui["runs-on"] == PR_TEST_RUNNER
     assert list(ui["strategy"]["matrix"]) == ["shard"]
-    # TASK-43400: 16 longer shards in one wave; each fits its 40-min cap at its
+    # TASK-43400: 16 longer shards in one wave; each fits its 45-min cap at its
     # recorded worst (Tests/CI/test_ui_lane_durations.py pins the sum).
-    assert ui["timeout-minutes"] <= 40
+    assert ui["timeout-minutes"] <= 45
     assert not ui.get("continue-on-error", False)
     assert all(not step.get("continue-on-error", False) for step in ui["steps"])
     ui_commands = "\n".join(str(step.get("run", "")) for step in ui["steps"])
