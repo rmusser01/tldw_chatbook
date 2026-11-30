@@ -2217,6 +2217,7 @@ jobs:
             Tests/Performance/test_console_three_turn_profile.py::test_parent_spawns_each_child_with_the_null_keyring_backend \
             Tests/Performance/test_workspace_tool_executor_profile.py::test_windows_isolated_environment_uses_only_temporary_home \
             Tests/Architecture/test_timer_path_static_update_inventory.py \
+            Tests/Architecture/test_console_store_sync_producer_unwired.py \
             Tests/test_real_profile_guard.py \
             Tests/App/test_app_shutdown.py \
             Tests/ChaChaNotesDB/test_historical_bootstrap.py \

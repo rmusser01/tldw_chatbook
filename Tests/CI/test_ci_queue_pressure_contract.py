@@ -683,6 +683,7 @@ ARCHITECTURE_GUARD_TARGETS = (
     # TASK-42147: the timer-path `.update(` census, red on dev in no PR lane
     # (pure AST, sandboxed, so before the ChaChaNotesDB and Tests/DB files below).
     "Tests/Architecture/test_timer_path_static_update_inventory.py",
+    "Tests/Architecture/test_console_store_sync_producer_unwired.py",  # TASK-33628.4 AC#3, pure AST
     # TASK-42654: the real-profile guard file, before the bootstrap block (its
     # one bootstrap_profile node is its second-last test); needs pytest-xdist.
     "Tests/test_real_profile_guard.py",

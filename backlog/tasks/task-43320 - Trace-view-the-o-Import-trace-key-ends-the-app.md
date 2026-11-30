@@ -4,6 +4,7 @@ title: 'Trace view: the o (Import trace) key ends the app'
 status: To Do
 assignee: []
 created_date: '2026-11-29 15:22'
+updated_date: '2026-11-29 16:05'
 labels:
   - console
   - trajectory
@@ -25,6 +26,8 @@ Found by TASK-33621.25's triage of the W003 census on dev d7bab8ee25 (2026-11-29
 The Trace view's **o** binding (Import trace) runs `TrajectoryScreen.action_open_trace` on the message pump. That action awaits `_pick_trace_file`, which awaits `app.push_screen_wait(EnhancedFileOpen(...))`. Outside a worker, Textual 8 pushes the picker and then raises `NoActiveWorker`. TASK-34000.19 found the same failure live on the Chatbooks screen's **i**.
 
 A Pilot probe reproduced it. The probe pushed `TrajectoryScreen(base_snapshot())` over a plain host app, left the real picker unstubbed, and pressed **o**. The screen stack ended as Screen, TrajectoryScreen, EnhancedFileOpen. `NoActiveWorker: push_screen must be run from a worker when wait_for_dismiss is True` was raised, and the app exited with return code 1.
+
+The probe's host was a plain headless app, so TldwCli's crash handler never ran. The real app exits too. A Screen binding that is not a priority binding runs on the App's own message pump: `App._on_key` calls `_check_bindings`, which calls `run_action` (Textual 8.2.8, `textual/app.py:4341` and `:3986`). TldwCli's keep-alive for handler errors excludes that pump (`and pump is not self`, `tldw_chatbook/app_lifecycle.py:1003`), so the `NoActiveWorker` still ends the app.
 
 Every import test (`Tests/UI/test_trajectory_import_ui.py`, `Tests/UI/test_trace_export_ui.py`, `Tests/UI/test_trace_responsive.py`) replaces `_pick_trace_file`, because "the fspicker modal is not pilot-friendly". No test reaches the real push.
 
