@@ -23,6 +23,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleActivityStatus,
     RawCliPresentation,
     console_activity_status_word,
+    message_dom_token,
 )
 from tldw_chatbook.UI.Navigation.surface_swap_guard import finish_removal
 
@@ -119,7 +120,7 @@ class ConsoleToolPreview(Static):
         self._wrapped: tuple[str, int] | None = None
         super().__init__(
             "",
-            id=f"console-tool-preview-{activity_id}",
+            id=f"console-tool-preview-{message_dom_token(activity_id)}",
             classes="console-tool-preview",
             markup=False,
         )
@@ -199,20 +200,20 @@ class ConsoleActivityHeader(Horizontal):
         self._raw_cli_elapsed_timer: Timer | None = None
         self.label_widget = Static(
             self._label_content(),
-            id=f"console-activity-label-{activity_message_id}",
+            id=f"console-activity-label-{message_dom_token(activity_message_id)}",
             classes="console-activity-label",
             markup=False,
         )
         self.status_widget = Static(
             self._status_content(),
-            id=f"console-activity-status-{activity_message_id}",
+            id=f"console-activity-status-{message_dom_token(activity_message_id)}",
             classes="console-activity-status",
             markup=False,
         )
         super().__init__(
             self.label_widget,
             self.status_widget,
-            id=f"console-activity-header-{activity_message_id}",
+            id=f"console-activity-header-{message_dom_token(activity_message_id)}",
             classes="console-activity-header",
         )
         self._sync_classes()
@@ -393,17 +394,17 @@ class ConsoleActivityDisclosure(Vertical):
         self.preview = ConsoleToolPreview(activity_message_id)
         self.approval_button = Button(
             "Review approval",
-            id=f"console-tool-approval-{activity_message_id}",
+            id=f"console-tool-approval-{message_dom_token(activity_message_id)}",
             classes="console-tool-approval",
         )
         self.action_stack = Vertical(
             *action_children,
-            id=f"console-activity-actions-{activity_message_id}",
+            id=f"console-activity-actions-{message_dom_token(activity_message_id)}",
             classes="console-activity-action-stack",
         )
         self.detail_stack = Vertical(
             *detail_children,
-            id=f"console-activity-detail-{activity_message_id}",
+            id=f"console-activity-detail-{message_dom_token(activity_message_id)}",
             classes="console-activity-detail-stack",
         )
         super().__init__(
@@ -411,7 +412,7 @@ class ConsoleActivityDisclosure(Vertical):
             *((self.feedback_notice, self.preview, self.approval_button) if tool_presentation else ()),
             self.action_stack,
             self.detail_stack,
-            id=f"console-activity-disclosure-{activity_message_id}",
+            id=f"console-activity-disclosure-{message_dom_token(activity_message_id)}",
             classes="console-activity-disclosure",
         )
         self._sync_visibility()
@@ -559,7 +560,7 @@ class ConsoleAssistantTurnWidget(TranscriptCompositionMixin, Vertical):
             children.append(self.adjunct_stack)
         super().__init__(
             *children,
-            id=f"console-assistant-turn-{assistant_message_id}",
+            id=f"console-assistant-turn-{message_dom_token(assistant_message_id)}",
             classes="console-assistant-turn",
         )
 
@@ -568,7 +569,7 @@ class ConsoleAssistantTurnWidget(TranscriptCompositionMixin, Vertical):
         slot = "activities" if activity else "adjuncts"
         return Vertical(
             *children,
-            id=f"console-assistant-{slot}-{self.assistant_message_id}",
+            id=f"console-assistant-{slot}-{message_dom_token(self.assistant_message_id)}",
             classes=f"console-assistant-{kind}-stack",
         )
 

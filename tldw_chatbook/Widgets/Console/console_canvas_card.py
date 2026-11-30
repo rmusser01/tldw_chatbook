@@ -11,6 +11,8 @@ from textual.css.query import NoMatches
 from textual.message import Message
 from textual.widgets import Button, Input, Static
 
+from tldw_chatbook.Chat.console_chat_models import message_dom_token
+
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.console_chat_models import ConsoleChatMessage
 
@@ -190,12 +192,12 @@ class ConsoleCanvasCard(Vertical):
         card_index: int,
     ) -> None:
         super().__init__(
-            id=f"console-canvas-card-{message_id}-{card_index}",
+            id=f"console-canvas-card-{message_dom_token(message_id)}-{card_index}",
             classes="console-transcript-canvas-card",
         )
         self.presentation = presentation
         self.session_id = session_id
-        self._id_suffix = f"{message_id}-{card_index}"
+        self._id_suffix = f"{message_dom_token(message_id)}-{card_index}"
 
     def compose(self) -> ComposeResult:
         # TASK-38585: the label embeds the model-authored canvas title

@@ -743,6 +743,10 @@ ARCH_REVIEW_TARGETS = (
     "Tests/Backup_Recovery/test_unsaved_editors.py::test_console_transition_and_send_stashes_are_not_reconciled",
     # TASK-36952.3 (the media body-move series), sandboxed: the wiring pins.
     "Tests/Architecture/test_library_media_wiring.py",
+    # TASK-33620.1.18.1.5: Console widget ids and selectors built from a
+    # message id go through message_dom_token (pure ast scan, sandboxed). The
+    # full-tier copy; light-tier PRs get it from tier_policy SUBSYSTEM_TESTS.
+    "Tests/Architecture/test_console_message_dom_id_derivations.py",
     # TASK-39114: the private-SQLite registry and inventory files, red on no
     # required lane before; after every sandboxed target, because Tests/DB
     # keeps the bootstrap profile.

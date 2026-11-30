@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any
 
+from tldw_chatbook.Chat.console_chat_models import message_dom_token
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from textual.widget import Widget
 
@@ -50,8 +52,10 @@ async def _replan_and_focus(transcript: Any, scope: ConsoleDeleteScope | None) -
             return
         targets = list(
             transcript.query(
-                f"#console-message-action-delete-cancel-{scope.message_id}, "
-                f"#console-transcript-row-action-help-{scope.message_id}"
+                "#console-message-action-delete-cancel-"
+                f"{message_dom_token(scope.message_id)}, "
+                "#console-transcript-row-action-help-"
+                f"{message_dom_token(scope.message_id)}"
             )
         )
         if targets and all(widget.size for widget in targets):

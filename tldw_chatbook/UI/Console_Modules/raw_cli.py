@@ -22,6 +22,7 @@ from ...Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
     RawCliPresentation,
+    message_id_from_dom_token,
 )
 from ...Chat.console_chat_store import RawCliMarkerTransitionError
 from ...Chat.console_message_actions import ConsoleMessageActionService
@@ -203,7 +204,7 @@ def handle_raw_cli_message_action(controller: Any, event: Any, store: Any) -> bo
     if action_id != "raw-cli-stop" and not button_id.startswith(prefix):
         return False
     if not isinstance(message_id, str):
-        message_id = button_id.removeprefix(prefix)
+        message_id = message_id_from_dom_token(button_id.removeprefix(prefix))
     event.stop()
     session_id = store.active_session_id
     if session_id is None:

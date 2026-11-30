@@ -127,6 +127,7 @@ from ...Chat.console_chat_models import (
     ConsoleVariant,
     ConsoleVariantSet,
     MessageAttachment,
+    message_id_from_dom_token,
 )
 from ...Chat.console_chat_store import (
     ConsoleChatStore,
@@ -3070,7 +3071,9 @@ class ConsoleMessageController:
         )
         for prefix, action_id in prefixes:
             if button_id.startswith(prefix):
-                return action_id, button_id.removeprefix(prefix)
+                return action_id, message_id_from_dom_token(
+                    button_id.removeprefix(prefix)
+                )
         return None, None
 
     async def _retry_console_message(
