@@ -686,6 +686,8 @@ ARCHITECTURE_GUARD_TARGETS = (
     # TASK-42654: the real-profile guard file, before the bootstrap block (its
     # one bootstrap_profile node is its second-last test); needs pytest-xdist.
     "Tests/test_real_profile_guard.py",
+    # TASK-42653: the termination-handler file (fork children), same place.
+    "Tests/App/test_app_shutdown.py",
     # TASK-41653 / TASK-41655 (2026-11-19): the ChaChaNotes historical bootstrap
     # sweep (versions 4..86) and the trigger census, on no lane before (102
     # tests, 99 s serially). Tests/conftest.py keeps the bootstrap profile for

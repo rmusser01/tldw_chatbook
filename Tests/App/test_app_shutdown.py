@@ -681,3 +681,59 @@ def test_a_partial_install_claims_the_exit_but_stays_retryable(monkeypatch):
         for sig, handler in previous.items():
             real_signal(sig, handler)
         app_shutdown.disarm_exit_watchdog()
+
+
+# --- fork children (TASK-42653) ---------------------------------------------
+
+
+def test_a_fork_child_of_the_app_ends_by_sigterm_and_the_app_keeps_its_handler(
+    monkeypatch,
+):
+    """TASK-42653: Chunking's regex child is a fork of the app.
+
+    It inherited the graceful handler, which with an app registered queues an
+    exit on the child's copy of the loop and returns, so ``terminate()`` left
+    the child matching past ``join(1)``. A fork child now gets the default
+    disposition back; the app keeps its handler.
+    """
+    import multiprocessing as mp
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chunking.engine.exceptions import ProcessingError
+    from tldw_chatbook.Chunking.engine.strategies.ebook_chapters import (
+        EbookChapterChunkingStrategy,
+    )
+
+    fork = mp.get_context("fork")
+    started: list = []
+
+    def process(*args, **kwargs):
+        child = fork.Process(*args, **kwargs)
+        started.append(child)
+        return child
+
+    recording = SimpleNamespace(Queue=fork.Queue, Process=process)
+    monkeypatch.setattr(mp, "get_context", lambda method: recording)
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
+
+    async def regex_past_its_deadline() -> None:
+        app_shutdown.register_running_app(SimpleNamespace(exit=lambda: None))
+        strategy = EbookChapterChunkingStrategy.__new__(EbookChapterChunkingStrategy)
+        with pytest.raises(ProcessingError, match="timed out"):
+            strategy._run_finditer_process(r"(a+)+$", "a" * 40 + "b", 0, 0.3)
+
+    try:
+        app_shutdown.install_termination_handlers()
+        asyncio.run(regex_past_its_deadline())
+        (child,) = started
+        # terminate() then join(1): ended by the SIGTERM itself, not alive.
+        assert child.exitcode == -signal.SIGTERM
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            assert signal.getsignal(sig) is app_shutdown._handle_termination_signal
+    finally:
+        for child in started:
+            if child.is_alive():
+                child.kill()
+            child.join(5)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)

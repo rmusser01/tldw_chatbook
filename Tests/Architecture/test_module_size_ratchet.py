@@ -111,7 +111,9 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/app_config_notifications.py": 56,
     "tldw_chatbook/app_idle_warmup.py": 25,
     # TASK-32695: existing owners receive pure moves; retain their measured ceilings.
-    "tldw_chatbook/Utils/app_shutdown.py": 554,
+    # 2026-11-30, TASK-42653 (owner rule: raise by the change's own lines):
+    # 554 -> 596 (+42) -- fork children get the default SIGTERM/SIGINT back.
+    "tldw_chatbook/Utils/app_shutdown.py": 596,
     "tldw_chatbook/app_shutdown.py": 225,
     # 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 2873 -> 2899.
     # PR3301, 2026-10-31: user size waiver; exact integrated measurement.

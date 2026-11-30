@@ -2023,6 +2023,11 @@ jobs:
     # in 11.0 s serially with this step's flags at load 17. Its three xdist
     # child sessions need pytest-xdist, so this job's install line adds it.
     # The job took 10.0-11.7 of its 20 min on the nightlies of 2026-11-28..30.
+    # TASK-42653 (round 30): the termination-handler file, on no PR lane
+    # before, after it and before the bootstrap block (one bootstrap_profile
+    # node mid-file, a mounted TldwCli): 32 passed in 14.8 s serially with this
+    # step's flags at load 18-24. It now pins that a fork child of the app
+    # ends by SIGTERM.
     name: Architecture guard contracts
     if: needs.preflight.outputs.full == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
@@ -2099,6 +2104,7 @@ jobs:
             Tests/Performance/test_workspace_tool_executor_profile.py::test_windows_isolated_environment_uses_only_temporary_home \
             Tests/Architecture/test_timer_path_static_update_inventory.py \
             Tests/test_real_profile_guard.py \
+            Tests/App/test_app_shutdown.py \
             Tests/ChaChaNotesDB/test_historical_bootstrap.py \
             Tests/ChaChaNotesDB/test_trigger_census.py \
             Tests/ChaChaNotesDB/test_index_census.py \
