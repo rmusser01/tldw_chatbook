@@ -165,16 +165,21 @@ Speech & TTS with edits raises its own save/discard dialog instead of keeping
 the draft — see that section and Quirks; and the Theme editor asks **Stay**,
 **Discard**, or **Save** when you switch category or leave Settings with
 unsaved edits — see [Interface — Theme](#interface--theme).) Some edits are
-held by no draft, so leaving their page drops them: a Dreams model, region or
-topic not yet saved with **Enter** or **Add**, an agent definition, routing or
-review team not yet saved, a workspace's fields not yet applied, Exchange
-capture choices not yet applied, and a theme colour that is not a valid
-`#RRGGBB` value. Switching category or leaving Settings with one of these asks
-first, in one dialog that names the category and what would be lost: **Stay**
-(focused, and what **Esc** does) keeps it, **Discard** leaves without it. Leaving
-Settings also asks about a persona or Tool Profile picked for a workspace and
-not applied, which a category switch keeps. An edit typed back to its saved
-value, a saved one, and search and filter boxes are never asked about.
+held by no draft, so leaving their page drops them. These ones ask first: a
+Dreams model, region or topic not yet saved with **Enter** or **Add**, an agent
+definition, routing or review team not yet saved, a workspace's fields not yet
+applied, Exchange capture choices not yet applied, and a theme colour that is
+not a valid `#RRGGBB` value. Switching category or leaving Settings with one of
+these asks in one dialog that names the category and what would be lost:
+**Stay** (focused, and what **Esc** does) keeps it, **Discard** leaves without
+it. Leaving Settings also asks about a persona or Tool Profile picked for a
+workspace and not applied, which a category switch keeps. An edit typed back to
+its saved value, a saved one, and search and filter boxes are never asked
+about. Other fields that apply only on **Enter** or by their own button are
+still dropped without asking when you leave their page: for example Splash
+Screen's **Duration**, the quit summary's duration and a custom endpoint's
+fields in Providers & Models, the Tools & MCP root, and the Overview's adoption
+name.
 Quitting is different: **Ctrl+Q**
 on Settings with unsaved changes asks once, "Quit and discard unsaved Settings
 changes?", and names the categories that hold them, with what would be lost
@@ -1739,8 +1744,10 @@ Settings category while the editor is open, or leave Settings altogether
 (the tab bar, the command palette or a shortcut) or quit the app, and a Save that needs an
 overwrite confirmation or a valid name keeps you on the editor either way.
 A colour that is not a valid `#RRGGBB` value counts as unsaved too; while one
-is there, switching category, leaving Settings or quitting asks with only
-**Stay** and **Discard**, since Save cannot keep that colour.
+is there, **Back**, switching category, leaving Settings and quitting ask with
+only **Stay** and **Discard**, since Save cannot keep that colour, and the
+editor's own **Save** keeps you in the editor. **Discard** puts the theme's
+colours back, so nothing is asked about once you are on the picker.
 Changing only the **Name** box counts as an unsaved edit. The editor's
 **Try** lasts only while you're in the editor: leaving it any way but
 **Save** — **Back** with nothing unsaved, **Discard**, a category switch or
