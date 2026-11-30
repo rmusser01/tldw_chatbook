@@ -282,6 +282,13 @@ def _assert_bootstrap_import_inventory(tree):
                 (("read_options", None),),
             ): 1,
             (
+                "_snapshot_on_windows.decorate.reader",
+                "ImportFrom",
+                1,
+                "mobile_preview_budget",
+                (("read_options", None),),
+            ): 1,
+            (
                 "effective_roots",
                 "ImportFrom",
                 1,
