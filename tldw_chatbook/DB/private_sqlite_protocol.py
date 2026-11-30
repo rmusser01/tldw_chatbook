@@ -24,8 +24,12 @@ TTS_REASONS = frozenset(
     {"exact_not_current", "schema_corrupt", "corrupt_data", "operation_failed"}
 )
 TTS_CONTROL_OPERATIONS = TTS_OPERATIONS - {"tts_exact_current"}
+#: First frame of the one helper that may answer ``prepare`` more than once
+#: (ADR-125, 2026-11-29 amendment). It carries no path and returns no result.
+SHARED_OPERATION = "serve_prepare"
 OPERATIONS = (
-    frozenset({"prepare", "pin_source", "recheck_source", "close"}) | TTS_OPERATIONS
+    frozenset({"prepare", "pin_source", "recheck_source", "close", SHARED_OPERATION})
+    | TTS_OPERATIONS
 )
 PRIVATE_STATUSES = frozenset(
     {
@@ -299,7 +303,7 @@ def validate_payload(payload: object) -> dict[str, object]:
     status = payload["status"]
     base.add("status")
     if status == "ok":
-        if operation == "close":
+        if operation in {"close", SHARED_OPERATION}:
             if set(payload) != base:
                 raise ProtocolError()
         elif operation in TTS_OPERATIONS:

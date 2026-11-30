@@ -2021,8 +2021,9 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.5.3.2 +6 (the
     # light-surface upgrade's read-only runs-database owner, inventory C104);
     # 2026-11-23, ported onto dev b31e3e9241 (round 24): dev's 4,035 plus 6,
-    # exact measurement 4,041.
-    "tldw_chatbook/DB/private_sqlite.py": 4041,
+    # exact measurement 4,041. TASK-43480 -2 (the shared preparation helper
+    # lives in private_sqlite_process.py; the call here got shorter): 4,039.
+    "tldw_chatbook/DB/private_sqlite.py": 4039,
     # owner decision 2026-10-04 (expand limits): TASK-34100.2 +755 -- its
     # first-chat readiness (capacity blocker, send-outcome ledger, template
     # samples, per-model words) takes the module from 3,440 on dev 29592ecc9b
