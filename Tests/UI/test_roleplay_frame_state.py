@@ -474,3 +474,201 @@ def test_arrival_target_and_auto_focus_name_the_same_widget():
     assert fs.ARRIVAL_FOCUS_ID == "personas-library-rows"
     hook = inspect.getsource(PersonasScreen.arrival_focus_target)
     assert "frame_state.ARRIVAL_FOCUS_ID" in hook
+
+
+# ---- Frame slice B3: the key projection's contexts and armed keys (spec 4.2, 4.6) ----
+
+#: Where each control on today's layout sits: its ancestors' ids, nearest
+#: first, up to the screen (what ``PersonasScreen._focus_facts`` reports).
+_CONTENT = ("personas-workbench", "personas-shell", "screen-content")
+_WORK = ("personas-detail-stack", "personas-work-area", *_CONTENT)
+_LORE = ("personas-lore-tabs", "personas-lore-detail", *_WORK)
+_PREVIEW = ("personas-preview-body", "personas-preview-pane", "personas-work-area")
+WHERE = {
+    "strip": ("personas-mode-strip", "personas-shell", "screen-content"),
+    "items grip": ("personas-library-rail-handle", *_CONTENT),
+    "inspector grip": ("personas-inspector-rail-handle", *_CONTENT),
+    "items": ("personas-library-pane", *_CONTENT),
+    "toolbar": ("personas-library-toolbar", "personas-library-pane", *_CONTENT),
+    "marks": ("personas-library-marks", "personas-library-pane", *_CONTENT),
+    "nomatch": ("personas-library-nomatch", "personas-library-pane", *_CONTENT),
+    "inspector": ("personas-inspector-pane", *_CONTENT),
+    "card": ("ccp-character-card-view", *_WORK),
+    "char editor": ("ccp-character-editor-view", *_WORK),
+    "persona editor": ("ccp-persona-editor-view", *_WORK),
+    "lore entries": ("personas-lore-tab-entries", *_LORE),
+    "lore tabs": _LORE,
+    "dict entries": ("personas-dict-tab-entries", "personas-dictionary-detail", *_WORK),
+    "preview": (*_PREVIEW, *_CONTENT),
+    "transcript": ("personas-conversation-transcript-view", *_WORK),
+    "nav bar": ("main-navigation",),
+    "nowhere": (),
+}
+#: (the context, widget id, where, role) on the three-pane layout.
+CLASSIFIED = {
+    "chip": ("NAV", "personas-mode-lore", "strip", "button"),
+    "items grip": ("NAV", "personas-library-rail-open", "items grip", "button"),
+    "inspector grip": (
+        "NAV",
+        "personas-inspector-rail-open",
+        "inspector grip",
+        "button",
+    ),
+    "search box": ("LIST_TEXT", "personas-library-search", "toolbar", "text"),
+    "items list": ("LIST", "personas-library-rows", "items", "list"),
+    "toolbar sort": ("LIST_BTN", "personas-library-sort", "toolbar", "button"),
+    "toolbar new": ("LIST_BTN", "personas-library-new", "toolbar", "button"),
+    "title import": ("LIST_BTN", "personas-library-import", "items", "button"),
+    "items collapse": ("LIST_BTN", "personas-library-rail-collapse", "items", "button"),
+    "marks clear": ("LIST_BTN", "personas-library-marks-clear", "marks", "button"),
+    "also in": ("LIST_BTN", "personas-library-also-in-lore", "nomatch", "button"),
+    "retry": ("LIST_BTN", "personas-library-retry", "items", "button"),
+    "lore entries": ("ENTRIES", "personas-lore-entries-table", "lore entries", "list"),
+    "dict entries": ("ENTRIES", "personas-dict-entries-table", "dict entries", "list"),
+    "conversations": ("WLIST", "personas-conversations-list", "inspector", "list"),
+    "chats filter": ("WORK_TEXT", "personas-conversations-search", "inspector", "text"),
+    "inspector delete": ("WORK_BTN", "personas-delete", "inspector", "button"),
+    "card edit": ("WORK_BTN", "personas-card-edit-character", "card", "button"),
+    "editor name": ("WORK_TEXT", "personas-char-editor-name", "char editor", "text"),
+    "editor switch": ("WORK_FORM", "personas-editor-enabled", "persona editor", "form"),
+    "entry position": (
+        "WORK_FORM",
+        "personas-lore-entry-position",
+        "lore entries",
+        "form",
+    ),
+    "preview input": ("WORK_TEXT", "personas-preview-input", "preview", "text"),
+    "lore tab": (
+        "WORK_BTN",
+        "--content-tab-personas-lore-tab-entries",
+        "lore tabs",
+        "other",
+    ),
+    "transcript": ("WORK_BTN", "personas-transcript-scroll", "transcript", "other"),
+    "nav bar": ("NONE", "nav-home", "nav bar", "button"),
+    "nothing focused": ("NONE", None, "nowhere", "none"),
+}
+#: The same controls where the layout hides their pane: (the context, the
+#: control's name above, the layout). At 60 columns or fewer one stage shows.
+_NARROW_LIST = fs.KeyLayout(compact=True, inspector_shown=False)
+_NARROW_WORK = fs.KeyLayout(compact=True, items_shown=False, inspector_shown=False)
+HIDDEN = {
+    "items collapsed": ("NONE", "items list", fs.KeyLayout(items_shown=False)),
+    "inspector collapsed": (
+        "NONE",
+        "conversations",
+        fs.KeyLayout(inspector_shown=False),
+    ),
+    "narrow list stage": ("LIST", "items list", _NARROW_LIST),
+    "narrow, list hides work": ("NONE", "card edit", _NARROW_LIST),
+    "narrow, list hides inspector": ("NONE", "conversations", _NARROW_LIST),
+    "narrow work stage": ("WORK_BTN", "card edit", _NARROW_WORK),
+    "narrow, work hides items": ("NONE", "items list", _NARROW_WORK),
+}
+
+
+@pytest.mark.parametrize("name", [*CLASSIFIED, *HIDDEN])
+def test_focus_context_classifies_every_roleplay_control(name):
+    """Spec 4.2 on today's layout: the chips and the rail grips are NAV (owner
+    decision O2); any other items-pane control is LIST_BTN (outline 4); a
+    control in a pane the layout hides holds no context (spec I1: no key acts
+    on what the user cannot see)."""
+    expected, control, layout = HIDDEN.get(name, (None, name, fs.KeyLayout()))
+    context, widget_id, where, role = CLASSIFIED[control]
+    focus = fs.FocusFacts(widget_id, WHERE[where], role)
+    assert fs.focus_context(focus, layout) == (expected or context)
+
+
+#: The keys bound today and the contexts that arm each (spec 4.6; R7: the
+#: entries and conversations lists arm only the kind keys and ``/``).
+ARMED_IN = {
+    "kind": {"NAV", "LIST", "ENTRIES", "WLIST"},
+    "m": {"LIST"},
+    "s": {"LIST"},
+    "space": {"LIST"},
+}
+
+
+@pytest.mark.parametrize("ctx", fs.FOCUS_CONTEXTS)
+@pytest.mark.parametrize("key", list(ARMED_IN))
+def test_letters_are_armed_only_on_navigation_contexts(key, ctx):
+    """I5: a letter acts only on a navigation surface; never on a button, a
+    text field or a form control (AC#4). The state is one where each key has
+    something to act on (``s`` a sortable kind, ``space`` a book kind)."""
+    state = fs.KeyState(mode="lore" if key == "space" else "characters")
+    assert fs.key_armed(key, ctx, state) is (ctx in ARMED_IN[key])
+
+
+def _printable(key_name: str) -> bool:
+    return len(key_name) == 1 or key_name in (
+        "space",
+        "slash",
+        "left_square_bracket",
+        "right_square_bracket",
+    )
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("ctx", ["LIST_TEXT", "WORK_TEXT"])
+def test_no_printable_key_is_armed_while_typing(ctx, mode):
+    """AC#3: while a text field holds focus no printable key is armed, so the
+    field gets every letter (and the footer can never advertise one)."""
+    state = fs.KeyState(mode=mode)
+    printable = [row for row in fs.KEY_TABLE if any(map(_printable, row.keys))]
+    assert printable  # the kind keys, m, s, space
+    assert [row.key for row in printable if fs.key_armed(row.key, ctx, state)] == []
+    hints = {hint.key for hint in fs.armed_keys(ctx, state)}
+    assert hints.isdisjoint(row.chip for row in printable)
+
+
+def test_armed_keys_name_the_list_verbs_from_the_state():
+    """The list's chips follow its cursor row and kind (spec 4.6): ``m mark``
+    or ``m unmark``; ``s sort`` only where the kind sorts; ``space on/off``
+    only for book kinds."""
+
+    def hints(mode, **state):
+        return {
+            hint.key: (hint.label, hint.available)
+            for hint in fs.armed_keys("LIST", fs.KeyState(mode=mode, **state))
+        }
+
+    characters = hints("characters")
+    assert characters["m"] == ("mark", True)
+    assert characters["s"] == ("sort", True)
+    assert characters["space"] == ("on/off", False)
+    assert characters["c/p/d/l [ ]"] == ("kind", True)
+    assert hints("characters", cursor_marked=True)["m"] == ("unmark", True)
+    lore = hints("lore")
+    assert lore["s"] == ("sort", False) and lore["space"] == ("on/off", True)
+    assert {hint.key for hint in fs.armed_keys("WORK_BTN", fs.KeyState())} == {
+        "ctrl+f",
+        "ctrl+n",
+        "F6",
+        "tab",
+    }
+    assert fs.key_armed("no-such-key", "LIST", fs.KeyState()) is False
+
+
+def test_every_key_table_row_has_a_binding_on_personas_screen():
+    """``KEY_TABLE`` is the one source the bindings, check_action, the footer,
+    F1 and the guide read (spec I4): every key a row names is bound, to one of
+    the row's actions, on the class that owns it."""
+    from textual.actions import parse
+
+    from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+    from tldw_chatbook.Widgets.Persona_Widgets.roleplay_item_list import (
+        RoleplayItemList,
+    )
+
+    owners = {"screen": PersonasScreen, "list": RoleplayItemList}
+    missing = []
+    for row in fs.KEY_TABLE:
+        bound = {}
+        for binding in owners[row.owner].BINDINGS:
+            for key in binding.key.split(","):
+                bound.setdefault(key, set()).add(parse(binding.action)[1])
+        for key in row.keys:
+            if not bound.get(key, set()) & set(row.actions):
+                missing.append(f"{row.key}: {key!r} -> {row.actions} on {row.owner}")
+    assert missing == []
+    assert len({row.key for row in fs.KEY_TABLE}) == len(fs.KEY_TABLE)
