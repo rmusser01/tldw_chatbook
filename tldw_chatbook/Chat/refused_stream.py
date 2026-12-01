@@ -136,6 +136,8 @@ def _tool_definition_rejection_copy(
     _owner: Any,
     provider_message: str,
     tools: Sequence[Mapping[str, Any]] | None,
+    *,
+    rejected_tool: str | None = None,
 ) -> str | None:
     """Return recovery copy when a provider 400 blames a sent tool definition.
 
@@ -151,9 +153,15 @@ def _tool_definition_rejection_copy(
     own -- its rejection is a Chatbook bug to report, and not every such
     tool has a switch to promise.
 
+    A background run's sensitive policy leaves ``provider_message`` without
+    the provider's text, so its sent name arrives as ``rejected_tool``
+    instead (TASK-33621.26) and gets the same copy.
+
     Args:
         provider_message: The adapter exception's text (untrusted).
         tools: The OpenAI-shape tool definitions this request sent.
+        rejected_tool: The sent name ``rejected_sent_tool`` matched from the
+            provider's text, when the message no longer carries that text.
 
     Returns:
         Copy naming the rejected tool, generic tool-definition copy when the
@@ -167,7 +175,7 @@ def _tool_definition_rejection_copy(
         rejected_tool_name,
     )
 
-    name = rejected_tool_name(provider_message, tools)
+    name = rejected_tool_name(provider_message, tools) or rejected_tool
     if name is None:
         if not blames_tool_definition(provider_message):
             return None
@@ -206,11 +214,13 @@ def _provider_error_copy_with_model_recovery(
     tools: Sequence[Mapping[str, Any]] | None = None,
     refused_stream: bool = False,
     model_unavailable: bool = False,
+    rejected_tool: str | None = None,
 ) -> str:
     """Add safe recovery to provider bad-request copy.
 
     A rejected tool definition gets tool copy (see
-    ``_tool_definition_rejection_copy``). A 404, or an explicit
+    ``_tool_definition_rejection_copy``; ``rejected_tool`` is its sent name
+    when the message lost the provider's text). A 404, or an explicit
     ``model_not_found`` (``model_unavailable``) on any status, names the model
     and says what to check: Fireworks, SambaNova, Nous and GMI answer an
     unknown model, or one the key cannot use, that way (no-key probes
@@ -218,7 +228,7 @@ def _provider_error_copy_with_model_recovery(
     evidence about the model (TASK-33621.11 AC#3).
     """
     if refused_stream and not _owner._tool_definition_rejection_copy(
-        provider_message, tools
+        provider_message, tools, rejected_tool=rejected_tool
     ):
         from tldw_chatbook.Chat.refused_stream import REFUSED_STREAM_ADVICE
 
@@ -229,6 +239,7 @@ def _provider_error_copy_with_model_recovery(
             provider_message=provider_message,
             tools=tools,
             model_unavailable=model_unavailable,
+            rejected_tool=rejected_tool,
         )
         return f"{copy} {REFUSED_STREAM_ADVICE}"
     if status_code == 404 or model_unavailable:
@@ -244,7 +255,9 @@ def _provider_error_copy_with_model_recovery(
         )
     if status_code != 400:
         return copy
-    tool_copy = _owner._tool_definition_rejection_copy(provider_message, tools)
+    tool_copy = _owner._tool_definition_rejection_copy(
+        provider_message, tools, rejected_tool=rejected_tool
+    )
     return copy if tool_copy is None else f"{copy} {tool_copy}"
 
 

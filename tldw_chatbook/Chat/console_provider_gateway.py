@@ -1829,6 +1829,8 @@ _PROVIDER_COPY_SOURCE = _copy_source_sys.modules[__name__]
 def _tool_definition_rejection_copy(
     provider_message: str,
     tools: Sequence[Mapping[str, Any]] | None,
+    *,
+    rejected_tool: str | None = None,
 ) -> str | None:
     """Delegate recovery copy while retaining the current defining dependencies."""
     from .refused_stream import _tool_definition_rejection_copy as render
@@ -1837,6 +1839,7 @@ def _tool_definition_rejection_copy(
         _PROVIDER_COPY_SOURCE,
         provider_message,
         tools,
+        rejected_tool=rejected_tool,
     )
 
 
@@ -1871,6 +1874,7 @@ def _provider_error_copy_with_model_recovery(
     tools: Sequence[Mapping[str, Any]] | None = None,
     refused_stream: bool = False,
     model_unavailable: bool = False,
+    rejected_tool: str | None = None,
 ) -> str:
     """Delegate recovery copy while retaining the current defining dependencies."""
     from .refused_stream import _provider_error_copy_with_model_recovery as render
@@ -1884,6 +1888,7 @@ def _provider_error_copy_with_model_recovery(
         tools=tools,
         refused_stream=refused_stream,
         model_unavailable=model_unavailable,
+        rejected_tool=rejected_tool,
     )
 
 
@@ -7322,8 +7327,15 @@ class ConsoleProviderGateway:
                 from tldw_chatbook.Provider_Contract import ChatModelUnavailableError
                 from tldw_chatbook.Chat.provider_error_reason import (
                     is_image_input_rejection,
+                    rejected_sent_tool,
                 )
 
+                try:
+                    # TASK-33621.26: a background run's text is gone from
+                    # provider_message; its sent name is all that is kept.
+                    rejected_tool = rejected_sent_tool(exc, request.tools)
+                except Exception:  # noqa: BLE001 - classification is optional
+                    rejected_tool = None
                 error_copy = _provider_error_copy_with_model_recovery(
                     raw_error_copy,
                     model=resolution.model,
@@ -7332,6 +7344,7 @@ class ConsoleProviderGateway:
                     tools=request.tools,
                     refused_stream=refused_stream,
                     model_unavailable=isinstance(exc, ChatModelUnavailableError),
+                    rejected_tool=rejected_tool,
                 )
                 error_copy = _sanitized_provider_diagnostic(
                     error_copy,
