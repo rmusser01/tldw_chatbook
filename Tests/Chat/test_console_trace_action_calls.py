@@ -2179,8 +2179,9 @@ async def test_a_reply_the_failed_run_did_not_bear_is_refused(tmp_path, monkeypa
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
 async def test_a_refusal_no_re_record_lifts_is_recorded_once(tmp_path, monkeypatch):
-    """A generated image below the last reply in a mix-in chat (TASK-33621.215,
-    refused as on dev): the send may be re-recorded, but no turn of unknown
+    """An image result below the last reply in a mix-in chat whose generation
+    record is gone, so its row is not a saved generated image's (decision 10,
+    TASK-33621.215): the send may be re-recorded, but no turn of unknown
     delivery qualifies, so the planner's refusal it kept back is recorded,
     once."""
     from tldw_chatbook.Chat import console_send_diagnostics
@@ -2195,7 +2196,7 @@ async def test_a_refusal_no_re_record_lifts_is_recorded_once(tmp_path, monkeypat
         tmp_path, monkeypatch, project=False, hosted=True, plain_path=True, mixins=True
     ) as app:
         await _send(app, "Hello")
-        app.store.append_generation_message(
+        image = app.store.append_generation_message(
             app.session.id,
             content="[image] a red square",
             variants=[
@@ -2215,6 +2216,7 @@ async def test_a_refusal_no_re_record_lifts_is_recorded_once(tmp_path, monkeypat
             ],
             persist=True,
         )
+        app.db.set_message_generation_metadata(image.persisted_message_id, [])
         kinds = []
         record = console_send_diagnostics.record_send_stage
 
