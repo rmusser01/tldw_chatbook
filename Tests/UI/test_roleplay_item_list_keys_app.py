@@ -690,6 +690,57 @@ async def test_del_with_marks_deletes_the_marked_set(mock_app_instance, volume_3
         assert screen._marked_rows == ()
 
 
+async def test_del_with_unsaved_edits_asks_about_them_first(
+    mock_app_instance, volume_348
+):
+    """Owner decision Q14: ``del`` runs through the unsaved guard, so with
+    unsaved edits the guard's dialog comes before any delete modal. The row
+    is captured at the press: a cursor moved while the guard is up does not
+    change which row the delete modal names."""
+    isolde = _option_id(volume_348, ISOLDE)
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        await select_roleplay_item(pilot, screen, isolde, load=False)
+        await settle(pilot)
+        assert screen.focused is item_list
+        screen.state.has_unsaved_changes = True
+        await pilot.press("delete")
+        await wait_until(
+            pilot,
+            lambda: isinstance(pilot.app.screen, ConfirmationDialog),
+            what="the first dialog",
+        )
+        assert type(pilot.app.screen) is UnsavedChangesDialog, pilot.app.screen
+        other = next(i for i in visible_item_ids(screen) if i != isolde)
+        item_list.highlight(other)
+        await pilot.pause()
+        assert item_list.highlighted_id() == other
+        await wait_until(
+            pilot,
+            lambda: _laid_out(pilot.app.screen, "#confirm-button"),
+            what="the guard's buttons",
+        )
+        assert await pilot.click("#confirm-button")
+        await wait_until(
+            pilot,
+            lambda: (
+                type(pilot.app.screen) is ConfirmationDialog
+                and _laid_out(pilot.app.screen, "#confirm-button")
+            ),
+            what="the delete modal after the guard",
+        )
+        dialog = pilot.app.screen
+        assert (
+            _dialog_text(dialog)[1] == f"Delete {ISOLDE}? This cannot be undone here."
+        )
+        await pilot.press("escape")
+        await settle(pilot)
+        assert volume_348.count_character_cards() == 348 + 1
+
+
 @pytest.mark.parametrize(
     "selector",
     [
