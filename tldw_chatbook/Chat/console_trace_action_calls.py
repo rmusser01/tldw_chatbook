@@ -387,6 +387,22 @@ _GENERATION_REVISION_REASONS = frozenset(
 )
 
 
+def _earlier_generation_write(cursor: sqlite3.Cursor, revision: Any) -> bool:
+    """Whether a generation wrote its message before ``revision``."""
+    placeholders = ", ".join("?" for _ in _GENERATION_REVISION_REASONS)
+    row = cursor.execute(
+        "SELECT 1 FROM console_trace_semantic_revisions "
+        "WHERE source_message_id = ? AND revision_sequence < ? "
+        f"AND creation_reason IN ({placeholders}) LIMIT 1",
+        (
+            revision.source_message_id,
+            revision.revision_sequence,
+            *sorted(_GENERATION_REVISION_REASONS),
+        ),
+    ).fetchone()
+    return row is not None
+
+
 def emote_stripped_reply(
     repository: Any,
     cursor: sqlite3.Cursor,
@@ -411,7 +427,12 @@ def emote_stripped_reply(
     The carried revision must first be the reply the generation wrote, with
     none after it, as the other proofs bind a reply by its revision: two
     texts that differ only inside a redacted span redact alike, so content
-    alone would accept a reply the user edited there.
+    alone would accept a reply the user edited there. Under PII redaction it
+    must also be its message's first generation write: a later one (a variant
+    swipe, another generation) is not this call's, and redacted content
+    cannot tell it apart (review round 4). Without redaction the comparison
+    is exact, so such a write is accepted only when it is byte for byte the
+    call's response less its directive lines.
 
     Args:
         repository: The trace repository.
@@ -483,6 +504,8 @@ def emote_stripped_reply(
             return False
         saved = projected.value
         if policy.pii_redaction_enabled:
+            if _earlier_generation_write(cursor, revision):
+                return False
             # Settlement redacts the canonical response bytes' value.
             redacted = redact_pii_value_for_ruleset_revision(
                 json.loads(_canonical_bytes(saved)), policy.pii_ruleset_revision_id

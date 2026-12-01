@@ -4118,7 +4118,8 @@ async def test_the_message_after_a_captured_continue_with_an_emote_line_is_sent(
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
-    "artifact", ["matches", "differs", "email-edited", "text-edited"]
+    "artifact",
+    ["matches", "differs", "email-edited", "text-edited", "later-generation"],
 )
 async def test_the_message_after_a_captured_continue_with_an_emote_line_under_pii(
     tmp_path, monkeypatch, artifact
@@ -4181,6 +4182,20 @@ async def test_the_message_after_a_captured_continue_with_an_emote_line_under_pi
                 "parse_character_emote_directives",
                 lambda text: replace(parse(text), clean_text=parse(text).clean_text + "!"),
             )
+        elif artifact == "later-generation":
+            # Review round 4: a later generation write of the reply (a variant
+            # swipe writes one), differing only inside the redacted address.
+            reply = _last(app, "assistant")
+            content = reply.content.replace("ava@example.com", "bob@example.org")
+            app.store.persistence.replace_assistant_generation_projection(
+                message_id=reply.persisted_message_id,
+                content=content,
+                thinking_blocks_json=None,
+                provider_continuation_json=None,
+                assistant_generation_state="complete",
+                usage_json=None,
+            )
+            reply.content = content
         elif artifact.endswith("-edited"):
             reply = _last(app, "assistant")
             old, new = (
