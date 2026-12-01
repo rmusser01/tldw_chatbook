@@ -3,6 +3,7 @@
 TASK-42517: the v87->v88 step may create exactly its nine indexes.
 TASK-42544: the v88->v89 step may drop exactly the superseded
 response-revision index.
+TASK-42857: the v89->v90 step may create exactly the trace-call run index.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from tldw_chatbook.Backup_Recovery.sqlite_validation import _Restrictions
 from tldw_chatbook.DB.recovery_core_schema import (
     CHACHANOTES_V88_LOCATOR_INDEXES,
     CHACHANOTES_V89_DROPPED_INDEXES,
+    CHACHANOTES_V90_RUN_INDEXES,
 )
 
 OK, DENY = sqlite3.SQLITE_OK, sqlite3.SQLITE_DENY
@@ -192,3 +194,42 @@ def test_the_real_drop_statement_passes_only_inside_the_step():
 def test_the_drop_step_refuses_anything_else(action, first, second, database, source):
     sandbox = _sandbox(locator_step=False, drop_step=True)
     assert sandbox.authorize(action, first, second, database, source) == DENY
+
+
+RUN_INDEX, CALLS = "idx_console_trace_calls_run_sequence", "console_trace_calls"
+
+
+def _run_index_sandbox(step=True):
+    restrictions = _Restrictions(sqlite3.connect(":memory:"))
+    restrictions.migrating = True
+    restrictions.migration_owner = "db.chachanotes.primary"
+    restrictions.locator_indexes = CHACHANOTES_V90_RUN_INDEXES if step else {}
+    return restrictions
+
+
+def test_the_run_index_step_may_create_exactly_its_index():
+    """TASK-42857: the v89->v90 step creates one index, on the calls table."""
+    assert CHACHANOTES_V90_RUN_INDEXES == {RUN_INDEX: CALLS}
+    action = sqlite3.SQLITE_CREATE_INDEX
+    assert _run_index_sandbox().authorize(action, RUN_INDEX, CALLS, "main", None) == OK
+    assert (
+        _run_index_sandbox(False).authorize(action, RUN_INDEX, CALLS, "main", None)
+        == DENY
+    )
+
+
+@pytest.mark.parametrize(
+    ("action", "first", "second", "database"),
+    [
+        (sqlite3.SQLITE_CREATE_INDEX, RUN_INDEX, "console_trace_events", "main"),
+        (sqlite3.SQLITE_CREATE_INDEX, "idx_console_trace_calls_run", CALLS, "main"),
+        (sqlite3.SQLITE_CREATE_INDEX, RUN_INDEX, CALLS, "temp"),
+        (sqlite3.SQLITE_CREATE_INDEX, HOOK_INDEX, "console_hook_continuation_receipts", "main"),
+        (sqlite3.SQLITE_DROP_INDEX, RUN_INDEX, CALLS, "main"),
+    ],
+    ids=["other-table", "unlisted", "temp", "v88-index", "drop"],
+)
+def test_the_run_index_step_refuses_anything_else(action, first, second, database):
+    assert (
+        _run_index_sandbox().authorize(action, first, second, database, None) == DENY
+    )

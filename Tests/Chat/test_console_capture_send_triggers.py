@@ -171,7 +171,9 @@ async def test_character_swapped_into_an_existing_chat(harness):
     result, sent, system = await _send(harness, "who are you?")
 
     _assert_answered(harness, result, sent)
-    assert system == "You are Ava."
+    # TASK-33621.214: a captured character chat asks for its Emote line too.
+    assert system.startswith("You are Ava.\n\n")
+    assert "emit a standalone line exactly like `Emote: <state>`" in system
 
 
 @pytest.mark.asyncio

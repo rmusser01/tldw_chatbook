@@ -1610,16 +1610,9 @@ class ConsolePromptQueueUIController:
         session_id: str,
         stash: "ConsoleDraftStash | None",
     ) -> ConsolePromptDispatchResult:
-        if result.status is QueueMutationStatus.FULL:
-            detail = (
-                "Queue full "
-                f"({result.snapshot.total_count}/{MAX_CONSOLE_QUEUE_ENTRIES}). "
-                "Manage or remove an item."
-            )
-        elif result.status is QueueMutationStatus.STALE_REVISION:
-            detail = "The prompt queue changed. Review it and try again."
-        else:
-            detail = result.detail or "This draft could not be queued."
+        from tldw_chatbook.Chat.console_prompt_queue import queue_refusal_copy
+
+        detail = queue_refusal_copy(result)  # shared with the received route
         self._notify(detail, "warning")
         return ConsolePromptDispatchResult(
             ConsolePromptDispatchStatus.REFUSED,
@@ -1640,42 +1633,11 @@ __all__ = [
 ]
 
 
-_CHAT_CHANGED_COPY = (
-    "Chat or settings changed while preparing Send. Your draft was kept; send again."
-)
-
-
 def _preparation_refusal_detail(error: RuntimeError | ValueError) -> str:
     """Keep the internal preparation reason out of the composer notice."""
-    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
-    from tldw_chatbook.Chat.console_prompt_mixin_models import (
-        MixinPreferenceConflictError,
-        MixinSnapshotUnavailableError,
-        MixinSourceChangedError,
+    # TASK-42655: shared with the received route (TASK-33621.230).
+    from tldw_chatbook.Chat.console_received_dispatch import (
+        preparation_refusal_copy,
     )
 
-    if (
-        isinstance(error, RecoveryRequired)
-        and str(error) == "console_snapshot_owner_changed"
-    ):
-        return _CHAT_CHANGED_COPY
-    # TASK-42655: the ordinary route's mix-in capture refuses with a code. Say
-    # what it means, and ask for another try only when one can succeed.
-    if isinstance(
-        error,
-        (
-            MixinSnapshotUnavailableError,
-            MixinPreferenceConflictError,
-            MixinSourceChangedError,
-        ),
-    ):
-        code = str(error)
-        if code == "mixin_session_changed":
-            return _CHAT_CHANGED_COPY
-        if code == "mixin_source_changed":
-            # Also a mix-in chosen from another prompt source, which stays so.
-            return "Mix-in source changed; draft kept. Choose its mix-in again or turn it off, then send."
-        if code == "mixin_preference_conflict":
-            return "Mix-in source or choices changed; try again. Draft kept."
-        return "Mix-ins unavailable; draft kept."
-    return str(error) or "Console runtime refused this turn."
+    return preparation_refusal_copy(error)

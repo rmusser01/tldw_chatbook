@@ -3951,3 +3951,264 @@ async def test_a_retry_and_a_fork(tmp_path, monkeypatch, retried_before, plain_p
         for text in ("And then?", "Finally?"):
             await _send(app, text)
             _assert_traced_as_sent(app, every_request=False)
+
+
+#: What the plain path adds to a character chat's system row (TASK-33621.214).
+_EMOTE_INSTRUCTION = "emit a standalone line exactly like `Emote: <state>`"
+
+
+def _make_character_chat(app):
+    """Rebind the harness chat to a character, as the Console picker does."""
+    store = app.store
+    character_id = int(app.db.add_character_card({"name": "Ava"}))
+    session = next(item for item in store.sessions() if item.id == app.session.id)
+    session.runtime_backend = "local"
+    session.assistant_kind = "character"
+    session.assistant_id = str(character_id)
+    session.assistant_authority_id = None
+    session.character_id = character_id
+    _, _, persisted = store.swap_session_character_roleplay(
+        app.session.id,
+        character_name="Ava",
+        system_template="You are {{char}}.",
+        greeting_template="",
+        global_default="User",
+    )
+    assert persisted
+
+
+def _record_systems(app):
+    """Record the leading system rows each provider request carried."""
+    handler = app.gateway._chat_api_call_fn
+    systems = []
+
+    def recording(*args, **kwargs):
+        systems.append(kwargs.get("system_message"))
+        return handler(*args, **kwargs)
+
+    app.gateway._chat_api_call_fn = recording
+    return systems
+
+
+def _traced_system(app):
+    """The latest call's rebuilt system message."""
+    from tldw_chatbook.Chat.console_trace_native_reader import (
+        ConsoleTraceNativeReader,
+    )
+
+    with app.db.transaction() as cursor:
+        (turn,) = cursor.execute(
+            "SELECT turn_id FROM console_trace_calls ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+    request = ConsoleTraceNativeReader(app.db).read_calls(turn)[-1].capture.request
+    return request.get("system_message")
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_captured_character_chat_asks_for_its_emote_line(tmp_path, monkeypatch):
+    """TASK-33621.214 (owner decision 2026-11-30, "Carry it, captured").
+
+    A character chat's reply path adds the instruction that asks for an
+    ``Emote:`` line, but a captured send, Regenerate and Retry sent the request
+    frozen for the trace before it was added, so the character never changed
+    expression. Each now carries it, as a Capture Off send does, and its trace
+    call rebuilds exactly what the provider received.
+    """
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, replies=replies
+    ) as app:
+        await _send(app, "Hello")
+        _make_character_chat(app)
+        systems = _record_systems(app)
+        before = len(_calls(app))
+
+        await _send(app, "Who are you?")
+        # Each trace call rebuilds the request the provider received.
+        _assert_traced_as_sent(app)
+        assert _traced_system(app) == systems[-1]
+        await _act(app, "regenerate")
+        _assert_traced_as_sent(app, every_request=False)
+        assert _traced_system(app) == systems[-1]
+        replies.append(_unauthorized())
+        await app.controller.submit_draft("And now?", session_id=app.session.id)
+        failed = _last(app, "assistant")
+        assert failed.status == "failed"
+        assert (await app.controller.retry_message(failed.id)).accepted
+        _assert_traced_as_sent(app, every_request=False)
+        assert _traced_system(app) == systems[-1]
+        captured = list(systems)
+        traced = [call[:2] for call in _calls(app)[before:]]
+        _chat_capture_off(app)
+        await _send(app, "One more?")
+
+    # The send, the Regenerate, the failed turn and its Retry.
+    assert traced == [
+        ("fresh", "complete"),
+        ("regenerate", "complete"),
+        ("fresh", "error"),
+        ("retry", "complete"),
+    ]
+    assert len(captured) == 4  # the send, the Regenerate, the failed turn, the Retry
+    for system in captured:
+        assert system.startswith("You are Ava.")
+        assert _EMOTE_INSTRUCTION in system
+    assert systems[-1] == captured[0]  # the Capture Off send carries the same
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("reply", "artifact"),
+    [
+        ("Emote: happy\nGlad to meet you.", "matches"),
+        ("I am Ava.\nEmote: happy\nGlad to meet you.", "matches"),
+        ("I am Ava.\nEmote: happy\nGlad to meet you.", "differs"),
+    ],
+    ids=["emote-first", "emote-middle", "artifact-differs"],
+)
+async def test_the_message_after_a_captured_continue_with_an_emote_line_is_sent(
+    tmp_path, monkeypatch, reply, artifact
+):
+    """Fix round 1 of TASK-33621.214 (review A-I1).
+
+    The reply path saves a character's reply without its ``Emote:`` lines, so
+    settlement keeps the response as a sanitized artifact. The send after a
+    Continue carries that saved reply in place of the Continue's own rows, and
+    its proof accepted only a verified reply, so the message stopped at "Trace
+    capture could not start". It now accepts the saved reply when it is the
+    response less its directive lines, byte for byte; when the stored response
+    and the saved reply differ otherwise (the negative control), it refuses.
+    """
+    from dataclasses import replace
+
+    from tldw_chatbook.Character_Chat import emote_directives
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, replies=replies
+    ) as app:
+        await _send(app, "Hello")
+        _make_character_chat(app)
+        systems = _record_systems(app)
+        replies.append({"role": "assistant", "content": "I am"})
+        await _send(app, "Who are you?")
+        replies.append({"role": "assistant", "content": reply})
+        assert (await _act(app, "continue")).accepted
+        assert "Emote:" not in _last(app, "assistant").content
+        assert [call[:2] for call in _calls(app)[-1:]] == [("continue", "complete")]
+        if artifact == "differs":
+            parse = emote_directives.parse_character_emote_directives
+            monkeypatch.setattr(
+                emote_directives,
+                "parse_character_emote_directives",
+                lambda text: replace(parse(text), clean_text=parse(text).clean_text + "!"),
+            )
+
+        result = await app.controller.submit_draft("Finally?", session_id=app.session.id)
+
+        if artifact == "differs":
+            assert app.reservation_errors == ["unsupported_surface_change"]
+            assert app.controller.run_state.status.value == "blocked"
+            return
+        assert result.accepted
+        assert [call[:2] for call in _calls(app)[-1:]] == [("fresh", "complete")]
+        _assert_traced_as_sent(app, every_request=False)
+        assert _traced_system(app) == systems[-1]
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    "artifact",
+    ["matches", "differs", "email-edited", "text-edited", "later-generation"],
+)
+async def test_the_message_after_a_captured_continue_with_an_emote_line_under_pii(
+    tmp_path, monkeypatch, artifact
+):
+    """TASK-33621.214 review A2-m2: with PII redaction on, the stored response
+    is redacted by the call's frozen ruleset, and the proof refused it. It now
+    redacts the saved reply by the same ruleset before the exact comparison;
+    a reply that still differs (the negative control) is refused.
+
+    Review round 3: two texts that differ only inside a redacted span redact
+    alike, so a reply the user edited there (``email-edited``) was taken for
+    the call's own. The carried revision must also be the one the generation
+    wrote, with none after it; an edit elsewhere (``text-edited``) is refused
+    by the content too."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Character_Chat import emote_directives
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, replies=replies
+    ) as app:
+        controller, session = app.controller, app.session.id
+        app.store.replace_session_trace_privacy_override(
+            session,
+            capture_enabled=True,
+            pii_redaction_enabled=True,
+            expected_policy_revision=controller.capture_policy_snapshot(
+                session
+            ).policy_revision,
+        )
+        await _send(app, "Hello")
+        _make_character_chat(app)
+        replies.append({"role": "assistant", "content": "I am"})
+        await _send(app, "Who are you?")
+        replies.append(
+            {
+                "role": "assistant",
+                "content": "Ava. Write to ava@example.com.\nEmote: happy\nGlad to meet you.",
+            }
+        )
+        assert (await _act(app, "continue")).accepted
+        with app.db.transaction() as cursor:
+            redacting, stored = cursor.execute(
+                "SELECT p.pii_redaction_enabled, a.sanitized_bytes "
+                "FROM console_trace_calls c "
+                "JOIN console_trace_policies p ON p.policy_id = c.policy_id "
+                "JOIN console_trace_response_links l ON l.call_id = c.call_id "
+                "JOIN console_trace_artifacts a ON a.artifact_id = l.artifact_id "
+                "ORDER BY c.rowid DESC LIMIT 1"
+            ).fetchone()
+        # The Continue's call was captured under PII redaction, and its stored
+        # response is redacted and keeps its Emote line.
+        assert redacting and b"ava@example.com" not in bytes(stored)
+        assert b"Emote: happy" in bytes(stored)
+        if artifact == "differs":
+            parse = emote_directives.parse_character_emote_directives
+            monkeypatch.setattr(
+                emote_directives,
+                "parse_character_emote_directives",
+                lambda text: replace(parse(text), clean_text=parse(text).clean_text + "!"),
+            )
+        elif artifact == "later-generation":
+            # Review round 4: a later generation write of the reply (a variant
+            # swipe writes one), differing only inside the redacted address.
+            reply = _last(app, "assistant")
+            content = reply.content.replace("ava@example.com", "bob@example.org")
+            app.store.persistence.replace_assistant_generation_projection(
+                message_id=reply.persisted_message_id,
+                content=content,
+                thinking_blocks_json=None,
+                provider_continuation_json=None,
+                assistant_generation_state="complete",
+                usage_json=None,
+            )
+            reply.content = content
+        elif artifact.endswith("-edited"):
+            reply = _last(app, "assistant")
+            old, new = (
+                ("ava@example.com", "bob@example.org")
+                if artifact == "email-edited"
+                else ("Glad", "Happy")
+            )
+            app.store.update_message_content(reply.id, reply.content.replace(old, new))
+
+        await app.controller.submit_draft("Finally?", session_id=session)
+
+        if artifact != "matches":
+            assert app.reservation_errors == ["unsupported_surface_change"]
+            return
+        assert app.reservation_errors == []
+        assert [call[:2] for call in _calls(app)[-1:]] == [("fresh", "complete")]

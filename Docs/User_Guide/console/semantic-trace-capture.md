@@ -348,8 +348,9 @@ transcript:
   **Resend** again; a new message instead may stop at **Trace capture could
   not start** with project instructions or prompt mix-ins, as after a stopped
   send (**Send without capture** sends it). In a character chat a captured
-  Retry, as a captured send, does not carry the instruction that asks for an
-  `Emote:` line.
+  send, Regenerate or Retry carries the instruction that asks for an `Emote:`
+  line, as with Capture off, and its trace records that instruction as part of
+  the request.
 - A Retry that the trace cannot record is not sent: "Not sent: trace capture
   could not start. Choose Capture off for the next send, or turn Capture off
   for this chat." The failed reply keeps its text and its Retry, and a

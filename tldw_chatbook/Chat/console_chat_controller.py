@@ -3106,6 +3106,7 @@ class _DispatchRetryContext:
     destination: ConsoleResolvedDestination
     provider_messages: list[dict[str, Any]]
     turn_context: ConsoleTurnExecutionContext
+    library_sent: int | None = None  # what the Retry's search sent (TASK-33621.83)
 
 
 class _DispatchRecoveryRefusal(RuntimeError):
@@ -12048,6 +12049,11 @@ class ConsoleChatController:
 
         if preparation.capture_mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
             return None
+        # TASK-33621.214 (owner decision 3): the plain path sends this frozen
+        # request, so it carries the emote instruction the reply path adds.
+        emote = getattr(preparation.execution_context.character_authority, "emote_snapshot", None)
+        if emote is not None:
+            provider_messages = self._apply_character_emote_prompt(provider_messages, emote)
         persistence = self.store.persistence
         database = getattr(persistence, "db", None)
         coordinator = getattr(persistence, "semantic_revision_coordinator", None)
@@ -13683,6 +13689,7 @@ class ConsoleChatController:
         )
         from .console_library_preparation import retry_searches_library
 
+        library_sent = None
         if (
             authority.policy.auto_retrieve is ConsoleAutoRetrieve.AUTOMATIC
             and await retry_searches_library(self, session_id, recovery)
@@ -13708,6 +13715,7 @@ class ConsoleChatController:
                 reason = library_pause_copy(error_code or "library_retrieval_failed")
                 raise _DispatchRecoveryRefusal(f"{reason}; the retry was not sent.")
             rows = tuple(result.results or ())
+            library_sent = 0
             if rows:
                 bundle = build_library_rag_evidence_bundle(
                     rows,
@@ -13715,14 +13723,16 @@ class ConsoleChatController:
                 )
                 provider_messages = self._prepend_evidence_context(
                     provider_messages,
-                    format_console_evidence_without_labels(bundle),  # no record
+                    format_console_evidence_without_labels(bundle),
                 )
+                library_sent = len(bundle.references)
         return _DispatchRetryContext(
             resolution=resolution,
             authority=authority,
             destination=destination,
             provider_messages=provider_messages,
             turn_context=turn_context,
+            library_sent=library_sent,
         )
 
     @staticmethod
@@ -13871,17 +13881,32 @@ class ConsoleChatController:
                     authority,
                     context.resolution,
                 )
-            with manual_work_scope():
-                result = await stream_retry(
-                    self,
-                    capture=capture,
-                    route=ConsoleRequestRoute.RETRY,
-                    resolution=context.resolution,
-                    provider_messages=context.provider_messages,
-                    assistant_message_id=claimed.assistant_message_id,
-                    turn_context=turn_context,
-                    generation_token=generation_token,
-                )
+            from .console_library_preparation import RetryLibraryRecord
+
+            record = RetryLibraryRecord.for_retry(
+                self, session_id, checkpoint, retry_attempt_id, turn_context,
+                getattr(context, "library_sent", None),
+            )
+            dispatch: dict[str, Any] = {}
+            if record is not None:  # recorded as its request goes out
+                signals = self._new_run_stream_signals()
+                dispatch = {"stream_signals": signals, "before_provider_dispatch": record.arm(signals)}
+            try:
+                with manual_work_scope():
+                    result = await stream_retry(
+                        self,
+                        capture=capture,
+                        route=ConsoleRequestRoute.RETRY,
+                        resolution=context.resolution,
+                        provider_messages=context.provider_messages,
+                        assistant_message_id=claimed.assistant_message_id,
+                        turn_context=turn_context,
+                        generation_token=generation_token,
+                        **dispatch,
+                    )
+            finally:  # every exit, before its card comes back
+                if record is not None:
+                    await record.settle()
         except asyncio.CancelledError:
             if self._retry_checkpoint_cas_completed(
                 session_id,

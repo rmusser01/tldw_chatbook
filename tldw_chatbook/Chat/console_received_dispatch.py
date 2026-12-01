@@ -273,7 +273,94 @@ async def run_received_intent(runtime, record, source):
         else nullcontext()
     )
     with scope:
-        return await _run_received_intent_bound(runtime, record, source)
+        try:
+            return await _run_received_intent_bound(runtime, record, source)
+        except (RuntimeError, ValueError) as error:
+            # TASK-42657 (ADR-286 rule 11), TASK-33621.230: a refusal before
+            # the turn is promoted has no request for runtime recovery to
+            # show, so it says why here, as the ordinary route does; later
+            # refusals are the custodied turn's own. The attachment refusal
+            # already added its SYSTEM row.
+            project = getattr(runtime.view, "_project_console_received_finished", None)
+            if (
+                record.request is None
+                and str(error) != ATTACHMENT_REFUSAL_COPY
+                and callable(project)
+            ):
+                try:
+                    project(record.session_id, preparation_refusal_copy(error))
+                except Exception:  # noqa: BLE001 - presentation keeps the refusal.
+                    logger.debug("Received refusal projection failed")
+            raise
+
+
+#: The received route's attachment refusal, shown as a SYSTEM row instead.
+ATTACHMENT_REFUSAL_COPY = "The selected model cannot accept this attachment; draft kept."
+
+
+#: TASK-33621.230 review B2-m2: what each ``RecoveryRequired`` code a Send's
+#: preparation can raise means, and what to do; another try only where one can
+#: succeed. ``None`` is the changed-chat copy. The test derives the codes from
+#: the modules the preparation runs and fails on one missing here.
+_RECOVERY_REFUSAL_COPY: dict[str, str | None] = {
+    "console_snapshot_owner_changed": None,
+    # Review round 3: a source's selected file changed under its installed
+    # participant (raw_participants), which holds until the source is
+    # replaced, so another try does not help.
+    "raw_source_selection_changed": (
+        "Chatbook's settings files changed while it was running, so nothing was "
+        "sent. Your draft was kept; restart Chatbook to load them."
+    ),
+    "console_capture_source_not_ready": (
+        "The Console is still loading its tools and skills. Your draft was kept; "
+        "send again in a moment."
+    ),
+    "plugin_constraint_verification_failed": (
+        "A plugin's limits could not be checked, so nothing was sent. Your draft "
+        "was kept; check the plugin in Settings."
+    ),
+    "storage_locally_paused": (
+        "Local storage is paused for a backup or restore. Your draft was kept; "
+        "send again when it finishes."
+    ),
+    **dict.fromkeys(
+        (
+            "capture_factory_not_qualified",
+            "capture_resources_not_retired",
+            "connection_factory_not_qualified",
+            "sqlite_pin_resources_not_retired",
+        ),
+        "Local storage could not be opened safely, so nothing was sent. Your "
+        "draft was kept; restart Chatbook if this repeats.",
+    ),
+}
+#: Any other recovery code: never shown raw, and no promise a retry helps.
+_RECOVERY_FALLBACK_COPY = (
+    "Local data could not be checked, so nothing was sent. Your draft was kept; "
+    "restart Chatbook if this repeats."
+)
+
+
+def preparation_refusal_copy(error: BaseException) -> str:
+    """Say why a Send's preparation refused it, on either route.
+
+    Args:
+        error: The refusal.
+
+    Returns:
+        The notice copy: a recovery code's copy, a mix-in refusal's copy, or
+        the refusal's own text.
+    """
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+
+    from .console_prompt_mixin_models import CHAT_CHANGED_COPY, mixin_refusal_copy
+
+    if isinstance(error, RecoveryRequired):
+        code = str(error)
+        if code not in _RECOVERY_REFUSAL_COPY:
+            return _RECOVERY_FALLBACK_COPY
+        return _RECOVERY_REFUSAL_COPY[code] or CHAT_CHANGED_COPY
+    return mixin_refusal_copy(error) or str(error) or "Console runtime refused this turn."
 
 
 async def _run_received_intent_bound(runtime, record, source):
@@ -427,9 +514,7 @@ async def _run_received_intent_bound(runtime, record, source):
         store.append_message(
             record.session_id, role=ConsoleMessageRole.SYSTEM, content=str(refusal)
         )
-        raise RuntimeError(
-            "The selected model cannot accept this attachment; draft kept."
-        )
+        raise RuntimeError(ATTACHMENT_REFUSAL_COPY)
 
     if intent.queue_revision is not None:
         # ADR-356 rule 4 (TASK-41643): a wrapped class method is stock; an
@@ -469,7 +554,9 @@ async def _run_received_intent_bound(runtime, record, source):
             return queued
         require_received_source(runtime, record, source)
         if queued.status is not QueueMutationStatus.REROUTE_NORMAL_SEND:
-            raise RuntimeError(queued.detail or "Prompt queue admission refused.")
+            from .console_prompt_queue import queue_refusal_copy
+
+            raise RuntimeError(queue_refusal_copy(queued))  # TASK-33621.230
         claim = store.claim_received_turn(
             record.session_id,
             record.turn_id,

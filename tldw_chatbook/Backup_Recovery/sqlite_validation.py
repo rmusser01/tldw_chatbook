@@ -714,7 +714,8 @@ class _Restrictions:
                 )
                 # TASK-42517 v87->v88: exactly the nine locator indexes, each
                 # on its own table (name -> table; the installed .sql and the
-                # exact post-step catalog check fix the columns).
+                # exact post-step catalog check fix the columns). TASK-42857
+                # v89->v90: the same for the one trace-call run index.
                 allowed |= (
                     bool(self.locator_indexes)
                     and database == "main"
@@ -1305,6 +1306,7 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         CHACHANOTES_V87_SCHEMAS,
         CHACHANOTES_V88_SCHEMAS,
         CHACHANOTES_V89_SCHEMAS,
+        CHACHANOTES_V90_SCHEMAS,
         CORE_SCHEMAS,
     )
 
@@ -1335,6 +1337,7 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         *CHACHANOTES_V87_SCHEMAS,
         *CHACHANOTES_V88_SCHEMAS,
         *CHACHANOTES_V89_SCHEMAS,
+        *CHACHANOTES_V90_SCHEMAS,
         *(sql for _, sql in _SUBSCRIPTIONS_SCHEMA),
     )
     if schema not in frozen:
@@ -1613,6 +1616,8 @@ def _validate_candidate(
                         CHACHANOTES_V88_LOCATOR_INDEXES,
                         CHACHANOTES_V88_SCHEMAS,
                         CHACHANOTES_V89_DROPPED_INDEXES,
+                        CHACHANOTES_V89_SCHEMAS,
+                        CHACHANOTES_V90_RUN_INDEXES,
                     )
 
                     actual_sql = tuple(
@@ -1649,6 +1654,8 @@ def _validate_candidate(
                         and actual_sql in CHACHANOTES_V87_SCHEMAS
                         or version == 88
                         and actual_sql in CHACHANOTES_V88_SCHEMAS
+                        or version == 89
+                        and actual_sql in CHACHANOTES_V89_SCHEMAS
                     ):
                         return (("unsupported_schema_migration",), None)
                     shipped_checkpoint = actual_sql in CHACHANOTES_V76_SHIPPED_SCHEMAS
@@ -1691,14 +1698,16 @@ def _validate_candidate(
                                 shipped_checkpoint
                                 and version == 76
                                 or installed.owner_id == "db.chachanotes.primary"
-                                and version in (77, 78, 79, 80, 81, 84, 85, 86, 87, 88)
+                                and version in (77, 78, 79, 80, 81, 84, 85, 86, 87, 88, 89)
                             ):
                                 migration = (
                                     Path(__file__).resolve().parents[1]
                                     / "DB"
                                     / "migrations"
                                     / (
-                                        "chachanotes_v88_to_v89_drop_superseded_response_revision_index.sql"
+                                        "chachanotes_v89_to_v90_trace_call_run_index.sql"
+                                        if version == 89
+                                        else "chachanotes_v88_to_v89_drop_superseded_response_revision_index.sql"
                                         if version == 88
                                         else "chachanotes_v87_to_v88_message_locator_indexes.sql"
                                         if version == 87
@@ -1733,6 +1742,8 @@ def _validate_candidate(
                                 restrictions.locator_indexes = (
                                     CHACHANOTES_V88_LOCATOR_INDEXES
                                     if version == 87
+                                    else CHACHANOTES_V90_RUN_INDEXES
+                                    if version == 89
                                     else {}
                                 )
                                 restrictions.dropped_indexes = (

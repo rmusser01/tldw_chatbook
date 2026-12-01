@@ -380,6 +380,146 @@ def earlier_reply(
     return row is not None
 
 
+#: Revisions a reply's generation writes (review round 3 of TASK-33621.214).
+#: A user's edit writes ``message_update``; the proof never takes one.
+_GENERATION_REVISION_REASONS = frozenset(
+    {"generation_replace", "dispatch_settlement", "provider_response"}
+)
+
+
+def _earlier_generation_write(cursor: sqlite3.Cursor, revision: Any) -> bool:
+    """Whether a generation wrote its message before ``revision``."""
+    placeholders = ", ".join("?" for _ in _GENERATION_REVISION_REASONS)
+    row = cursor.execute(
+        "SELECT 1 FROM console_trace_semantic_revisions "
+        "WHERE source_message_id = ? AND revision_sequence < ? "
+        f"AND creation_reason IN ({placeholders}) LIMIT 1",
+        (
+            revision.source_message_id,
+            revision.revision_sequence,
+            *sorted(_GENERATION_REVISION_REASONS),
+        ),
+    ).fetchone()
+    return row is not None
+
+
+def emote_stripped_reply(
+    repository: Any,
+    cursor: sqlite3.Cursor,
+    *,
+    call_id: str,
+    revision_id: str,
+) -> bool:
+    """Whether a call's sanitized response is this saved reply less its Emote lines.
+
+    A character chat's reply path removes ``Emote:`` directive lines before it
+    saves the reply, so settlement cannot verify the reply against the
+    response and keeps the response as a sanitized artifact (TASK-33621.214
+    made the captured request ask for those lines). This is that verification
+    with the one transform the app applied: the saved revision, projected and
+    sanitized as settlement projects it, must equal the stored response with
+    its directive lines removed, byte for byte. With PII redaction on, the
+    saved side is redacted by the ruleset revision the call's policy froze,
+    as its artifact was, so the comparison stays exact. Anything else (a
+    ruleset that cannot run, a provider-specific response projection, no
+    directive removed, any other difference) proves nothing.
+
+    The carried revision must first be the reply the generation wrote, with
+    none after it, as the other proofs bind a reply by its revision: two
+    texts that differ only inside a redacted span redact alike, so content
+    alone would accept a reply the user edited there. Under PII redaction it
+    must also be its message's first generation write: a later one (a variant
+    swipe, another generation) is not this call's, and redacted content
+    cannot tell it apart (review round 4). Without redaction the comparison
+    is exact, so such a write is accepted only when it is byte for byte the
+    call's response less its directive lines.
+
+    Args:
+        repository: The trace repository.
+        cursor: Cursor in the caller-owned transaction.
+        call_id: The call whose response link is read.
+        revision_id: The saved reply the next request carries.
+
+    Returns:
+        True when the reply is the call's response less its Emote lines.
+    """
+    import json
+
+    from tldw_chatbook.Character_Chat.emote_directives import (
+        parse_character_emote_directives,
+    )
+    from tldw_chatbook.Chat.console_semantic_revision import (
+        project_semantic_revision_provider_message,
+    )
+    from tldw_chatbook.Chat.console_trace_custom_pii import (
+        redact_pii_value_for_ruleset_revision,
+    )
+    from tldw_chatbook.Chat.console_trace_models import TraceCallState
+    from tldw_chatbook.Chat.console_trace_redaction import CredentialSanitizer
+    from tldw_chatbook.Chat.console_trace_settlement import _canonical_bytes
+
+    call = repository.get_call(cursor, call_id)
+    link = repository.get_response_link(cursor, call_id)
+    revision = repository.get_semantic_revision(cursor, revision_id)
+    if (
+        revision is None
+        or revision.live_message_id is None
+        or revision.creation_reason not in _GENERATION_REVISION_REASONS
+        or call is None
+        or call.state is TraceCallState.ERROR
+        or link is None
+        or link.link_kind != "artifact"
+        or link.artifact_id is None
+    ):
+        return False
+    policy = repository.get_policy(cursor, call.policy_id)
+    header = repository.get_request_header(cursor, call.request_header_id or "")
+    owner = repository.get_owner(cursor, call.owner_id)
+    artifact = repository.get_artifact(cursor, link.artifact_id)
+    if (
+        policy is None
+        or (policy.pii_redaction_enabled and policy.pii_ruleset_revision_id is None)
+        or header is None
+        or "response_projection" in header.adapter_defaults
+        or owner is None
+        or owner.conversation_id is None
+        or artifact is None
+    ):
+        return False
+    try:
+        response = json.loads(artifact.sanitized_bytes)
+        content = response.get("content") if isinstance(response, dict) else None
+        if not isinstance(content, str):
+            return False
+        clean = parse_character_emote_directives(content).clean_text
+        projected = CredentialSanitizer().sanitize(
+            project_semantic_revision_provider_message(
+                cursor,
+                revision_id=revision_id,
+                expected_conversation_id=owner.conversation_id,
+                response_call=call,
+            )
+        )
+        if not projected.available:
+            return False
+        saved = projected.value
+        if policy.pii_redaction_enabled:
+            if _earlier_generation_write(cursor, revision):
+                return False
+            # Settlement redacts the canonical response bytes' value.
+            redacted = redact_pii_value_for_ruleset_revision(
+                json.loads(_canonical_bytes(saved)), policy.pii_ruleset_revision_id
+            )
+            if not redacted.available:
+                return False
+            saved = redacted.value
+    except Exception:  # noqa: BLE001 -- an unreadable value proves nothing
+        return False
+    return clean != content and _canonical_bytes(
+        {**response, "content": clean}
+    ) == _canonical_bytes(saved)
+
+
 def unanswered_reply(
     cursor: sqlite3.Cursor, *, conversation_id: str, message_id: str
 ) -> str | None:
@@ -417,5 +557,6 @@ __all__ = [
     "after_action_call",
     "continued_turn_index",
     "earlier_reply",
+    "emote_stripped_reply",
     "unanswered_reply",
 ]

@@ -1046,10 +1046,10 @@ async def _dispatch_console_draft_send(
                     self, draft, session_id, stash,
                     _captured_inputs=_captured_inputs,
                 )
-        except (RuntimeError, ValueError):
-            self.app_instance.notify(
-                "Draft or chat changed; Send again.", severity="warning"
-            )
+        except (RuntimeError, ValueError) as error:  # TASK-42657: a mix-in says why
+            from tldw_chatbook.Chat.console_prompt_mixin_models import mixin_refusal_copy
+            copy = mixin_refusal_copy(error) or "Draft or chat changed; Send again."
+            self.app_instance.notify(copy, severity="warning")
             return False
         if received is not None:
             if not received:

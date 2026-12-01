@@ -480,11 +480,12 @@ class ConsoleLibraryOutcomeLines:
         if source is None:
             self._requested = None
             return {}
-        database, session_id, conversation_id, off_loop = source
+        database, session_id, conversation_id, off_loop, revision = source
         # A record is written in the acceptance that gives its USER turn a
         # durable id, so a new turn moves this key once; opening a chat (a new
-        # session, a restart) moves it too and reads the records afresh.
-        key = (database, session_id, conversation_id, tuple(turns))
+        # session, a restart) moves it too and reads the records afresh, and
+        # so does a Retry that replaced a turn's record (TASK-33621.83).
+        key = (database, session_id, conversation_id, revision, tuple(turns))
         if key != self._landed_key:
             if off_loop:
                 self._request(key)
@@ -501,8 +502,9 @@ class ConsoleLibraryOutcomeLines:
             if durable_id in self._views
         }
 
-    def _source(self) -> tuple[Any, str, str, bool] | None:
-        """Return (database, session, conversation, read off the loop?) or None."""
+    def _source(self) -> tuple[Any, str, str, bool, int] | None:
+        """Return (database, session, conversation, read off the loop?,
+        record revision) or None."""
         from tldw_chatbook.Chat.chat_persistence_service import (
             ChatPersistenceService,
         )
@@ -529,7 +531,8 @@ class ConsoleLibraryOutcomeLines:
             and type(database) is CharactersRAGDB
             and not database.is_memory_db
         )
-        return database, session_id, conversation_id, off_loop
+        revision = getattr(session, "library_outcome_revision", 0)
+        return database, session_id, conversation_id, off_loop, revision
 
     def _same_outcome_source(self, key: tuple) -> bool:
         landed = self._landed_key
@@ -557,7 +560,7 @@ class ConsoleLibraryOutcomeLines:
 
         A local storage pause lands nothing, so the next sync reads again.
         """
-        database, _session_id, conversation_id, _turns = key
+        database, _session_id, conversation_id, *_ = key
         try:
             rows = tuple(database.get_trajectory_rows(conversation_id))
         except Exception as error:  # noqa: BLE001 - payload-free display degradation
@@ -585,7 +588,7 @@ class ConsoleLibraryOutcomeLines:
         """
         from .view_workers import owned_display_read
 
-        database, _session_id, conversation_id, _turns = key
+        database, _session_id, conversation_id, *_ = key
         rows: tuple[Any, ...] | None = None
         paused = False
         try:

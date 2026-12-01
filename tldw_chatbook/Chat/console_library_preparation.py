@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
@@ -31,6 +33,9 @@ if TYPE_CHECKING:
         ConsolePreparationOutcome,
     )
     from .console_chat_models import ConsoleDispatchRecoveryState
+    from .console_dispatch_checkpoint import ConsoleDispatchCheckpoint
+    from .console_provider_gateway import ConsoleProviderStreamSignals
+    from .console_turn_context import ConsoleTurnExecutionContext
 
 #: TASK-33621.51: a paused search's error code -> the reason its "Send once
 #: without Library" record keeps (the card already says it; the turn now too).
@@ -163,6 +168,170 @@ async def retry_searches_library(
         )
     except Exception:  # noqa: BLE001 -- any unread choice refuses alike
         raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_UNREADABLE_REASON) from None
+
+
+#: Retry Library records being written: the loop holds a task weakly.
+_PENDING_RECORDS: set[asyncio.Task[None]] = set()
+
+
+class RetryLibraryRecord:
+    """Replace a Retry's turn record once its request goes out (TASK-33621.83).
+
+    The owner decided on 2026-11-29 that the Retry of an Automatic turn
+    searches the Library again, so the turn's outcome line must say what the
+    Retry sent. The record is replaced when the gateway reports the Retry's
+    request dispatched (``provider_dispatch_callback``), so a Retry that is
+    never sent (a refused trace reservation, a Stop before dispatch) changes
+    nothing. The write runs as a task of its own: a Stop of the Retry cannot
+    cut it between its commit and the revision the outcome lines read. The
+    projection keeps one record per turn, so the first send's is replaced,
+    not added to.
+    """
+
+    def __init__(
+        self,
+        controller: ConsoleChatController,
+        session_id: str,
+        checkpoint: ConsoleDispatchCheckpoint,
+        payload: str,
+    ) -> None:
+        self._controller = controller
+        self._session_id = session_id
+        self._user_id = checkpoint.user_message_id
+        self._conversation_id = checkpoint.conversation_id
+        self._payload = payload
+        self._armed = False
+        self._task: asyncio.Task[None] | None = None
+
+    @classmethod
+    def for_retry(
+        cls,
+        controller: ConsoleChatController,
+        session_id: str,
+        checkpoint: ConsoleDispatchCheckpoint,
+        attempt_id: str,
+        turn_context: ConsoleTurnExecutionContext,
+        sent: int | None,
+    ) -> RetryLibraryRecord | None:
+        """Build the record a Retry's search leaves, if it leaves one.
+
+        Args:
+            controller: The Console chat controller retrying the turn.
+            session_id: The turn's session.
+            checkpoint: The turn's dispatch checkpoint (its saved USER message).
+            attempt_id: The Retry's Library attempt.
+            turn_context: The Retry's frozen execution context.
+            sent: Evidence references the Retry carries, or None when it did
+                not search.
+
+        Returns:
+            The record, or None when nothing is recorded (no search, or a
+            temporary chat, whose turns have no saved record).
+        """
+        from tldw_chatbook.Chat.library_preparation import (
+            encode_library_preparation_event,
+        )
+
+        if (
+            sent is None
+            or getattr(controller.store.persistence, "db", None) is None
+            or controller.store.session_is_ephemeral(session_id)
+        ):
+            return None
+        event = library_preparation_event_for_outcome(
+            "evidence_sent" if sent else "zero_matches",
+            attempt_id=attempt_id,
+            result_count=sent,
+            source_types=controller._frozen_rag_source_types(turn_context),
+        )
+        assert event is not None
+        return cls(
+            controller, session_id, checkpoint, encode_library_preparation_event(event)
+        )
+
+    def arm(self, signals: ConsoleProviderStreamSignals) -> Callable[[], Awaitable[None]]:
+        """Return the Retry's ``before_provider_dispatch``.
+
+        It runs after the Retry's capture wiring set its own dispatch report
+        on ``signals`` and chains this record onto it, so both run each time
+        a provider call goes out.
+
+        Args:
+            signals: The run signals the Retry streams with.
+
+        Returns:
+            The callback to pass as ``before_provider_dispatch``.
+        """
+
+        async def chain() -> None:
+            if self._armed:
+                return
+            self._armed = True
+            previous = signals.provider_dispatch_callback
+            loop = asyncio.get_running_loop()
+
+            def report() -> None:
+                loop.call_soon_threadsafe(self._start)
+                if previous is not None:
+                    previous()
+
+            signals.provider_dispatch_callback = report
+
+        return chain
+
+    def _start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.get_running_loop().create_task(self._write())
+            _PENDING_RECORDS.add(self._task)
+            self._task.add_done_callback(_PENDING_RECORDS.discard)
+
+    async def settle(self) -> None:
+        """Wait for a record write the Retry started, if it started one."""
+        if self._task is not None:
+            await asyncio.shield(self._task)
+
+    def _replace(self) -> None:
+        database = self._controller.store.persistence.db
+        with database.transaction(immediate=True) as conn:
+            conn.execute(
+                "DELETE FROM message_trajectory_metadata "
+                "WHERE message_id = ? AND event_kind = ?",
+                (self._user_id, LIBRARY_PREPARATION_EVENT_KIND),
+            )
+            conn.execute(
+                "INSERT INTO message_trajectory_metadata("
+                "message_id, conversation_id, turn_id, seq, event_kind, payload_json"
+                ") SELECT ?, ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ? "
+                "FROM message_trajectory_metadata WHERE conversation_id = ?",
+                (
+                    self._user_id,
+                    self._conversation_id,
+                    self._user_id,
+                    LIBRARY_PREPARATION_EVENT_KIND,
+                    self._payload,
+                    self._conversation_id,
+                ),
+            )
+
+    async def _write(self) -> None:
+        try:
+            await self._controller._run_durable_db_call(self._replace)
+        except Exception as error:  # noqa: BLE001 -- the request went out regardless
+            logger.warning(
+                "Console Retry Library record not replaced | exception_type={}",
+                type(error).__name__,
+            )
+        finally:
+            session = next(
+                (
+                    item
+                    for item in self._controller.store.sessions()
+                    if item.id == self._session_id
+                ),
+                None,
+            )
+            if session is not None:
+                session.library_outcome_revision += 1  # the lines read it again
 
 
 async def prepare_library_for_turn(

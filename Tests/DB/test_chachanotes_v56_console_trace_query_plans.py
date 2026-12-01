@@ -274,3 +274,74 @@ def test_response_revision_queries_keep_the_exact_index_after_v89(
             assert "idx_console_trace_response_links_semantic_revision_exact" in plan, plan
     finally:
         db.close_connection()
+
+
+class _RecordedCursor:
+    """Run a repository read and keep the statement it executed."""
+
+    def __init__(self, cursor: sqlite3.Cursor) -> None:
+        self.cursor, self.statements = cursor, []
+
+    def execute(self, sql: str, params: tuple[object, ...] = ()) -> sqlite3.Cursor:
+        self.statements.append((sql, params))
+        return self.cursor.execute(sql, params)
+
+
+#: TASK-42857: each provider-call chain lookup by ``run_id`` and the plan it
+#: must take (schema 90's ``idx_console_trace_calls_run_sequence``).
+RUN_LOOKUPS = {
+    "get_run_origin": "(run_id=? AND call_sequence=?)",
+    "read_next_call_sequence": "(run_id=?)",
+}
+
+
+@pytest.mark.parametrize(
+    ("origin", "index"),
+    [("fresh", "kept"), ("upgraded_from_v89", "kept"), ("fresh", "dropped")],
+)
+@pytest.mark.parametrize("lookup", sorted(RUN_LOOKUPS))
+def test_chain_lookups_by_run_id_use_their_index_without_statistics(
+    tmp_path, lookup: str, origin: str, index: str
+) -> None:
+    """TASK-42857: no index led with ``run_id``, so both scanned every call.
+
+    ``get_run_origin`` runs once per chain the trace walks while it validates
+    a captured send, and ``read_next_call_sequence`` once per reservation.
+    The plan is that of the statement each method executes, without
+    ``sqlite_stat1``, on a fresh file and on one the v89->v90 step upgraded;
+    with the index dropped (the negative control) the same statement walks
+    the table or another index whole again.
+    """
+    from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository
+
+    path = tmp_path / "plans.sqlite"
+    if origin == "upgraded_from_v89":
+        with chachanotes_db_at_version(path, 89, client_id="v89-run-lookups"):
+            pass
+    db = CharactersRAGDB(path, client_id="run-lookup-plans")
+    try:
+        connection = db.get_connection()
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'"
+        ).fetchone() is None
+        if index == "dropped":
+            connection.execute("DROP INDEX idx_console_trace_calls_run_sequence")
+        recorded = _RecordedCursor(connection.cursor())
+        getattr(ConsoleTraceRepository(), lookup)(recorded, "run")
+        ((sql, params),) = recorded.statements
+        plan = "\n".join(
+            str(row[-1])
+            for row in connection.execute("EXPLAIN QUERY PLAN " + sql, params)
+        )
+    finally:
+        db.close_connection()
+
+    if index == "kept":
+        assert (
+            "SEARCH console_trace_calls USING "
+            f"INDEX idx_console_trace_calls_run_sequence {RUN_LOOKUPS[lookup]}"
+        ) in plan.replace("COVERING INDEX", "INDEX"), plan
+    else:
+        # A table scan, or a full walk of an index that holds run_id later.
+        assert "idx_console_trace_calls_run_sequence" not in plan, plan
+        assert "(run_id=?" not in plan, plan

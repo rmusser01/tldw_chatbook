@@ -199,15 +199,21 @@ def _after_action_proof(
     history: Sequence[TraceProvenance],
     removed_start: int | None,
     segment_id: str,
+    repository: ConsoleTraceRepository,
 ) -> bool:
     """Prove the rows a send after an action's run carries before its user.
 
     The replacement removes only rows the run wrote after its re-recorded
     user row. It may first restore that row's saved source (the run's user
-    was a transform). Then it carries the run's verified reply, or, when the
-    run bore none, nothing or the reply an earlier call of the turn bore.
+    was a transform). Then it carries the run's verified reply, the run's
+    reply saved without its Emote lines (a character chat's Continue,
+    TASK-33621.214), or, when the run bore none, nothing or the reply an
+    earlier call of the turn bore.
     """
-    from tldw_chatbook.Chat.console_trace_action_calls import earlier_reply
+    from tldw_chatbook.Chat.console_trace_action_calls import (
+        earlier_reply,
+        emote_stripped_reply,
+    )
 
     if removed_start is None or removed_start < after.user_sequence:
         return False
@@ -218,6 +224,14 @@ def _after_action_proof(
         rest = rest[1:]
     if after.response_revision_id is not None:
         return rest == [after.response_revision_id]
+    if (
+        len(rest) == 1
+        and rest[0] is not None
+        and emote_stripped_reply(
+            repository, cursor, call_id=after.latest_call_id, revision_id=rest[0]
+        )
+    ):
+        return True
     return not rest or (
         len(rest) == 1
         and rest[0] is not None
@@ -320,6 +334,7 @@ def build_rewritten_tail_witness(
                 history=history,
                 removed_start=removed_start,
                 segment_id=segment_id,
+                repository=repository,
             )
         )
     ):
@@ -497,6 +512,7 @@ def validate_rewritten_tail(
                 history=witness.history,
                 removed_start=removed_start,
                 segment_id=segment_id,
+                repository=repository,
             )
             or (witness.unanswered_anchor or witness.skipped_reply_id is not None)
             and after.response_revision_id is not None

@@ -1591,6 +1591,8 @@ class ConsoleChatSession:
     identity_revision: int = 0
     #: Process-local revision of settings owned by the Console settings modal.
     settings_revision: int = 0
+    #: Process-local: a Retry replaced a turn's Library record (TASK-33621.83).
+    library_outcome_revision: int = 0
     project_instruction_state: ProjectInstructionControlState = field(
         default_factory=ProjectInstructionControlState.legacy_disabled
     )

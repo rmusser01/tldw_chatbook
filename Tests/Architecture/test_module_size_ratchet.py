@@ -399,7 +399,20 @@ _BUDGETS: dict[str, int] = {
     # what the trace cannot record, keep the saved rows they read, and stream
     # through Chat/console_retry_capture.py, whose refusal copy Retry anyway
     # reports; a resumed send and a Resend mark their turn as dispatched again.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28926,
+    # 2026-11-30, TASK-33621.214 (owner decision 3, "Carry it, captured"; owner
+    # rule 2026-10-04: raise by the change's own lines): +5. The captured
+    # request is frozen with the character's Emote instruction.
+    # 2026-11-30, TASK-33621.83 (same rule): +11. A dispatch-recovery Retry
+    # keeps what its Library search sent and replaces the turn's record as its
+    # request starts out (console_library_preparation.retry_record_writer).
+    # Dev's 28,926 + 16 = 28,942, exact measurement.
+    # 2026-11-30, TASK-33621.83 review A-M1 (same rule): +7. The record is
+    # written when the gateway reports the Retry's request dispatched (its run
+    # signals and the chained report), and the Retry waits for that write.
+    # 28,942 + 7 = 28,949, exact measurement.
+    # 2026-12-01, review A2-m1 (same rule): +2. Every exit of the Retry waits
+    # for its record write, before its card comes back. 28,951, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28951,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -459,7 +472,10 @@ _BUDGETS: dict[str, int] = {
     # (holds_accepted_request). Dev's 22,256 + 14 = 22,270, exact measurement.
     # 2026-11-29, TASK-33621.70: +8. A Retry anyway that stopped before its
     # reply keeps its saved attempt's marker when its recovery card comes back.
-    "tldw_chatbook/Chat/console_chat_store.py": 22278,
+    # 2026-11-30, TASK-33621.83 (owner rule 2026-10-04): +2. A session's
+    # process-local library_outcome_revision, which a Retry that replaced a
+    # turn's Library record moves so the outcome lines read it again.
+    "tldw_chatbook/Chat/console_chat_store.py": 22280,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1170,7 +1186,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-28, rebased onto dev 2df861ec7d: 22884 -> 22891 (dev measures
     # 22580 after TASK-42544; polish-1b's own +311; same owner decision:
     # expand limits, don't contort code).
-    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22891,
+    # 2026-11-30, TASK-42857 (owner rule 2026-10-04: raise by the change's own
+    # lines): +7, the v89->v90 step indexing provider-call chains by run_id, and
+    # its dispatch row. Dev's 22,891 + 7 = 22,898, exact measurement.
+    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22898,
     # TASK-39147: the rebased report reader and workflow migrations cross 4000.
     # 2026-11-12, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.

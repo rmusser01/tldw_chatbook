@@ -468,3 +468,487 @@ async def test_clicking_the_full_context_strip_opens_chat_settings_on_max_tokens
 
     assert wizard_runs == []
     assert opened, f"top screen {top}, focus {focused_id}"
+
+
+@pytest.mark.parametrize("failure", ["missing", "unreadable"])
+async def test_a_mixin_refusal_on_the_received_route_reads_as_copy(
+    tmp_path, monkeypatch, failure
+):
+    """TASK-42657: the received route said nothing when it refused a mix-in.
+
+    ADR-286 rule 11 asks for a visible failure, as the ordinary route gives
+    (TASK-42655). The Send is pressed after the emergency-stop arrival read,
+    so the received route takes it; the mix-in's record is gone, or reading
+    it raises. Nothing is sent or saved and the draft stays.
+    """
+    from Tests.UI.test_console_blocked_send_recovery import (
+        _mounted_console as _trace_console,
+        _until as _pilot_until,
+    )
+    from Tests.UI.test_console_provider_error_copy import (
+        answer_http,
+        real_provider_adapter,
+    )
+    from Tests.UI.test_console_trace_recovery_after_provider_error import (
+        DRAFT,
+        _notices,
+        _nothing_was_sent_or_saved,
+        _press_send,
+        _received_send_held,
+        select_a_mixin,
+    )
+
+    async with _trace_console(tmp_path, monkeypatch, (160, 52)) as h:
+        scope, _ = select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        if failure == "missing":
+            scope.records.clear()
+        else:
+
+            async def unreadable(**_kwargs):
+                raise OSError("fixture: the Library could not be read")
+
+            monkeypatch.setattr(scope, "read_mixin_records", unreadable)
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        notices = _notices(h, monkeypatch)
+        runtime = h.console._console_runtime()
+        received: list[object] = []
+        accept = runtime.accept_received_intent
+        monkeypatch.setattr(
+            runtime,
+            "accept_received_intent",
+            lambda *args, **kwargs: received.append(args) or accept(*args, **kwargs),
+        )
+        await _pilot_until(
+            h.pilot,
+            lambda: not _received_send_held(h),
+            timeout=30.0,
+            what="the emergency-stop arrival read did not land",
+        )
+        await _press_send(h, DRAFT)
+        await _pilot_until(
+            h.pilot,
+            lambda: not runtime.has_custodied_turns(h.session.id),
+            timeout=30.0,
+            what="the refused Send kept its custody",
+        )
+        await h.pilot.pause(0.3)
+
+        assert len(received) == 1  # the received route took the Send
+        assert "Mix-ins unavailable; draft kept." in notices, notices
+        assert not any("mixin_" in notice for notice in notices), notices
+        assert h.console._console_composer_or_none().draft_text() == DRAFT
+        _nothing_was_sent_or_saved(h, posts)
+
+
+async def test_a_mixin_source_the_received_route_cannot_check_reads_as_copy(
+    tmp_path, monkeypatch
+):
+    """TASK-42657 AC#2: ``accept_received_intent`` refuses a mix-in whose source
+    identity cannot be read (``mixin_source_unavailable``). The Send answered
+    "Draft or chat changed; Send again.", which asks for a retry that cannot
+    help; it says the mix-ins are unavailable, as the ordinary route does."""
+    from Tests.UI.test_console_blocked_send_recovery import (
+        _mounted_console as _trace_console,
+        _until as _pilot_until,
+    )
+    from Tests.UI.test_console_provider_error_copy import (
+        answer_http,
+        real_provider_adapter,
+    )
+    from Tests.UI.test_console_trace_recovery_after_provider_error import (
+        DRAFT,
+        _notices,
+        _nothing_was_sent_or_saved,
+        _press_send,
+        _received_send_held,
+        select_a_mixin,
+    )
+
+    async with _trace_console(tmp_path, monkeypatch, (160, 52)) as h:
+        scope, _ = select_a_mixin(h, monkeypatch)
+        await h.pilot.pause(0.3)
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        notices = _notices(h, monkeypatch)
+        runtime = h.console._console_runtime()
+        received: list[object] = []
+        accept = runtime.accept_received_intent
+        monkeypatch.setattr(
+            runtime,
+            "accept_received_intent",
+            lambda *args, **kwargs: received.append(args) or accept(*args, **kwargs),
+        )
+        await _pilot_until(
+            h.pilot,
+            lambda: not _received_send_held(h),
+            timeout=30.0,
+            what="the emergency-stop arrival read did not land",
+        )
+
+        def unavailable(*, mode):
+            raise OSError("fixture: the prompt source is offline")
+
+        monkeypatch.setattr(scope, "mixin_source_identity", unavailable)
+        await _press_send(h, DRAFT)
+        await h.pilot.pause(0.5)
+
+        assert len(received) == 1  # the received route took the Send
+        assert "Mix-ins unavailable; draft kept." in notices, notices
+        assert "Draft or chat changed; Send again." not in notices, notices
+        assert h.console._console_composer_or_none().draft_text() == DRAFT
+        _nothing_was_sent_or_saved(h, posts)
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "retry"),
+    [
+        # accept_received_intent, and the capture's source check.
+        ("MixinSnapshotUnavailableError", "mixin_source_unavailable", False),
+        # The received route's own check of the pressed preferences.
+        ("MixinSnapshotUnavailableError", "mixin_preferences_unavailable", False),
+        ("MixinPreferenceConflictError", "mixin_preferences_unavailable", False),
+        ("MixinSnapshotUnavailableError", "mixin_snapshot_unavailable", False),
+        ("MixinSourceChangedError", "mixin_source_changed", False),
+        ("MixinPreferenceConflictError", "mixin_preference_conflict", True),
+        ("MixinSourceChangedError", "mixin_session_changed", True),
+    ],
+)
+def test_every_received_route_mixin_refusal_reads_as_copy(error, code, retry):
+    """TASK-42657 AC#2: each code the received route raises reads as copy, and
+    asks for another try only when one can succeed."""
+    from tldw_chatbook.Chat import console_prompt_mixin_models as models
+
+    copy = models.mixin_refusal_copy(getattr(models, error)(code))
+
+    assert copy and "mixin_" not in copy and "draft" in copy.lower()
+    # A changed source needs the user's choice first ("Choose its mix-in again").
+    assert ("try again" in copy or "send again" in copy) is retry, copy
+    assert models.mixin_refusal_copy(ValueError(code)) is None
+
+
+def _hooks_change_while_reviewed(monkeypatch):
+    """The hook review answers ready, but the re-read is still not ready."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat import console_received_dispatch as received
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+
+    read = received.run_preparation_read
+
+    async def not_ready(callback, *args, **kwargs):
+        if getattr(callback, "__name__", "") == "snapshot":
+            return SimpleNamespace(ready=False)
+        return await read(callback, *args, **kwargs)
+
+    async def answered(self, *args, **kwargs):
+        return SimpleNamespace(kind="ready")
+
+    monkeypatch.setattr(received, "run_preparation_read", not_ready)
+    monkeypatch.setattr(ConsoleRuntime, "request_initial_hook_review", answered)
+
+
+def _owner_changes_after_the_mixins(monkeypatch):
+    """``require_received_source`` refuses after the mix-in capture."""
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Chat import console_received_dispatch as received
+
+    check, calls = received.require_received_source, []
+
+    def changed(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 2:
+            raise RecoveryRequired("console_snapshot_owner_changed")
+        return check(*args, **kwargs)
+
+    monkeypatch.setattr(received, "require_received_source", changed)
+
+
+def _configuration_refused(h, monkeypatch):
+    async def refused(*_args, **_kwargs):
+        raise ValueError("Turn configuration belongs to another session.")
+
+    monkeypatch.setattr(h.controller, "capture_turn_configuration_snapshot", refused)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "copy"),
+    [
+        ("hooks-changed", "Hooks changed; Send again."),
+        (
+            "owner-changed",
+            "Chat or settings changed while preparing Send. Your draft was kept; "
+            "send again.",
+        ),
+        ("configuration", "Turn configuration belongs to another session."),
+    ],
+)
+async def test_every_received_route_refusal_before_promotion_says_why(
+    tmp_path, monkeypatch, refusal, copy
+):
+    """TASK-33621.230: a received-route Send refused before its turn has a
+    request showed nothing, whatever the refusal (TASK-42657 covered the
+    mix-ins). Each now shows the copy the ordinary route shows for it, and
+    nothing is sent or saved."""
+    from Tests.UI.test_console_blocked_send_recovery import (
+        _mounted_console as _trace_console,
+        _until as _pilot_until,
+    )
+    from Tests.UI.test_console_provider_error_copy import (
+        answer_http,
+        real_provider_adapter,
+    )
+    from Tests.UI.test_console_trace_recovery_after_provider_error import (
+        DRAFT,
+        _notices,
+        _nothing_was_sent_or_saved,
+        _press_send,
+        _received_send_held,
+    )
+
+    async with _trace_console(tmp_path, monkeypatch, (160, 52)) as h:
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        notices = _notices(h, monkeypatch)
+        runtime = h.console._console_runtime()
+        received: list[object] = []
+        accept = runtime.accept_received_intent
+        monkeypatch.setattr(
+            runtime,
+            "accept_received_intent",
+            lambda *args, **kwargs: received.append(args) or accept(*args, **kwargs),
+        )
+        await _pilot_until(
+            h.pilot,
+            lambda: not _received_send_held(h),
+            timeout=30.0,
+            what="the emergency-stop arrival read did not land",
+        )
+        if refusal == "hooks-changed":
+            _hooks_change_while_reviewed(monkeypatch)
+        elif refusal == "owner-changed":
+            _owner_changes_after_the_mixins(monkeypatch)
+        else:
+            _configuration_refused(h, monkeypatch)
+        await _press_send(h, DRAFT)
+        await _pilot_until(
+            h.pilot,
+            lambda: not runtime.has_custodied_turns(h.session.id),
+            timeout=30.0,
+            what="the refused Send kept its custody",
+        )
+        await h.pilot.pause(0.3)
+
+        assert len(received) == 1  # the received route took the Send
+        assert notices == [copy], notices
+        assert h.console._console_composer_or_none().draft_text() == DRAFT
+        _nothing_was_sent_or_saved(h, posts)
+
+
+@pytest.mark.parametrize(
+    ("error", "shown"),
+    [
+        ("attachment", []),  # its SYSTEM row says it already
+        ("hooks", [("chat", "Hooks changed; Send again.")]),
+        ("promoted", []),  # the custodied turn's own recovery shows it
+    ],
+)
+async def test_a_received_refusal_is_shown_once(monkeypatch, error, shown):
+    """TASK-33621.230: no second notice for the attachment refusal, and none
+    for a refusal after the turn has a request."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat import console_received_dispatch as received
+
+    async def refuse(_runtime, record, _source):
+        if error == "promoted":
+            record.request = object()
+        raise RuntimeError(
+            received.ATTACHMENT_REFUSAL_COPY
+            if error == "attachment"
+            else "Hooks changed; Send again."
+        )
+
+    monkeypatch.setattr(received, "_run_received_intent_bound", refuse)
+    projected: list[tuple[str, str]] = []
+    view = SimpleNamespace(
+        _project_console_received_finished=lambda *args: projected.append(args)
+    )
+    record = SimpleNamespace(received_claim=None, request=None, session_id="chat")
+
+    with pytest.raises(RuntimeError):
+        await received.run_received_intent(SimpleNamespace(view=view), record, None)
+
+    assert projected == shown
+
+
+@pytest.mark.parametrize(
+    ("refusal", "copy"),
+    [
+        ("stale", "The prompt queue changed. Review it and try again."),
+        ("full", "Queue full (10/10). Manage or remove an item."),
+    ],
+)
+async def test_a_queue_refusal_on_the_received_route_reads_as_the_ordinary_routes(
+    tmp_path, monkeypatch, refusal, copy
+):
+    """TASK-33621.230 review B2-I1: a Send queued behind a running turn on the
+    received route, refused by the queue, read "Prompt queue admission
+    refused." The registry gives no detail for these statuses; both routes
+    now say what the ordinary route says. ``stale``: another prompt joins the
+    queue while the Send prepares. ``full``: the queue is already full."""
+    import threading
+
+    from Tests.UI.test_console_blocked_send_recovery import (
+        _mounted_console as _trace_console,
+        _until as _pilot_until,
+    )
+    from Tests.UI.test_console_provider_error_copy import (
+        answer_http,
+        real_provider_adapter,
+    )
+    from Tests.UI.test_console_trace_recovery_after_provider_error import (
+        DRAFT,
+        _notices,
+        _press_send,
+        _received_send_held,
+        record_bodies,
+    )
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_prompt_queue import MAX_CONSOLE_QUEUE_ENTRIES
+
+    async with _trace_console(tmp_path, monkeypatch, (160, 52)) as h:
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        release = threading.Event()
+        bodies = record_bodies(monkeypatch, hold=release)
+        notices = _notices(h, monkeypatch)
+        runtime = h.console._console_runtime()
+        received: list[object] = []
+        accept = runtime.accept_received_intent
+        monkeypatch.setattr(
+            runtime,
+            "accept_received_intent",
+            lambda *args, **kwargs: received.append(args) or accept(*args, **kwargs),
+        )
+        await _pilot_until(
+            h.pilot,
+            lambda: not _received_send_held(h),
+            timeout=30.0,
+            what="the emergency-stop arrival read did not land",
+        )
+        registry = h.controller.prompt_queue_registry
+        session = h.session.id
+
+        def join(count: int) -> None:
+            for index in range(count):
+                joined = registry.admit(
+                    session,
+                    text=f"Queued {index}",
+                    expected_revision=registry.snapshot(session).revision,
+                )
+                assert joined.applied, joined
+
+        try:
+            await _press_send(h, DRAFT)
+            await _pilot_until(
+                h.pilot, lambda: len(bodies) == 1, timeout=30.0,
+                what="the first send did not reach the provider",
+            )
+            if refusal == "full":
+                join(MAX_CONSOLE_QUEUE_ENTRIES)
+            else:
+                queue = ConsoleChatController.queue_prompt
+
+                async def joined_meanwhile(self, session_id, **kwargs):
+                    join(1)
+                    return await queue(self, session_id, **kwargs)
+
+                monkeypatch.setattr(ConsoleChatController, "queue_prompt", joined_meanwhile)
+            before = registry.snapshot(session).total_count
+            notices.clear()
+            await _press_send(h, "Name another color")
+            await _pilot_until(
+                h.pilot,
+                lambda: bool(notices),
+                timeout=30.0,
+                what="the refused Send showed nothing",
+            )
+        finally:
+            release.set()
+
+        assert len(received) == 2  # the received route took both Sends
+        assert notices == [copy], notices
+        assert registry.snapshot(session).total_count == before + (refusal == "stale")
+        assert h.console._console_composer_or_none().draft_text() == "Name another color"
+
+
+#: Modules a Send's preparation runs, on either route, whose ``RecoveryRequired``
+#: codes can reach its notice (TASK-33621.230 review B2-m2).
+_PREPARATION_MODULES = (
+    "tldw_chatbook/Chat/console_received_dispatch.py",
+    "tldw_chatbook/Chat/console_configuration_preparation.py",
+    "tldw_chatbook/Chat/console_configuration_capture.py",
+    "tldw_chatbook/Chat/console_received_intent.py",
+    "tldw_chatbook/Chat/console_received_turn.py",
+    "tldw_chatbook/Chat/console_turn_context.py",
+    "tldw_chatbook/Chat/console_prompt_mixin_service.py",
+    "tldw_chatbook/Chat/console_hook_preparation.py",
+    "tldw_chatbook/Chat/console_preparation_reads.py",
+    "tldw_chatbook/UI/Console_Modules/wiring.py",
+    "tldw_chatbook/UI/Console_Modules/prompt_queue.py",
+    # The readers the preparation calls: hook permissions and the stores.
+    "tldw_chatbook/Agents/hook_permissions.py",
+    "tldw_chatbook/DB/private_sqlite.py",
+)
+
+
+def _recovery_codes() -> set[str]:
+    """Every literal ``RecoveryRequired("...")`` code in those modules."""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    codes: set[str] = set()
+    for path in _PREPARATION_MODULES:
+        for node in ast.walk(ast.parse((root / path).read_text(encoding="utf-8"))):
+            name = getattr(node, "func", None)
+            if (
+                isinstance(node, ast.Call)
+                and getattr(name, "id", getattr(name, "attr", None))
+                == "RecoveryRequired"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+            ):
+                codes.add(node.args[0].value)
+    return codes
+
+
+def test_every_recovery_code_a_send_can_raise_reads_as_copy():
+    """TASK-33621.230 review B2-m2: ``console_capture_source_not_ready`` and
+    every other recovery code the preparation raises reached a notice raw.
+    Each has copy (the codes are read from the source, so a new one fails
+    here), none shows a code, and an unknown one falls back to copy too."""
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Chat import console_received_dispatch as received
+
+    codes = _recovery_codes()
+    assert {"console_capture_source_not_ready", "storage_locally_paused"} <= codes
+    assert codes <= set(received._RECOVERY_REFUSAL_COPY), sorted(
+        codes - set(received._RECOVERY_REFUSAL_COPY)
+    )
+    # Only these can succeed on another try; the rest must not promise one.
+    retry = {
+        "console_snapshot_owner_changed",
+        "console_capture_source_not_ready",
+        "storage_locally_paused",
+    }
+    for code in (*codes, "a_code_nobody_raises"):
+        copy = received.preparation_refusal_copy(RecoveryRequired(code))
+        assert copy and "_" not in copy and "draft was kept" in copy, (code, copy)
+        assert ("send again" in copy) is (code in retry), (code, copy)
