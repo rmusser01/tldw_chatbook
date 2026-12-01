@@ -625,7 +625,12 @@ _BUDGETS: dict[str, int] = {
     # pack load starts after the editor shows: +3 (17,062 -> 17,065).
     # 2026-11-29, TASK-41049 (same rule): the screen answers the backup check:
     # +13 (17,065 -> 17,078).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17078,
+    # Roleplay frame B3 (TASK-33910.5), each line one commit that grows it:
+    # owner decision (expand limits, never contort code), TASK-33910.5, 2026-11-26.
+    # Rebased 2026-12-03 onto dev 6d60c2b7b1: each count starts from dev's 17,078.
+    # T2, arrival on the items list (AUTO_FOCUS, arrival_focus_target, the
+    # mount landing and the one-pane re-land): +69 (17,078 -> 17,147).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17147,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -666,7 +671,11 @@ _BUDGETS: dict[str, int] = {
     # TASK-33910.4, 2026-10-26: B2b changes it by +463 lines (855 -> 1,318).
     # The row rises to the measurement, never squeezed code; applied
     # 2026-10-30 after the final fix wave (B2b rows).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 818,
+    # Roleplay frame B3 (TASK-33910.5), each line one commit that grows it:
+    # owner decision (expand limits, never contort code), TASK-33910.5, 2026-11-26.
+    # T2, the arrival id and the controls that leave (ARRIVAL_FOCUS_ID,
+    # LEAVES_SCREEN_IDS, LEAVES_SCREEN_CLASSES, leaves_screen): +56 (818 -> 874).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 874,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision

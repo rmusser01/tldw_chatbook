@@ -52,6 +52,7 @@ from Tests.UI.roleplay_frame_harness import (
 )
 from tldw_chatbook.Character_Chat import Character_Chat_Lib
 from tldw_chatbook.Character_Chat.character_events import CharacterCardChanged
+from tldw_chatbook.UI.Navigation.main_navigation import MainNavigationBar
 from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
 from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
 from tldw_chatbook.Widgets.confirmation_dialog import (
@@ -5987,3 +5988,27 @@ async def test_enter_on_also_in_switches_into_characters_by_relevance(
         assert highlighted_item_id(screen) == visible_item_ids(screen)[0]
         assert item_at(screen, 0).name == "Zed Kepler"
         assert screen.focused is item_list
+
+
+# ---- Frame slice B3: arrival below the three-pane layout (spec 4.3, I1, I2) ----
+
+
+async def test_narrow_arrival_lands_on_a_displayed_target_outside_leaves(volume_348):
+    """At 60x24 the screen shows one stage and hides the items pane, so the
+    arrival lands on the shown stage's first F6 target that never leaves
+    Roleplay, and the nav bar's mount settle still closes (spec 4.3 "Below 64")."""
+    async with roleplay_full_app(size=(60, 24), character_db=volume_348) as pilot:
+        screen = pilot.app.screen
+        focused = screen.focused
+        assert focused is not None
+        assert any(node.id == "screen-content" for node in focused.ancestors), focused
+        assert focused in screen.focus_chain, focused
+        for node in focused.ancestors_with_self:
+            if node is screen:
+                break
+            assert node.display, node
+        assert not frame_state.leaves_screen(focused.id, focused.classes), focused
+        assert focused is screen.arrival_focus_target()
+        bar = screen.query_one(MainNavigationBar)
+        assert bar._mount_settled is True
+        assert bar._settle_after_next_focus is False

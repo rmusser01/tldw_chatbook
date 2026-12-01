@@ -3040,6 +3040,12 @@ VISIBLE_FOCUS_TARGETS = {
 #: `_build_test_app()` empty-state fixture; 38 leaves a small margin.
 TAB_ORDER_ATTEMPTS = {
     "watchlists_collections": 38,
+    # Roleplay frame B3 (TASK-33910.5, spec 4.3): arrival lands on the items
+    # list, below New in visual order, so the walk to `personas-library-new`
+    # starts there, not on the nav bar's first button. Measured at 31
+    # presses (out through the footer and the nav bar, back into the items
+    # pane); 34 leaves the same small margin.
+    "personas": 34,
 }
 
 

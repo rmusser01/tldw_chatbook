@@ -518,6 +518,14 @@ _CHARACTERS_LOAD_FAILED_GUIDANCE = (
 #: F-037: reason shown on local-only actions (card Edit, inspector
 #: export/delete) while browsing server-owned characters.
 _SERVER_READ_ONLY_TOOLTIP = frame_state.SERVER_CHARACTERS_READ_ONLY
+#: Roleplay frame B3 (spec 4.3): the panes an arrival may land in when the
+#: items list is not in the focus chain, in ``_WORKBENCH_FOCUS_TARGETS``
+#: order. The rail handles are grips, never an arrival.
+_ARRIVAL_STAGE_IDS = (
+    "personas-library-pane",
+    "personas-work-area",
+    "personas-inspector-pane",
+)
 PERSONAS_SEARCH_DEBOUNCE_SECONDS = 0.2
 #: Debounce for the inspector's conversations search (F14): the same 0.2 s
 #: window as the library search above, so a typing burst runs one Keyword
@@ -710,6 +718,13 @@ def _actor_pack_import_error_copy(category: str | None) -> str:
 
 class PersonasScreen(BaseAppScreen):
     """Characters, personas, dictionaries, and behavior profiles."""
+
+    #: Roleplay frame B3 (spec 4.3, AC#1; R2: probe P-A): first paint lands
+    #: on the items list. Textual applies it at the end of compose, before
+    #: the nav bar's first refresh tick, so the bar finds focus placed and
+    #: settles at once (``MainNavigationBar._mark_mount_settled``).
+    #: ``arrival_focus_target()`` names the same widget.
+    AUTO_FOCUS = f"#{frame_state.ARRIVAL_FOCUS_ID}"
 
     # Escape/Ctrl+S deliberately do NOT use priority=True: on Textual 8.2.7
     # neither Input nor TextArea (with the default tab_behavior="focus")
@@ -1638,6 +1653,7 @@ class PersonasScreen(BaseAppScreen):
             exit_on_error=False,
             exclusive=True,
         )
+        self._land_arrival_focus()
 
     @staticmethod
     def _build_center_view(view_key: str) -> Widget:
@@ -2164,6 +2180,7 @@ class PersonasScreen(BaseAppScreen):
                 self.query_one("#personas-inspector-rail-handle").display = not (
                     inspector_active or preview_active
                 )
+                self._reland_focus_hidden_by_layout()
                 return
             library_open = not self._library_rail_collapsed
             inspector_open = not self._inspector_rail_collapsed
@@ -16956,6 +16973,58 @@ class PersonasScreen(BaseAppScreen):
             self.query_one("#personas-library-rows", RoleplayItemList).focus()
         except QueryError:
             pass
+
+    def arrival_focus_target(self) -> Widget | None:
+        """Where arrival and a Tab with nothing focused land (spec 4.3).
+
+        The items list while it is in the focus chain. Otherwise (the items
+        pane collapsed, or the one-pane layout at 60 columns or fewer showing
+        another stage) the first preferred F6 target, in a shown stage, that
+        is in the focus chain and never leaves Roleplay (``LEAVES_SCREEN_IDS``).
+
+        Returns:
+            The landing, or ``None`` so Tab falls back to the region walk.
+        """
+        chain = self.focus_chain
+        rows = next(iter(self.query(f"#{frame_state.ARRIVAL_FOCUS_ID}")), None)
+        if rows is not None and rows in chain:
+            return rows
+        for target in self._WORKBENCH_FOCUS_TARGETS:
+            if target.pane_id not in _ARRIVAL_STAGE_IDS:
+                continue
+            for widget_id in target.preferred_focus_ids:
+                widget = next(iter(self.query(f"#{widget_id}")), None)
+                if (
+                    widget is not None
+                    and widget in chain
+                    and not frame_state.leaves_screen(widget.id, widget.classes)
+                ):
+                    return widget
+        return None
+
+    def _land_arrival_focus(self) -> None:
+        """Land arrival on ``arrival_focus_target()`` unless focus is in the chain."""
+        focused = self.focused
+        if focused is not None and focused in self.focus_chain:
+            return
+        target = self.arrival_focus_target()
+        if target is not None:
+            self.set_focus(target)
+
+    def _reland_focus_hidden_by_layout(self) -> None:
+        """Move focus off a widget the one-pane layout just hid (spec I1, 4.3).
+
+        At 60 columns or fewer ``_sync_personas_rails`` shows one stage. The
+        first mounted sync (on resize) hides the items pane after arrival has
+        landed on the list, and Textual's own reset would then leave focus on
+        None (measured in the B3 arrival probe) or on a hidden sibling
+        (lessons-textual, TASK-41129). Moving focus first makes that reset a
+        no-op. Focus outside the content (the nav bar, the footer) is never
+        taken, because it is still in the chain.
+        """
+        focused = self.focused
+        if focused is not None and focused not in self.focus_chain:
+            self.set_focus(self.arrival_focus_target())
 
     def action_focus_next_workbench_pane(self) -> None:
         """F6: move focus to the next Personas workbench pane."""
