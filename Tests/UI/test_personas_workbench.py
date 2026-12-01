@@ -14694,6 +14694,74 @@ async def test_roleplay_profile_suggestion_requires_character_choice_and_exact_f
         assert screen._character_tts_profile_suggestion is None
 
 
+@pytest.mark.parametrize("move", ["key", "typing"])
+async def test_the_tts_selector_never_steals_focus_after_a_key(
+    mock_app_instance, stub_characters, monkeypatch, move
+) -> None:
+    """Frame slice B3 (R3): the Voice Profile hand-off focuses the card's
+    profile selector after a refresh, but stands down when a key or click
+    came after it was scheduled, or while the user is typing in a field
+    outside the editors (``_focus_steal_blocked``). On dev it focused the
+    selector regardless; B3 fixes it."""
+    profile = replace(_character_tts_profile(1), revision=2)
+    service = _CharacterTTSProfileService(
+        page=TTSProfilePageSnapshot(
+            repository_generation=7,
+            profiles=(profile,),
+            total=1,
+        ),
+        assigned=LoadedCharacterTTSAssignment(7, None),
+    )
+    _configure_character_tts_app(mock_app_instance, service)
+    suggestion = personas_screen_module.CharacterTTSProfileSuggestion(
+        profile_id=profile.profile_id,
+        repository_generation=7,
+        profile_revision=2,
+    )
+    app = PersonasTestApp(mock_app_instance)
+    screen = PersonasScreen(mock_app_instance)
+    screen.apply_navigation_context(
+        {"view": "characters", "voice_profile_suggestion": suggestion}
+    )
+
+    async with app.run_test() as pilot:
+        await app.push_screen(screen)
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        held = []
+        original = screen.call_after_refresh
+
+        def hold(callback, *args, **kwargs):
+            name = getattr(callback, "__name__", "")
+            if name == "_focus_character_tts_profile_selector":
+                held.append((callback, args, kwargs))
+                return True
+            return original(callback, *args, **kwargs)
+
+        monkeypatch.setattr(screen, "call_after_refresh", hold)
+        await screen._select_character("1", "Detective Sam")
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert len(held) == 1
+        if move == "key":
+            screen.query_one("#personas-library-rows").focus()
+            await pilot.pause()
+            await pilot.press("down")
+        else:
+            screen.query_one("#personas-library-search").focus()
+        await pilot.pause()
+        chosen = app.focused
+        callback, args, kwargs = held[0]
+        callback(*args, **kwargs)
+        await pilot.pause()
+        assert app.focused is chosen
+        selector = screen.query_one(
+            "#personas-character-card-tts .personas-character-tts-profile",
+            Select,
+        )
+        assert app.focused is not selector
+
+
 async def test_roleplay_profile_suggestion_clears_when_generation_or_revision_is_stale(
     mock_app_instance,
     stub_characters,
