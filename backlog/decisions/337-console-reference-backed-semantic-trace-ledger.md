@@ -1532,13 +1532,24 @@ in the trace history."
    no response link; its run bore none either), and is:
    - `dispatch_unknown`, or `dispatch_started` left by a crash before startup
      recovery; or
-   - `error`, when the request carries a saved, complete reply of T that no call
-     of T bore: T was answered without capture (Send without capture, a Capture
-     Off Retry).
+   - `error`, when the request carries a saved reply of T that no call of T
+     bore: T was answered without capture (Send without capture, a Capture Off
+     Retry). The reply may be a partial one that was stopped.
+
+   The existing proofs' refusal must be one of the surface shape's
+   (`_REFUSALS_A_RERECORD_MAY_LIFT`). `surface_replacement_checkpoint_unavailable`
+   is not: after a Continue stopped before any reply in a mix-in chat, a re-record
+   was measured to capture the next message and refuse the one after it, so the
+   next message stops at the trace card as before (a documented limit). An
+   action's first call is never planned this way: it carries its user index,
+   which refuses an after-action proof. A refusal is recorded once, by the plan
+   that refuses last.
 2. **How.** As the send after an action's run (2026-11-26, point 5): the
    replacement starts at or after T's user row, the row the run of that latest
    call appended (a send's first call) or re-recorded (an action's); every row
-   after it was written by that run; the rows the request carries are the saved
+   after it was written by that run (a send's call that itself re-recorded the
+   turn before it, as after two Stops in a row, replaced that turn's context
+   rows with its user row: that replacement counts too); the rows the request carries are the saved
    branch, parent-linked through the new user (rewritten tail; run-hook rows
    passed over, 2026-11-29); between T's user row and the new user only T's saved
    replies that no call of T bore, or a reply the request skips; the new turn's
@@ -1549,7 +1560,9 @@ in the trace history."
 4. **A reply the request skips.** The proofs' skipped reply (2026-11-26) is a
    failed reply, or now any reply that holds nothing (no text, image, attachment,
    continuation or thinking): a Stop before any response leaves one, and so does a
-   crash during a Regenerate. The request skips both, in every state.
+   crash during a Regenerate. The request skips both, in every state. After two
+   Stops in a row in a mix-in chat both replies hold nothing: the one above the
+   re-recorded turn's user row and the one below it are skipped together.
 5. **Still refused.** A latest call that is reserved or answering, or that bore a
    response (only the completed-turn proof may carry a response); a failed turn
    with no answer outside the trace (its own proofs); a replacement reaching before
@@ -1585,8 +1598,20 @@ About 4 product lines; the earlier history is proved as before."
    (`console_trace_provenance.TURN_CONTEXT_SOURCES`): today project
    instructions; a prompt hook's context joins it with TASK-33620.1.18.1.9.
 3. **Lifted.** "Project context in a rewritten tail of any other send" (Still
-   refused, 2026-11-26) for the send's own turn, and the documented limit of a
-   Continue of an earlier message (TASK-42586).
+   refused, 2026-11-26) for the send's own turn. The owner kept this reach on
+   2026-12-01 (decision 12, "Keep the wider reach (Recommended)", verbatim: "Those
+   messages are captured too (measured two shapes, two messages each). The ADR
+   lists every case the rule now lifts."). In AGENTS.md agent chats, with and
+   without prompt mix-ins, the next messages are now captured after:
+   - Send without capture (after a trace pause, or after a binding refused over its
+     reservation, TASK-33621.206);
+   - a one-time Capture Off send, or a one-time Capture Off Edit & resend;
+   - a Continue of an earlier message (the documented limit of TASK-42586);
+   - a captured Edit & resend, then a switch back to the original branch;
+   - a later turn deleted;
+   - Compact now.
+   Each has a test in `Tests/Chat/test_console_trace_action_calls.py`, red on dev
+   a1e85a8fc9.
 4. **Still refused.** Context rows of another policy; history the rewritten tail
    cannot prove. The message after a Regenerate sent with Capture Off in an
    AGENTS.md chat on the agent path stays refused (`completed_tool_turn_revision`):

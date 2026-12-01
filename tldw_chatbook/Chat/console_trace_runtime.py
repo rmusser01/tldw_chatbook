@@ -121,20 +121,20 @@ def _current_text_revision_ids(descriptor: TraceProvenance) -> Iterator[str]:
                 yield from _current_text_revision_ids(nested)
 
 
-
-#: The next send's refusals that re-recording a turn of unknown delivery, or
-#: one answered without capture, may lift (ADR-337 amendment 2026-11-30).
+#: The refusals a re-record may lift (ADR-337 amendment 2026-11-30). Not
+#: `surface_replacement_checkpoint_unavailable`: after a stopped Continue in a
+#: mix-in chat the re-recorded turn's next message would be refused instead.
 _REFUSALS_A_RERECORD_MAY_LIFT = frozenset(
-    (code,)
-    for code in (
+    {
         "unsupported_surface_change",
         "surface_prefix_mismatch",
         "completed_tool_turn_unavailable",
         "completed_tool_turn_revision",
         "completed_tool_turn_lineage",
         "completed_tool_turn_range",
-    )
+    }
 )
+
 
 class ConsoleTraceBoundaryFactory:
     """Create normalized call boundaries from provider-prepared requests.
@@ -1017,62 +1017,63 @@ class ConsoleTraceBoundaryFactory:
                     provenance=provenance,
                     values=tuple(request.messages_payload) + continuation_values,
                 )
+                first = functools.partial(
+                    plan,
+                    completed_tool_turn=completed_tool_turn,
+                    live_native_custody=custody,
+                    live_native_ordinal=live_ordinal,
+                    live_native_previous_call_id=(
+                        previous.call_id if tool_loop else None
+                    ),
+                    current_turn_id=turn_id,
+                    current_policy_id=policy.policy_id,
+                    known_credentials=(getattr(_resolution, "api_key", None) or "",),
+                    fallback_parent=fallback,
+                    action_user_index=(
+                        active_descriptor_index if first_action_call else None
+                    ),
+                    after_action=after_action,
+                    retry=(first_action_call and action is ConsoleRequestRoute.RETRY),
+                )
+                # ADR-337 amendment 2026-11-30 (owner decision): once the
+                # existing proofs refuse, a turn whose last call's delivery is
+                # unknown, or that was answered without capture, may be
+                # re-recorded. The re-recording plan repeats every other check;
+                # an action's call carries its user index, which refuses it.
+                may_rerecord = (
+                    after_action is None
+                    and segment_id == owner.root_segment_id
+                    and route_record.route
+                    in {ConsoleRequestRoute.AGENT_FIRST, ConsoleRequestRoute.FRESH}
+                )
                 try:
-                    admission, surface_boundary = (
-                        plan(
-                            completed_tool_turn=completed_tool_turn,
-                            live_native_custody=custody,
-                            live_native_ordinal=live_ordinal,
-                            live_native_previous_call_id=(
-                                previous.call_id if tool_loop else None
-                            ),
-                            current_turn_id=turn_id,
-                            current_policy_id=policy.policy_id,
-                            known_credentials=(
-                                getattr(_resolution, "api_key", None) or "",
-                            ),
-                            fallback_parent=fallback,
-                            action_user_index=(
-                                active_descriptor_index if first_action_call else None
-                            ),
-                            after_action=after_action,
-                            retry=(
-                                first_action_call
-                                and action is ConsoleRequestRoute.RETRY
-                            ),
-                        )
+                    admission, surface_boundary = first(
+                        record_refusals=not may_rerecord
                     )
                 except ValueError as exc:
-                    # ADR-337 amendment 2026-11-30 (owner decision): a turn
-                    # whose last call's delivery is unknown, or that was
-                    # answered without capture, may be re-recorded instead.
                     rerecord = (
                         after_action_call(
-                            self.service,
-                            cursor,
-                            segment_id=owner.root_segment_id,
-                            rerecord=True,
+                            self.service, cursor, segment_id=segment_id, rerecord=True
                         )
-                        if after_action is None
-                        and segment_id == owner.root_segment_id
-                        and child_turn_revision_id is None
-                        and not first_action_call
-                        and route_record.route
-                        in {ConsoleRequestRoute.AGENT_FIRST, ConsoleRequestRoute.FRESH}
-                        and exc.args[:1] in _REFUSALS_A_RERECORD_MAY_LIFT
+                        if may_rerecord
+                        and (exc.args or (None,))[0] in _REFUSALS_A_RERECORD_MAY_LIFT
                         else None
                     )
                     try:
                         if rerecord is None:
-                            raise
-                        admission, surface_boundary = plan(
-                            current_turn_id=turn_id,
-                            current_policy_id=policy.policy_id,
-                            known_credentials=(
-                                getattr(_resolution, "api_key", None) or "",
-                            ),
-                            after_action=rerecord,
-                        )
+                            if not may_rerecord:
+                                raise
+                            # Plan again to record the refusal; it raises it.
+                            admission, surface_boundary = first()
+                        else:
+                            admission, surface_boundary = plan(
+                                current_turn_id=turn_id,
+                                current_policy_id=policy.policy_id,
+                                known_credentials=(
+                                    getattr(_resolution, "api_key", None) or "",
+                                ),
+                                after_action=rerecord,
+                            )
                     except ValueError as refused:
                         if refused.args != ("unsupported_surface_change",):
                             raise

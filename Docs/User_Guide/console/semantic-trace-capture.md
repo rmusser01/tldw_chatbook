@@ -112,7 +112,10 @@ contacted". On this callout:
   first action, and **Cancel send** remains available.
 - **Send without capture** sends the turn once with capture off. Your next
   messages are captured as usual: the next one records that turn again, with
-  the reply it got, and the failed call stays in the trace as it was.
+  the reply it got, and the failed call stays in the trace as it was. In a
+  chat with a pinned response prefill your next message may stop at **Trace
+  capture could not start** instead (TASK-42583); **Send without capture**
+  sends it.
 - **Cancel send** ends the send, even when the trace reservation's state is
   unknown, and puts your message back in the composer if the composer is
   empty. Any reservation left behind is closed as not sent by Console's
@@ -322,7 +325,10 @@ transcript:
   turn's last request may have been answered (you discarded it after a crash, or
   stopped it). An action that
   follows the chat's Capture setting, captured or not, uses up the one-time
-  **Next send** choice as a send does.
+  **Next send** choice as a send does. After a Regenerate sent with a one-time
+  **Next send** choice of Capture off, in a chat with project instructions on
+  the agent path, your next message stops at **Trace capture could not
+  start**; **Send without capture** sends it.
 - Some actions still send with capture off, whatever the Capture setting: Edit
   & resend, Regenerate and a Resend that starts again from your message in a
   chat with a pinned response prefill (they send the prefill; a plain Continue
@@ -330,10 +336,12 @@ transcript:
   provider replays its own reasoning checkpoints (Kimi), and Continue of a
   message that has later messages after it (its reply is added at the end of
   the chat). These leave a one-time **Next send** choice of Capture on for your
-  next send, and your next message is captured as usual, with project
-  instructions too; after such a Regenerate, though, in a chat with project
-  instructions on the agent path, it stops at **Trace capture could not
-  start**, and **Send without capture** sends it. In a temporary chat
+  next send. After a Continue of a message with later messages your next
+  message is captured as usual, with project instructions too. In a chat with
+  a pinned response prefill it may not be (TASK-42583): after Edit & resend the
+  next message stops at **Trace capture could not start**, and after a
+  Regenerate the next one or the one after it does; **Send without capture**
+  sends it. In a temporary chat
   with Capture On, an action that would be captured asks you to save the chat
   or turn Capture off first.
 - **Retry** of a failed reply, **Retry anyway**, and a **Retry response** that
@@ -349,9 +357,13 @@ transcript:
   captured as usual. A Retry follows the chat's Capture setting and uses up
   the one-time **Next send** choice, as a send does. If Chatbook closed or
   crashed while a Retry or a Regenerate was out, or you pressed Stop before
-  any of a reply arrived, your next message is captured as usual: it records
-  that turn again, and the interrupted call stays in the trace with its
-  delivery unknown. Pressing **Retry** or **Resend** first works too. In a
+  any of a reply arrived, your next message is captured as usual, also after
+  several such Stops in a row: it records that turn again. The interrupted
+  call stays in the trace; after a crash, Console's startup trace maintenance
+  closes it as delivery unknown. Pressing **Retry** or **Resend** first works
+  too. After a Continue you stopped before any of its reply arrived, in a chat
+  with prompt mix-ins, your next message stops at **Trace capture could not
+  start**; **Send without capture** sends it. In a
   character chat a captured
   send, Regenerate or Retry carries the instruction that asks for an `Emote:`
   line, as with Capture off, and its trace records that instruction as part of

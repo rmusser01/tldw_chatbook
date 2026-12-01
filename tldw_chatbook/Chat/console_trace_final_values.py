@@ -612,7 +612,9 @@ class RewrittenTailWitness:
                     self.after_call_id is None
                     or len(self.history) != 1
                     or self.reply
-                    or self.unanswered_anchor
+                    # A re-recorded stopped turn after another one: both
+                    # stopped replies are empty, and both are skipped.
+                    or (self.unanswered_anchor and not self.after_rerecord)
                 )
             )
         ):

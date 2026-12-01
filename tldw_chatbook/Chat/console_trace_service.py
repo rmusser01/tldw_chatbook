@@ -2523,6 +2523,7 @@ class ConsoleTraceService:
         fallback_parent: TraceCallRecord | None = None,
         action_user_index: int | None = None,
         after_action: object | None = None,
+        record_refusals: bool = True,
         retry: bool = False,
     ) -> tuple[SurfaceDeltaAdmission, object]:
         """Plan an append, no-op, or one-item bounded surface replacement.
@@ -2556,6 +2557,9 @@ class ConsoleTraceService:
                 turn from there (ADR-337 amendment 2026-11-26). None otherwise.
             after_action: For the send after such a call's run, the run's
                 evidence (``AfterActionCall``); its rows may be replaced.
+            record_refusals: False while a refused send may still be planned
+                again as a re-recorded turn (ADR-337 amendment 2026-11-30); the
+                plan that refuses last records the refusal.
             retry: The action is a Retry, which removes only its own turn's
                 rows, in one link (ADR-337 amendment 2026-11-29).
 
@@ -2936,6 +2940,9 @@ class ConsoleTraceService:
 
             def record_refusal(kind: str) -> None:
                 from .console_send_diagnostics import record_send_stage
+
+                if not record_refusals:
+                    return
 
                 changed = active[prefix : len(active) - suffix]
                 sequences = [sequence for _ordinal, sequence, _key in changed]

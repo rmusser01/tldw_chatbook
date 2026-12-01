@@ -314,7 +314,9 @@ def after_action_call(
             for start_id, node_id in replacements
             if (sequence := _is_turn_row(cursor, node_id, pin[0][0]))
             is not None
-            and _starts_with_user(service, cursor, start_id)
+            # A send's first call may replace the previous turn's context
+            # rows with its user row (re-record, 2026-11-30).
+            and (rerecord or _starts_with_user(service, cursor, start_id))
         ),
         None,
     )
