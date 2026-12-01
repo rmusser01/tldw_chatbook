@@ -483,7 +483,7 @@ def stock_mounted_capture(owner):
     def still_stock(adapter):
         return (
             function.__code__ is code
-            and adapter.func is scratch_function
+            and getattr(adapter, "func", None) is scratch_function
             and scratch_function.__code__ is scratch_code
             and sources_current()
         )

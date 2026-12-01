@@ -1156,7 +1156,7 @@ Tests/UI/test_chunking_lab_sample_import_drafts.py::test_newer_sample_read_super
 Tests/UI/test_screen_navigation.py::test_screen_state_preservation
 # TASK-38689 review (2026-11-03): a spoken send whose capture another send
 # already took is not sent again. Appended at the tail, so no slot moves.
-Tests/UI/test_console_send_draft_snapshot.py::test_spoken_send_of_a_capture_another_send_took_is_not_sent_again
+Tests/UI/test_console_send_draft_snapshot.py
 Tests/UI/test_console_switcher_saved_default.py::test_empty_find_with_no_previous_or_current_row_highlights_the_lifted_default
 # TASK-36130..36132: append fifteen full-source and pending-draft regressions.
 # Preserve all 588 dev selectors, thirteen shards and existing time limits.
@@ -2094,7 +2094,7 @@ Tests/UI/test_library_file_notes_git.py::test_a_commit_that_settles_mid_removal_
 # edited after its capture sends the captured text and keeps the edit as the
 # next draft, instead of refusing with "Draft changed; Send again." Its file
 # is in no other PR lane; appended at the tail, so no slot moves.
-Tests/UI/test_console_send_draft_snapshot.py::test_spoken_send_sends_its_capture_and_keeps_text_typed_after_it
+# (TASK-42656: it now runs in the send-draft snapshot file's whole-file entry.)
 # TASK-38980 (2026-11-06): a confirmed Promote's write keeps the rules manager
 # busy and open, then reports promoted, refused or failed (about 3 s each).
 # Appended at the tail.
@@ -2994,7 +2994,7 @@ Tests/UI/test_console_received_intent_feedback.py::test_stopping_received_send_c
 Tests/UI/test_console_recovered_image_shutdown.py
 Tests/UI/test_console_configuration_worker_feedback.py::test_actual_send_composes_new_input_while_configuration_reader_is_held
 # TASK-34601.1: background and repeated skill reads cannot claim a spoken Send fixture.
-Tests/UI/test_console_send_draft_snapshot.py::test_spoken_send_skill_read_ignores_background_and_repeated_fetches
+# (TASK-42656: it now runs in the send-draft snapshot file's whole-file entry.)
 # TASK-40311 (2026-11-13): three Plugins review dialog tests that now wait for
 # the dialog's load and for each press's handler state instead of one pause.
 Tests/UI/test_plugin_review.py::test_refresh_growth_keeps_focused_action_and_cleaned_status_painted
@@ -3571,7 +3571,7 @@ Tests/UI/test_console_workspace_tree.py
 Tests/UI/test_trajectory_live.py
 # TASK-41649: a queued Send made before attach is sealed by its registered copy
 # (14 s).
-Tests/UI/test_console_send_draft_snapshot.py::test_console_queued_send_made_before_attach_finishes_is_not_refused
+# (TASK-42656: it now runs in the send-draft snapshot file's whole-file entry.)
 # TASK-41635: a folder held by a retained cleanup reads the restart copy with no
 # retry (about 14 s).
 Tests/UI/test_settings_workspaces_category.py::test_change_review_restart_required_root_names_the_restart_without_retry
@@ -4279,3 +4279,11 @@ Tests/UI/test_library_resume_focus_every_route.py::test_artifacts_never_syncs_a_
 Tests/UI/test_library_resume_focus_every_route.py::test_the_re_check_stays_on_the_route_it_was_armed_for
 Tests/UI/test_library_resume_focus_every_route.py::test_a_media_entry_landing_on_its_focused_row_leaves_no_mark
 Tests/UI/test_library_notes_trash_landing_settles_after_layout.py
+
+# TASK-42656 (round 30): the prompt-queue and restored-recovery files, whole,
+# on no lane before (115.2 s and 13.4 s serially at load 9-11). The send-draft
+# snapshot file now runs whole too, from its first node's place in the
+# checkpoint block above; its other three node entries merged into it. The red
+# nodes of the three files are xfails naming TASK-43748 and TASK-43749.
+Tests/UI/test_console_prompt_queue.py
+Tests/UI/test_console_restored_dispatch_recovery.py

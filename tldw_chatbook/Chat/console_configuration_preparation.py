@@ -2572,6 +2572,8 @@ async def capture_mounted_configuration_owned(
         return None
     selector, stock_still_current = stock
     adapter = owner._scratch_snapshot_provider
+    if not stock_still_current(adapter):  # a custom scratch provider keeps fallback
+        return None
     screen = adapter.args[0]
     runtime_accessor = screen._console_runtime
     runtime_slot = _class_slot(screen, "_console_runtime")

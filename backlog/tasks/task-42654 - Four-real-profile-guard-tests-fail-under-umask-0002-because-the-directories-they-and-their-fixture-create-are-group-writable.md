@@ -1,10 +1,11 @@
 ---
 id: TASK-42654
 title: "Four real-profile guard tests fail under umask 0002 because the directories they and their fixture create are group-writable"
-status: To Do
-assignee: []
+status: Done
+assignee:
+- '@claude'
 created_date: 2026-11-28 19:37
-updated_date: 2026-11-28 19:53
+updated_date: '2026-11-30 21:44'
 labels:
 - follow-up
 - tests
@@ -40,7 +41,35 @@ Found in round 29 (2026-11-28) while checking TASK-42651. Under umask `0002`, fo
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The four tests pass under umask `0002` with every assertion kept, because every directory the tests and the `fake_profile` fixture create is created private (each ancestor explicitly), not by changing the process umask
-- [ ] #2 A test builds those directories under a forced umask `0002` (in a child process, or with the umask set and restored around the setup only) and checks none is group- or world-writable; it fails on the unfixed tree
-- [ ] #3 The file runs in a PR lane that installs pytest-xdist
+- [x] #1 The four tests pass under umask `0002` with every assertion kept, because every directory the tests and the `fake_profile` fixture create is created private (each ancestor explicitly), not by changing the process umask
+- [x] #2 A test builds those directories under a forced umask `0002` (in a child process, or with the umask set and restored around the setup only) and checks none is group- or world-writable; it fails on the unfixed tree
+- [x] #3 The file runs in a PR lane that installs pytest-xdist
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Reproduce: the file under a forced umask 0o002 (set inside the pytest process, so the wrapper's own dirs stay private).
+2. One helper in the test file creates each directory below a private base at 0o700, ancestors included; the `fake_profile` fixture and the xdist test's sandbox use it.
+3. A new test builds both layouts under umask 0o002 (set and restored around the setup only) and asserts no directory is group- or world-writable; show it red with the old `mkdir(parents=True)` body.
+4. Lane the file in a PR lane that installs pytest-xdist, placed by measured time.
+
+## Implementation Notes
+
+Round 30 (ci stream). The four tests pass under umask 0002 with every assertion kept; the file runs in `architecture-guards`, whose install line now adds pytest-xdist.
+
+**Cause, confirmed.** Under a forced umask 0o002 (set inside the pytest process, so the wrapper's own directories stay 0755) the file gave 4 failed, 61 passed, 2 skipped on dev a1e85a8fc9: the three `test_an_xdist_workers_session_end_refusal_fails_the_run` params and `test_the_incidents_own_dir_fd_writer_cannot_replace_the_profile_file`.
+
+**Fix (tests only, no product code).**
+- `Tests/test_real_profile_guard.py`: `_private_dirs(base, *parts)` creates each level at 0o700; the `fake_profile` fixture (`home/.config/tldw_cli/sub`) and the xdist test (`child/ui`, `sandbox`) use it. No process-wide umask change.
+- With the test's directories private, `[ui-rooted]` still failed: `Tests/UI/conftest.py` created its sandbox's worker, `config` and `home` directories without a mode (`shared_writable_parent` on `sandbox/config`). They are now 0o700, as `Tests/conftest.py` already creates the same directories.
+- The xdist test's child session now runs with `umask=0o002` (`subprocess.run`'s own parameter, no preexec_fn), so the conftests' directories are checked under Ubuntu's default on every machine.
+- AC#2: `test_the_guard_tests_directories_stay_private_under_a_shared_umask` sets umask 0o002 around the two builders only and checks none of the seven directories is group- or world-writable.
+
+**Red, then green.**
+- The new test with the builders' old mkdir (no mode): `{'child': '0o775', ...}` (7 entries), FAILED. With the fix: passed.
+- Old builders, whole file under umask 0002: 5 failed (the four and the new test). Fixed: 66 passed, 2 skipped, twice under umask 0002 and twice under 022 (`-n 2`, load 12-22).
+- `Tests/UI/conftest.py` reverted alone (the child now runs under umask 0002): `[ui-rooted]` FAILED under the normal umask; restored: green.
+- Covering: `Tests/UI/test_environment_isolation.py` and `Tests/CI/test_bootstrap_root_cleanup.py` 12 passed; the CI pin suites (queue-pressure, derived-artifacts, tiered, response-rules, P0 gate) 832 passed.
+
+**Lane (AC#3).** `architecture-guards`, which already runs the network and keyring isolation guards, now installs pytest-xdist (the step itself stays serial) and runs the file after the timer-path census, before the bootstrap block: its one `bootstrap_profile` node is its second-last test. 66 passed, 2 skipped in 11.0 s serially with the step's flags at load 17. The job took 10.0-11.7 of its 20 min on the 2026-11-28..30 nightlies. Pin: `ARCHITECTURE_GUARD_TARGETS` and the install-line assertion in `Tests/CI/test_ci_queue_pressure_contract.py`.
+

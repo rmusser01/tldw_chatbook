@@ -1,10 +1,10 @@
 ---
 id: TASK-41116
 title: "Eight Backup_Recovery owner-suite nodes are deselected in the push-to-dev job: two are cheap test fixes, one needs a private_sqlite boundary decision"
-status: In Progress
+status: Done
 assignee:
 - '@claude'
-updated_date: 2026-11-28 17:38
+updated_date: '2026-11-30 22:36'
 created_date: 2026-11-15 02:20
 labels:
 - follow-up
@@ -38,7 +38,7 @@ Filed in round 14 of the 2026-10-23 burn-down (closeout, 2026-11-15). Checked ag
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each of the 8 nodes passes and its --deselect line and BACKUP_OWNER_SUITES_DESELECTED entry are removed, or it is retired with the commit that changed what it pinned named
+- [x] #1 Each of the 8 nodes passes and its --deselect line and BACKUP_OWNER_SUITES_DESELECTED entry are removed, or it is retired with the commit that changed what it pinned named
 - [x] #2 The private_sqlite boundary in schema_policy() is decided (test pin or product change) and recorded in the notes
 - [x] #3 The cause of 'real exec expected' in the f9 node is recorded
 <!-- AC:END -->
@@ -90,4 +90,23 @@ Commits 6673ea6661, 146f5156af, 7d9c3988b1, a7816ce8b5, 829b7d3047. Net, five no
 - **Same failure as TASK-42650,** but this node has no injectable reader to substitute.
 - **A `bootstrap_profile` marker alone is not enough** (tried, reverted): the test then fails with `config_directory_selection_changed`, because it patches `get_cli_setting` to move `data_dir`.
 - **What it needs:** a selected config source (`select_config_source` with a real config file) that holds that `data_dir`.
+
+**Round 30 (2026-11-30, ci stream): the last three re-admitted; none is deselected.**
+- `test_inventory.py::test_normal_config_and_pure_resolvers_agree`: red on dev a1e85a8fc9 with `RecoveryRequired: raw_source_selection_changed`.
+  - It now writes the config its patched `get_cli_setting` describes, with `config_file(tmp_path, user="A B")` and a private `data` directory. It reads through `select_config_source(...)`, the Tests/Backup_Recovery helper the config tests use, instead of the bootstrap-selected module.
+  - The comparisons are unchanged: `data_dir` moved from `tmp_path` to `tmp_path/"data"`, on both sides.
+  - Green 3 of 3 alone.
+  - Mutation: `config._get_custom_database_path` returning a renamed path fails the DB-path comparison at line 307. A mutation of `profile_paths.user_data_dir` fails earlier, in config admission (`config_directory_selection_changed`).
+- `test_complete_roundtrip.py::test_two_captured_profiles_restore_and_open_with_native_content` and `test_later_rollback_credential_ui.py::test_f9_later_rollback_requires_explicit_credential_review`: both passed 3 of 3 together with the job's flags, at `-n 2` this round (`--timeout=300`, load 14-17). Times:
+  - native-content: setup 22-31 s, call 119-127 s;
+  - f9: call 271-287 s, under its own 600 s mark.
+- The native-content node now carries `@pytest.mark.timeout(600)`: 2x its slowest measured run, 299 s at load 72-98 (setup 141 + call 158), which the job's 300 s limit cut off.
+- Residual risk, f9: its child subprocess has a fixed 300 s budget and its replays fixed `asyncio.timeout`s, the load-sensitive budgets that failed at load ~100 in round 15. The job is not required, so a red there is visible without blocking a merge. With tiered CI on it runs on the nightly only; it ran on each push to dev before that.
+- Removed: the three `--deselect` lines. `BACKUP_OWNER_SUITES_DESELECTED` was emptied, and ADR-103's paragraph said no node was deselected. Tests/CI pins plus the inventory file: 645 passed at `-n 2`. (Review round 1 moved two nodes; below.)
+
+**Review round 1 (2026-11-30): the two slow nodes run in `backup-recovery-binding-dev`.**
+- Over the 2026-11-26..30 nightlies, the owner-suite step took 81.3, 52.1, 80.5, 80.75 and 51.5 of its 85-min cap. The native-content node (about 2.5 min) and f9 (about 5 min) would push the slow nights over it, and a cap hit loses every owner-suite result that night.
+- Both nodes are listed in the binding job's step (`-n 4`, `--timeout=300`; their own 600 s marks apply) and deselected again in the owner step. `BACKUP_OWNER_SUITES_DESELECTED` now means "run in the binding job", and its pin requires each one to be in the binding step.
+- Over the same nightlies the binding job took 7.3-8.5 of its 30 min (step 6.1-7.2). With these two and the slow durable test, its cap goes to 40 (step 20 each).
+- Both jobs run on the nightly only while tiered CI is on (`CI_TIERED_ENABLED`), not on pushes to dev. AC#1 still holds: each node passes and runs on a lane, one job over.
 

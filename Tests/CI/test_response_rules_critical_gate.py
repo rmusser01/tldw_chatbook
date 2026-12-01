@@ -42,6 +42,8 @@ SELECTION = {
     # TASK-42533 (round 26): the admission-sensitive step's tail runs in its
     # own profile; it carries no response-rule target, only inherited ones.
     "admission-sensitive 2": [],
+    # TASK-43740 (round 30): likewise the traced profile.
+    "traced": [],
 }
 INHERITED = {
     "Run the restore Console P0 regression tests": [
@@ -52,6 +54,37 @@ INHERITED = {
         # TASK-42560 (round 27): the traced actions file (bootstrap_profile),
         # last, after the sandboxed targets, on the same headroom.
         "Tests/Chat/test_console_trace_action_calls.py",
+        # TASK-43740: its functions the traced profile runs.
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_an_action_is_traced_and_so_is_the_next_message",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_an_action_on_the_turn_after_a_skipped_failed_reply",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_after_a_failed_action_the_next_message_is_sent",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_refused_action_leaves_the_chat_as_it_was",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_keeps_the_next_messages_captured",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_refused_unless_every_earlier_call_failed",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it",
+        # TASK-42656 (round 30 review): the default-config send file, last.
+        "Tests/Chat/test_console_default_send_capture.py",
+        "--timeout=180",
+        "--tb=short",
+    ],
+    # TASK-43740 (round 30): the fifth profile, exactly the functions the two
+    # home steps above deselect.
+    "Run the traced Console P0 regression tests": [
+        "pytest",
+        "Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_anyway_is_disabled_when_the_send_changed_its_rows",
+        "Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_response_resumes_the_request_the_app_still_holds",
+        "Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_recovered_retry_keeps_regenerate_and_the_next_turn_captured",
+        "Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_replay_that_was_not_sent_changes_no_hook_row_and_no_choice",
+        "Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_retry_may_drop_rows_of_turns_off_its_branch",
+        "Tests/Chat/test_console_trace_action_calls.py::test_an_action_is_traced_and_so_is_the_next_message",
+        "Tests/Chat/test_console_trace_action_calls.py::test_an_action_on_the_turn_after_a_skipped_failed_reply",
+        "Tests/Chat/test_console_trace_action_calls.py::test_after_a_failed_action_the_next_message_is_sent",
+        "Tests/Chat/test_console_trace_action_calls.py::test_a_refused_action_leaves_the_chat_as_it_was",
+        "Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_keeps_the_next_messages_captured",
+        "Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_refused_unless_every_earlier_call_failed",
+        "Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it",
+        # Round 30 review: the prompt mix-in retry file, whole, last.
+        "Tests/Chat/test_console_prompt_mixin_retry.py",
         "--timeout=180",
         "--tb=short",
     ],
@@ -84,14 +117,19 @@ INHERITED = {
         # TASK-42525 (round 26): the chained-replacement trace file, on no
         # PR lane before.
         "Tests/Chat/test_console_trace_chained_replacement.py",
-        # TASK-33621.6 / .70 (round 29): the Retry's mix-in binding, the durable
-        # reconstructability nodes and the mounted trace-recovery file, all
-        # bootstrap_profile and last, after the sandboxed targets.
-        "Tests/DB/test_console_prompt_mixins.py::test_a_redispatched_attempt_keeps_its_first_trace_call",
-        "Tests/Chat/test_console_durable_turn_fix_round1.py::test_explicit_frozen_evidence_makes_checkpoint_unreconstructable",
-        "Tests/Chat/test_console_durable_turn_fix_round1.py::test_frozen_nothing_staged_keeps_checkpoint_reconstructable",
-        "Tests/Chat/test_console_durable_turn_fix_round1.py::test_retry_anyway_follows_the_turns_automatic_library_choice",
+        # TASK-42656 (round 30 review): the async MCP snapshot file, sandboxed.
+        "Tests/Chat/test_console_async_mcp_snapshot.py",
+        # TASK-33621.6 / .70 (round 29): the mounted trace-recovery file,
+        # bootstrap_profile and last, after the sandboxed targets. Its mix-in and
+        # durable node sets run with their whole files in dreams-boundary
+        # (TASK-33621.173, round 30).
         "Tests/UI/test_console_trace_recovery_after_provider_error.py",
+        # TASK-43740: its functions the traced profile runs.
+        "--deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_anyway_is_disabled_when_the_send_changed_its_rows",
+        "--deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_retry_response_resumes_the_request_the_app_still_holds",
+        "--deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_recovered_retry_keeps_regenerate_and_the_next_turn_captured",
+        "--deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_replay_that_was_not_sent_changes_no_hook_row_and_no_choice",
+        "--deselect=Tests/UI/test_console_trace_recovery_after_provider_error.py::test_a_retry_may_drop_rows_of_turns_off_its_branch",
         "--timeout=180",
         "--tb=short",
     ],
@@ -123,13 +161,6 @@ INHERITED = {
         "Tests/UI/test_console_hook_review_send_freeze.py::test_the_app_pump_answers_ctrl_q_while_the_enter_review_is_open",
         "Tests/UI/test_console_hook_review_send_freeze.py::test_a_declined_send_review_settles_and_keeps_the_draft",
         "Tests/UI/test_console_hook_review_send_freeze.py::test_allow_all_resumes_the_captured_send_exactly_once",
-        # TASK-41319: a wrapped skill collaborator's Send (follow-ups burn-down lanes, 2026-11-18).
-        "Tests/Chat/test_console_send_wrapped_skill_collaborators.py",
-        # TASK-41642/41643: wrapped collaborators on the received route and in skill
-        # discovery, and a subclassed controller's queue (2026-11-19).
-        "Tests/UI/test_console_received_route_wrapped_collaborators.py",
-        "Tests/UI/test_console_skill_discovery_wrapped_collaborators.py",
-        "Tests/UI/test_console_queue_subclass_controller.py",
         # TASK-42525 (round 26, 2026-11-25): the failed-call retry rule file,
         # last; it left dreams-boundary for that job's budget.
         "Tests/Chat/test_console_failed_call_retry_ownership.py",
@@ -149,6 +180,14 @@ INHERITED = {
         "Tests/Chat/test_console_trace_discarded_tool_run.py",
         "Tests/Chat/test_console_agent_call_thinking.py",
         "Tests/Performance/test_console_skill_discovery_genuine_capture.py",
+        # TASK-42652 (round 30): moved here from the admission-sensitive head.
+        # TASK-41319: a wrapped skill collaborator's Send (follow-ups burn-down lanes, 2026-11-18).
+        "Tests/Chat/test_console_send_wrapped_skill_collaborators.py",
+        # TASK-41642/41643: wrapped collaborators on the received route and in skill
+        # discovery, and a subclassed controller's queue (2026-11-19).
+        "Tests/UI/test_console_received_route_wrapped_collaborators.py",
+        "Tests/UI/test_console_skill_discovery_wrapped_collaborators.py",
+        "Tests/UI/test_console_queue_subclass_controller.py",
         # TASK-42342 (2026-11-22): the held prompt mix-in reads, and a
         # controller read started during Close's hook drain.
         "Tests/Chat/test_console_context_presentation_current.py::test_session_close_drains_a_prompt_mixin_read_and_refuses_a_new_one",
@@ -224,11 +263,22 @@ INHERITED = {
     ],
     "Run Dreams admission-sensitive contracts": [
         "pytest",
+        # TASK-33621.173: the sandboxed mix-in files first.
+        "Tests/Chat/test_console_prompt_mixin_composition.py",
+        "Tests/Chat/test_console_prompt_mixin_values.py",
         "Tests/Dreams/test_boot_dispatch_admission.py",
         "Tests/Library/test_capture_url_provenance.py::test_actual_capture_first_and_retry_apply_egress_at_every_hop",
         "Tests/Subscriptions/test_local_watchlists_service.py",
         "Tests/Watchlists/test_watchlists_bulk_source_authoring.py",
         "Tests/UI/test_settings_dreams_guardian_native_lifecycle.py",
+        # TASK-33621.173: the bootstrap_profile mix-in suites and the durable
+        # round-1 file, last.
+        "Tests/DB/test_console_prompt_mixins.py",
+        "Tests/Chat/test_console_prompt_mixin_admission.py",
+        "Tests/Chat/test_console_prompt_mixin_forks.py",
+        "Tests/Chat/test_console_prompt_mixin_journey.py",
+        "Tests/Chat/test_console_prompt_mixin_caching.py",
+        "Tests/Chat/test_console_durable_turn_fix_round1.py",
         "--timeout=300",
         "--tb=short",
     ],
@@ -242,6 +292,7 @@ STEP_JOBS = {
     "Run the sandboxed Console P0 regression tests": "console-p0-gate",
     "Run the admission-sensitive Console P0 regression tests": "console-p0-gate",
     "Run the admission-sensitive 2 Console P0 regression tests": "console-p0-gate",
+    "Run the traced Console P0 regression tests": "console-p0-gate",
     "Run Dreams and Guardian boundary contracts": "dreams-boundary",
     "Run Dreams admission-sensitive contracts": "dreams-boundary",
 }
@@ -253,7 +304,7 @@ def validate(document):
     for job_name in sorted(set(STEP_JOBS.values())):
         job = jobs[job_name]
         assert job["timeout-minutes"] == 35
-        assert len(job["steps"]) == (7 if job_name == "console-p0-gate" else 5)
+        assert len(job["steps"]) == (8 if job_name == "console-p0-gate" else 5)
         assert (
             job["if"]
             == "needs.preflight.outputs.full == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))"
@@ -286,6 +337,12 @@ def validate(document):
             "--deselect",
             "--collect-only",
         }.intersection(tokens)
+        # TASK-43740: a deselect may only hand a node to the traced profile.
+        traced = commands.get("Run the traced Console P0 regression tests")
+        moved = set(shlex.split(traced["run"].replace("\\\n", " "))) if traced else set()
+        for token in tokens:
+            if token.startswith("--deselect="):
+                assert token.split("=", 1)[1] in moved, token
 
 
 def test_rule_critical_targets_execute_without_altering_inherited_processes():

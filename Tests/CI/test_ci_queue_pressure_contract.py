@@ -683,6 +683,11 @@ ARCHITECTURE_GUARD_TARGETS = (
     # TASK-42147: the timer-path `.update(` census, red on dev in no PR lane
     # (pure AST, sandboxed, so before the ChaChaNotesDB and Tests/DB files below).
     "Tests/Architecture/test_timer_path_static_update_inventory.py",
+    # TASK-42654: the real-profile guard file, before the bootstrap block (its
+    # one bootstrap_profile node is its second-last test); needs pytest-xdist.
+    "Tests/test_real_profile_guard.py",
+    # TASK-42653: the termination-handler file (fork children), same place.
+    "Tests/App/test_app_shutdown.py",
     # TASK-41653 / TASK-41655 (2026-11-19): the ChaChaNotes historical bootstrap
     # sweep (versions 4..86) and the trigger census, on no lane before (102
     # tests, 99 s serially). Tests/conftest.py keeps the bootstrap profile for
@@ -1035,19 +1040,36 @@ BACKUP_BINDING_SUITE_TARGETS = (
     "Tests/Backup_Recovery/test_first_user_data_binding.py",
     "Tests/Backup_Recovery/test_legacy_chat_context_roundtrip.py",
 )
-#: Red at dev 26b2e677dd, outside TASK-40306's five files; TASK-40307's notes
-#: give each node's first error. Remove a node when it is fixed.
+#: Deselected from the owner-suite step. TASK-41116 re-admitted every node
+#: once red there; these two (green, about 2.5 and 5 min each) run in
+#: backup-recovery-binding-dev instead, because the owner step ran up to 81.3
+#: of its 85 min on the 2026-11-26..30 nightlies (round 30 review).
 BACKUP_OWNER_SUITES_DESELECTED = (
     "Tests/Backup_Recovery/test_complete_roundtrip.py::test_two_captured_profiles_restore_and_open_with_native_content",
     "Tests/Backup_Recovery/test_later_rollback_credential_ui.py::test_f9_later_rollback_requires_explicit_credential_review",
-    "Tests/Backup_Recovery/test_inventory.py::test_normal_config_and_pure_resolvers_agree",
+)
+#: TASK-33621.173 (round 30 review): the slow 1000-send test, run alone.
+DURABLE_SLOW_NODE = (
+    "Tests/Chat/test_console_durable_turn_fix_round1.py::"
+    "test_success_cleanup_drops_content_and_bounds_minimal_tombstones"
 )
 DREAMS_ADMISSION_TARGETS = (
+    # TASK-33621.173: the sandboxed Console mix-in files first.
+    "Tests/Chat/test_console_prompt_mixin_composition.py",
+    "Tests/Chat/test_console_prompt_mixin_values.py",
     "Tests/Dreams/test_boot_dispatch_admission.py",
     "Tests/Library/test_capture_url_provenance.py::test_actual_capture_first_and_retry_apply_egress_at_every_hop",
     "Tests/Subscriptions/test_local_watchlists_service.py",
     "Tests/Watchlists/test_watchlists_bulk_source_authoring.py",
     "Tests/UI/test_settings_dreams_guardian_native_lifecycle.py",
+    # TASK-33621.173: the bootstrap_profile mix-in suites and the durable
+    # round-1 file, last.
+    "Tests/DB/test_console_prompt_mixins.py",
+    "Tests/Chat/test_console_prompt_mixin_admission.py",
+    "Tests/Chat/test_console_prompt_mixin_forks.py",
+    "Tests/Chat/test_console_prompt_mixin_journey.py",
+    "Tests/Chat/test_console_prompt_mixin_caching.py",
+    "Tests/Chat/test_console_durable_turn_fix_round1.py",
 )
 
 #: The admission-sensitive invocation, exactly, in order (review of #3106,
@@ -2037,11 +2059,12 @@ def test_fast_lane_is_one_serial_minimal_python_312_job(
     assert all_commands.count("pip install") == 1
 
 
-def test_console_p0_gate_runs_four_serial_minimal_python_312_profiles() -> None:
+def test_console_p0_gate_runs_five_serial_minimal_python_312_profiles() -> None:
     """TASK-40724: each unchanged invocation has its own bounded runner.
 
     TASK-42533: the admission-sensitive invocation ran 27-34 of its 35 min,
-    so its tail is a fourth profile with the same flags.
+    so its tail is a fourth profile with the same flags. TASK-43740: the
+    traced profile is the fifth.
     """
     p0 = _workflow("derived-artifacts.yml")["jobs"]["console-p0-gate"]
 
@@ -2049,14 +2072,16 @@ def test_console_p0_gate_runs_four_serial_minimal_python_312_profiles() -> None:
     assert p0["if"] == LANES
     assert p0["runs-on"] == PR_TEST_RUNNER
     assert p0["timeout-minutes"] == 35
-    # checkout, setup-python, install, sandboxed, restore, admission-sensitive,
-    # admission-sensitive 2.
+    # checkout, setup-python, install, sandboxed, restore, traced,
+    # admission-sensitive, admission-sensitive 2.
     # TASK-34986 moved PR2921's two Dreams/Guardian steps to dreams-boundary
     # (with them this job measured max 18.7 min of 20 over 76 PR runs).
-    assert len(p0["steps"]) == 7
-    assert [step.get("name") for step in p0["steps"][-4:]] == [
+    # TASK-43740: the traced profile's step follows the restore one.
+    assert len(p0["steps"]) == 8
+    assert [step.get("name") for step in p0["steps"][-5:]] == [
         "Run the sandboxed Console P0 regression tests",
         "Run the restore Console P0 regression tests",
+        "Run the traced Console P0 regression tests",
         "Run the admission-sensitive Console P0 regression tests",
         "Run the admission-sensitive 2 Console P0 regression tests",
     ]
@@ -2066,6 +2091,7 @@ def test_console_p0_gate_runs_four_serial_minimal_python_312_profiles() -> None:
             "profile": [
                 "sandboxed",
                 "restore",
+                "traced",
                 "admission-sensitive",
                 "admission-sensitive 2",
             ]
@@ -2277,8 +2303,14 @@ def test_backup_owner_suites_run_on_dev_pushes_only_and_are_never_required() -> 
     assert len(set(BACKUP_OWNER_SUITE_TARGETS)) == len(BACKUP_OWNER_SUITE_TARGETS)
     for target in BACKUP_OWNER_SUITE_TARGETS:
         assert "::" not in target and (PROJECT_ROOT / target).is_file()
+    binding = _named_step(
+        jobs["backup-recovery-binding-dev"],
+        "Run the Backup_Recovery recovery and first-binding suites",
+    )
     for node in BACKUP_OWNER_SUITES_DESELECTED:
         assert node.split("::", 1)[0] in BACKUP_OWNER_SUITE_TARGETS
+        # Deselected here only because the binding job runs it.
+        assert node in _pytest_targets(binding["run"])
     # No other step lists one of these files whole; single nodes may run on
     # PRs elsewhere.
     others = [
@@ -2334,7 +2366,7 @@ def test_backup_binding_suites_run_on_dev_pushes_only_and_are_never_required() -
     assert not job.get("continue-on-error", False)
     assert job["runs-on"] == owner["runs-on"] == "ubuntu-latest"
     assert "strategy" not in job
-    assert len(job["steps"]) == 4
+    assert len(job["steps"]) == 5
     assert job["steps"][:2] == owner["steps"][:2]
     assert shlex.split(_named_step(job, "Install fast-lane dependencies")["run"]) == [
         *shlex.split(_named_step(owner, "Install fast-lane dependencies")["run"]),
@@ -2350,9 +2382,22 @@ def test_backup_binding_suites_run_on_dev_pushes_only_and_are_never_required() -
     assert tuple(shlex.split(step["run"].replace("\\\n", " "), comments=True)) == (
         "pytest",
         *BACKUP_BINDING_SUITE_TARGETS,
+        *BACKUP_OWNER_SUITES_DESELECTED,
         "-n",
         "4",
         "--timeout=300",
+        "--tb=short",
+    )
+    # TASK-33621.173: the slow 1000-send test, alone, last.
+    slow = _named_step(job, "Run the slow Console durable-turn cleanup test")
+    assert job["steps"][-1] is slow
+    # A red first step must not skip it (round 30 review round 2).
+    assert slow["if"] == "${{ !cancelled() }}"
+    assert 0 < slow["timeout-minutes"] < job["timeout-minutes"]
+    assert tuple(shlex.split(slow["run"].replace("\\\n", " "), comments=True)) == (
+        "pytest",
+        DURABLE_SLOW_NODE,
+        "--run-slow",
         "--tb=short",
     )
     assert len(set(BACKUP_BINDING_SUITE_TARGETS)) == len(BACKUP_BINDING_SUITE_TARGETS)
@@ -2496,9 +2541,14 @@ def test_architecture_guards_lane_is_one_serial_minimal_python_312_job() -> None
     )
     assert setup["with"]["python-version"] == "3.12"
     install = _named_step(job, "Install fast-lane dependencies")["run"]
-    assert shlex.split(install) == shlex.split(
-        _named_step(workflow["jobs"]["pr-fast-lane"], "Install fast-lane dependencies")["run"]
-    )
+    # TASK-42654: plus pytest-xdist, for the real-profile guard file's child
+    # sessions; the step itself runs serially (no -n).
+    assert shlex.split(install) == [
+        *shlex.split(
+            _named_step(workflow["jobs"]["pr-fast-lane"], "Install fast-lane dependencies")["run"]
+        ),
+        "pytest-xdist",
+    ]
     step = _named_step(job, "Run Architecture guard contracts")
     assert "if" not in step
     assert tuple(shlex.split(step["run"].replace("\\\n", " "), comments=True)) == (

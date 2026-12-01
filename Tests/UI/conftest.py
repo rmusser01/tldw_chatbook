@@ -41,7 +41,7 @@ if _existing_test_config_root:
     _BOOTSTRAP_CONFIG_ROOT = Path(_existing_test_config_root)
     if _XDIST_WORKER and _BOOTSTRAP_CONFIG_ROOT.name != _XDIST_WORKER:
         _BOOTSTRAP_CONFIG_ROOT = _BOOTSTRAP_CONFIG_ROOT / _XDIST_WORKER
-        _BOOTSTRAP_CONFIG_ROOT.mkdir(parents=True, exist_ok=True)
+        _BOOTSTRAP_CONFIG_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.environ[_TEST_CONFIG_ROOT_ENV] = str(_BOOTSTRAP_CONFIG_ROOT)
     _OWNS_BOOTSTRAP_CONFIG_ROOT = False
 else:
@@ -51,13 +51,15 @@ else:
     _OWNS_BOOTSTRAP_CONFIG_ROOT = True
     _real_profile_guard.remove_sandbox_at_exit(_BOOTSTRAP_CONFIG_ROOT)  # TASK-42145
 _BOOTSTRAP_CONFIG_PATH = _BOOTSTRAP_CONFIG_ROOT / "config" / "config.toml"
-_BOOTSTRAP_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+# TASK-42654: private like Tests/conftest.py's, so a run rooted here under umask
+# 0002 (Ubuntu's default) is not refused as a shared_writable_parent.
+_BOOTSTRAP_CONFIG_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 os.environ["TLDW_CONFIG_PATH"] = str(_BOOTSTRAP_CONFIG_PATH)
 # TASK-33665: config.py freezes its default path from HOME at first import, so
 # HOME must be this sandbox's own home before tldw imports. Compare resolved
 # paths: a prefix match took a sibling such as "<root>_other" for this home.
 _BOOTSTRAP_HOME = _BOOTSTRAP_CONFIG_ROOT / "home"
-_BOOTSTRAP_HOME.mkdir(parents=True, exist_ok=True)
+_BOOTSTRAP_HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
 if Path(os.environ.get("HOME", "")).resolve() != _BOOTSTRAP_HOME.resolve():
     os.environ["HOME"] = os.environ["USERPROFILE"] = str(_BOOTSTRAP_HOME)
 

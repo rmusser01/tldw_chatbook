@@ -1264,6 +1264,9 @@ print('TWO_PROFILE_RESTORED_AND_OPENED',flush=True)
 )
 
 
+# TASK-41116 (round 30): 2x its slowest measured run, 299 s (setup 141 s + call
+# 158 s at load 72-98); the job's 300 s per-test limit cut it off there.
+@pytest.mark.timeout(600)
 def test_two_captured_profiles_restore_and_open_with_native_content(
     tmp_path, native_package
 ):

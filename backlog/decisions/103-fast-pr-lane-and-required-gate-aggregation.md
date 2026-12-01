@@ -162,7 +162,7 @@ cron entry on `dev`.
   (TASK-34916, TASK-34929, TASK-34986, TASK-38989, PR #3399, owner decision
   2026-11-06, TASK-41217, owner decision 2026-11-18), so an
   ordinary unlabeled,
-  non-GGUF PR now requests 32 test runners in parallel, 33 with perf-guard
+  non-GGUF PR now requests 33 test runners in parallel, 34 with perf-guard
   (see the dated notes below).
 - That figure is not a global maximum. The two path-scoped GGUF
   evidence matrices can add six jobs, and a synchronize event on a PR carrying
@@ -410,7 +410,7 @@ Even ideal balance at 27 shards has a lower-bound forecast of 1027.70 seconds un
 
 ## Amendment (2026-10-28, TASK-37266..37268): enroll native publication and export controls
 
-Current UI lane: 17 shards. The current total is 32 eligible test jobs per PR
+Current UI lane: 17 shards. The current total is 33 eligible test jobs per PR
 (2026-11-02: includes the third admission-sensitive lane; 2026-11-06: and the
 Architecture guard contracts job, TASK-38989, and the architecture-review
 tests' own job, `pr-fast-lane-arch`, split out of the PR Fast Lane at its
@@ -528,8 +528,11 @@ all existing selectors remain exactly once across the three required profiles.
 job of its own, `backup-owner-suites-dev` ("Backup_Recovery owner suites (push
 to dev)"), runs the 13 Backup_Recovery owner suites that ran on no lane (27 of
 their nodes had gone red on dev unseen, TASK-40306) and the restore-journal
-file, whole, with 3 red nodes deselected by name (11 at first; review
-r14bk-rev1 re-admitted three, TASK-40307; TASK-41116 five more), on every push to dev and
+file, whole, with two nodes deselected by name (11 at first; review r14bk-rev1
+re-admitted three, TASK-40307; TASK-41116 the other eight, of which the two
+slow native nodes run in `backup-recovery-binding-dev` since 2026-11-30, as
+this step ran up to 81 of its 85 min), on every push to dev (the nightly only
+while tiered CI is on) and
 never on a pull request, like `library-shell-dev`. It is not in the required
 check's `needs`, so no PR runner and no PR verdict: the counts above are
 unchanged (30 concurrent test runners, 31 with perf-guard, 48 eligible test
@@ -885,3 +888,13 @@ The local host is not a 4-vCPU runner, so c is unmeasured. Recording a hybrid ni
 - Five candidate re-runs per runner is the right cap.
 
 **Serial shard count** (review of 2026-11-30). At 16 shards the heaviest recorded 30.9 test-min, 81% of its budget: 4 points under the pin, room for about 250 new entries at 6 s. The serial lane is the PR gate until the switch-over, so it now runs 17 shards. The heaviest records 29.2 (76%), with room for about 570. Changing the count re-dealt the serial places and left the hybrid ones as stored. It is one more job and about 1.75 more runner-minutes a run: 32 eligible test jobs per PR on the full tier, 32 concurrent test runners, 33 with perf-guard.
+
+## Amendment (2026-11-30, TASK-43740): a fifth Console P0 profile
+
+Owner decision 2026-11-30, "Add one P0 profile (Recommended)". Since #3717 and #3844 the sandboxed and restore profiles each held one large `bootstrap_profile` file: the mounted trace-recovery file (747-1135 s a run in CI) and the traced actions file (1057-1671 s). Over the eight CI runs of each since, they took 19.7-28.3 and 20.0-31.9 of their 35 min.
+
+A fifth matrix profile, `traced`, runs a named set of each file's test functions by node id. Each home step runs its file whole with exactly that set deselected, so a new test function lands in its home profile without a lane edit. `Tests/CI/test_console_p0_regression_gate.py` pins that every test of the two files runs in exactly one profile, and that no named function is a prefix of another (`--deselect` matches prefixes). The tier policy treats a node that one step deselects and another runs as laned, so the light job still runs either file whole.
+
+Sized from per-function times measured serially (826.3 s and 1341.4 s), scaled to each file's slowest CI run. At that speed the profiles come to about 20.0 (sandboxed), 19.5 (restore) and 21.8 (traced) of 35 min.
+
+It is one more job: 33 eligible test jobs per PR on the full tier, 33 concurrent test runners, 34 with perf-guard. Under tiered CI that applies to the nightly and PRs into main.

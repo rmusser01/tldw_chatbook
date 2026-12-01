@@ -282,9 +282,18 @@ def test_pure_defaults_and_lexical_priority(tmp_path, monkeypatch):
 
 
 def test_normal_config_and_pure_resolvers_agree(tmp_path, monkeypatch):
-    from tldw_chatbook import config
+    from Tests.Backup_Recovery.config_test_support import select_config_source
 
-    selected = {"general": {"users_name": "A B"}, "paths": {"data_dir": str(tmp_path)}}
+    # TASK-41116: read through a config source selected for this test, holding
+    # the same name and data_dir. The module conftest imported reports
+    # RecoveryRequired("raw_source_selection_changed") under the per-test
+    # TLDW_CONFIG_PATH redirect (the TASK-42650 trap).
+    (tmp_path / "data").mkdir(mode=0o700)
+    config = select_config_source(monkeypatch, config_file(tmp_path, user="A B"))
+    selected = {
+        "general": {"users_name": "A B"},
+        "paths": {"data_dir": str(tmp_path / "data")},
+    }
     monkeypatch.setattr(
         config,
         "get_cli_setting",

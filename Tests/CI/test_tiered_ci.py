@@ -324,6 +324,31 @@ def test_a_shared_helper_samples_its_importers(tmp_path):
     ]
 
 
+
+def test_the_tests_tree_is_read_once_per_state_and_an_edit_is_seen(tmp_path):
+    """Round 30: each plan re-read and re-indexed the whole Tests tree, which
+    took this file from ~40 s to ~5.6 min in the PR Fast Lane. One read per
+    tree state now; a changed file makes the next plan read it again."""
+    rig = "Tests/Chat/hooks_rig.py"
+    first_user, second_user = "Tests/Chat/test_hook_a.py", "Tests/Chat/test_hook_b.py"
+    files = {rig: "", first_user: "from Tests.Chat.hooks_rig import rig\n", second_user: ""}
+    root = _laned(_tree(tmp_path, files), "Tests/Chat")
+    assert _sampled(policy.select_changes([("M", rig)], root)) == {first_user}
+    read = policy._tree_cache(root)
+    assert policy._tree_cache(root) is read
+    (root / second_user).write_text("from Tests.Chat.hooks_rig import rig\n")
+    assert _sampled(policy.select_changes([("M", rig)], root)) == {first_user, second_user}
+    assert policy._tree_cache(root) is not read
+    # Review round 1: a same-size rewrite whose mtime is set back (a coarse
+    # timestamp tick looks the same) is still read again.
+    path = root / second_user
+    before = path.stat()
+    path.write_text("from Tests.Chat.hooks_rog import rig\n")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert path.stat().st_size == before.st_size
+    assert path.stat().st_mtime_ns == before.st_mtime_ns
+    assert _sampled(policy.select_changes([("M", rig)], root)) == {first_user}
+
 _CONFTEST_TREE = {
     "Tests/conftest.py": (
         "from Tests import real_guard as _real_guard, net_guard  # noqa: F401\n"
@@ -2098,6 +2123,21 @@ def _lane_workflow(root, lanes, other=""):
     path = root / ".github/workflows/derived-artifacts.yml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(body)
+
+
+def test_a_file_split_by_a_deselect_another_step_runs_is_run_whole(tmp_path):
+    """TASK-43740: one step runs a file with nodes deselected and another runs
+    exactly those nodes, so every test is on a lane and the light job runs the
+    file whole. A deselected node no lane runs still keeps the file out."""
+    split = "Tests/Chat/test_split_p0.py"
+    root = _tree(tmp_path, [split])
+    home = f"pytest {split} --deselect={split}::test_b"
+    _lane_workflow(root, {"console-p0-gate": [home, f"pytest {split}::test_b"]})
+    assert split in policy.select_changes([("M", split)], root)["targets"]
+    _lane_workflow(root, {"console-p0-gate": [home]})
+    plan = policy.select_changes([("M", split)], root)
+    _noted(plan, f"Test file a PR lane runs with deselected nodes: {split}")
+    assert split not in plan["targets"]
 
 
 def test_a_file_the_lanes_run_only_by_node_runs_those_nodes(tmp_path):

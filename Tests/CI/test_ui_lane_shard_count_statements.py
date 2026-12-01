@@ -49,8 +49,8 @@ def _counts() -> dict[str, int]:
 
     Eligible application jobs exclude the serialized preflight. Peak runners
     apply the UI matrix's max-parallel ceiling after preflight succeeds.
-    Console P0 has four profile jobs since TASK-42533 (three since
-    TASK-40724); other non-UI lanes
+    Console P0 has five profile jobs since TASK-43740 (four since TASK-42533,
+    three since TASK-40724); other non-UI lanes
     remain single jobs. Count both matrices and reject unknown matrices.
     """
     jobs = _jobs(WORKFLOW)
