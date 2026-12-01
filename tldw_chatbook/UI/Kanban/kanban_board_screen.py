@@ -44,6 +44,12 @@ from tldw_chatbook.UI.Kanban.board_widgets import (
     CardInspector,
     CardWidget,
 )
+from tldw_chatbook.UI.Kanban.kanban_card_editor import (
+    EditCardModal,
+    card_view,
+    persona_options,
+    workspace_options,
+)
 from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
 
 SnapshotLoader = Callable[[], Awaitable[BoardSnapshot]]
@@ -169,6 +175,7 @@ class KanbanBoardScreen(BaseAppScreen):
         Binding("enter", "focus_inspector", "Card detail"),
         Binding("escape", "focus_board", "Board", show=False),
         Binding("n", "new_card", "New card"),
+        Binding("e", "edit_card", "Edit card"),
         Binding("/", "focus_filter", "Filter", show=False),
         Binding("r", "refresh_board", "Refresh"),
     )
@@ -296,16 +303,7 @@ class KanbanBoardScreen(BaseAppScreen):
             list_ids[name] = list_id
             cards_payload = await service.list_cards(list_id)
             columns[name] = tuple(
-                CardView(
-                    id=int(card["id"]),
-                    list_id=int(card.get("list_id") or list_id),
-                    title=str(card.get("title") or ""),
-                    status=name,
-                    description=str(card.get("description") or ""),
-                    priority=card.get("priority"),
-                    due_date=card.get("due_date"),
-                    updated_at=card.get("updated_at"),
-                )
+                card_view(card, status=name, list_id=list_id)
                 for card in (cards_payload.get("cards") or [])
             )
         return BoardSnapshot(
@@ -485,6 +483,35 @@ class KanbanBoardScreen(BaseAppScreen):
             NewCardModal(status),
             lambda title: self._create_card_in_status(status, title),
         )
+
+    def action_edit_card(self) -> None:
+        card = self._selected_card()
+        if card is None:
+            return
+        app = self.app_instance
+        try:
+            personas = persona_options(getattr(app, "local_character_persona_service", None))
+            workspaces = workspace_options(getattr(app, "workspace_registry_service", None))
+        except Exception as exc:  # noqa: BLE001 — a broken store must not crash the board
+            self.notify(
+                f"Could not load personas or workspaces: {exc}", severity="error", markup=False
+            )
+            return
+        self.app.push_screen(
+            EditCardModal(card, personas=personas, workspaces=workspaces),
+            lambda payload: self._apply_card_edit(card.id, payload),
+        )
+
+    def _apply_card_edit(self, card_id: int, payload: dict[str, Any] | None) -> None:
+        if not payload:
+            return
+        self._run_mutation(self._update_card_operation(card_id, payload), card_id)
+
+    async def _update_card_operation(self, card_id: int, payload: dict[str, Any]) -> None:
+        expected_version = payload.pop("expected_version", None)
+        service = getattr(self.app_instance, "local_kanban_service", None)
+        if service is not None:
+            await service.update_card(card_id, payload, expected_version=expected_version)
 
     def _create_card_in_status(self, status: str, title: str | None) -> None:
         if not title:

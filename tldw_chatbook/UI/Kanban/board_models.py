@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,14 @@ class CardView:
     priority: str | None = None
     due_date: str | None = None
     updated_at: str | None = None
+    assigned_persona_id: str | None = None
+    assigned_persona_name: str | None = None
+    assigned_workspace_id: str | None = None
+    assigned_workspace_name: str | None = None
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+    #: The store row's version when the board loaded it; an edit sends it back
+    #: as ``expected_version`` so it cannot overwrite a change made since.
+    version: int | None = None
 
     @property
     def display_id(self) -> str:
@@ -78,7 +87,13 @@ def filter_snapshot(snapshot: BoardSnapshot, filters: FilterState) -> BoardSnaps
 def _matches(card: CardView, needle: str) -> bool:
     return any(
         needle in value.casefold()
-        for value in (str(card.id), card.title, card.description)
+        for value in (
+            str(card.id),
+            card.title,
+            card.description,
+            card.assigned_persona_name or "",
+            card.assigned_workspace_name or "",
+        )
         if value
     )
 
