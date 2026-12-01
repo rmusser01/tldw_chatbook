@@ -190,6 +190,38 @@ def test_a_custom_scratch_provider_is_not_stock_and_raises_nothing():
 
 
 @pytest.mark.asyncio
+async def test_mounted_capture_declines_a_plain_function_scratch_provider(
+    snapshot_case,
+):
+    """Round 30 review: the mounted capture returns None for a custom scratch
+    provider, so the caller takes the fallback, instead of reading ``.args``
+    from it (AttributeError)."""
+    from tldw_chatbook.Chat.console_configuration_preparation import (
+        capture_mounted_configuration_owned,
+    )
+
+    case = snapshot_case
+    _loop_projection(case)
+    owner = ConsoleSessionController.__new__(ConsoleSessionController)
+    owner.app_instance = case.app
+    owner._provider_readiness_app_config_fn = lambda: {}  # noqa: PIE807 - a custom Python callback, as the [True] case below.
+    owner._build_provider_selection_fn = lambda session_id: case.selection
+    owner._current_chat_store_accessor = lambda: case.store
+    owner._chat_store_accessor = lambda: case.store
+    owner._rag_source_types_accessor = lambda: []  # noqa: PIE807 - a custom Python callback, as the [True] case below.
+    owner._rag_top_k_accessor = lambda: 4
+    owner._scratch_snapshot_provider = lambda session_id: None
+    captured = await capture_mounted_configuration_owned(
+        case.controller,
+        case.session.id,
+        owner,
+        owner._build_console_turn_execution_context,
+        require_current=lambda: None,
+    )
+    assert captured is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "screen",
     [

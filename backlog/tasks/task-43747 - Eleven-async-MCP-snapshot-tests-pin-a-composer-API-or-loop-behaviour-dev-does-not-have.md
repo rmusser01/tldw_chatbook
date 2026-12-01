@@ -31,7 +31,9 @@ Found in round 30 (TASK-42656). Eleven nodes of `Tests/Chat/test_console_async_m
 3. **Fixed in round 30's review round 2 (product), and the case recorded as stale (1):** `test_async_snapshot_joins_sources_and_composes_on_actual_loop[True]`.
    - **The defect:** it failed with `AttributeError: 'function' object has no attribute 'args'`. `capture_mounted_configuration_owned` read `adapter.args[0]` before any stock check, and `still_stock` read `adapter.func` directly. The docstring promises "custom producers retain fallback". The app never hit this, because wiring.py installs the stock `partial`.
    - **The fix:** `still_stock` reads `getattr(adapter, "func", None)`, and the mounted capture calls it before touching `.args`, so a custom provider declines to the fallback.
-   - **Its pin:** `test_a_custom_scratch_provider_is_not_stock_and_raises_nothing`, red with the fix reverted (`'function' object has no attribute 'func'`).
+   - **Its pins:**
+     - `test_a_custom_scratch_provider_is_not_stock_and_raises_nothing`, red with the fix reverted (`'function' object has no attribute 'func'`).
+     - `test_mounted_capture_declines_a_plain_function_scratch_provider` (review round 3), which calls `capture_mounted_configuration_owned` directly and expects None. With only the early return removed it fails with `'function' object has no attribute 'args'`.
    - **Why the case stays a strict xfail (`raises=AssertionError`):** its owner has a plain-function scratch provider, so it now takes the synchronous fallback, whose MCP maximum is empty (`set() == {...}`). The case pins the mounted route for an owner the app does not build. It goes when the case gets a stock partial on a real screen (as TASK-43746's fixture needs) or is retired.
 4. **Not traced (4):**
    - `test_async_maximum_rejects_equal_callable_in_retained_binding_slot[inventory|permission_marker]` and `test_async_maximum_rejects_replaced_inventory_callback_during_native_read` fail with `RecoveryRequired: console_snapshot_owner_changed`, raised in `Tests/MCP/test_external_catalog_worker_ownership.py`'s helpers (TASK-42575).
