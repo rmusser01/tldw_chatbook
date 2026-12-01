@@ -325,10 +325,10 @@ transcript:
   turn's last request may have been answered (you discarded it after a crash, or
   stopped it). An action that
   follows the chat's Capture setting, captured or not, uses up the one-time
-  **Next send** choice as a send does. After a Regenerate sent with a one-time
-  **Next send** choice of Capture off, in a chat with project instructions on
-  the agent path, your next message stops at **Trace capture could not
-  start**; **Send without capture** sends it.
+  **Next send** choice as a send does. After a Regenerate sent with Capture off
+  (a one-time **Next send** choice, or the chat's Capture turned off for it),
+  in a chat with project instructions on the agent path, your next message may
+  stop at **Trace capture could not start**; **Send without capture** sends it.
 - Some actions still send with capture off, whatever the Capture setting: Edit
   & resend, Regenerate and a Resend that starts again from your message in a
   chat with a pinned response prefill (they send the prefill; a plain Continue

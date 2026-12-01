@@ -1623,10 +1623,12 @@ About 4 product lines; the earlier history is proved as before."
    Each has a test in `Tests/Chat/test_console_trace_action_calls.py`, red on dev
    a1e85a8fc9.
 4. **Still refused.** Context rows of another policy; history the rewritten tail
-   cannot prove. The message after a Regenerate sent with Capture Off in an
-   AGENTS.md chat on the agent path stays refused (`completed_tool_turn_revision`):
-   the completed-turn transition is chosen there although the reply before the
-   new user is not the one its finished call bore. That is an applicability
+   cannot prove. The message after a Regenerate sent with Capture Off (a one-time
+   choice, or the chat's Capture turned off and on again) in an AGENTS.md chat on
+   the agent path may stay refused (`completed_tool_turn_revision`; measured
+   refused with AGENTS.md alone, captured with AGENTS.md and prompt mix-ins): the
+   completed-turn transition is chosen there although the reply before the new
+   user is not the one its finished call bore. That is an applicability
    clarification of the transition, left to TASK-33620.1.18.1.9.
 
 ## Current-owner integration amendment (2026-10-13)
