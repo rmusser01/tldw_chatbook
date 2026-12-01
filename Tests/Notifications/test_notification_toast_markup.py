@@ -20,6 +20,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Static
 from textual.widgets._toast import Toast
 
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Notifications import (
     ClientNotificationsDB,
     NotificationDispatchService,
@@ -28,6 +29,8 @@ from tldw_chatbook.Notifications import notification_dispatch_service
 from tldw_chatbook.Scheduling.scheduler.handlers.reminder_handler import (
     ReminderHandler,
 )
+from tldw_chatbook.Study_Interop.local_quiz_service import LocalQuizService
+from tldw_chatbook.Study_Interop.local_study_service import LocalStudyService
 from tldw_chatbook.Utils.NotificationHelper import show_notification
 
 _RUNTIME_TEXT = [
@@ -120,3 +123,74 @@ def test_the_dispatch_services_own_fallback_turns_markup_off_too(
     app.notify.assert_called_once_with(
         "Alert: [PDF] x: 1 new item", severity="information", timeout=None,
         markup=False)
+
+
+# TASK-43108: a message that opens with its own title was toasted as
+# "Local study deck created: Local study deck created: Biology".
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "create, title",
+    [
+        (
+            lambda **kw: LocalStudyService(**kw).create_deck(name="Biology"),
+            "Local study deck created",
+        ),
+        (
+            lambda **kw: LocalQuizService(**kw).create_quiz(name="Biology"),
+            "Local quiz created",
+        ),
+    ],
+    ids=["deck", "quiz"],
+)
+async def test_a_created_deck_or_quiz_toasts_its_title_once(
+        service, create, title):
+    app = _Probe()
+    db = CharactersRAGDB(":memory:", "toast-title-test")
+    try:
+        async with app.run_test(size=(100, 30), notifications=True) as pilot:
+            create(
+                db=db, notification_dispatch_service=service,
+                notification_app=app)
+            await pilot.pause(0.3)
+
+            shown = _toast_text(app)
+    finally:
+        db.close_connection()
+
+    assert shown.strip() == f"{title}: Biology"
+    # The inbox lists the title and shows the message alone as the detail, so
+    # the stored message still says by itself what happened (AC#2).
+    (row,) = service.store.list_notifications(limit=10, category="study")
+    assert row["title"] == title
+    assert row["message"] == f"{title}: Biology"
+
+
+@pytest.mark.parametrize(
+    "title, message, shown",
+    [
+        ("Daily brief ready", "News finished.", "Daily brief ready: News finished."),
+        ("", "News finished.", "News finished."),
+        ("Call home", "Call home before six", "Call home before six"),
+        ("Call home", "before six: Call home", "Call home: before six: Call home"),
+        # Review M2: a longer word is not the title again (an automation named
+        # "Check"; without it the toast does not say which automation it was).
+        ("Check", "Checked 4 sources", "Check: Checked 4 sources"),
+        # A combining mark continues the word too (Hindi "check", "checked").
+        ("जाँच", "जाँचे 4", "जाँच: जाँचे 4"),
+        ("Check", "Check: 4 sources", "Check: 4 sources"),
+        ("Check", "Check", "Check"),
+    ],
+    ids=[
+        "other-words", "no-title", "opens-with-title", "title-later-on",
+        "longer-word", "combining-mark", "title-then-colon", "exact-title",
+    ],
+)
+def test_the_title_goes_in_front_unless_the_message_opens_with_it(
+        service, title, message, shown):
+    app = SimpleNamespace(notify=Mock())
+
+    service.dispatch(app=app, category="study", title=title, message=message)
+
+    assert app.notify.call_args.args == (shown,)
