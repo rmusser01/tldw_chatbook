@@ -633,7 +633,9 @@ _BUDGETS: dict[str, int] = {
     # T3, TAB_REGION (Tab stays inside the content): +4 (17,147 -> 17,151).
     # T5, check_action and the letter scope (_focus_role, _focus_facts,
     # _key_layout, _key_state): +100 (17,151 -> 17,251).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17251,
+    # T6, the screen-level ctrl+enter retired (its binding, action and footer
+    # hint): -14 (17,251 -> 17,237); the row follows it down.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17237,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
