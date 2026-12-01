@@ -5026,6 +5026,61 @@ async def test_the_same_text_twice_with_a_mix_in_is_captured_both_times(
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
+    ("plain_path", "recovered"),
+    [(False, False), (True, False), (False, True)],
+    ids=["agent", "plain_path", "agent-recovered"],
+)
+@pytest.mark.parametrize("shape", ["bare", "agents_md", "mixins", "agents_md+mixins"])
+async def test_the_messages_after_send_without_capture_over_a_kept_reservation(
+    tmp_path, monkeypatch, shape, plain_path, recovered
+):
+    """The binding is refused after the call's reservation; Send without
+    capture sends the request uncaptured and the call stays unsent on the
+    captured path (after startup recovery, `not_dispatched`). The next two
+    messages are captured: the never-sent skips
+    (TASK-42560) and the lineage rule (TASK-33621.6) pass the call over, and
+    no proof reads it as the turn's answer (ADR-337 amendment 2026-12-01,
+    owner decision 13; TASK-33621.206)."""
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+    ) as app:
+        await _send(app, "Hello")
+        _refuse_next_binding(monkeypatch)
+        paused = await app.controller.submit_draft("And now?", session_id=app.session.id)
+        assert _states(app)[-1] == "reserved"
+        sent = await app.controller.send_without_capture(paused.preparation_id)
+        assert sent.accepted
+        assert _states(app)[-1] == "reserved"
+        if recovered:
+            from datetime import datetime, timezone
+
+            from tldw_chatbook.Chat.console_trace_settlement import (
+                ConsoleTraceSettlementCoordinator,
+            )
+
+            ConsoleTraceSettlementCoordinator(app.factory.repository).recover_open_calls(
+                app.db,
+                occurred_at=datetime.now(timezone.utc).isoformat(),
+                recovery_grace_seconds=0,
+            )
+        unsent = "not_dispatched" if recovered else "reserved"
+        assert _states(app)[-1] == unsent
+        app.reservation_errors.clear()
+        before = len(_calls(app))
+
+        await _two_captured(app)
+
+        assert len(_calls(app)) == before + 2
+        assert _states(app)[before - 1] == unsent
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
     ("how", "shape"),
     [
         ("send_without_capture", "agents_md"),
@@ -5104,6 +5159,7 @@ async def test_other_messages_whose_history_is_rewritten_record_their_context_ro
         assert len(_calls(app)) == before + 2
 
 
+@pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
     ("shape", "plain_path"),
     [("agents_md", False), ("agents_md+mixins", False), ("agents_md", True)],
@@ -5188,7 +5244,6 @@ async def test_the_message_after_a_generated_image_is_captured(
         assert ("assistant", json.dumps("[image] a red square"), False) in _rows(
             app.sent[-2]
         )
-
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")

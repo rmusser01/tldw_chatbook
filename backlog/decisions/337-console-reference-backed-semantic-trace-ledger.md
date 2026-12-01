@@ -1649,10 +1649,15 @@ fresh for each turn anyway. The source chat and its calls are untouched."
   are never matched as an unchanged suffix, as the current turn's transformed user
   row is not (TASK-33621.217): they belong to the turn that asked for them. The
   fork's first message is then planned as an ordinary rewritten tail (2026-10-27,
-  with decision 5 of 2026-11-30): it replaces the inherited trailing context rows
-  with the source turn's saved reply (the fork's copy), the new user and its own
-  context rows. The rows before them are matched by value as before, and the
-  history is proved from the fork's saved branch.
+  with decision 5 of 2026-11-30). No inherited row matches the fork's rows by
+  value: the fork's messages are copies with revisions of their own, so the
+  rewritten tail replaces the whole inherited surface (the planner keeps no
+  prefix in all three fork shapes measured, as plain-path forks already did) and
+  proves every history row from the fork's saved branch, ending with the new
+  user and its own context rows. So the fork's first message is bound by the
+  rewritten tail's span: a fork whose history needs more than 256 rows
+  (`MAX_SURFACE_REPLACEMENT_SPAN`, the witness's `descriptor_count`) is refused
+  (read from the code, not measured).
 - **Untouched.** The source chat's calls and events; the fork writes only its own
   segment.
 
@@ -1667,19 +1672,27 @@ trace records the image as part of the new call."
   branch: an undeleted assistant message of the conversation with generation
   metadata, whose saved text the row carries exactly, each row for its own message
   in order (`saved_image_messages`, `Chat/console_trace_rewritten_tail.py`). A row
-  of a plain reply, of an image on another branch, of an edited or deleted image,
-  or a second row for one image is refused, as is an image that does not hang off
-  the row kept before it.
+  of a plain reply, of an image on another branch, of a deleted image, a row whose
+  text is not the image's current saved text, or a second row for one image is
+  refused, as is an image that does not hang off the row kept before it. An image
+  whose text was edited keeps its generation record, and the next request carries
+  the edited text, which is admitted.
 - **Where.** The rewritten tail (2026-10-27) carries the rows in its history, and
-  the rows a request keeps may end with them; binding proves them again from the
-  bound values. The message after an image is therefore planned as a rewritten
+  the rows a request keeps may end with them. Binding proves both again from the
+  bound values: history rows by the chain, kept image rows by the image messages
+  and the kept saved row named at planning, which must still be undeleted
+  (review round 1, 2026-12-01). The message after an image is therefore planned as a rewritten
   tail ending with its own context rows (decision 5); the completed-turn
   transition is unchanged. After an action's run the image's row is passed over
   by the run's own proof (2026-11-26) and proved by the chain.
 - **Measured** (real controller, only the provider faked): the message after an
   image in AGENTS.md and mix-in chats, agent and plain path; after a Capture Off
-  message, an Edit & resend or a deleted message; after an Edit & resend,
-  Regenerate or Continue. All are captured; dev refuses each of them.
+  message or an Edit & resend (AGENTS.md agent path; mix-ins plain path); after a
+  deleted message (AGENTS.md agent path only: on the plain path with mix-ins the
+  message after a deleted message is refused with or without an image,
+  TASK-33621.222); after an Edit & resend, Regenerate or Continue. Each is
+  captured; dev refuses each of them. Deleting the image itself after the next
+  message is still refused outside AGENTS.md agent chats (TASK-33621.222).
 
 **Decision 11, TASK-33621.213, "Let it go ahead (Recommended)"**, verbatim: "Relax
 point 8 for this one case. A held Retry response, your explicit press resending the
@@ -1695,7 +1708,26 @@ exact accepted request, may proceed over its own unresolved call. The call stays
   is recorded after a re-dispatch record of the turn (2026-11-29, point 2) and
   records exactly its request.
 - **Still refused.** Point 8 is unchanged for every other first call: the held
-  request resumed any other way (Retry anyway on it included), and a new send.
+  request resumed any other way (a resume after a restart), and a new send. Retry
+  anyway never reaches a held request: Chatbook holds it only behind a "waiting
+  for dispatch" card, and Retry anyway is offered only on a "delivery unknown"
+  card, where the request is rebuilt (four journeys measured, 2026-12-01).
+- **The next message.** It proves the turn from the press's call. When the
+  turn's first row is a transform (prompt mix-ins), the lineage rule
+  (2026-11-28, TASK-33621.6) reads the rows the first call appended; that call
+  may be the held one of unknown delivery (review round 1, 2026-12-01), and every
+  other earlier call of the turn must still have failed.
+
+**Decision 13, TASK-33621.206, "Clarify the ADR (Recommended)"** (2026-12-01),
+verbatim: "ADR-337 says `not_dispatched` means 'the captured path never sent it',
+not 'nothing reached a provider'. No code or schema change; the task notes say
+why a new record is unnecessary." It covers the reservation that Send without
+capture leaves after a refused binding: Chatbook sends that request uncaptured,
+and the call stays `reserved` and is settled `not_dispatched` at startup. The
+never-sent skips (TASK-42560) and the lineage rule (TASK-33621.6) pass it over
+under that meaning; no proof reads it as the turn's answer, and the next messages
+are captured (bare, AGENTS.md, mix-ins and both, on the agent and plain paths,
+and after recovery on the agent path).
 
 ## Current-owner integration amendment (2026-10-13)
 
