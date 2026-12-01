@@ -1545,7 +1545,9 @@ in the trace history."
    So after a stopped Continue the next message stops at the trace card as
    before; with AGENTS.md and mix-ins on the agent path it is captured and the
    one after it stops (`unsupported_surface_change`). Send without capture does
-   not clear it; a Continue of the same reply again does. A documented limit
+   not clear it. Right after the Stop, a Continue of the same reply clears it (that
+   Continue is sent without capture: the stopped reply now follows it); after a
+   Send without capture, a Continue of the last reply does (traced). A documented limit
    (TASK-33621.221). An action's first call is never planned this way (the
    runtime tries a re-record only for a send's first call): planned as a send,
    it would skip the action's own rules, such as a Retry's one-link bound and

@@ -116,8 +116,9 @@ contacted". On this callout:
   chat with a pinned response prefill your next message may stop at **Trace
   capture could not start** instead (TASK-42583); **Send without capture**
   sends it. After a Continue you stopped before any of its reply arrived, your
-  next captured messages stop again until you press **Continue** on that reply
-  once more (TASK-33621.221).
+  next captured messages stop again (TASK-33621.221). To clear it, press
+  **Continue** on the last reply: that Continue and your messages after it are
+  captured.
 - **Cancel send** ends the send, even when the trace reservation's state is
   unknown, and puts your message back in the composer if the composer is
   empty. Any reservation left behind is closed as not sent by Console's
@@ -368,8 +369,10 @@ transcript:
   only in a chat with project instructions on the agent path is it captured,
   and there, with prompt mix-ins on too, the message after it stops.
   **Send without capture** sends the stopped message, but the next captured one
-  stops again. To clear it, press **Continue** on the same reply again: that
-  Continue and your messages after it are captured. In a
+  stops again. To clear it right after the Stop, press **Continue** on the reply
+  you continued: that Continue is sent without capture, and your messages after
+  it are captured. After a **Send without capture**, press **Continue** on the
+  last reply instead: that Continue and your messages after it are captured. In a
   character chat a captured
   send, Regenerate or Retry carries the instruction that asks for an `Emote:`
   line, as with Capture off, and its trace records that instruction as part of
