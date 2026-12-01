@@ -584,6 +584,8 @@ def test_focus_context_classifies_every_roleplay_control(name):
 ARMED_IN = {
     "kind": {"NAV", "LIST", "ENTRIES", "WLIST"},
     "/": {"NAV", "LIST", "ENTRIES", "WLIST"},
+    "n": {"NAV", "LIST"},
+    "i": {"NAV", "LIST"},
     "m": {"LIST"},
     "s": {"LIST"},
     "space": {"LIST"},
@@ -656,6 +658,29 @@ def test_armed_keys_name_the_list_verbs_from_the_state():
         "tab",
     }
     assert fs.key_armed("no-such-key", "LIST", fs.KeyState()) is False
+
+
+def test_n_and_ctrl_n_stay_armed_but_unadvertised_where_new_is_off():
+    """ADR-299 task-1340 ("bound with guidance"): in server Characters
+    ``+ New`` is off, so ``n`` stays armed in its contexts (a press says
+    why) while the footer, F1 and the search box's ``after esc:`` chip name
+    neither it nor Ctrl+N. ``i import`` stays (Import is offered in every
+    kind), and books read ``n new book`` (spec 4.8 L5)."""
+    off = fs.KeyState(**_CURSOR, create_allowed=False)
+    items = _footer_focus("items list")
+    assert fs.key_armed("n", "LIST", off) and fs.key_armed("n", "NAV", off)
+    assert fs.footer_context("LIST", items, off).render() == (
+        "enter open | / search | i import | c/p/d/l [ ] kind | m mark | s sort"
+        " | F6 next pane"
+    )
+    keys = {key for key, _ in _help_rows(fs.help_state("LIST", items, off))}
+    assert {"i", "/"} <= keys and keys.isdisjoint({"n", "ctrl+n"}), keys
+    search = _footer_focus("search box")
+    typing = fs.footer_context("LIST_TEXT", search, off).render()
+    assert "after esc: c/p/d/l i |" in typing, typing
+    lore = fs.KeyState(**_CURSOR, mode="lore")
+    books = fs.footer_context("LIST", items, lore).render()
+    assert "| n new book | i import |" in books, books
 
 
 def test_every_key_table_row_has_a_binding_on_personas_screen():
@@ -850,27 +875,31 @@ _EDITING = {"editing": "character", "save_buttons": {"personas-char-editor-save"
 #: (.b3-evidence/draft/captures/t8-index.txt; the rp-review harness), where
 #: the footer adds the global half (``F1 help · Ctrl+P palette · Ctrl+Q
 #: quit``, ``F1 · Ctrl+P · Ctrl+Q`` on the longest lines at 120). The keys
-#: bound after those captures (``/``) sit in their spec 4.8 slots: find
-#: after Escape and the context's own verbs, before the kind keys.
+#: bound after those captures (``/``, ``n``, ``i``) sit in their spec 4.8
+#: slots: find, then create, after Escape and the context's own verbs and
+#: before the kind keys (item 2: with no item verbs shown, the create chips
+#: precede the kind chip).
 FOOTER_CASES = {
     "L0 list (arrival)": (
         "items list",
         "",
         _CURSOR,
-        "enter open | / search | c/p/d/l [ ] kind | m mark | s sort | F6 next pane",
+        "enter open | / search | n new | i import | c/p/d/l [ ] kind | m mark"
+        " | s sort | F6 next pane",
     ),
     "list with no cursor row": (
         "items list",
         "",
         {"search_active": True},
-        "esc clear search | / search | c/p/d/l [ ] kind | s sort | F6 next pane",
+        "esc clear search | / search | n new | i import | c/p/d/l [ ] kind"
+        " | s sort | F6 next pane",
     ),
     "L3 search active": (
         "items list",
         "",
         {**_CURSOR, "search_active": True},
-        "enter open | esc clear search | / search | c/p/d/l [ ] kind | m mark"
-        " | s sort | F6 next pane",
+        "enter open | esc clear search | / search | n new | i import"
+        " | c/p/d/l [ ] kind | m mark | s sort | F6 next pane",
     ),
     "L4 two marked": (
         "items list",
@@ -883,26 +912,28 @@ FOOTER_CASES = {
         "items list",
         "",
         {**_CURSOR, "mode": "lore"},
-        "enter open | space on/off | / search | c/p/d/l [ ] kind | m mark"
-        " | F6 next pane",
+        "enter open | space on/off | / search | n new book | i import"
+        " | c/p/d/l [ ] kind | m mark | F6 next pane",
     ),
     "NAV the active chip": (
         "chip",
         "",
         {"mode": "lore"},
-        "/ search | c/p/d/l [ ] kind | F6 next pane",
+        "/ search | n new book | i import | c/p/d/l [ ] kind | F6 next pane",
     ),
     "NAV another chip": (
         "chip",
         "",
         {},
-        "enter switch kind | / search | c/p/d/l [ ] kind | F6 next pane",
+        "enter switch kind | / search | n new | i import | c/p/d/l [ ] kind"
+        " | F6 next pane",
     ),
     "NAV a grip": (
         "items grip",
         "",
         {},
-        "enter show pane | / search | c/p/d/l [ ] kind | F6 next pane",
+        "enter show pane | / search | n new | i import | c/p/d/l [ ] kind"
+        " | F6 next pane",
     ),
     "toolbar sort": ("toolbar sort", "Name", {}, "enter change sort | F6 next pane"),
     "also in": (
@@ -916,7 +947,7 @@ FOOTER_CASES = {
         "",
         {},
         "typing in field | enter go to list | esc leave field"
-        " | after esc: c/p/d/l | F6 next pane",
+        " | after esc: c/p/d/l n i | F6 next pane",
     ),
     "T2 nothing matches": (
         "search box",
@@ -1025,6 +1056,7 @@ _SWEEP_STATES = (
     {"editing": "persona", "editor_dirty": True},
     {"transcript_open": True, "resume_opening": True},
     {"search_active": True, "no_match_showing": True},
+    {**_CURSOR, "create_allowed": False},
 )
 
 
@@ -1154,9 +1186,10 @@ def test_f1_includes_the_footer_and_lists_only_armed_keys(control, state):
             assert set(row.help or ((action.key, action.label),)) <= set(rows)
         else:
             assert (action.key, action.label) in rows, action
+    offered = {hint.key for hint in fs.armed_keys(ctx, key_state) if hint.available}
     for row in find.values():
         listed = set(row.help or ((row.chip, row.label),)) & set(rows)
-        assert bool(listed) is fs.key_armed(row.key, ctx, key_state), row.key
+        assert bool(listed) is (row.chip in offered), row.key
     rung = fs.escape_rung(ctx, focus, key_state)
     escapes = [label for key, label in rows if key == "esc"]
     assert escapes == ([rung.label or fs.KIND_STRIP_RUNG_HELP] if rung else [])
@@ -1305,8 +1338,8 @@ def test_a_stray_ctrl_s_chip_leads_the_footer():
     focus = _footer_focus("items list")
     state = fs.KeyState(**_CURSOR, stray_chip=fs.SAVE_NOTHING_CHIP)
     assert fs.footer_context("LIST", focus, state).render() == (
-        "ctrl+s: nothing to save here | enter open | / search | c/p/d/l [ ] kind"
-        " | m mark | s sort | F6 next pane"
+        "ctrl+s: nothing to save here | enter open | / search | n new | i import"
+        " | c/p/d/l [ ] kind | m mark | s sort | F6 next pane"
     )
 
 

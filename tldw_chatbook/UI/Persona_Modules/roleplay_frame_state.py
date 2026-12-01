@@ -853,6 +853,8 @@ class KeyState:
         save_buttons: The open editor's Save, id -> enabled, while it and
             every container up to its editor view are displayed.
         stray_chip: The Ctrl+S state chip while it shows (spec 4.8 L6).
+        create_allowed: New is offered (``+ New`` is off in server
+            Characters, so ``n`` and Ctrl+N say why instead).
     """
 
     mode: str = "characters"
@@ -868,6 +870,7 @@ class KeyState:
     loaded_name: str | None = None
     save_buttons: Mapping[str, bool] = field(default_factory=dict)
     stray_chip: str | None = None
+    create_allowed: bool = True
 
     @property
     def has_cursor(self) -> bool:
@@ -880,10 +883,14 @@ class KeyState:
         return "sort" in toolbar_controls(self.mode)
 
     @property
+    def books(self) -> bool:
+        """The kind's items are books (lore books, chat dictionaries)."""
+        return KIND_FOR_MODE.get(self.mode) in ("lore", "dictionary")
+
+    @property
     def toggleable(self) -> bool:
         """The cursor row is a book, so ``space`` turns it on or off."""
-        book = KIND_FOR_MODE.get(self.mode) in ("lore", "dictionary")
-        return self.has_cursor and book
+        return self.has_cursor and self.books
 
 
 @dataclass(frozen=True)
@@ -909,13 +916,16 @@ class KeyRow:
         label: What it does (``m`` reads ``unmark`` on a marked row).
         contexts: The focus contexts that arm it.
         available: The ``KeyState`` flag it needs to act; ``None`` = always.
+        advertised: A ``KeyState`` flag the footer and F1 also need. While
+            it is False the key stays armed and its action says why it does
+            nothing (ADR-299 task-1340: bound with guidance).
         group: The F1 group: ``now`` (this surface) or ``find`` (find and move).
         owner: ``screen`` (a PersonasScreen binding, gated by its
             check_action) or ``list`` (bound on the items list itself).
         actions: The binding actions that carry it.
         footer: Its place in the footer line (spec 4.8 item 2: ``verb``,
-            ``find``, ``kind``, ``list``, then ``pane``), or ``""`` for F1
-            only.
+            ``find``, ``create``, ``kind``, ``list``, then ``pane``), or
+            ``""`` for F1 only.
         after_esc: How a text field's ``after esc:`` chip names it where
             Escape lands on a control that arms it; ``""`` leaves it out.
         help: Its F1 rows as ``(keys, what)``; empty: ``(chip, label)``.
@@ -927,10 +937,11 @@ class KeyRow:
     label: str
     contexts: frozenset[FocusContext]
     available: str | None = None
+    advertised: str | None = None
     group: Literal["now", "find"] = "now"
     owner: Literal["screen", "list"] = "screen"
     actions: tuple[str, ...] = ()
-    footer: Literal["", "verb", "find", "kind", "list", "pane"] = ""
+    footer: Literal["", "verb", "find", "create", "kind", "list", "pane"] = ""
     after_esc: str = ""
     help: tuple[tuple[str, str], ...] = ()
 
@@ -942,6 +953,9 @@ _LIST: frozenset[FocusContext] = frozenset({"LIST"})
 #: ``/`` only), never on a button, a text field or a form control (spec 4.12,
 #: G7a).
 _KIND_CONTEXTS: frozenset[FocusContext] = frozenset({"NAV", "LIST", "ENTRIES", "WLIST"})
+#: New and Import act from the kind strip and the items list (spec 4.6; R7:
+#: the entries list's ``n new entry`` waits for B9a/B9b).
+_CREATE_CONTEXTS: frozenset[FocusContext] = frozenset({"NAV", "LIST"})
 
 #: Every key B3's projection knows, in the order F1 and the guide list them.
 #: Today's letter order is c/p/d/l (R8; B6 reorders it with the rail).
@@ -1006,6 +1020,27 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         help=(("/", "search this kind"),),
     ),
     KeyRow(
+        "n",
+        ("n",),
+        "n",
+        "new",
+        _CREATE_CONTEXTS,
+        advertised="create_allowed",
+        actions=("roleplay_new",),
+        footer="create",
+        after_esc="n",
+    ),
+    KeyRow(
+        "i",
+        ("i",),
+        "i",
+        "import",
+        _CREATE_CONTEXTS,
+        actions=("roleplay_import",),
+        footer="create",
+        after_esc="i",
+    ),
+    KeyRow(
         "ctrl+f",
         ("ctrl+f",),
         "ctrl+f",
@@ -1021,6 +1056,7 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         "ctrl+n",
         "new",
         _ANYWHERE,
+        advertised="create_allowed",
         group="find",
         actions=("personas_new",),
     ),
@@ -1095,10 +1131,23 @@ def focus_context(focus: FocusFacts, layout: KeyLayout) -> FocusContext:
     return "WORK_FORM" if focus.role == "form" else "WORK_BTN"
 
 
+def _flag(name: str | None, state: KeyState) -> bool:
+    return name is None or bool(getattr(state, name))
+
+
 def _hint(row: KeyRow, state: KeyState) -> KeyHint:
-    label = "unmark" if row.key == "m" and state.cursor_marked else row.label
-    available = row.available is None or bool(getattr(state, row.available))
+    label = row.label
+    if row.key == "m" and state.cursor_marked:
+        label = "unmark"
+    elif row.key == "n" and state.books:
+        label = "new book"
+    available = _flag(row.available, state) and _flag(row.advertised, state)
     return KeyHint(row.chip, label, available)
+
+
+def _offered(row: KeyRow, ctx: FocusContext, state: KeyState) -> bool:
+    """Armed here and advertised: what the footer and F1 may name."""
+    return ctx in row.contexts and _hint(row, state).available
 
 
 def armed_keys(ctx: FocusContext, state: KeyState) -> tuple[KeyHint, ...]:
@@ -1110,7 +1159,8 @@ def armed_keys(ctx: FocusContext, state: KeyState) -> tuple[KeyHint, ...]:
         state: What the keys read besides focus.
 
     Returns:
-        One hint per armed row.
+        One hint per row this context arms; ``available`` is False where the
+        key cannot act or is not advertised (bound with guidance).
     """
     return tuple(_hint(row, state) for row in KEY_TABLE if ctx in row.contexts)
 
@@ -1124,10 +1174,11 @@ def key_armed(key: str, ctx: FocusContext, state: KeyState) -> bool:
         state: What the keys read besides focus.
 
     Returns:
-        True when the row exists, ``ctx`` arms it and its state flag holds.
+        True when the row exists, ``ctx`` arms it and its ``available`` flag
+        holds (an unadvertised key stays armed: its action says why).
     """
     row = _ROWS.get(key)
-    return row is not None and ctx in row.contexts and _hint(row, state).available
+    return row is not None and ctx in row.contexts and _flag(row.available, state)
 
 
 # ---- Keyboard: the Escape ladder (frame slice B3, spec 4.5) ----
@@ -1378,7 +1429,7 @@ def _after_esc_chip(rung: EscapeRung | None, state: KeyState) -> ShortcutAction 
     names = [
         row.after_esc
         for row in KEY_TABLE
-        if row.after_esc and key_armed(row.key, landing, state)
+        if row.after_esc and _offered(row, landing, state)
     ]
     return ShortcutAction("", f"after esc: {' '.join(names)}") if names else None
 
@@ -1391,8 +1442,9 @@ def footer_context(
     Built from the key table, the Escape rung and Enter's verb, so it names
     only keys that act here, Escape by the rung that will run. The order is
     spec 4.8 item 2's: a state chip, a chip that resolves it, Enter, Escape,
-    the context's own verbs, find (``/``), the kind keys, the list verbs,
-    F6. While typing
+    the context's own verbs, find (``/``), create (``n``, ``i``: no item
+    verbs show yet, so they precede the kind keys), the kind keys, the list
+    verbs, F6. While typing
     only non-printable keys show (item 3); with rows marked the marks line
     (L4) leads with what clears them. ``ctrl+s save`` shows where Ctrl+S
     presses a Save (``editor_save``; O1), and a stray press's state chip
@@ -1414,7 +1466,7 @@ def footer_context(
     saves = editor_save(focus, state).button_id is not None
     save = ShortcutAction("ctrl+s", "save") if saves else None
     slots: dict[str, list[ShortcutAction]] = {
-        slot: [] for slot in ("verb", "find", "kind", "list", "pane")
+        slot: [] for slot in ("verb", "find", "create", "kind", "list", "pane")
     }
     for row in KEY_TABLE:
         chip = _row_chip(row, state) if ctx in row.contexts else None
@@ -1433,7 +1485,7 @@ def footer_context(
         chips = [marked, mark, esc, enter_chip, *slots["kind"], *slots["pane"]]
     else:
         chips = [save, enter_chip, esc, *slots["verb"], *slots["find"]]
-        chips += [*slots["kind"], *slots["list"], *slots["pane"]]
+        chips += [*slots["create"], *slots["kind"], *slots["list"], *slots["pane"]]
     if state.stray_chip:
         chips.insert(0, ShortcutAction("", state.stray_chip))
     return ShortcutContext(
@@ -1514,7 +1566,8 @@ def help_state(ctx: FocusContext, focus: FocusFacts, state: KeyState) -> Rolepla
     """F1's content for where focus is (spec 4.9; I4: F1 includes the footer).
 
     "Now" is every key chip the footer would show here, the ones its width
-    drops included; "Find and move" is the key table's find rows armed here.
+    drops included; "Find and move" is the key table's find rows armed and
+    advertised here.
     Both come from the projection check_action reads, so every row acts
     where F1 was opened. The Escape ladder is prose, never key rows.
 
@@ -1545,7 +1598,7 @@ def help_state(ctx: FocusContext, focus: FocusFacts, state: KeyState) -> Rolepla
     find = [
         pair
         for row in KEY_TABLE
-        if row.group == "find" and key_armed(row.key, ctx, state)
+        if row.group == "find" and _offered(row, ctx, state)
         for pair in (row.help or ((row.chip, row.label),))
     ]
     groups = tuple(
