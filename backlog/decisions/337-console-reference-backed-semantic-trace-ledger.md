@@ -1715,8 +1715,9 @@ exact accepted request, may proceed over its own unresolved call. The call stays
 - **The next message.** It proves the turn from the press's call. When the
   turn's first row is a transform (prompt mix-ins), the lineage rule
   (2026-11-28, TASK-33621.6) reads the rows the first call appended; that call
-  may be the held one of unknown delivery (review round 1, 2026-12-01), and every
-  other earlier call of the turn must still have failed.
+  may be the held one of unknown delivery when it is the turn's only earlier
+  call, the press having gone directly over it (review round 1, 2026-12-01).
+  Otherwise every earlier call of the turn must still have failed.
 
 **Decision 13, TASK-33621.206, "Clarify the ADR (Recommended)"** (2026-12-01),
 verbatim: "ADR-337 says `not_dispatched` means 'the captured path never sent it',

@@ -1577,10 +1577,11 @@ def _redispatched_head_call(
     the runs of the cards in between. So no call has to be placed in a run. A
     call with no call boundary, a call of one of those runs that is not before
     the origin's, and a turn of more than 256 calls refuse. A never-sent call
-    (``NEVER_SENT_CALL``) reached no provider and is passed over. The first
-    call itself may instead be of unknown delivery: a held Retry response
-    sends its accepted request again over it, and it stays unknown (ADR-337
-    amendment 2026-11-30, owner decision 11; TASK-33621.213). An error call
+    (``NEVER_SENT_CALL``) reached no provider and is passed over. When the
+    first call is the turn's only earlier call, it may instead be of unknown
+    delivery: a held Retry response sends its accepted request again directly
+    over it, and it stays unknown (ADR-337 amendment 2026-11-30, owner
+    decision 11; TASK-33621.213). An error call
     may have started a response (a stream cut mid-way); that is harmless here,
     because the reply that answered the turn still has to pass its own proof.
     """
@@ -1611,7 +1612,7 @@ def _redispatched_head_call(
         or head[10] not in {row[0] for row in earlier}
         or any(
             row[2] != "error"
-            and (row[0], row[2]) != (head[10], "dispatch_unknown")
+            and (len(earlier), row[0], row[2]) != (1, head[10], "dispatch_unknown")
             or row[3] is None
             for row in earlier
         )
