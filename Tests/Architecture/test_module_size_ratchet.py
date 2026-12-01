@@ -1184,8 +1184,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-28, rebased onto dev 2df861ec7d: 22884 -> 22891 (dev measures
     # 22580 after TASK-42544; polish-1b's own +311; same owner decision:
     # expand limits, don't contort code).
-    # 2026-11-30, TASK-42857: 22580 -> 22587 (+7), the v89->v90 step indexing
-    # provider-call chains by run_id, and its dispatch row.
+    # 2026-11-30, TASK-42857 (owner rule 2026-10-04: raise by the change's own
+    # lines): +7, the v89->v90 step indexing provider-call chains by run_id, and
+    # its dispatch row. Dev's 22,891 + 7 = 22,898, exact measurement.
     "tldw_chatbook/DB/ChaChaNotes_DB.py": 22898,
     # TASK-39147: the rebased report reader and workflow migrations cross 4000.
     # 2026-11-12, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
