@@ -47,6 +47,7 @@ SUBSYSTEM_TESTS = {
         "Tests/Chat/test_chat_functions.py::test_chat_api_handler_matrix_strips_or_preserves_ephemeral_marker",
         "Tests/Chat/test_chat_functions.py::test_handler_projection_matches_actual_dispatch_for_every_registered_endpoint",
         CONSOLE_MESSAGE_DOM_ID_GUARD,
+        "Tests/Architecture/test_console_store_sync_producer_unwired.py",  # TASK-33628.4 AC#3: AST only, ~1 s
     ],
     "tldw_chatbook/UI/": [
         "Tests/UI/test_screen_navigation.py::test_lazy_screen_registry_resolves_visible_shell_destinations",

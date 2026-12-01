@@ -12,6 +12,14 @@
 
 **What to do.** When a PR goes red on a test whose subject it did not touch, find the workflow's last green run (`gh run list --workflow <file>`) and diff the dev side of the two tested merges: the checkout step prints `HEAD is now at <sha> Merge <head> into <base>`. Then check whether the change in that diff is inside the workflow's `paths:`. A change outside the filter was never tested by that workflow before it merged.
 
+## Every test stubbed the picker seam, so none saw the o key end the app (TASK-33621.25, 2026-11-29)
+
+**Incident.** On dev d7bab8ee25, the Trace view's **o** (Import trace) runs `TrajectoryScreen.action_open_trace` on the message pump. That action awaits `_pick_trace_file`, which awaits `app.push_screen_wait(EnhancedFileOpen(...))`. All three test files that cover the import replace `_pick_trace_file`, because "the fspicker modal is not pilot-friendly". So the one call that raises `NoActiveWorker` never ran in a test. The W003 census had pinned the row, without a review, since TASK-33621.13. A 30-line Pilot probe left the real picker in place and pressed **o**. In 6 s, it pushed the picker, raised `NoActiveWorker` and exited the app with code 1 (filed as TASK-43320).
+
+**What to do.**
+- When tests stub the seam that opens a modal, keep one test that lets the real modal push and then dismisses it from the test. The stub replaces exactly the push, which is the part that crashes.
+- When you triage a W003 row, first check whether the tests stub its push. If they do, nothing has ever run that push: probe it before calling the row a false positive.
+
 ## A red that dev shares in an earlier step skips the step your PR breaks (TASK-42659, 2026-11-27)
 
 **Incident.** PR #3781 (TASK-42517) classified a 31st voice-promotion locator in b40d12adb3 and left the perf gate's pins at 30. Its own Perf Guard run (45733242633) was red, but at "Run boot budget ratchets": 689 app modules against a limit of 688, the same assertion dev b534feabd3 already failed (run 45726512388). The job stops at its first failing step, so "Run Console tab-publication and voice gates" never ran on the PR that broke it. PR #3785 fixed the boot budget in the same stack, and the first dev run after the merges (45755430693, dev 6e41919880) went red one step later, at `assert 31 == 30`. That red was still on dev cf788f548e on 2026-11-28. While it stood, the keystroke census, the storage-unit ratchet and the compact-setup gates did not run on dev or on any pull request that inherited the pin. Before the fix (#3799), they ran only on #3345 and #3771, which each repaired the pin on their own branch, with two different splits of the gate's 1,000 rows (50/36 and 38/37). Dev stayed red.

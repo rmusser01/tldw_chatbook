@@ -506,6 +506,10 @@ class MobileChatService:
             registry = LocalWorkspaceRegistryService(storage.workspaces)
             chat_db = storage.chachanotes
             conversation_service = ChatConversationService(chat_db)
+            # No Sync v2 producer (sync_v2_chat_producer) on purpose, as in
+            # ConsoleRuntime: TASK-33628.4 holds wiring one until Delete then
+            # Undo cannot conflict on the server. Pinned by
+            # Tests/Architecture/test_console_store_sync_producer_unwired.py.
             store = ConsoleChatStore(
                 persistence=ChatPersistenceService(
                     chat_db,
