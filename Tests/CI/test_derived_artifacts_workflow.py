@@ -73,6 +73,7 @@ VERDICTS = {
     "pr-fast-lane-admission-2": "Require successful PR fast lane (admission-sensitive 2)",
     "pr-fast-lane-admission-3": "Require successful PR fast lane (admission-sensitive 3)",
     "pr-fast-lane-admission-4": "Require successful PR fast lane (admission-sensitive 4)",
+    "pr-fast-lane-admission-5": "Require successful PR fast lane (admission-sensitive 5)",
     "ui-fast-lane": "Require successful UI fast lane",
     "ui-fast-lane-hybrid": "Require successful UI fast lane (hybrid)",
     "plugins-recovery-ui": "Require successful managed plugin recovery UI",
@@ -128,6 +129,9 @@ def test_workflow_has_one_fast_prerequisite_and_one_required_aggregator():
         # Follow-ups burn-down lanes (owner decision 2026-11-18): the
         # bootstrap_profile files TASK-41307, 41310 and 41313..41316 laned.
         "pr-fast-lane-admission-4",
+        # Roleplay frame B3 (owner decision O5, 2026-11-29): B3's mounted
+        # item-list keyboard tests, which took lane 3 past its 35-min cap.
+        "pr-fast-lane-admission-5",
         "ui-fast-lane",
         # TASK-43400 (owner decision 2026-11-30): the hybrid UI lane, run instead
         # of ui-fast-lane when UI_LANE_MODE=hybrid and on the nightly.
@@ -702,6 +706,7 @@ def _pytest_step_targets() -> list[tuple[str, tuple[str, ...]]]:
         "pr-fast-lane-admission-2",
         "pr-fast-lane-admission-3",
         "pr-fast-lane-admission-4",
+        "pr-fast-lane-admission-5",
         "plugins-recovery-ui",
         "console-p0-gate",
         "dreams-boundary",
@@ -750,6 +755,7 @@ def test_every_pr_lane_pytest_step_has_disjoint_targets():
         "pr-fast-lane-admission-2: Run admission-sensitive suites 2",
         "pr-fast-lane-admission-3: Run admission-sensitive suites 3",
         "pr-fast-lane-admission-4: Run admission-sensitive suites 4",
+        "pr-fast-lane-admission-5: Run admission-sensitive suites 5",
         "plugins-recovery-ui: Run managed plugin recovery UI journeys",
         "plugins-recovery-ui: Run managed native hook and MCP event suites",
         "plugins-recovery-ui: Run the Console dispatch recovery suites",

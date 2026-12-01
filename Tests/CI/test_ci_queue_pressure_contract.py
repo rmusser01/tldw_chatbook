@@ -1446,6 +1446,8 @@ ADMISSION_3_TARGETS = (
     "Tests/UI/test_roleplay_import_app.py",
     # Roleplay frame B2b (TASK-33910.4, owner decision 2026-10-30): moved from
     # admission lane 1, whose worst case with B2b's cases was 32.3-32.7 of 35 min.
+    # Roleplay frame B3's tests of the same list run in ADMISSION_5_TARGETS
+    # (owner decision O5, 2026-11-29).
     "Tests/UI/test_roleplay_item_list_app.py",
     # Frame slice B2b T8 (same decision): the items search's placeholder and
     # typed text painted at AA on every measurable theme (bootstrap_profile;
@@ -1523,6 +1525,17 @@ ADMISSION_4_TARGETS = (
     # TASK-41943: a prepared legacy notification and a waiting PreToolUse refuse
     # a hook source changed after capture. bootstrap_profile; 5 tests, 6.5 s.
     "Tests/Agents/test_legacy_prepared_notification_source.py",
+)
+
+#: The fifth admission-sensitive job's invocation, exactly, in order (Roleplay
+#: frame B3, TASK-33910.5, the owner's decision O5 of 2026-11-29, "New
+#: admission lane 5"): B3's mounted item-list keyboard tests, moved verbatim
+#: out of ``Tests/UI/test_roleplay_item_list_app.py``, with which
+#: ``pr-fast-lane-admission-3`` would have run past its 35-min cap.
+ADMISSION_5_TARGETS = (
+    # Roleplay frame B3 (TASK-33910.5, owner decision O5, 2026-11-29): the
+    # keyboard foundations on the mounted items list (bootstrap_profile).
+    "Tests/UI/test_roleplay_item_list_keys_app.py",
 )
 
 #: The lasting-sync real-stack files (a real database, a real ``.md``, the
@@ -1641,6 +1654,7 @@ def _assert_required_aggregation(workflow: dict) -> None:
         "pr-fast-lane-admission-2",
         "pr-fast-lane-admission-3",
         "pr-fast-lane-admission-4",
+        "pr-fast-lane-admission-5",
         "ui-fast-lane",
         "ui-fast-lane-hybrid",  # TASK-43400: ui-fast-lane's hybrid mode
         "plugins-recovery-ui",
@@ -1687,6 +1701,7 @@ def _assert_required_aggregation(workflow: dict) -> None:
         ("pr-fast-lane-admission-2", "Require successful PR fast lane (admission-sensitive 2)"),
         ("pr-fast-lane-admission-3", "Require successful PR fast lane (admission-sensitive 3)"),
         ("pr-fast-lane-admission-4", "Require successful PR fast lane (admission-sensitive 4)"),
+        ("pr-fast-lane-admission-5", "Require successful PR fast lane (admission-sensitive 5)"),
         ("plugins-recovery-ui", "Require successful managed plugin recovery UI"),
         ("dreams-boundary", "Require successful Dreams and Guardian boundary contracts"),
         ("dreams-tracking", "Require successful Dreams tracking tests and unlaned riders"),
@@ -1708,6 +1723,7 @@ def _assert_required_aggregation(workflow: dict) -> None:
         "pr-fast-lane-admission-2",
         "pr-fast-lane-admission-3",
         "pr-fast-lane-admission-4",
+        "pr-fast-lane-admission-5",
         "plugins-recovery-ui",
         "dreams-boundary",
         "dreams-tracking",
@@ -1790,6 +1806,12 @@ EXACT_STEPS = {
         "pr-fast-lane-admission-4",
         "Run admission-sensitive suites 4",
         ADMISSION_4_TARGETS,
+        300,
+    ),
+    "admission-sensitive 5": (
+        "pr-fast-lane-admission-5",
+        "Run admission-sensitive suites 5",
+        ADMISSION_5_TARGETS,
         300,
     ),
 }
@@ -2186,6 +2208,12 @@ def test_dedicated_nightly_owns_exact_schedule_and_full_tree_matrix() -> None:
             "PR Fast Lane (admission-sensitive 4)",
             "Run admission-sensitive suites 4",
         ),
+        # Roleplay frame B3 (owner decision O5, 2026-11-29): the fifth.
+        (
+            "pr-fast-lane-admission-5",
+            "PR Fast Lane (admission-sensitive 5)",
+            "Run admission-sensitive suites 5",
+        ),
     ],
 )
 def test_fast_lane_is_one_serial_minimal_python_312_job(
@@ -2340,6 +2368,7 @@ def test_console_p0_gate_runs_five_serial_minimal_python_312_profiles() -> None:
             EXACT_STEPS["admission-sensitive 2"],
             EXACT_STEPS["admission-sensitive 3"],
             EXACT_STEPS["admission-sensitive 4"],
+            EXACT_STEPS["admission-sensitive 5"],
         )
         for target in _pytest_targets(
             _named_step(_workflow("derived-artifacts.yml")["jobs"][job], name)["run"]
@@ -2930,6 +2959,33 @@ def test_fourth_admission_target_set_is_exact() -> None:
         assert shared == []
 
 
+def test_fifth_admission_target_set_is_exact() -> None:
+    """Roleplay frame B3 (owner decision O5, 2026-11-29): the fifth
+    admission-sensitive job is pinned the same way and shares no target with
+    the other four or the sandboxed lane. Its file is the half of the item
+    list's mounted tests that left the third job, which keeps the rest."""
+    _assert_exact_step(_workflow("derived-artifacts.yml"), "admission-sensitive 5")
+    assert ADMISSION_5_TARGETS
+    assert len(set(ADMISSION_5_TARGETS)) == len(ADMISSION_5_TARGETS)
+    assert "Tests/UI/test_roleplay_item_list_app.py" in ADMISSION_3_TARGETS
+    for other in (
+        ADMISSION_TARGETS,
+        ADMISSION_2_TARGETS,
+        ADMISSION_3_TARGETS,
+        ADMISSION_4_TARGETS,
+        FAST_LANE_TARGETS,
+    ):
+        shared = [
+            (first, second)
+            for first in other
+            for second in ADMISSION_5_TARGETS
+            if first == second
+            or first.startswith(second + "::")
+            or second.startswith(first + "::")
+        ]
+        assert shared == []
+
+
 def test_admission_sensitive_step_gates_the_notes_sync_real_stack_files() -> None:
     """Keep the "no silent winner" and no-hold pins on every pull request.
 
@@ -3012,6 +3068,7 @@ def test_required_aggregation_contract_rejects_partial_failure_check() -> None:
         "pr-fast-lane-admission-2",
         "pr-fast-lane-admission-3",
         "pr-fast-lane-admission-4",
+        "pr-fast-lane-admission-5",
     ],
 )
 def test_required_aggregation_contract_rejects_a_dropped_admission_lane(lane: str) -> None:
@@ -3044,6 +3101,9 @@ def test_required_aggregation_contract_rejects_a_dropped_admission_lane(lane: st
         ("pr-fast-lane-admission-4", None),
         ("pr-fast-lane-admission-4", "Run admission-sensitive suites 4"),
         ("derived-artifacts", "Require successful PR fast lane (admission-sensitive 4)"),
+        ("pr-fast-lane-admission-5", None),
+        ("pr-fast-lane-admission-5", "Run admission-sensitive suites 5"),
+        ("derived-artifacts", "Require successful PR fast lane (admission-sensitive 5)"),
         ("plugins-recovery-ui", None),
         ("plugins-recovery-ui", "Run managed plugin recovery UI journeys"),
         ("plugins-recovery-ui", "Require both managed plugin recovery journeys to execute"),
@@ -3387,8 +3447,8 @@ def test_exact_targets_and_invocation_reject_missing_executable_target(comment_o
     job, name, targets, _ = EXACT_STEPS[which]
     workflow = copy.deepcopy(_workflow("derived-artifacts.yml"))
     step = _named_step(workflow["jobs"][job], name)
-    # The last target, and (review of #3106, W1) one from the middle.
-    for target in (targets[-1], targets[len(targets) // 2]):
+    # The last target and (review of #3106, W1) one from the middle, each once.
+    for target in dict.fromkeys((targets[-1], targets[len(targets) // 2])):
         # A node id with brackets is single-quoted in the workflow.
         step["run"] = step["run"].replace(target + " \\\n", "").replace(
             "'" + target + "' \\\n", ""
