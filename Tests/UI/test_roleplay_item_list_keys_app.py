@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from textual import events
+from textual.screen import ModalScreen
 from textual.widgets import Button, Input, TextArea
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (lessons-testing-evidence: Tests/UI RecoveryRequired at setup)
@@ -2049,17 +2050,38 @@ async def test_save_and_continue_saves_the_form_with_focus_on_the_list(
 # ---- Frame slice B3: a marks action a narrower bar drops (the B2a carry-over, I1; AC#17) ----
 
 
-@pytest.mark.parametrize("action", ["export", "clear"], ids=["Export", "Clear"])
+class _CoveringModal(ModalScreen):
+    """A modal over Roleplay while the terminal resizes (the Export picker's
+    place in the user's path)."""
+
+    def compose(self):
+        yield Button("OK", id="covering-modal-ok")
+
+
+#: (the focused marks action, a modal covers Roleplay during the resize,
+#: whether the narrower bar still shows it).
+_MARKS_RESIZE_CASES = {
+    "Export": ("export", False, False),
+    "Clear": ("clear", False, False),
+    "modal": ("export", True, False),
+    "Delete": ("delete", False, True),
+}
+
+
+@pytest.mark.parametrize("case", list(_MARKS_RESIZE_CASES))
 async def test_focus_on_a_marks_action_that_a_resize_hides_moves_to_the_list(
-    action, mock_app_instance, volume_348
+    case, mock_app_instance, volume_348
 ):
     """I1 (the B2a carry-over): a narrower bar drops Clear, then Export.
 
     On dev the dropped button kept focus until Textual blurred it, and its
     reset moved focus to the bar's next visible sibling, Delete, a move the
     user never made. The pane now hands focus to the list, as the no-match
-    block and the hidden bar already did.
+    block and the hidden bar already did, also when the resize happens
+    under a modal (the pane reads its own screen's focus, not the modal's).
+    Delete, which the narrower bar keeps, keeps the focus.
     """
+    action, covered, kept = _MARKS_RESIZE_CASES[case]
     async with open_styled_roleplay(
         "mock", mock_app_instance, size=(220, 55), character_db=volume_348
     ) as pilot:
@@ -2070,9 +2092,21 @@ async def test_focus_on_a_marks_action_that_a_resize_hides_moves_to_the_list(
         button.focus()
         await settle(pilot)
         assert screen.focused is button
+        if covered:
+            pilot.app.push_screen(_CoveringModal())
+            await wait_until(
+                pilot,
+                lambda: isinstance(pilot.app.screen, _CoveringModal),
+                what="the modal",
+            )
         await pilot.resize_terminal(80, 24)
         await settle(pilot)
-        assert not button.display
+        if covered:
+            pilot.app.pop_screen()
+            await wait_until(pilot, lambda: pilot.app.screen is screen, what="back")
+            await settle(pilot)
+        assert button.display is kept
         assert screen.query_one("#personas-library-marks-delete", Button).display
-        assert screen.focused is screen.query_one(RoleplayItemList)
+        expected = button if kept else screen.query_one(RoleplayItemList)
+        assert screen.focused is expected, screen.focused
         assert len(screen._marked_rows) == 2
