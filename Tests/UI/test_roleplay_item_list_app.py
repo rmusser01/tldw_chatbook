@@ -21,7 +21,7 @@ from textual.app import App, ComposeResult
 from textual.reactive import reactive
 from textual.screen import Screen
 from textual.widget import Widget
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Input, Static, TextArea
 from textual.worker import WorkerState
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (lessons-testing-evidence: Tests/UI RecoveryRequired at setup)
@@ -6186,8 +6186,8 @@ async def test_kind_letters_work_from_the_entries_and_conversations_lists(
 
 
 #: Bindings that work from every focus: check_action passes them everywhere
-#: (Tab never fails over, ADR-299; ctrl+s through T10 and Escape through T7
-#: decide inside their actions, as on dev).
+#: (Tab never fails over, ADR-299; ctrl+s, until T10, decides inside its
+#: action, as on dev).
 _UNIVERSAL_ACTIONS = frozenset(
     {
         "region_focus_next",
@@ -6198,7 +6198,6 @@ _UNIVERSAL_ACTIONS = frozenset(
         "personas_new",
         "personas_search",
         "personas_save",
-        "personas_escape",
     }
 )
 
@@ -6271,3 +6270,225 @@ async def test_ctrl_enter_does_nothing_on_roleplay(
         footer = screen.query_one(AppFooterStatus)
         assert "ctrl+enter" not in footer.shortcut_text.lower()
         assert "ctrl+enter" not in screen._shortcut_context().render().lower()
+
+
+# ---- Frame slice B3: the Escape ladder (spec 4.5; AC#2, AC#6b; RP-026) ----
+
+#: Per editor: the field typed into, and that editor's Cancel (rung 3's exit).
+_EDIT_FIELDS = {
+    "character": ("#personas-char-editor-description", "#personas-char-editor-cancel"),
+    "persona": ("#personas-editor-name", "#personas-editor-cancel"),
+}
+
+
+def _field_text(field) -> str:
+    return field.text if isinstance(field, TextArea) else field.value
+
+
+def _laid_out(screen, selector: str) -> bool:
+    """Whether ``selector`` on ``screen`` is displayed and has a region.
+
+    A pushed modal is the active screen, and its buttons are in the DOM,
+    before its first layout gives them a region. ``pilot.click`` aims at the
+    region it reads when called, so a click sent in that window lands on the
+    dialog itself and returns False (Roleplay's leave guard: 4 of 180 runs
+    under load, 2026-11-30). Wait for this before clicking a button on a
+    modal the test just opened.
+    """
+    found = screen.query(selector)
+    return bool(found) and bool(found.first().display) and bool(found.first().region)
+
+
+@pytest.mark.parametrize("editor", list(_EDIT_FIELDS))
+async def test_edit_type_esc_esc_keep_open_restores_focus(
+    mock_app_instance, volume_348, editor
+):
+    """AC#6 (R6: Stay is the unsaved guard's Keep Open until B5b-1): Edit,
+    type, Escape leaves the field for that editor's Cancel (rung 3, owner
+    decision O3), the second Escape cancels through the guard (rung 5), and
+    Keep Open puts focus back on Cancel with the draft and its dirty flag
+    kept. On dev the first Escape opened the guard from the field at once."""
+    field_id, cancel_id = _EDIT_FIELDS[editor]
+    service, _ = _persona_service(_personas(3))
+    mock_app_instance.character_persona_scope_service = service
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_editor(pilot, screen, editor)
+        field = screen.query_one(field_id)
+        cancel = screen.query_one(cancel_id, Button)
+        field.focus()
+        await pilot.pause()
+        await pilot.press(*"Kept")
+        await wait_until(
+            pilot, lambda: screen.state.has_unsaved_changes, what="the dirty draft"
+        )
+        typed = _field_text(field)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert pilot.app.screen is screen
+        assert screen.focused is cancel
+        await pilot.press("escape")
+        await wait_until(
+            pilot,
+            lambda: (
+                isinstance(pilot.app.screen, UnsavedChangesDialog)
+                and _laid_out(pilot.app.screen, "#cancel-button")
+            ),
+            what="the unsaved guard",
+        )
+        assert await pilot.click("#cancel-button")  # Keep Open
+        await wait_until(pilot, lambda: pilot.app.screen is screen, what="Roleplay")
+        await settle(pilot)
+        assert screen.focused is cancel
+        assert screen._edit_mode in ("create", "edit")
+        assert screen.state.has_unsaved_changes
+        assert _field_text(field) == typed
+
+
+async def test_escape_clears_marks_with_a_toast(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """Spec 4.5 rung 9 (RP-039): Escape in the list clears the kind's marks
+    and says how many, in words that count; focus stays on the list. New
+    with B3: on dev Escape cleared them silently."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        notices = _record_notices(monkeypatch, screen)
+        for count, toast in ((2, "2 marks cleared"), (1, "1 mark cleared")):
+            await _mark_rows(pilot, screen, visible_item_ids(screen)[1 : 1 + count])
+            assert len(screen._marked_rows) == count
+            await pilot.press("escape")
+            await settle(pilot)
+            assert screen._marked_rows == ()
+            assert notices[-1] == toast
+            assert screen.focused is item_list
+
+
+@pytest.mark.parametrize("start", ["#personas-library-rows", "#personas-library-sort"])
+async def test_escape_from_the_list_focuses_the_active_kind_chip(
+    mock_app_instance, volume_348, start
+):
+    """Rung 10 on today's layout (the strip stands in for B6's rail): with no
+    search and no marks, Escape from the list or a toolbar button goes to the
+    active kind's chip, where the kind keys act (O2). On dev it did nothing."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        assert await pilot.click("#personas-mode-lore")
+        await settle(pilot)
+        screen.query_one(start).focus()
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        assert screen.focused is screen.query_one("#personas-mode-lore")
+
+
+async def test_escape_on_a_chip_does_nothing(mock_app_instance, volume_348):
+    """Rung 11: on a chip Escape runs nothing; check_action is False, so the
+    key falls through (no app binding takes it) and focus, kind and screen
+    stay."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _mark_rows(pilot, screen, visible_item_ids(screen)[1:2])
+        chip = screen.query_one("#personas-mode-characters")
+        chip.focus()
+        await pilot.pause()
+        assert screen.check_action("roleplay_escape", ()) is False
+        await pilot.press("escape")
+        await settle(pilot)
+        assert pilot.app.screen is screen and screen.focused is chip
+        assert len(screen._marked_rows) == 1
+        assert screen.state.active_mode == "characters"
+
+
+async def test_a_fast_escape_then_letter_burst_never_switches_kind(
+    mock_app_instance, volume_348
+):
+    """Review focus 1: Escape is not a priority binding (Input and TextArea
+    let it bubble, so the editors' fields reach the ladder), so in a burst
+    faster than the event loop the next letter reaches the field Escape is
+    leaving. The accepted failure is that letter typed into the field; the
+    kind never switches. ``pilot.press`` drains the loop between keys and
+    cannot show this (lessons-textual), so the keys are posted with no awaits."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        screen = app.screen
+        search = screen.query_one("#personas-library-search", Input)
+        search.focus()
+        await pilot.pause()
+        for key, character in (("escape", None), ("l", "l")):
+            event = events.Key(key, character)
+            event.set_sender(app)
+            app._driver.send_message(event)
+        await settle(pilot)
+        await settle(pilot)
+        assert screen.state.active_mode == "characters"
+        assert search.value in ("", "l")
+
+
+@pytest.mark.parametrize("layout", ["collapsed", "60x24"])
+async def test_escape_to_the_list_shows_a_hidden_items_pane_first(
+    mock_app_instance, volume_348, layout
+):
+    """Rung 7 and I1: Escape from a work-pane button goes to the list. Where
+    the layout hides the items pane (collapsed, or the one-pane layout at 60
+    columns), the pane shows first, so focus never lands on a hidden list.
+    On dev Escape on a work-pane button did nothing."""
+    size = (60, 24) if layout == "60x24" else SIZE
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=size, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        pane = screen.query_one("#personas-library-pane")
+        item_list = screen.query_one(RoleplayItemList)
+        if layout == "collapsed":
+            assert await pilot.click("#personas-library-rail-collapse")
+            await wait_until(pilot, lambda: not pane.display, what="collapsed")
+        toggle = screen.query_one("#personas-preview-toggle")
+        toggle.focus()
+        await settle(pilot)
+        assert not pane.display and screen.focused is toggle
+        await pilot.press("escape")
+        await wait_until(pilot, lambda: screen.focused is item_list, what="the list")
+        await settle(pilot)
+        assert pane.display and item_list in screen.focus_chain
+        assert screen.focused is item_list
+
+
+async def test_escape_in_a_work_field_lands_on_a_control_of_its_body(
+    mock_app_instance, volume_348
+):
+    """Rung 3 for a work-pane field with no named exit (Library's rule): focus
+    goes to the first control of the field's body that is neither a text
+    field nor one that leaves Roleplay (the preview pane's own controls), so
+    the next letter is never typed and never leaves. On dev Escape in the
+    preview input did nothing."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        assert await pilot.click("#personas-preview-toggle")
+        preview_input = screen.query_one("#personas-preview-input", Input)
+        await wait_until(
+            pilot, lambda: preview_input in screen.focus_chain, what="the preview"
+        )
+        preview_input.focus()
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        focused = screen.focused
+        pane = screen.query_one("#personas-preview-pane")
+        assert focused is not None and pane in focused.ancestors, focused
+        assert not isinstance(focused, (Input, TextArea)), focused
+        assert not frame_state.leaves_screen(focused.id, focused.classes), focused
+        assert focused in screen.focus_chain

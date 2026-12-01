@@ -759,9 +759,10 @@ class PersonasScreen(BaseAppScreen):
     # Escape/Ctrl+S deliberately do NOT use priority=True: on Textual 8.2.7
     # neither Input nor TextArea (with the default tab_behavior="focus")
     # consumes those keys, so they bubble from the editor fields to this
-    # screen's bindings; the actions are strict no-ops outside their contexts.
-    # Esc inside an editor TextArea is cancel-with-guard by design (the
-    # unsaved-changes dialog prompts before anything is discarded).
+    # screen's bindings. Escape runs the one rung of the ladder that applies
+    # where focus is (frame slice B3, spec 4.5; check_action is False where
+    # none does): from an editor field it first leaves the field for that
+    # editor's Cancel, and the next Escape cancels through the unsaved guard.
     BINDINGS = [
         *BaseAppScreen.BINDINGS,
         Binding(
@@ -780,7 +781,7 @@ class PersonasScreen(BaseAppScreen):
         # Console draft" staged a card that never reached the model; the
         # Try-it samples keep their own ctrl+enter (Run preview).
         Binding("ctrl+s", "personas_save", "Save", show=False),
-        Binding("escape", "personas_escape", "Back", show=False),
+        Binding("escape", "roleplay_escape", "Back", show=False),
         # Single-letter mode keys mirror the mode strip order (MODE_CHIP_ORDER
         # + MODE_HOTKEYS), per ADR-299 rule 3 / ADR-152. The ctrl+1..4 chords
         # these replaced shadowed the app-global shell destination hotkeys on
@@ -16702,6 +16703,15 @@ class PersonasScreen(BaseAppScreen):
 
         return await confirm_roleplay_quit(self)
 
+    def _guard_would_confirm(self) -> bool:
+        """Whether ``_run_guarded`` asks before it runs (an edit would be lost)."""
+        return bool(
+            self.state.has_unsaved_changes
+            or self._visual_identity_has_unsaved_authoring()
+            or self._persona_shared_visual_identity_has_unsaved_authoring()
+            or self._persona_visual_has_unsaved_authoring()
+        )
+
     async def _run_guarded(self, continuation: Callable[[], Awaitable[None]]) -> None:
         """Run ``continuation``, confirming first when an edit would be discarded.
 
@@ -16711,12 +16721,7 @@ class PersonasScreen(BaseAppScreen):
         protected by ``_guard_active`` so a queued second trigger cannot
         double-fire the confirm dialog or its continuation.
         """
-        if not (
-            self.state.has_unsaved_changes
-            or self._visual_identity_has_unsaved_authoring()
-            or self._persona_shared_visual_identity_has_unsaved_authoring()
-            or self._persona_visual_has_unsaved_authoring()
-        ):
+        if not self._guard_would_confirm():
             await self._drain_actor_pack_creation()
             # Every create, load, kind switch and delete runs here: a newer
             # intent than an import in flight (frame slice B2b).
@@ -16836,8 +16841,28 @@ class PersonasScreen(BaseAppScreen):
         if item_list is not None:
             cursor = item_list.highlighted_id()
             cursor_marked = cursor is not None and cursor in item_list.marked_ids()
+        editing = ""
+        if self._edit_mode in ("create", "edit"):
+            for view_id, editor in (
+                ("#ccp-character-editor-view", "character"),
+                ("#ccp-persona-editor-view", "persona"),
+            ):
+                view = self.query_one_optional(view_id)
+                if view is not None and view.display:
+                    editing = editor
+                    break
+        transcript = self.query_one_optional(_CONVERSATION_VIEW_ID)
+        library = self.query_one_optional(PersonasLibraryPane)
         return frame_state.KeyState(
-            mode=self.state.active_mode, cursor_marked=cursor_marked
+            mode=self.state.active_mode,
+            cursor_marked=cursor_marked,
+            editing=editing,
+            editor_dirty=bool(editing) and self._guard_would_confirm(),
+            transcript_open=transcript is not None and bool(transcript.display),
+            resume_opening=self.conversations.resume_opening,
+            search_active=bool(self.state.search_query or self.state.tag_filter),
+            no_match_showing=library is not None and library.no_match_showing(),
+            marked=len(self._marked_rows),
         )
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
@@ -16846,8 +16871,9 @@ class PersonasScreen(BaseAppScreen):
         The kind keys (c p d l, [ ]) act on the navigation surfaces and the
         lists, never on a button, a text field or a form control (G7a; the
         mode strip's chips are navigation until B6: owner decision O2); the
-        active kind's own letter is not armed. False lets the key fall
-        through untouched. Every other binding works from any focus
+        active kind's own letter is not armed. Escape is armed where a rung of
+        the ladder applies (``frame_state.escape_rung``). False lets the key
+        fall through untouched. Every other binding works from any focus
         (``test_every_binding_is_gated_or_universal``): never gate Tab
         (``BaseAppScreen.BINDINGS``: False there kills it), F6, Ctrl+F or
         Ctrl+N, which work while typing.
@@ -16859,6 +16885,10 @@ class PersonasScreen(BaseAppScreen):
         Returns:
             False where the key does nothing, else the default answer.
         """
+        if action == "roleplay_escape":
+            facts = self._focus_facts()
+            ctx = frame_state.focus_context(facts, self._key_layout())
+            return frame_state.escape_rung(ctx, facts, self._key_state()) is not None
         if action in ("personas_mode", "personas_mode_cycle"):
             facts = self._focus_facts()
             ctx = frame_state.focus_context(facts, self._key_layout())
@@ -16906,80 +16936,97 @@ class PersonasScreen(BaseAppScreen):
                     logger.warning(f"Save button {button_id} is not mounted.")
                 return
 
-    def action_personas_escape(self) -> None:
-        """Escape, context-sensitive; a strict no-op outside its contexts.
+    def action_roleplay_escape(self) -> None:
+        """Escape: run the one rung of the ladder that applies here (spec 4.5).
 
-        Editor open -> the SAME cancel path as the Cancel button (the posted
-        cancel message routes through the unsaved guard; never bypassed).
-        Transcript open -> back to the card, focus the conversations list.
-        Search focused -> clear the search while nothing matches (D9), else
-        move focus to the library list.
-        Items list or its marks bar focused -> clear this kind's marks (spec
-        1.5.5, Q-2); from any other focus Escape leaves the marks alone.
+        ``frame_state.escape_rung`` names it from where focus is; check_action
+        is False where none applies (a kind chip, a rail grip), so the key
+        never runs a no-op. Rung 0 (a modal's own Escape) never reaches here.
+        Each rung moves focus to a displayed target (spec I1).
         """
-        if self.conversations.cancel_resume():
+        facts = self._focus_facts()
+        state = self._key_state()
+        ctx = frame_state.focus_context(facts, self._key_layout())
+        rung = frame_state.escape_rung(ctx, facts, state)
+        if rung is None:
             return
-        if self._edit_mode in ("create", "edit"):
-            for view_id, message in (
-                ("#ccp-character-editor-view", CharacterEditorCancelled),
-                ("#ccp-persona-editor-view", PersonaProfileEditCancelled),
-            ):
-                try:
-                    view = self.query_one(view_id)
-                except QueryError:
-                    continue
-                if view.display:
-                    self.post_message(message())
-                    return
-            return
-        try:
-            transcript = self.query_one(_CONVERSATION_VIEW_ID)
-        except QueryError:
-            transcript = None
-        if transcript is not None and transcript.display:
+        if rung.number == 2:
+            self.conversations.cancel_resume()
+        elif rung.number == 3:
+            self._leave_field(rung.target_id)
+        elif rung.number == 4:
             # Same path as the "Back to card" button.
             self._return_to_conversations()
-            return
-        focused = self.app.focused
-        if focused is not None and focused.id == "personas-library-search":
-            if (self.state.search_query or self.state.tag_filter) and self.query_one(
-                PersonasLibraryPane
-            ).no_match_showing():
-                # Owner decision D9 (2026-10-29): while nothing matches, rung 8
-                # runs before the focus move, as the hint "esc clears the
-                # search" says. Otherwise focus moves to the list, as on dev.
-                # The state check: the message stays up until the cleared
-                # read lands, and a second Escape then ran the rung again
-                # (new with B2b's rung, closed in its final fix wave).
-                self._clear_search_and_tag()
+        elif rung.number == 5:
+            # The SAME path as the editor's Cancel: the posted message routes
+            # through the unsaved guard, never around it.
+            cancelled = (
+                CharacterEditorCancelled
+                if state.editing == "character"
+                else PersonaProfileEditCancelled
+            )
+            self.post_message(cancelled())
+        elif rung.number == 7:
+            self._focus_items_list()
+        elif rung.number == 8:
+            # Owner decisions D4, D9: the search and its tag go together; the
+            # selection and the marks stay.
+            self._clear_search_and_tag()
+        elif rung.number == 9:
+            self._clear_marks_with_toast()
+        elif rung.number == 10 and rung.target_id is not None:
+            chip = self.query_one_optional(f"#{rung.target_id}")
+            if chip is not None:
+                self.set_focus(chip)
+
+    def _leave_field(self, target_id: str | None) -> None:
+        """Escape's rung 3: focus the field's exit (spec 4.5).
+
+        The exit is a control (the list, the chats list, an editor's Cancel)
+        or a body, where focus lands on its first control that is neither a
+        text field nor one that leaves Roleplay (Library's rule). A missing
+        or hidden exit falls back to the items list (spec I1).
+        """
+        target = self.query_one_optional(f"#{target_id}") if target_id else None
+        if target is not None:
+            chain = self.focus_chain
+            if target in chain:
+                self.set_focus(target)
                 return
-            self._focus_library_list(force=True)
+            for widget in chain:
+                if (
+                    widget is not self.focused
+                    and not isinstance(widget, (Input, TextArea))
+                    and not frame_state.leaves_screen(widget.id, widget.classes)
+                    and target in widget.ancestors
+                ):
+                    self.set_focus(widget)
+                    return
+        self._focus_items_list()
+
+    def _reveal_items_pane(self) -> None:
+        """Show the items pane where the layout hides it, as its rail handle does."""
+        if self._key_layout().items_shown:
             return
-        # Frame slice B2a: the marks bar's "Clear esc" (spec 1.5.5). It sits
-        # below every context above, where B3's Escape ladder puts it, and
-        # acts only with focus on the list, in its marks bar or its no-match
-        # block, or on the recovery row's Retry (B2b: a failed search's way
-        # out is the same "esc clears the search"; dev had no Retry).
+        self._library_rail_collapsed = False
+        if self.size.width <= 60:
+            self._compact_active_pane = "library"
+        self._sync_personas_rails()
+
+    def _focus_items_list(self) -> None:
+        """Escape's rung 7 (and any field exit that is gone): the items list,
+        its pane shown first so focus never lands on a hidden list (spec I1)."""
+        self._reveal_items_pane()
+        self._focus_library_list(force=True)
+
+    def _clear_marks_with_toast(self) -> None:
+        """Escape's rung 9: drop the kind's marks and say how many (spec 4.5)."""
+        count = len(self._marked_rows)
         try:
-            library = self.query_one(PersonasLibraryPane)
+            self.query_one(PersonasLibraryPane).clear_marks()
         except QueryError:
             return
-        if focused is None or not (
-            focused is library.item_list
-            or focused.id == "personas-library-retry"
-            or any(
-                node.id in ("personas-library-marks", "personas-library-nomatch")
-                for node in focused.ancestors
-            )
-        ):
-            return
-        if self.state.search_query or self.state.tag_filter:
-            # Spec 4.5 rung 8 (owner decision D4, ahead of frame slice B3):
-            # the search and its tag go together, before the marks; the
-            # selection and the marks stay. Dev cleared only the marks here.
-            self._clear_search_and_tag()
-            return
-        library.clear_marks()
+        self._notify(frame_state.marks_cleared_toast(count), "information")
 
     def _clear_search_and_tag(self) -> None:
         """Escape's rung 8: the search box and the tag cleared, the list read again.

@@ -98,8 +98,10 @@ async def test_editing_shows_the_unsaved_chip_and_saving_clears_it(
             # Save -> reload: leave the editor and load the character again
             # through the screen's own select path (the one a row click takes),
             # which re-reads the record from the database. The card shows the
-            # edit, and the database holds it.
-            await pilot.press("escape")
+            # edit, and the database holds it. Frame slice B3 (spec 4.5): the
+            # first Escape leaves the field for Cancel, the second closes the
+            # saved (clean) editor.
+            await pilot.press("escape", "escape")
             await wait_until(
                 pilot, lambda: screen._edit_mode == "view", what="the card"
             )
@@ -356,3 +358,59 @@ async def test_sixty_tabs_never_reach_a_navigation_button(size, volume_348):
                 focused = app.focused
                 assert not isinstance(focused, NavigationButton), (key, step, focused)
                 assert _inside_screen_content(focused), (key, step, focused)
+
+
+# ---- Frame slice B3: the Escape ladder never leaves the screen (spec 4.5, I3; AC#2) ----
+
+
+async def _escape_start(pilot, screen, start: str) -> None:
+    """Put focus where a run of Escapes starts."""
+    if start == "search":
+        screen.query_one("#personas-library-search").focus()
+        await pilot.pause()
+        await pilot.press(*"Character 00")
+        await wait_until(
+            pilot,
+            lambda: screen.state.search_query == "Character 00",
+            what="the search",
+        )
+    elif start == "editor":
+        await wait_until(
+            pilot,
+            lambda: screen.state.selected_entity_id is not None,
+            what="the auto-selected character",
+        )
+        await settle(pilot)
+        assert await pilot.click("#personas-card-edit-character")
+        await wait_until(pilot, lambda: screen._edit_mode == "edit", what="Edit")
+        await settle(pilot)
+        screen.query_one("#personas-char-editor-description").focus()
+    elif start == "inspector":
+        screen.query_one("#personas-delete").focus()
+    elif start == "chip":
+        screen.query_one("#personas-mode-characters").focus()
+    await settle(pilot)
+
+
+@pytest.mark.parametrize("start", ["list", "search", "editor", "inspector", "chip"])
+async def test_fifteen_escapes_never_leave_the_screen(start, volume_348):
+    """AC#2 / I3: from the list, the search box, a clean editor field, an
+    Inspector button or a kind chip, 15 Escapes keep the screen stack and the
+    screen as they are: each runs the rung that applies (leave the field,
+    cancel the clean edit, go to the list, clear the search, the kind chip)
+    and then nothing (rung 11)."""
+    async with roleplay_full_app(
+        size=(160, 45), entry="ctrl+4", character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        screen = app.screen
+        depth = len(app.screen_stack)
+        await _escape_start(pilot, screen, start)
+        assert _inside_screen_content(app.focused), app.focused
+        for step in range(15):
+            await pilot.press("escape")
+            assert len(app.screen_stack) == depth, (start, step)
+            assert app.screen is screen, (start, step, app.screen)
+        await settle(pilot)
+        assert app.focused is screen.query_one("#personas-mode-characters")
+        assert screen._edit_mode == "view" and screen.state.search_query == ""
