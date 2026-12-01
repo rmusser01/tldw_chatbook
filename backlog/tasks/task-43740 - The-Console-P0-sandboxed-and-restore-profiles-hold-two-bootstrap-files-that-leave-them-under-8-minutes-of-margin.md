@@ -98,3 +98,9 @@ Round 30 (ci stream). **AC#1:** owner decision 8 of 2026-11-30, "Add one P0 prof
 - **restore:** the default-config send file (about 98 s, last), about 21.5.
 
 The split pin now allows the named whole files in `TRACED_EXTRA_FILES` in the traced profile.
+
+**Overlap with open PR #3804** (review round 1, correcting the earlier report's "no textual conflict").
+- **Workflow:** both branches insert at the admission-sensitive 2 step's comment block, after the TASK-42513 line.
+- **ADR-103:** both change its counts; combined 34 eligible test jobs, 34 runners, 35 with perf-guard.
+- **Time:** #3804 also puts the native workflow planning file (328-600 s on the 11-30 PR runs) into that tail, so with both the tail replays at 22.1-38.3. The traced profile cannot take that file either (about 24.8 now), so whoever lands second re-places it.
+

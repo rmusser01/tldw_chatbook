@@ -1684,8 +1684,12 @@ jobs:
       # after the skill-discovery capture file. They took 271.7 s of that
       # profile's 25.9 test-minutes on the 2026-11-30 nightly. Over the five
       # nightlies 2026-11-26..30 the head ran 19.5-29.7 min and this tail
-      # 13.1-19.3; replayed with the move at each run's own runner speeds, the
-      # head 16.4-24.6 and this tail 16.1-24.0 of 35.
+      # 13.1-19.3. Replayed with the move (the moved files timed at each run's
+      # own head speed, then at the tail runner taken as no faster than the
+      # head's, the bound): the head 16.4-24.6 and this tail 17.6-26.4 of 35,
+      # at least 8.6 min under. The seven full PR runs of 2026-11-30 carried
+      # #3804's native workflow file in this tail already, so they do not
+      # replay this list.
       - name: Run the admission-sensitive 2 Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'admission-sensitive 2' }}
         run: |
