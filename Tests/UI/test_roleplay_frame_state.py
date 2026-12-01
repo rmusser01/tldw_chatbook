@@ -875,12 +875,17 @@ ESCAPE_CASES = {
     "list, search and marks": (
         "items list",
         {"search_active": True, "marked": 2},
-        (8, "clear search", None),
+        (8, "clear search", "personas-library-rows"),
     ),
-    "toolbar, search": (
+    "toolbar, search -> the list": (
         "toolbar sort",
         {"search_active": True},
-        (8, "clear search", None),
+        (8, "clear search", "personas-library-rows"),
+    ),
+    "marks bar, search -> the list": (
+        "marks clear",
+        {"search_active": True, "marked": 1},
+        (8, "clear search", "personas-library-rows"),
     ),
     "list, marks": ("items list", {"marked": 2}, (9, "clear marks", None)),
     "marks bar, marks": ("marks clear", {"marked": 1}, (9, "clear marks", None)),
