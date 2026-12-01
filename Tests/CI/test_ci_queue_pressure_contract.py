@@ -2391,6 +2391,8 @@ def test_backup_binding_suites_run_on_dev_pushes_only_and_are_never_required() -
     # TASK-33621.173: the slow 1000-send test, alone, last.
     slow = _named_step(job, "Run the slow Console durable-turn cleanup test")
     assert job["steps"][-1] is slow
+    # A red first step must not skip it (round 30 review round 2).
+    assert slow["if"] == "${{ !cancelled() }}"
     assert 0 < slow["timeout-minutes"] < job["timeout-minutes"]
     assert tuple(shlex.split(slow["run"].replace("\\\n", " "), comments=True)) == (
         "pytest",

@@ -3099,18 +3099,19 @@ jobs:
     # 9-15 s, 7-10 s, 5 s, 266-268 s (first replacement binding, whose
     # slowest node is 65 s), 11-12 s and 58-72 s. Run together with this
     # step's flags (-n 4 --timeout=300): 159 nodes in 5.7 min at load 15-23.
-    # The 20-minute step cap leaves room for a host three times slower; the
-    # job's 30 adds checkout and the install.
+    # 2026-11-30 (round 30 review): the first step also runs the owner suites'
+    # native-content and f9 nodes (about 2.5 and 5 min of worker time), so it
+    # projects to about 12 of its 20 min; the slow-test step adds 8-11 more.
     # test_default_service_replacement.py stays off: its fixed 150 s and
     # 300 s child budgets fail under load at dev too.
-    # Round 30 review (TASK-41116, TASK-33621.173): with tiered CI on, this job
-    # runs on the nightly only. It now also runs the owner suites' native-
-    # content and f9 nodes in its first step and the slow 1000-send test in
-    # its own step. Over the 2026-11-26..30 nightlies (it runs on no PR) the
-    # job took 7.3-8.5 min and its step 6.1-7.2. Measured locally: the two
-    # nodes about 2.5 and 5 min of worker time at -n 2 (load 14-17), the slow
-    # test 455 s serially; so about 7.2 + 5 and 8-11 min more in CI. Cap
-    # 30 -> 40, about 15 min above that.
+    # 2026-11-30, round 30 review (TASK-41116, TASK-33621.173): cap 30 -> 40.
+    # With tiered CI on, this job runs on the nightly only. It now also runs
+    # the owner suites' native-content and f9 nodes in its first step and the
+    # slow 1000-send test in its own step. Measured: over the 2026-11-26..30
+    # nightlies (it runs on no PR) the job took 7.3-8.5 min and its step
+    # 6.1-7.2; locally the two nodes take about 2.5 and 5 min of worker time at
+    # -n 2 (load 14-17) and the slow test 455 s serially. Projected: about 12
+    # for the first step and 8-11 for the slow one, so about 20-23 of 40.
     name: Backup_Recovery recovery and first-binding suites (push to dev)
     if: (github.event_name == 'push' && github.ref == 'refs/heads/dev' && vars.CI_TIERED_ENABLED != 'true') || (github.event_name == 'workflow_dispatch' && inputs.nightly)
     runs-on: ubuntu-latest
@@ -3150,6 +3151,8 @@ jobs:
       # its own 1800 s pytest mark. Its file runs whole elsewhere
       # (dreams-boundary), where this test is skipped.
       - name: Run the slow Console durable-turn cleanup test
+        # A red first step (f9 is load-sensitive, TASK-43745) must not skip it.
+        if: ${{ !cancelled() }}
         timeout-minutes: 20
         run: |
           pytest \
