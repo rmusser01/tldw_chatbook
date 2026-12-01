@@ -34,6 +34,7 @@ from Tests.UI.roleplay_frame_harness import (
     not_yet_delivered,
     open_styled_roleplay,
     open_volume_db,
+    painted_rows,
     roleplay_full_app,
     select_roleplay_item,
     settle,
@@ -46,6 +47,7 @@ from Tests.UI.roleplay_import_fixtures import png_card_bytes
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.UI.Navigation.main_navigation import (
     MainNavigationBar,
+    NavigateToScreen,
     NavigationButton,
 )
 from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
@@ -435,6 +437,63 @@ async def test_fifteen_escapes_never_leave_the_screen(start, volume_348):
         await settle(pilot)
         assert app.focused is screen.query_one("#personas-mode-characters")
         assert screen._edit_mode == "view" and screen.state.search_query == ""
+
+
+# ---- Frame slice B3: the header's blocked chip from the keyboard (R11) ----
+
+
+async def test_enter_on_the_focused_blocked_chip_opens_provider_settings(
+    volume_348, monkeypatch
+):
+    """R11 (AC#15): the header's blocked chip is a Tab stop (Shift+Tab from
+    the first kind chip reaches it), shows its focus (``bold underline
+    reverse``, hover is ``bold underline``), and Enter on it opens Settings
+    for the chat provider, as a click does. It is in LEAVES_SCREEN_IDS, so
+    no arrival or F6 stop lands on it. On dev (B1's interim) it was
+    click-only; B3 makes it keyboard-reachable."""
+    async with roleplay_full_app(size=(160, 45), character_db=volume_348) as pilot:
+        screen = pilot.app.screen
+        monkeypatch.setattr(
+            screen.preview,
+            "console_handoff_readiness",
+            lambda: (False, "No chat provider is configured."),
+        )
+        screen._update_title()
+        chip = screen.query_one("#personas-header-blocked")
+        await wait_until(
+            pilot,
+            lambda: chip.display and chip.region.width > 0,
+            what="the blocked chip, laid out",
+        )
+        await settle(pilot)
+        posted = []
+        original = screen.post_message
+
+        def spy(message):
+            posted.append(message)
+            return original(message)
+
+        monkeypatch.setattr(screen, "post_message", spy)
+        screen.query_one("#personas-mode-characters").focus()
+        await settle(pilot)
+        await pilot.press("shift+tab")
+        await settle(pilot)
+        assert screen.focused is chip
+        assert "reverse" in str(chip.styles.text_style)
+        # The focus cue is the chip's own text in reverse: the app's `*:focus`
+        # outline (core/_reset.tcss) paints over a one-row widget's only line,
+        # and the live capture showed a box where the chip's words were.
+        region = chip.region
+        painted = painted_rows(screen)[region.y][region.x : region.right]
+        assert "not ready" in painted, painted
+        await pilot.press("enter")
+        await wait_until(
+            pilot,
+            lambda: any(isinstance(m, NavigateToScreen) for m in posted),
+            what="the Settings request",
+        )
+        navigations = [m for m in posted if isinstance(m, NavigateToScreen)]
+        assert [m.screen_name for m in navigations] == ["settings"]
 
 
 # ---- Frame slice B3: F1 closes inside the screen after its opener hid (spec 4.3, I1) ----
