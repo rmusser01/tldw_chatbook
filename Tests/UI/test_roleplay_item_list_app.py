@@ -6733,6 +6733,87 @@ async def test_f6_into_the_items_pane_lands_on_the_list(mock_app_instance, volum
         assert screen.focused is screen.query_one(RoleplayItemList)
 
 
+# ---- Frame slice B3: async focus never steals after a key or click (R3) ----
+
+#: The deep-link return target the fence tests ask for: a displayed work-pane
+#: button that stays inside Roleplay.
+_RETURN_TARGET = "#personas-preview-toggle"
+
+
+@pytest.mark.parametrize("move", ["none", "down", "click", "shift+f6", "slash"])
+async def test_an_arrow_during_a_deep_link_load_keeps_the_users_focus(
+    mock_app_instance, volume_348, move
+):
+    """R3, spec 4.3 Return: a deep link back to Roleplay remembers a control
+    (``return_focus``), focused once the list has loaded, but only if no key
+    or click came since the link arrived; the user's own move wins. Keys the
+    App runs before the screen sees them (``/``, Shift+F6) count too. ``none``
+    is the positive control. On dev the remembered control took focus whatever
+    the user had done during the load; B3 fixes it."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        assert screen.focused is item_list
+        screen.apply_navigation_context({"return_focus": _RETURN_TARGET[1:]})
+        if move == "click":
+            assert await pilot.click("#personas-library-search")
+        elif move != "none":
+            await pilot.press(move)
+        await settle(pilot)
+        chosen = screen.focused
+        screen._restore_character_return_focus()
+        await settle(pilot)
+        if move == "none":
+            assert screen.focused is screen.query_one(_RETURN_TARGET)
+        else:
+            assert chosen is not None and screen.focused is chosen, move
+        assert screen._pending_character_return_focus_id is None
+
+
+@pytest.mark.parametrize("case", ["leaves", "hidden", "missing", "outside"])
+async def test_a_return_focus_id_that_leaves_or_is_hidden_lands_on_the_list(
+    mock_app_instance, volume_348, monkeypatch, case
+):
+    """Spec 4.3 Return (I1, I2): the remembered control is focused only while
+    it is in the focus chain (mounted, shown, focusable), inside the
+    screen's content and not one whose Enter leaves Roleplay; otherwise the
+    list takes focus, as on arrival. On dev the id was focused as it was: a
+    leaving control (the blocked chip, a Tab stop since T14) or a hidden one
+    took focus; B3 fixes it."""
+    target = {
+        "leaves": "personas-header-blocked",
+        "hidden": "personas-preview-input",
+        "missing": "personas-no-such-control",
+        "outside": "nav-home",
+    }[case]
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        if case == "leaves":
+            monkeypatch.setattr(
+                screen.preview,
+                "console_handoff_readiness",
+                lambda: (False, "No chat provider is configured."),
+            )
+            screen._update_title()
+            chip = screen.query_one(f"#{target}")
+            await wait_until(pilot, lambda: chip in screen.focus_chain, what="chip")
+        elif case == "hidden":  # mounted, its preview body hidden
+            assert screen.query_one(f"#{target}") not in screen.focus_chain
+        elif case == "outside":
+            assert screen.query_one(f"#{target}") in screen.focus_chain
+        await settle(pilot)
+        screen.query_one("#personas-library-new").focus()
+        await pilot.pause()
+        screen.apply_navigation_context({"return_focus": target})
+        screen._restore_character_return_focus()
+        await settle(pilot)
+        assert screen.focused is screen.query_one(RoleplayItemList), screen.focused
+
+
 #: Bindings that work from every focus: check_action passes them everywhere
 #: (Tab never fails over, ADR-299; ctrl+s decides inside its action, owner
 #: decision O1: it saves only from an editor and else shows the state chip).

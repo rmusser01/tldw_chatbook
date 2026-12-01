@@ -62,7 +62,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import QueryError
-from textual.events import Click, DescendantBlur, DescendantFocus, Key
+from textual.events import Click, DescendantBlur, DescendantFocus, Key, MouseDown
 from textual.message import Message
 from textual.timer import Timer
 from textual.widget import Widget
@@ -1239,6 +1239,13 @@ class PersonasScreen(BaseAppScreen):
         ) = None
         self._character_conversation_return_target = None
         self._pending_character_return_focus_id: str | None = None
+        # Frame slice B3 (R3): bumped by every key and click the screen sees
+        # and by the keys the App runs first (`/`, Ctrl+F, F6), so an async
+        # focus hand-off scheduled before the user moved stands down. Textual's
+        # own focus resets never bump it (lessons-textual: they look exactly
+        # like a user move).
+        self._focus_intent = 0
+        self._pending_character_return_focus_intent = 0
         self.preview = PersonasPreviewController(self)
         setup_ccp_enhancements(self)
 
@@ -1269,6 +1276,7 @@ class PersonasScreen(BaseAppScreen):
                 r"[A-Za-z][A-Za-z0-9_-]{0,127}", focus_id
             ):
                 self._pending_character_return_focus_id = focus_id
+                self._pending_character_return_focus_intent = self._focus_intent
             return
 
         if not isinstance(context, Mapping) or set(context) != {
@@ -2031,14 +2039,34 @@ class PersonasScreen(BaseAppScreen):
                 event.button.disabled = False
 
     def _restore_character_return_focus(self) -> None:
+        """Land a deep link's return on its remembered control (spec 4.3
+        Return; R3), once the list has loaded.
+
+        Only while no key or click has come since the link arrived (the
+        user's own move wins), and only on a control in the focus chain,
+        inside the screen's content and not one that leaves Roleplay;
+        otherwise arrival's target takes focus (the list). On dev the id was
+        focused as it was, over the user's move, a hidden control or one
+        that leaves; B3 fixes it.
+        """
         focus_id = self._pending_character_return_focus_id
         if focus_id is None:
             return
-        try:
-            self.query_one(f"#{focus_id}").focus()
-        except QueryError:
-            return
         self._pending_character_return_focus_id = None
+        if self._focus_intent != self._pending_character_return_focus_intent:
+            return
+        target = next(iter(self.query(f"#{focus_id}")), None)
+        if (
+            target is not None
+            and target in self.focus_chain
+            and any(
+                node.id == frame_state.SCREEN_CONTENT_ID for node in target.ancestors
+            )
+            and not frame_state.leaves_screen(target.id, target.classes)
+        ):
+            self.set_focus(target)
+            return
+        self.set_focus(self.arrival_focus_target())
 
     def _set_persona_editor_runtime_source(self, runtime_source: str) -> None:
         """Synchronize the screen state and mounted Persona editor source."""
@@ -2507,7 +2535,9 @@ class PersonasScreen(BaseAppScreen):
             and self._character_tts_suggestion_focus_pending
         ):
             self._character_tts_suggestion_focus_pending = False
-            self.call_after_refresh(self._focus_character_tts_profile_selector)
+            self.call_after_refresh(
+                self._focus_character_tts_profile_selector, self._focus_intent
+            )
         try:
             self.query_one(PersonasInspectorPane).set_tts_export_available(
                 self._local_character_actions_allowed()
@@ -2516,9 +2546,16 @@ class PersonasScreen(BaseAppScreen):
         except QueryError:
             pass
 
-    def _focus_character_tts_profile_selector(self) -> None:
-        """Focus the visible explicit assignment control after a valid handoff."""
+    def _focus_character_tts_profile_selector(self, intent: int) -> None:
+        """Focus the visible explicit assignment control after a valid handoff.
 
+        Frame slice B3 (R3): not after a key or click since it was scheduled
+        (``intent``), and not over a text field the user is typing in
+        (``_focus_steal_blocked``). On dev it focused the selector whatever
+        the user had done; B3 fixes it.
+        """
+        if intent != self._focus_intent or self._focus_steal_blocked():
+            return
         try:
             selector = self.query_one(
                 "#personas-character-card-tts .personas-character-tts-profile",
@@ -17108,6 +17145,7 @@ class PersonasScreen(BaseAppScreen):
         even while its pane was hidden (``focusable`` ignores ``display``),
         and a fast Ctrl+F burst typed its letters on the list; B3 fixes both.
         """
+        self._note_focus_intent()  # a priority key: on_key never sees it
         search = self.query_one_optional("#personas-library-search", Input)
         if search is None:
             return
@@ -17135,16 +17173,26 @@ class PersonasScreen(BaseAppScreen):
         self._refresh_key_projection()
 
     def on_key(self, event: Key) -> None:
-        """The stray Ctrl+S chip lasts until the next key (spec 4.8 L6).
+        """A key: the user's move (R3), and the stray Ctrl+S chip's end (L6).
 
         A key reaches this handler before its own (non-priority) binding
         runs, so the press that sets the chip never clears it. A key a text
         field types never reaches the screen, so there the chip lasts until
         the next key the field passes on or a focus move.
         """
+        self._note_focus_intent()
         if self._stray_save_chip is not None:
             self._stray_save_chip = None
             self._refresh_key_projection()
+
+    def on_mouse_down(self, event: MouseDown) -> None:
+        """A click: the user's move (R3)."""
+        self._note_focus_intent()
+
+    def _note_focus_intent(self) -> None:
+        """The user acted: async focus hand-offs scheduled before now stand
+        down (``_restore_character_return_focus``, the TTS selector)."""
+        self._focus_intent += 1
 
     def action_personas_save(self) -> None:
         """The unsaved guard's save worker: the open editor's Save, whatever
@@ -17404,6 +17452,7 @@ class PersonasScreen(BaseAppScreen):
 
     def action_focus_next_workbench_pane(self) -> None:
         """F6: move focus to the next Personas workbench pane."""
+        self._note_focus_intent()  # a priority key: on_key never sees it
         focus_relative_workbench_pane(
             self,
             self._WORKBENCH_FOCUS_TARGETS,
@@ -17412,6 +17461,7 @@ class PersonasScreen(BaseAppScreen):
 
     def action_focus_previous_workbench_pane(self) -> None:
         """Shift+F6: move focus to the previous Personas workbench pane."""
+        self._note_focus_intent()
         focus_relative_workbench_pane(
             self,
             self._WORKBENCH_FOCUS_TARGETS,
