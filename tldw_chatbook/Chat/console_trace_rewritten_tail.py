@@ -187,7 +187,7 @@ def _chain_messages(
     ``skipped_reply_id``, the user hangs off that failed, empty reply, whose
     parent is the row before the user; the request skips it. A row value in
     place of a revision is a saved generated image's row, proven by
-    :func:`saved_image_messages` above the next message (decision 10).
+    :func:`saved_image_messages` above the next message (TASK-33621.215).
     """
     from tldw_chatbook.Chat.console_trace_action_calls import unanswered_reply
 
@@ -300,7 +300,7 @@ def _after_action_proof(
 
     if removed_start is None or removed_start < after.user_sequence:
         return False
-    # The chain proves saved generated images' rows (decision 10).
+    # The chain proves saved generated images' rows (TASK-33621.215).
     rest = [
         rewritten_history_revision_id(row) for row in history if not is_image_row(row)
     ]
@@ -403,7 +403,7 @@ def build_rewritten_tail_witness(
         removed_start: First sequence the replacement removes.
         policy_id: The call's frozen disclosure policy.
         values: The provider values of ``retained`` then ``incoming``; a
-            saved generated image's row is proven by its value (decision 10).
+            saved generated image's row is proven by its value (TASK-33621.215).
 
     Returns:
         The witness when every row is proven, otherwise None.
@@ -440,6 +440,8 @@ def build_rewritten_tail_witness(
     ):
         return None
     position, reply, instruction, project = shape
+    kept_image_ids: tuple[str, ...] = ()
+    kept_anchor_id = None
     if project or instruction is not None:
         if policy_id is None or any(
             item.policy.policy_id != policy_id
@@ -537,7 +539,7 @@ def build_rewritten_tail_witness(
         retained_message = None if revision is None else revision.source_message_id
     if images:
         # The retained prefix ends with saved generated images' rows; they
-        # stand between its last saved row and the replacement (decision 10).
+        # stand between its last saved row and the replacement (TASK-33621.215).
         found = (
             None
             if len(values) < len(retained) or retained_message is None
@@ -550,6 +552,7 @@ def build_rewritten_tail_witness(
         )
         if found is None or found[1] != retained_message:
             return None
+        kept_image_ids, kept_anchor_id = found[0], retained_message
         retained_message = anchor
     unanswered = False
     if anchor is not None and anchor == retained_message:
@@ -596,6 +599,8 @@ def build_rewritten_tail_witness(
             after_rerecord=after_action is not None and bool(after_action.rerecord),
             unanswered_anchor=unanswered,
             skipped_reply_id=skipped_reply_id,
+            kept_image_ids=kept_image_ids,
+            kept_anchor_id=kept_anchor_id,
         )
     except ValueError:
         return None
@@ -614,6 +619,7 @@ def validate_rewritten_tail(
     reserved_call_id: str | None = None,
     removed_start: int | None = None,
     values: Sequence[object] = (),
+    kept_values: Sequence[object] = (),
 ) -> None:
     """Recheck an admitted witness against durable state at final binding.
 
@@ -629,7 +635,9 @@ def validate_rewritten_tail(
         reserved_call_id: The reserved call being bound.
         removed_start: First sequence the bound replacement removes.
         values: The provider values of ``descriptors``; a saved generated
-            image's row is proven again by its value (decision 10).
+            image's row is proven again by its value (TASK-33621.215).
+        kept_values: The bound values of the kept rows the witness names as
+            saved generated images (``kept_image_ids``), oldest first.
 
     Raises:
         ValueError: ``rewritten_tail_unavailable`` if any proof no longer holds.
@@ -703,6 +711,15 @@ def validate_rewritten_tail(
         skipped_reply_id=witness.skipped_reply_id,
     )
     if chain is None or chain[1][chain[0][0]] != witness.anchor_message_id:
+        raise ValueError("rewritten_tail_unavailable")
+    if witness.kept_image_ids and (
+        saved_image_messages(
+            cursor, conversation_id, kept_values, before_id=chain[0][0]
+        )
+        != (witness.kept_image_ids, witness.kept_anchor_id)
+        or history_parents(cursor, conversation_id, (witness.kept_anchor_id,)) is None
+    ):
+        # Kept images' rows and the saved row they hang off (TASK-33621.215).
         raise ValueError("rewritten_tail_unavailable")
     anchor = witness.anchor_message_id
     if anchor is not None and (

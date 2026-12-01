@@ -5370,6 +5370,87 @@ async def test_kept_image_rows_hang_off_the_last_kept_row(ledger, anchored):
     assert len(ledger.asked) == asked
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        "edit_newest_image",
+        "edit_older_image",
+        "delete_older_image",
+        "delete_last_kept_row",
+        "no_images-delete_last_kept_row",
+    ],
+)
+async def test_kept_image_rows_are_proved_again_at_binding(ledger, monkeypatch, change):
+    """An Edit & resend keeps rows ending with two images' rows. A change made
+    between planning and binding to either image, or to the saved row the
+    images hang off, refuses the binding and nothing is sent; so does the
+    last kept row's deletion with no images (TASK-33621.215)."""
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+    from tldw_chatbook.Chat.console_trace_provenance import (
+        ConsoleRequestRoute,
+        ProviderArtifactTraceProvenance,
+        TraceProvenanceSource,
+    )
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
+
+    def image(parent, text):
+        image_id, _ = ledger.message(text, sender="assistant", parent=parent)
+        ledger.database.set_message_generation_metadata(
+            image_id,
+            [{"position": 0, "prompt": "p", "backend": "test", "params_json": "{}"}],
+        )
+        row = ProviderArtifactTraceProvenance(
+            TraceProvenanceSource.ACTIVE_REQUEST, ledger.policy
+        )
+        return image_id, ({"role": "assistant", "content": text}, row)
+
+    hello_id, hello = ledger.message("hello")
+    await ledger.send(
+        ConsoleRequestRoute.FRESH, [({"role": "user", "content": "hello"}, hello)]
+    )
+    answer_id, answer = ledger.message("answered", sender="assistant", parent=hello_id)
+    kept = [
+        ({"role": "user", "content": "hello"}, hello),
+        ({"role": "assistant", "content": "answered"}, answer),
+    ]
+    last = answer_id
+    if not change.startswith("no_images"):
+        older, older_row = image(answer_id, "[image] A")
+        last, newest_row = image(older, "[image] B")
+        kept += [older_row, newest_row]
+    _, again = ledger.message("again", parent=last)
+    await ledger.send(
+        ConsoleRequestRoute.FRESH, [*kept, ({"role": "user", "content": "again"}, again)]
+    )
+    _, edited = ledger.message("edited", parent=last)
+    prepare = ConsoleTraceService.prepare_current_surface_delta
+
+    def change_after_the_plan(self, *args, **kwargs):
+        planned = prepare(self, *args, **kwargs)
+        monkeypatch.setattr(ConsoleTraceService, "prepare_current_surface_delta", prepare)
+        database = ledger.database
+        if change.startswith("edit"):
+            image_id = last if change == "edit_newest_image" else older
+            database.update_message(
+                image_id, {"content": "[image] C"}, 1, preserve_descendants=True
+            )
+        else:
+            database.soft_delete_message(older if "image" in change else answer_id, 1)
+        return planned
+
+    monkeypatch.setattr(
+        ConsoleTraceService, "prepare_current_surface_delta", change_after_the_plan
+    )
+    asked = len(ledger.asked)
+
+    with pytest.raises(TraceCallPersistenceError):
+        await ledger.send(
+            ConsoleRequestRoute.EDIT,
+            [*kept, ({"role": "user", "content": "edited"}, edited)],
+        )
+    assert len(ledger.asked) == asked
+
+
 def test_only_the_saved_images_on_the_branch_stand_between_two_messages(tmp_path):
     """The shared check admits each image row only for its own saved
     generated-image message on the branch, carrying its saved text (decision

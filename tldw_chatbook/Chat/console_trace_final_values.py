@@ -502,7 +502,7 @@ def is_image_row(descriptor: TraceProvenance) -> bool:
 
     Provider history sends an image result as its text only, a provider
     artifact of the request; ``saved_image_messages`` proves its message
-    (ADR-337 amendment 2026-11-30, decision 10).
+    (ADR-337 amendment 2026-11-30, owner decision 10; TASK-33621.215).
     """
     return (
         type(descriptor) is ProviderArtifactTraceProvenance
@@ -559,6 +559,10 @@ class RewrittenTailWitness:
         after_rerecord: The send re-records a turn whose last call's
             delivery is unknown or that was answered without capture
             (ADR-337 amendment 2026-11-30); ``after_call_id`` is that call.
+        kept_image_ids: The saved generated images whose rows end the kept
+            rows, oldest first; binding proves them again (TASK-33621.215).
+        kept_anchor_id: The last kept saved row's message, which the oldest
+            kept image hangs off; set exactly when ``kept_image_ids`` is.
         skipped_reply_id: For the send after an action's run that bore
             nothing, the run's failed, empty reply between its restored user
             (the one history row) and the current user, which hangs off it;
@@ -581,6 +585,8 @@ class RewrittenTailWitness:
     unanswered_anchor: bool = field(default=False, kw_only=True)
     skipped_reply_id: str | None = field(default=None, kw_only=True)
     after_rerecord: bool = field(default=False, kw_only=True)
+    kept_image_ids: tuple[str, ...] = field(default=(), kw_only=True)
+    kept_anchor_id: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         SemanticRevisionRef(self.user_revision_id)
@@ -598,7 +604,7 @@ class RewrittenTailWitness:
             or self.descriptor_count > MAX_SURFACE_REPLACEMENT_SPAN
             or any(
                 rewritten_history_revision_id(row) is None
-                # A saved generated image's row (decision 10).
+                # A saved generated image's row (TASK-33621.215).
                 and not (index < len(self.history) and is_image_row(row))
                 for index, row in enumerate(self.history + self.reply)
             )

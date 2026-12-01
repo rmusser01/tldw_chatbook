@@ -1915,6 +1915,15 @@ class ConsoleTraceService:
                 reserved_call_id=reserved_call.call_id,
                 removed_start=replacement.start_sequence,
                 values=values,
+                kept_values=(
+                    getattr(_binding(bundle, "messages_payload"), "value", None) or ()
+                )[
+                    max(
+                        replacement.item.ordinal
+                        - len(surface_delta.rewritten_tail.kept_image_ids),
+                        0,
+                    ) : replacement.item.ordinal
+                ],
             )
         saved_delta_pairs = tuple(
             (reference_key, value)
@@ -2934,7 +2943,7 @@ class ConsoleTraceService:
                 # The current turn's transformed user row and context rows are
                 # new, even when their bytes equal an earlier turn's
                 # (TASK-33621.217; a fork's first message, TASK-33621.208).
-                and not _is_current_turn_transform(
+                and not _is_current_turn_row(
                     descriptors[len(descriptors) - 1 - suffix]
                 )
                 and matches(len(active) - 1 - suffix, len(descriptors) - 1 - suffix)
@@ -6766,7 +6775,7 @@ def _route(provenance: ProviderRequestProvenance) -> str:
     return routes[0].route.value
 
 
-def _is_current_turn_transform(descriptor: TraceProvenance) -> bool:
+def _is_current_turn_row(descriptor: TraceProvenance) -> bool:
     return (
         type(descriptor) is DerivedTraceProvenance
         and descriptor.transform
