@@ -6246,6 +6246,134 @@ async def test_kind_letters_work_from_the_entries_and_conversations_lists(
         )
 
 
+# ---- Frame slice B3: `/` and Ctrl+F, the items search (spec 4.6; R9; AC#6) ----
+
+
+def _post_keys(app, keys) -> None:
+    """Post ``(key, character)`` pairs as one burst with no awaits between
+    them, the way a fast typist's keys arrive (``pilot.press`` drains the
+    loop between keys and cannot show a burst; lessons-textual)."""
+    for key, character in keys:
+        event = events.Key(key, character)
+        event.set_sender(app)
+        app._driver.send_message(event)
+
+
+@pytest.mark.parametrize("key", ["slash", "ctrl+f"])
+async def test_a_fast_slash_burst_types_into_the_search_box(
+    mock_app_instance, volume_348, key
+):
+    """Review focus 1: ``/`` and Ctrl+F are priority bindings, so in a burst
+    faster than the event loop the letters after them type into the search
+    box, never act on the list they leave. A non-priority key is posted to
+    the list and bubbles while the App forwards the next letters to the
+    still-focused list, so ``/isolde`` would run ``s`` (sort), ``l`` (Lore
+    books) and ``d`` (Chat dictionaries) there. On dev ``/`` was unbound and
+    a fast Ctrl+F burst reached the list the same way (inferred from that
+    mechanism, not run on dev); B3 fixes both."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        screen = app.screen
+        search = screen.query_one("#personas-library-search", Input)
+        assert screen.focused is screen.query_one(RoleplayItemList)
+        first = (key, "/" if key == "slash" else None)
+        _post_keys(app, [first, *((letter, letter) for letter in "isolde")])
+        await settle(pilot)
+        await settle(pilot)
+        assert screen.focused is search
+        assert search.value == "isolde"
+        assert screen.state.active_mode == "characters"
+
+
+@pytest.mark.parametrize("layout", ["collapsed", "60x24"])
+@pytest.mark.parametrize("key", ["slash", "ctrl+f"])
+async def test_slash_and_ctrl_f_reopen_a_collapsed_items_pane(
+    mock_app_instance, volume_348, key, layout
+):
+    """R9: where the layout hides the items pane (collapsed, or the one-pane
+    layout at 60 columns showing another stage), ``/`` and Ctrl+F show it
+    first, as its rail grip does, then focus its search box, so nobody types
+    into a box they cannot see (spec I1). On dev Ctrl+F focused the hidden
+    box (``focusable`` ignores ``display``; survey 2, not run on dev) and
+    ``/`` was unbound; B3 fixes both."""
+    size = (60, 24) if layout == "60x24" else SIZE
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=size, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        pane = screen.query_one("#personas-library-pane")
+        search = screen.query_one("#personas-library-search", Input)
+        if layout == "collapsed":
+            assert await pilot.click("#personas-library-rail-collapse")
+            await wait_until(pilot, lambda: not pane.display, what="collapsed")
+        grip = screen.query_one("#personas-library-rail-open")
+        grip.focus()
+        await settle(pilot)
+        assert not pane.display and screen.focused is grip
+        await pilot.press(key)
+        await wait_until(pilot, lambda: screen.focused is search, what="the search")
+        await settle(pilot)
+        assert screen.focused is search and search in screen.focus_chain
+        for node in search.ancestors_with_self:
+            if node is screen:
+                break
+            assert node.display, node
+
+
+@pytest.mark.parametrize(
+    "start", ["#personas-mode-lore", "#personas-conversations-list"]
+)
+async def test_slash_from_the_strip_and_the_chats_list_focuses_the_items_search(
+    mock_app_instance, volume_348, start
+):
+    """``/`` is armed on the kind strip and the lists (spec 4.6; R7: the
+    conversations list arms the kind keys and ``/``). No entries or chats
+    filter exists yet, so every ``/`` searches the items."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        screen.query_one(start).focus()
+        await settle(pilot)
+        await pilot.press("slash")
+        await settle(pilot)
+        search = screen.query_one("#personas-library-search", Input)
+        assert screen.focused is search and search.value == ""
+        assert screen.state.active_mode == "characters"
+
+
+@pytest.mark.parametrize("target", list(_INERT_TARGETS))
+async def test_slash_is_inert_on_buttons_and_types_in_fields(
+    mock_app_instance, volume_348, target
+):
+    """AC#4: ``/`` acts on the kind strip and the lists only. On a button or
+    a form control it does nothing, and a text field types it: the binding
+    is a priority one, and check_action's False lets the key fall through to
+    the field (Textual ``App._check_bindings``)."""
+    editor, selector = _INERT_TARGETS[target]
+    service, _ = _persona_service(_personas(3))
+    mock_app_instance.character_persona_scope_service = service
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_editor(pilot, screen, editor)
+        widget = screen.query_one(selector)
+        before = getattr(widget, "value", None)
+        widget.focus()
+        await pilot.pause()
+        assert screen.focused is widget
+        await pilot.press("slash")
+        await settle(pilot)
+        assert screen.focused is widget
+        if isinstance(widget, Input):  # typed (focus selects the old text)
+            assert widget.value.endswith("/") and widget.value != before
+        else:
+            assert getattr(widget, "value", None) == before
+
+
 #: Bindings that work from every focus: check_action passes them everywhere
 #: (Tab never fails over, ADR-299; ctrl+s decides inside its action, owner
 #: decision O1: it saves only from an editor and else shows the state chip).
@@ -6907,6 +7035,7 @@ _HELP_KEY_NAMES = {
     "[": "left_square_bracket",
     "]": "right_square_bracket",
     "esc": "escape",
+    "/": "slash",
 }
 #: The footer contexts the real app reaches (its Lore books read the app's own
 #: database, not the test's; the pure sweep covers L5 and ENTRIES).
