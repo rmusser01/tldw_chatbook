@@ -6252,7 +6252,6 @@ _UNIVERSAL_ACTIONS = frozenset(
         "focus_previous_workbench_pane",
         "personas_new",
         "personas_search",
-        "personas_attach",
         "personas_save",
         "personas_escape",
     }
@@ -6288,3 +6287,42 @@ async def test_every_binding_is_gated_or_universal(mock_app_instance, volume_348
         ]
         assert mismatches == []
         assert {name for name, _ in actions} >= _UNIVERSAL_ACTIONS
+
+
+# ---- Frame slice B3: the screen-level Ctrl+Enter is retired (G9c, R15) ----
+
+
+async def test_ctrl_enter_does_nothing_on_roleplay(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """G9c: Roleplay no longer binds Ctrl+Enter ("Send to Console draft"): the
+    staged card never reached the model. With a saved character loaded, where
+    the Inspector's button would stage it, the key stages nothing from the
+    list or from a work-pane button, and the footer never names it. The
+    Try-it samples keep their own Ctrl+Enter (Run preview). On dev the key
+    staged the selection from any focus; B3 removes it."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await wait_until(
+            pilot,
+            lambda: screen.state.selected_entity_id is not None,
+            what="the auto-selected character",
+        )
+        await settle(pilot)
+        assert screen._console_action_allowed() is True
+        staged = AsyncMock()
+        monkeypatch.setattr(screen, "_attach_selection_to_console", staged)
+        for selector in ("#personas-library-rows", "#personas-preview-toggle"):
+            screen.query_one(selector).focus()
+            await pilot.pause()
+            await pilot.press("ctrl+enter")
+            await settle(pilot)
+        staged.assert_not_called()
+        assert "ctrl+enter" not in {
+            key for binding in PersonasScreen.BINDINGS for key in binding.key.split(",")
+        }
+        footer = screen.query_one(AppFooterStatus)
+        assert "ctrl+enter" not in footer.shortcut_text.lower()
+        assert "ctrl+enter" not in screen._shortcut_context().render().lower()

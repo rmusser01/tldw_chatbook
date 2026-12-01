@@ -816,9 +816,9 @@ class TestWorkbenchShell:
             # draft IS available here; "save" (no editor open) is the
             # remaining dropped hint.
             assert "save" not in rendered.lower()
-            # task-2232: the footer names the one secondary CTA verbatim.
             assert "attach" not in rendered.lower()
-            assert "ctrl+enter send to console draft" in rendered.lower()
+            # Frame slice B3 (G9c): the screen-level ctrl+enter is retired.
+            assert "ctrl+enter" not in rendered.lower()
             # F-038: the always-on accelerators are advertised, not hidden.
             assert "f6 pane" in rendered.lower()
             assert "c/p/d/l mode" in rendered.lower()
@@ -6576,17 +6576,14 @@ class TestConversationsPanel:
             screen = await self._open_conversation(pilot)
             inspector_actions = screen.query_one("#personas-inspector-actions")
             assert inspector_actions.display is False
+            # Frame slice B3 (G9c): no screen-level ctrl+enter to advertise.
             assert "ctrl+enter" not in screen._shortcut_context().render().lower()
-            await pilot.press("ctrl+enter")
-            await pilot.pause()
-            app.open_chat_with_handoff.assert_not_called()
 
             await pilot.click("#personas-conversation-back")
             await pilot.pause()
             assert inspector_actions.display is True
-            assert "ctrl+enter send to console draft" in (
-                screen._shortcut_context().render().lower()
-            )
+            assert "ctrl+enter" not in screen._shortcut_context().render().lower()
+            app.open_chat_with_handoff.assert_not_called()
 
     async def test_conversation_actions_have_three_row_hierarchy(
         self, mock_app_instance, stub_characters, stub_conversations
@@ -7917,10 +7914,12 @@ class TestConsoleActions:
         app = PersonasTestApp(mock_app_instance)
         app.open_chat_with_handoff = Mock()
         async with app.run_test(size=(160, 50)) as pilot:
-            await _mounted(pilot)
+            screen = await _mounted(pilot)
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
-            await pilot.press("ctrl+enter")
+            # The Send-to-Console-draft button's own path (frame slice B3
+            # retired the screen-level ctrl+enter that used to reach it).
+            await screen._attach_selection_to_console(intent="attach")
             await pilot.pause()
         app.open_chat_with_handoff.assert_not_called()
 
@@ -8243,7 +8242,9 @@ class TestConsoleActions:
             ).text = "edited"
             await pilot.pause()
             assert screen.state.has_unsaved_changes is True
-            await pilot.press("ctrl+enter")
+            # The Send-to-Console-draft button's own path (frame slice B3
+            # retired the screen-level ctrl+enter that used to reach it).
+            await screen._attach_selection_to_console(intent="attach")
             await pilot.pause()
         app.open_chat_with_handoff.assert_not_called()
 
@@ -8593,22 +8594,6 @@ class TestConsoleActions:
             "warning",
         ) in captured
         assert not any(severity == "information" for _msg, severity in captured)
-
-    async def test_ctrl_enter_attaches_selected_character(
-        self, mock_app_instance, stub_characters, stub_conversations
-    ):
-        """Ctrl+Enter stages the selected character, same as the Attach button."""
-        app = PersonasTestApp(mock_app_instance)
-        app.open_chat_with_handoff = Mock()
-        async with app.run_test(size=(160, 50)) as pilot:
-            await self._select_first_character(pilot)
-            await pilot.press("ctrl+enter")
-            await pilot.pause()
-        app.open_chat_with_handoff.assert_called_once()
-        payload = app.open_chat_with_handoff.call_args.args[0]
-        assert payload.source == "personas"
-        assert payload.metadata["selected_kind"] == "character"
-        assert payload.metadata["selected_record_id"] == "1"
 
     async def test_attach_warns_when_handoff_unavailable(
         self, mock_app_instance, stub_characters, stub_conversations
@@ -13486,20 +13471,6 @@ class TestDirtyTracking:
             screen = await _mounted(pilot)
             await pilot.pause()
             assert screen._console_action_allowed() is False  # no prior selection
-            draft = next(
-                a
-                for a in screen._shortcut_context().actions
-                if a.label == "Send to Console draft"
-            )
-            assert draft.available is False  # no prior selection
-            # task-264: the registration lands on the SCREEN's own footer,
-            # not the harness's default-screen stand-in.
-            footer = screen.query_one(AppFooterStatus)
-            # task-445: unavailable hints are dropped entirely rather than
-            # rendered with a literal "unavailable" suffix.
-            assert (
-                "ctrl+enter send to console draft" not in footer.shortcut_text.lower()
-            )
             await screen._import_character_from_path(str(source))
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()

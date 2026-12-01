@@ -776,7 +776,9 @@ class PersonasScreen(BaseAppScreen):
         ),
         Binding("ctrl+n", "personas_new", "New"),
         Binding("ctrl+f", "personas_search", "Search"),
-        Binding("ctrl+enter", "personas_attach", "Send to Console draft"),
+        # Frame slice B3 (G9c): no screen-level ctrl+enter. Its "Send to
+        # Console draft" staged a card that never reached the model; the
+        # Try-it samples keep their own ctrl+enter (Run preview).
         Binding("ctrl+s", "personas_save", "Save", show=False),
         Binding("escape", "personas_escape", "Back", show=False),
         # Single-letter mode keys mirror the mode strip order (MODE_CHIP_ORDER
@@ -7665,7 +7667,7 @@ class PersonasScreen(BaseAppScreen):
         """
         if not self._console_action_allowed():
             # The inspector disables these buttons without a saved selection;
-            # this is a defensive re-check (and the ctrl+enter guard).
+            # this is a defensive re-check against a press racing that state.
             self._notify("Select a saved item before using Console actions.", "warning")
             return
         if intent == "start_chat":
@@ -16994,16 +16996,6 @@ class PersonasScreen(BaseAppScreen):
         except QueryError:
             pass
 
-    async def action_personas_attach(self) -> None:
-        """Ctrl+Enter: same path as the inspector Send-to-Console-draft button.
-
-        No-ops silently when the attach buttons would be disabled (no saved
-        selection, or unsaved edits) so the shortcut cannot bypass the guard.
-        """
-        if not self._console_action_allowed():
-            return
-        await self._attach_selection_to_console(intent="attach")
-
     def action_personas_save(self) -> None:
         """Ctrl+S: trigger the visible editor's Save path; no-op otherwise.
 
@@ -17305,12 +17297,6 @@ class PersonasScreen(BaseAppScreen):
                 ShortcutAction("ctrl+f", "search"),
                 ShortcutAction("ctrl+s", "save", available=editing),
                 ShortcutAction("esc", "back", available=editing or transcript_open),
-                # task-2232: the hint names the one secondary CTA verbatim.
-                ShortcutAction(
-                    "ctrl+enter",
-                    "Send to Console draft",
-                    available=self._console_action_allowed(),
-                ),
                 # F-038: disclose the always-on accelerators that used to be
                 # invisible (show=False bindings with no footer/chip mention).
                 ShortcutAction("f6", "pane"),
