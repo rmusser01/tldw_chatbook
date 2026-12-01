@@ -14,22 +14,25 @@ from __future__ import annotations
 from typing import Any
 
 
-def bind_app(controller: Any, app: Any) -> Any:
+def bind_app(controller: Any, app: Any) -> None:
     """Give ``controller`` the app, as ``controller.app = app`` did.
 
     Args:
         controller: A ``ConsoleChatController`` or a test double of one.
         app: The app, a fake app, or ``None`` for a controller with no app.
-
-    Returns:
-        ``app``.
     """
     controller.app = app
-    return app
 
 
 def bound_app(controller: Any) -> Any:
-    """Return the app ``controller`` holds, or ``None`` when it holds none."""
+    """Return the app ``controller`` holds.
+
+    Args:
+        controller: A ``ConsoleChatController`` or a test double of one.
+
+    Returns:
+        The app, or ``None`` when the controller holds none.
+    """
     return getattr(controller, "app", None)
 
 
@@ -39,6 +42,10 @@ def update_app(controller: Any, **attributes: Any) -> None:
     Use it also for a patch on the app the controller already holds, made
     after the controller exists: once the controller holds its services
     instead, this is what still reaches it.
+
+    Args:
+        controller: A ``ConsoleChatController`` or a test double of one.
+        **attributes: The app attributes to set, by name.
 
     Raises:
         AttributeError: The controller holds no app.
@@ -56,6 +63,10 @@ def bind_runtime_app(controller: Any, runtime: Any) -> None:
     services at construction, a controller the test built itself gets them
     here. A runtime double, a runtime without an app, or no controller
     leaves it as it was.
+
+    Args:
+        controller: The controller about to be handed to ``runtime``, or ``None``.
+        runtime: A ``ConsoleRuntime`` or a test double of one.
     """
     from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 
@@ -66,5 +77,10 @@ def bind_runtime_app(controller: Any, runtime: Any) -> None:
 
 
 def bind_fleet_marks(controller: Any, app: Any) -> None:
-    """Give the controller's fleet wake the app's durable marks, as ``wire(app=app)`` did."""
+    """Give the controller's fleet wake the app's durable marks, as ``wire(app=app)`` did.
+
+    Args:
+        controller: A controller whose ``fleet_wake`` is the wake to wire.
+        app: The app that owns the durable completion marks.
+    """
     controller.fleet_wake.wire(app=app)

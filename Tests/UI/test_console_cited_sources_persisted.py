@@ -707,7 +707,7 @@ async def test_authority_shrink_preserves_rank_or_dispatches_only_unlabelled_sur
                     )
                 else:
                     update_app(
-                        console._ensure_console_chat_controller(),
+                        console._console_runtime().chat_controller,
                         library_rag_search_service=TwoNoteLibrary(),
                     )
                     store = console._ensure_console_chat_store()
