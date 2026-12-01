@@ -733,7 +733,10 @@ _BUDGETS: dict[str, int] = {
     # +33 (1,776 -> 1,809).
     # T14, R11's blocked chip copy, the unsaved chip yielding first, the
     # chip's Enter label): +11 (1,809 -> 1,820).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1820,
+    # T19, the guide's key table from the projection (KeyRow's guide column
+    # and each row's guide text, GUIDE_FOCUS_ROWS, guide_key_rows): +125
+    # (1,819 -> 1,944).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1944,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision

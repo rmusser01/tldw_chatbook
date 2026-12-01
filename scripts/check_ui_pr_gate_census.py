@@ -1584,6 +1584,10 @@ MINIMUM_FILES = 3107
 # enter at the tail as a whole file. The floor is the measured entry count
 # (2026-12-03: re-counted after rebasing onto dev 6d60c2b7b1).
 MINIMUM_FILES = 3108
+# 2026-11-26, TASK-33910.5 (Roleplay frame B3, RC-9): test_roleplay_guide_keys.py
+# enters at the tail as a whole file. The floor is the measured entry count
+# (2026-12-03: re-counted after rebasing onto dev 6d60c2b7b1).
+MINIMUM_FILES = 3109
 
 
 def read_census(path: Path) -> list[str]:
