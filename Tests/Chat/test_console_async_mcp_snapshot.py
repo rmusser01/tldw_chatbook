@@ -173,8 +173,42 @@ async def test_queue_capture_reads_native_mcp_sources_off_caller_loop(snapshot_c
     assert len(probe.read_threads) == len(probe.permission_threads) == 1
 
 
+def test_a_custom_scratch_provider_is_not_stock_and_raises_nothing():
+    """Round 30 review: a plain-function scratch provider keeps the fallback.
+
+    The stock check read ``adapter.func`` and the mounted capture read
+    ``adapter.args`` from whatever the owner held, so a custom provider raised
+    AttributeError instead of declining to the fallback.
+    """
+    from tldw_chatbook.UI.Console_Modules import turn_admission
+
+    owner = ConsoleSessionController.__new__(ConsoleSessionController)
+    stock = turn_admission.stock_mounted_capture(owner)
+    assert stock is not None
+    _selector, still_stock = stock
+    assert still_stock(lambda session_id: None) is False
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("screen", [False, pytest.param(True, marks=pytest.mark.xfail(strict=True, raises=AttributeError, reason="TASK-43747: capture_mounted_configuration_owned reads .args of this test's plain-function scratch provider"))])
+@pytest.mark.parametrize(
+    "screen",
+    [
+        False,
+        # Round 30 review: with a plain-function scratch provider this owner is
+        # custom, so capture now declines to the synchronous fallback (it raised
+        # AttributeError before), whose MCP maximum is empty: the case pins
+        # the mounted route for an owner the app never builds (wiring.py
+        # installs the stock partial). Stale; TASK-43747 item 3.
+        pytest.param(
+            True,
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=AssertionError,
+                reason="TASK-43747: a custom owner now takes the fallback route",
+            ),
+        ),
+    ],
+)
 async def test_async_snapshot_joins_sources_and_composes_on_actual_loop(
     snapshot_case, screen
 ):
