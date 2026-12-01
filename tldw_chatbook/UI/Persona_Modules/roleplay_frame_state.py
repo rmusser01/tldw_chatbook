@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Literal, Protocol
+from typing import Literal, Protocol, get_args
 
 from rich.cells import cell_len
 
@@ -754,6 +754,296 @@ def leaves_screen(widget_id: str | None, classes: Collection[str] = ()) -> bool:
     )
 
 
+# ---- Keyboard: the projection's contexts and keys (frame slice B3, spec 4.2, 4.6) ----
+
+#: Where focus is, as the projection reads it (spec 4.2). On today's layout
+#: ``NAV`` is the mode strip's chips and the two collapsed-pane rail handles
+#: (owner decision O2: the chips are navigation until B6 removes the strip),
+#: and ``LIST_BTN`` is any other control in the items pane: the toolbar, the
+#: title row's Import and collapse, the marks bar, the no-match targets and
+#: Retry. ``STRIP``, ``TRY`` and ``LANDING`` arrive with their surfaces (B5b-2,
+#: B8, B10). ``NONE`` (nothing focused, the app chrome, or a control in a pane
+#: the layout hides) arms no key.
+FocusContext = Literal[
+    "NAV",
+    "LIST_TEXT",
+    "LIST",
+    "LIST_BTN",
+    "ENTRIES",
+    "WLIST",
+    "WORK_BTN",
+    "WORK_TEXT",
+    "WORK_FORM",
+    "NONE",
+]
+FOCUS_CONTEXTS: tuple[FocusContext, ...] = get_args(FocusContext)
+
+SCREEN_CONTENT_ID = "screen-content"
+ITEMS_PANE_ID = "personas-library-pane"
+INSPECTOR_PANE_ID = "personas-inspector-pane"
+WORK_AREA_ID = "personas-work-area"
+#: The work pane in the key sense (outline 4: Escape from any of them goes to
+#: the list): the work area, the Inspector and the header.
+WORK_PANE_IDS: frozenset[str] = frozenset(
+    {WORK_AREA_ID, INSPECTOR_PANE_ID, "personas-header"}
+)
+MODE_CHIP_IDS: frozenset[str] = frozenset(f"personas-mode-{m}" for m in KIND_FOR_MODE)
+RAIL_HANDLE_IDS: frozenset[str] = frozenset(
+    {"personas-library-rail-open", "personas-inspector-rail-open"}
+)
+ENTRIES_IDS: frozenset[str] = frozenset(
+    {"personas-lore-entries-table", "personas-dict-entries-table"}
+)
+WLIST_IDS: frozenset[str] = frozenset({"personas-conversations-list"})
+
+
+@dataclass(frozen=True)
+class FocusFacts:
+    """The focused widget as plain values (``PersonasScreen._focus_facts``).
+
+    Attributes:
+        widget_id: Its id, or ``None``.
+        ancestor_ids: Its ancestors' ids, nearest first, up to the screen.
+        role: ``text`` (Input, TextArea), ``form`` (Select, Switch, Checkbox,
+            RadioSet), ``button``, ``list`` (OptionList, ListView, DataTable),
+            ``other``, or ``none`` when nothing is focused.
+    """
+
+    widget_id: str | None
+    ancestor_ids: tuple[str, ...] = ()
+    role: Literal["none", "list", "text", "form", "button", "other"] = "none"
+
+
+@dataclass(frozen=True)
+class KeyLayout:
+    """Which panes show (at 60 columns or fewer one stage shows at a time)."""
+
+    compact: bool = False
+    items_shown: bool = True
+    inspector_shown: bool = True
+
+    @property
+    def work_shown(self) -> bool:
+        """The work area shows unless a one-pane layout shows another stage."""
+        return not (self.compact and (self.items_shown or self.inspector_shown))
+
+
+@dataclass(frozen=True)
+class KeyState:
+    """What the keys read besides focus (``PersonasScreen._key_state``; no I/O).
+
+    Attributes:
+        mode: The active kind's mode (``characters``, ``lore``, ...).
+        cursor_marked: The list's cursor row is marked (``m`` unmarks it).
+    """
+
+    mode: str = "characters"
+    cursor_marked: bool = False
+
+    @property
+    def sortable(self) -> bool:
+        """The kind's toolbar shows Sort, so ``s`` cycles it."""
+        return "sort" in toolbar_controls(self.mode)
+
+    @property
+    def toggleable(self) -> bool:
+        """The kind's rows are books, so ``space`` turns one on or off."""
+        return KIND_FOR_MODE.get(self.mode) in ("lore", "dictionary")
+
+
+@dataclass(frozen=True)
+class KeyHint:
+    """One key as the footer and F1 show it."""
+
+    key: str
+    label: str
+    available: bool = True
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class KeyRow:
+    """One key of the projection (spec I4: the one source for check_action,
+    the footer, F1 and the guide).
+
+    Attributes:
+        key: The name ``key_armed`` asks about (``kind`` covers c p d l [ ]).
+        keys: The key names it is bound to (``test_roleplay_frame_state``
+            checks each is bound to one of ``actions``).
+        chip: The key as the footer and F1 print it.
+        label: What it does (``m`` reads ``unmark`` on a marked row).
+        contexts: The focus contexts that arm it.
+        available: The ``KeyState`` flag it needs to act; ``None`` = always.
+        group: The F1 group: ``now`` (this surface) or ``find`` (find and move).
+        owner: ``screen`` (a PersonasScreen binding, gated by its
+            check_action) or ``list`` (bound on the items list itself).
+        actions: The binding actions that carry it.
+    """
+
+    key: str
+    keys: tuple[str, ...]
+    chip: str
+    label: str
+    contexts: frozenset[FocusContext]
+    available: str | None = None
+    group: Literal["now", "find"] = "now"
+    owner: Literal["screen", "list"] = "screen"
+    actions: tuple[str, ...] = ()
+
+
+_ANYWHERE: frozenset[FocusContext] = frozenset(FOCUS_CONTEXTS)
+_LIST: frozenset[FocusContext] = frozenset({"LIST"})
+#: The kind keys act on the navigation surfaces and the three lists (spec
+#: 4.6; R7: the entries and conversations lists arm the kind keys and ``/``
+#: only), never on a button, a text field or a form control (spec 4.12, G7a).
+_KIND_CONTEXTS: frozenset[FocusContext] = frozenset({"NAV", "LIST", "ENTRIES", "WLIST"})
+
+#: Every key B3's projection knows, in the order F1 and the guide list them.
+#: Today's letter order is c/p/d/l (R8; B6 reorders it with the rail).
+KEY_TABLE: tuple[KeyRow, ...] = (
+    KeyRow(
+        "kind",
+        ("c", "p", "d", "l", "left_square_bracket", "right_square_bracket"),
+        "c/p/d/l [ ]",
+        "kind",
+        _KIND_CONTEXTS,
+        group="find",
+        actions=("personas_mode", "personas_mode_cycle"),
+    ),
+    KeyRow("m", ("m",), "m", "mark", _LIST, owner="list", actions=("toggle_mark",)),
+    KeyRow(
+        "s",
+        ("s",),
+        "s",
+        "sort",
+        _LIST,
+        available="sortable",
+        owner="list",
+        actions=("cycle_sort",),
+    ),
+    KeyRow(
+        "space",
+        ("space",),
+        "space",
+        "on/off",
+        _LIST,
+        available="toggleable",
+        owner="list",
+        actions=("toggle_highlighted",),
+    ),
+    KeyRow(
+        "ctrl+f",
+        ("ctrl+f",),
+        "ctrl+f",
+        "search",
+        _ANYWHERE,
+        group="find",
+        actions=("personas_search",),
+    ),
+    KeyRow(
+        "ctrl+n",
+        ("ctrl+n",),
+        "ctrl+n",
+        "new",
+        _ANYWHERE,
+        group="find",
+        actions=("personas_new",),
+    ),
+    KeyRow(
+        "f6",
+        ("f6", "shift+f6"),
+        "F6",
+        "next pane",
+        _ANYWHERE,
+        group="find",
+        actions=("focus_next_workbench_pane", "focus_previous_workbench_pane"),
+    ),
+    KeyRow(
+        "tab",
+        ("tab", "shift+tab"),
+        "tab",
+        "stays inside Roleplay",
+        _ANYWHERE,
+        group="find",
+        actions=("region_focus_next", "region_focus_previous"),
+    ),
+)
+_ROWS: dict[str, KeyRow] = {row.key: row for row in KEY_TABLE}
+
+
+def focus_context(focus: FocusFacts, layout: KeyLayout) -> FocusContext:
+    """Where focus is, in the projection's terms (spec 4.2).
+
+    Args:
+        focus: The focused widget as plain values.
+        layout: Which panes show.
+
+    Returns:
+        The focus context; ``NONE`` outside the screen's content and for a
+        control in a pane the layout hides (spec I1: no key acts on what the
+        user cannot see).
+    """
+    ancestors = focus.ancestor_ids
+    if SCREEN_CONTENT_ID not in ancestors:
+        return "NONE"
+    if focus.widget_id in MODE_CHIP_IDS or focus.widget_id in RAIL_HANDLE_IDS:
+        return "NAV"
+    if ITEMS_PANE_ID in ancestors:
+        if not layout.items_shown:
+            return "NONE"
+        if focus.role == "text":
+            return "LIST_TEXT"
+        return "LIST" if focus.widget_id == ARRIVAL_FOCUS_ID else "LIST_BTN"
+    if WORK_PANE_IDS.isdisjoint(ancestors):
+        return "NONE"
+    if (INSPECTOR_PANE_ID in ancestors and not layout.inspector_shown) or (
+        WORK_AREA_ID in ancestors and not layout.work_shown
+    ):
+        return "NONE"
+    if focus.widget_id in ENTRIES_IDS:
+        return "ENTRIES"
+    if focus.widget_id in WLIST_IDS:
+        return "WLIST"
+    if focus.role == "text":
+        return "WORK_TEXT"
+    return "WORK_FORM" if focus.role == "form" else "WORK_BTN"
+
+
+def _hint(row: KeyRow, state: KeyState) -> KeyHint:
+    label = "unmark" if row.key == "m" and state.cursor_marked else row.label
+    available = row.available is None or bool(getattr(state, row.available))
+    return KeyHint(row.chip, label, available)
+
+
+def armed_keys(ctx: FocusContext, state: KeyState) -> tuple[KeyHint, ...]:
+    """The keys this context arms, in ``KEY_TABLE`` order, each with its label
+    and whether it can act in this state.
+
+    Args:
+        ctx: The focus context.
+        state: What the keys read besides focus.
+
+    Returns:
+        One hint per armed row.
+    """
+    return tuple(_hint(row, state) for row in KEY_TABLE if ctx in row.contexts)
+
+
+def key_armed(key: str, ctx: FocusContext, state: KeyState) -> bool:
+    """Whether ``key`` acts here (``PersonasScreen.check_action``'s one question).
+
+    Args:
+        key: A ``KeyRow.key`` (``kind``, ``m``, ``ctrl+f``, ...).
+        ctx: The focus context.
+        state: What the keys read besides focus.
+
+    Returns:
+        True when the row exists, ``ctx`` arms it and its state flag holds.
+    """
+    row = _ROWS.get(key)
+    return row is not None and ctx in row.contexts and _hint(row, state).available
+
+
 __all__ = [
     "ALSO_IN_LABEL",
     "ALSO_IN_ORDER",
@@ -761,16 +1051,22 @@ __all__ = [
     "CHIP_CHROME_CELLS",
     "CONTROL_GAP_CELLS",
     "DELETE_MODAL_MAX_NAMES",
+    "ENTRIES_IDS",
+    "FOCUS_CONTEXTS",
     "HEADER_PADDING_CELLS",
     "HEADER_TITLE",
+    "INSPECTOR_PANE_ID",
+    "ITEMS_PANE_ID",
     "ITEM_GAP_CELLS",
     "ITEM_KINDS",
+    "KEY_TABLE",
     "KIND_FOR_MODE",
     "KIND_GAP_CELLS",
     "LAST_DEGRADE_STEP",
     "LEAVES_SCREEN_CLASSES",
     "LEAVES_SCREEN_IDS",
     "LOADING_DELAY_SECONDS",
+    "MODE_CHIP_IDS",
     "MODE_DESCRIPTORS",
     "MODE_FOR_KIND",
     "MODE_LABELS",
@@ -780,10 +1076,12 @@ __all__ = [
     "NO_MATCH_ECHO_MAX_CELLS",
     "PORTRAIT_NEEDS_LOCAL",
     "RAIL_COLLAPSE_CELLS",
+    "RAIL_HANDLE_IDS",
     "RAIL_TITLE",
     "RAIL_TITLE_CHROME_CELLS",
     "ROLEPLAY_PANE_CLASS_NAMES",
     "SCENT_MAX_CELLS",
+    "SCREEN_CONTENT_ID",
     "SEARCH_CHROME_CELLS",
     "SERVER_CHARACTERS_READ_ONLY",
     "SERVER_LABEL_MAX_CELLS",
@@ -800,11 +1098,20 @@ __all__ = [
     "UNSAVED_CHIP",
     "UNSAVED_CHIP_SHORT",
     "UNSAVED_SHORT_BELOW_COLUMNS",
+    "WLIST_IDS",
+    "WORK_AREA_ID",
+    "WORK_PANE_IDS",
     "AlsoInTarget",
     "Collection",
     "DeleteModalCopy",
     "DraftSnapshotLike",
+    "FocusContext",
+    "FocusFacts",
     "ItemPrompt",
+    "KeyHint",
+    "KeyLayout",
+    "KeyRow",
+    "KeyState",
     "ListAnchor",
     "ListFence",
     "ListWindowRequest",
@@ -821,6 +1128,7 @@ __all__ = [
     "ToolbarFit",
     "WindowIntent",
     "WorkbenchHeaderState",
+    "armed_keys",
     "build_header_view",
     "build_item_prompt",
     "cell_len",
@@ -834,6 +1142,8 @@ __all__ = [
     "escape_markup",
     "fit_header_item",
     "fit_items_toolbar",
+    "focus_context",
+    "get_args",
     "gutter_mark_columns",
     "header_item",
     "header_kind",
@@ -846,6 +1156,7 @@ __all__ = [
     "item_density",
     "item_gutter",
     "items_border_title",
+    "key_armed",
     "leaves_screen",
     "loaded_position",
     "loading_text",
