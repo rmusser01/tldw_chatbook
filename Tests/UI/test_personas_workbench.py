@@ -7168,24 +7168,28 @@ class TestConversationsPanel:
             assert navigation.region.y - send.region.y == 3
             assert back.region.y == navigation.region.y == library.region.y
 
-    async def test_conversation_preview_f6_and_tab_order_start_at_resume(
+    async def test_conversation_preview_f6_lands_on_the_transcript_and_tab_reaches_its_actions(
         self, mock_app_instance, stub_characters, stub_conversations
     ):
+        """Frame slice B3 (spec I2, R12): F6 never lands on Resume chat, whose
+        Enter leaves Roleplay (dev's F6 did); the transcript's scroll is the
+        work pane's stop, and Shift+Tab still reaches every transcript action
+        in order."""
         app = PersonasTestApp(mock_app_instance)
         async with app.run_test(size=(160, 50)) as pilot:
             screen = await self._open_conversation(pilot)
             screen.query_one("#personas-library-rows").focus()
             await pilot.press("f6")
             await pilot.pause()
-            assert pilot.app.focused.id == "personas-conversation-resume"
+            assert pilot.app.focused.id == "personas-transcript-scroll"
             expected = (
-                "personas-conversation-continue-console",
-                "personas-conversation-back",
                 "personas-conversation-open-library",
-                "personas-transcript-scroll",
+                "personas-conversation-back",
+                "personas-conversation-continue-console",
+                "personas-conversation-resume",
             )
             for focus_id in expected:
-                await pilot.press("tab")
+                await pilot.press("shift+tab")
                 await pilot.pause()
                 assert pilot.app.focused.id == focus_id
 

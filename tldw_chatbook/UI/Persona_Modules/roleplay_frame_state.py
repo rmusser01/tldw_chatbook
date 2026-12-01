@@ -359,11 +359,16 @@ def _status_text(inputs: RoleplayHeaderInputs, step: int) -> str:
 
 
 def _blocked_text(step: int) -> str:
-    """The blocked-destination chip at one degrade step (never "Ready")."""
+    """The blocked-destination chip at one degrade step (never "Ready").
+
+    One copy for every not-ready reason (R11: a missing key, invalid
+    settings or an unknown provider, not only "no provider"). The short form
+    keeps B1's 65-column floor (``Chat provider not ready ›`` would need 72).
+    """
     go = resolve_glyph(_GO)
     if step < 2:
-        return f"No chat provider {resolve_glyph(_SEPARATOR)} Settings {go}"
-    return f"No chat provider {go}"
+        return f"Chat provider not ready {resolve_glyph(_SEPARATOR)} Settings {go}"
+    return f"Chat not ready {go}"
 
 
 def _required_cells(kind: str, chips: tuple[str, ...], status: str) -> int:
@@ -385,9 +390,12 @@ def build_header_view(inputs: RoleplayHeaderInputs, width: int) -> RoleplayHeade
 
     The unsaved chip is short below ``UNSAVED_SHORT_BELOW_COLUMNS``. Then the
     longest forms that fit win, degrading in this order until they fit:
-    drop the server label, shorten the blocked chip, then show the status as
-    ``Server``. The title and the kind never change, and the item label takes
-    whatever is left (``fit_header_item``).
+    shorten the unsaved chip, drop the server label, shorten the blocked
+    chip, then show the status as ``Server``. The title and the kind never
+    change, and the item label takes whatever is left (``fit_header_item``).
+    (Frame slice B3: R11's longer blocked chip made the 100-column switch to
+    the long unsaved chip shorten the blocked one, so a wider header painted
+    less; the unsaved chip now yields first.)
 
     Args:
         inputs: Gathered by the screen.
@@ -397,12 +405,14 @@ def build_header_view(inputs: RoleplayHeaderInputs, width: int) -> RoleplayHeade
         The view to paint.
     """
     kind = header_kind(inputs.mode)
-    unsaved = ""
+    unsaved_forms = ("",)
     if inputs.unsaved:
-        unsaved = (
-            UNSAVED_CHIP_SHORT if width < UNSAVED_SHORT_BELOW_COLUMNS else UNSAVED_CHIP
-        )
-    for step in range(LAST_DEGRADE_STEP + 1):
+        unsaved_forms = (UNSAVED_CHIP_SHORT,)
+        if width >= UNSAVED_SHORT_BELOW_COLUMNS:
+            unsaved_forms = (UNSAVED_CHIP, UNSAVED_CHIP_SHORT)
+    ladder = [(unsaved_forms[0], 0)]
+    ladder += [(unsaved_forms[-1], step) for step in range(LAST_DEGRADE_STEP + 1)]
+    for unsaved, step in ladder:
         blocked = _blocked_text(step) if inputs.provider_blocked else ""
         status = _status_text(inputs, step)
         if _required_cells(kind, (unsaved, blocked), status) <= width:
@@ -1383,6 +1393,7 @@ FOOTER_SOURCE = "personas"
 EDITOR_VIEW_IDS: frozenset[str] = frozenset(EDITOR_CANCEL_IDS)
 #: Enter's verb where a control's own label does not say what Enter does.
 ENTER_LABELS: dict[str, str] = {
+    "personas-header-blocked": "open Settings",
     "personas-library-sort": "change sort",
     "personas-library-tag": "filter by tag",
     "personas-library-rail-collapse": "hide pane",
