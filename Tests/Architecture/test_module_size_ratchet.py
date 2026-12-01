@@ -631,7 +631,9 @@ _BUDGETS: dict[str, int] = {
     # T2, arrival on the items list (AUTO_FOCUS, arrival_focus_target, the
     # mount landing and the one-pane re-land): +69 (17,078 -> 17,147).
     # T3, TAB_REGION (Tab stays inside the content): +4 (17,147 -> 17,151).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17151,
+    # T5, check_action and the letter scope (_focus_role, _focus_facts,
+    # _key_layout, _key_state): +100 (17,151 -> 17,251).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17251,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

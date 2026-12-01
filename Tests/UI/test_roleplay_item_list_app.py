@@ -6038,3 +6038,198 @@ async def test_tab_after_the_items_pane_collapses_lands_inside_the_screen(volume
             if node is screen:
                 break
             assert node.display, node
+
+
+# ---- Frame slice B3: letters act only on navigation surfaces (spec 4.6, 4.12; AC#4) ----
+
+#: (what to open first, the control): a button, a text field or a form control.
+_INERT_TARGETS = {
+    "toolbar sort": ("", "#personas-library-sort"),
+    "inspector delete": ("", "#personas-delete"),
+    "search box": ("", "#personas-library-search"),
+    "editor name": ("character", "#personas-char-editor-name"),
+    "persona switch": ("persona", "#personas-editor-enabled"),
+    "persona select": ("persona", "#personas-editor-mode"),
+}
+
+
+async def _open_editor(pilot, screen, editor: str) -> None:
+    """Open the character card's Edit, or a blank persona draft."""
+    if editor == "character":
+        await wait_until(
+            pilot,
+            lambda: screen.state.selected_entity_id is not None,
+            what="the auto-selected character",
+        )
+        await settle(pilot)
+        assert await pilot.click("#personas-card-edit-character")
+        await wait_until(pilot, lambda: screen._edit_mode == "edit", what="Edit")
+    elif editor == "persona":
+        assert await pilot.click("#personas-mode-personas")
+        await settle(pilot)
+        await start_new(pilot)
+        await wait_until(
+            pilot, lambda: screen._edit_mode == "create", what="the blank persona"
+        )
+    await settle(pilot)
+
+
+@pytest.mark.parametrize("target", list(_INERT_TARGETS))
+async def test_letters_are_inert_on_buttons_text_fields_and_form_controls(
+    mock_app_instance, volume_348, target
+):
+    """AC#4 (RP-033, G7a): ``l`` from a button, a text field or a form control
+    leaves the kind alone, and a text field types it. On dev the kind letters
+    were screen bindings with no ``check_action``, so they switched the kind
+    from every control that does not consume a printable key (a button, a
+    Switch, a closed Select); B3 fixes that."""
+    editor, selector = _INERT_TARGETS[target]
+    service, _ = _persona_service(_personas(3))
+    mock_app_instance.character_persona_scope_service = service
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_editor(pilot, screen, editor)
+        mode = screen.state.active_mode
+        widget = screen.query_one(selector)
+        before = getattr(widget, "value", None)
+        widget.focus()
+        await pilot.pause()
+        assert screen.focused is widget
+        await pilot.press("l")
+        await settle(pilot)
+        assert screen.state.active_mode == mode
+        assert screen.focused is widget
+        if isinstance(widget, Input):  # typed (focus selects the old text)
+            assert widget.value.endswith("l") and widget.value != before
+        else:
+            assert getattr(widget, "value", None) == before
+
+
+async def test_kind_letters_act_on_the_mode_strip_chips(mock_app_instance, volume_348):
+    """Owner decision O2: until B6 removes the strip, its chips are
+    navigation, so the kind keys act there (AC#4's one named Button
+    exception); the active kind's own letter does nothing."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        for key, mode in (("l", "lore"), ("right_square_bracket", "characters")):
+            active = screen.state.active_mode
+            screen.query_one(f"#personas-mode-{active}").focus()
+            await pilot.pause()
+            assert screen.check_action("personas_mode", (active,)) is False
+            assert screen.check_action("personas_mode", ("personas",)) is True
+            await pilot.press(key)
+            await wait_until(
+                pilot, lambda mode=mode: screen.state.active_mode == mode, what=mode
+            )
+            await settle(pilot)
+
+
+async def test_l_from_the_list_switches_to_lore(mock_app_instance, volume_348):
+    """AC#6: from the arrival focus (the list), ``l`` switches to Lore books."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        assert screen.focused is screen.query_one(RoleplayItemList)
+        await pilot.press("l")
+        await wait_until(
+            pilot, lambda: screen.state.active_mode == "lore", what="Lore books"
+        )
+
+
+async def test_kind_letters_work_from_the_entries_and_conversations_lists(
+    mock_app_instance, volume_348
+):
+    """R7: the entries list and the conversations list arm the kind keys
+    (and, from T11, ``/``), not the entry verbs (those wait for B9a/B9b)."""
+    from tldw_chatbook.Character_Chat.world_book_manager import WorldBookManager
+
+    book = f"lore:{WorldBookManager(volume_348).create_world_book('Codex Arcana')}"
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        conversations = screen.query_one("#personas-conversations-list")
+        conversations.focus()
+        await pilot.pause()
+        assert screen.focused is conversations
+        await pilot.press("p")
+        await wait_until(
+            pilot, lambda: screen.state.active_mode == "personas", what="Personas"
+        )
+        await settle(pilot)
+        assert await pilot.click("#personas-mode-lore")
+        await wait_until(
+            pilot, lambda: book in visible_item_ids(screen), what="the lore list"
+        )
+        await select_roleplay_item(pilot, screen, book)
+        await wait_until(
+            pilot,
+            lambda: bool(screen.query("#personas-lore-entries-table")),
+            what="the entries table",
+        )
+        entries = screen.query_one("#personas-lore-entries-table")
+        await wait_until(pilot, lambda: entries in screen.focus_chain, what="entries")
+        entries.focus()
+        await pilot.pause()
+        assert screen.focused is entries
+        await pilot.press("c")
+        await wait_until(
+            pilot,
+            lambda: screen.state.active_mode == "characters",
+            what="Characters",
+        )
+
+
+#: Bindings that work from every focus: check_action passes them everywhere
+#: (Tab never fails over, ADR-299; ctrl+s through T10 and Escape through T7
+#: decide inside their actions, as on dev).
+_UNIVERSAL_ACTIONS = frozenset(
+    {
+        "region_focus_next",
+        "region_focus_previous",
+        "copy_text",
+        "focus_next_workbench_pane",
+        "focus_previous_workbench_pane",
+        "personas_new",
+        "personas_search",
+        "personas_attach",
+        "personas_save",
+        "personas_escape",
+    }
+)
+
+
+async def test_every_binding_is_gated_or_universal(mock_app_instance, volume_348):
+    """Library's audit (``test_library_screen_bindings_are_all_gated_or_
+    universal``): every PersonasScreen binding is either declared universal
+    or gated by ``check_action``, which with nothing focused (the NONE
+    context, spec I1) arms no gated key. A binding added without a branch
+    falls to the default True and fails here, so F1 (T9) and the footer can
+    never advertise it where it does nothing."""
+    from textual.actions import parse
+    from textual.binding import Binding
+
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        screen.set_focus(None)
+        await pilot.pause()
+        actions = {
+            parse(binding.action)[1:]
+            for binding in PersonasScreen.BINDINGS
+            if isinstance(binding, Binding)
+        }
+        assert len(actions) >= 10
+        mismatches = [
+            (name, params, screen.check_action(name, params))
+            for name, params in sorted(actions)
+            if screen.check_action(name, params) is not (name in _UNIVERSAL_ACTIONS)
+        ]
+        assert mismatches == []
+        assert {name for name, _ in actions} >= _UNIVERSAL_ACTIONS
