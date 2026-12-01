@@ -673,6 +673,34 @@ async def test_a_changed_request_reopens_with_discard_and_the_rebuild_reason(
     assert checkpoints(db) == [] and lock_files(db) == []
 
 
+def rebuildable(sent: tuple, rebuilt: tuple, mixins: tuple = ()) -> bool:
+    """Whether a Regenerate that sent ``sent`` is offered a Retry rebuilding ``rebuilt``."""
+    from tldw_chatbook.Chat.console_pending_reply_checkpoint import (
+        pending_reply_checkpoint,
+    )
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleRequestRoute
+
+    spec = pending_reply_checkpoint(
+        SimpleNamespace(
+            store=SimpleNamespace(session_is_ephemeral=lambda _session_id: False)
+        ),
+        owner_id="session-1",
+        route=ConsoleRequestRoute.REGENERATE,
+        prefill=None,
+        prefill_from_one_shot=False,
+        turn_context=SimpleNamespace(
+            library_authority=SimpleNamespace(attempt_id="attempt-1"),
+            resolved_destination=object(),
+            prompt_mixins=SimpleNamespace(items=mixins),
+        ),
+        attempt_id="attempt-1",
+        sent_messages=sent,
+        rebuild_rows=lambda: rebuilt,
+    )
+    assert spec is not None
+    return spec.reconstructability.evidence_reconstructable
+
+
 def test_a_reply_with_mixins_is_never_rebuildable_even_when_its_rows_match() -> None:
     """The offer follows #3717's claim, which refuses a recorded mix-in attempt.
 
@@ -680,38 +708,37 @@ def test_a_reply_with_mixins_is_never_rebuildable_even_when_its_rows_match() -> 
     already catches them; this pins the rule itself, so a mix-in that leaves
     the rows unchanged is not offered a Retry the claim would then refuse.
     """
-    from tldw_chatbook.Chat.console_pending_reply_checkpoint import (
-        pending_reply_checkpoint,
-    )
-    from tldw_chatbook.Chat.console_trace_provenance import ConsoleRequestRoute
-
-    authority = SimpleNamespace(attempt_id="attempt-1")
-    controller = SimpleNamespace(
-        store=SimpleNamespace(session_is_ephemeral=lambda _session_id: False)
-    )
     rows = ({"role": "user", "content": "question"},)
 
-    def rebuildable(mixins: tuple) -> bool:
-        spec = pending_reply_checkpoint(
-            controller,
-            owner_id="session-1",
-            route=ConsoleRequestRoute.REGENERATE,
-            prefill=None,
-            prefill_from_one_shot=False,
-            turn_context=SimpleNamespace(
-                library_authority=authority,
-                resolved_destination=object(),
-                prompt_mixins=SimpleNamespace(items=mixins),
-            ),
-            attempt_id="attempt-1",
-            sent_messages=rows,
-            source_messages=rows,
-        )
-        assert spec is not None
-        return spec.reconstructability.evidence_reconstructable
+    assert rebuildable(rows, rows) is True
+    assert rebuildable(rows, rows, mixins=("a-mixin",)) is False
 
-    assert rebuildable(()) is True
-    assert rebuildable(("a-mixin",)) is False
+
+def test_the_comparison_ignores_only_the_two_saved_ids() -> None:
+    """The native message id decides which rows get thinking and continuation
+    sidecars, so rows naming other messages are another request; the saved
+    message and conversation ids never go out, so a different spelling of them
+    is the same one.
+    """
+    from tldw_chatbook.Chat.console_chat_controller import NATIVE_MESSAGE_ID_KEY
+    from tldw_chatbook.Chat.console_prepared_request import (
+        PERSISTED_CONVERSATION_ID_KEY,
+        PERSISTED_MESSAGE_ID_KEY,
+    )
+
+    def user_row(native: str, persisted: str) -> tuple:
+        return (
+            {
+                "role": "user",
+                "content": "question",
+                NATIVE_MESSAGE_ID_KEY: native,
+                PERSISTED_MESSAGE_ID_KEY: persisted,
+                PERSISTED_CONVERSATION_ID_KEY: f"conversation-{persisted}",
+            },
+        )
+
+    assert rebuildable(user_row("u-1", "p-1"), user_row("u-1", "p-2")) is True
+    assert rebuildable(user_row("u-1", "p-1"), user_row("u-2", "p-1")) is False
 
 
 # -- delta review of the #3717 composition (2026-11-30) --------------------------
@@ -923,3 +950,68 @@ async def test_a_recovered_send_in_an_automatic_chat_still_searches_again(
     assert retried.accepted, retried.visible_copy
     assert queries == ["first question", "second question", "second question"]
     assert "EVIDENCE-TEXT" in json.dumps(restored.gateway.seen[-1])
+
+
+# -- N2: the rebuild read runs only when it can decide the offer ---------------
+
+
+def count_rebuild_reads(monkeypatch) -> dict[str, int]:
+    """Count the checkpoints ``PendingReply`` builds and the rebuild reads it makes."""
+    from tldw_chatbook.Chat import console_pending_reply_checkpoint as module
+
+    counts = {"checkpoints": 0, "reads": 0}
+    build, read = module.pending_reply_checkpoint, module._retry_rebuild_rows
+
+    def counted_build(*args, **kwargs):
+        counts["checkpoints"] += 1
+        return build(*args, **kwargs)
+
+    def counted_read(*args, **kwargs):
+        counts["reads"] += 1
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(module, "pending_reply_checkpoint", counted_build)
+    monkeypatch.setattr(module, "_retry_rebuild_rows", counted_read)
+    return counts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case", ["plain", "continue", "prefill", "mixins", "skill", "temporary"]
+)
+async def test_the_rebuild_read_runs_only_when_it_can_decide_the_offer(
+    tmp_path, databases, monkeypatch, case
+) -> None:
+    """The read serializes the whole history, images included, on the event loop.
+
+    A Continue, a pinned prefill, prompt mix-ins and a bound skill are never
+    rebuildable, and a temporary chat saves no checkpoint, so none of them
+    reads it. A plain Regenerate does, once, and stays rebuildable. Red before:
+    every pending reply read it before anything else was checked.
+    """
+    console = window(tmp_path, databases)
+    session_id = console.session_id
+    if case == "temporary":
+        session_id = console.store.create_session(session_id="temp", ephemeral=True).id
+        sent = await console.controller.submit_draft("question", session_id=session_id)
+        assert sent.accepted, sent.visible_copy
+        reply_id = sent.assistant_message_id
+    else:
+        _user_id, reply_id = await first_turn(console)
+    if case == "prefill":
+        # This window's chat has no settings snapshot to pin one in.
+        monkeypatch.setattr(
+            console.controller, "_pinned_prefill_for_session", lambda _id: "Sure:"
+        )
+    elif case in {"mixins", "skill"}:
+        change_the_request(console, monkeypatch, case)
+    counts = count_rebuild_reads(monkeypatch)
+
+    result = await (
+        console.controller.continue_from_message(reply_id)
+        if case == "continue"
+        else console.controller.regenerate_message(reply_id)
+    )
+
+    assert result.accepted, result.visible_copy
+    assert counts == {"checkpoints": 1, "reads": 1 if case == "plain" else 0}
