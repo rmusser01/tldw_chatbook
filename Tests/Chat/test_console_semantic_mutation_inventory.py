@@ -104,7 +104,10 @@ DIRECT_SQL_ROUTE_CLASSIFICATION: dict[str, str] = {
             "tldw_chatbook/Chat/library_preparation.py::LibraryPreparationContribution.write::sql:insert:message_trajectory_metadata",
             # TASK-33621.83 (#3853): a Retry replaces its turn's Library outcome
             # record when its request goes out, as the two writers above record
-            # it on a send. Trajectory metadata only; nothing model-visible.
+            # it on a send. A later Retry reads these rows only to see whether
+            # the turn bypassed the Library (retry_searches_library); this writer
+            # runs only after a Retry searched and never writes `bypassed`, so it
+            # cannot change that answer -- request preparation, not a revision.
             "tldw_chatbook/Chat/console_library_preparation.py::RetryLibraryRecord._replace::sql:delete:message_trajectory_metadata",
             "tldw_chatbook/Chat/console_library_preparation.py::RetryLibraryRecord._replace::sql:insert:message_trajectory_metadata",
             "tldw_chatbook/Chat/console_trace_maintenance.py::LegacyTraceMaintenance._run_admitted_batch::sql:delete:message_exchanges",
