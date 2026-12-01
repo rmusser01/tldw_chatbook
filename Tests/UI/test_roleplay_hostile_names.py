@@ -20,8 +20,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from textual.content import Content
 from textual.visual import visualize
-from textual.widgets import Static
+from textual.widgets import Button, Static
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (bootstrap profile)
 import tldw_chatbook.UI.CCP_Modules.ccp_character_handler as character_handler_module
@@ -756,3 +757,48 @@ async def test_help_title_paints_a_hostile_loaded_name_literally(
         assert panel.state.title == title
         assert any(title in row for row in painted_rows(panel)), painted_rows(panel)
         assert click_meta_cells(panel) == []
+
+
+@pytest.mark.parametrize("label", ("[b]x[/]", *HOSTILE_NAMES))
+async def test_the_footer_names_a_focused_button_by_its_label_literally(
+    label, mock_app_instance, monkeypatch
+):
+    """Frame slice B3 (spec 4.7, TASK-1513): the footer's Enter chip names a
+    focused button by its label, and the footer paints with markup on, so a
+    label shaped like markup is escaped on the way in: it paints as typed,
+    raises nothing and carries no ``@click``. F1, which paints with markup
+    off, lists it plain (no backslash). Button labels are app copy today, so
+    the sink was latent; it is new with B3, which closes it."""
+    from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
+    from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+
+    seed_mock_characters(
+        monkeypatch, [{"id": 1, "name": "Ada", "description": "d", "version": 1}]
+    )
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, app_class=_RecordingStyledApp
+    ) as pilot:
+        screen = pilot.app.screen
+        button = screen.query_one("#personas-preview-toggle", Button)
+        button.label = Content(f"Open {label}")
+        button.focus()
+        await settle(pilot)
+        verb = frame_state.ellipsize_cells(
+            f"open {label}", frame_state.ENTER_LABEL_MAX_CELLS
+        )
+        assert any(f"enter {verb} |" in row for row in painted_rows(screen))
+        assert click_meta_cells(screen) == []
+        footer = screen.query_one(AppFooterStatus)
+        assert footer.shortcut_text.startswith(
+            f"enter {frame_state.escape_markup(verb)} |"
+        )
+        screen.action_show_workbench_help()
+        await wait_until(
+            pilot,
+            lambda: isinstance(pilot.app.screen, WorkbenchHelpPanel),
+            what="the help panel",
+        )
+        rows = {
+            row for _, group in pilot.app.screen.state.shortcut_groups for row in group
+        }
+        assert ("enter", verb) in rows, rows
