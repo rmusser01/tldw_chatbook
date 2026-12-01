@@ -269,7 +269,10 @@ async def test_accepted_close_fences_late_manual_start_during_actual_drain(
 
     runtime, controller, bridge, store, session = _runtime_with_fleet()
     other = store.create_session(ephemeral=True)
-    bind_app(controller, SimpleNamespace(console_runtime=runtime))
+    app = SimpleNamespace(console_runtime=runtime)
+    bind_app(controller, app)
+    # The runtime's app is the controller's (TASK-36947.4.1, plan section 1.8).
+    runtime._app = app
     bridge.runs_db = AgentRunsDB(tmp_path / "runs.db")
     bridge.runtime_capacity = RuntimeCapacity()
     helper = runtime.worktree_recovery

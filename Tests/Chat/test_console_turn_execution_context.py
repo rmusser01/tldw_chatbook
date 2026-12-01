@@ -63,7 +63,12 @@ from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationSt
 from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
 from tldw_chatbook.Workspaces import SkippedReviewRoot
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
-from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app, bound_app
+from Tests.Chat.console_controller_factory import (
+    bind_app,
+    bind_runtime_app,
+    bound_app,
+    update_app,
+)
 
 
 # Runtime/config authority must retain the profile selected during collection.
@@ -701,7 +706,8 @@ async def test_manual_runtime_custody_reaches_the_existing_agent_bridge_once(tmp
     runtime.set_chat_store(store)
     bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
-    bind_app(controller, SimpleNamespace(workspace_registry_service=Registry()))
+    # The runtime's app is the controller's (TASK-36947.4.1, plan section 1.8).
+    update_app(controller, workspace_registry_service=Registry())
     configuration = controller.resolve_runtime_turn_configuration_snapshot(
         session.id
     )

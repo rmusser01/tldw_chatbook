@@ -253,9 +253,11 @@ class _View:
         return dict(self._hooks)
 
 
-def _runtime_with(controller: ConsoleChatController, view: _View) -> ConsoleRuntime:
-    """A runtime holding `controller`, attached to `view`."""
-    runtime = ConsoleRuntime(app=None)
+def _runtime_with(
+    controller: ConsoleChatController, view: _View, app: object | None = None
+) -> ConsoleRuntime:
+    """A runtime over `app` holding `controller`, attached to `view`."""
+    runtime = ConsoleRuntime(app=app)
     runtime.set_chat_store(controller.store)
     bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
@@ -785,7 +787,8 @@ async def test_leaving_console_does_not_resolve_a_pending_approval_round():
     bind_app(controller, _ThreadApp())
     mounted = threading.Event()
     view = _View({"set_pending_approval": lambda payload: mounted.set()})
-    runtime = _runtime_with(controller, view)
+    # The runtime's app is the controller's (TASK-36947.4.1, plan section 1.8).
+    runtime = _runtime_with(controller, view, app=bound_app(controller))
 
     decisions: dict[str, str] = {}
 
