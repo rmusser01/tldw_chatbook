@@ -13024,7 +13024,9 @@ class TestKeyboardInteraction:
             await pilot.press("x")
             await pilot.pause()
             confirms = self._bypass_confirm(screen, True)
-            await pilot.press("escape")
+            # Frame slice B3 (spec 4.5): the first Escape leaves the field for
+            # the editor's Cancel (rung 3), the second cancels (rung 5).
+            await pilot.press("escape", "escape")
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
@@ -13042,7 +13044,9 @@ class TestKeyboardInteraction:
             await pilot.press("x")  # real edit; the guard must fire
             await pilot.pause()
             confirms = self._bypass_confirm(screen, False)
-            await pilot.press("escape")
+            # Frame slice B3 (spec 4.5): the first Escape leaves the field for
+            # the editor's Cancel (rung 3), the second cancels (rung 5).
+            await pilot.press("escape", "escape")
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
@@ -13080,6 +13084,48 @@ class TestKeyboardInteraction:
             # Back returns focus to the conversations list in the inspector.
             focused = pilot.app.focused
             assert focused is not None and focused.id == "personas-conversations-list"
+
+    @pytest.mark.parametrize("closing", ["editor", "transcript"])
+    async def test_focus_after_editor_cancel_and_transcript_back_is_never_none(
+        self, mock_app_instance, stub_characters, stub_conversations, closing
+    ):
+        """Spec I1: Escape closing the editor (two presses: leave the field,
+        then cancel the clean draft) or the transcript from inside it (rung 4)
+        hides the widget that held focus; focus then sits on a displayed
+        control inside the screen's content, never on None or a hidden
+        sibling."""
+        app = PersonasTestApp(mock_app_instance)
+        async with app.run_test(size=(160, 50)) as pilot:
+            if closing == "editor":
+                screen = await self._open_create_editor(pilot)
+                presses = 2
+            else:
+                screen = await _mounted(pilot)
+                await select_roleplay_item(pilot, screen, "character:1", via="click")
+                await pilot.app.workers.wait_for_complete()
+                await pilot.pause()
+                await pilot.click("#personas-conversation-row-conv-1")
+                await pilot.app.workers.wait_for_complete()
+                await pilot.pause()
+                # Focus inside the transcript, which Back hides (rung 4).
+                screen.query_one("#personas-transcript-scroll").focus()
+                await pilot.pause()
+                presses = 1
+            for _ in range(presses):
+                await pilot.press("escape")
+                await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert screen._edit_mode == "view"
+            transcript = screen.query_one("#personas-conversation-transcript-view")
+            assert transcript.display is False
+            focused = screen.focused
+            assert focused is not None and focused in screen.focus_chain, focused
+            assert any(node.id == "screen-content" for node in focused.ancestors)
+            for node in focused.ancestors_with_self:
+                if node is screen:
+                    break
+                assert node.display, node
 
     async def test_escape_blurs_search_input(self, mock_app_instance, stub_characters):
         app = PersonasTestApp(mock_app_instance)
@@ -13194,7 +13240,9 @@ class TestKeyboardInteraction:
             assert "ctrl+s save unavailable" not in footer.shortcut_text
             assert "ctrl+s save" in footer.shortcut_text
             confirms = self._bypass_confirm(screen, True)
-            await pilot.press("escape")
+            # Frame slice B3 (spec 4.5): the first Escape leaves the field for
+            # the editor's Cancel (rung 3), the second cancels (rung 5).
+            await pilot.press("escape", "escape")
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
@@ -13254,7 +13302,9 @@ class TestKeyboardInteraction:
         async with app.run_test() as pilot:
             screen = await self._open_create_editor(pilot)
             self._bypass_confirm(screen, True)
-            await pilot.press("escape")
+            # Frame slice B3 (spec 4.5): the first Escape leaves the field for
+            # the editor's Cancel (rung 3), the second cancels (rung 5).
+            await pilot.press("escape", "escape")
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
