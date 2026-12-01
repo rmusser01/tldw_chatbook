@@ -641,7 +641,9 @@ _BUDGETS: dict[str, int] = {
     # T8, the footer follows focus (_push_footer's skip-when-unchanged,
     # on_descendant_focus/blur, the cursor watch, the refresh after a list
     # paint; _shortcut_context returns the projection): +20 (17,284 -> 17,304).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17304,
+    # T9, F1 help from the projection (action_show_workbench_help; the key
+    # state's loaded_name): +26 (17,304 -> 17,330).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17330,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -694,7 +696,9 @@ _BUDGETS: dict[str, int] = {
     # T8, the footer projection (footer_context, Enter's verb, the after-esc
     # chip; KeyRow's footer and after_esc columns; cursor_name): +176
     # (1,315 -> 1,491).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1491,
+    # T9, F1 help (RoleplayHelp, help_state, the surfaces and notes; KeyRow's
+    # help column; loaded_name): +128 (1,491 -> 1,619).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1619,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision

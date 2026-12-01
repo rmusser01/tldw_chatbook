@@ -6843,3 +6843,121 @@ async def test_sort_and_space_hints_show_only_with_the_list_focused(
                 await settle(pilot)
                 chips = footer.shortcut_text.split(" | ")
                 assert not any(chip.startswith(f"{key} ") for chip in chips), selector
+
+
+# ---- Frame slice B3: F1 help from the projection (spec 4.9; AC#5; RP-036) ----
+
+#: An F1 key text as the binding keys it names (``F6 / shift+F6``, ``c p d l``).
+_HELP_KEY_NAMES = {
+    "[": "left_square_bracket",
+    "]": "right_square_bracket",
+    "esc": "escape",
+}
+#: The footer contexts the real app reaches (its Lore books read the app's own
+#: database, not the test's; the pure sweep covers L5 and ENTRIES).
+_F1_CONTEXTS = [name for name in _FOOTER_CONTEXTS if name not in ("L5", "ENTRIES")]
+
+
+def _help_binding_keys(text: str) -> list[str]:
+    tokens = text.replace(" / ", " ").split()
+    return [_HELP_KEY_NAMES.get(token, token.lower()) for token in tokens]
+
+
+def _footer_binding_keys(context) -> set[str]:
+    """The binding keys of every key chip in a footer context."""
+    rows = {row.chip: row for row in frame_state.KEY_TABLE}
+    keys: set[str] = set()
+    for action in context.actions:
+        if action.key in rows:
+            keys.update(rows[action.key].keys)
+        elif action.key:
+            keys.update(_CHIP_BINDING_KEYS[action.key])
+    return keys
+
+
+async def _open_f1(pilot):
+    """F1 in the real app (its binding delegates to the active screen)."""
+    from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
+
+    await pilot.press("f1")
+    await wait_until(
+        pilot,
+        lambda: isinstance(pilot.app.screen, WorkbenchHelpPanel),
+        what="the help panel",
+    )
+    return pilot.app.screen
+
+
+@pytest.mark.parametrize("context_name", _F1_CONTEXTS)
+async def test_f1_lists_every_key_the_footer_shows(volume_348, context_name):
+    """AC#5 (I4): F1 includes the footer, chips its width drops included.
+    On dev F1 was the generic "PersonasScreen Shortcuts" dump of the screen's
+    bindings, wherever focus was: it never named the list's m, s or space
+    (exists on dev; B3 fixes it)."""
+    _, arrange = _FOOTER_CONTEXTS[context_name]
+    async with roleplay_full_app(size=(160, 45), character_db=volume_348) as pilot:
+        screen = pilot.app.screen
+        await arrange(pilot, screen, volume_348)
+        await settle(pilot)
+        footer_keys = _footer_binding_keys(screen._shortcut_context())
+        panel = await _open_f1(pilot)
+        groups = panel.state.shortcut_groups
+        texts = [text for _, rows in groups for text, _ in rows]
+        help_keys = {key for text in texts for key in _help_binding_keys(text)}
+        assert footer_keys and footer_keys <= help_keys, footer_keys - help_keys
+        assert panel.state.title.startswith("Roleplay keys — ")
+
+
+@pytest.mark.parametrize("context_name", ["L0", "L4", "NAV", "T1", "T2", "WLIST"])
+async def test_every_f1_key_row_passes_check_action_where_f1_opened(
+    volume_348, context_name
+):
+    """Spec 4.9 "truthful": every key F1 lists is an active binding with
+    check_action True in the focus F1 was opened from (the kind row: every
+    kind but the active one's letter). The Escape ladder is prose in the
+    notes, so a chip, where Escape does nothing, lists no Escape key."""
+    _, arrange = _FOOTER_CONTEXTS[context_name]
+    async with roleplay_full_app(size=(160, 45), character_db=volume_348) as pilot:
+        screen = pilot.app.screen
+        await arrange(pilot, screen, volume_348)
+        await settle(pilot)
+        active = screen.active_bindings
+        letters = zip(
+            personas_screen_module.MODE_CHIP_ORDER,
+            personas_screen_module.MODE_HOTKEYS,
+            strict=True,
+        )
+        own_letter = dict(letters)[screen.state.active_mode]
+        panel = await _open_f1(pilot)
+        groups = panel.state.shortcut_groups
+        rows = [row for _, group in groups for row in group] + [*panel.state.shortcuts]
+        assert rows
+        for text, label in rows:
+            for key in _help_binding_keys(text):
+                if key == own_letter and text == "c p d l":
+                    continue
+                assert key in active and active[key].enabled, (text, label, key)
+
+
+@pytest.mark.parametrize("opener", ["#personas-library-rows", "editor field"])
+async def test_f1_opens_and_escape_closes_with_focus_back_on_the_opener(
+    volume_348, opener
+):
+    """Rung 0: the help panel owns Escape (and F1 closes it too); closing it
+    puts focus back where F1 was pressed, on Roleplay. The real app: its F1
+    binding delegates to the screen's ``action_show_workbench_help``."""
+    async with roleplay_full_app(size=(160, 45), character_db=volume_348) as pilot:
+        screen = pilot.app.screen
+        if opener == "editor field":
+            await _open_editor(pilot, screen, "character")
+            opener = "#personas-char-editor-description"
+        widget = screen.query_one(opener)
+        widget.focus()
+        await settle(pilot)
+        for close in ("escape", "f1"):
+            await _open_f1(pilot)
+            await pilot.press(close)
+            await wait_until(pilot, lambda: pilot.app.screen is screen, what="Roleplay")
+            await settle(pilot)
+            assert screen.focused is widget, close
+            assert screen._edit_mode == ("edit" if "editor" in opener else "view")

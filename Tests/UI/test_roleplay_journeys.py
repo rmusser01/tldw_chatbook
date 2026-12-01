@@ -414,3 +414,53 @@ async def test_fifteen_escapes_never_leave_the_screen(start, volume_348):
         await settle(pilot)
         assert app.focused is screen.query_one("#personas-mode-characters")
         assert screen._edit_mode == "view" and screen.state.search_query == ""
+
+
+# ---- Frame slice B3: F1 closes inside the screen after its opener hid (spec 4.3, I1) ----
+
+
+@pytest.mark.parametrize(
+    "opener",
+    ["#personas-library-rows", "#personas-delete"],
+    ids=["items list", "inspector button"],
+)
+async def test_closing_f1_after_the_opener_hid_lands_inside_the_screen(
+    opener, volume_348
+):
+    """Review focus 3 (spec I1): F1 opened on the items list or an Inspector
+    button, then a resize to 60 columns under the help panel hides the
+    opener's pane. Closing the panel lands on the narrow arrival target, a
+    displayed control inside the screen's content, never on the hidden
+    opener, a hidden sibling or None."""
+    from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
+
+    async with roleplay_full_app(
+        size=(160, 45), entry="ctrl+4", character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        screen = app.screen
+        widget = screen.query_one(opener)
+        widget.focus()
+        await settle(pilot)
+        assert app.focused is widget
+        await pilot.press("f1")
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, WorkbenchHelpPanel),
+            what="the help panel",
+        )
+        await pilot.resize_terminal(60, 24)
+        await wait_until(
+            pilot,
+            lambda: widget not in screen.focus_chain,
+            what="the opener hidden under the panel",
+        )
+        await settle(pilot)
+        await pilot.press("escape")
+        await wait_until(pilot, lambda: app.screen is screen, what="Roleplay")
+        await settle(pilot)
+        focused = app.focused
+        assert focused is not None
+        assert focused in screen.focus_chain, focused
+        assert _inside_screen_content(focused), focused
+        assert focused is screen.arrival_focus_target()

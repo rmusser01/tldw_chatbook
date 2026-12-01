@@ -16888,6 +16888,7 @@ class PersonasScreen(BaseAppScreen):
             search_active=bool(self.state.search_query or self.state.tag_filter),
             no_match_showing=library is not None and library.no_match_showing(),
             marked=len(self._marked_rows),
+            loaded_name=self.state.selected_entity_name or None,
         )
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
@@ -17278,6 +17279,31 @@ class PersonasScreen(BaseAppScreen):
     def _items_cursor_moved(self, _highlighted: int | None) -> None:
         """The list's cursor moved: Enter, ``m mark`` / ``m unmark`` follow it."""
         self._refresh_key_projection()
+
+    def action_show_workbench_help(self) -> None:
+        """F1: the keys that act where focus is (frame slice B3, spec 4.9).
+
+        The app's F1 delegates here (``app_lifecycle``). The content comes
+        from the projection the footer and check_action read, so every key
+        row works from where F1 was opened and F1 includes the footer; the
+        shared panel paints it with ``markup=False`` (names are untrusted).
+        """
+        from ..Workbench.help import (  # noqa: PLC0415 -- lazy: only F1 needs the panel
+            WorkbenchHelpPanel,
+            WorkbenchHelpState,
+        )
+
+        facts = self._focus_facts()
+        ctx = frame_state.focus_context(facts, self._key_layout())
+        content = frame_state.help_state(ctx, facts, self._key_state())
+        state = WorkbenchHelpState(
+            route_id="personas",
+            title=content.title,
+            shortcut_groups=content.groups,
+            notes_heading="Notes",
+            notes=content.notes,
+        )
+        self.app.push_screen(WorkbenchHelpPanel(state))
 
     def _sync_title_and_console_actions(self) -> None:
         """Refresh the header title, inspector console actions, and footer hints.
