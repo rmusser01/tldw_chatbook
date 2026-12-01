@@ -140,6 +140,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_pane_messages import (
 from tldw_chatbook.Widgets.Persona_Widgets.personas_preview_pane import (
     PersonasPreviewPane,
 )
+from tldw_chatbook.Widgets.Persona_Widgets.roleplay_item_list import RoleplayItemList
 
 pytestmark = pytest.mark.asyncio
 
@@ -808,29 +809,24 @@ class TestWorkbenchShell:
             await pilot.pause()
             context = screen._shortcut_context()
             rendered = context.render()
-            assert "new" in rendered.lower()
-            assert "search" in rendered.lower()
-            # task-445: unavailable actions are dropped from the rendered
-            # hint entirely rather than shown with a literal "unavailable"
-            # suffix. F-031 auto-selects the first row on first paint, so
-            # draft IS available here; "save" (no editor open) is the
-            # remaining dropped hint.
+            # Frame slice B3 (spec 4.8): arrival focuses the list, and the
+            # footer names that context's keys (F-038's accelerators among
+            # them); ctrl+f and ctrl+n are F1 only, and no hint shows a key
+            # that does nothing here (task-445).
+            assert rendered.startswith("enter open | c/p/d/l [ ] kind | m mark")
+            assert "F6 next pane" in rendered
             assert "save" not in rendered.lower()
             assert "attach" not in rendered.lower()
             # Frame slice B3 (G9c): the screen-level ctrl+enter is retired.
             assert "ctrl+enter" not in rendered.lower()
-            # F-038: the always-on accelerators are advertised, not hidden.
-            assert "f6 pane" in rendered.lower()
-            assert "c/p/d/l mode" in rendered.lower()
-            assert "[ ]" in rendered
-            # space toggle is dictionaries-only, so it stays hidden here.
+            assert "ctrl+f" not in rendered and "ctrl+n" not in rendered
+            # space on/off is for book kinds, so it stays hidden here.
             assert "space" not in rendered.lower()
             assert context.source == "personas"
             # task-264: the registration lands on the SCREEN's own footer,
             # not the harness's default-screen stand-in.
             footer = screen.query_one(AppFooterStatus)
-            assert "new" in footer.shortcut_text.lower()
-            assert "search" in footer.shortcut_text.lower()
+            assert footer.shortcut_text.startswith(rendered)
             await pilot.app.pop_screen()
             await pilot.pause()
             # task-264: the context dies WITH the screen -- its footer is
@@ -846,7 +842,18 @@ class TestWorkbenchShell:
     async def test_footer_advertises_space_toggle_in_dictionaries_mode(
         self, mock_app_instance, stub_characters, stub_scope_service
     ):
-        """F-038: the dictionary row toggle key is disclosed only in its mode."""
+        """F-038: the dictionary row toggle key is disclosed only in its mode,
+        and (frame slice B3, B2a's R-040) only while the list it acts on holds
+        focus with a row under its cursor."""
+        mock_app_instance.chat_dictionary_scope_service = SimpleNamespace(
+            list_dictionaries=AsyncMock(
+                return_value={
+                    "dictionaries": [
+                        {"id": 7, "name": "Slang", "entry_count": 1, "enabled": True}
+                    ]
+                }
+            )
+        )
         app = PersonasTestApp(mock_app_instance)
         async with app.run_test() as pilot:
             screen = await _mounted(pilot)
@@ -854,9 +861,18 @@ class TestWorkbenchShell:
             await pilot.pause()
             assert "space" not in screen._shortcut_context().render().lower()
             await screen._apply_mode("dictionaries")
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            item_list = screen.query_one(RoleplayItemList)
+            item_list.focus()
+            item_list.highlighted = 0
             await pilot.pause()
             rendered = screen._shortcut_context().render().lower()
-            assert "space toggle" in rendered
+            assert "space on/off" in rendered
+            screen.query_one("#personas-library-search").focus()
+            await pilot.pause()
+            assert "space" not in screen._shortcut_context().render().lower()
+            item_list.focus()
             await screen._apply_mode("characters")
             await pilot.pause()
             assert "space" not in screen._shortcut_context().render().lower()
@@ -8794,7 +8810,8 @@ class TestServerCharacterSourceIsolation:
     async def test_server_footer_does_not_advertise_local_character_creation(
         self, mock_app_instance, stub_characters
     ):
-        """Switching to server Characters removes the unsupported Ctrl+N hint."""
+        """Server Characters never advertise local character creation (frame
+        slice B3, spec 4.6: Ctrl+N is F1 only, in either source)."""
         mock_app_instance.runtime_backend = "local"
         mock_app_instance.active_server_id = "server-a"
         mock_app_instance.character_persona_scope_service = self._server_service()
@@ -8803,15 +8820,15 @@ class TestServerCharacterSourceIsolation:
         async with app.run_test(size=(160, 50)) as pilot:
             screen = await _mounted(pilot)
             footer = screen.query_one(AppFooterStatus)
-            assert "ctrl+n new" in footer.shortcut_text.lower()
+            assert "ctrl+n" not in footer.shortcut_text.lower()
 
             await screen.handle_runtime_backend_changed("server")
             await pilot.pause()
             rendered = screen._shortcut_context().render().lower()
             footer_copy = footer.shortcut_text.lower()
 
-            assert "ctrl+n new" not in rendered
-            assert "ctrl+n new" not in footer_copy
+            assert "new" not in rendered
+            assert "ctrl+n" not in footer_copy
 
     async def test_server_tag_request_does_not_schedule_local_worker(
         self, mock_app_instance
@@ -12444,6 +12461,9 @@ class TestBulkLibraryActions:
             screen = await _mounted(pilot)
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
+            # Frame slice B3 (B2a's R-040): s acts on the focused list only.
+            screen.query_one(RoleplayItemList).focus()
+            await pilot.pause()
             assert "s sort" in screen._shortcut_context().render().lower()
             await screen._apply_mode("dictionaries")
             await pilot.pause()
@@ -13225,14 +13245,15 @@ class TestKeyboardInteraction:
             await pilot.pause()
             assert screen._edit_mode == "view"
 
-            def _save_action(context):
-                return next(a for a in context.actions if a.label == "save")
+            def _save_shown(context):
+                # Frame slice B3 (spec 4.8): the footer lists only what it shows.
+                return "ctrl+s save" in context.render()
 
-            assert _save_action(screen._shortcut_context()).available is False
+            assert _save_shown(screen._shortcut_context()) is False
             await start_new(pilot, via="ctrl+n")
             await pilot.pause()
             assert screen._edit_mode == "create"
-            assert _save_action(screen._shortcut_context()).available is True
+            assert _save_shown(screen._shortcut_context()) is True
             # The footer was re-registered on the transition.
             # task-264: the registration lands on the SCREEN's own footer,
             # not the harness's default-screen stand-in.
@@ -13250,7 +13271,7 @@ class TestKeyboardInteraction:
             # (change-based dirty tracking).
             assert confirms == []
             assert screen._edit_mode == "view"
-            assert _save_action(screen._shortcut_context()).available is False
+            assert _save_shown(screen._shortcut_context()) is False
             # task-445: unavailable hints are dropped entirely rather than
             # rendered with a literal "unavailable" suffix.
             assert "ctrl+s save" not in footer.shortcut_text
