@@ -26,5 +26,5 @@ references:
 <!-- AC:BEGIN -->
 - [ ] #1 `LocalEvaluationsService` no longer declares or holds `notification_app`: it takes the app's `notify` callable instead, or the argument is dropped together with the notification path it serves; the notes give the choice and why
 - [ ] #2 If the notifications are kept, the app wires the service's dispatcher and `notify`, and a test through the real dispatch service shows an evaluation notification reaching the inbox and its toast reaching the app's `notify`, red without that wiring
-- [ ] #3 The narrow-hand-off guard in test_application_services_bundle.py covers the service, shown red first
+- [ ] #3 The narrow-hand-off guard in test_application_services_bundle.py covers the service: if the notifications are kept, it pins that the service's toast goes to the app's `notify` and is shown red against a wiring that hands over the app; if the argument is dropped, it pins that no listed service declares `notification_app`
 <!-- AC:END -->
