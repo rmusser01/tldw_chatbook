@@ -23,6 +23,8 @@ The refusal is computed and then dropped: `settle_producers` raises `needs_user_
 
 The same unread attribute carries one more actionable refusal once TASK-33621.110.1 lands: `speech_model_in_use`, whose holder-named reason is in `resident_speech_models.refusal` (e.g. "A meeting is still transcribing; run Backup after it ends.").
 
+The monitor records that reason next to the code, in `app._backup_maintenance_detail`.
+
 One caveat for that reader: when a hands-free voice child is never confirmed gone, its parent keeps the model lease for the life of the process, and the holder keeps reporting "Hands-free voice is running; run Backup after it ends." even though hands-free has ended. Do not show that text in that state; it needs its own copy (restart Chatbook to release the model).
 <!-- SECTION:DESCRIPTION:END -->
 

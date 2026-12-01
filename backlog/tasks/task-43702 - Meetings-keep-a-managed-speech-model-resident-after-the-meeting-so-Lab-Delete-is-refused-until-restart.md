@@ -24,5 +24,6 @@ Follow-up from TASK-33621.110.1 review round 2 (2026-11-30). Meetings keep one t
 <!-- AC:BEGIN -->
 - [ ] #1 After a meeting ends, the managed speech model it used is released at a defined boundary, so Lab > Models Delete... succeeds without a restart or a Backup
 - [ ] #2 The next meeting loads the model from the managed store again without contacting the Hugging Face hub
-- [ ] #3 A test drives a real meeting start and stop and asserts the artifact lease is released
+- [ ] #3 A test drives a real meeting start and stop with an installed pinned parakeet-mlx model, asserts its artifact lease is held during the meeting, and asserts it is released after stop
+- [ ] #4 A meeting started after a pin is installed uses the managed copy even if an earlier meeting in the same session loaded the library download (today the resident library copy is reused until restart)
 <!-- AC:END -->
