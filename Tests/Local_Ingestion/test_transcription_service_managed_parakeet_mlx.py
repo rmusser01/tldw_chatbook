@@ -1383,3 +1383,215 @@ def test_a_failed_transcriber_cleanup_keeps_the_backup_barrier(
         for facade in failed:
             real_cleanup(facade)
     assert hub.calls == []
+
+
+# ---------------------------------------------------------------------------
+# Delta review of the PR fixes: failed starts, claim races, guards.
+# ---------------------------------------------------------------------------
+
+
+class _DeadRecorder(_Recorder):
+    """A microphone or system tap that cannot start."""
+
+    def __init__(self, failure: str) -> None:
+        super().__init__()
+        self.failure = failure
+
+    def start_recording(self, callback) -> bool:
+        if self.failure == "raises":
+            raise OSError("device unavailable")
+        return False
+
+
+@pytest.mark.parametrize("failure", ["returns_false", "raises"])
+def test_a_meeting_start_that_cannot_record_leaves_backup_free(
+    failure, boundary, store, hub, tmp_path, monkeypatch
+) -> None:
+    """A failed start stops its processor, so its claim does not linger.
+
+    Meetings keep their facade for the app's lifetime and never stop a
+    service whose start failed; a leaked processor kept the claim pending
+    and refused every later Backup.
+    """
+
+    from tldw_chatbook.Audio import meeting_owner
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    _default_settings(monkeypatch)
+    participant = speech.resident_speech_models
+    baseline = _storage_baseline()
+    facade = ts.TranscriptionService(parakeet_source_service=SimpleNamespace())
+    cfg = SimpleNamespace(provider="parakeet-mlx", model=DEFAULT_MODEL, language="en")
+    meeting = meeting_owner._default_dictation_factory(
+        _DeadRecorder(failure), facade, cfg
+    )
+    try:
+        assert meeting.start_dictation() is False
+        meeting.processing_thread.join(10)
+        assert not meeting.processing_thread.is_alive()
+        participant._maintenance_close_admission()
+        try:
+            assert _drain(5)
+            assert _storage_baseline() == baseline
+        finally:
+            participant._maintenance_resume()
+    finally:
+        facade.cleanup()
+    assert hub.calls == []
+
+
+class _ClaimSource:
+    """A transcriber's claim seam (the backend's ``hold_speech_model``)."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self.holds: list[str] = []
+        self.lock = threading.RLock()
+        self.on_claim = None
+
+    def hold_speech_model(self, label: str):
+        if self.on_claim is not None:
+            hook, self.on_claim = self.on_claim, None
+            hook()
+        return speech.SpeechModelHold(self.holds, self.lock, label)
+
+
+def _claiming_service(monkeypatch):
+    from tldw_chatbook.Audio import dictation_service_lazy
+
+    _default_settings(monkeypatch)
+    source = _ClaimSource()
+    service = dictation_service_lazy.LazyLiveDictationService(
+        transcription_provider="parakeet-mlx",
+        transcription_service_factory=lambda: source,
+    )
+    return service, source
+
+
+def test_a_capture_starting_as_the_old_processor_exits_keeps_its_claim(
+    monkeypatch,
+) -> None:
+    """Release decision and claim taken together: no capture runs unclaimed."""
+
+    service, source = _claiming_service(monkeypatch)
+    service._hold_speech_model()
+    with service._hold_lock:
+        service._processors_running = 1
+    service._release_speech_model_hold()  # stop with the processor still running
+    assert source.holds == [service.maintenance_label]
+
+    claimed_in_gap = []
+    release = service._release_speech_model_hold
+
+    def new_capture_in_the_gap() -> None:
+        # The old processor decided to release; a new capture starts now.
+        service._hold_speech_model()
+        claimed_in_gap.append(True)
+        release()
+
+    monkeypatch.setattr(service, "_release_speech_model_hold", new_capture_in_the_gap)
+    service._processor_exited()
+    if not claimed_in_gap:
+        service._hold_speech_model()  # the new capture starts after the exit
+
+    assert service._speech_model_hold is not None
+    assert source.holds == [service.maintenance_label]
+
+
+def test_two_captures_claiming_at_once_leave_one_claim(monkeypatch) -> None:
+    service, source = _claiming_service(monkeypatch)
+    source.on_claim = service._hold_speech_model  # a second caller mid-claim
+
+    service._hold_speech_model()
+    assert len(source.holds) == 1
+    service._release_speech_model_hold()
+    assert source.holds == []
+
+
+def test_an_unmanaged_stream_takes_no_claim(
+    boundary, store, backend, tmp_path, monkeypatch
+) -> None:
+    library_model = SimpleNamespace(transcribe=lambda *_a, **_k: None, parameters=dict)
+    monkeypatch.setattr(
+        ts, "parakeet_from_pretrained", lambda _name, *, dtype: library_model
+    )
+    stream = backend.create_streaming_transcriber(
+        provider="parakeet-mlx", model=DEFAULT_MODEL
+    )
+    assert stream is not None
+    assert backend._parakeet_mlx_lease is None
+    assert backend._speech_model_holds == []
+
+
+def test_a_failed_stream_load_releases_its_claim(
+    boundary, store, hub, backend, tmp_path, monkeypatch
+) -> None:
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("corrupt config")
+
+    monkeypatch.setattr(sys.modules["parakeet_mlx.utils"], "from_config", broken)
+    assert (
+        backend.create_streaming_transcriber(
+            provider="parakeet-mlx", model=DEFAULT_MODEL
+        )
+        is None
+    )
+    assert backend._speech_model_holds == []
+    assert hub.calls == []
+
+
+def test_a_stream_on_replaced_weights_keeps_their_lease(
+    boundary, store, hub, backend, tmp_path, monkeypatch
+) -> None:
+    pins = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL, SMALL_MODEL)
+    for pin in pins.values():
+        _install(store, tmp_path, pin, boundary.payloads)
+    old_stream = backend.create_streaming_transcriber(
+        provider="parakeet-mlx", model=DEFAULT_MODEL
+    )
+    new_stream = backend.create_streaming_transcriber(
+        provider="parakeet-mlx", model=SMALL_MODEL
+    )
+    assert old_stream is not None and new_stream is not None
+    assert old_stream.model is not new_stream.model
+    # The first stream still transcribes on the old weights: their lease stays.
+    with pytest.raises(ArtifactLeaseTimeoutError):
+        _exclusive(store, pins[DEFAULT_MODEL]).acquire()
+
+    old_stream.close()
+    new_stream.close()
+    released = _exclusive(store, pins[DEFAULT_MODEL])
+    released.acquire()
+    released.release()
+    with pytest.raises(ArtifactLeaseTimeoutError):
+        _exclusive(store, pins[SMALL_MODEL]).acquire()
+    assert hub.calls == []
+
+
+def test_cleanup_closes_every_lease_and_keeps_a_failed_one_queued(backend) -> None:
+    closed: list[str] = []
+
+    class _Lease:
+        def __init__(self, name: str, fails: bool = False) -> None:
+            self.name, self.fails = name, fails
+
+        def close(self) -> None:
+            if self.fails:
+                raise OSError("unlock failed")
+            closed.append(self.name)
+
+    bad, good = _Lease("bad", fails=True), _Lease("good")
+    backend._retired_parakeet_mlx_leases = [bad, good]
+    with pytest.raises(OSError, match="unlock failed"):
+        backend.cleanup()
+
+    assert closed == ["good"]
+    assert backend._retired_parakeet_mlx_leases == [bad]
+    bad.fails = False
+    backend.cleanup()
+    assert closed == ["good", "bad"]

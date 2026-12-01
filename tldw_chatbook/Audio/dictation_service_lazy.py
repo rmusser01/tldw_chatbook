@@ -919,6 +919,7 @@ class LazyLiveDictationService:
                 logger.info("Started live dictation")
                 return True
             else:
+                self._stop_processor()
                 self._cleanup()
                 self._notify_error(
                     Exception(
@@ -929,9 +930,19 @@ class LazyLiveDictationService:
 
         except Exception as e:
             logger.error(f"Failed to start dictation: {e}")
+            self._stop_processor()
             self._cleanup()
             self._notify_error(e)
             return False
+
+    def _stop_processor(self) -> None:
+        """Tell a started processor to exit; a failed start must not leak it.
+
+        A processor still running would also keep this capture's model claim
+        pending, refusing every Backup (TASK-33621.110.1).
+        """
+        self.stop_processing.set()
+        self.processing_queue.put(("stop", b""))
 
     @staticmethod
     def _preferred_local_provider() -> str:
@@ -1506,14 +1517,19 @@ class LazyLiveDictationService:
         with self._hold_lock:
             # A new capture keeps a claim a finished one left pending.
             self._hold_release_pending = False
-        if self._speech_model_hold is not None:
-            return
+            if self._speech_model_hold is not None:
+                return
         try:
             hold = getattr(self.transcription_service, "hold_speech_model", None)
-            if callable(hold):
-                self._speech_model_hold = hold(self.maintenance_label)
+            claim = hold(self.maintenance_label) if callable(hold) else None
         except Exception:  # noqa: BLE001 - a claim must never cost a capture
             logger.opt(exception=True).debug("Speech model claim failed")
+            return
+        with self._hold_lock:
+            if self._speech_model_hold is None:
+                self._speech_model_hold, claim = claim, None
+        if claim is not None:
+            claim.release()  # another caller claimed first
 
     def _release_speech_model_hold(self) -> None:
         """Release the claim now, or when the last processor exits."""
@@ -1533,11 +1549,16 @@ class LazyLiveDictationService:
             self._processor_exited()
 
     def _processor_exited(self) -> None:
+        hold = None
         with self._hold_lock:
             self._processors_running -= 1
-            release = not self._processors_running and self._hold_release_pending
-        if release:
-            self._release_speech_model_hold()
+            # Decide and take the claim together: a capture starting now
+            # either cleared the pending release first or claims anew after.
+            if not self._processors_running and self._hold_release_pending:
+                self._hold_release_pending = False
+                hold, self._speech_model_hold = self._speech_model_hold, None
+        if hold is not None:
+            hold.release()
 
     def _cleanup(self):
         """Clean up resources with privacy considerations."""
@@ -1848,8 +1869,9 @@ class LazyLiveDictationService:
             except BaseException as exc:  # returned through the blocking API
                 deferred_error = exc
 
-        # The capture is over (anything still transcribing counts itself), so
-        # release its model claim here too: a raise below must not strand it.
+        # The capture is over: release its model claim here too, so a raise
+        # below cannot strand it. A processor still running after a timed-out
+        # join only marks it pending; the processor releases it on exit.
         self._release_speech_model_hold()
 
         # Finalize any remaining transcript

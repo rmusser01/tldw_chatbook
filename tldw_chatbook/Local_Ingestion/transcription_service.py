@@ -546,9 +546,18 @@ class _LegacyTranscriptionBackend:
                 self._retired_parakeet_mlx_leases,
                 [],
             )
+            failures: list[Exception] = []
             for old in [lease, *retired]:
-                if old is not None:
+                if old is None:
+                    continue
+                try:
                     old.close()
+                except Exception as error:  # noqa: BLE001 - reraised below
+                    # Still held and retryable: keep it queued.
+                    self._retired_parakeet_mlx_leases.append(old)
+                    failures.append(error)
+            if failures:
+                raise failures[0]
         if hasattr(self, "_lightning_whisper_model"):
             self._lightning_whisper_model = None
 
@@ -4669,6 +4678,9 @@ class ParakeetMLXStreamingTranscriber:
         self._hold_release = (
             None if hold is None else weakref.finalize(self, hold.release)
         )
+        if self._hold_release is not None:
+            # Never at exit: a daemon stuck on the model lock must not hang it.
+            self._hold_release.atexit = False
         self.source_lang = source_lang
         self.audio_buffer = []
         self.sample_rate = 16000  # Parakeet expects 16kHz
