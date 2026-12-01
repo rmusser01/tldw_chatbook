@@ -645,9 +645,12 @@ def test_armed_keys_name_the_list_verbs_from_the_state():
     assert lore["s"] == ("sort", False) and lore["space"] == ("on/off", True)
     empty = hints("lore", cursor_name=None)
     assert empty["m"] == ("mark", False) and empty["space"] == ("on/off", False)
+    # ctrl+s is armed everywhere (bound screen-wide, owner decision O1); where
+    # it presses a Save is ``editor_save``'s, read by the footer and F1 only.
     assert {hint.key for hint in fs.armed_keys("WORK_BTN", fs.KeyState())} == {
         "ctrl+f",
         "ctrl+n",
+        "ctrl+s",
         "F6",
         "tab",
     }
@@ -839,6 +842,8 @@ _FOOTER_CONTROLS = {
     "inspector duplicate": ("personas-duplicate", "inspector", "button"),
 }
 _CURSOR = {"cursor_name": "Ada (Debugging Partner)"}
+#: Character Edit with its Save shown and enabled (``PersonasScreen._key_state``).
+_EDITING = {"editing": "character", "save_buttons": {"personas-char-editor-save": True}}
 #: (the control, its button label, the state, the footer's own half). Each
 #: line was read live at 120x36 and 160x45 on the golden profile
 #: (.b3-evidence/draft/captures/t8-index.txt; the rp-review harness), where
@@ -918,19 +923,19 @@ FOOTER_CASES = {
     "T1 editor field": (
         "editor name",
         "",
-        {"editing": "character"},
+        _EDITING,
         "typing in field | esc leave field | ctrl+s save | F6 next pane",
     ),
     "editor button, unsaved": (
         "editor generate",
         "Generate",
-        {"editing": "character", "editor_dirty": True},
+        {**_EDITING, "editor_dirty": True},
         "ctrl+s save | enter generate | esc cancel edit… | F6 next pane",
     ),
     "editor Save": (
         "editor save",
         "Save",
-        {"editing": "character"},
+        _EDITING,
         "ctrl+s save | enter save | esc cancel edit | F6 next pane",
     ),
     "chats filter": (
@@ -1162,3 +1167,148 @@ def test_the_help_title_puts_a_hostile_name_on_one_cut_line():
     title = fs.help_state("LIST", focus, fs.KeyState(loaded_name=name)).title
     assert "\n" not in title
     assert title.endswith(f"(Line break {'x' * 12}… open)")
+
+
+# ---- Frame slice B3: Ctrl+S presses the visible Save (spec 4.6; O1, R10) ----
+
+_CHAR_SAVE = "personas-char-editor-save"
+_PERSONA_SAVE = "personas-editor-save"
+_CHAR_SHOWN = {_CHAR_SAVE: True}
+_PERSONA_SHOWN = {_PERSONA_SAVE: True}
+_CHAR_VIEW = WHERE["char editor"]
+_PERSONA_VIEW = WHERE["persona editor"]
+#: (widget id, its ancestors, the shown Saves, what Ctrl+S does: the pressed
+#: id or the state chip).
+SAVE_CASES = {
+    "character field": (
+        "personas-char-editor-name",
+        _CHAR_VIEW,
+        _CHAR_SHOWN,
+        _CHAR_SAVE,
+    ),
+    "character Save": (_CHAR_SAVE, _CHAR_VIEW, _CHAR_SHOWN, _CHAR_SAVE),
+    "character Cancel": (
+        "personas-char-editor-cancel",
+        _CHAR_VIEW,
+        _CHAR_SHOWN,
+        _CHAR_SAVE,
+    ),
+    "character visual identity (R10)": (
+        "personas-visual-identity-save",
+        ("personas-char-editor-visual-identity-host", *_CHAR_VIEW),
+        _CHAR_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "character portrait performance (R10)": (
+        "portrait-performance-import",
+        ("portrait-performance-editor", *_CHAR_VIEW),
+        _CHAR_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "persona field": (
+        "personas-editor-name",
+        _PERSONA_VIEW,
+        _PERSONA_SHOWN,
+        _PERSONA_SAVE,
+    ),
+    "persona Save": (_PERSONA_SAVE, _PERSONA_VIEW, _PERSONA_SHOWN, _PERSONA_SAVE),
+    "persona switch": (
+        "personas-editor-enabled",
+        _PERSONA_VIEW,
+        _PERSONA_SHOWN,
+        _PERSONA_SAVE,
+    ),
+    "persona shared visual identity": (
+        "personas-shared-visual-identity-save",
+        ("personas-editor-shared-visual-identity-host", *_PERSONA_VIEW),
+        _PERSONA_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "persona visual pack": (
+        "personas-persona-visual-results",
+        (
+            "personas-persona-visual-body",
+            "personas-editor-persona-visual-pack",
+            *_PERSONA_VIEW,
+        ),
+        _PERSONA_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "persona tool policy": (
+        "personas-policy-rules-list",
+        ("personas-policy-rules-editor", *_PERSONA_VIEW),
+        _PERSONA_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "the items list while editing": (
+        "personas-library-rows",
+        WHERE["items"],
+        _CHAR_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "a kind chip while editing": (
+        "personas-mode-lore",
+        WHERE["strip"],
+        _CHAR_SHOWN,
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "the card (a read view)": (
+        "personas-card-edit-character",
+        WHERE["card"],
+        {},
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "a Save whose container is hidden": (
+        "personas-char-editor-name",
+        _CHAR_VIEW,
+        {},
+        fs.SAVE_NOTHING_CHIP,
+    ),
+    "a disabled Save": (
+        "personas-char-editor-name",
+        _CHAR_VIEW,
+        {_CHAR_SAVE: False},
+        fs.SAVE_NO_CHANGES_CHIP,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(SAVE_CASES))
+def test_editor_save_contexts_by_editors(name):
+    """O1, spec 4.6: Ctrl+S presses the visible, enabled Save of the editor
+    that holds focus, from a field or a button of it; a self-saving section
+    inside the view is elsewhere until B11 (R10, K22); elsewhere it presses
+    nothing and names why. The footer shows ``ctrl+s save`` exactly where
+    it presses."""
+    widget_id, ancestors, shown, expected = SAVE_CASES[name]
+    focus = fs.FocusFacts(widget_id, ancestors, "button")
+    editing = "persona" if _PERSONA_SAVE in shown else "character"
+    state = fs.KeyState(editing=editing if shown else "", save_buttons=shown)
+    target = fs.editor_save(focus, state)
+    pressed = expected in (_CHAR_SAVE, _PERSONA_SAVE)
+    assert target == (
+        fs.SaveTarget(expected) if pressed else fs.SaveTarget(None, expected)
+    )
+    ctx = fs.focus_context(focus, fs.KeyLayout())
+    footer = fs.footer_context(ctx, focus, state)
+    assert (("ctrl+s", "save") in [(a.key, a.label) for a in footer.actions]) is pressed
+
+
+def test_a_stray_ctrl_s_chip_leads_the_footer():
+    """Spec 4.8 L6: after a press that saves nothing, the state chip leads
+    the footer line (until the next key or focus move)."""
+    focus = _footer_focus("items list")
+    state = fs.KeyState(**_CURSOR, stray_chip=fs.SAVE_NOTHING_CHIP)
+    assert fs.footer_context("LIST", focus, state).render() == (
+        "ctrl+s: nothing to save here | enter open | c/p/d/l [ ] kind | m mark"
+        " | s sort | F6 next pane"
+    )
+
+
+def test_f1_says_where_ctrl_s_works():
+    """Spec 4.9 notes: where Ctrl+S works (O1)."""
+    help_state = fs.help_state("LIST", _footer_focus("items list"), fs.KeyState())
+    assert (
+        "ctrl+s saves the character or persona editor you are in; anywhere "
+        "else it does nothing."
+    ) in help_state.notes

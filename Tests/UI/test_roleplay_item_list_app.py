@@ -6192,8 +6192,8 @@ async def test_kind_letters_work_from_the_entries_and_conversations_lists(
 
 
 #: Bindings that work from every focus: check_action passes them everywhere
-#: (Tab never fails over, ADR-299; ctrl+s, until T10, decides inside its
-#: action, as on dev).
+#: (Tab never fails over, ADR-299; ctrl+s decides inside its action, owner
+#: decision O1: it saves only from an editor and else shows the state chip).
 _UNIVERSAL_ACTIONS = frozenset(
     {
         "region_focus_next",
@@ -6203,7 +6203,7 @@ _UNIVERSAL_ACTIONS = frozenset(
         "focus_previous_workbench_pane",
         "personas_new",
         "personas_search",
-        "personas_save",
+        "roleplay_save",
     }
 )
 
@@ -6961,3 +6961,178 @@ async def test_f1_opens_and_escape_closes_with_focus_back_on_the_opener(
             await settle(pilot)
             assert screen.focused is widget, close
             assert screen._edit_mode == ("edit" if "editor" in opener else "view")
+
+
+# ---- Frame slice B3: Ctrl+S presses the visible Save (spec 4.6; AC#7; O1, R1) ----
+
+#: The state chip of a Ctrl+S press that saves nothing (spec 4.8 L6).
+_NOTHING_TO_SAVE = "ctrl+s: nothing to save here"
+#: Per editor: (its field, its Save, its Cancel).
+_SAVE_CONTROLS = {
+    "character": (
+        "#personas-char-editor-description",
+        "#personas-char-editor-save",
+        "#personas-char-editor-cancel",
+    ),
+    "persona": (
+        "#personas-editor-name",
+        "#personas-editor-save",
+        "#personas-editor-cancel",
+    ),
+}
+
+
+def _record_presses(monkeypatch, button: Button) -> list[str]:
+    """Each press of ``button`` (its id), instead of running its save."""
+    presses: list[str] = []
+    monkeypatch.setattr(button, "press", lambda: presses.append(button.id) or button)
+    return presses
+
+
+@pytest.mark.parametrize("start", ["field", "Save", "Cancel"])
+@pytest.mark.parametrize("editor", list(_SAVE_CONTROLS))
+async def test_ctrl_s_presses_the_visible_save_from_a_field_and_from_an_editor_button(
+    mock_app_instance, volume_348, monkeypatch, editor, start
+):
+    """AC#7 (O1): in character and persona Edit, Ctrl+S presses that editor's
+    visible Save, the same path as a click, from a field and from a button
+    of the editor; the footer names it there (``ctrl+s save``)."""
+    service, _ = _persona_service(_personas(3))
+    mock_app_instance.character_persona_scope_service = service
+    field_id, save_id, cancel_id = _SAVE_CONTROLS[editor]
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_editor(pilot, screen, editor)
+        save = screen.query_one(save_id, Button)
+        presses = _record_presses(monkeypatch, save)
+        target = {"field": field_id, "Save": save_id, "Cancel": cancel_id}[start]
+        screen.query_one(target).focus()
+        await settle(pilot)
+        footer = screen.query_one(AppFooterStatus)
+        assert "ctrl+s save" in footer.shortcut_text
+        await pilot.press("ctrl+s")
+        await settle(pilot)
+        assert presses == [save.id]
+        assert _NOTHING_TO_SAVE not in footer.shortcut_text
+
+
+@pytest.mark.parametrize("start", ["list", "mode chip", "card"])
+async def test_ctrl_s_elsewhere_saves_nothing_is_not_advertised_and_says_so(
+    mock_app_instance, volume_348, monkeypatch, start
+):
+    """AC#7 (O1, spec 4.8 L6): from the list or a kind chip while an Edit is
+    open, and from a read view, Ctrl+S presses no Save, the footer never
+    names it there, and the press leads the footer with
+    ``ctrl+s: nothing to save here``. On dev Ctrl+S pressed the open
+    editor's Save from any focus (exists on dev; B3 fixes it)."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_editor(pilot, screen, "character")
+        presses = _record_presses(
+            monkeypatch, screen.query_one("#personas-char-editor-save", Button)
+        )
+        if start == "card":
+            await pilot.press("escape", "escape")  # leave the field, cancel
+            await wait_until(pilot, lambda: screen._edit_mode == "view", what="view")
+        selector = {
+            "list": "#personas-library-rows",
+            "mode chip": "#personas-mode-lore",
+            "card": "#personas-card-edit-character",
+        }[start]
+        screen.query_one(selector).focus()
+        await settle(pilot)
+        footer = screen.query_one(AppFooterStatus)
+        assert "ctrl+s" not in footer.shortcut_text
+        await pilot.press("ctrl+s")
+        await settle(pilot)
+        assert presses == []
+        assert footer.shortcut_text.startswith(f"{_NOTHING_TO_SAVE} | ")
+
+
+async def test_ctrl_s_never_presses_a_save_whose_container_is_hidden(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """Spec 4.6: ``Button.press`` checks only the button's own display, so
+    Ctrl+S walks every container up to the editor view; a Save whose toolbar
+    is hidden is never pressed, and the press says so."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_editor(pilot, screen, "character")
+        save = screen.query_one("#personas-char-editor-save", Button)
+        presses = _record_presses(monkeypatch, save)
+        screen.query_one("#personas-char-editor-description").focus()
+        await settle(pilot)
+        save.parent.display = False
+        await settle(pilot)
+        assert save.display
+        await pilot.press("ctrl+s")
+        await settle(pilot)
+        assert presses == []
+        footer = screen.query_one(AppFooterStatus)
+        assert footer.shortcut_text.startswith(f"{_NOTHING_TO_SAVE} | ")
+
+
+async def test_the_stray_chip_survives_its_own_key_and_clears_on_the_next(
+    mock_app_instance, volume_348
+):
+    """Spec 4.8 L6: the state chip shows from the stray press itself and ends
+    at the next key or focus move."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        footer = screen.query_one(AppFooterStatus)
+        chip = f"{_NOTHING_TO_SAVE} | "
+        for leave in ("down", "focus"):
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            assert footer.shortcut_text.startswith(chip), leave
+            if leave == "down":
+                await pilot.press("down")
+            else:
+                screen.query_one("#personas-library-sort").focus()
+            await pilot.pause()
+            assert not footer.shortcut_text.startswith(chip), leave
+            screen.query_one(RoleplayItemList).focus()
+            await pilot.pause()
+
+
+async def test_save_and_continue_saves_the_form_with_focus_on_the_list(
+    mock_app_instance, volume_348
+):
+    """R1: the leave guard's "Save and continue" saves the open editor
+    whatever holds focus, through its own unbound save worker; only the Ctrl+S
+    key is focus-scoped (O1)."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_editor(pilot, screen, "character")
+        character_id = int(screen.state.selected_entity_id)
+        name = screen.query_one("#personas-char-editor-name", Input)
+        name.value = "Saved From The Guard"
+        await wait_until(
+            pilot, lambda: screen.state.has_unsaved_changes, what="the dirty draft"
+        )
+        screen.query_one(RoleplayItemList).focus()
+        await settle(pilot)
+        decision = screen.run_worker(
+            screen.confirm_navigation(), group="test-roleplay-save-navigation"
+        )
+        await wait_until(
+            pilot,
+            lambda: _laid_out(pilot.app.screen, "#roleplay-draft-save-continue"),
+            what="the leave guard",
+        )
+        assert await pilot.click("#roleplay-draft-save-continue")
+        assert await asyncio.wait_for(decision.wait(), 10) is True
+        await settle(pilot)
+        card = volume_348.get_character_card_by_id(character_id)
+        assert card is not None and card["name"] == "Saved From The Guard"
+        assert screen.state.has_unsaved_changes is False

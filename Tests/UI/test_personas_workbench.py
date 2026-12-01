@@ -13230,6 +13230,10 @@ class TestKeyboardInteraction:
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
             assert screen._edit_mode == "view"
+            # Frame slice B3 (owner decision O1, spec 4.8 L6): a stray press
+            # says so at the head of the footer.
+            footer = screen.query_one(AppFooterStatus)
+            assert footer.shortcut_text.startswith("ctrl+s: nothing to save here | ")
         assert created == []
 
     async def test_footer_save_hint_flips_with_edit_mode(
@@ -13260,6 +13264,16 @@ class TestKeyboardInteraction:
             footer = screen.query_one(AppFooterStatus)
             assert "ctrl+s save unavailable" not in footer.shortcut_text
             assert "ctrl+s save" in footer.shortcut_text
+            # Frame slice B3 (owner decision O1): Ctrl+S saves, and the hint
+            # shows, only while the editor holds focus.
+            name = screen.query_one("#personas-char-editor-name")
+            screen.query_one("#personas-library-rows").focus()
+            await pilot.pause()
+            assert _save_shown(screen._shortcut_context()) is False
+            assert "ctrl+s" not in footer.shortcut_text
+            name.focus()
+            await pilot.pause()
+            assert _save_shown(screen._shortcut_context()) is True
             confirms = self._bypass_confirm(screen, True)
             # Frame slice B3 (spec 4.5): the first Escape leaves the field for
             # the editor's Cancel (rung 3), the second cancels (rung 5).
