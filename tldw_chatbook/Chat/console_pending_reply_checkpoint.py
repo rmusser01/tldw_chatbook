@@ -76,7 +76,7 @@ def pending_reply_checkpoint(
     attempt_id: str,
     skill_bindings: Sequence[object] = (),
     sent_messages: Sequence[Mapping[str, object]] | None = None,
-    source_messages: Sequence[Mapping[str, object]] | None = None,
+    rebuild_rows: Callable[[], Sequence[Mapping[str, object]] | None] | None = None,
 ) -> ConsolePendingReplyCheckpoint | None:
     """Return the checkpoint a reply row saved now is written with, or ``None``.
 
@@ -94,10 +94,12 @@ def pending_reply_checkpoint(
         attempt_id: The mix-in attempt id the row is saved under.
         skill_bindings: Skills bound to the request.
         sent_messages: The request rows as they go to the provider.
-        source_messages: The rows a Retry rebuilds this request from: the
+        rebuild_rows: Reads the rows a Retry rebuilds this request from: the
             chat's history before the reply, read as ``retry_dispatch_recovery``
-            reads it (see ``PendingReply``). ``None`` when it could not be
-            read, which is never counted as rebuildable.
+            reads it (see ``PendingReply``). Called only when nothing else
+            already rules the rebuild out, since the read serializes the
+            history (attached images included) on the event loop; ``None``,
+            or a read that returns ``None``, is never counted as rebuildable.
     """
     authority = getattr(turn_context, "library_authority", None)
     destination = getattr(turn_context, "resolved_destination", None)
@@ -109,12 +111,17 @@ def pending_reply_checkpoint(
     ):
         return None
     mixins = getattr(getattr(turn_context, "prompt_mixins", None), "items", ())
-    rebuilds_exactly = (
-        source_messages is not None
-        and not skill_bindings
-        and not mixins
-        and _provider_visible(sent_messages or ()) == _provider_visible(source_messages)
+    prefill_reconstructable = (
+        prefill is None
+        and not prefill_from_one_shot
+        and route is not ConsoleRequestRoute.CONTINUE
     )
+    rebuilds_exactly = False
+    if prefill_reconstructable and not skill_bindings and not mixins:
+        source = None if rebuild_rows is None else rebuild_rows()
+        rebuilds_exactly = source is not None and _provider_visible(
+            sent_messages or ()
+        ) == _provider_visible(source)
     preparation_id = str(uuid4())
     return ConsolePendingReplyCheckpoint(
         preparation_id=preparation_id,
@@ -124,11 +131,7 @@ def pending_reply_checkpoint(
         reconstructability=ConsoleDispatchReconstructability(
             attachments_reconstructable=True,
             evidence_reconstructable=rebuilds_exactly,
-            prefill_reconstructable=(
-                prefill is None
-                and not prefill_from_one_shot
-                and route is not ConsoleRequestRoute.CONTINUE
-            ),
+            prefill_reconstructable=prefill_reconstructable,
             opaque_reference=f"{PENDING_REPLY_REFERENCE_PREFIX}{preparation_id}",
         ),
     )
@@ -242,7 +245,7 @@ class PendingReply:
         self.saved_with = pending_reply_checkpoint(
             controller,
             owner_id=owner_id,
-            source_messages=_retry_rebuild_rows(
+            rebuild_rows=lambda: _retry_rebuild_rows(
                 controller, owner_id, assistant_message_id, spec.get("turn_context")
             ),
             **spec,
@@ -316,25 +319,19 @@ class PendingReply:
 
 
 def _provider_visible(rows: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
-    """The rows as the provider sees them, without the history's id annotations.
+    """The rows to compare, without the two saved-id annotations.
 
-    The keys are the ones the trace's request freeze drops for the same reason
-    (``_build_durable_trace_request``): they name saved owners, never go out,
-    and a re-read of the same history can spell them differently.
+    Only the persisted message and conversation ids are dropped: they name
+    saved owners, never go out, and a re-read of the same history can spell
+    them differently. The native message id stays in the comparison, because
+    it decides which rows get thinking and continuation sidecars.
     """
-    from .console_chat_controller import NATIVE_MESSAGE_ID_KEY
     from .console_prepared_request import (
-        MIXIN_ATTEMPT_KEY,
         PERSISTED_CONVERSATION_ID_KEY,
         PERSISTED_MESSAGE_ID_KEY,
     )
 
-    hidden = {
-        MIXIN_ATTEMPT_KEY,
-        NATIVE_MESSAGE_ID_KEY,
-        PERSISTED_MESSAGE_ID_KEY,
-        PERSISTED_CONVERSATION_ID_KEY,
-    }
+    hidden = {PERSISTED_MESSAGE_ID_KEY, PERSISTED_CONVERSATION_ID_KEY}
     return [{k: v for k, v in row.items() if k not in hidden} for row in rows]
 
 
