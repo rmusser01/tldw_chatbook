@@ -287,13 +287,17 @@ def test_a_real_binding_defines_the_name(body: str) -> None:
 # ``delattr``, method ``setattr`` (``monkeypatch.setattr``) and
 # ``patch.object(controller, "app", ...)``; ``controller.__dict__["app"]`` and
 # ``vars(controller)`` lookups; local names bound to a controller
-# (``ctrl = ConsoleChatController(...)``); and an item of a rig a
-# controller-named call or fixture returns (``rig[7].app``).
+# (``ctrl = ConsoleChatController(...)``, ``ctrl = object.__new__(
+# ConsoleChatController)``); and an item of a rig a controller-named call or
+# fixture returns (``rig[7].app``).
 #
 # Blind spots: a controller reached under a name that is neither
 # controller-named nor bound to one in the same module (a function parameter
-# ``ctrl``, ``rig.ctrl``), and an item of a container whose origin the module
-# does not show (``rigs[0][7].app`` from another module's fixture).
+# ``ctrl``, ``rig.ctrl``); a name bound by tuple unpacking
+# (``ctrl, store = _parked_controller()``) or as a ``for``/``with`` target; an
+# item of a container whose origin the module does not show (``rigs[0][7].app``
+# from another module's fixture); ``patch.multiple(controller, app=...)``; and
+# a dotted-string patch target (``patch("pkg.mod.controller.app")``).
 
 _TESTS = _REPO_ROOT / "Tests"
 _APP_HELPER = "Tests/Chat/console_controller_factory.py"
@@ -321,19 +325,28 @@ def _is_controller(node: ast.AST, aliases: set[str]) -> bool:
     """Whether ``node`` evaluates to a Console controller, as far as the AST says.
 
     A controller-named name or attribute, a local alias of one, a call to
-    something whose name says controller (``ConsoleChatController(...)``,
-    ``runtime.ensure_chat_controller(...)``, ``_controller_rig(...)``),
-    ``copy``/``copy.copy`` of one, or an item of one (``rig[7]``).
+    something whose name ends in controller or ``controller_rig``
+    (``ConsoleChatController(...)``, ``runtime.ensure_chat_controller(...)``,
+    ``_controller_rig(...)``), ``object.__new__(ConsoleChatController)``,
+    ``copy``/``copy.copy`` of one, or an item of a local alias or such a call
+    (``rig[7]``).
     """
-    if isinstance(node, (ast.Await, ast.NamedExpr, ast.Subscript)):
+    if isinstance(node, (ast.Await, ast.NamedExpr)):
         return _is_controller(node.value, aliases)
+    if isinstance(node, ast.Subscript):
+        container = node.value
+        return (
+            isinstance(container, ast.Name) and container.id in aliases
+        ) or (isinstance(container, ast.Call) and _is_controller(container, aliases))
     if isinstance(node, ast.Name) and node.id in aliases:
         return True
     if isinstance(node, (ast.Name, ast.Attribute)):
         return _controller_named(node)
     if isinstance(node, ast.Call):
         callee = _terminal_name(node.func)
-        if "controller" in callee.lower():
+        if re.search(r"controller(_rig)?$", callee.lower()):
+            return True
+        if callee == "__new__" and node.args and _controller_named(node.args[0]):
             return True
         return callee == "copy" and bool(node.args) and _is_controller(node.args[0], aliases)
     return False
@@ -498,6 +511,9 @@ def test_no_test_sets_or_reads_the_console_controllers_app() -> None:
         "def test_x(rig):\n    rig[7].app = x",
         "controller.__dict__['app'] = x",
         "x = vars(rig.controller).get('app')",
+        "ctrl = object.__new__(ConsoleChatController)\nctrl.app = None",
+        "ctrl = ConsoleChatController.__new__(ConsoleChatController)\nctrl.app = x",
+        "item = rig[7]\nitem.app = x\ndef rig(tmp_path):\n    return _controller_rig(tmp_path)",
     ],
     ids=[
         "write",
@@ -515,6 +531,9 @@ def test_no_test_sets_or_reads_the_console_controllers_app() -> None:
         "rig-fixture-item",
         "instance-dict",
         "vars-get",
+        "object-new",
+        "class-new",
+        "rig-item-alias",
     ],
 )
 def test_controller_app_scan_flags_each_shape(source: str) -> None:
@@ -535,6 +554,11 @@ def test_controller_app_scan_flags_each_shape(source: str) -> None:
         "apps = make_apps()\napps[0].app = x",
         "vars(screen)['app'] = x",
         "with patch.object(screen, 'app', None):\n    pass",
+        "scr = _ControllerScreen(pilot)\nx = scr.app",
+        "harness = _ControllerCardsHarness()\nharness.app = x",
+        "x = controller_events[0].app",
+        "x = controller.store.sessions[0].app",
+        "screen = object.__new__(ChatScreen)\nscreen.app = x",
     ],
 )
 def test_controller_app_scan_leaves_other_receivers(source: str) -> None:
