@@ -44,8 +44,11 @@ restore is running.
 A backup never unloads a model that is still transcribing or recording (a
 meeting, a dictation, or hands-free voice): it waits for it, and if it is
 still in use when the backup's pause runs out, the backup stops with "The
-application could not pause background work in time…". End the meeting or
-dictation and run the backup again.
+application could not pause background work in time…". End the meeting,
+dictation or hands-free voice and run the backup again. If the backup still
+stops the same way after hands-free voice has ended, its voice process may not
+have shut down cleanly and still holds the model: restart Chatbook, then run
+the backup.
 
 A `parakeet-mlx` model name that is not installed here, including any name
 not on this list, is still downloaded by the library itself the first time

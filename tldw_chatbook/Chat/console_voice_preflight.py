@@ -41,15 +41,15 @@ def voice_failure_message(category: str, *, startup: bool = False) -> str:
     if category == "speech_model_busy":
         from tldw_chatbook.STT.speech_model_artifacts import MANAGED_SPEECH_MODEL_BUSY
 
-        return ("Hands-free could not start. " if startup else "") + (
-            MANAGED_SPEECH_MODEL_BUSY
+        reason = MANAGED_SPEECH_MODEL_BUSY
+    else:
+        reason = {
+            "session_unavailable": "The conversation is unavailable. Open a conversation and try again.",
+            "provider_unavailable": "The selected provider is unavailable. Check its settings and connection, then try again.",
+        }.get(
+            category,
+            "Provider preparation failed. Check provider settings and try again.",
         )
-    reason = {
-        "session_unavailable": "The conversation is unavailable. Open a conversation and try again.",
-        "provider_unavailable": "The selected provider is unavailable. Check its settings and connection, then try again.",
-    }.get(
-        category, "Provider preparation failed. Check provider settings and try again."
-    )
     prefix = (
         "Hands-free could not start. "
         if startup

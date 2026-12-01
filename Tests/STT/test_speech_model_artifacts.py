@@ -35,8 +35,10 @@ from tldw_chatbook.STT import speech_model_artifacts as speech
 
 from Tests.Model_Artifacts.fixture_http import FixtureArtifactServer
 
-# The install test fetches from an in-process loopback server only.
-pytestmark = pytest.mark.allow_network
+# Only the two install tests open sockets, and only to the in-process
+# loopback fixture server: they carry `loopback_network`, everything else here
+# keeps the full egress guard.
+_LOOPBACK_ONLY = pytest.mark.loopback_network
 
 _DEFAULT_MODEL = "mlx-community/parakeet-tdt-0.6b-v2"
 _SMALL_MODEL = "mlx-community/parakeet-tdt_ctc-110m"
@@ -294,6 +296,7 @@ def _trusted(srv: FixtureArtifactServer) -> frozenset[str]:
     return frozenset({urlparse(srv.url("/")).hostname})
 
 
+@_LOOPBACK_ONLY
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_fixture_install_is_found_by_the_managed_speech_resolver(
@@ -364,6 +367,7 @@ async def test_fixture_install_is_found_by_the_managed_speech_resolver(
     )
 
 
+@_LOOPBACK_ONLY
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_a_tampered_pin_file_is_refused_and_never_resolves(
@@ -415,3 +419,12 @@ async def test_a_tampered_pin_file_is_refused_and_never_resolves(
         is None
     )
     assert not core.artifact_path(reference).exists()
+
+
+def test_tests_without_the_fixture_server_keep_the_full_egress_guard(
+    request: pytest.FixtureRequest,
+) -> None:
+    """No module-wide network opt-out: a stray hub request stays blocked."""
+
+    assert request.node.get_closest_marker("allow_network") is None
+    assert request.node.get_closest_marker("loopback_network") is None

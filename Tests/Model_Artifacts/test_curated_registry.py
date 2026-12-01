@@ -83,16 +83,23 @@ def test_default_registry_contains_four_parakeet_roots_and_the_vad_dependency() 
         parakeet_vad_reference,
     )
     from tldw_chatbook.Model_Artifacts.curated_registry import curated_registry
-    from tldw_chatbook.Model_Artifacts.service import ArtifactRole
+    from tldw_chatbook.Model_Artifacts.service import ArtifactFormat, ArtifactRole
+    from tldw_chatbook.STT.speech_model_artifacts import speech_curated_entries
 
     # Scope to the Parakeet STT closure: the shared registry also admits
-    # other consumers (audio_cpp, the OmniVoice "tts" entry), each guarded
-    # by its own catalog test.
-    descriptors = tuple(
+    # other consumers (audio_cpp, the OmniVoice "tts" entry) and the pinned
+    # parakeet-mlx speech models (TASK-33621.110.1), each guarded by its own
+    # catalog test.
+    stt = tuple(
         descriptor
         for descriptor in curated_registry().list()
         if descriptor.consumer == "stt"
     )
+    descriptors = tuple(d for d in stt if d.format is not ArtifactFormat.MLX)
+    # Every MLX "stt" entry is exactly one of the speech pins, no other.
+    assert {d.reference for d in stt if d.format is ArtifactFormat.MLX} == {
+        descriptor.reference for descriptor, _sources in speech_curated_entries()
+    }
     references = {descriptor.reference for descriptor in descriptors}
 
     assert references == {

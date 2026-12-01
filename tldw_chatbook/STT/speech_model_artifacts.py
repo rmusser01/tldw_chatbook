@@ -28,7 +28,7 @@ import time
 import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from tldw_chatbook.Model_Artifacts.leases import ArtifactLeaseError
 from tldw_chatbook.Model_Artifacts.service import (
@@ -421,13 +421,19 @@ class ManagedSpeechModelLease:
             self._finalizer = weakref.finalize(self, self._leased.close)
 
     def close(self) -> None:
-        """Release the lease idempotently."""
+        """Release the lease idempotently.
 
-        leased, self._leased = self._leased, None
+        The handle and its finalizer are dropped only after the release
+        succeeds, so a failed release can be retried (or run at collection).
+        """
+
+        leased = self._leased
+        if leased is None:
+            return
+        leased.close()
+        self._leased = None
         if self._finalizer is not None:
             self._finalizer.detach()
-        if leased is not None:
-            leased.close()
 
 
 #: Refusal reasons a resident holder can report (shown with the Backup refusal).
@@ -435,6 +441,7 @@ SPEECH_TRANSCRIPTION_RUNNING = (
     "A transcription is still running; run Backup after it finishes."
 )
 SPEECH_MODEL_LOADING = "A speech model is still loading; run Backup after it loads."
+SPEECH_STREAM_OPEN = "A speech stream is still open; run Backup after it ends."
 
 
 class SpeechModelHold:
@@ -444,19 +451,29 @@ class SpeechModelHold:
     must wait, instead of dropping the model.
     """
 
-    def __init__(self, holds: list[str], lock: Any, label: str) -> None:
+    def __init__(
+        self,
+        holds: list[str],
+        lock: Any,
+        label: str,
+        *,
+        on_release: Callable[[], None] | None = None,
+    ) -> None:
         self._holds: list[str] | None = holds
-        self._lock, self._label = lock, label
+        self._lock, self._label, self._on_release = lock, label, on_release
         with lock:
             holds.append(label)
 
     def release(self) -> None:
-        """Release the claim idempotently."""
+        """Release the claim idempotently, then run ``on_release`` once."""
 
         with self._lock:
-            if self._holds is not None:
-                self._holds.remove(self._label)
-                self._holds = None
+            if self._holds is None:
+                return
+            self._holds.remove(self._label)
+            self._holds = None
+            if self._on_release is not None:
+                self._on_release()
 
 
 class ResidentSpeechModelHolder(Protocol):
@@ -524,7 +541,10 @@ class ResidentSpeechModels:
                 return True
             if time.monotonic() >= deadline:
                 self.refusal = busy
-                raise RecoveryRequired("speech_model_in_use")
+                refusal = RecoveryRequired("speech_model_in_use")
+                # Fixed app-owned copy naming the holder; str() stays the code.
+                refusal.detail = busy
+                raise refusal
             await asyncio.sleep(0.05)
 
     def _maintenance_resume(self) -> None:
@@ -625,6 +645,7 @@ __all__ = [
     "ManagedSpeechModelLease",
     "ResidentSpeechModels",
     "SPEECH_MODEL_LOADING",
+    "SPEECH_STREAM_OPEN",
     "SPEECH_TRANSCRIPTION_RUNNING",
     "SpeechModelHold",
     "resident_speech_models",
