@@ -4705,6 +4705,36 @@ def test_a_re_recorded_turn_carries_only_its_untraced_replies():
     database.close()
 
 
+@pytest.mark.parametrize("after_rerecord", [True, False])
+def test_only_a_re_record_skips_a_reply_below_an_unanswered_anchor(after_rerecord):
+    """Both stopped replies of two Stops in a row are skipped together only
+    when the send re-records a turn (TASK-33621.216); the send after an
+    action's run never carries an unanswered anchor and a skipped reply."""
+    from uuid import uuid4
+
+    from tldw_chatbook.Chat.console_trace_final_values import RewrittenTailWitness
+    from tldw_chatbook.Chat.console_trace_provenance import (
+        SavedRevisionTraceProvenance,
+    )
+
+    def witness():
+        return RewrittenTailWitness(
+            (SavedRevisionTraceProvenance(str(uuid4())),),
+            str(uuid4()),
+            str(uuid4()),
+            after_call_id=str(uuid4()),
+            unanswered_anchor=True,
+            skipped_reply_id=str(uuid4()),
+            after_rerecord=after_rerecord,
+        )
+
+    if after_rerecord:
+        assert witness().skipped_reply_id is not None
+    else:
+        with pytest.raises(ValueError, match="rewritten_tail_shape"):
+            witness()
+
+
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
     ("kind", "shape", "plain_path"),
