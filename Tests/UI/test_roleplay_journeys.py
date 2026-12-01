@@ -555,10 +555,12 @@ async def test_all_jobs_ctrl4_list_60_tabs_15_escapes_f1_lists_the_footer(
     size, volume_348
 ):
     """AC#10, keyboard only from Ctrl+4: the items list holds focus inside
-    the screen's content; 60 Tabs never reach the nav bar or leave the
-    content; 15 Escapes never change the screen or the stack; F1 lists every
-    chip the footer shows there, and Escape closes it back onto Roleplay.
-    A passing journey from B3 on (spec 5.7.3)."""
+    the screen's content; 60 Tabs move through more than one control and
+    never reach the nav bar or leave the content; 15 Escapes never change
+    the screen or the stack and end on the active kind's chip; F1 lists
+    every chip the footer shows there (find and non-find keys alike), and
+    Escape closes it back onto Roleplay. A passing journey from B3 on (spec
+    5.7.3)."""
     async with roleplay_full_app(
         size=size, entry="ctrl+4", character_db=volume_348
     ) as pilot:
@@ -567,19 +569,26 @@ async def test_all_jobs_ctrl4_list_60_tabs_15_escapes_f1_lists_the_footer(
         depth = len(app.screen_stack)
         assert _inside_screen_content(app.focused), app.focused
         assert app.focused is screen.query_one("#personas-library-rows")
+        visited = set()
         for step in range(60):
             await pilot.press("tab")
             focused = app.focused
             assert not isinstance(focused, NavigationButton), (step, focused)
             assert _inside_screen_content(focused), (step, focused)
+            visited.add(focused)
+        assert len(visited) > 1, visited
         for step in range(15):
             await pilot.press("escape")
             assert len(app.screen_stack) == depth, step
             assert app.screen is screen, (step, app.screen)
         await settle(pilot)
+        assert app.focused is screen.query_one("#personas-mode-characters")
         footer = screen.query_one(AppFooterStatus)
         chips = [action for action in footer._context_actions if action.key]
         assert footer._shortcut_source == "personas" and chips
+        find = {row.chip: row for row in frame_state.KEY_TABLE if row.group == "find"}
+        assert any(chip.key in find for chip in chips), chips
+        assert any(chip.key not in find for chip in chips), chips
         await pilot.press("f1")
         await wait_until(
             pilot,
@@ -587,7 +596,6 @@ async def test_all_jobs_ctrl4_list_60_tabs_15_escapes_f1_lists_the_footer(
             what="the help panel",
         )
         rows = {row for _, group in app.screen.state.shortcut_groups for row in group}
-        find = {row.chip: row for row in frame_state.KEY_TABLE if row.group == "find"}
         for chip in chips:
             if chip.key in find:
                 row = find[chip.key]
@@ -611,7 +619,7 @@ async def test_all_jobs_ctrl4_list_60_tabs_15_escapes_f1_lists_the_footer(
 async def test_closing_f1_after_the_opener_hid_lands_inside_the_screen(
     opener, volume_348
 ):
-    """Review focus 3 (spec I1): F1 opened on the items list or an Inspector
+    """F1 over a resize (spec I1): F1 opened on the items list or an Inspector
     button, then a resize to 60 columns under the help panel hides the
     opener's pane. Closing the panel lands on the narrow arrival target, a
     displayed control inside the screen's content, never on the hidden

@@ -8,9 +8,10 @@ reducer, the keyboard projection); slice B1 brings the one-row header.
 
 Untrusted text (spec R33). Item names and server labels arrive raw. They are
 measured and cut as PLAIN text with resolved glyphs, then escaped only on the
-way into a markup-on surface: the shared header's status chip gets
-``escape_markup``. The fitted item label and the chips render literal
-``Content`` and are never escaped (a backslash would paint).
+way into a markup-on surface: the shared header's status chip and the
+footer's Enter chip get ``escape_markup``. The fitted item label and the
+chips render literal ``Content`` and are never escaped (a backslash would
+paint).
 """
 
 from __future__ import annotations
@@ -775,7 +776,8 @@ def leaves_screen(widget_id: str | None, classes: Collection[str] = ()) -> bool:
 #: title row's Import and collapse, the marks bar, the no-match targets and
 #: Retry. ``STRIP``, ``TRY`` and ``LANDING`` arrive with their surfaces (B5b-2,
 #: B8, B10). ``NONE`` (nothing focused, the app chrome, or a control in a pane
-#: the layout hides) arms no key.
+#: the layout hides) arms no context key; the screen-wide rows (ctrl+f,
+#: ctrl+n, ctrl+s, F6, tab) stay armed.
 FocusContext = Literal[
     "NAV",
     "LIST_TEXT",
@@ -816,8 +818,8 @@ class FocusFacts:
     Attributes:
         widget_id: Its id, or ``None``.
         ancestor_ids: Its ancestors' ids, nearest first, up to the screen.
-        role: ``text`` (Input, TextArea), ``form`` (Select, Switch, Checkbox,
-            RadioSet), ``menu`` (a Select's open menu), ``button``, ``list``
+        role: ``text`` (Input, TextArea), ``form`` (Select, Switch,
+            Checkbox), ``menu`` (a Select's open menu), ``button``, ``list``
             (OptionList, ListView, DataTable), ``other``, or ``none`` when
             nothing is focused.
         label: A button's label as plain text (the footer's Enter chip names
@@ -862,7 +864,9 @@ class KeyState:
         marked: How many rows of the kind are marked.
         loaded_name: The name of the item the work pane shows, if any.
         save_buttons: The open editor's Save, id -> enabled, while it and
-            every container up to its editor view are displayed.
+            every container up to its editor view are displayed. It takes
+            part in equality but not in the hash (``hash=False``), so the
+            frozen state stays hashable with a dict in it.
         stray_chip: The Ctrl+S state chip while it shows (spec 4.8 L6).
         create_allowed: New is offered (``+ New`` is off in server
             Characters, so ``n`` and Ctrl+N say why instead).
@@ -881,7 +885,9 @@ class KeyState:
     no_match_showing: bool = False
     marked: int = 0
     loaded_name: str | None = None
-    save_buttons: Mapping[str, bool] = field(default_factory=dict)
+    save_buttons: Mapping[str, bool] = field(
+        default_factory=dict, hash=False, compare=True
+    )
     stray_chip: str | None = None
     create_allowed: bool = True
     delete_allowed: bool = True
@@ -1188,7 +1194,8 @@ KEY_TABLE: tuple[KeyRow, ...] = (
                 "F6 / Shift+F6",
                 "Next / previous pane: the Library lands on its list, the "
                 "centre pane on an open transcript or the test chat, the "
-                "Inspector on its conversations",
+                "Inspector on a character's conversations (elsewhere on its "
+                "collapse button)",
             ),
         ),
     ),
@@ -1524,6 +1531,8 @@ ENTER_LABELS: dict[str, str] = {
     "personas-header-blocked": "open Settings",
     "personas-library-sort": "change sort",
     "personas-library-tag": "filter by tag",
+    # Its label, "Clear esc", names the Escape key beside the verb.
+    "personas-library-marks-clear": "clear marks",
     "personas-library-rail-collapse": "hide pane",
     "personas-inspector-rail-collapse": "hide pane",
     "personas-library-rail-open": "show pane",
@@ -1622,7 +1631,10 @@ def footer_context(
     rung = escape_rung(ctx, focus, state)
     esc = ShortcutAction("esc", rung.label) if rung is not None and rung.label else None
     enter = _enter_label(ctx, focus, state)
-    enter_chip = ShortcutAction("enter", enter) if enter else None
+    # The footer paints with markup on and Enter can name a button by its
+    # label, so the label is escaped on the way in (TASK-1513); F1, which
+    # paints with markup off, reads it plain (help_state).
+    enter_chip = ShortcutAction("enter", escape_markup(enter)) if enter else None
     saves = editor_save(focus, state).button_id is not None
     save = ShortcutAction("ctrl+s", "save") if saves else None
     slots: dict[str, list[ShortcutAction]] = {
@@ -1675,7 +1687,8 @@ class RoleplayHelp:
     notes: tuple[str, ...]
 
 
-#: The loaded item's name in the title, cut so the title fits the panel.
+#: The loaded item's name in the title, cut to bound the name; the panel
+#: wraps a title longer than its row.
 HELP_NAME_MAX_CELLS = 24
 #: Where focus is, in F1's words (spec 4.9 "<focus surface>").
 HELP_SURFACES: dict[FocusContext, str] = {
@@ -1750,8 +1763,9 @@ def help_state(ctx: FocusContext, focus: FocusFacts, state: KeyState) -> Rolepla
         name = ellipsize_cells(_one_line(state.loaded_name), HELP_NAME_MAX_CELLS)
         title += f" ({name} open)"
     find_chips = {row.chip for row in KEY_TABLE if row.group == "find"}
+    enter = _enter_label(ctx, focus, state)  # plain: the footer's is escaped
     now = [
-        (action.key, action.label)
+        (action.key, enter if action.key == "enter" else action.label)
         for action in footer_context(ctx, focus, state).actions
         if action.key and action.key not in find_chips
     ]
