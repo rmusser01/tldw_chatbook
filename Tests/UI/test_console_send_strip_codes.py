@@ -886,3 +886,62 @@ async def test_a_queue_refusal_on_the_received_route_reads_as_the_ordinary_route
         assert notices == [copy], notices
         assert registry.snapshot(session).total_count == before + (refusal == "stale")
         assert h.console._console_composer_or_none().draft_text() == "Name another color"
+
+
+#: Modules a Send's preparation runs, on either route, whose ``RecoveryRequired``
+#: codes can reach its notice (TASK-33621.230 review B2-m2).
+_PREPARATION_MODULES = (
+    "tldw_chatbook/Chat/console_received_dispatch.py",
+    "tldw_chatbook/Chat/console_configuration_preparation.py",
+    "tldw_chatbook/Chat/console_configuration_capture.py",
+    "tldw_chatbook/Chat/console_received_intent.py",
+    "tldw_chatbook/Chat/console_received_turn.py",
+    "tldw_chatbook/Chat/console_turn_context.py",
+    "tldw_chatbook/Chat/console_prompt_mixin_service.py",
+    "tldw_chatbook/Chat/console_hook_preparation.py",
+    "tldw_chatbook/Chat/console_preparation_reads.py",
+    "tldw_chatbook/UI/Console_Modules/wiring.py",
+    "tldw_chatbook/UI/Console_Modules/prompt_queue.py",
+    # The readers the preparation calls: hook permissions and the stores.
+    "tldw_chatbook/Agents/hook_permissions.py",
+    "tldw_chatbook/DB/private_sqlite.py",
+)
+
+
+def _recovery_codes() -> set[str]:
+    """Every literal ``RecoveryRequired("...")`` code in those modules."""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    codes: set[str] = set()
+    for path in _PREPARATION_MODULES:
+        for node in ast.walk(ast.parse((root / path).read_text(encoding="utf-8"))):
+            name = getattr(node, "func", None)
+            if (
+                isinstance(node, ast.Call)
+                and getattr(name, "id", getattr(name, "attr", None))
+                == "RecoveryRequired"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+            ):
+                codes.add(node.args[0].value)
+    return codes
+
+
+def test_every_recovery_code_a_send_can_raise_reads_as_copy():
+    """TASK-33621.230 review B2-m2: ``console_capture_source_not_ready`` and
+    every other recovery code the preparation raises reached a notice raw.
+    Each has copy (the codes are read from the source, so a new one fails
+    here), none shows a code, and an unknown one falls back to copy too."""
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Chat import console_received_dispatch as received
+
+    codes = _recovery_codes()
+    assert {"console_capture_source_not_ready", "storage_locally_paused"} <= codes
+    assert codes <= set(received._RECOVERY_REFUSAL_COPY), sorted(
+        codes - set(received._RECOVERY_REFUSAL_COPY)
+    )
+    for code in (*codes, "a_code_nobody_raises"):
+        copy = received.preparation_refusal_copy(RecoveryRequired(code))
+        assert copy and "_" not in copy and "draft was kept" in copy, (code, copy)

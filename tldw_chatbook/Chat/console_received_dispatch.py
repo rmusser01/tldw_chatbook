@@ -298,6 +298,43 @@ async def run_received_intent(runtime, record, source):
 ATTACHMENT_REFUSAL_COPY = "The selected model cannot accept this attachment; draft kept."
 
 
+#: TASK-33621.230 review B2-m2: what each ``RecoveryRequired`` code a Send's
+#: preparation can raise means, and what to do; another try only where one can
+#: succeed. ``None`` is the changed-chat copy. The test derives the codes from
+#: the modules the preparation runs and fails on one missing here.
+_RECOVERY_REFUSAL_COPY: dict[str, str | None] = {
+    "console_snapshot_owner_changed": None,
+    "raw_source_selection_changed": None,  # a settings file changed meanwhile
+    "console_capture_source_not_ready": (
+        "The Console is still loading its tools and skills. Your draft was kept; "
+        "send again in a moment."
+    ),
+    "plugin_constraint_verification_failed": (
+        "A plugin's limits could not be checked, so nothing was sent. Your draft "
+        "was kept; check the plugin in Settings."
+    ),
+    "storage_locally_paused": (
+        "Local storage is paused for a backup or restore. Your draft was kept; "
+        "send again when it finishes."
+    ),
+    **dict.fromkeys(
+        (
+            "capture_factory_not_qualified",
+            "capture_resources_not_retired",
+            "connection_factory_not_qualified",
+            "sqlite_pin_resources_not_retired",
+        ),
+        "Local storage could not be opened safely, so nothing was sent. Your "
+        "draft was kept; restart Chatbook if this repeats.",
+    ),
+}
+#: Any other recovery code: never shown raw, and no promise a retry helps.
+_RECOVERY_FALLBACK_COPY = (
+    "Local data could not be checked, so nothing was sent. Your draft was kept; "
+    "restart Chatbook if this repeats."
+)
+
+
 def preparation_refusal_copy(error: BaseException) -> str:
     """Say why a Send's preparation refused it, on either route.
 
@@ -305,18 +342,18 @@ def preparation_refusal_copy(error: BaseException) -> str:
         error: The refusal.
 
     Returns:
-        The notice copy: a changed chat or setting, a mix-in refusal's copy,
-        or the refusal's own text.
+        The notice copy: a recovery code's copy, a mix-in refusal's copy, or
+        the refusal's own text.
     """
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
 
     from .console_prompt_mixin_models import CHAT_CHANGED_COPY, mixin_refusal_copy
 
-    if (
-        isinstance(error, RecoveryRequired)
-        and str(error) == "console_snapshot_owner_changed"
-    ):
-        return CHAT_CHANGED_COPY
+    if isinstance(error, RecoveryRequired):
+        code = str(error)
+        if code not in _RECOVERY_REFUSAL_COPY:
+            return _RECOVERY_FALLBACK_COPY
+        return _RECOVERY_REFUSAL_COPY[code] or CHAT_CHANGED_COPY
     return mixin_refusal_copy(error) or str(error) or "Console runtime refused this turn."
 
 
