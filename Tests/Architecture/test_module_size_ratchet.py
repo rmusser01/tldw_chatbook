@@ -1729,7 +1729,6 @@ _BUDGETS: dict[str, int] = {
     # (+5), exact measurement. The turn's context rows are never an unchanged
     # suffix.
     "tldw_chatbook/Chat/console_trace_service.py": 7179,
-    "tldw_chatbook/Chat/console_trace_service.py": 7174,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and
