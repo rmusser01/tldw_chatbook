@@ -25,6 +25,7 @@ from textual.widgets import Button, Static, TextArea
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (lessons-testing-evidence: Tests/UI RecoveryRequired at setup)
 import tldw_chatbook.UI.CCP_Modules.ccp_character_handler as character_handler_module
+import tldw_chatbook.UI.Persona_Modules.roleplay_frame_state as frame_state
 from Tests.UI.roleplay_frame_harness import (
     ISOLDE,
     NotYetDelivered,
@@ -51,7 +52,9 @@ from tldw_chatbook.UI.Navigation.main_navigation import (
     NavigationButton,
 )
 from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
 from tldw_chatbook.UI.Workbench.workbench_widgets import FittedText
+from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
@@ -541,6 +544,59 @@ async def test_a_focused_chip_never_reads_as_active_and_the_active_chip_shows_fo
         assert active_focused.bold and active_focused.underline, active_focused
         assert active_focused.reverse, active_focused
         assert active_focused != resting
+
+
+# ---- Frame slice B3: the "all jobs" journey (spec 5.7.3; AC#10, AC#2) ----
+
+
+@b3_sizes
+async def test_all_jobs_ctrl4_list_60_tabs_15_escapes_f1_lists_the_footer(
+    size, volume_348
+):
+    """AC#10, keyboard only from Ctrl+4: the items list holds focus inside
+    the screen's content; 60 Tabs never reach the nav bar or leave the
+    content; 15 Escapes never change the screen or the stack; F1 lists every
+    chip the footer shows there, and Escape closes it back onto Roleplay.
+    A passing journey from B3 on (spec 5.7.3)."""
+    async with roleplay_full_app(
+        size=size, entry="ctrl+4", character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        screen = app.screen
+        depth = len(app.screen_stack)
+        assert _inside_screen_content(app.focused), app.focused
+        assert app.focused is screen.query_one("#personas-library-rows")
+        for step in range(60):
+            await pilot.press("tab")
+            focused = app.focused
+            assert not isinstance(focused, NavigationButton), (step, focused)
+            assert _inside_screen_content(focused), (step, focused)
+        for step in range(15):
+            await pilot.press("escape")
+            assert len(app.screen_stack) == depth, step
+            assert app.screen is screen, (step, app.screen)
+        await settle(pilot)
+        footer = screen.query_one(AppFooterStatus)
+        chips = [action for action in footer._context_actions if action.key]
+        assert footer._shortcut_source == "personas" and chips
+        await pilot.press("f1")
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, WorkbenchHelpPanel),
+            what="the help panel",
+        )
+        rows = {row for _, group in app.screen.state.shortcut_groups for row in group}
+        find = {row.chip: row for row in frame_state.KEY_TABLE if row.group == "find"}
+        for chip in chips:
+            if chip.key in find:
+                row = find[chip.key]
+                assert set(row.help or ((row.chip, row.label),)) <= rows, chip
+            else:
+                assert (chip.key, chip.label) in rows, chip
+        await pilot.press("escape")
+        await wait_until(pilot, lambda: app.screen is screen, what="Roleplay")
+        assert len(app.screen_stack) == depth
+        assert _inside_screen_content(app.focused), app.focused
 
 
 # ---- Frame slice B3: F1 closes inside the screen after its opener hid (spec 4.3, I1) ----
