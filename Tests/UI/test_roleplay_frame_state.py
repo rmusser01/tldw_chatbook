@@ -1060,3 +1060,105 @@ def test_enter_names_a_button_by_its_label_as_a_short_verb(label, chip):
     context = fs.footer_context("WORK_BTN", focus, fs.KeyState())
     enter = [f"{a.key} {a.label}" for a in context.actions if a.key == "enter"]
     assert enter == ([chip] if chip else [])
+
+
+# ---- Frame slice B3: F1 help from the projection (spec 4.9; RP-036) ----
+
+_LOADED = {"loaded_name": "Captain Isolde Varga"}
+#: (the control, the state, F1's title).
+HELP_TITLES = {
+    "the list, an item open": (
+        "items list",
+        {**_CURSOR, **_LOADED},
+        "Roleplay keys — Characters · list (Captain Isolde Varga open)",
+    ),
+    "the search box, nothing open": (
+        "search box",
+        {"mode": "lore"},
+        "Roleplay keys — Lore books · search",
+    ),
+    "a kind chip": (
+        "chip",
+        {"mode": "dictionaries"},
+        "Roleplay keys — Chat dictionaries · kind strip",
+    ),
+    "a grip": ("items grip", {}, "Roleplay keys — Characters · pane grip"),
+    "the items toolbar": (
+        "toolbar sort",
+        {},
+        "Roleplay keys — Characters · items pane",
+    ),
+    "an editor field": (
+        "editor name",
+        {"editing": "character", **_LOADED},
+        "Roleplay keys — Characters · editor (Captain Isolde Varga open)",
+    ),
+    "the Inspector": ("inspector delete", {}, "Roleplay keys — Characters · Inspector"),
+    "the work pane": ("card edit", {}, "Roleplay keys — Characters · work pane"),
+    "the entries": (
+        "lore entries",
+        {"mode": "lore"},
+        "Roleplay keys — Lore books · entries",
+    ),
+    "the chats": ("conversations", {}, "Roleplay keys — Characters · chats"),
+    "nothing focused": (
+        "nothing focused",
+        {},
+        "Roleplay keys — Characters · nothing focused",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(HELP_TITLES))
+def test_f1_names_the_kind_the_surface_and_the_open_item(name):
+    """Spec 4.9: ``Roleplay keys — <Kind> · <focus surface> (<item> open)``."""
+    control, overrides, title = HELP_TITLES[name]
+    focus = _footer_focus(control)
+    ctx = fs.focus_context(focus, fs.KeyLayout())
+    assert fs.help_state(ctx, focus, fs.KeyState(**overrides)).title == title
+
+
+def _help_rows(help_state) -> list[tuple[str, str]]:
+    return [row for _, rows in help_state.groups for row in rows]
+
+
+@pytest.mark.parametrize("state", _SWEEP_STATES, ids=lambda state: ",".join(state))
+@pytest.mark.parametrize("control", list(CLASSIFIED))
+def test_f1_includes_the_footer_and_lists_only_armed_keys(control, state):
+    """I4 (spec 4.9 "truthful"): "Now" holds every key chip the footer shows
+    here (the ones its width drops too) besides the find keys, which "Find
+    and move" lists while they are armed; the Escape ladder stays prose."""
+    _, widget_id, where, role = CLASSIFIED[control]
+    focus = fs.FocusFacts(widget_id, WHERE[where], role, "Edit")
+    ctx = fs.focus_context(focus, fs.KeyLayout())
+    key_state = fs.KeyState(**state)
+    help_state = fs.help_state(ctx, focus, key_state)
+    rows = _help_rows(help_state)
+    find = {row.chip: row for row in fs.KEY_TABLE if row.group == "find"}
+    for action in fs.footer_context(ctx, focus, key_state).actions:
+        if not action.key:
+            continue
+        if action.key in find:
+            row = find[action.key]
+            assert fs.key_armed(row.key, ctx, key_state), action
+            assert set(row.help or ((action.key, action.label),)) <= set(rows)
+        else:
+            assert (action.key, action.label) in rows, action
+    for row in find.values():
+        listed = set(row.help or ((row.chip, row.label),)) & set(rows)
+        assert bool(listed) is fs.key_armed(row.key, ctx, key_state), row.key
+    rung = fs.escape_rung(ctx, focus, key_state)
+    escapes = [label for key, label in rows if key == "esc"]
+    assert escapes == ([rung.label or fs.KIND_STRIP_RUNG_HELP] if rung else [])
+    notes = help_state.notes
+    assert any(note.startswith("Escape never leaves Roleplay: ") for note in notes)
+
+
+def test_the_help_title_puts_a_hostile_name_on_one_cut_line():
+    """Untrusted (spec R33): a loaded name with a line break or one too long
+    for the panel's title row is one line, cut with the ellipsis."""
+    focus = _footer_focus("items list")
+    name = "Line\nbreak " + "x" * 40
+    title = fs.help_state("LIST", focus, fs.KeyState(loaded_name=name)).title
+    assert "\n" not in title
+    assert title.endswith(f"(Line break {'x' * 12}… open)")
