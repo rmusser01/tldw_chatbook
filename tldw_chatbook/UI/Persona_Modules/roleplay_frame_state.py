@@ -702,9 +702,62 @@ def no_match_view(
     return NoMatchView((found, way_out), targets, none_text)
 
 
+# ---- Keyboard: arrival and the controls that leave (frame slice B3, spec 4.3) ----
+
+#: The items list: where first paint, a return and Tab-with-nothing-focused
+#: land (spec 4.3, AC#1). ``PersonasScreen.AUTO_FOCUS`` and its
+#: ``arrival_focus_target()`` both name it through this constant.
+ARRIVAL_FOCUS_ID = "personas-library-rows"
+
+#: Every control on today's layout whose Enter leaves Roleplay (spec I2; R13).
+#: No arrival, F6 stop or restored focus may land on one, so a stray Enter
+#: never changes the screen.
+LEAVES_SCREEN_IDS: frozenset[str] = frozenset(
+    {
+        "personas-start-chat",  # Chat now -> Console
+        "personas-attach-to-console",  # Send to Console draft -> Console
+        "personas-conversation-resume",  # Resume chat -> Console
+        "personas-conversation-continue-console",  # -> Console
+        "personas-conversation-back-source",  # -> the source screen
+        "personas-conversation-open-library",  # -> Library
+        "personas-header-blocked",  # Settings ›
+        "personas-preview-configure",  # -> Settings
+        "personas-preview-open-console",  # Send to Console draft -> Console
+    }
+)
+
+#: The character Voice & Speech actions that leave Roleplay carry a class and
+#: no id: Create (-> Speech), Preview (-> the Speech playground) and the two
+#: dependency recovery actions (-> Settings or Speech).
+LEAVES_SCREEN_CLASSES: frozenset[str] = frozenset(
+    {
+        "personas-character-tts-create",
+        "personas-character-tts-preview",
+        "personas-character-tts-dependency-primary",
+        "personas-character-tts-dependency-advisory",
+    }
+)
+
+
+def leaves_screen(widget_id: str | None, classes: Collection[str] = ()) -> bool:
+    """Whether Enter on this control leaves Roleplay (``LEAVES_SCREEN_*``).
+
+    Args:
+        widget_id: The control's id, or ``None``.
+        classes: The control's CSS classes.
+
+    Returns:
+        True when the id or one class names a leaving control.
+    """
+    return widget_id in LEAVES_SCREEN_IDS or not LEAVES_SCREEN_CLASSES.isdisjoint(
+        classes
+    )
+
+
 __all__ = [
     "ALSO_IN_LABEL",
     "ALSO_IN_ORDER",
+    "ARRIVAL_FOCUS_ID",
     "CHIP_CHROME_CELLS",
     "CONTROL_GAP_CELLS",
     "DELETE_MODAL_MAX_NAMES",
@@ -715,6 +768,8 @@ __all__ = [
     "KIND_FOR_MODE",
     "KIND_GAP_CELLS",
     "LAST_DEGRADE_STEP",
+    "LEAVES_SCREEN_CLASSES",
+    "LEAVES_SCREEN_IDS",
     "LOADING_DELAY_SECONDS",
     "MODE_DESCRIPTORS",
     "MODE_FOR_KIND",
@@ -791,6 +846,7 @@ __all__ = [
     "item_density",
     "item_gutter",
     "items_border_title",
+    "leaves_screen",
     "loaded_position",
     "loading_text",
     "lore_scent",

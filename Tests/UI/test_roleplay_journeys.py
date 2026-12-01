@@ -38,11 +38,14 @@ from Tests.UI.roleplay_frame_harness import (
     select_roleplay_item,
     settle,
     styled_tiers,
+    visible_item_ids,
     volume_db_path,
     wait_until,
 )
 from Tests.UI.roleplay_import_fixtures import png_card_bytes
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.UI.Navigation.main_navigation import MainNavigationBar
+from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
 from tldw_chatbook.UI.Workbench.workbench_widgets import FittedText
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
@@ -255,3 +258,78 @@ async def test_j1_full_journey_import_png_chat_now_provider_received_one_request
         assert await pilot.click("#personas-start-chat")
         not_yet_delivered("the provider received one request", "B5c")
         assert screen.state.selected_entity_name == J1_CARD
+
+
+# ---- Frame slice B3: arrival on the items list (spec 4.3, AC#1) ----
+
+#: AC#1's two sizes.
+b3_sizes = pytest.mark.parametrize(
+    "size", [(120, 36), (160, 45)], ids=lambda size: f"{size[0]}x{size[1]}"
+)
+
+
+def _inside_screen_content(widget) -> bool:
+    return widget is not None and any(
+        ancestor.id == "screen-content" for ancestor in widget.ancestors
+    )
+
+
+@b3_sizes
+@pytest.mark.parametrize("entry", ["initial_tab", "ctrl+4"], ids=["initial", "ctrl+4"])
+async def test_arrival_focuses_the_items_list(size, entry, volume_348):
+    """AC#1, first paint: by either real route, the items list holds focus
+    inside the screen's content (on dev the nav bar's first button does)."""
+    async with roleplay_full_app(
+        size=size, entry=entry, character_db=volume_348
+    ) as pilot:
+        focused = pilot.app.focused
+        assert _inside_screen_content(focused), focused
+        assert focused is pilot.app.screen.query_one("#personas-library-rows")
+
+
+@b3_sizes
+async def test_a_library_round_trip_returns_focus_to_the_list(size, volume_348):
+    """AC#1, return: Ctrl+3 to the Library, then Ctrl+4 back, lands on the list."""
+    async with roleplay_full_app(
+        size=size, entry="ctrl+4", character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        await pilot.press("ctrl+3")
+        await wait_until(
+            pilot,
+            lambda: type(app.screen).__name__ == "LibraryScreen",
+            what="the Library",
+        )
+        await settle(pilot)
+        await pilot.press("ctrl+4")
+        await wait_until(
+            pilot,
+            lambda: (
+                isinstance(app.screen, PersonasScreen)
+                and bool(visible_item_ids(app.screen))
+            ),
+            what="Roleplay's list again",
+        )
+        await settle(pilot)
+        assert _inside_screen_content(app.focused), app.focused
+        assert app.focused is app.screen.query_one("#personas-library-rows")
+
+
+async def test_arrival_never_swallows_the_next_nav_focus(volume_348):
+    """The nav bar's mount settle (task-4024) closes at arrival, so the
+    user's first move onto the bar counts as deliberate, not as the
+    screen's automatic focus placement."""
+    async with roleplay_full_app(
+        size=(120, 36), entry="ctrl+4", character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        bar = screen.query_one(MainNavigationBar)
+        assert bar._mount_settled is True
+        assert bar._settle_after_next_focus is False
+        assert bar._deliberate_focus_id is None
+        screen.query_one("#nav-home").focus()
+        await wait_until(
+            pilot,
+            lambda: bar._deliberate_focus_id == "nav-home",
+            what="nav-home recorded as a deliberate focus",
+        )
