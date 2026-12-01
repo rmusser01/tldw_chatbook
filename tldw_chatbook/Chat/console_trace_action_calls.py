@@ -380,6 +380,13 @@ def earlier_reply(
     return row is not None
 
 
+#: Revisions a reply's generation writes (review round 3 of TASK-33621.214).
+#: A user's edit writes ``message_update``; the proof never takes one.
+_GENERATION_REVISION_REASONS = frozenset(
+    {"generation_replace", "dispatch_settlement", "provider_response"}
+)
+
+
 def emote_stripped_reply(
     repository: Any,
     cursor: sqlite3.Cursor,
@@ -400,6 +407,11 @@ def emote_stripped_reply(
     as its artifact was, so the comparison stays exact. Anything else (a
     ruleset that cannot run, a provider-specific response projection, no
     directive removed, any other difference) proves nothing.
+
+    The carried revision must first be the reply the generation wrote, with
+    none after it, as the other proofs bind a reply by its revision: two
+    texts that differ only inside a redacted span redact alike, so content
+    alone would accept a reply the user edited there.
 
     Args:
         repository: The trace repository.
@@ -427,8 +439,12 @@ def emote_stripped_reply(
 
     call = repository.get_call(cursor, call_id)
     link = repository.get_response_link(cursor, call_id)
+    revision = repository.get_semantic_revision(cursor, revision_id)
     if (
-        call is None
+        revision is None
+        or revision.live_message_id is None
+        or revision.creation_reason not in _GENERATION_REVISION_REASONS
+        or call is None
         or call.state is TraceCallState.ERROR
         or link is None
         or link.link_kind != "artifact"

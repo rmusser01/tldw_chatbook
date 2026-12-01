@@ -4117,14 +4117,22 @@ async def test_the_message_after_a_captured_continue_with_an_emote_line_is_sent(
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
-@pytest.mark.parametrize("artifact", ["matches", "differs"])
+@pytest.mark.parametrize(
+    "artifact", ["matches", "differs", "email-edited", "text-edited"]
+)
 async def test_the_message_after_a_captured_continue_with_an_emote_line_under_pii(
     tmp_path, monkeypatch, artifact
 ):
     """TASK-33621.214 review A2-m2: with PII redaction on, the stored response
     is redacted by the call's frozen ruleset, and the proof refused it. It now
     redacts the saved reply by the same ruleset before the exact comparison;
-    a reply that still differs (the negative control) is refused."""
+    a reply that still differs (the negative control) is refused.
+
+    Review round 3: two texts that differ only inside a redacted span redact
+    alike, so a reply the user edited there (``email-edited``) was taken for
+    the call's own. The carried revision must also be the one the generation
+    wrote, with none after it; an edit elsewhere (``text-edited``) is refused
+    by the content too."""
     from dataclasses import replace
 
     from tldw_chatbook.Character_Chat import emote_directives
@@ -4173,10 +4181,18 @@ async def test_the_message_after_a_captured_continue_with_an_emote_line_under_pi
                 "parse_character_emote_directives",
                 lambda text: replace(parse(text), clean_text=parse(text).clean_text + "!"),
             )
+        elif artifact.endswith("-edited"):
+            reply = _last(app, "assistant")
+            old, new = (
+                ("ava@example.com", "bob@example.org")
+                if artifact == "email-edited"
+                else ("Glad", "Happy")
+            )
+            app.store.update_message_content(reply.id, reply.content.replace(old, new))
 
         await app.controller.submit_draft("Finally?", session_id=session)
 
-        if artifact == "differs":
+        if artifact != "matches":
             assert app.reservation_errors == ["unsupported_surface_change"]
             return
         assert app.reservation_errors == []
