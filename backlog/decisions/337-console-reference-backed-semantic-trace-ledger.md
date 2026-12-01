@@ -1638,7 +1638,7 @@ About 4 product lines; the earlier history is proved as before."
 
 ### Amendment recorded 2026-11-30 (owner-approved): decisions 9, 10, 11 and 13 (TASK-33621.208, TASK-33621.215, TASK-33621.213, TASK-33621.206)
 
-The owner answered three questions on 2026-11-30, each with the recommended option.
+The owner answered four questions on 2026-11-30, each with the recommended option.
 
 **Decision 9, TASK-33621.208, "Replace inherited rows (Recommended)"**, verbatim:
 "The fork's first message may replace the inherited trailing project-context rows
