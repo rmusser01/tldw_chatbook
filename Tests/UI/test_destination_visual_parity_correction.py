@@ -3075,7 +3075,14 @@ VISIBLE_FOCUS_TARGETS = {
 #: adding Writing and Calendar to the nav bar.
 TAB_ORDER_ATTEMPTS = {
     "watchlists_collections": 40,
-    "personas": 29,
+    # Roleplay frame B3 (TASK-33910.5, spec 4.3): arrival lands on the items
+    # list, below New in visual order, so the walk to `personas-library-new`
+    # starts there, not on the nav bar's first button. Measured at 31
+    # presses (out through the footer and the nav bar, back into the items
+    # pane) before Writing and Calendar joined the nav bar; their two stops
+    # make it 33 (not re-measured: B3 Task 3 retires this row), and 36 keeps
+    # the same small margin.
+    "personas": 36,
 }
 
 
