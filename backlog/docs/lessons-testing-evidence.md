@@ -8,9 +8,14 @@
 
 ## A pytest plugin loaded with `-p` never runs in private-profile children (TASK-36947.4.1, 2026-11-30)
 
-**Incident.** TASK-36947.4.1 looked for tests that patch the app after a runtime-built Console controller holds it. It used a scratch plugin, loaded with `-p`, that made `ConsoleChatController.app` a recording property. The first pass over 212 files recorded nothing from any `@private_profile_test` test: 52 of those files hold 847 such tests. `Tests/private_profile.py` runs each of them in a child `python -m pytest` with explicit `-p` flags, and it removes `PYTEST_ADDOPTS` from the child's environment, so neither route carries the plugin. The plan's earlier probe (`cc-plan/tools/cc_probe.py`, section 1.8 of its PLAN.md) was loaded the same way and has the same blind spot. Installing the probe from an untracked `sitecustomize.py` in a scratch worktree's root reached every process: run.sh puts the worktree first on `PYTHONPATH`, and the child keeps `PYTHONPATH`. That pass recorded 1,049 processes, 993 of them private children.
+**Incident.** TASK-36947.4.1 looked for tests that patch the app after a runtime-built Console controller holds it. It used a scratch pytest plugin, loaded with `-p`, that made `ConsoleChatController.app` a recording property. The first pass over 212 files recorded nothing from any `@private_profile_test` test, although 52 of those files hold 847 such tests. `Tests/private_profile.py` runs each of them in a child `python -m pytest` and builds that child's environment itself:
+- it passes explicit `-p` flags;
+- it sets `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`;
+- it removes `PYTEST_ADDOPTS`.
 
-**What to do.** A probe that must see full-app tests cannot rely on `-p` or `PYTEST_ADDOPTS`. Install it from a `sitecustomize.py` that the child also imports, and only in a worktree of your own; remove it afterwards. Make the probe write one line per process when it installs, and count the child lines before you trust a silence. A probe that reports nothing from private tests has not looked at them.
+So neither `-p` nor `PYTEST_ADDOPTS` reaches the child, and installed plugins do not load there either. An earlier planning probe for the same task was loaded the same way and had the same blind spot. What reached every process was installing the probe from an untracked `sitecustomize.py` in the root of a scratch worktree: the test runner put that worktree on `PYTHONPATH`, and the child keeps `PYTHONPATH`. That pass recorded 1,049 processes, 993 of them private children.
+
+**What to do.** A probe that must see full-app tests cannot rely on `-p`, `PYTEST_ADDOPTS` or plugin autoload. Install it from a `sitecustomize.py` on the child's `PYTHONPATH`, only in a worktree of your own, and remove it afterwards. Make the probe write one line per process when it installs, and count the child lines before you trust a silence. A probe that reports nothing from private tests has not looked at them.
 
 ## A change outside a workflow's `paths:` filter turned its test red on later, unrelated PRs (TASK-43010, 2026-11-29)
 
