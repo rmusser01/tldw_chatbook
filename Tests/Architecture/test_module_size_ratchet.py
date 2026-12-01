@@ -740,7 +740,10 @@ _BUDGETS: dict[str, int] = {
     # T10, Ctrl+S through editor_save (action_roleplay_save, on_key and the
     # stray chip, _shown_save_buttons; action_personas_save stays the guard's
     # worker): +62 (17,330 -> 17,392).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17392,
+    # T11, `/` and Ctrl+F (the priority bindings, action_roleplay_search,
+    # _focus_items_search's reopen; check_action's `/` branch): +33
+    # (17,392 -> 17,425).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17425,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -797,7 +800,9 @@ _BUDGETS: dict[str, int] = {
     # help column; loaded_name): +128 (1,491 -> 1,619).
     # T10, Ctrl+S (SAVE_REGIONS, SaveTarget, editor_save, the state chips; the
     # ctrl+s key row; save_buttons, stray_chip): +89 (1,619 -> 1,708).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1708,
+    # T11, `/` (its key row, the footer's find slot, the placeholder's `/`
+    # hint): +15 (1,708 -> 1,723).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1723,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision
