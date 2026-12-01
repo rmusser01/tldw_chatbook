@@ -13831,8 +13831,17 @@ class ConsoleChatController:
                     held_retry_response=action_id
                     is ConsoleDispatchRecoveryActionId.RETRY_RESPONSE,
                 )
-                with manual_work_scope():
-                    result = await self.resume_durable_postcommit(preparation_id)
+                try:
+                    with manual_work_scope():
+                        result = await self.resume_durable_postcommit(preparation_id)
+                finally:
+                    # The mark is this press's only (TASK-33621.213).
+                    if held := self._durable_postcommit_continuations.get(
+                        preparation_id
+                    ):
+                        self._durable_postcommit_continuations[preparation_id] = (
+                            replace(held, held_retry_response=False)
+                        )
                 if self.store.dispatch_recovery_for_session(session_id) is not None:
                     return result
                 notice = await self._settle_recovered_queue_owner(

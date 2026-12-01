@@ -3742,22 +3742,30 @@ async def test_a_recovery_in_the_same_session_is_traced(
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
-    ("how", "plain_path", "prefill"),
+    ("how", "plain_path", "prefill", "shape"),
     [
-        ("unknown", False, True),
-        ("checkpoint", True, True),
-        ("checkpoint", True, False),
-        ("resumed", True, False),
+        ("unknown", False, True, "bare"),
+        ("checkpoint", True, True, "bare"),
+        ("checkpoint", True, False, "bare"),
+        ("checkpoint", True, False, "agents_md"),
+        ("checkpoint", True, False, "mixins"),
+        ("checkpoint", True, False, "agents_md+mixins"),
+        ("checkpoint", False, False, "bare"),
+        ("resumed", True, False, "bare"),
     ],
     ids=[
         "unknown-agent-prefill",
         "checkpoint-plain_path-prefill",
         "checkpoint-plain_path",
+        "checkpoint-plain_path-agents_md",
+        "checkpoint-plain_path-mixins",
+        "checkpoint-plain_path-agents_md+mixins",
+        "checkpoint-agent",
         "resumed-plain_path",
     ],
 )
 async def test_a_retry_response_that_still_holds_its_request(
-    tmp_path, monkeypatch, how, plain_path, prefill
+    tmp_path, monkeypatch, how, plain_path, prefill, shape
 ):
     """With a pinned prefill it is the send's own direct call, as before: sent
     and captured, with no re-dispatch record. Without one, on the plain path,
@@ -3767,7 +3775,12 @@ async def test_a_retry_response_that_still_holds_its_request(
     Only that press: the held request resumed otherwise is still refused.
     """
     async with _console(
-        tmp_path, monkeypatch, project=False, hosted=True, plain_path=plain_path
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
     ) as app:
         if prefill:
             app.store.set_session_pinned_prefill(app.session.id, "Sure:")
@@ -3805,6 +3818,15 @@ async def test_a_retry_response_that_still_holds_its_request(
                 ("direct_prefill", "complete")
             ]
             return
+        if not plain_path:
+            # The agent path reserves no call before its checkpoint write: the
+            # press is the turn's first call, captured as any send.
+            assert before == 0
+            assert _redispatch_records(app) == []
+            assert [call[:2] for call in _calls(app)] == [("agent_first", "complete")]
+            _assert_traced_as_sent(app, every_request=False)
+            await _two_captured(app)
+            return
         assert _redispatch_records(app) == ["fresh"]
         assert [call[:2] for call in _calls(app)[before - 1 :]] == [
             ("fresh", "dispatch_unknown"),
@@ -3812,6 +3834,53 @@ async def test_a_retry_response_that_still_holds_its_request(
         ]
         _assert_traced_as_sent(app, every_request=False)
         await _two_captured(app)
+
+
+def test_only_a_redispatch_is_marked_held():
+    """The held mark is a bool and only on a re-dispatched route descriptor
+    (TASK-33621.213)."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Chat.console_trace_provenance import (
+        ConsoleRequestRoute,
+        TraceProvenanceAlignmentError,
+        request_route_provenance,
+    )
+
+    fresh = request_route_provenance(ConsoleRequestRoute.FRESH)
+
+    assert replace(fresh, redispatch=True, held=True).held
+    for bad in ({"held": True}, {"redispatch": True, "held": 1}):
+        with pytest.raises(TraceProvenanceAlignmentError, match="held"):
+            replace(fresh, **bad)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_refused_retry_response_press_leaves_no_held_mark(
+    tmp_path, monkeypatch
+):
+    """The held Retry response's mark lasts only for its press: a press the
+    trace refuses for another reason leaves the held request unmarked, so no
+    later resume of it can pass as that press (TASK-33621.213)."""
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, plain_path=True
+    ) as app:
+        with monkeypatch.context() as patch:
+
+            def fails(*_args, **_kwargs):
+                raise RuntimeError("dispatch did not start")
+
+            patch.setattr(
+                app.store.persistence.console_dispatch_repository, "cas_state", fails
+            )
+            await app.controller.submit_draft("Hello", session_id=app.session.id)
+        _refuse_next_reservation(monkeypatch)
+
+        await app.controller.retry_dispatch_recovery(app.session.id)
+
+        assert app.sent == []
+        held = app.controller._durable_postcommit_continuations.values()
+        assert [item.held_retry_response for item in held] == [False]
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")

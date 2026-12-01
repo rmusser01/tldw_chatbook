@@ -571,6 +571,8 @@ class RequestRouteTraceProvenance:
             self.redispatch and self.route not in _REDISPATCH_ROUTES
         ):
             raise TraceProvenanceAlignmentError("redispatch does not match route")
+        if type(self.held) is not bool or self.held and not self.redispatch:
+            raise TraceProvenanceAlignmentError("held does not match redispatch")
         if self.action is not None and (
             self.action not in TRACED_ACTION_ROUTES
             or self.route not in _ACTION_CARRIER_ROUTES
