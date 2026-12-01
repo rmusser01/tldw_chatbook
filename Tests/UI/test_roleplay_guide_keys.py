@@ -41,7 +41,7 @@ SWITCHED_OFF = (
     "reached the model. Use Chat now."
 )
 #: The editor states that put ``ctrl+s save`` in the footer and F1, beside
-#: the T8 sweep's states.
+#: the footer sweep's states.
 _SAVE_STATES = (
     {"editing": "character", "save_buttons": {"personas-char-editor-save": True}},
     {"editing": "persona", "save_buttons": {"personas-editor-save": True}},
@@ -90,7 +90,7 @@ def test_the_guide_key_table_equals_the_projection():
     "state", [*_SWEEP_STATES, *_SAVE_STATES], ids=lambda state: ",".join(state)
 )
 def test_every_f1_row_of_every_b3_context_is_in_the_guide(state):
-    """I4: F1 lists the keys that act where it opens (T9); each of them, in
+    """I4: F1 lists the keys that act where it opens (spec 4.9); each of them, in
     every control and state the footer sweep reads, has its row in the
     guide's table."""
     table = set(_table_rows(PAGE))

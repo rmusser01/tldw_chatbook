@@ -14,12 +14,12 @@ Mounts ``PersonasScreen``: bootstrap profile, admission-sensitive step.
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from textual import events
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, TextArea
+from textual.widgets import Button, Input, Static, TextArea
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (lessons-testing-evidence: Tests/UI RecoveryRequired at setup)
 import tldw_chatbook.UI.Persona_Modules.roleplay_frame_state as frame_state
@@ -49,6 +49,21 @@ from Tests.UI.test_roleplay_item_list_app import (
     _server_world,
     volume_348 as volume_348,  # noqa: PLC0414 - pytest fixture re-export
     work as work,  # noqa: PLC0414 - pytest fixture re-export
+)
+from Tests.UI.test_personas_dictionaries import (
+    PersonasTestApp,
+    _enter_dictionaries,
+    _select_first,
+    fake_dict_service as fake_dict_service,  # noqa: PLC0414 - pytest fixture re-export
+    stub_characters as stub_characters,  # noqa: PLC0414 - pytest fixture re-export
+)
+from Tests.UI.test_personas_lore import (
+    LorePersonasTestApp,
+    _enter_lore,
+    _select_first_lore,
+    lore_db as lore_db,  # noqa: PLC0414 - pytest fixture re-export
+    seeded_lore_book as seeded_lore_book,  # noqa: PLC0414 - pytest fixture re-export
+    stub_characters_lore as stub_characters_lore,  # noqa: PLC0414 - pytest fixture re-export
 )
 from tldw_chatbook.UI.Navigation.main_navigation import MainNavigationBar
 from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
@@ -313,7 +328,7 @@ async def test_kind_letters_work_from_the_entries_and_conversations_lists(
     mock_app_instance, volume_348
 ):
     """R7: the entries list and the conversations list arm the kind keys
-    (and, from T11, ``/``), not the entry verbs (those wait for B9a/B9b)."""
+    (and ``/``), not the entry verbs (those wait for B9a/B9b)."""
     from tldw_chatbook.Character_Chat.world_book_manager import WorldBookManager
 
     book = f"lore:{WorldBookManager(volume_348).create_world_book('Codex Arcana')}"
@@ -370,7 +385,7 @@ def _post_keys(app, keys) -> None:
 async def test_a_fast_slash_burst_types_into_the_search_box(
     mock_app_instance, volume_348, key
 ):
-    """Review focus 1: ``/`` and Ctrl+F are priority bindings, so in a burst
+    """A fast key burst: ``/`` and Ctrl+F are priority bindings, so in a burst
     faster than the event loop the letters after them type into the search
     box, never act on the list they leave. A non-priority key is posted to
     the list and bubbles while the App forwards the next letters to the
@@ -387,7 +402,7 @@ async def test_a_fast_slash_burst_types_into_the_search_box(
         assert screen.focused is screen.query_one(RoleplayItemList)
         first = (key, "/" if key == "slash" else None)
         _post_keys(app, [first, *((letter, letter) for letter in "isolde")])
-        await settle(pilot)
+        await wait_until(pilot, lambda: search.value == "isolde", what="the burst")
         await settle(pilot)
         assert screen.focused is search
         assert search.value == "isolde"
@@ -873,10 +888,11 @@ async def test_f6_never_lands_on_a_control_that_leaves(mock_app_instance, volume
 async def test_arrival_with_the_list_hidden_never_lands_on_a_control_that_leaves(
     mock_app_instance, volume_348
 ):
-    """Spec I2 (batch 1's leaves filter, now the F6 list it walks): with the
-    items pane collapsed and a chat transcript open, Tab from nothing (the
-    arrival fallback) lands on a displayed control in a shown stage that
-    never leaves Roleplay, not on Resume chat."""
+    """Spec I2 (the arrival fallback walks the F6 list, which names no
+    leaving control): with the items pane collapsed and a chat transcript
+    open, Tab from nothing (the arrival fallback) lands on a displayed
+    control in a shown stage that never leaves Roleplay, not on Resume
+    chat."""
     async with open_styled_roleplay(
         "mock", mock_app_instance, size=(160, 45), character_db=volume_348
     ) as pilot:
@@ -927,6 +943,58 @@ async def test_enter_on_every_f6_stop_keeps_the_screen(
             assert pilot.app.screen is screen, stops
         assert len(stops) == 3 and None not in stops, stops
         assert not [m for m in posted if isinstance(m, NavigateToScreen)], stops
+
+
+async def test_the_footer_drops_esc_cancel_once_a_resume_is_cancelled(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """Spec 4.5 rung 2: while Resume chat is opening the footer offers
+    ``esc cancel``; Escape cancels it, and the chip goes with the opening
+    phase, not at the next focus move. New with B3 (dev has no rung 2 chip)
+    and fixed by it: nothing re-projected the footer once the opening
+    ended."""
+    from tldw_chatbook.Chat.console_conversation_activation import (
+        ConsoleActivationResultKind,
+        ConsoleConversationActivationResult,
+    )
+
+    async def activate(_app, request, cancellation, _phase_changed):
+        await cancellation.wait()
+        return ConsoleConversationActivationResult(
+            ConsoleActivationResultKind.CANCELLED_PRECOMMIT, request.target, False
+        )
+
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        # The controller looks the method up on the app's class.
+        monkeypatch.setattr(
+            type(screen.app_instance),
+            "activate_character_conversation_from_roleplay",
+            activate,
+            raising=False,
+        )
+        await _open_isolde_transcript(pilot, screen, volume_348)
+        footer = screen.query_one(AppFooterStatus)
+        assert await pilot.click("#personas-conversation-resume")
+        await wait_until(
+            pilot, lambda: screen.conversations.resume_opening, what="the opening"
+        )
+        await wait_until(
+            pilot,
+            lambda: "esc cancel" in footer.shortcut_text.split(" | "),
+            what="esc cancel while the chat opens",
+        )
+        await pilot.press("escape")
+        await wait_until(
+            pilot, lambda: not screen.conversations.resume_opening, what="cancelled"
+        )
+        await settle(pilot)
+        assert "esc cancel" not in footer.shortcut_text.split(" | "), (
+            footer.shortcut_text
+        )
+        assert pilot.app.screen is screen
 
 
 async def test_f6_into_the_items_pane_lands_on_the_list(mock_app_instance, volume_348):
@@ -991,8 +1059,8 @@ async def test_a_return_focus_id_that_leaves_or_is_hidden_lands_on_the_list(
     it is in the focus chain (mounted, shown, focusable), inside the
     screen's content and not one whose Enter leaves Roleplay; otherwise the
     list takes focus, as on arrival. On dev the id was focused as it was: a
-    leaving control (the blocked chip, a Tab stop since T14) or a hidden one
-    took focus; B3 fixes it."""
+    leaving control (the blocked chip, a Tab stop on the B3 branch) or a
+    hidden one took focus; B3 fixes it."""
     target = {
         "leaves": "personas-header-blocked",
         "hidden": "personas-preview-input",
@@ -1047,7 +1115,7 @@ async def test_every_binding_is_gated_or_universal(mock_app_instance, volume_348
     universal``): every PersonasScreen binding is either declared universal
     or gated by ``check_action``, which with nothing focused (the NONE
     context, spec I1) arms no gated key. A binding added without a branch
-    falls to the default True and fails here, so F1 (T9) and the footer can
+    falls to the default True and fails here, so F1 and the footer can
     never advertise it where it does nothing."""
     from textual.actions import parse
     from textual.binding import Binding
@@ -1110,6 +1178,71 @@ async def test_ctrl_enter_does_nothing_on_roleplay(
         footer = screen.query_one(AppFooterStatus)
         assert "ctrl+enter" not in footer.shortcut_text.lower()
         assert "ctrl+enter" not in screen._shortcut_context().render().lower()
+
+
+async def test_the_dictionary_try_it_sample_keeps_its_own_ctrl_enter(
+    mock_app_instance, stub_characters, fake_dict_service, monkeypatch
+):
+    """G9c: with the screen-level Ctrl+Enter retired, Ctrl+Enter in a chat
+    dictionary's Try-it sample still runs the preview (the widget's own
+    priority binding) and stages nothing for the Console. Unchanged from
+    dev; pinned since B3 removed the screen's binding beside it."""
+    app = PersonasTestApp(mock_app_instance)
+    app.open_chat_with_handoff = Mock()
+    async with app.run_test(size=(200, 60)) as pilot:
+        screen = await _enter_dictionaries(pilot)
+        await _select_first(pilot, screen)
+        staged = AsyncMock()
+        monkeypatch.setattr(screen, "_attach_selection_to_console", staged)
+        sample = screen.query_one("#personas-dict-tryit-sample", TextArea)
+        sample.text = "check BP now"
+        sample.focus()
+        await pilot.pause()
+        assert screen.focused is sample
+        assert not [c for c in fake_dict_service.calls if c[0] == "process"]
+        await pilot.press("ctrl+enter")
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        processed = screen.query_one("#personas-dict-tryit-processed", Static)
+        assert "blood pressure" in str(processed.renderable)
+        assert [c for c in fake_dict_service.calls if c[0] == "process"]
+        assert sample.text == "check BP now"
+        staged.assert_not_called()
+    app.open_chat_with_handoff.assert_not_called()
+
+
+async def test_the_lore_try_it_sample_keeps_its_own_ctrl_enter(
+    mock_app_instance, stub_characters_lore, lore_db, seeded_lore_book, monkeypatch
+):
+    """G9c: Ctrl+Enter in a lore book's Try-it sample still runs the preview
+    (the widget's own priority binding) and stages nothing for the Console.
+    Unchanged from dev; pinned since B3 removed the screen's binding."""
+    mock_app_instance.chachanotes_db = lore_db
+    app = LorePersonasTestApp(mock_app_instance)
+    app.open_chat_with_handoff = Mock()
+    async with app.run_test(size=(200, 60)) as pilot:
+        screen = await _enter_lore(pilot)
+        await _select_first_lore(pilot, screen)
+        staged = AsyncMock()
+        monkeypatch.setattr(screen, "_attach_selection_to_console", staged)
+        sample = screen.query_one("#personas-lore-tryit-sample", TextArea)
+        sample.text = "Tell me about the Warden."
+        sample.focus()
+        await pilot.pause()
+        assert screen.focused is sample
+        summary = screen.query_one("#personas-lore-tryit-summary", Static)
+        assert "1 fired" not in str(summary.renderable)
+        await pilot.press("ctrl+enter")
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert "1 fired" in str(summary.renderable)
+        fired = screen.query_one("#personas-lore-tryit-fired", Static)
+        assert "Warden" in str(fired.renderable)
+        assert sample.text == "Tell me about the Warden."
+        staged.assert_not_called()
+    app.open_chat_with_handoff.assert_not_called()
 
 
 # ---- Frame slice B3: the Escape ladder (spec 4.5; AC#2, AC#6b; RP-026) ----
@@ -1277,7 +1410,7 @@ async def test_escape_on_a_chip_does_nothing(mock_app_instance, volume_348):
 async def test_a_fast_escape_then_letter_burst_never_switches_kind(
     mock_app_instance, volume_348
 ):
-    """Review focus 1: Escape is not a priority binding (Input and TextArea
+    """A fast key burst: Escape is not a priority binding (Input and TextArea
     let it bubble, so the editors' fields reach the ladder), so in a burst
     faster than the event loop the next letter reaches the field Escape is
     leaving. The accepted failure is that letter typed into the field; the

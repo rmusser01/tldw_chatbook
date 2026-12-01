@@ -738,9 +738,10 @@ _BUDGETS: dict[str, int] = {
     # (1,723 -> 1,776).
     # T13, `del` (its key row, delete_allowed and deletable, the marks
     # line's `del delete N marked`, F1's Now rows the footer leaves out):
-    # +33 (1,776 -> 1,809).
+    # +32 lines measured (1,776 -> 1,808); the row was set to 1,809.
     # T14, R11's blocked chip copy, the unsaved chip yielding first, the
-    # chip's Enter label): +11 (1,809 -> 1,820).
+    # chip's Enter label): +11 lines measured (1,808 -> 1,819); the row was
+    # set to 1,820.
     # T19, the guide's key table from the projection (KeyRow's guide column
     # and each row's guide text, GUIDE_FOCUS_ROWS, guide_key_rows): +125
     # (1,819 -> 1,944).
@@ -748,7 +749,10 @@ _BUDGETS: dict[str, int] = {
     # contort code), TASK-33910.5, 2026-12-01.
     # A3, Escape's rung 1 for a Select's open menu (the menu focus role):
     # +5 (1,944 -> 1,949).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1949,
+    # B, the footer's escaped Enter label and F1's plain one, Clear's Enter
+    # verb, save_buttons kept out of the hash, the F6 guide text and comment
+    # corrections: +14 (1,949 -> 1,963).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1963,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision
