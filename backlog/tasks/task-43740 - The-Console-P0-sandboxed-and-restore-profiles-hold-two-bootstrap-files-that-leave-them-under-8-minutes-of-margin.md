@@ -92,3 +92,9 @@ Round 30 (ci stream). **AC#1:** owner decision 8 of 2026-11-30, "Add one P0 prof
 
 **AC#2** needs the 10 nightlies after merge, so this task stays In Progress.
 
+**Review round 1 (2026-11-30).** Three more targets join the gate's profiles:
+- **traced:** the prompt mix-in retry file (whole, last; 132.2 s serially), from dreams-boundary, so this profile is about 24.0-24.8 of 35.
+- **sandboxed:** the async MCP snapshot file (about 105 s, before the trace-recovery file), about 22.4.
+- **restore:** the default-config send file (about 98 s, last), about 21.5.
+
+The split pin now allows the named whole files in `TRACED_EXTRA_FILES` in the traced profile.

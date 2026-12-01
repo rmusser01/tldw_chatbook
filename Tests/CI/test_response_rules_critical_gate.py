@@ -62,6 +62,8 @@ INHERITED = {
         "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_keeps_the_next_messages_captured",
         "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_refused_unless_every_earlier_call_failed",
         "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it",
+        # TASK-42656 (round 30 review): the default-config send file, last.
+        "Tests/Chat/test_console_default_send_capture.py",
         "--timeout=180",
         "--tb=short",
     ],
@@ -81,6 +83,8 @@ INHERITED = {
         "Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_keeps_the_next_messages_captured",
         "Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_refused_unless_every_earlier_call_failed",
         "Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it",
+        # Round 30 review: the prompt mix-in retry file, whole, last.
+        "Tests/Chat/test_console_prompt_mixin_retry.py",
         "--timeout=180",
         "--tb=short",
     ],
@@ -113,6 +117,8 @@ INHERITED = {
         # TASK-42525 (round 26): the chained-replacement trace file, on no
         # PR lane before.
         "Tests/Chat/test_console_trace_chained_replacement.py",
+        # TASK-42656 (round 30 review): the async MCP snapshot file, sandboxed.
+        "Tests/Chat/test_console_async_mcp_snapshot.py",
         # TASK-33621.6 / .70 (round 29): the mounted trace-recovery file,
         # bootstrap_profile and last, after the sandboxed targets. Its mix-in and
         # durable node sets run with their whole files in dreams-boundary
@@ -268,7 +274,6 @@ INHERITED = {
         # TASK-33621.173: the bootstrap_profile mix-in suites and the durable
         # round-1 file, last.
         "Tests/DB/test_console_prompt_mixins.py",
-        "Tests/Chat/test_console_prompt_mixin_retry.py",
         "Tests/Chat/test_console_prompt_mixin_admission.py",
         "Tests/Chat/test_console_prompt_mixin_forks.py",
         "Tests/Chat/test_console_prompt_mixin_journey.py",

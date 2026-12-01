@@ -557,6 +557,8 @@ def test_bootstrap_detection_reads_a_class_body_pytestmark(tmp_path):
 #: profile runs exactly those functions by node id. A test function added to
 #: either file lands in its home profile with no lane edit.
 TRACED_STEP = "Run the traced Console P0 regression tests"
+#: Whole files the traced profile also runs (round 30 review), outside the split.
+TRACED_EXTRA_FILES = ("Tests/Chat/test_console_prompt_mixin_retry.py",)
 SPLIT_HOMES = {
     "Tests/UI/test_console_trace_recovery_after_provider_error.py": (
         "Run the sandboxed Console P0 regression tests"
@@ -593,6 +595,8 @@ def _split_problems(jobs: dict, sources: dict[str, str]) -> list[str]:
     if len(set(traced)) != len(traced):
         problems.append("the traced profile lists a node twice")
     for target in traced:
+        if target in TRACED_EXTRA_FILES:
+            continue
         if not any(target.startswith(path + "::") for path in SPLIT_HOMES):
             problems.append(f"the traced profile runs {target}, outside the split files")
     for path, home in SPLIT_HOMES.items():

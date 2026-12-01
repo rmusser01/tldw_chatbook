@@ -688,8 +688,6 @@ ARCHITECTURE_GUARD_TARGETS = (
     "Tests/test_real_profile_guard.py",
     # TASK-42653: the termination-handler file (fork children), same place.
     "Tests/App/test_app_shutdown.py",
-    # TASK-42656: the async MCP snapshot file (sandboxed), same place.
-    "Tests/Chat/test_console_async_mcp_snapshot.py",
     # TASK-41653 / TASK-41655 (2026-11-19): the ChaChaNotes historical bootstrap
     # sweep (versions 4..86) and the trigger census, on no lane before (102
     # tests, 99 s serially). Tests/conftest.py keeps the bootstrap profile for
@@ -706,8 +704,6 @@ ARCHITECTURE_GUARD_TARGETS = (
     "Tests/DB/test_client_media_debug_logging.py",
     # TASK-39153: last, after every sandboxed suite (one bootstrap_profile node).
     "Tests/Architecture/test_persistent_terminal_privacy_boundary.py",
-    # TASK-42656: the default-config second-chat send file (bootstrap_profile).
-    "Tests/Chat/test_console_default_send_capture.py",
 )
 
 # The 2026-10-25 architecture-review program's tests, in their own job
@@ -1069,7 +1065,6 @@ DREAMS_ADMISSION_TARGETS = (
     # TASK-33621.173: the bootstrap_profile mix-in suites and the durable
     # round-1 file, last.
     "Tests/DB/test_console_prompt_mixins.py",
-    "Tests/Chat/test_console_prompt_mixin_retry.py",
     "Tests/Chat/test_console_prompt_mixin_admission.py",
     "Tests/Chat/test_console_prompt_mixin_forks.py",
     "Tests/Chat/test_console_prompt_mixin_journey.py",
