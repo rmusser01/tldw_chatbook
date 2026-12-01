@@ -560,6 +560,9 @@ class RequestRouteTraceProvenance:
     # identity: a recovered reservation is compared with the request that made
     # it, marked or not.
     redispatch: bool = field(default=False, repr=False, compare=False)
+    # A held Retry response: the user's press sends the accepted request again
+    # (ADR-337 amendment 2026-11-30, owner decision 11). Not identity either.
+    held: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if type(self.route) is not ConsoleRequestRoute:
@@ -636,7 +639,7 @@ def route_action(record: RequestRouteTraceProvenance) -> ConsoleRequestRoute | N
     return record.action
 
 
-def mark_redispatch(request: Any) -> Any:
+def mark_redispatch(request: Any, *, held: bool = False) -> Any:
     """Mark a frozen Capture-On request as dispatching its turn again.
 
     Every send's accepted request passes here on the UI loop: a trace card's
@@ -647,6 +650,7 @@ def mark_redispatch(request: Any) -> Any:
 
     Args:
         request: The frozen ``PreparedConsoleRequest``, or None.
+        held: The user pressed Retry response on the held request.
 
     Returns:
         The same request with the mark on its route descriptor (None stays).
@@ -658,7 +662,7 @@ def mark_redispatch(request: Any) -> Any:
         provenance=replace(
             request.provenance,
             metadata=tuple(
-                replace(item, redispatch=True)
+                replace(item, redispatch=True, held=held)
                 if type(item) is RequestRouteTraceProvenance
                 and item.route in _REDISPATCH_ROUTES
                 else item

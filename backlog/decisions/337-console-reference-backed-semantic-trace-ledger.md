@@ -1462,7 +1462,8 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   as a re-dispatch when the turn already holds a call: the trace card's Retry, and
   a Retry response that resumes the held request. Point 8 stays: that Retry
   response is refused over a call whose delivery is unknown, as before (the plain
-  path after a failed dispatch checkpoint, TASK-33621.213). A direct call with a
+  path after a failed dispatch checkpoint, TASK-33621.213; superseded by decision
+  11 of 2026-11-30 below). A direct call with a
   response prefill records nothing and is sent and captured as before.
 
 - **Added to point 9.** A failed reply with no saved user message before it (a chat
@@ -1634,6 +1635,26 @@ About 4 product lines; the earlier history is proved as before."
    completed-turn transition is chosen there although the reply before the new
    user is not the one its finished call bore. That is an applicability
    clarification of the transition, left to TASK-33620.1.18.1.9.
+
+### Amendment recorded 2026-11-30 (owner-approved): decisions 9, 10 and 11 (TASK-33621.208, TASK-33621.215, TASK-33621.213)
+
+The owner answered three questions on 2026-11-30, each with the recommended option.
+
+**Decision 11, TASK-33621.213, "Let it go ahead (Recommended)"**, verbatim: "Relax
+point 8 for this one case. A held Retry response, your explicit press resending the
+exact accepted request, may proceed over its own unresolved call. The call stays
+"delivery unknown" and is never reported as not sent."
+
+- **Which call.** The first call of the request Chatbook still holds, sent again by
+  the user's press of **Retry response** on its "waiting for dispatch" card. The
+  controller marks only that press (`held` on the route descriptor, never part of
+  its identity); it is the plain path's case after a failed dispatch checkpoint,
+  where the call was committed as dispatching and then closed `dispatch_unknown`.
+- **What the trace says.** The earlier call keeps `dispatch_unknown`. The new call
+  is recorded after a re-dispatch record of the turn (2026-11-29, point 2) and
+  records exactly its request.
+- **Still refused.** Point 8 is unchanged for every other first call: the held
+  request resumed any other way (Retry anyway on it included), and a new send.
 
 ## Current-owner integration amendment (2026-10-13)
 

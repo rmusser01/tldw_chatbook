@@ -3745,17 +3745,25 @@ async def test_a_recovery_in_the_same_session_is_traced(
         ("unknown", False, True),
         ("checkpoint", True, True),
         ("checkpoint", True, False),
+        ("resumed", True, False),
     ],
-    ids=["unknown-agent-prefill", "checkpoint-plain_path-prefill", "checkpoint-plain_path"],
+    ids=[
+        "unknown-agent-prefill",
+        "checkpoint-plain_path-prefill",
+        "checkpoint-plain_path",
+        "resumed-plain_path",
+    ],
 )
 async def test_a_retry_response_that_still_holds_its_request(
     tmp_path, monkeypatch, how, plain_path, prefill
 ):
     """With a pinned prefill it is the send's own direct call, as before: sent
     and captured, with no re-dispatch record. Without one, on the plain path,
-    the failed dispatch checkpoint left the call with an unknown delivery, and
-    only a Retry or a Resend goes ahead over one (point 8): refused, not sent
-    (TASK-33621.213)."""
+    the failed dispatch checkpoint left the call with an unknown delivery; the
+    held Retry response goes ahead over it and is captured, and that call stays
+    unknown (ADR-337 amendment 2026-11-30, owner decision 11; TASK-33621.213).
+    Only that press: the held request resumed otherwise is still refused.
+    """
     async with _console(
         tmp_path, monkeypatch, project=False, hosted=True, plain_path=plain_path
     ) as app:
@@ -3776,17 +3784,32 @@ async def test_a_retry_response_that_still_holds_its_request(
         assert app.sent == []
         before = len(_calls(app))
 
-        await app.controller.retry_dispatch_recovery(app.session.id)
-
-        assert len(app.sent) == prefill
-        assert _redispatch_records(app) == []
-        assert [call[:2] for call in _calls(app)[before:]] == (
-            [("direct_prefill", "complete")] if prefill else []
-        )
-        if not prefill:
+        if how == "resumed":
+            recovery = app.store.dispatch_recovery_for_session(app.session.id)
+            await app.controller.resume_durable_postcommit(recovery.preparation_id)
+            assert app.sent == []
             assert app.reservation_errors == [
                 "trace_fresh_turn_requires_owned_recovery"
             ]
+            assert _states(app) == ["dispatch_unknown"]
+            return
+        await app.controller.retry_dispatch_recovery(app.session.id)
+
+        assert len(app.sent) == 1
+        assert app.reservation_errors == []
+        if prefill:
+            assert _redispatch_records(app) == []
+            assert [call[:2] for call in _calls(app)[before:]] == [
+                ("direct_prefill", "complete")
+            ]
+            return
+        assert _redispatch_records(app) == ["fresh"]
+        assert [call[:2] for call in _calls(app)[before - 1 :]] == [
+            ("fresh", "dispatch_unknown"),
+            ("fresh", "complete"),
+        ]
+        _assert_traced_as_sent(app, every_request=False)
+        await _two_captured(app)
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")

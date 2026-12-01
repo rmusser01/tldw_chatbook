@@ -121,10 +121,7 @@ instead, although nothing was sent. See
 
 While Chatbook still holds a request that was accepted but never sent (until you
 close the chat or restart), **Retry response** stays enabled whatever the message
-carried and sends exactly that request, without a new search. (With capture on,
-in a character chat or with `[console] agent_runtime = false`, it is refused at
-the trace card until you restart Chatbook when the first attempt could not record
-that it was about to send.) If Chatbook cannot check how the message was sent, the retry says so and sends nothing; try it
+carried and sends exactly that request, without a new search. If Chatbook cannot check how the message was sent, the retry says so and sends nothing; try it
 again. A retry that rebuilds the request is also refused, with a message, if the
 provider is not ready, the provider destination or the chat's Library access
 changed since the send, or the Automatic Library search it repeats fails. A retry

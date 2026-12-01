@@ -417,7 +417,10 @@ _BUDGETS: dict[str, int] = {
     # for its record write, before its card comes back. 28,951, exact.
     # TASK-33621.93 and .100: +46 for pre-commit capacity admission
     # and freezing the same replay inputs through dispatch. 28,997, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28997,
+    # 2026-11-30, TASK-33621.213 (owner decision 11; owner rule 2026-10-04:
+    # raise by the change's own lines): 28997 -> 29003 (+6), exact
+    # measurement. A held Retry response's press marks its re-dispatch.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29003,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
