@@ -499,13 +499,18 @@ def _loads(name: str, text: str, target: str) -> bool:
 # the repository dozens of times, and each call re-read ~6,000 files and
 # re-indexed them (5-10 s a call), which took test_tiered_ci.py from ~40 s to
 # ~5.6 min in the PR Fast Lane once #3837 landed. Callers only read these.
-_TREES: dict[Path, tuple[tuple[tuple[str, int, int], ...], dict]] = {}
+_TREES: dict[Path, tuple[tuple[tuple[str, int, int, int, int], ...], dict]] = {}
 
 
 def _tree_cache(root: Path) -> dict:
+    # A rewrite changes ctime even when mtime is set back or lands in the same
+    # coarse tick, and a replace changes the inode. Not caught: a rewrite of
+    # the same size within one ctime tick (no test here writes that fast).
     files = sorted((root / "Tests").rglob("*.py"))
     stamp = tuple(
-        (str(f), st.st_mtime_ns, st.st_size) for f in files for st in [f.stat()]
+        (str(f), st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+        for f in files
+        for st in [f.stat()]
     )
     cached = _TREES.get(root)
     if cached is None or cached[0] != stamp:

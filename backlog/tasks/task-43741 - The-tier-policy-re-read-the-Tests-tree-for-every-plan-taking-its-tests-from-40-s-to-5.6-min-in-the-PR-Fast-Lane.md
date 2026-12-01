@@ -46,3 +46,9 @@ The PR Fast Lane was cancelled at its 35-min cap with 84% of its 5,284 tests run
 - **UI Fast Lane: one test, red two nights running.**
   - `Tests/UI/test_library_rail_switch_keeps_reader_and_note.py::test_a_users_own_move_to_a_grip_disarms_the_list_entry[tab-media]` failed in shard 33 on both 2026-11-29 and 2026-11-30: "AssertionError: media entry never settled: Button(id='library-media-type-filter' ...". The whole function passed 4 of 4, twice, on plain dev a1e85a8fc9 serially (load ~19), so it depends on the shard's earlier files or on CI speed. Not investigated further; proposed as a follow-up.
   - The other red of 2026-11-30, shard 32's teardown error in `Tests/UI/test_console_first_send_preimport.py` (`database_maintenance_in_progress`), was fixed on dev by a226836e5e (TASK-43400) after that nightly.
+
+**Review round 1 (2026-11-30).** The stamp now also holds each file's inode and `st_ctime_ns`.
+- A same-size rewrite whose mtime is set back with `os.utime`, as a coarse timestamp tick would leave it, is read again: any write moves ctime, which `os.utime` cannot set back, and a replace changes the inode.
+- Still not caught: a same-size rewrite within one ctime tick. No test here writes that fast.
+- The test gained that case. With the old stamp (mtime and size only) it fails ("Extra items in the left set": the stale importer); with the new one it passes.
+

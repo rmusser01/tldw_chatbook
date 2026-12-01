@@ -339,6 +339,15 @@ def test_the_tests_tree_is_read_once_per_state_and_an_edit_is_seen(tmp_path):
     (root / second_user).write_text("from Tests.Chat.hooks_rig import rig\n")
     assert _sampled(policy.select_changes([("M", rig)], root)) == {first_user, second_user}
     assert policy._tree_cache(root) is not read
+    # Review round 1: a same-size rewrite whose mtime is set back (a coarse
+    # timestamp tick looks the same) is still read again.
+    path = root / second_user
+    before = path.stat()
+    path.write_text("from Tests.Chat.hooks_rog import rig\n")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert path.stat().st_size == before.st_size
+    assert path.stat().st_mtime_ns == before.st_mtime_ns
+    assert _sampled(policy.select_changes([("M", rig)], root)) == {first_user}
 
 _CONFTEST_TREE = {
     "Tests/conftest.py": (
