@@ -341,7 +341,8 @@ class BaseAppScreen(Screen):
         """Where Tab lands when this opted-in screen has nothing focused.
 
         ``_move_region_focus`` consults it while ``TAB_REGION`` is set and
-        nothing holds focus. First paint is still ``AUTO_FOCUS``'s (the App's
+        nothing holds focus, or focus sits on a content control the layout
+        has hidden (outside the focus chain). First paint is still ``AUTO_FOCUS``'s (the App's
         by default, which the nav bar's mount settling expects); a screen
         that lands its own arrival names the same widget here (Roleplay,
         frame slice B3). An override returns a widget in this screen's
@@ -387,18 +388,19 @@ class BaseAppScreen(Screen):
             return self.focused
         focused = self.focused
         selector_set = parse_selectors(region)
-        if focused is None:
+        chain = self.focus_chain
+        # A content control outside the chain counts as no focus: hiding the
+        # pane that held focus leaves it on a hidden sibling, not on None
+        # (Textual's _reset_focus; lessons-textual TASK-41129), and Tab must
+        # not walk on from a control nobody can see (Roleplay frame B3, I1).
+        if focused is None or (focused not in chain and match(selector_set, focused)):
             target = self.arrival_focus_target()
             # Only a target inside the region and in the focus chain: the
             # default hook falls back to the screen's first focusable widget
             # (often the nav bar) when the content holds nothing focusable
             # yet, and ``focusable`` reads visibility, not an ancestor's
             # ``display`` (a target in a hidden pane would focus unseen).
-            if (
-                target is not None
-                and target in self.focus_chain
-                and match(selector_set, target)
-            ):
+            if target is not None and target in chain and match(selector_set, target):
                 self.set_focus(target)
                 return self.focused
             selector = region
