@@ -942,6 +942,13 @@ def test_every_recovery_code_a_send_can_raise_reads_as_copy():
     assert codes <= set(received._RECOVERY_REFUSAL_COPY), sorted(
         codes - set(received._RECOVERY_REFUSAL_COPY)
     )
+    # Only these can succeed on another try; the rest must not promise one.
+    retry = {
+        "console_snapshot_owner_changed",
+        "console_capture_source_not_ready",
+        "storage_locally_paused",
+    }
     for code in (*codes, "a_code_nobody_raises"):
         copy = received.preparation_refusal_copy(RecoveryRequired(code))
         assert copy and "_" not in copy and "draft was kept" in copy, (code, copy)
+        assert ("send again" in copy) is (code in retry), (code, copy)

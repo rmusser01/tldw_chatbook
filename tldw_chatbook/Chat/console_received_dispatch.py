@@ -304,7 +304,13 @@ ATTACHMENT_REFUSAL_COPY = "The selected model cannot accept this attachment; dra
 #: the modules the preparation runs and fails on one missing here.
 _RECOVERY_REFUSAL_COPY: dict[str, str | None] = {
     "console_snapshot_owner_changed": None,
-    "raw_source_selection_changed": None,  # a settings file changed meanwhile
+    # Review round 3: a source's selected file changed under its installed
+    # participant (raw_participants), which holds until the source is
+    # replaced, so another try does not help.
+    "raw_source_selection_changed": (
+        "Chatbook's settings files changed while it was running, so nothing was "
+        "sent. Your draft was kept; restart Chatbook to load them."
+    ),
     "console_capture_source_not_ready": (
         "The Console is still loading its tools and skills. Your draft was kept; "
         "send again in a moment."
