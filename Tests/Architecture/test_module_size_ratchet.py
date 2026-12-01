@@ -638,7 +638,10 @@ _BUDGETS: dict[str, int] = {
     # T7, the Escape ladder (action_roleplay_escape and its rung helpers
     # replace action_personas_escape; _key_state's Escape fields;
     # _guard_would_confirm): +47 (17,237 -> 17,284).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17284,
+    # T8, the footer follows focus (_push_footer's skip-when-unchanged,
+    # on_descendant_focus/blur, the cursor watch, the refresh after a list
+    # paint; _shortcut_context returns the projection): +20 (17,284 -> 17,304).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17304,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -688,7 +691,10 @@ _BUDGETS: dict[str, int] = {
     # key_armed): +311 (874 -> 1,185).
     # T7, the Escape ladder (EscapeRung, escape_rung, the field exits,
     # marks_cleared_toast; KeyState's Escape fields): +130 (1,185 -> 1,315).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1315,
+    # T8, the footer projection (footer_context, Enter's verb, the after-esc
+    # chip; KeyRow's footer and after_esc columns; cursor_name): +176
+    # (1,315 -> 1,491).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1491,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision

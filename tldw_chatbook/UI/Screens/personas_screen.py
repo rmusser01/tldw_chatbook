@@ -62,7 +62,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import QueryError
-from textual.events import Click
+from textual.events import Click, DescendantBlur, DescendantFocus
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.worker import Worker, WorkerCancelled, WorkerFailed
@@ -405,7 +405,7 @@ from ..CCP_Modules.ccp_persona_handler import CCPPersonaHandler
 from .destination_recovery import DestinationRecoveryState
 from ..Navigation.base_app_screen import BaseAppScreen
 from ..Navigation.main_navigation import NavigateToScreen
-from ..Navigation.shortcut_context import ShortcutAction, ShortcutContext
+from ..Navigation.shortcut_context import ShortcutContext
 from ..Workbench.workbench_widgets import DestinationHeader
 from ..Persona_Modules.personas_conversations_controller import (
     _CONVERSATION_VIEW_ID,
@@ -1175,6 +1175,9 @@ class PersonasScreen(BaseAppScreen):
         # triples) driving bulk Delete/Export; kept in step via
         # PersonaMarksChanged.
         self._marked_rows: tuple[tuple[str, str, str], ...] = ()
+        # Frame slice B3 (spec 4.8 item 4): the footer context last pushed,
+        # so a focus move that changes nothing pushes nothing.
+        self._last_footer_context: ShortcutContext | None = None
         self.character_handler = CCPCharacterHandler(self)
         self.persona_handler = CCPPersonaHandler(self)
         self.conversations = PersonasConversationsController(self)
@@ -1675,6 +1678,14 @@ class PersonasScreen(BaseAppScreen):
         self.query_one(PersonasLibraryPane).set_mode(self.state.active_mode)
         self._sync_local_character_actions()
         self._show_center(None)
+        # Frame slice B3 (spec 4.8): the footer's Enter and m chips follow
+        # the list's cursor row.
+        self.watch(
+            self.query_one(f"#{frame_state.ARRIVAL_FOCUS_ID}", RoleplayItemList),
+            "highlighted",
+            self._items_cursor_moved,
+            init=False,
+        )
         self._console_readiness_poll_timer = self.set_interval(
             0.25, self._poll_console_handoff_readiness
         )
@@ -3937,6 +3948,8 @@ class PersonasScreen(BaseAppScreen):
                     )
                 if no_match:
                     self._start_also_in(fence)
+                # The footer reads the rows and the no-match (spec 4.8).
+                self._refresh_key_projection()
                 # On dev the centre kept "Pick a character…" over a search
                 # that listed nothing (TASK-33788 AC#4).
                 self._refresh_characters_empty_guidance()
@@ -4130,6 +4143,8 @@ class PersonasScreen(BaseAppScreen):
             )
             if no_match:
                 self._start_also_in(self._list_fence())
+            # The footer reads the rows and the no-match (spec 4.8).
+            self._refresh_key_projection()
             library.item_list.set_more_available(False)
             if recovery_state is None:
                 library.set_sort_label(sort_key)
@@ -4454,6 +4469,8 @@ class PersonasScreen(BaseAppScreen):
             )
             if no_match:
                 self._start_also_in(self._list_fence())
+            # The footer reads the rows and the no-match (spec 4.8).
+            self._refresh_key_projection()
             library.item_list.set_more_available(False)
             from ..Persona_Modules import persona_search_completion
             persona_search_completion.publish_first_match(self, library, fence, request_generation)
@@ -4558,6 +4575,8 @@ class PersonasScreen(BaseAppScreen):
             )
             if no_match:
                 self._start_also_in(self._list_fence())
+            # The footer reads the rows and the no-match (spec 4.8).
+            self._refresh_key_projection()
             library.item_list.set_more_available(False)
             from ..Persona_Modules import persona_search_completion
             persona_search_completion.publish_first_match(self, library, fence, request_generation)
@@ -5368,6 +5387,7 @@ class PersonasScreen(BaseAppScreen):
         """
         message.stop()
         self._marked_rows = message.marks
+        self._refresh_key_projection()  # "N marked", m mark|unmark (spec 4.8 L4)
 
     async def _fetch_server_character(self, entity_id: str) -> tuple[str, dict] | None:
         """Fetch one server card and prove its source target and numeric ID."""
@@ -16815,8 +16835,9 @@ class PersonasScreen(BaseAppScreen):
                 break
             if node.id:
                 ancestor_ids.append(node.id)
+        label = str(widget.label) if isinstance(widget, Button) else ""
         return frame_state.FocusFacts(
-            widget.id, tuple(ancestor_ids), _focus_role(widget)
+            widget.id, tuple(ancestor_ids), _focus_role(widget), label
         )
 
     def _key_layout(self) -> frame_state.KeyLayout:
@@ -16834,12 +16855,15 @@ class PersonasScreen(BaseAppScreen):
 
     def _key_state(self) -> frame_state.KeyState:
         """What the keys read besides focus: plain values, no I/O."""
+        cursor_name: str | None = None
         cursor_marked = False
         item_list = self.query_one_optional(
             f"#{frame_state.ARRIVAL_FOCUS_ID}", RoleplayItemList
         )
         if item_list is not None:
             cursor = item_list.highlighted_id()
+            row = item_list.row(cursor) if cursor is not None else None
+            cursor_name = row.name if row is not None else None
             cursor_marked = cursor is not None and cursor in item_list.marked_ids()
         editing = ""
         if self._edit_mode in ("create", "edit"):
@@ -16855,6 +16879,7 @@ class PersonasScreen(BaseAppScreen):
         library = self.query_one_optional(PersonasLibraryPane)
         return frame_state.KeyState(
             mode=self.state.active_mode,
+            cursor_name=cursor_name,
             cursor_marked=cursor_marked,
             editing=editing,
             editor_dirty=bool(editing) and self._guard_would_confirm(),
@@ -17206,53 +17231,53 @@ class PersonasScreen(BaseAppScreen):
     # ===== Header/console-action sync and footer shortcut context =====
 
     def _shortcut_context(self) -> ShortcutContext:
-        """Truthful footer hints built from the live workbench state.
+        """The footer for where focus is now (frame slice B3, spec 4.8).
 
-        Re-registered (replace-on-change) on every transition that changes an
-        availability: entering/leaving an editor, selection changes, saves,
-        deletes, and mode switches.
+        One projection (``frame_state.footer_context``) of the focus and the
+        key state, so the footer names only keys that act where focus is,
+        Escape by the rung that will run (I3, I4).
         """
-        editing = self._edit_mode in ("create", "edit")
-        try:
-            transcript_open = bool(self.query_one(_CONVERSATION_VIEW_ID).display)
-        except QueryError:
-            transcript_open = False
-        return ShortcutContext(
-            source="personas",
-            actions=(
-                ShortcutAction(
-                    "ctrl+n",
-                    "new",
-                    available=(
-                        self.state.active_mode != "characters"
-                        or self._local_character_actions_allowed()
-                    ),
-                ),
-                ShortcutAction("ctrl+f", "search"),
-                ShortcutAction("ctrl+s", "save", available=editing),
-                ShortcutAction("esc", "back", available=editing or transcript_open),
-                # F-038: disclose the always-on accelerators that used to be
-                # invisible (show=False bindings with no footer/chip mention).
-                ShortcutAction("f6", "pane"),
-                ShortcutAction("c/p/d/l", "mode"),
-                ShortcutAction("[ ]", "mode"),
-                # F-040: the sort cycle key applies where the Sort button shows.
-                ShortcutAction(
-                    "s",
-                    "sort",
-                    available=self.state.active_mode in ("characters", "personas"),
-                ),
-                # The items list's space binding turns dictionary and lore
-                # book rows on and off (Roleplay frame B2a added lore), so it
-                # is advertised in those two modes only (never claim a key
-                # that does nothing in context).
-                ShortcutAction(
-                    "space",
-                    "toggle",
-                    available=self.state.active_mode in ("dictionaries", "lore"),
-                ),
-            ),
-        )
+        facts = self._focus_facts()
+        ctx = frame_state.focus_context(facts, self._key_layout())
+        return frame_state.footer_context(ctx, facts, self._key_state())
+
+    def _push_footer(self, context: ShortcutContext) -> None:
+        """Hand ``context`` to the screen's footer, unless it is the one shown.
+
+        ``set_shortcut_context`` re-renders and reflows the footer on every
+        call, so a focus move that changes nothing pushes nothing (spec 4.8
+        item 4). ``ShortcutContext`` is a frozen dataclass: ``==`` compares
+        the hints.
+        """
+        if context == self._last_footer_context:
+            return
+        footer = self.query_one_optional("AppFooterStatus")
+        set_ctx = getattr(footer, "set_shortcut_context", None)
+        if callable(set_ctx):
+            set_ctx(context)
+            self._last_footer_context = context
+
+    def _refresh_key_projection(self) -> None:
+        """Re-project the footer after a focus, cursor, marks or list change.
+
+        Footer only: never a recompose, a worker or the header's sync
+        (``_sync_title_and_console_actions`` also resets the readiness gate),
+        so a focus change does no other work (the slice gate).
+        """
+        if self.is_attached:
+            self._push_footer(self._shortcut_context())
+
+    def on_descendant_focus(self, event: DescendantFocus) -> None:
+        """The footer follows focus (spec 4.8 item 4)."""
+        self._refresh_key_projection()
+
+    def on_descendant_blur(self, event: DescendantBlur) -> None:
+        """Focus left for nothing (a pressed button that disables itself)."""
+        self._refresh_key_projection()
+
+    def _items_cursor_moved(self, _highlighted: int | None) -> None:
+        """The list's cursor moved: Enter, ``m mark`` / ``m unmark`` follow it."""
+        self._refresh_key_projection()
 
     def _sync_title_and_console_actions(self) -> None:
         """Refresh the header title, inspector console actions, and footer hints.
@@ -17266,19 +17291,14 @@ class PersonasScreen(BaseAppScreen):
         self._update_title()
         self._sync_inspector_console_actions()
         self._sync_local_character_actions()
-        try:
-            footer = self.query_one("AppFooterStatus")
-        except QueryError:
-            return
-        set_ctx = getattr(footer, "set_shortcut_context", None)
-        if callable(set_ctx):
-            set_ctx(self._shortcut_context())
+        self._push_footer(self._shortcut_context())
 
     def _clear_footer_shortcuts(self) -> None:
+        self._last_footer_context = None
         try:
             footer = self.query_one("AppFooterStatus")
         except QueryError:
             return
         clear_ctx = getattr(footer, "clear_shortcut_context", None)
         if callable(clear_ctx):
-            clear_ctx(source="personas")
+            clear_ctx(source=frame_state.FOOTER_SOURCE)
