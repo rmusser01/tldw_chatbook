@@ -814,7 +814,7 @@ class TestWorkbenchShell:
             # them); ctrl+f and ctrl+n are F1 only, and no hint shows a key
             # that does nothing here (task-445).
             assert rendered.startswith(
-                "enter open | / search | c/p/d/l [ ] kind | m mark"
+                "enter open | / search | n new | i import | c/p/d/l [ ] kind | m mark"
             )
             assert "F6 next pane" in rendered
             assert "save" not in rendered.lower()
