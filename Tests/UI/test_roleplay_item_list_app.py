@@ -6644,6 +6644,150 @@ async def test_del_in_server_characters_refuses_with_the_read_only_reason(
         assert pilot.app.screen is screen
 
 
+# ---- Frame slice B3: F6 never lands on a control that leaves (R12, spec I2) ----
+
+
+def _seed_isolde_chat(db) -> str:
+    """One saved chat for Captain Isolde Varga: its transcript shows Resume
+    chat, which leaves Roleplay for the Console."""
+    character_id = db.get_character_card_by_name(ISOLDE)["id"]
+    db.add_conversation(
+        {
+            "id": "b3-harbour-watch",
+            "title": "Harbour watch",
+            "character_id": character_id,
+            "assistant_kind": "character",
+            "assistant_id": str(character_id),
+            "assistant_authority_id": db.get_local_authority_id(),
+        }
+    )
+    db.add_message(
+        {
+            "id": "b3-harbour-hello",
+            "conversation_id": "b3-harbour-watch",
+            "sender": "User",
+            "role": "user",
+            "content": "Any ships tonight?",
+        }
+    )
+    db.set_conversation_active_leaf("b3-harbour-watch", "b3-harbour-hello")
+    return "b3-harbour-watch"
+
+
+async def _open_isolde_transcript(pilot, screen, db) -> None:
+    """Load Isolde's card and open her chat's transcript from the Inspector."""
+    row = f"#personas-conversation-row-{_seed_isolde_chat(db)}"
+    await select_roleplay_item(pilot, screen, _option_id(db, ISOLDE))
+    await wait_until(pilot, lambda: bool(screen.query(row)), what="the chat row")
+    await settle(pilot)
+    assert await pilot.click(row)
+    resume = screen.query_one("#personas-conversation-resume")
+    await wait_until(
+        pilot, lambda: resume in screen.focus_chain, what="the open transcript"
+    )
+    await settle(pilot)
+
+
+async def test_f6_never_lands_on_a_control_that_leaves(mock_app_instance, volume_348):
+    """Spec I2, R12: with a chat transcript open (its Resume chat leaves for
+    the Console), no F6 or Shift+F6 stop is a control whose Enter leaves
+    Roleplay; the work pane's stop is the transcript. On dev F6 into the work
+    pane landed on Resume chat (survey 1 §3.7); B3's static targets name no
+    leaving control."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_isolde_transcript(pilot, screen, volume_348)
+        stops: list[str | None] = []
+        for key in ("f6",) * 4 + ("shift+f6",) * 4:
+            await pilot.press(key)
+            await settle(pilot)
+            focused = screen.focused
+            assert focused is not None, stops
+            stops.append(focused.id)
+            assert not frame_state.leaves_screen(focused.id, focused.classes), stops
+        assert {
+            "personas-library-rows",
+            "personas-transcript-scroll",
+            "personas-conversations-list",
+        } <= set(stops), stops
+
+
+async def test_arrival_with_the_list_hidden_never_lands_on_a_control_that_leaves(
+    mock_app_instance, volume_348
+):
+    """Spec I2 (batch 1's leaves filter, now the F6 list it walks): with the
+    items pane collapsed and a chat transcript open, Tab from nothing (the
+    arrival fallback) lands on a displayed control in a shown stage that
+    never leaves Roleplay, not on Resume chat."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_isolde_transcript(pilot, screen, volume_348)
+        pane = screen.query_one("#personas-library-pane")
+        assert await pilot.click("#personas-library-rail-collapse")
+        await wait_until(pilot, lambda: not pane.display, what="collapsed")
+        screen.set_focus(None)
+        await pilot.pause()
+        await pilot.press("tab")
+        await settle(pilot)
+        focused = screen.focused
+        assert focused is not None and focused is screen.arrival_focus_target()
+        assert not frame_state.leaves_screen(focused.id, focused.classes), focused
+
+
+async def test_enter_on_every_f6_stop_keeps_the_screen(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """AC#2 read as spec I2 (outline 0.5): Enter on each F6 stop, with a chat
+    transcript open, runs that control's own action and never leaves
+    Roleplay: no navigation request is posted and the screen stays."""
+    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_isolde_transcript(pilot, screen, volume_348)
+        posted = []
+        original = screen.post_message
+
+        def spy(message):
+            posted.append(message)
+            return original(message)
+
+        monkeypatch.setattr(screen, "post_message", spy)
+        screen.query_one(RoleplayItemList).focus()  # the next stop is the work pane
+        await settle(pilot)
+        stops: list[str | None] = []
+        for _ in range(3):
+            await pilot.press("f6")
+            await settle(pilot)
+            stops.append(getattr(screen.focused, "id", None))
+            await pilot.press("enter")
+            await settle(pilot)
+            assert pilot.app.screen is screen, stops
+        assert len(stops) == 3 and None not in stops, stops
+        assert not [m for m in posted if isinstance(m, NavigateToScreen)], stops
+
+
+async def test_f6_into_the_items_pane_lands_on_the_list(mock_app_instance, volume_348):
+    """Spec 4.4 (R12): F6 into the items pane lands on the list at its
+    cursor, where the list verbs and the kind keys work, not on the search
+    box. On dev it landed on the search box; B3 puts the list first."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        screen.query_one("#personas-preview-toggle").focus()
+        await settle(pilot)
+        await pilot.press("shift+f6")
+        await settle(pilot)
+        assert screen.focused is screen.query_one(RoleplayItemList)
+
+
 #: Bindings that work from every focus: check_action passes them everywhere
 #: (Tab never fails over, ADR-299; ctrl+s decides inside its action, owner
 #: decision O1: it saves only from an editor and else shows the state chip).
