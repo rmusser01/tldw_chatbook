@@ -736,13 +736,14 @@ def _focus_role(widget: Widget) -> str:
     """The focused widget's role for the key projection (``FocusFacts.role``).
 
     A Select's open overlay is an OptionList whose parent is the Select, so it
-    reads as the form control it belongs to, never as a list.
+    reads as ``menu`` (Escape's rung 1, which its own binding runs), never as
+    a list.
     """
     if isinstance(widget, (Input, TextArea)):
         return "text"
-    if isinstance(widget, (Select, Switch, Checkbox)) or isinstance(
-        widget.parent, Select
-    ):
+    if isinstance(widget.parent, Select):
+        return "menu"
+    if isinstance(widget, (Select, Switch, Checkbox)):
         return "form"
     if isinstance(widget, Button):
         return "button"
@@ -17234,8 +17235,9 @@ class PersonasScreen(BaseAppScreen):
 
         ``frame_state.escape_rung`` names it from where focus is; check_action
         is False where none applies (a kind chip, a rail grip), so the key
-        never runs a no-op. Rung 0 (a modal's own Escape) never reaches here.
-        Each rung moves focus to a displayed target (spec I1).
+        never runs a no-op. Rung 0 (a modal's own Escape) and rung 1 (an open
+        Select menu's own Escape) never reach here. Each rung moves focus to
+        a displayed target (spec I1).
         """
         facts = self._focus_facts()
         state = self._key_state()
