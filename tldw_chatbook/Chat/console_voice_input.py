@@ -1509,6 +1509,10 @@ class ConsoleVoiceInputController:
         # Transcriber cleanups still waiting for a released service's
         # processors to exit (TASK-33621.110.1).
         self._retiring: set[threading.Thread] = set()
+        # A transcriber whose cleanup failed may still hold its model lease:
+        # keep Backup's barrier closed until the process exits, as the
+        # preparation disposal does (`cleanup_failed`).
+        self._retire_failed = False
         self._state = STATE_IDLE
         self._state_lock = threading.Lock()
         self._override_announced = False
@@ -2226,7 +2230,7 @@ class ConsoleVoiceInputController:
                 for thread in self._retiring
                 if thread.ident is None or thread.is_alive()
             }
-            retiring = bool(self._retiring)
+            retiring = bool(self._retiring) or self._retire_failed
         return (work is None or work.done.is_set()) and not retiring
 
     @staticmethod
@@ -2705,6 +2709,8 @@ class ConsoleVoiceInputController:
             try:
                 cleanup()
             except Exception:  # noqa: BLE001 - teardown must never raise
+                with self._state_lock:
+                    self._retire_failed = True
                 logger.opt(exception=True).warning(
                     "Console dictation transcriber cleanup failed"
                 )

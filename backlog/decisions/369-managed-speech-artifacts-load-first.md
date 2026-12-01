@@ -65,20 +65,33 @@ library download.
      Changing that is TASK-43702; this decision leaves Meetings' ownership as
      it is.
    - Every resident holder registers with `resident_speech_models`, a
-     Backup/Restore participant, before it leases. On pause it drops only
-     idle holders' models and leases. A model mid-load, mid-transcription
-     (counted per call) or claimed by a live capture (`hold_speech_model`:
-     dictation, a meeting, or the hands-free parent) is never dropped: the
-     drain waits for it until its deadline and then refuses with the holder's
-     reason (`RecoveryRequired("speech_model_in_use")`, reason in
-     `resident_speech_models.refusal`, e.g. "A meeting is still transcribing;
-     run Backup after it ends."). The monitor records that code in
-     `app._backup_maintenance_error`, the path a participant refusal takes,
-     but nothing reads it yet, so the user still sees the generic
+     Backup/Restore participant, before it leases (the hands-free parent also
+     reports itself busy while its lease is being taken). On pause it drops
+     only idle holders' models and leases. A model mid-load,
+     mid-transcription (counted per call) or claimed is never dropped. Claims
+     (`hold_speech_model`) are taken by a live capture (dictation, a meeting)
+     until its processors have exited, so a tail flush still running after a
+     timed-out stop keeps it, and by a returned streaming transcriber until
+     `close()` or collection. A replaced model's lease is closed only once no
+     call or claim on that backend can still use it. The drain waits until
+     its deadline and then refuses with the holder's reason
+     (`RecoveryRequired("speech_model_in_use")` with the reason as `detail`,
+     also in `resident_speech_models.refusal`, e.g. "A meeting is still
+     transcribing; run Backup after it ends."). The monitor records the code
+     in `app._backup_maintenance_error` and the reason in
+     `app._backup_maintenance_detail`, the path a participant refusal takes,
+     but nothing reads them yet, so the user still sees the generic
      `admission_timeout` copy; TASK-43700 owns that reader. The next load
      after resume leases again.
    - A lease whose holder is dropped without cleanup is released by a
-     finalizer.
+     finalizer, and a lease whose release fails stays retryable. A Console
+     transcriber whose cleanup fails keeps Backup's barrier closed until the
+     process exits, as the model-preparation disposal does.
+   - A resident model is reused while it stays loaded: a long-lived service
+     that loaded the library download before a pin was installed keeps using
+     it until it reloads (Meetings: TASK-43702). Console dictation and Library
+     transcription build a fresh transcriber each time, so they pick up the
+     managed copy at once.
 7. The hands-free voice child runs with `child_environment()` and cannot see the
    profile's managed store. The parent (`ConsoleVoiceProcess`) resolves and
    leases the managed directory before spawning the child, sends its absolute

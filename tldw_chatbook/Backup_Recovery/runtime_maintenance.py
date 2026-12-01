@@ -709,6 +709,21 @@ async def _poll_local_pause_requested():
             raise cancellation
 
 
+def _maintenance_refusal(error: BaseException) -> tuple[str, str | None]:
+    """The code a view may show for a refused pause, and its fixed detail.
+
+    ``speech_model_in_use`` (TASK-33621.110.1) carries the busy holder's
+    app-owned reason as ``detail``; any other refusal has none.
+    """
+    if type(error) is RecoveryRequired and error.args in (
+        ("needs_user_save_discard",),
+        ("speech_model_in_use",),
+    ):
+        detail = getattr(error, "detail", None)
+        return error.args[0], detail if isinstance(detail, str) else None
+    return "runtime_work_not_settled", None
+
+
 async def monitor_app(app):
     """Yield this live app to native maintenance intent, then restore admission.
 
@@ -735,6 +750,7 @@ async def monitor_app(app):
         runtime = RuntimeMaintenance(app)
         app._backup_runtime_maintenance = runtime
         app._backup_maintenance_error = None
+        app._backup_maintenance_detail = None
         try:
             deadline = time.monotonic() + 30
             await runtime.settle_producers(deadline)
@@ -752,15 +768,10 @@ async def monitor_app(app):
         except (OSError, ValueError, RuntimeError) as error:
             # Surface actionable local refusals without propagating arbitrary
             # owner exception text into logs or the backup UI.
-            # speech_model_in_use (TASK-33621.110.1): its holder-named reason
-            # is resident_speech_models.refusal.
-            app._backup_maintenance_error = (
-                error.args[0]
-                if type(error) is RecoveryRequired
-                and error.args
-                in (("needs_user_save_discard",), ("speech_model_in_use",))
-                else "runtime_work_not_settled"
-            )
+            (
+                app._backup_maintenance_error,
+                app._backup_maintenance_detail,
+            ) = _maintenance_refusal(error)
             refused = True
         finally:
             # The same task must retain local-pause authority throughout native

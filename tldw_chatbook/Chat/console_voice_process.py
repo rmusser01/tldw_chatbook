@@ -255,6 +255,7 @@ class ConsoleVoiceProcess:
         # Held from before spawn until the child tree is confirmed gone.
         self._speech_model_lease = speech_model_lease
         self._speech_model_lease_held = None
+        self._speech_model_leasing = False
         self._popen = popen
         self._tree_factory = tree_factory
         self._effects = effects
@@ -384,30 +385,30 @@ class ConsoleVoiceProcess:
                 raise VoiceProcessError()
             self.device_lease.acquire(self)
             self._gate = StartupGate(identity)
+            from tldw_chatbook.STT.speech_model_artifacts import (
+                ManagedSpeechModelBusy,
+                resident_speech_models,
+            )
+
+            # Registered before leasing and busy while the lease is taken, so
+            # a Backup drain in between waits for this session, not past it.
+            resident_speech_models.register(self)
+            self._speech_model_leasing = True
             try:
                 model_lease = await asyncio.to_thread(
                     self._speech_model_lease, h["stt_provider"], h["stt_model"]
                 )
-            except Exception as error:
-                from tldw_chatbook.STT.speech_model_artifacts import (
-                    ManagedSpeechModelBusy,
-                )
-
+                self._speech_model_lease_held = model_lease
+            except ManagedSpeechModelBusy:
                 # An installed pin that cannot be leased now: say so plainly.
-                if isinstance(error, ManagedSpeechModelBusy):
-                    raise VoicePreparationError("speech_model_busy") from None
-                raise
+                raise VoicePreparationError("speech_model_busy") from None
+            finally:
+                self._speech_model_leasing = False
             if self._stop.is_set():
+                self._speech_model_lease_held = None
                 if model_lease is not None:
                     model_lease.close()
                 raise VoiceProcessError("stale")
-            self._speech_model_lease_held = model_lease
-            if model_lease is not None:
-                from tldw_chatbook.STT.speech_model_artifacts import (
-                    resident_speech_models,
-                )
-
-                resident_speech_models.register(self)
             self.process = self._popen(
                 [sys.executable, "-m", "tldw_chatbook.Audio.voice_process_entry"],
                 stdin=subprocess.PIPE,
@@ -1113,10 +1114,11 @@ class ConsoleVoiceProcess:
             timeout: Unused; nothing here blocks.
 
         Returns:
-            ``None`` once this session holds no lease, else why Backup waits.
+            ``None`` once this session holds no lease and is not taking one,
+            else why Backup waits.
         """
         del timeout
-        if self._speech_model_lease_held is None:
+        if self._speech_model_lease_held is None and not self._speech_model_leasing:
             return None
         return HANDS_FREE_SPEECH_MODEL_IN_USE
 

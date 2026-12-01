@@ -894,6 +894,14 @@ def test_backup_never_drops_a_model_mid_transcription_and_says_why(
         with pytest.raises(RecoveryRequired) as refused:
             _drain(0.6)
         assert refused.value.args == ("speech_model_in_use",)
+        # The refusal carries the holder's reason for the Backup monitor.
+        assert refused.value.detail == speech.SPEECH_TRANSCRIPTION_RUNNING
+        from tldw_chatbook.Backup_Recovery import runtime_maintenance
+
+        assert runtime_maintenance._maintenance_refusal(refused.value) == (
+            "speech_model_in_use",
+            speech.SPEECH_TRANSCRIPTION_RUNNING,
+        )
         assert participant.refusal == speech.SPEECH_TRANSCRIPTION_RUNNING
         assert backend._parakeet_mlx_model is resident
         with pytest.raises(ArtifactLeaseTimeoutError):
@@ -1176,6 +1184,7 @@ def test_a_library_loaded_model_transcribes_on_another_thread(
     loader = threading.Thread(target=load)
     loader.start()
     loader.join(60)
+    assert not loader.is_alive(), "the loader did not finish"
     assert loaded == {}
     assert backend._parakeet_mlx_lease is None
 
@@ -1184,3 +1193,193 @@ def test_a_library_loaded_model_transcribes_on_another_thread(
     )
 
     assert result["provider"] == "parakeet-mlx"
+
+
+# ---------------------------------------------------------------------------
+# PR review (cubic): leases stay held while anything can still use the model.
+# ---------------------------------------------------------------------------
+
+
+def test_a_timed_out_stop_keeps_the_claim_until_the_tail_flush_ends(
+    boundary, store, hub, tmp_path, monkeypatch
+) -> None:
+    """The processor still transcribing after stop's join keeps the model."""
+
+    import threading
+
+    from tldw_chatbook.Audio import meeting_owner
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    _default_settings(monkeypatch)
+    participant = speech.resident_speech_models
+    baseline = _storage_baseline()
+    facade = ts.TranscriptionService(parakeet_source_service=SimpleNamespace())
+    cfg = SimpleNamespace(provider="parakeet-mlx", model=DEFAULT_MODEL, language="en")
+    meeting = meeting_owner._default_dictation_factory(_Recorder(), facade, cfg)
+    meeting.stop_join_timeout_seconds = 0.2
+    entered, release = threading.Event(), threading.Event()
+    transcribe_buffer = facade.transcribe_buffer
+
+    def blocked_tail(**kwargs):
+        # Ahead of the backend's own in-flight count: only the claim covers it.
+        entered.set()
+        assert release.wait(30)
+        return transcribe_buffer(**kwargs)
+
+    monkeypatch.setattr(facade, "transcribe_buffer", blocked_tail)
+    try:
+        assert meeting.start_dictation()
+        meeting._audio_callback(b"\x10\x00" * 1600)
+        result = meeting.stop_dictation()
+        assert result.transcription_complete is False
+        assert entered.wait(30)
+
+        participant._maintenance_close_admission()
+        try:
+            with pytest.raises(RecoveryRequired, match="speech_model_in_use"):
+                _drain(0.4)
+            assert participant.refusal == (
+                "A meeting is still transcribing; run Backup after it ends."
+            )
+            with pytest.raises(ArtifactLeaseTimeoutError):
+                _exclusive(store, pin).acquire()
+
+            release.set()
+            meeting.processing_thread.join(30)
+            assert not meeting.processing_thread.is_alive()
+            assert _drain(5)
+            assert _storage_baseline() == baseline
+        finally:
+            participant._maintenance_resume()
+    finally:
+        release.set()
+        facade.cleanup()
+    assert hub.calls == []
+
+
+def test_an_open_managed_stream_keeps_its_model_until_it_closes(
+    boundary, store, hub, backend, tmp_path, monkeypatch
+) -> None:
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    participant = speech.resident_speech_models
+    baseline = _storage_baseline()
+    stream = backend.create_streaming_transcriber(
+        provider="parakeet-mlx", model=DEFAULT_MODEL
+    )
+    assert stream is not None
+    participant._maintenance_close_admission()
+    try:
+        with pytest.raises(RecoveryRequired, match="speech_model_in_use"):
+            _drain(0.4)
+        assert participant.refusal == speech.SPEECH_STREAM_OPEN
+        with pytest.raises(ArtifactLeaseTimeoutError):
+            _exclusive(store, pin).acquire()
+
+        stream.close()
+        assert _drain(5)
+        assert _storage_baseline() == baseline
+    finally:
+        participant._maintenance_resume()
+    assert hub.calls == []
+
+
+def test_a_replaced_model_keeps_its_lease_while_a_call_still_uses_it(
+    boundary, store, hub, backend, tmp_path, monkeypatch
+) -> None:
+    pins = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL, SMALL_MODEL)
+    for pin in pins.values():
+        _install(store, tmp_path, pin, boundary.payloads)
+    old = _drive("stream", backend, DEFAULT_MODEL, tmp_path)
+    blocked = _block_transcription(monkeypatch, old)
+    thread, outcome = _in_thread(
+        lambda: backend._transcribe_buffer_with_parakeet_mlx(
+            b"\x00\x00" * 8000, 16000, 1, 2, DEFAULT_MODEL, "en"
+        )
+    )
+    try:
+        assert blocked.entered.wait(30)
+        replacement = backend.create_streaming_transcriber(
+            provider="parakeet-mlx", model=SMALL_MODEL
+        )
+        assert replacement is not None
+        replacement.close()
+        # The first call is still on the old weights: their lease stays.
+        with pytest.raises(ArtifactLeaseTimeoutError):
+            _exclusive(store, pins[DEFAULT_MODEL]).acquire()
+    finally:
+        blocked.release.set()
+    thread.join(30)
+    assert "error" not in outcome, outcome
+
+    released = _exclusive(store, pins[DEFAULT_MODEL])
+    released.acquire()
+    released.release()
+    with pytest.raises(ArtifactLeaseTimeoutError):
+        _exclusive(store, pins[SMALL_MODEL]).acquire()
+    assert hub.calls == []
+
+
+def test_a_failed_lease_release_can_be_retried() -> None:
+    """The handle is dropped only after its release succeeds."""
+
+    calls: list[str] = []
+
+    class _Handle:
+        def close(self) -> None:
+            calls.append("close")
+            if len(calls) == 1:
+                raise OSError("unlock failed")
+
+    lease = speech.ManagedSpeechModelLease(
+        speech.speech_model_reference(
+            speech.speech_model_pin("parakeet-mlx", DEFAULT_MODEL)
+        ),
+        DEFAULT_MODEL,
+        Path("/managed/model"),
+        _Handle(),
+    )
+    with pytest.raises(OSError, match="unlock failed"):
+        lease.close()
+    lease.close()
+    lease.close()
+
+    assert calls == ["close", "close"]
+
+
+def test_a_failed_transcriber_cleanup_keeps_the_backup_barrier(
+    boundary, store, hub, tmp_path, monkeypatch
+) -> None:
+    """Like the preparation disposal: failed native cleanup stays in custody."""
+
+    import time
+
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    cvi, controller, events, settle = _console_press(monkeypatch)
+    real_cleanup = ts.TranscriptionService.cleanup
+    failed: list[object] = []
+
+    def failing_cleanup(self) -> None:
+        failed.append(self)
+        raise RuntimeError("native cleanup failed")
+
+    monkeypatch.setattr(ts.TranscriptionService, "cleanup", failing_cleanup)
+    controller.start()
+    settle()
+    assert controller.state == cvi.STATE_LISTENING, events
+    deadline = time.monotonic() + 30
+    while not controller.maintenance_ready and time.monotonic() < deadline:
+        time.sleep(0.02)
+    try:
+        controller.stop()
+        assert failed, "the press's transcriber was never retired"
+        assert controller.maintenance_ready is False
+    finally:
+        for facade in failed:
+            real_cleanup(facade)
+    assert hub.calls == []

@@ -292,7 +292,12 @@ class LazyLiveDictationService:
         self.transcript_engine = transcript_engine
         self.maintenance_label = maintenance_label
         # While listening, Backup never drops this capture's resident model.
+        # The claim outlives the capture until its processors have exited:
+        # a tail flush still running after a timed-out stop keeps it.
         self._speech_model_hold: Any = None
+        self._hold_lock = threading.Lock()
+        self._processors_running = 0
+        self._hold_release_pending = False
         self._capture_cancellation: Optional[Callable[[], bool]] = None
 
         # Lazy-loaded services
@@ -884,15 +889,20 @@ class LazyLiveDictationService:
             # Start processing thread (simplified)
             self.stop_processing.clear()
             self.processing_thread = threading.Thread(
-                target=self._processing_loop, daemon=True, name="DictationProcessor"
+                target=self._run_processing_loop,
+                daemon=True,
+                name="DictationProcessor",
             )
             with self._maintenance_lock:
                 self._maintenance_threads.add(self.processing_thread)
+            with self._hold_lock:
+                self._processors_running += 1
             try:
                 self.processing_thread.start()
             except BaseException:
                 with self._maintenance_lock:
                     self._maintenance_threads.discard(self.processing_thread)
+                self._processor_exited()
                 raise
 
             # Start audio recording
@@ -1493,6 +1503,9 @@ class LazyLiveDictationService:
         Only a transcriber with a resident managed model ever makes Backup
         wait on the claim (TASK-33621.110.1); any other claim is inert.
         """
+        with self._hold_lock:
+            # A new capture keeps a claim a finished one left pending.
+            self._hold_release_pending = False
         if self._speech_model_hold is not None:
             return
         try:
@@ -1503,9 +1516,28 @@ class LazyLiveDictationService:
             logger.opt(exception=True).debug("Speech model claim failed")
 
     def _release_speech_model_hold(self) -> None:
-        hold, self._speech_model_hold = self._speech_model_hold, None
+        """Release the claim now, or when the last processor exits."""
+        with self._hold_lock:
+            if self._processors_running:
+                self._hold_release_pending = True
+                return
+            self._hold_release_pending = False
+            hold, self._speech_model_hold = self._speech_model_hold, None
         if hold is not None:
             hold.release()
+
+    def _run_processing_loop(self) -> None:
+        try:
+            self._processing_loop()
+        finally:
+            self._processor_exited()
+
+    def _processor_exited(self) -> None:
+        with self._hold_lock:
+            self._processors_running -= 1
+            release = not self._processors_running and self._hold_release_pending
+        if release:
+            self._release_speech_model_hold()
 
     def _cleanup(self):
         """Clean up resources with privacy considerations."""

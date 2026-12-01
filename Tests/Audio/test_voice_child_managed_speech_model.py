@@ -197,8 +197,13 @@ async def _reap(owner) -> None:
     finally:
         process = owner.process
         if process is not None:
+            # Windows has no process groups (the child is not a session there).
+            kill_group = getattr(os, "killpg", None)
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                if kill_group is not None:
+                    kill_group(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
             except ProcessLookupError:
                 pass
             await asyncio.to_thread(process.wait, 2)
@@ -316,6 +321,87 @@ async def test_a_busy_installed_pin_tells_hands_free_the_model_is_busy(
         "Hands-free could not start. " + speech.MANAGED_SPEECH_MODEL_BUSY
     )
     assert launched == []
+
+
+def _sleeping_child() -> subprocess.Popen:
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+
+
+@pytest.mark.asyncio
+async def test_reaping_a_child_works_without_process_groups(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cleanup helper runs where ``os.killpg`` does not exist (Windows)."""
+
+    process = _sleeping_child()
+
+    class _Owner:
+        def __init__(self) -> None:
+            self.process = process
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.delattr(os, "killpg", raising=False)
+    try:
+        await _reap(_Owner())
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(5)
+    assert process.returncode is not None
+
+
+@pytest.mark.asyncio
+async def test_the_hands_free_parent_is_a_busy_holder_while_it_leases(
+    tmp_path: Path,
+) -> None:
+    """Registered before leasing: a Backup drain in between waits for it.
+
+    The lease function runs while the parent is taking its lease, exactly
+    when a drain could otherwise miss this session.
+    """
+
+    from tldw_chatbook.STT import speech_model_artifacts as speech
+
+    lease = _Lease(_resolved(tmp_path))
+    seen: list[tuple[bool, str | None]] = []
+    owners: list[console.ConsoleVoiceProcess] = []
+
+    def leasing(_provider, _model):
+        owner = owners[0]
+        seen.append(
+            (
+                owner in speech.resident_speech_models._holders,
+                owner.release_idle_managed_speech_model(0),
+            )
+        )
+        return lease
+
+    def failed_launch(*_args, **_kwargs):
+        raise OSError("no child for this test")
+
+    owner = console.ConsoleVoiceProcess(
+        console.DeviceLease(), popen=failed_launch, speech_model_lease=leasing
+    )
+    owners.append(owner)
+    with pytest.raises(console.VoiceProcessError):
+        await owner.enter(_bootstrap(), preflight=_ready, current=lambda: True)
+    await owner.close()
+
+    assert seen == [(True, console.HANDS_FREE_SPEECH_MODEL_IN_USE)]
+    assert lease.closed == 1
+    assert owner.release_idle_managed_speech_model(0) is None
+
+
+def test_the_busy_notice_outside_startup_keeps_the_draft_preserved_prefix() -> None:
+    from tldw_chatbook.Chat.console_voice_preflight import voice_failure_message
+    from tldw_chatbook.STT import speech_model_artifacts as speech
+
+    assert voice_failure_message("speech_model_busy") == (
+        "No reply started; your transcript was preserved in the draft. "
+        + speech.MANAGED_SPEECH_MODEL_BUSY
+    )
 
 
 def test_a_child_not_confirmed_gone_keeps_the_lease(tmp_path: Path) -> None:
