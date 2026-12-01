@@ -668,3 +668,44 @@ async def test_the_no_match_line_and_also_in_row_paint_a_hostile_query_literally
             await _assert_literal_and_inert(pilot, f'"{echoed}".', at_least=1)
     finally:
         db.close_connection()
+
+
+@pytest.mark.parametrize("name", (*HOSTILE_NAMES, "Line\nbreak"))
+async def test_help_title_paints_a_hostile_loaded_name_literally(
+    name, mock_app_instance, monkeypatch
+):
+    """Frame slice B3 (spec 4.9, R33): F1's title names the open item. A name
+    shaped like markup paints as typed and carries no ``@click`` (the shared
+    panel paints with ``markup=False``), and a line break never splits the
+    title's row. The mock tier has no app F1 binding, so the screen's F1
+    handler (what the app's F1 delegates to) opens the panel."""
+    from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
+
+    seed_mock_characters(
+        monkeypatch, [{"id": 1, "name": name, "description": "d", "version": 1}]
+    )
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, app_class=_RecordingStyledApp
+    ) as pilot:
+        screen = pilot.app.screen
+        # Alone in the library, so the first-paint auto-selection (F-031) picks it.
+        await wait_until(
+            pilot,
+            lambda: screen.state.selected_entity_name == name,
+            what="the hostile name loaded",
+        )
+        screen.action_show_workbench_help()
+        await wait_until(
+            pilot,
+            lambda: isinstance(pilot.app.screen, WorkbenchHelpPanel),
+            what="the help panel",
+        )
+        await settle(pilot)
+        panel = pilot.app.screen
+        shown = frame_state.ellipsize_cells(
+            " ".join(name.split()), frame_state.HELP_NAME_MAX_CELLS
+        )
+        title = f"Roleplay keys — Characters · list ({shown} open)"
+        assert panel.state.title == title
+        assert any(title in row for row in painted_rows(panel)), painted_rows(panel)
+        assert click_meta_cells(panel) == []
