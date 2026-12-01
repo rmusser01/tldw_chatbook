@@ -228,6 +228,59 @@ class _HiddenArrivalProbeScreen(_ProbeScreen):
         return self.query_one("#probe-hidden-b")
 
 
+class _HidingProbeScreen(_OptInProbeScreen):
+    """Opted in (arrival on probe-b); a box whose two buttons can be hidden."""
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(id="probe-nav"):
+            yield Button("Home", id="probe-nav-home")
+            yield Button("Console", id="probe-nav-console")
+        with Container(id="screen-content"):
+            yield Input(id="probe-a")
+            yield Button("B", id="probe-b")
+            with Container(id="probe-box"):
+                yield Button("X", id="probe-x")
+                yield Button("Y", id="probe-y")
+        with Container(id="probe-chrome-box"):
+            yield Button("Footer X", id="probe-footer-x")
+            yield Button("Footer Y", id="probe-footer-y")
+
+
+async def test_tab_from_a_control_the_layout_just_hid_lands_on_the_arrival_target() -> (
+    None
+):
+    """Roleplay frame B3 (spec I1): hiding the box that holds focus leaves it
+    on a hidden sibling (Textual's reset; lessons-textual TASK-41129), not on
+    None, so Tab treats a focus outside the focus chain like no focus."""
+    app = _Host(_HidingProbeScreen)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        screen = app.screen
+        screen.query_one("#probe-x").focus()
+        await pilot.pause()
+        screen.query_one("#probe-box").display = False
+        await pilot.pause()
+        assert screen.focused not in screen.focus_chain
+        await pilot.press("tab")
+        assert getattr(screen.focused, "id", None) == "probe-b"
+
+
+async def test_tab_from_chrome_the_layout_just_hid_keeps_the_app_wide_walk() -> None:
+    """The out-of-chain rule is for content controls only: a hidden chrome
+    control keeps B0's app-wide walk (from chrome, the walk is not confined)."""
+    app = _Host(_HidingProbeScreen)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        screen = app.screen
+        screen.query_one("#probe-footer-x").focus()
+        await pilot.pause()
+        screen.query_one("#probe-chrome-box").display = False
+        await pilot.pause()
+        assert screen.focused not in screen.focus_chain
+        await pilot.press("tab")
+        assert getattr(screen.focused, "id", None) == "probe-nav-home"
+
+
 async def test_an_arrival_target_under_a_hidden_container_falls_back_to_the_region_walk() -> (
     None
 ):
@@ -248,6 +301,12 @@ async def test_a_screen_that_redeclares_tab_keeps_its_own_binding() -> None:
         assert app.screen.probe_tabs == 1
         assert app.screen.focused is app.screen.query_one("#probe-a")
 
+
+#: Screens that opt in to the shared Tab region, with their selector.
+_OPTED_IN = {
+    # Roleplay frame B3 (TASK-33910.5, spec 4.3): Tab stays inside the content.
+    "tldw_chatbook.UI.Screens.personas_screen.PersonasScreen": "#screen-content, #screen-content *",
+}
 
 #: Screens that keep their own Tab binding by design, with the action name.
 _OWN_TAB = {
@@ -294,6 +353,7 @@ def test_every_production_screen_inherits_the_region_binding_or_is_allowlisted()
         expected = _OWN_TAB.get(name, ("region_focus_next", "region_focus_previous"))
         if actions != ((expected[0],), (expected[1],)):
             wrong[name] = actions
-        if cls.TAB_REGION is not None:
+        if cls.TAB_REGION != _OPTED_IN.get(name):
             wrong[name] = ("TAB_REGION", cls.TAB_REGION)
+    assert set(_OPTED_IN) <= names
     assert wrong == {}

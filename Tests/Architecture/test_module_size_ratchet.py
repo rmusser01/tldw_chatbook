@@ -737,10 +737,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, PR #3913 / TASK-44325 (full Personas dictionary paging): +113 -> 17,191.
     # Roleplay frame B3 (TASK-33910.5), each line one commit that grows it:
     # owner decision (expand limits, never contort code), TASK-33910.5, 2026-11-26.
-    # Rebased 2026-12-09 onto dev: each count starts from dev's 17,191.
+    # Rebased 2026-12-03 onto dev 6d60c2b7b1: each count starts from dev's 17,078.
     # T2, arrival on the items list (AUTO_FOCUS, arrival_focus_target, the
-    # mount landing and the one-pane re-land): +69 (17,191 -> 17,260).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17260,
+    # mount landing and the one-pane re-land): +69 (17,078 -> 17,147).
+    # T3, TAB_REGION (Tab stays inside the content): +4 (17,147 -> 17,151).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17151,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
