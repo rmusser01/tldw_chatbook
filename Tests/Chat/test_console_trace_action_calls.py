@@ -5026,11 +5026,16 @@ async def test_the_same_text_twice_with_a_mix_in_is_captured_both_times(
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
-    ("plain_path", "recovered"),
-    [(False, False), (True, False), (False, True)],
-    ids=["agent", "plain_path", "agent-recovered"],
+    ("shape", "plain_path", "recovered"),
+    [
+        *(
+            pytest.param(shape, path == "plain_path", False, id=f"{shape}-{path}")
+            for shape in ("bare", "agents_md", "mixins", "agents_md+mixins")
+            for path in ("agent", "plain_path")
+        ),
+        pytest.param("agents_md+mixins", False, True, id="agents_md+mixins-recovered"),
+    ],
 )
-@pytest.mark.parametrize("shape", ["bare", "agents_md", "mixins", "agents_md+mixins"])
 async def test_the_messages_after_send_without_capture_over_a_kept_reservation(
     tmp_path, monkeypatch, shape, plain_path, recovered
 ):

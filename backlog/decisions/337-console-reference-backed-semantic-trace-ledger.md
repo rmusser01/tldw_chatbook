@@ -1727,7 +1727,7 @@ and the call stays `reserved` and is settled `not_dispatched` at startup. The
 never-sent skips (TASK-42560) and the lineage rule (TASK-33621.6) pass it over
 under that meaning; no proof reads it as the turn's answer, and the next messages
 are captured (bare, AGENTS.md, mix-ins and both, on the agent and plain paths,
-and after recovery on the agent path).
+and after startup recovery).
 
 ## Current-owner integration amendment (2026-10-13)
 
