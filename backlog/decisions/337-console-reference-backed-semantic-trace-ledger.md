@@ -1579,7 +1579,10 @@ in the trace history."
    with no answer outside the trace (its own proofs); a replacement reaching before
    T's user row (an ordinary rewritten tail); another turn's message between T and
    the new message; another owner's or a child's rows. Binding re-reads the latest
-   call (it must be the one planned) and the saved chain.
+   call (it must be the one planned) and the saved chain. A reply of T is never
+   carried when a call of T bore a response linked only as a sanitized artifact
+   (an Emote-stripped character reply, or any unverified response): that link
+   names no message, and only a verification proof may carry a reply a call bore.
 
 This supersedes the documented limits of 2026-11-29 for a crash or a Stop during a
 Retry, and TASK-42658's refusal after Send without capture. No schema change.

@@ -1571,7 +1571,7 @@ def test_the_undo_and_the_turn_boundary_reads_use_their_indexes(tmp_path):
         saved = plan(_SAVED_MESSAGE_SQL, ("m", "c"))
         # The re-record of a turn's reads (ADR-337 amendment 2026-11-30).
         appended_in_run = plan(APPENDED_IN_RUN_SQL, ("s", 1, None, None))
-        untraced = plan(UNTRACED_REPLY_SQL, ("t", "r"))
+        untraced = plan(UNTRACED_REPLY_SQL, ("t", "c", "t", "r"))
         assert appended_in_run == (
             "SEARCH console_trace_events USING INDEX "
             "idx_console_trace_events_segment_order (segment_id=? AND sequence>?)"
@@ -1579,6 +1579,19 @@ def test_the_undo_and_the_turn_boundary_reads_use_their_indexes(tmp_path):
         assert "SCAN" not in untraced
         assert "(semantic_revision_id=?)" in untraced
         assert "sqlite_autoindex_console_trace_calls_1 (call_id=?)" in untraced
+        # The turn's artifact-linked calls, through the latest call's owner.
+        assert (
+            "SEARCH c USING INDEX idx_console_trace_calls_owner_order "
+            "(owner_id=? AND turn_id=?)"
+        ) in untraced
+        assert "SCAN c" in plan(
+            UNTRACED_REPLY_SQL.replace(
+                "c.owner_id = (SELECT owner_id FROM console_trace_calls"
+                " WHERE call_id = ?)\n     AND ",
+                "",
+            ),
+            ("t", "t", "r"),
+        )
         leaf = plan(_ACTIVE_LEAF_SQL, ("c",))
         unknown = plan(
             ConsoleTraceSettlementCoordinator.UNKNOWN_DELIVERIES_SQL, ("a", "b")
@@ -4767,24 +4780,29 @@ async def test_which_last_calls_of_a_turn_the_next_send_may_re_record(
 
 def test_a_re_recorded_turn_carries_only_its_untraced_replies():
     """After its user row: none, or its saved replies that no call of the
-    turn bore; one at least when its last call failed."""
+    turn bore; one at least when its last call failed. A call of the turn
+    whose response is linked only as a sanitized artifact (an Emote-stripped
+    reply) names no message, so the turn carries no reply then."""
     from tldw_chatbook.Chat.console_trace_action_calls import AfterActionCall
     from tldw_chatbook.Chat.console_trace_rewritten_tail import _untraced_replies
 
     database = sqlite3.connect(":memory:")
     database.executescript(
         "CREATE TABLE console_trace_semantic_revisions (revision_id, normalized_role);"
-        "CREATE TABLE console_trace_response_links (call_id, semantic_revision_id);"
-        "CREATE TABLE console_trace_calls (call_id, turn_id);"
+        "CREATE TABLE console_trace_response_links"
+        " (call_id, link_kind, semantic_revision_id);"
+        "CREATE TABLE console_trace_calls (call_id, owner_id, turn_id);"
         "INSERT INTO console_trace_semantic_revisions VALUES ('reply', 'assistant'),"
         " ('borne', 'assistant'), ('elsewhere', 'assistant'), ('user', 'user');"
-        "INSERT INTO console_trace_calls VALUES ('own', 'turn'), ('other', 'later');"
-        "INSERT INTO console_trace_response_links VALUES ('own', 'borne'),"
-        " ('other', 'elsewhere');"
+        "INSERT INTO console_trace_calls VALUES ('own', 'o', 'turn'),"
+        " ('other', 'o', 'later'), ('emote', 'o', 'later'),"
+        " ('stopped', 'o', 'later');"
+        "INSERT INTO console_trace_response_links VALUES ('own', 'revision', 'borne'),"
+        " ('other', 'revision', 'elsewhere'), ('emote', 'artifact', NULL);"
     )
 
-    def carries(rerecord, *rest):
-        after = AfterActionCall("own", "own", "turn", "pin", 1, None, rerecord)
+    def carries(rerecord, *rest, latest="own", turn="turn"):
+        after = AfterActionCall(latest, latest, turn, "pin", 1, None, rerecord)
         return _untraced_replies(database.cursor(), after, rest)
 
     assert carries("unknown")
@@ -4794,6 +4812,8 @@ def test_a_re_recorded_turn_carries_only_its_untraced_replies():
     assert not carries("unknown", "borne")
     assert not carries("unknown", "user")
     assert not carries("unknown", "lost")
+    assert carries("unknown", latest="stopped", turn="later")
+    assert not carries("unknown", "reply", latest="stopped", turn="later")
     database.close()
 
 

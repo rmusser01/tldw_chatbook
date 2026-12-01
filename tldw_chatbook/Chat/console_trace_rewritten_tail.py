@@ -252,7 +252,11 @@ def _after_action_proof(
 UNTRACED_REPLY_SQL = """SELECT r.normalized_role, EXISTS (
   SELECT 1 FROM console_trace_calls c JOIN console_trace_response_links l
     ON l.call_id = c.call_id
-   WHERE c.turn_id = ? AND l.semantic_revision_id = r.revision_id)
+   WHERE c.turn_id = ? AND l.semantic_revision_id = r.revision_id), EXISTS (
+  SELECT 1 FROM console_trace_calls c JOIN console_trace_response_links l
+    ON l.call_id = c.call_id
+   WHERE c.owner_id = (SELECT owner_id FROM console_trace_calls WHERE call_id = ?)
+     AND c.turn_id = ? AND l.link_kind = 'artifact')
   FROM console_trace_semantic_revisions r WHERE r.revision_id = ?"""
 
 
@@ -263,15 +267,18 @@ def _untraced_replies(
 
     Only the turn's saved replies that no call of it bore (ADR-337 amendment
     2026-11-30): its answer sent without capture. A turn whose last call
-    failed carries one; one of unknown delivery may carry none.
+    failed carries one; one of unknown delivery may carry none. None when a
+    call of the turn bore a response linked only as a sanitized artifact,
+    which names no message.
     """
     if after.rerecord == "failed" and not rest:
         return False
     for revision_id in rest:
         row = cursor.execute(
-            UNTRACED_REPLY_SQL, (after.turn_id, revision_id)
+            UNTRACED_REPLY_SQL,
+            (after.turn_id, after.latest_call_id, after.turn_id, revision_id),
         ).fetchone()
-        if row is None or row[0] != "assistant" or row[1]:
+        if row is None or row[0] != "assistant" or row[1] or row[2]:
             return False
     return True
 
