@@ -19,8 +19,9 @@ on. **Personas** is the chip beside it. Once you are on this screen,
 **c** and **p** jump to those two modes from a list, a kind chip or a pane
 handle; a text box types the letter and a button ignores it. An editor
 field's first Escape stops on the editor's **Cancel**, where the letters do
-nothing, so from a field press **F6** to the Library's list or **Escape**
-in the search box, or click the chip — see
+nothing, so from a field press **Shift+F6** to the Library's list (or
+**F6** until focus reaches it) or **Escape** in the search box, or click
+the chip — see
 [Keyboard & commands](#keyboard--commands).
 
 ## Layout tour
