@@ -855,6 +855,8 @@ class KeyState:
         stray_chip: The Ctrl+S state chip while it shows (spec 4.8 L6).
         create_allowed: New is offered (``+ New`` is off in server
             Characters, so ``n`` and Ctrl+N say why instead).
+        delete_allowed: Delete is offered (server Characters are read-only
+            here, so ``del`` says why instead).
     """
 
     mode: str = "characters"
@@ -871,11 +873,17 @@ class KeyState:
     save_buttons: Mapping[str, bool] = field(default_factory=dict)
     stray_chip: str | None = None
     create_allowed: bool = True
+    delete_allowed: bool = True
 
     @property
     def has_cursor(self) -> bool:
         """The list has a cursor row for Enter and ``m`` to act on."""
         return self.cursor_name is not None
+
+    @property
+    def deletable(self) -> bool:
+        """``del`` has rows to delete: the marked ones, else the cursor row."""
+        return self.marked > 0 or self.has_cursor
 
     @property
     def sortable(self) -> bool:
@@ -925,7 +933,7 @@ class KeyRow:
         actions: The binding actions that carry it.
         footer: Its place in the footer line (spec 4.8 item 2: ``verb``,
             ``find``, ``create``, ``kind``, ``list``, then ``pane``), or
-            ``""`` for F1 only.
+            ``""``: then only ``help`` names it, in F1's Now (``del``).
         after_esc: How a text field's ``after esc:`` chip names it where
             Escape lands on a control that arms it; ``""`` leaves it out.
         help: Its F1 rows as ``(keys, what)``; empty: ``(chip, label)``.
@@ -1007,6 +1015,17 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         owner="list",
         actions=("toggle_highlighted",),
         footer="verb",
+    ),
+    KeyRow(
+        "del",
+        ("delete",),
+        "del",
+        "delete",
+        _LIST,
+        available="deletable",
+        advertised="delete_allowed",
+        actions=("roleplay_delete",),
+        help=(("del", "delete row or marked (asks)"),),
     ),
     KeyRow(
         "/",
@@ -1141,6 +1160,8 @@ def _hint(row: KeyRow, state: KeyState) -> KeyHint:
         label = "unmark"
     elif row.key == "n" and state.books:
         label = "new book"
+    elif row.key == "del" and state.marked:
+        label = f"delete {state.marked} marked"
     available = _flag(row.available, state) and _flag(row.advertised, state)
     return KeyHint(row.chip, label, available)
 
@@ -1444,9 +1465,9 @@ def footer_context(
     spec 4.8 item 2's: a state chip, a chip that resolves it, Enter, Escape,
     the context's own verbs, find (``/``), create (``n``, ``i``: no item
     verbs show yet, so they precede the kind keys), the kind keys, the list
-    verbs, F6. While typing
-    only non-printable keys show (item 3); with rows marked the marks line
-    (L4) leads with what clears them. ``ctrl+s save`` shows where Ctrl+S
+    verbs, F6. While typing only non-printable keys show (item 3); with rows
+    marked the marks line (L4) leads with what acts on them (``del delete N
+    marked``) and what clears them. ``ctrl+s save`` shows where Ctrl+S
     presses a Save (``editor_save``; O1), and a stray press's state chip
     leads the line until the next key or focus move (L6).
 
@@ -1481,8 +1502,10 @@ def footer_context(
         chips = [typing, enter_chip, esc, save, after, *slots["pane"]]
     elif ctx == "LIST" and state.marked:
         marked = ShortcutAction("", f"{state.marked} marked")
+        delete = _row_chip(_ROWS["del"], state)
         mark = _row_chip(_ROWS["m"], state)
-        chips = [marked, mark, esc, enter_chip, *slots["kind"], *slots["pane"]]
+        chips = [marked, delete, mark, esc, enter_chip, *slots["kind"]]
+        chips += slots["pane"]
     else:
         chips = [save, enter_chip, esc, *slots["verb"], *slots["find"]]
         chips += [*slots["create"], *slots["kind"], *slots["list"], *slots["pane"]]
@@ -1566,7 +1589,8 @@ def help_state(ctx: FocusContext, focus: FocusFacts, state: KeyState) -> Rolepla
     """F1's content for where focus is (spec 4.9; I4: F1 includes the footer).
 
     "Now" is every key chip the footer would show here, the ones its width
-    drops included; "Find and move" is the key table's find rows armed and
+    drops included, then the keys the footer leaves to F1 (``del`` on the
+    plain list); "Find and move" is the key table's find rows armed and
     advertised here.
     Both come from the projection check_action reads, so every row acts
     where F1 was opened. The Escape ladder is prose, never key rows.
@@ -1591,6 +1615,14 @@ def help_state(ctx: FocusContext, focus: FocusFacts, state: KeyState) -> Rolepla
         (action.key, action.label)
         for action in footer_context(ctx, focus, state).actions
         if action.key and action.key not in find_chips
+    ]
+    shown = {key for key, _ in now}
+    now += [
+        pair
+        for row in KEY_TABLE
+        if row.group == "now" and not row.footer and row.help
+        if row.chip not in shown and _offered(row, ctx, state)
+        for pair in row.help
     ]
     rung = escape_rung(ctx, focus, state)
     if rung is not None and rung.number == 10:
