@@ -754,7 +754,11 @@ _BUDGETS: dict[str, int] = {
     # beside the click; F6's targets name no leaving control, the list first,
     # the transcript scroll; arrival's redundant leaves check gone): +26
     # (17,513 -> 17,539).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17539,
+    # T15, the focus-intent fence (_focus_intent and its bumps in on_key,
+    # on_mouse_down and the priority focus keys; the deep-link return's
+    # four checks; the TTS hand-off's intent and steal checks): +50
+    # (17,539 -> 17,589).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17589,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
