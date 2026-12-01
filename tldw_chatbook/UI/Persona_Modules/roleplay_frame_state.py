@@ -848,6 +848,7 @@ class KeyState:
         search_active: A search or a tag narrows the list.
         no_match_showing: The list says nothing matches.
         marked: How many rows of the kind are marked.
+        loaded_name: The name of the item the work pane shows, if any.
     """
 
     mode: str = "characters"
@@ -860,6 +861,7 @@ class KeyState:
     search_active: bool = False
     no_match_showing: bool = False
     marked: int = 0
+    loaded_name: str | None = None
 
     @property
     def has_cursor(self) -> bool:
@@ -909,6 +911,7 @@ class KeyRow:
             ``kind``, ``list``, then ``pane``), or ``""`` for F1 only.
         after_esc: How a text field's ``after esc:`` chip names it where
             Escape lands on a control that arms it; ``""`` leaves it out.
+        help: Its F1 rows as ``(keys, what)``; empty: ``(chip, label)``.
     """
 
     key: str
@@ -922,6 +925,7 @@ class KeyRow:
     actions: tuple[str, ...] = ()
     footer: Literal["", "verb", "kind", "list", "pane"] = ""
     after_esc: str = ""
+    help: tuple[tuple[str, str], ...] = ()
 
 
 _ANYWHERE: frozenset[FocusContext] = frozenset(FOCUS_CONTEXTS)
@@ -944,6 +948,10 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         actions=("personas_mode", "personas_mode_cycle"),
         footer="kind",
         after_esc="c/p/d/l",
+        help=(
+            ("c p d l", "Characters, Personas, Chat dictionaries, Lore books"),
+            ("[ ]", "previous/next kind"),
+        ),
     ),
     KeyRow(
         "m",
@@ -986,6 +994,7 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         _ANYWHERE,
         group="find",
         actions=("personas_search",),
+        help=(("ctrl+f", "search this kind"),),
     ),
     KeyRow(
         "ctrl+n",
@@ -1005,6 +1014,7 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         group="find",
         actions=("focus_next_workbench_pane", "focus_previous_workbench_pane"),
         footer="pane",
+        help=(("F6 / shift+F6", "next/previous pane"),),
     ),
     KeyRow(
         "tab",
@@ -1014,6 +1024,7 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         _ANYWHERE,
         group="find",
         actions=("region_focus_next", "region_focus_previous"),
+        help=(("tab / shift+tab", "stays inside Roleplay"),),
     ),
 )
 _ROWS: dict[str, KeyRow] = {row.key: row for row in KEY_TABLE}
@@ -1335,6 +1346,118 @@ def footer_context(
     )
 
 
+# ---- Keyboard: F1 help (frame slice B3, spec 4.9; RP-036) ----
+
+
+@dataclass(frozen=True)
+class RoleplayHelp:
+    """F1's content as plain values; PersonasScreen hands it to the shared
+    ``WorkbenchHelpPanel`` (which imports Textual, so this module does not).
+
+    Attributes:
+        title: ``Roleplay keys — <Kind> · <surface> (<item> open)``.
+        groups: ``(heading, ((keys, what), ...))``: every row is a key that
+            acts where F1 was opened.
+        notes: Prose: the Escape ladder and the letter scope.
+    """
+
+    title: str
+    groups: tuple[tuple[str, tuple[tuple[str, str], ...]], ...]
+    notes: tuple[str, ...]
+
+
+#: The loaded item's name in the title, cut so the title fits the panel.
+HELP_NAME_MAX_CELLS = 24
+#: Where focus is, in F1's words (spec 4.9 "<focus surface>").
+HELP_SURFACES: dict[FocusContext, str] = {
+    "NAV": "kind strip",
+    "LIST_TEXT": "search",
+    "LIST": "list",
+    "LIST_BTN": "items pane",
+    "ENTRIES": "entries",
+    "WLIST": "chats",
+    "NONE": "nothing focused",
+}
+#: Rung 10 has no footer chip; F1 names it (spec 4.5).
+KIND_STRIP_RUNG_HELP = "Kind strip"
+
+
+def _help_surface(ctx: FocusContext, focus: FocusFacts) -> str:
+    if focus.widget_id in RAIL_HANDLE_IDS:
+        return "pane grip"
+    if ctx in HELP_SURFACES:
+        return HELP_SURFACES[ctx]
+    if not EDITOR_VIEW_IDS.isdisjoint(focus.ancestor_ids):
+        return "editor"
+    return "Inspector" if INSPECTOR_PANE_ID in focus.ancestor_ids else "work pane"
+
+
+def _help_notes() -> tuple[str, ...]:
+    """The Escape ladder as prose (spec 4.9: never key rows) and the letter scope."""
+    dot = f" {resolve_glyph(_SEPARATOR)} "
+    ladder = dot.join(
+        (
+            "a field > leave it (an editor's field > its Cancel)",
+            "a chat transcript > back to chats",
+            "an open editor > cancel the edit",
+            "the work pane > the list",
+            "the list > clear the search, then the marks, then the kind strip",
+            "the kind strip > nothing",
+        )
+    )
+    return (
+        f"Escape never leaves Roleplay: {ladder}.",
+        "Letters act on the kind strip, a list or a pane grip only: never "
+        "while typing, never on a button. More: User Guide > Roleplay.",
+    )
+
+
+def help_state(ctx: FocusContext, focus: FocusFacts, state: KeyState) -> RoleplayHelp:
+    """F1's content for where focus is (spec 4.9; I4: F1 includes the footer).
+
+    "Now" is every key chip the footer would show here, the ones its width
+    drops included; "Find and move" is the key table's find rows armed here.
+    Both come from the projection check_action reads, so every row acts
+    where F1 was opened. The Escape ladder is prose, never key rows.
+
+    Args:
+        ctx: The focus context.
+        focus: The focused widget as plain values.
+        state: What the keys read besides focus.
+
+    Returns:
+        The title, the key groups and the notes. The loaded name is put on
+        one line and cut; the panel paints it with ``markup=False``.
+    """
+    kind = ITEM_KINDS[KIND_FOR_MODE.get(state.mode, "character")][2]
+    surface = _help_surface(ctx, focus)
+    title = f"Roleplay keys {resolve_glyph('—')} {kind} {resolve_glyph(_SEPARATOR)} {surface}"
+    if state.loaded_name:
+        name = ellipsize_cells(_one_line(state.loaded_name), HELP_NAME_MAX_CELLS)
+        title += f" ({name} open)"
+    find_chips = {row.chip for row in KEY_TABLE if row.group == "find"}
+    now = [
+        (action.key, action.label)
+        for action in footer_context(ctx, focus, state).actions
+        if action.key and action.key not in find_chips
+    ]
+    rung = escape_rung(ctx, focus, state)
+    if rung is not None and rung.number == 10:
+        now.append(("esc", KIND_STRIP_RUNG_HELP))
+    find = [
+        pair
+        for row in KEY_TABLE
+        if row.group == "find" and key_armed(row.key, ctx, state)
+        for pair in (row.help or ((row.chip, row.label),))
+    ]
+    groups = tuple(
+        (heading, tuple(rows))
+        for heading, rows in ((f"Now ({kind} {surface})", now), ("Find and move", find))
+        if rows
+    )
+    return RoleplayHelp(title, groups, _help_notes())
+
+
 __all__ = [
     "ALSO_IN_ID_PREFIX",
     "ALSO_IN_LABEL",
@@ -1355,6 +1478,8 @@ __all__ = [
     "FOOTER_SOURCE",
     "HEADER_PADDING_CELLS",
     "HEADER_TITLE",
+    "HELP_NAME_MAX_CELLS",
+    "HELP_SURFACES",
     "INSPECTOR_PANE_ID",
     "ITEMS_PANE_ID",
     "ITEM_GAP_CELLS",
@@ -1362,6 +1487,7 @@ __all__ = [
     "KEY_TABLE",
     "KIND_FOR_MODE",
     "KIND_GAP_CELLS",
+    "KIND_STRIP_RUNG_HELP",
     "LAST_DEGRADE_STEP",
     "LEAVES_SCREEN_CLASSES",
     "LEAVES_SCREEN_IDS",
@@ -1425,6 +1551,7 @@ __all__ = [
     "Protocol",
     "RoleplayHeaderInputs",
     "RoleplayHeaderView",
+    "RoleplayHelp",
     "Sequence",
     "ShortcutAction",
     "ShortcutContext",
@@ -1452,6 +1579,7 @@ __all__ = [
     "gutter_mark_columns",
     "header_item",
     "header_kind",
+    "help_state",
     "hidden_mark_count",
     "import_label",
     "import_landed_toast",
