@@ -29,6 +29,7 @@ import tldw_chatbook.UI.Persona_Modules.roleplay_frame_state as frame_state
 import tldw_chatbook.UI.Screens.personas_screen as personas_screen_module
 from Tests.UI.roleplay_frame_harness import (
     CHOOSER_OPTIONS_ID,
+    ISOLDE,
     VOLUME_SIZES,
     StyledRoleplayMockApp,
     also_in_targets,
@@ -6494,6 +6495,155 @@ async def test_server_characters_never_advertise_n_new(mock_app_instance, monkey
         assert pilot.app.screen is screen and not screen._new_chooser_open
 
 
+# ---- Frame slice B3: `del`, the marks or else the cursor row (owner decision O4) ----
+
+
+async def _delete_modal(pilot) -> ConfirmationDialog:
+    """Wait until the one delete modal is up and its Delete can be clicked."""
+    await wait_until(
+        pilot,
+        lambda: (
+            isinstance(pilot.app.screen, ConfirmationDialog)
+            and _laid_out(pilot.app.screen, "#confirm-button")
+        ),
+        what="the delete modal",
+    )
+    return pilot.app.screen
+
+
+@pytest.mark.parametrize("answer", ["cancel", "delete"])
+async def test_del_on_the_cursor_row_names_it_and_cancel_deletes_nothing(
+    mock_app_instance, volume_348, monkeypatch, answer
+):
+    """Owner decision O4: with no rows marked, ``del`` on the list asks
+    about the cursor row in the one delete modal, which names it with the
+    single-delete copy ("Delete Captain Isolde Varga?", never "Delete 1
+    marked"). Cancel (Escape, the modal's safe negative) deletes nothing and
+    focus comes back to the list; Delete removes that row only. On dev
+    ``del`` was unbound (bulk delete only by Tab to the marks bar, the B2a
+    note); B3 binds it."""
+    isolde = _option_id(volume_348, ISOLDE)
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        assert screen.focused is item_list
+        await select_roleplay_item(pilot, screen, isolde, load=False)
+        await settle(pilot)
+        notices = _record_notices(monkeypatch, screen)
+        await pilot.press("delete")
+        dialog = await _delete_modal(pilot)
+        assert _dialog_text(dialog) == (
+            "Delete",
+            f"Delete {ISOLDE}? This cannot be undone here.",
+            "Delete",
+        )
+        if answer == "cancel":
+            await pilot.press("escape")
+            await settle(pilot)
+            assert volume_348.count_character_cards() == 348 + 1
+            assert pilot.app.focused is item_list
+            return
+        assert await pilot.click("#confirm-button")
+        await wait_until(
+            pilot,
+            lambda: volume_348.count_character_cards() == 348,
+            what="the one delete",
+        )
+        await settle(pilot)
+        assert isolde not in visible_item_ids(screen)
+        assert "Deleted 1 character." in notices, notices
+
+
+async def test_del_with_marks_deletes_the_marked_set(mock_app_instance, volume_348):
+    """Owner decision O4: with rows marked, ``del`` deletes the marks, never
+    the cursor row, through the marks bar's own path and copy (R32)."""
+    marked = [_option_id(volume_348, f"Character {n:04d}") for n in (1, 2)]
+    cursor = _option_id(volume_348, "Character 0005")
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _mark_rows(pilot, screen, marked)
+        screen.query_one(RoleplayItemList).focus()
+        await select_roleplay_item(pilot, screen, cursor, load=False)
+        await settle(pilot)
+        await pilot.press("delete")
+        dialog = await _delete_modal(pilot)
+        title, message, confirm = _dialog_text(dialog)
+        assert (title, confirm) == ("Delete 2 marked", "Delete 2 marked")
+        assert "Character 0005" not in message
+        assert await pilot.click("#confirm-button")
+        await wait_until(
+            pilot,
+            lambda: volume_348.count_character_cards() == 348 + 1 - 2,
+            what="the two deletes",
+        )
+        await settle(pilot)
+        assert not set(marked) & set(visible_item_ids(screen))
+        assert cursor in visible_item_ids(screen)
+        assert screen._marked_rows == ()
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        "#personas-library-search",
+        "#personas-library-sort",
+        "#personas-mode-characters",
+        "#personas-preview-toggle",
+    ],
+)
+async def test_del_is_inert_outside_the_list(mock_app_instance, volume_348, selector):
+    """``del`` is armed on the items list only (spec 4.6; R31, R7: the
+    entries list's delete waits for B9a): from a text field (which keeps its
+    own delete key), a toolbar button, a kind chip or a work-pane button it
+    opens no modal and deletes nothing."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        widget = screen.query_one(selector)
+        widget.focus()
+        await settle(pilot)
+        await pilot.press("delete")
+        await settle(pilot)
+        assert pilot.app.screen is screen and screen.focused is widget
+        assert volume_348.count_character_cards() == 348 + 1
+        assert screen.check_action("roleplay_delete", ()) is False
+
+
+async def test_del_in_server_characters_refuses_with_the_read_only_reason(
+    mock_app_instance, monkeypatch
+):
+    """Server Characters are read-only here, so ``del`` stays armed but says
+    so (the marks bar's refusal) and opens no modal; neither the footer nor
+    F1 names it (ADR-299 task-1340: bound with guidance)."""
+    remote = [{"id": n, "name": f"Remote {n:03d}"} for n in range(1, 4)]
+    _server_world(mock_app_instance, remote=remote, search=[])
+    async with open_styled_roleplay("mock", mock_app_instance, size=(160, 45)) as pilot:
+        screen = pilot.app.screen
+        await wait_until(
+            pilot, lambda: len(visible_item_ids(screen)) == 3, what="the server rows"
+        )
+        screen.query_one(RoleplayItemList).focus()
+        await pilot.press("m")
+        await settle(pilot)
+        assert len(screen._marked_rows) == 1
+        chips = screen.query_one(AppFooterStatus).shortcut_text.split(" | ")
+        assert chips[0] == "1 marked" and not any(c.startswith("del ") for c in chips)
+        facts = screen._focus_facts()
+        ctx = frame_state.focus_context(facts, screen._key_layout())
+        content = frame_state.help_state(ctx, facts, screen._key_state())
+        assert "del" not in {key for _, rows in content.groups for key, _ in rows}
+        notices = _record_notices(monkeypatch, screen)
+        await pilot.press("delete")
+        await settle(pilot)
+        assert notices == [frame_state.SERVER_CHARACTERS_READ_ONLY]
+        assert pilot.app.screen is screen
+
+
 #: Bindings that work from every focus: check_action passes them everywhere
 #: (Tab never fails over, ADR-299; ctrl+s decides inside its action, owner
 #: decision O1: it saves only from an editor and else shows the state chip).
@@ -6941,11 +7091,12 @@ async def test_the_mark_chip_follows_the_cursor(mock_app_instance, volume_348):
         screen = pilot.app.screen
         footer = screen.query_one(AppFooterStatus)
         await _mark_rows(pilot, screen, visible_item_ids(screen)[1:2])
-        assert footer.shortcut_text.startswith("1 marked | m unmark | ")
+        lead = "1 marked | del delete 1 marked"
+        assert footer.shortcut_text.startswith(f"{lead} | m unmark | ")
         for key, label in (("up", "m mark"), ("down", "m unmark")):
             await pilot.press(key)
             await pilot.pause()
-            assert footer.shortcut_text.startswith(f"1 marked | {label} | "), key
+            assert footer.shortcut_text.startswith(f"{lead} | {label} | "), key
 
 
 async def test_the_footer_names_only_f6_when_focus_leaves_for_nothing(
@@ -7156,6 +7307,7 @@ _HELP_KEY_NAMES = {
     "]": "right_square_bracket",
     "esc": "escape",
     "/": "slash",
+    "del": "delete",
 }
 #: The footer contexts the real app reaches (its Lore books read the app's own
 #: database, not the test's; the pure sweep covers L5 and ENTRIES).
