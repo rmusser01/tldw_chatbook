@@ -21,7 +21,7 @@ Chat now step is B5b-2's and whose provider request is B5c's.
 from __future__ import annotations
 
 import pytest
-from textual.widgets import Static, TextArea
+from textual.widgets import Button, Static, TextArea
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (lessons-testing-evidence: Tests/UI RecoveryRequired at setup)
 import tldw_chatbook.UI.CCP_Modules.ccp_character_handler as character_handler_module
@@ -494,6 +494,53 @@ async def test_enter_on_the_focused_blocked_chip_opens_provider_settings(
         )
         navigations = [m for m in posted if isinstance(m, NavigateToScreen)]
         assert [m.screen_name for m in navigations] == ["settings"]
+
+
+# ---- Frame slice B3: a focused kind chip never reads as the active one (RC-10) ----
+
+
+def _label_style(screen, chip):
+    """The painted style of the chip's first label cell (inside its padding)."""
+    region = chip.content_region
+    return screen.get_style_at(region.x, region.y)
+
+
+@styled_tiers
+async def test_a_focused_chip_never_reads_as_active_and_the_active_chip_shows_focus(
+    styled_tier, mock_app_instance, volume_348
+):
+    """RC-10 (AC#14): the app's ``Button:focus`` paints ``bold underline``,
+    the active kind chip's own signature, so on dev a keyboard user on the
+    strip saw two chips read as active, and the active chip looked the same
+    focused or not. The underline stays the active chip's alone (the Lab
+    strip's rule), the active chip shows its focus by ``reverse``, and the
+    strip's label reads ``Kind:`` (dev ``Modes:``)."""
+    async with open_styled_roleplay(
+        styled_tier, mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        chips = list(screen.query(".personas-mode-chip").results(Button))
+        active = screen.query_one(f"#personas-mode-{screen.state.active_mode}", Button)
+        other = next(chip for chip in chips if chip is not active)
+        assert active.has_class("is-active") and not other.has_class("is-active")
+        strip = screen.query_one("#personas-mode-strip")
+        assert painted_rows(screen)[strip.region.y].lstrip().startswith("Kind:")
+        assert screen.focused is not active
+        resting = _label_style(screen, active)
+        assert resting.bold and resting.underline and not resting.reverse
+
+        other.focus()
+        await settle(pilot)
+        focused = _label_style(screen, other)
+        assert focused.bold and not focused.underline, focused
+        assert not focused.reverse, focused
+
+        active.focus()
+        await settle(pilot)
+        active_focused = _label_style(screen, active)
+        assert active_focused.bold and active_focused.underline, active_focused
+        assert active_focused.reverse, active_focused
+        assert active_focused != resting
 
 
 # ---- Frame slice B3: F1 closes inside the screen after its opener hid (spec 4.3, I1) ----
