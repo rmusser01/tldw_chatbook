@@ -283,13 +283,17 @@ def test_a_real_binding_defines_the_name(body: str) -> None:
 # TASK-36947.4 replaces ``controller.app`` with a host of services. Until it
 # lands, tests set and read the app only through
 # ``Tests/Chat/console_controller_factory.py``, so that change edits one module
-# instead of every test file. This is #3476's test scan (f33962e576) plus
-# ``delattr`` and method ``setattr`` calls (``monkeypatch.setattr``) and local
-# names bound to a controller (``ctrl = ConsoleChatController(...)``).
+# instead of every test file. This is #3476's test scan (f33962e576) plus:
+# ``delattr``, method ``setattr`` (``monkeypatch.setattr``) and
+# ``patch.object(controller, "app", ...)``; ``controller.__dict__["app"]`` and
+# ``vars(controller)`` lookups; local names bound to a controller
+# (``ctrl = ConsoleChatController(...)``); and an item of a rig a
+# controller-named call or fixture returns (``rig[7].app``).
 #
 # Blind spots: a controller reached under a name that is neither
-# controller-named nor bound to one in the same scope (a function parameter
-# ``ctrl``, ``rig.ctrl``), and ``vars(controller)["app"]``.
+# controller-named nor bound to one in the same module (a function parameter
+# ``ctrl``, ``rig.ctrl``), and an item of a container whose origin the module
+# does not show (``rigs[0][7].app`` from another module's fixture).
 
 _TESTS = _REPO_ROOT / "Tests"
 _APP_HELPER = "Tests/Chat/console_controller_factory.py"
@@ -316,11 +320,12 @@ def _controller_named(node: ast.AST) -> bool:
 def _is_controller(node: ast.AST, aliases: set[str]) -> bool:
     """Whether ``node`` evaluates to a Console controller, as far as the AST says.
 
-    A controller-named name or attribute, a local alias of one, or a call to
-    something named ``...controller`` (``ConsoleChatController(...)``,
-    ``runtime.ensure_chat_controller(...)``) or ``copy``/``copy.copy`` of one.
+    A controller-named name or attribute, a local alias of one, a call to
+    something whose name says controller (``ConsoleChatController(...)``,
+    ``runtime.ensure_chat_controller(...)``, ``_controller_rig(...)``),
+    ``copy``/``copy.copy`` of one, or an item of one (``rig[7]``).
     """
-    if isinstance(node, (ast.Await, ast.NamedExpr)):
+    if isinstance(node, (ast.Await, ast.NamedExpr, ast.Subscript)):
         return _is_controller(node.value, aliases)
     if isinstance(node, ast.Name) and node.id in aliases:
         return True
@@ -328,16 +333,45 @@ def _is_controller(node: ast.AST, aliases: set[str]) -> bool:
         return _controller_named(node)
     if isinstance(node, ast.Call):
         callee = _terminal_name(node.func)
-        if callee.lower().endswith("controller"):
+        if "controller" in callee.lower():
             return True
         return callee == "copy" and bool(node.args) and _is_controller(node.args[0], aliases)
     return False
 
 
+def _instance_dict_owner(node: ast.AST) -> ast.AST | None:
+    """``x`` of ``x.__dict__`` or ``vars(x)``, else ``None``."""
+    if isinstance(node, ast.Attribute) and node.attr == "__dict__":
+        return node.value
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "vars"
+        and len(node.args) == 1
+    ):
+        return node.args[0]
+    return None
+
+
+def _is_app_key(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value == "app"
+
+
 def _app_receiver(node: ast.AST) -> ast.AST | None:
-    """The receiver of ``<x>.app``, or of ``getattr``/``setattr``/... ``(<x>, "app")``."""
+    """The receiver of ``<x>.app``, of ``getattr``/``setattr``/``patch.object``/...
+    ``(<x>, "app")``, or of ``<x>.__dict__["app"]``/``vars(<x>).get("app")``."""
     if isinstance(node, ast.Attribute) and node.attr == "app":
         return node.value
+    if isinstance(node, ast.Subscript) and _is_app_key(node.slice):
+        return _instance_dict_owner(node.value)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"get", "pop", "setdefault"}
+        and node.args
+        and _is_app_key(node.args[0])
+    ):
+        return _instance_dict_owner(node.func.value)
     if not (
         isinstance(node, ast.Call)
         and len(node.args) > 1
@@ -348,7 +382,12 @@ def _app_receiver(node: ast.AST) -> ast.AST | None:
     func = node.func
     if isinstance(func, ast.Name) and func.id in {"getattr", "hasattr", "setattr", "delattr"}:
         return node.args[0]
-    if isinstance(func, ast.Attribute) and func.attr in {"setattr", "delattr", "__setattr__"}:
+    if isinstance(func, ast.Attribute) and func.attr in {
+        "setattr",
+        "delattr",
+        "__setattr__",
+        "object",  # unittest.mock's patch.object
+    }:
         return node.args[0]
     return None
 
@@ -365,10 +404,24 @@ def _scope_nodes(scope: ast.AST) -> list[ast.AST]:
 
 
 def _scope_aliases(nodes: list[ast.AST], inherited: set[str]) -> set[str]:
-    """``inherited`` plus the names this scope binds to a controller."""
+    """``inherited`` plus the names this scope binds to a controller.
+
+    A function defined here that returns or yields a controller (a fixture
+    such as ``def rig(tmp_path): return _controller_rig(tmp_path)``) counts
+    too: tests receive it under its name as a parameter.
+    """
     aliases = set(inherited)
     for _ in range(3):  # an alias of an alias, in any statement order
         for node in nodes:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if any(
+                    isinstance(inner, (ast.Return, ast.Yield))
+                    and inner.value is not None
+                    and _is_controller(inner.value, aliases)
+                    for inner in _scope_nodes(node)
+                ):
+                    aliases.add(node.name)
+                continue
             if isinstance(node, ast.Assign):
                 pairs = [(target, node.value) for target in node.targets]
             elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value:
@@ -439,6 +492,12 @@ def test_no_test_sets_or_reads_the_console_controllers_app() -> None:
         "ctrl = ConsoleChatController(store=s)\nctrl.app = fake",
         "def f(c):\n    ctrl = copy.copy(c.controller)\n    return ctrl.app",
         "ctrl = await runtime.ensure_chat_controller()\ndef g():\n    ctrl.app = x",
+        "with patch.object(controller, 'app', None):\n    pass",
+        "rig = _controller_rig(tmp_path)\nrig[7].app = x",
+        "def rig(tmp_path):\n    return _controller_rig(tmp_path)\n"
+        "def test_x(rig):\n    rig[7].app = x",
+        "controller.__dict__['app'] = x",
+        "x = vars(rig.controller).get('app')",
     ],
     ids=[
         "write",
@@ -451,6 +510,11 @@ def test_no_test_sets_or_reads_the_console_controllers_app() -> None:
         "constructed-alias",
         "copied-alias",
         "alias-in-closure",
+        "patch-object",
+        "rig-item",
+        "rig-fixture-item",
+        "instance-dict",
+        "vars-get",
     ],
 )
 def test_controller_app_scan_flags_each_shape(source: str) -> None:
@@ -467,6 +531,10 @@ def test_controller_app_scan_flags_each_shape(source: str) -> None:
         "app.unified_mcp_service = service",
         "bind_app(controller, fake)",
         "ctrl = controller.app_instance\nctrl.app = x",
+        "x = pilot.app.screen_stack[0].app",
+        "apps = make_apps()\napps[0].app = x",
+        "vars(screen)['app'] = x",
+        "with patch.object(screen, 'app', None):\n    pass",
     ],
 )
 def test_controller_app_scan_leaves_other_receivers(source: str) -> None:
