@@ -32,19 +32,33 @@ from tldw_chatbook.UI.Navigation.screen_registry import registered_screen_routes
 #: Re-declare Tab themselves (allowlisted in test_base_app_screen_tab_region.py);
 #: their own suites pin their Tab.
 _OWN_TAB_CLASS_NAMES = frozenset({"ChatScreen", "LibraryScreen"})
+#: Opt in to ``TAB_REGION`` (allowlisted there too), so Tab no longer follows
+#: the stock walk: Roleplay since frame slice B3 (TASK-33910.5).
+_OPTED_IN_CLASS_NAMES = frozenset({"PersonasScreen"})
 
 
-def _routes_by_class_path() -> dict[str, object]:
-    """``"module.Class"`` -> its first registered route, importing nothing."""
+def _routes_by_class_path(
+    class_names: frozenset[str] | None = None,
+) -> dict[str, object]:
+    """``"module.Class"`` -> its first registered route, importing nothing.
+
+    Args:
+        class_names: Only these classes; ``None`` means every class that
+            neither re-declares Tab nor opts in to ``TAB_REGION``.
+    """
     routes: dict[str, object] = {}
     for route in registered_screen_routes():
-        if route.class_name in _OWN_TAB_CLASS_NAMES:
+        if class_names is None:
+            if route.class_name in _OWN_TAB_CLASS_NAMES | _OPTED_IN_CLASS_NAMES:
+                continue
+        elif route.class_name not in class_names:
             continue
         routes.setdefault(f"{route.module_path}.{route.class_name}", route)
     return routes
 
 
 _ROUTES = _routes_by_class_path()
+_OPTED_IN_ROUTES = _routes_by_class_path(_OPTED_IN_CLASS_NAMES)
 
 
 class _Host(ConsolidatedCSSApp):
@@ -79,6 +93,18 @@ def _ident(widget) -> str | None:
     return widget.id or f"<{type(widget).__name__}>"
 
 
+async def _mounted(host, pilot, screen_class):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if isinstance(host.screen, screen_class) and host.screen.region.width > 0:
+            break
+        await pilot.pause(0.02)
+    screen = host.screen
+    assert isinstance(screen, screen_class), type(screen)
+    await pilot.pause(0.8)
+    return screen
+
+
 @pytest.mark.bootstrap_profile
 @pytest.mark.parametrize(
     "class_path", sorted(_ROUTES), ids=lambda path: path.rsplit(".", 1)[-1]
@@ -89,14 +115,7 @@ async def test_tab_from_the_first_content_control_follows_the_stock_walk(class_p
         pytest.skip(f"{class_path}: not a loadable BaseAppScreen in this environment")
     host = _Host(_build_test_app(), screen_class)
     async with host.run_test(size=(140, 42)) as pilot:
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            if isinstance(host.screen, screen_class) and host.screen.region.width > 0:
-                break
-            await pilot.pause(0.02)
-        screen = host.screen
-        assert isinstance(screen, screen_class), type(screen)
-        await pilot.pause(0.8)
+        screen = await _mounted(host, pilot, screen_class)
         # Arm-agnostic: the base arm has neither the attribute nor the actions.
         assert getattr(screen, "TAB_REGION", None) is None
         if hasattr(screen, "action_region_focus_next"):
@@ -127,3 +146,33 @@ async def test_tab_from_the_first_content_control_follows_the_stock_walk(class_p
                     )
         assert compared >= 2, compared
         assert mismatches == []
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize(
+    "class_path", sorted(_OPTED_IN_ROUTES), ids=lambda path: path.rsplit(".", 1)[-1]
+)
+async def test_an_opted_in_route_keeps_tab_inside_its_content(class_path) -> None:
+    """Roleplay frame B3: an opted-in route confines Tab and Shift+Tab to
+    ``#screen-content`` from its first content control (it left the stock-walk
+    parametrisation above; this is its own assertion)."""
+    screen_class = _OPTED_IN_ROUTES[class_path].load_screen_class()
+    assert isinstance(screen_class, type) and issubclass(screen_class, BaseAppScreen)
+    assert screen_class.TAB_REGION == "#screen-content, #screen-content *"
+    host = _Host(_build_test_app(), screen_class)
+    async with host.run_test(size=(140, 42)) as pilot:
+        screen = await _mounted(host, pilot, screen_class)
+        assert screen.check_action("region_focus_next", ()) is True
+        assert screen.check_action("region_focus_previous", ()) is True
+        for key in ("tab", "shift+tab"):
+            screen.set_focus(screen._first_focusable_in_content())
+            await pilot.pause(0.1)
+            for step in range(12):
+                await pilot.press(key)
+                await pilot.pause(0.02)
+                focused = screen.focused
+                assert focused is not None and _inside_content(focused), (
+                    key,
+                    step,
+                    _ident(focused),
+                )
