@@ -762,7 +762,11 @@ _BUDGETS: dict[str, int] = {
     # T12, `n` and `i` (their bindings and actions, `n`'s read-only guidance,
     # _create_allowed; check_action's branch names the three keys): +34
     # (17,425 -> 17,459).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17459,
+    # T13, `del` (its binding, action_roleplay_delete, _cursor_row,
+    # _begin_delete_rows generalised from _begin_delete_marked, the worker's
+    # bulk flag and one-row toast noun; _GATED_KEY_ACTIONS): +54
+    # (17,459 -> 17,513).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17513,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -824,7 +828,10 @@ _BUDGETS: dict[str, int] = {
     # T12, `n` and `i` (their key rows, KeyRow's advertised column and
     # _offered, the create slot, create_allowed, `n new book`): +53
     # (1,723 -> 1,776).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1776,
+    # T13, `del` (its key row, delete_allowed and deletable, the marks
+    # line's `del delete N marked`, F1's Now rows the footer leaves out):
+    # +33 (1,776 -> 1,809).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1809,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision
