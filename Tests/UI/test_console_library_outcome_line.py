@@ -40,6 +40,7 @@ from tldw_chatbook.Chat.chat_conversation_scope_service import (
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.library_preparation import LIBRARY_PREPARATION_EVENT_KIND
 from tldw_chatbook.Library.library_rag_state import LibraryRagResultRow
+from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -292,7 +293,7 @@ async def _retry_anyway_line(
         queries = search_automatically(h, first, second)
         fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
         if bypass:
-            service = h.controller.app.library_rag_search_service
+            service = bound_app(h.controller).library_rag_search_service
             searched = service.search
 
             async def unavailable(query, *args, **kwargs):
