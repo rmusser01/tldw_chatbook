@@ -770,7 +770,10 @@ _BUDGETS: dict[str, int] = {
     # owner decision (expand limits, never contort code), TASK-33910.5, 2026-11-26.
     # T2, the arrival id and the controls that leave (ARRIVAL_FOCUS_ID,
     # LEAVES_SCREEN_IDS, LEAVES_SCREEN_CLASSES, leaves_screen): +56 (818 -> 874).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 874,
+    # T4, the key projection's contexts and keys (FocusFacts, KeyLayout,
+    # KeyState, KeyHint, KeyRow, KEY_TABLE, focus_context, armed_keys,
+    # key_armed): +311 (874 -> 1,185).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1185,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision
