@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from threading import Condition, Lock, RLock
 
+from loguru import logger
+
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeFootprint
 
 from .activation import execution, selected_sources
@@ -293,6 +295,7 @@ class _EventCustody:
         self.targets = tuple(_TargetCustody(self, op) for op in operations)
         self._lock = Lock()
         self.host_returned = False
+        self._host_claimed = False  # the first host_done call decides
         self.failed_write = False
         self.retired = self.settling = False
         self._reconciling = self._reconcile_pending = False
@@ -302,9 +305,37 @@ class _EventCustody:
         return self.host_returned and all(target.returned for target in self.targets)
 
     def host_done(self, *, required_write_ok=True):
+        # Only the first host return carries a write outcome. A later one
+        # repeats the same handoff: a silent hook's prompt is handed off OK
+        # before the turn's commit, and that commit's failure is not this
+        # event's write, so it must not hold the turn.
         with self._lock:
-            self.host_returned = True
-            self.failed_write |= not required_write_ok
+            first = not self._host_claimed
+            self._host_claimed = True
+        if first and not required_write_ok and self.claim is None:
+            # Inside a turn the event borrows the turn's owner and claim. Mark
+            # that member never durable before the host return below lets a
+            # target finish: finished first, the owner could drain and settle
+            # the turn's claim as if the write had succeeded. Only the tool
+            # slot returns; the claim stays held until restart (owner decision
+            # 2026-11-29, TASK-33620.1.18.1.7).
+            try:
+                self.source.ordinary_tree.required_write_failed(self.owner)
+            except Exception as error:  # noqa: BLE001 - fail closed, never hang
+                # Unmarked, the owner's drain must not count as proven: the
+                # turn then never settles and disposal leaves it (TASK-40716).
+                # The host return is still published, so neither disposal nor
+                # the failed commit's own handling waits on this event.
+                self.owner.mark_cleanup_unproven()
+                logger.error(
+                    "Failed required write could not mark its turn; its cleanup "
+                    "is unproven (exception_type={})",
+                    type(error).__name__,
+                )
+        if first:
+            with self._lock:
+                self.failed_write = not required_write_ok
+                self.host_returned = True
         self.reconcile()
 
     def reconcile(self):
@@ -335,13 +366,14 @@ class _EventCustody:
 
     def _reconcile_active(self):
         with self._lock:
+            # A failed required write still returns each proven target's tool
+            # slot; the settle gate below keeps the claim and source held.
             ready = [
                 target
                 for target in self.targets
                 if target.returned
                 and target.proven
                 and self.host_returned
-                and not self.failed_write
                 and not target.releasing
             ]
             for target in ready:

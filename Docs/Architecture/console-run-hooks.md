@@ -75,6 +75,11 @@ UserPromptSubmit uses the actual submit coroutine, carrying its same handoff int
 an existing durable postcommit continuation when necessary. Failed optional audit
 publication retains that continuation for retry or conclusive discard; ordinary
 required native-write failure and unproven cleanup retain opaque protection.
+After a failed required write the event's tool slot returns while its claim and
+source stay held until restart; inside an ordinary turn the borrowed member is
+never settled durable, so disposal leaves the turn (TASK-33620.1.18.1.7). Only
+the event's first host return carries a write outcome, so a hook that printed
+nothing, whose prompt was already handed off, is not held by a later failed commit.
 No hook journal or AgentRun is created, and ephemeral/no-transcript behavior is
 unchanged. A recoverable pending publication can therefore block competing opaque
 work until retry/discard. Runtime shutdown permanently retires non-resumable host

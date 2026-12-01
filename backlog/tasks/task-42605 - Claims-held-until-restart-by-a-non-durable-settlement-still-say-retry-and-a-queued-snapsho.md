@@ -4,10 +4,11 @@ title: "Claims held until restart without an unproven owner cleanup still say re
 status: To Do
 assignee: []
 created_date: '2026-11-25 17:59'
+updated_date: '2026-11-29 18:20'
 labels:
 - follow-up
 - workspaces
-priority: medium
+priority: high
 references:
 - tldw_chatbook/Workspaces/worktree_activity.py
 - tldw_chatbook/Workspaces/change_review_ownership.py
@@ -46,3 +47,12 @@ Those claims are held until restart, yet a Send they refuse still says "Workspac
 - [ ] #4 A Send refused by a legacy hook event's claim whose required write failed (outside an ordinary tree) tells the user that a restart clears it; a test that is red on the current code pins it
 - [ ] #5 A claim whose members have not yet settled keeps the "busy; retry" message (control test)
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**2026-11-29: priority raised to high (owner decision on TASK-33620.1.18.1.7).** TASK-33620.1.18.1.7 (Option A) makes a Console runtime dispose after a failed required native commit with a run hook. The failed event's tool slot returns, while its claim stays held until restart. Its restart copy now depends on AC #2 and AC #4 here; until those land, later sends say "Workspace activity is busy; retry after it finishes." even though only a restart clears the claim.
+- Inside an ordinary turn (AC #2), the turn's member is now marked non-durable by the failed write (`OrdinaryTurn.required_write_failed`, `_Member.write_failed` in `Agents/ordinary_tree.py`), not only by a failed run-row check or a missing terminal. AC #2's restart copy must cover that member too. The turn's owner drains proven, so `restart_refusal`'s unproven-owner check does not see it.
+- Outside an ordinary turn (AC #4, case (d)), the event's tool operation now finishes, but its owner's root never finishes and its OPAQUE claim never settles.
+- Pinned today by `Tests/Chat/test_native_legacy_hook_handoff.py`: `test_failed_required_native_commit_never_settles_hook_as_empty_obligation` (a later Send gets the busy copy) and `test_failed_write_event_outside_a_turn_disposes_with_its_claim_retained`.
+<!-- SECTION:NOTES:END -->
