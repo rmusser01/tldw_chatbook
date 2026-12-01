@@ -8,6 +8,7 @@ escaping of untrusted text -- is a plain function of plain values.
 from __future__ import annotations
 
 import ast
+import inspect
 import itertools
 from pathlib import Path
 from types import SimpleNamespace
@@ -418,3 +419,58 @@ def test_degrade_order_is_pinned_at_each_step_boundary():
     # Below the last step's need nothing shortens further.
     assert painted(needed[-1] - 10) == forms[-1]
     assert fs.LAST_DEGRADE_STEP == len(forms) - 1
+
+
+# ---- Frame slice B3: arrival and the controls that leave (spec 4.3, I2) ----
+
+#: Every control on today's layout whose Enter leaves Roleplay (spec I2,
+#: ruling R13), with the module that builds it: a rename there turns this red.
+LEAVING_IDS = {
+    "personas-start-chat": "Widgets/Persona_Widgets/personas_inspector_pane.py",
+    "personas-attach-to-console": "Widgets/Persona_Widgets/personas_inspector_pane.py",
+    "personas-conversation-resume": "UI/Screens/personas_screen.py",
+    "personas-conversation-continue-console": "UI/Screens/personas_screen.py",
+    "personas-conversation-back-source": "UI/Screens/personas_screen.py",
+    "personas-conversation-open-library": "UI/Screens/personas_screen.py",
+    "personas-header-blocked": "UI/Screens/personas_screen.py",
+    "personas-preview-configure": "Widgets/Persona_Widgets/personas_preview_pane.py",
+    "personas-preview-open-console": "Widgets/Persona_Widgets/personas_preview_pane.py",
+}
+#: The character Voice & Speech actions that leave carry a class and no id.
+LEAVING_CLASSES = {
+    "personas-character-tts-create",
+    "personas-character-tts-preview",
+    "personas-character-tts-dependency-primary",
+    "personas-character-tts-dependency-advisory",
+}
+TTS_WIDGET = "Widgets/Persona_Widgets/personas_character_tts_widget.py"
+
+
+def test_leaves_screen_ids_names_every_control_that_leaves():
+    assert fs.LEAVES_SCREEN_IDS == frozenset(LEAVING_IDS)
+    assert fs.LEAVES_SCREEN_CLASSES == frozenset(LEAVING_CLASSES)
+    package = ROOT / "tldw_chatbook"
+    for widget_id, module in LEAVING_IDS.items():
+        assert f'"{widget_id}"' in (package / module).read_text(encoding="utf-8"), (
+            widget_id
+        )
+    tts = (package / TTS_WIDGET).read_text(encoding="utf-8")
+    for name in LEAVING_CLASSES:
+        assert name in tts, name
+    for widget_id in LEAVING_IDS:
+        assert fs.leaves_screen(widget_id)
+    for name in LEAVING_CLASSES:
+        assert fs.leaves_screen(None, {"console-action-subdued", name})
+    assert not fs.leaves_screen(fs.ARRIVAL_FOCUS_ID, {"personas-mode-chip"})
+    assert not fs.leaves_screen(None)
+
+
+def test_arrival_target_and_auto_focus_name_the_same_widget():
+    """R2 probe P-A: first paint (``AUTO_FOCUS``) and the Tab-from-nothing
+    hook land on the same widget, the items list (spec 4.3)."""
+    from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+
+    assert PersonasScreen.AUTO_FOCUS == f"#{fs.ARRIVAL_FOCUS_ID}"
+    assert fs.ARRIVAL_FOCUS_ID == "personas-library-rows"
+    hook = inspect.getsource(PersonasScreen.arrival_focus_target)
+    assert "frame_state.ARRIVAL_FOCUS_ID" in hook
