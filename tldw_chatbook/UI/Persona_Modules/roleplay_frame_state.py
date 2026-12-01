@@ -472,15 +472,16 @@ def sort_tooltip(sort_key: str) -> str:
 
 
 def search_placeholder(mode: str, *, short: bool) -> str:
-    """The search box's placeholder: ``Search characters…`` or ``Search…``.
+    """The search box's placeholder: ``Search characters… /`` or ``Search… /``.
 
-    No ``/`` hint until frame slice B3 binds the key (owner decision D4).
+    The ``/`` names the key that focuses the box (spec 1.5.1); owner
+    decision D4 kept it off until frame slice B3 bound the key.
     """
     ellipsis = resolve_glyph(_ELLIPSIS)
     kind = KIND_FOR_MODE.get(mode)
     if short or kind is None:
-        return f"Search{ellipsis}"
-    return f"Search {ITEM_KINDS[kind][1]}{ellipsis}"
+        return f"Search{ellipsis} /"
+    return f"Search {ITEM_KINDS[kind][1]}{ellipsis} /"
 
 
 def import_label(*, short: bool = False) -> str:
@@ -913,7 +914,8 @@ class KeyRow:
             check_action) or ``list`` (bound on the items list itself).
         actions: The binding actions that carry it.
         footer: Its place in the footer line (spec 4.8 item 2: ``verb``,
-            ``kind``, ``list``, then ``pane``), or ``""`` for F1 only.
+            ``find``, ``kind``, ``list``, then ``pane``), or ``""`` for F1
+            only.
         after_esc: How a text field's ``after esc:`` chip names it where
             Escape lands on a control that arms it; ``""`` leaves it out.
         help: Its F1 rows as ``(keys, what)``; empty: ``(chip, label)``.
@@ -928,16 +930,17 @@ class KeyRow:
     group: Literal["now", "find"] = "now"
     owner: Literal["screen", "list"] = "screen"
     actions: tuple[str, ...] = ()
-    footer: Literal["", "verb", "kind", "list", "pane"] = ""
+    footer: Literal["", "verb", "find", "kind", "list", "pane"] = ""
     after_esc: str = ""
     help: tuple[tuple[str, str], ...] = ()
 
 
 _ANYWHERE: frozenset[FocusContext] = frozenset(FOCUS_CONTEXTS)
 _LIST: frozenset[FocusContext] = frozenset({"LIST"})
-#: The kind keys act on the navigation surfaces and the three lists (spec
-#: 4.6; R7: the entries and conversations lists arm the kind keys and ``/``
-#: only), never on a button, a text field or a form control (spec 4.12, G7a).
+#: The kind keys and ``/`` act on the navigation surfaces and the three lists
+#: (spec 4.6; R7: the entries and conversations lists arm the kind keys and
+#: ``/`` only), never on a button, a text field or a form control (spec 4.12,
+#: G7a).
 _KIND_CONTEXTS: frozenset[FocusContext] = frozenset({"NAV", "LIST", "ENTRIES", "WLIST"})
 
 #: Every key B3's projection knows, in the order F1 and the guide list them.
@@ -990,6 +993,17 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         owner="list",
         actions=("toggle_highlighted",),
         footer="verb",
+    ),
+    KeyRow(
+        "/",
+        ("slash",),
+        "/",
+        "search",
+        _KIND_CONTEXTS,
+        group="find",
+        actions=("roleplay_search",),
+        footer="find",
+        help=(("/", "search this kind"),),
     ),
     KeyRow(
         "ctrl+f",
@@ -1377,7 +1391,8 @@ def footer_context(
     Built from the key table, the Escape rung and Enter's verb, so it names
     only keys that act here, Escape by the rung that will run. The order is
     spec 4.8 item 2's: a state chip, a chip that resolves it, Enter, Escape,
-    the context's own verbs, the kind keys, the list verbs, F6. While typing
+    the context's own verbs, find (``/``), the kind keys, the list verbs,
+    F6. While typing
     only non-printable keys show (item 3); with rows marked the marks line
     (L4) leads with what clears them. ``ctrl+s save`` shows where Ctrl+S
     presses a Save (``editor_save``; O1), and a stray press's state chip
@@ -1399,7 +1414,7 @@ def footer_context(
     saves = editor_save(focus, state).button_id is not None
     save = ShortcutAction("ctrl+s", "save") if saves else None
     slots: dict[str, list[ShortcutAction]] = {
-        slot: [] for slot in ("verb", "kind", "list", "pane")
+        slot: [] for slot in ("verb", "find", "kind", "list", "pane")
     }
     for row in KEY_TABLE:
         chip = _row_chip(row, state) if ctx in row.contexts else None
@@ -1417,8 +1432,8 @@ def footer_context(
         mark = _row_chip(_ROWS["m"], state)
         chips = [marked, mark, esc, enter_chip, *slots["kind"], *slots["pane"]]
     else:
-        chips = [save, enter_chip, esc, *slots["verb"], *slots["kind"]]
-        chips += [*slots["list"], *slots["pane"]]
+        chips = [save, enter_chip, esc, *slots["verb"], *slots["find"]]
+        chips += [*slots["kind"], *slots["list"], *slots["pane"]]
     if state.stray_chip:
         chips.insert(0, ShortcutAction("", state.stray_chip))
     return ShortcutContext(
