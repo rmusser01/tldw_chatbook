@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-09-12
+- Amended: 2026-11-26 — the letters act only from rail, list, grip and view-strip focus (Roleplay frame slice B3, TASK-33910.5, spec G7a; the mode-strip exception: owner decision O2; decision 2)
 - Amends: ADR-299 (TUI keybinding and footer-hint conventions), narrowing the
   task-32458 refinement's destination-local carve-out
 - Task: task-32500
@@ -36,10 +37,17 @@ the nav layer the one global layer a screen may still borrow.
    (htop-style printable keys): `c` Characters, `p` Personas, `d` Dictionaries,
    `l` Lore, zipped positionally against `MODE_CHIP_ORDER` via a new
    `MODE_HOTKEYS` tuple so the two can never desync. `[` / `]` cycling stays.
-   Printable keys are consumed first by focused text inputs, so the letters
-   only act from list/button focus. The one known shadow: the persona-buddy
-   overlay binds `c` (collapse) while the buddy itself holds DOM focus — a
-   narrow, pre-existing exception documented at the binding site.
+   The letters act only from rail, list, grip and view-strip focus: on
+   today's layout the items, entries and conversations lists, the rail
+   handles (the grips), and the mode strip's chips, the one Button
+   exception until the strip is removed (frame slice B6; owner decision
+   O2, 2026-11-26). They never act from buttons, text fields, form
+   controls or reading bodies; `check_action` enforces it (amended
+   2026-11-26, TASK-33910.5; before, they acted from any list or button
+   focus, and printable keys reached a focused text input first). The one
+   known shadow: the persona-buddy overlay binds `c` (collapse) while the
+   buddy itself holds DOM focus — a narrow, pre-existing exception
+   documented at the binding site.
 3. **Guard test.** A test introspects every `BaseAppScreen` subclass's BINDINGS
    and fails if any binds a shell destination hotkey, so the next shadowing
    regression fails CI instead of shipping another lying label.
