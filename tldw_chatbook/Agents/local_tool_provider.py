@@ -794,6 +794,7 @@ class LocalToolProvider:
         watchlists_service: WatchlistsToolService | None = None,
         watchlists_command_service: WatchlistsCommandService | None = None,
         character_service: CharacterToolService | None = None,
+        kanban_service: Any = None,
         no_callback_refusal: str | None = None,
         allow_write: bool = True,
         root_guard: Callable[[], bool] | None = None,
@@ -859,6 +860,7 @@ class LocalToolProvider:
                 watchlists_service=watchlists_service,
                 watchlists_command_service=watchlists_command_service,
                 character_service=character_service,
+                kanban_service=kanban_service,
             )
         elif not self._admitted_roots:
             selected_specs = [
@@ -872,6 +874,7 @@ class LocalToolProvider:
                     watchlists_service=watchlists_service,
                     watchlists_command_service=watchlists_command_service,
                     character_service=character_service,
+                    kanban_service=kanban_service,
                 )
                 if spec.name not in _PATH_AUTHORITY_LOCAL_NAMES
             ]
@@ -907,6 +910,7 @@ class LocalToolProvider:
                         watchlists_service=watchlists_service,
                         watchlists_command_service=watchlists_command_service,
                         character_service=character_service,
+                        kanban_service=kanban_service,
                     )
                 except Exception:  # noqa: BLE001 - a raced root is revoked
                     continue
@@ -939,6 +943,7 @@ class LocalToolProvider:
                         watchlists_service=watchlists_service,
                         watchlists_command_service=watchlists_command_service,
                         character_service=character_service,
+                        kanban_service=kanban_service,
                     )
                     if spec.name not in _PATH_AUTHORITY_LOCAL_NAMES
                 ]
@@ -4115,6 +4120,7 @@ def _default_specs(
     watchlists_service: WatchlistsToolService | None = None,
     watchlists_command_service: WatchlistsCommandService | None = None,
     character_service: CharacterToolService | None = None,
+    kanban_service: Any = None,
 ) -> list[LocalToolSpec]:
     from .run_context import (
         current_planning_preparation,
@@ -5155,6 +5161,18 @@ def _default_specs(
         # (default ON, spec §3.3 -- deliberate exception like ask_user's,
         # since every save still asks via the mutates floor regardless).
         specs.extend(_character_specs(character_service))
+    if kanban_service is not None:
+        from .kanban_tool_specs import (
+            KANBAN_TOOLS_DEFAULT_ENABLED,
+            KANBAN_TOOLS_GATE_KEY,
+            kanban_specs,
+        )
+
+        if coerce_bool_setting(
+            get_cli_setting("tools", KANBAN_TOOLS_GATE_KEY, KANBAN_TOOLS_DEFAULT_ENABLED),
+            KANBAN_TOOLS_DEFAULT_ENABLED,
+        ):
+            specs.extend(kanban_specs(kanban_service))
     return specs
 
 
