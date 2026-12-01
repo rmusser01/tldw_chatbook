@@ -860,8 +860,14 @@ from tldw_chatbook.Widgets.Console.console_session_switcher_modal import Console
 assert type(ConsoleSessionSwitcherModal()) is sys.modules[names[10]].ConsoleSessionSwitcherModal
 assert choice is sys.modules[names[10]].ConsoleSwitcherChoice
 
+picker_services = SimpleNamespace(
+    storage=SimpleNamespace(media=None, chachanotes=None),
+    media=SimpleNamespace(scope=None),
+    notes=SimpleNamespace(scope=None),
+)
 listers = retrieval.ConsoleRetrievalController._console_scope_picker_listers(
-    SimpleNamespace(app_instance=SimpleNamespace(notes_user_id="first-use")))
+    SimpleNamespace(app_instance=SimpleNamespace(
+        notes_user_id="first-use", services=picker_services)))
 from tldw_chatbook.Chat import scope_picker_listers
 assert listers[0].__class__ is scope_picker_listers._MediaSourceLister
 assert listers[1].__class__ is scope_picker_listers._NotesSourceLister

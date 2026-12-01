@@ -149,7 +149,7 @@ def _identities(children):
     }
 
 
-@pytest.mark.parametrize("version", [86, 87])
+@pytest.mark.parametrize("version", [86, 87, 90])
 def test_child_link_manifest_uses_exact_native_absence(tmp_path, monkeypatch, version):
     seeded = _install_child_seed(monkeypatch, version=version)
     with captured_operation(tmp_path, monkeypatch) as captured:
@@ -161,7 +161,7 @@ def test_child_link_manifest_uses_exact_native_absence(tmp_path, monkeypatch, ve
                 (row.purpose, row.family, row.table): row for row in manifest.tables
             }
             assert tables["canonical", "chat", _TABLE].columns == _COLUMNS
-            assert (("legacy", "chat", _TABLE) in tables) is (version == 87)
+            assert (("legacy", "chat", _TABLE) in tables) is (version >= 87)
             assert tables["canonical", "chat", _TABLE].handler == "T"
             mixins = (
                 "console_prompt_mixin_attempt_items",
@@ -867,6 +867,7 @@ def test_native_child_order_collision_is_preserved_or_blocked(tied, collision, c
         (87, "attempts", False),
         (87, "attempt_items", False),
         (87, "revisions", False),
+        (90, "revisions", False),
         (87, "attempt_items", True),
     ),
 )

@@ -61,7 +61,10 @@ def _counts() -> dict[str, int]:
     needs = [
         name
         for name in jobs["derived-artifacts"]["needs"]
-        if name not in {"preflight", "dev-light", "release-qualification", "ui-fast-lane-hybrid"}
+        if name not in {
+            "preflight", "dev-light", "release-qualification",
+            "ui-fast-lane-hybrid", "ui-fast-lane-pr-3345",
+        }
     ]
     if "preflight" in jobs:
         assert all(jobs[name].get("needs") == ["preflight"] for name in needs)

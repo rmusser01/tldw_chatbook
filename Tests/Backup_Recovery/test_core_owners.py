@@ -162,6 +162,7 @@ def test_schema_policy_matches_installed_store(core_store):
             CHACHANOTES_REGIONS_V83_TO_V84_SQL,
             CHACHANOTES_RULES_V80_TO_V81_SQL,
             CHACHANOTES_SARGABLE_V78_TO_V79_SQL,
+            CHACHANOTES_V86_SCHEMAS,
             CHACHANOTES_V87_SCHEMAS,
             CHACHANOTES_V88_SCHEMAS,
             CHACHANOTES_V89_SCHEMAS,

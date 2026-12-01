@@ -2128,11 +2128,16 @@ async def test_the_next_message_rechecks_the_fallbacks_link(
     offered. The message is then planned from the saved branch, as in a chat
     without AGENTS.md, ending with its own project rows (ADR-337 amendment
     2026-11-30, owner decision 5; before it, refused)."""
+    from Tests.Chat.conftest import console_test_database_owners
     from Tests.Chat.test_console_project_instruction_traces import _project_console
     from tldw_chatbook.Chat.console_trace_models import TraceCallState
     from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
 
-    async with _project_console(tmp_path, monkeypatch) as app:
+    async with (
+        _project_console(tmp_path, monkeypatch, retire_agent_runs=True) as app,
+        console_test_database_owners() as own_database,
+    ):
+        own_database(app.db, app.controller)
         calls, _result, turn_id, _lineage = await _fallback_run(
             app, monkeypatch, "tool_then_credit"
         )

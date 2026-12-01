@@ -1134,7 +1134,7 @@ jobs:
     # and on the nightly, ui-fast-lane-hybrid runs the census instead and this
     # job is skipped; unset, this job runs as above.
     name: UI Fast Lane
-    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && !(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))
+    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && !(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && !(github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
@@ -1213,7 +1213,7 @@ jobs:
     # the recorded stream seconds, and a stream holds at most about 32 recorded
     # stream-minutes. About 160 runner-minutes a run, 7 jobs, 7 runners at peak.
     name: UI Fast Lane (hybrid)
-    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && (vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))
+    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && (vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && !(github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
@@ -1273,6 +1273,51 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
           path: ${{ runner.temp }}/ui-stream-*.xml
+
+  ui-fast-lane-pr-3345:
+    needs: [preflight]
+    # Preserve the existing job and case limits for this integration PR.
+    name: UI Fast Lane
+    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 21
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # In job 142074289669, setup used half the UI budget after a cache egress error.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Same line as pr-fast-lane, on purpose: the census is verified against
+      # this dependency set. Adding a package here can only be done by
+      # re-verifying the census under it.
+      - name: Install fast-lane dependencies
+        run: python -m pip install -e . pytest pytest-asyncio pytest-timeout packaging aiohttp-jinja2
+
+      - name: Run the gated Tests/UI slice
+        run: |
+          # Census order is the run order inside a shard; the checker deals the
+          # shards by recorded duration (TASK-43400) and says why the census may
+          # not silently shrink. Written to a file first so a failing checker
+          # fails the step (bash -e) instead of yielding an empty list.
+          python scripts/check_ui_pr_gate_census.py --shard \
+            "${{ strategy.job-index }}" "${{ strategy.job-total }}" \
+            > "$RUNNER_TEMP/ui-shard.txt"
+          mapfile -t SHARD < "$RUNNER_TEMP/ui-shard.txt"
+          # An empty shard would make bare `pytest` collect the whole tree.
+          test "${#SHARD[@]}" -gt 0
+          echo "Gating shard $(( ${{ strategy.job-index }} + 1 ))/${{ strategy.job-total }}: ${#SHARD[@]} Tests/UI entries."
+          pytest "${SHARD[@]}" \
+            --timeout=180 \
+            --durations=0 --durations-min=0 \
+            --tb=short
 
   plugins-recovery-ui:
     needs: [preflight]
@@ -1410,6 +1455,7 @@ jobs:
     timeout-minutes: 35
     strategy:
       fail-fast: false
+      max-parallel: ${{ (github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345') && 4 || 5 }}
       matrix:
         profile: [sandboxed, restore, traced, admission-sensitive, admission-sensitive 2]
 
@@ -2611,7 +2657,7 @@ jobs:
     # required status checks. Renaming it silently detaches the gate, so keep it
     # stable.
     name: Derived artifacts reproduce from their sources
-    needs: [preflight, dev-light, release-qualification, pr-fast-lane, pr-fast-lane-admission, pr-fast-lane-admission-2, pr-fast-lane-admission-3, pr-fast-lane-admission-4, ui-fast-lane, ui-fast-lane-hybrid, plugins-recovery-ui, console-p0-gate, dreams-boundary, dreams-tracking, architecture-guards, pr-fast-lane-arch, recovered-suites]
+    needs: [preflight, dev-light, release-qualification, pr-fast-lane, pr-fast-lane-admission, pr-fast-lane-admission-2, pr-fast-lane-admission-3, pr-fast-lane-admission-4, ui-fast-lane, ui-fast-lane-hybrid, ui-fast-lane-pr-3345, plugins-recovery-ui, console-p0-gate, dreams-boundary, dreams-tracking, architecture-guards, pr-fast-lane-arch, recovered-suites]
     if: ${{ always() }}
     # Keep the immutable Python build available as ubuntu-latest advances.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_CONTROL_RUNNER || 'ubuntu-latest' }}
@@ -2706,7 +2752,7 @@ jobs:
       # avoid. TASK-43230: its condition is the UI lane's own `if`, so a light
       # dev PR with `ui` must pass the lane and one without may skip it.
       - name: Require successful UI fast lane
-        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && !(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))) && needs.ui-fast-lane.result != 'success' }}
+        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && !(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && !(github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')) && needs.ui-fast-lane.result != 'success' }}
         run: |
           echo "UI Fast Lane result: ${{ needs.ui-fast-lane.result }}"
           echo "::error::The required UI fast lane did not succeed."
@@ -2716,10 +2762,17 @@ jobs:
       # lane's does: a red, cancelled or skipped leg (any stream or the serial
       # shard) fails the required check whenever the hybrid lane should run.
       - name: Require successful UI fast lane (hybrid)
-        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && (vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))) && needs.ui-fast-lane-hybrid.result != 'success' }}
+        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && (vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && !(github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')) && needs.ui-fast-lane-hybrid.result != 'success' }}
         run: |
           echo "UI Fast Lane (hybrid) result: ${{ needs.ui-fast-lane-hybrid.result }}"
           echo "::error::The required UI fast lane (hybrid) did not succeed."
+          exit 1
+
+      - name: Require successful UI fast lane (PR 3345)
+        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')) && needs.ui-fast-lane-pr-3345.result != 'success' }}
+        run: |
+          echo "UI Fast Lane result: ${{ needs.ui-fast-lane-pr-3345.result }}"
+          echo "::error::The required UI fast lane did not succeed."
           exit 1
 
       - name: Require successful managed plugin recovery UI

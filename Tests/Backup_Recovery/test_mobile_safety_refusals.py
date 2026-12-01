@@ -270,6 +270,25 @@ def test_local_member_and_covering_root_refusals(tmp_path, monkeypatch, fault):
     assert not case.session._active
 
 
+def _prepared_source_options(tmp_path, current, budget):
+    """Supply the complete tuple without taking the source-verification branch."""
+    from tldw_chatbook.Backup_Recovery.archive_reader import acquire
+    from tldw_chatbook.Backup_Recovery.limits import ArchiveLimits
+
+    archive = acquire(
+        tmp_path / "replacement.zip",
+        tmp_path / "source-input",
+        ArchiveLimits(),
+        None,
+        Event(),
+    )
+    return {
+        "_source_archive": archive,
+        "_source_read_budget": budget,
+        "_source_journal": journal.Journal(current.root.parent, "refusal-source"),
+    }
+
+
 def test_native_nonpackage_outside_original_profile_still_refuses(
     tmp_path, monkeypatch
 ):
@@ -285,10 +304,9 @@ def test_native_nonpackage_outside_original_profile_still_refuses(
         monkeypatch.setattr(storage, "_contains_owned_path", lambda *a, **k: False)
         monkeypatch.setattr(preservation, "_mobile_safety_members", unexpected)
         budget = _TraceReadBudget()
+        source_options = _prepared_source_options(tmp_path, current, budget)
         with pytest.raises(ValueError, match="rollback_source_binding_unverified"):
-            replacement._checked_originals(
-                plan, current, session, _source_read_budget=budget
-            )
+            replacement._checked_originals(plan, current, session, **source_options)
         assert budget._remaining == 16 * 1024**2
 
 
@@ -416,10 +434,9 @@ def test_native_prepared_descriptor_tamper_refuses_before_alternative(
         descriptor.write_bytes(retained.read_bytes() + b" ")
         monkeypatch.setattr(preservation, "_mobile_safety_members", unexpected)
         budget = _TraceReadBudget()
+        source_options = _prepared_source_options(tmp_path, current, budget)
         with pytest.raises(ValueError, match="candidate_receipt_changed"):
-            replacement._checked_originals(
-                plan, current, session, _source_read_budget=budget
-            )
+            replacement._checked_originals(plan, current, session, **source_options)
         assert descriptor.read_bytes() == retained.read_bytes() + b" "
         assert budget._remaining == 16 * 1024**2
 

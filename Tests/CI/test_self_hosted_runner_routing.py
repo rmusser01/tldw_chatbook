@@ -14,6 +14,7 @@ TEST_JOBS = (
     "pr-fast-lane-admission-3",
     "pr-fast-lane-admission-4",
     "ui-fast-lane",
+    "ui-fast-lane-pr-3345",
     "console-p0-gate",
     "dreams-boundary",
     "dreams-tracking",
@@ -99,6 +100,12 @@ def test_p0_profiles_each_run_once_without_fail_fast(workflows):
     p0 = jobs["console-p0-gate"]
     assert p0["strategy"] == {
         "fail-fast": False,
+        "max-parallel": (
+            "${{ (github.repository == 'rmusser01/tldw_chatbook' && "
+            "github.event_name == 'pull_request' && "
+            "github.event.pull_request.base.ref == 'dev' && "
+            "github.event.pull_request.number == '3345') && 4 || 5 }}"
+        ),
         # TASK-42533: the admission-sensitive step's tail is a fourth profile.
         "matrix": {
             "profile": [

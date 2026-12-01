@@ -28,13 +28,19 @@ UI_LANE = "(needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui
 
 #: TASK-43400: the hybrid mode (variable or nightly) picks one of the two UI jobs.
 HYBRID = "(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))"
-SERIAL_UI_LANE = f"{UI_LANE} && !{HYBRID}"
-HYBRID_UI_LANE = f"{UI_LANE} && {HYBRID}"
+PR_3345 = "(github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')"
+SERIAL_UI_LANE = f"{UI_LANE} && !{HYBRID} && !{PR_3345}"
+HYBRID_UI_LANE = f"{UI_LANE} && {HYBRID} && !{PR_3345}"
+PR_3345_UI_LANE = "(needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true')" + f" && {PR_3345}"
 
 
 def _lane_condition(lane: str) -> str:
     """The `if` a PR lane runs under, which its verdict step repeats."""
-    return {"ui-fast-lane": SERIAL_UI_LANE, "ui-fast-lane-hybrid": HYBRID_UI_LANE}.get(lane, LANES)
+    return {
+        "ui-fast-lane": SERIAL_UI_LANE,
+        "ui-fast-lane-hybrid": HYBRID_UI_LANE,
+        "ui-fast-lane-pr-3345": PR_3345_UI_LANE,
+    }.get(lane, LANES)
 CHECKERS = (
     "tldw_chatbook/css/check_bundle_sync.py",
     "scripts/check_canvas_mermaid_assets.py",
@@ -75,6 +81,7 @@ VERDICTS = {
     "pr-fast-lane-admission-4": "Require successful PR fast lane (admission-sensitive 4)",
     "ui-fast-lane": "Require successful UI fast lane",
     "ui-fast-lane-hybrid": "Require successful UI fast lane (hybrid)",
+    "ui-fast-lane-pr-3345": "Require successful UI fast lane (PR 3345)",
     "plugins-recovery-ui": "Require successful managed plugin recovery UI",
     "console-p0-gate": "Require successful Console P0 regression gate",
     "dreams-boundary": "Require successful Dreams and Guardian boundary contracts",
@@ -130,6 +137,7 @@ def test_workflow_has_one_fast_prerequisite_and_one_required_aggregator():
         # TASK-43400 (owner decision 2026-11-30): the hybrid UI lane, run instead
         # of ui-fast-lane when UI_LANE_MODE=hybrid and on the nightly.
         "ui-fast-lane-hybrid",
+        "ui-fast-lane-pr-3345",
         "plugins-recovery-ui",
         # TASK-33621.27: the Console review's P0 regression tests, moved out
         # of pr-fast-lane when they took it to 33m41s of its 35-min cap.
@@ -253,6 +261,44 @@ def test_ui_fast_lane_runs_the_census_in_serial_round_robin_shards():
     assert 'pytest "${SHARD[@]}"' in run
     assert "-n auto" not in run and "--dist" not in run
     assert "-p no:randomly" not in run  # not installed; order is collection order
+
+
+def test_pr_3345_keeps_its_published_ui_budget():
+    jobs = _workflow()["jobs"]
+    job = jobs["ui-fast-lane-pr-3345"]
+    assert job["needs"] == ["preflight"]
+    assert job["runs-on"] == jobs["ui-fast-lane"]["runs-on"]
+    assert job["timeout-minutes"] == 20
+    assert job["strategy"] == {
+        "fail-fast": False,
+        "max-parallel": 21,
+        "matrix": {"shard": list(range(1, 43))},
+    }
+    assert not job.get("continue-on-error", False)
+    steps = job["steps"]
+    setup = next(step for step in steps if step.get("uses") == "actions/setup-python@v5")
+    assert setup["with"] == {"python-version": "3.12"}
+    for name in ("Install fast-lane dependencies", "Run the gated Tests/UI slice"):
+        step = next(step for step in steps if step.get("name") == name)
+        ordinary = next(
+            step for step in jobs["ui-fast-lane"]["steps"] if step.get("name") == name
+        )
+        assert step == ordinary
+        assert not step.get("continue-on-error", False)
+    run = next(step["run"] for step in steps if step.get("name") == "Run the gated Tests/UI slice")
+    assert "--timeout=180" in run
+    context = {
+        "github.repository": "rmusser01/tldw_chatbook",
+        "github.event_name": "pull_request",
+        "github.event.pull_request.base.ref": "dev",
+        "github.event.pull_request.number": 3345,
+        "needs.preflight.outputs.full": "true",
+    }
+    for mode in ("", "hybrid"):
+        context["vars.UI_LANE_MODE"] = mode
+        assert _evaluate(job["if"], context)
+        assert not _evaluate(jobs["ui-fast-lane"]["if"], context)
+        assert not _evaluate(jobs["ui-fast-lane-hybrid"]["if"], context)
 
 
 def _ui_lane_shard_count() -> int:
@@ -484,13 +530,21 @@ def test_branch_dispatch_without_pr_runs_the_gate():
     workflow = _workflow()
     for job_name in VERDICTS:
         assert workflow["jobs"][job_name]["if"] == _lane_condition(job_name)
-    for step_name in VERDICTS.values():
+    for lane, step_name in VERDICTS.items():
         step = next(
             step
             for step in workflow["jobs"]["derived-artifacts"]["steps"]
             if step.get("name") == step_name
         )
-        assert "github.ref != 'refs/heads/dev'" in step["if"]
+        if lane == "ui-fast-lane-pr-3345":
+            assert not _evaluate(step["if"], {
+                "github.event_name": "workflow_dispatch",
+                "github.ref": "refs/heads/integration",
+                "needs.preflight.outputs.full": "true",
+                f"needs.{lane}.result": "skipped",
+            })
+        else:
+            assert "github.ref != 'refs/heads/dev'" in step["if"]
 
 
 def _evaluate(expression: str, context: dict) -> object:
@@ -611,13 +665,20 @@ _TIERS = {
     "main PR, or ci:full": (
         {"github.event_name": "pull_request", "github.ref": "refs/pull/1/merge"},
         {"full": "true", "light": "false", "ui": "false"},
-        set(VERDICTS) - {"ui-fast-lane-hybrid"},
+        set(VERDICTS) - {"ui-fast-lane-hybrid", "ui-fast-lane-pr-3345"},
     ),
     "main PR, UI_LANE_MODE=hybrid": (
         {"github.event_name": "pull_request", "github.ref": "refs/pull/1/merge",
          "vars.UI_LANE_MODE": "hybrid"},
         {"full": "true", "light": "false", "ui": "false"},
-        set(VERDICTS) - {"ui-fast-lane"},
+        set(VERDICTS) - {"ui-fast-lane", "ui-fast-lane-pr-3345"},
+    ),
+    "PR 3345, even if hybrid is enabled": (
+        {"github.repository": "rmusser01/tldw_chatbook", "github.event_name": "pull_request",
+         "github.event.pull_request.number": 3345, "github.event.pull_request.base.ref": "dev",
+         "vars.UI_LANE_MODE": "hybrid"},
+        {"full": "true", "light": "false", "ui": "false"},
+        set(VERDICTS) - {"ui-fast-lane", "ui-fast-lane-hybrid"},
     ),
     "push to dev": (
         {"github.event_name": "push", "github.ref": "refs/heads/dev"},
@@ -628,7 +689,7 @@ _TIERS = {
         {"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/dev",
          "inputs.nightly": True, "inputs.release": False, "inputs.pr": ""},
         {"full": "true", "light": "true", "ui": "false"},
-        {"dev-light", *VERDICTS} - {"ui-fast-lane"},  # hybrid, whatever the variable
+        {"dev-light", *VERDICTS} - {"ui-fast-lane", "ui-fast-lane-pr-3345"},  # hybrid, whatever the variable
     ),
     "queue kick on dev": (
         {"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/dev",
@@ -660,7 +721,7 @@ def test_each_verdict_accepts_a_skip_only_when_its_tier_skips_the_lane(tier):
             assert fails is (runs and result != "success"), (tier, lane, result)
     assert ran == running
     # TASK-43400: one UI mode per run, never both and never neither when it should run.
-    assert not {"ui-fast-lane", "ui-fast-lane-hybrid"} <= ran
+    assert len({"ui-fast-lane", "ui-fast-lane-hybrid", "ui-fast-lane-pr-3345"} & ran) <= 1
 
 
 def test_the_expression_reader_follows_github_semantics():

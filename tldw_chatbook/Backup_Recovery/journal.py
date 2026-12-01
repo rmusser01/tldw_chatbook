@@ -257,6 +257,13 @@ class _ArtifactObservationLimits:
     maximum_depth: int
     maximum_component_length: int
 
+    @property
+    def file_read_size(self) -> int:
+        """Use smaller transient chunks for an already bounded single entry."""
+        if self.entry_count == 1:
+            return 4096
+        return 64 * 1024
+
     def __post_init__(self):
         if (
             any(
@@ -339,6 +346,7 @@ def observe_artifact(
         or not hasattr(os, "readv")
     ):
         raise ValueError("artifact_read_buffer_invalid")
+    file_read_size = _limits.file_read_size if _limits is not None else 64 * 1024
     count, total = 0, 0
     observed = {}
     # Each complete name census has its own bounded counters. They describe
@@ -437,7 +445,7 @@ def observe_artifact(
             size = 0
             while True:
                 if _read_buffer is None:
-                    chunk = os.read(fd, 64 * 1024)
+                    chunk = os.read(fd, file_read_size)
                 else:
                     chunk_size = os.readv(fd, _read_buffer[2])
                     if chunk_size < min(65536, before.st_size - size):

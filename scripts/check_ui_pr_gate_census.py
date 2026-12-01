@@ -1628,6 +1628,11 @@ MINIMUM_FILES = 3107
 MINIMUM_FILES = 3275
 # Keep the 3,275 prior positions and all ten incoming Notes selectors.
 MINIMUM_FILES = 3285
+# Current dev adds 42 entries and replaces four send-draft nodes with its whole file.
+MINIMUM_FILES = 3323
+# Retain all 3,323 positions and append the 64 incoming dev media selectors.
+MINIMUM_FILES = 3387
+
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

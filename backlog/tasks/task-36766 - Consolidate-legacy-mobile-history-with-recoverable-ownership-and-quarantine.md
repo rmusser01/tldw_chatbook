@@ -17,7 +17,7 @@ documentation:
 - Docs/superpowers/plans/2026-10-25-shared-console-mobile-supervision-implementation.md
 - Docs/superpowers/specs/2026-10-25-shared-console-mobile-supervision-design.md
 - backlog/decisions/244-shared-console-ownership-and-mobile-supervision.md
-updated_date: 2026-11-30 14:21
+updated_date: 2026-12-01 06:05
 ---
 
 ## Description
@@ -153,6 +153,8 @@ Additional qualification findings before the follow-up edit. The strict layer gu
 Boot import cap finding before the next edit. The official writer refused the eager compatibility module at 686 because the real maximum is 685. Keep the already-authorized native compatibility boundary and both strict import guards. Defer only the generic Workbench help panel import from the app and command provider to their existing help actions. No screen behavior, visual change, extra allowlist entry or limit adjustment. Verify both original help actions, the original startup and first-send limits, and the complete source and UAT sequence. Preserve the refusal and the earlier writer's other real output.
 
 Combined qualification 1647 reached the original SQLite, layer and first-send assertions, then exposed the cold Runs-only probe and four help tests whose stricter native raw-config binding refuses before mounting. Keep every original cold probe and help assertion. Select Chat and Workspace targets once in the profile-path coordinator, including the existing missing-file and orphaned-sidecar checks. Import each native reader only for an existing selected target and pass its already observed identity. Native constructors still enter the same fixed SQLite readers with their original role, path identity, deadlines and close. Reconcile the two exact relocated call names in the existing inventories. Use the existing per-case private-profile decorator for the four help tests because each edits its app config during setup. Keep the original help bodies and 180-second qualification case limit. Rerun the affected inventories, native preview and help cases, original cold and first-send controls, then the untouched bridge and UAT.
+
+Current-dev rollback verification on afc5747: retain native v90 with mobile receipts at v91. The original 16 MiB allowance ran out during the third complete SafetyCopy source proof. The first correction used a 4 KiB chunk only through 4 MiB, but the retained v90 canonical ciphertext is 14,916,317 bytes and still used the original chunk. Use the small workspace for any bounded single-file ordinary read. Preserve complete hashing, topology, ownership, link, identity, physical retirement, the three independent SafetyCopy checks, tree and unbounded defaults, and the existing prepaid workspaces. Refresh both negative fixtures with the full native source argument shape so they still reach the original refusal assertions. Qualify the original v85 and v90 public rollback journeys and connected artifact and source-refusal contracts. Existing ADR-244 applies.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

@@ -202,7 +202,7 @@ _BUDGETS: dict[str, int] = {
     # -> 5,740 (+11), search_themes opens the stable palette, beside
     # action_command_palette.
     # The mobile startup rebase retains TASK-43106 and pins the combined source.
-    "tldw_chatbook/app.py": 5716,
+    "tldw_chatbook/app.py": 5717,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
@@ -444,7 +444,8 @@ _BUDGETS: dict[str, int] = {
     # (+5), exact measurement. Every exit of a Retry response's press marks its
     # start gate refused, so a late agent worker cannot send.
     # PR #3345: measured combined source on dev 67b6e77.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28686,
+    # Exact combined PR source measurement on dev 9fe143e.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28710,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1435,7 +1436,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-41049 (same waiver; rebased onto dev 6b2d71de7a): 9913 ->
     # 9925 (+12). The workspace answers the backup check from its live editor.
     # Active integration retains the stricter existing feature ceiling.
-    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 9612,
+    # Exact combined PR source measurement on dev 9fe143e.
+    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 9652,
     # 2026-11-02: +3 shared store-error import (TASK-36949.5).
     # TASK-38714 re-review, 2026-11-05: 9429 -> 9436 (+7). A failed
     # connection build closes the connection it opened instead of leaking it.
@@ -1684,7 +1686,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-41049: ConsoleRuntime answers for the app's attachment
     # stash: +26; re-measured on dev 68984c789c (7,122 -> 7,148).
     # Review r1, same day: the stash's name moved here from its two writers: +16.
-    "tldw_chatbook/Chat/console_runtime.py": 7164,
+    # The combined source retains the producer guard at the original PR cap.
+    "tldw_chatbook/Chat/console_runtime.py": 7116,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in
@@ -1951,7 +1954,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-21, PR #3423: 5317 -> 5322 (+5). TASK-34000.29 N-14's list-mode
     # refocus yields to TASK-41128's armed list entry. Owner decision: expand
     # limits, don't contort code.
-    "tldw_chatbook/Widgets/Library/library_notes_canvas.py": 4738,
+    "tldw_chatbook/Widgets/Library/library_notes_canvas.py": 5322,
     "tldw_chatbook/Web_Scraping/WebSearch_APIs.py": 4611,
     # 2026-11-03 TASK-36945.3: +9, [rag.service] constants read when used.
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):

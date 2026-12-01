@@ -232,7 +232,7 @@ def _native_state(chat, workspace, runs, registry, result, legacy):
     result["witnesses"] = _rows(workspace, "workspace_binding_authority")
 
 
-def _install_native_seed(monkeypatch):
+def _install_native_seed(monkeypatch, *, source_version=85):
     from Tests.Backup_Recovery import mobile_consolidation_fixture
 
     seeded = {}
@@ -242,7 +242,7 @@ def _install_native_seed(monkeypatch):
             stores,
             **kwargs,
             native_seed=_native_state,
-            legacy_chat_version=85,
+            legacy_chat_version=source_version,
             legacy_workspace_version=10,
         )
         seeded["legacy" if kwargs["legacy"] else "canonical"] = result
@@ -266,7 +266,7 @@ def _assert_canonical_rows(stores, expected):
 
 
 def _native85_archive_witnesses_canonical_history_and_public_rollback(
-    tmp_path, monkeypatch, *, after_import=None
+    tmp_path, monkeypatch, *, after_import=None, source_version=85
 ):
     from Tests.Backup_Recovery.test_mobile_consolidation_lifecycle import (
         _capture_fixture,
@@ -283,7 +283,7 @@ def _native85_archive_witnesses_canonical_history_and_public_rollback(
     from tldw_chatbook.DB.mobile_consolidation_receipts import _read_owner_receipt
     from tldw_chatbook.Workspaces.registry_service import LocalWorkspaceRegistryService
 
-    seeded = _install_native_seed(monkeypatch)
+    seeded = _install_native_seed(monkeypatch, source_version=source_version)
     with _capture_fixture(tmp_path, monkeypatch) as values:
         _, journal, _, stores, preview, initial_inventory, _ = values
     empty_roots = {
@@ -520,6 +520,14 @@ def test_native85_archive_witnesses_canonical_history_and_public_rollback(
 ):
     _native85_archive_witnesses_canonical_history_and_public_rollback(
         tmp_path, monkeypatch
+    )
+
+
+def test_native90_archive_witnesses_canonical_history_and_public_rollback(
+    tmp_path, monkeypatch
+):
+    _native85_archive_witnesses_canonical_history_and_public_rollback(
+        tmp_path, monkeypatch, source_version=90
     )
 
 

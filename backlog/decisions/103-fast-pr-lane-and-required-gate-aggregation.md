@@ -950,3 +950,19 @@ A fifth matrix profile, `traced`, runs a named set of each file's test functions
 Sized from per-function times measured serially (826.3 s and 1341.4 s), scaled to each file's slowest CI run. At that speed the profiles come to about 20.0 (sandboxed), 19.5 (restore) and 21.8 (traced) of 35 min.
 
 It is one more job: 33 eligible test jobs per PR on the full tier, 33 concurrent test runners, 34 with perf-guard. Under tiered CI that applies to the nightly and PRs into main.
+
+
+### PR #3345 retains its published UI limits
+
+The automatic runs for this PR into dev keep 42 duration-balanced serial
+shards, up to 21 concurrent jobs, a 20-minute job cap and 180 seconds per
+case. Python setup uses no cache. The aggregate requires the selected lane
+to succeed. The repository's serial and hybrid sizing guards still govern
+their existing modes. The five P0 profiles run at most four at a time for
+this PR, which preserves its previous peak.
+
+The combined roster has 3,387 selectors, including 64 incoming media
+selectors. Recorded durations cover 2,827 and the dealer estimates 560.
+The heaviest modeled shard is 783.62 test seconds, leaving 11.38 seconds
+after 105 seconds for setup and collection and the original five-minute
+diagnostic reserve. The hosted checks determine the actual result.

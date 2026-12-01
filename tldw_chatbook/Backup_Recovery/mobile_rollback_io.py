@@ -87,7 +87,7 @@ def observation(path, budget, custody, cancel, *, metadata=False):
     """Bound the complete native tree observation before hashing any contents."""
     budget.value(str(path), text_copies=16)
     # This first pass observes topology only; it does not allocate read buffers.
-    # The native content pass below reserves its own two 64 KiB buffers.
+    # The native content pass below pays for its two live read chunks.
     budget.reserve(8192)
     count = total = characters = longest = depth = 0
     component = 0
@@ -162,8 +162,11 @@ def observation(path, budget, custody, cancel, *, metadata=False):
     from .mobile_journal_frame import _local as journal_local
 
     frame = getattr(journal_local, "frame", None)
+    limits = _ArtifactObservationLimits(
+        count, total, characters, longest, depth, component
+    )
     read_buffer = None
-    stream_cost = 131072
+    stream_cost = 2 * limits.file_read_size
     if frame is not None:
         frame.check()
         if frame.budget is not budget:
@@ -192,9 +195,6 @@ def observation(path, budget, custody, cancel, *, metadata=False):
         + 128 * characters
         + 64 * count * (depth + 1)
         + 128 * len(str(path))
-    )
-    limits = _ArtifactObservationLimits(
-        count, total, characters, longest, depth, component
     )
     result = observe_artifact(
         path,

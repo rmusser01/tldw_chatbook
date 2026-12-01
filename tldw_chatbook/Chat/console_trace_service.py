@@ -3459,28 +3459,16 @@ class ConsoleTraceService:
         current_turn_id: str,
         preceding_descriptors: tuple[TraceProvenance, ...],
     ) -> tuple[str | None, tuple[tuple[str, str], ...]]:
-        """Find bounded, exact discarded owners through unsent follow-up users.
+        """Find bounded, exact discarded owners before the current saved user.
 
-        Args:
-            cursor: Cursor in the caller-owned transaction used for ledger and
-                message ownership reads.
-            conversation_id: Conversation that must own every linked message.
-            previous_turn_id: Original traced user message to reach.
-            current_turn_id: Current saved user message ending the chain.
-            preceding_descriptors: Provider-order descriptors before the current
-                user. Only the last MAX_SURFACE_REPLACEMENT_SPAN are inspected;
-                that window must include the original traced user.
+        Read message ownership in the caller's transaction. All linked messages
+        belong to the same conversation. The original traced user must be within
+        the last MAX_SURFACE_REPLACEMENT_SPAN descriptors.
 
-        Returns:
-            The original user's discarded assistant message ID and an
-            oldest-to-newest tuple of intervening (saved user revision ID,
-            discarded assistant message ID) pairs. The tuple is empty for a
-            direct link. Returns (None, ()) if exact ownership cannot be proven
-            within the window, including missing revisions or broken links;
-            no partial chain is returned.
-
-        Raises:
-            sqlite3.Error: If a revision or message ownership query fails.
+        Return the original discarded assistant ID and the oldest-to-newest
+        (saved user revision ID, discarded assistant ID) pairs. A direct link
+        has no pairs. Broken links, missing revisions or unproven ownership
+        return (None, ()) with no partial chain. Query errors propagate.
         """
         followups = []
         next_turn_id = current_turn_id
@@ -3520,23 +3508,12 @@ class ConsoleTraceService:
         previous_turn_id: str,
         current_turn_id: str,
     ) -> str | None:
-        """Find the exact durable discarded owner between two saved user turns.
+        """Find the exact discarded assistant between two saved users.
 
-        Args:
-            cursor: Cursor in the caller-owned transaction used for message
-                ownership and dispatch checkpoint reads.
-            conversation_id: Conversation that must own all three messages.
-            previous_turn_id: Saved user message parenting the discarded owner.
-            current_turn_id: Saved user message parented by the discarded owner.
-
-        Returns:
-            The intervening discarded assistant message ID when all three
-            messages are undeleted, the prior user has no other assistant child
-            (including deleted siblings), and no dispatch checkpoint remains
-            for that user. None means this exact ownership proof is unavailable.
-
-        Raises:
-            sqlite3.Error: If the ownership or checkpoint query fails.
+        Use the caller's transaction to require three live messages in the same
+        conversation, no other assistant child (including deleted siblings) and
+        no dispatch checkpoint for the prior user. Return None if that proof is
+        unavailable. Ownership and checkpoint query errors propagate.
         """
         return ConsoleTraceService._closed_turn_assistant(
             cursor,
@@ -3682,23 +3659,15 @@ class ConsoleTraceService:
     ) -> tuple[str | None, tuple[tuple[str, str, str | None], ...]]:
         """Find a bounded unanswered owner through exact untraced saved turns.
 
-        Only live saved revisions participate. Each skipped response must be
-        discarded or failed-empty; a complete response needs its own exact
-        assistant descriptor. No intermediate turn may own a captured call.
+        In the caller's transaction, look back from the incoming saved user
+        over live saved revisions in the same conversation. Each skipped
+        response must be discarded or failed-empty. A complete response needs
+        its exact assistant descriptor. Intermediate turns cannot own captured
+        calls.
 
-        Args:
-            cursor: Cursor in the caller's ownership-validation transaction.
-            conversation_id: Conversation owning the saved chain.
-            previous_turn_id: User owning the earlier captured run.
-            current_turn_id: Incoming saved user turn.
-            preceding_descriptors: Provider-visible history before this turn.
-
-        Returns:
-            Original assistant owner and ordered follow-up triples, or
-            (None, ()) when any source, closure or parent is unproven.
-
-        Raises:
-            sqlite3.Error: If a saved-revision or ownership query fails.
+        Return the original assistant owner and ordered follow-up triples, or
+        (None, ()) if any source, closure or parent is unproven. Query errors
+        propagate.
         """
         remaining = list(preceding_descriptors[-MAX_SURFACE_REPLACEMENT_SPAN:])
         next_turn_id = current_turn_id
@@ -4105,38 +4074,25 @@ class ConsoleTraceService:
     ) -> _PreparedSurfaceBoundary:
         """Derive one full structural projection from an opaque parent and delta.
 
-        ``provenance`` is delta-only for a warm parent. Cold reconstruction
-        also verifies the retained prefix. Callers cannot bless an arbitrary
-        full prefix.
+        Use the caller's transaction to verify durable references and an optional
+        replacement witness. Provenance describes the incoming delta for a warm
+        parent. Cold reconstruction also verifies the retained prefix. A missing
+        checkpoint starts a new or cold surface. Callers cannot bless a prefix.
 
-        Args:
-            cursor: Cursor in the caller-owned transaction used to verify refs.
-            capability: Opaque parent checkpoint, or None for a new or cold
-                surface whose parent must be reconstructed from the ledger.
-            provenance: Descriptors for the incoming delta, including the
-                retained prefix when cold reconstruction requires it.
-            admission: Preparation-owned surface delta and optional replacement
-                witness to validate against the parent.
-            values: Original provider values aligned with provenance.
-            reserved_call: Existing live reservation for an owned retry, if any.
-            known_credentials: Transient runtime secrets used to compare raw
-                artifacts with their filtered durable projection; never stored.
-            retained_artifact_values: Optional original artifact values keyed
-                by active physical sequence. Each is independently verified;
-                saved revisions cannot be overridden. Values remain local to
-                the immutable dispatch boundary and are not persisted.
-            rendered_system: Optional leading provider-owned system slot and
-                its original row. The slot is revalidated independently and
-                the row is verified and persisted through the call header.
+        Align original provider values with their descriptors. An existing
+        reservation belongs to an owned retry. Transient credentials compare
+        artifacts with their filtered durable projection and never persist.
 
-        Returns:
-            An owned boundary with verified provenance and original dispatch
-            values that can extend the admitted parent surface.
+        Optional retained artifacts use active physical sequences as keys.
+        Verify each independently and never override saved revisions. These
+        values stay local to the immutable dispatch boundary. A rendered system
+        tuple pairs the provider-owned leading slot with the original row.
+        Verify the slot independently and persist the row in the call header.
 
-        Raises:
-            TypeError: If admission is not a SurfaceDeltaAdmission.
-            ValueError: If the parent, values, provenance or replacement witness
-                cannot be verified against the durable ledger.
+        Return an owned boundary with verified provenance and original dispatch
+        values to extend the admitted surface. A non-SurfaceDeltaAdmission raises
+        TypeError. Unverified parent, value, provenance or replacement evidence
+        raises ValueError.
         """
 
         if type(admission) is not SurfaceDeltaAdmission:

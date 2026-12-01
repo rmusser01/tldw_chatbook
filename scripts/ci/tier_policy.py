@@ -117,7 +117,7 @@ UI_SOURCE_PREFIXES = (
 UI_LANE_JOB = "ui-fast-lane"
 # TASK-43400: the hybrid lane is the same lane in its other mode; an edit
 # inside either job runs whichever mode the PR's run is in.
-UI_LANE_JOBS = (UI_LANE_JOB, "ui-fast-lane-hybrid")
+UI_LANE_JOBS = (UI_LANE_JOB, "ui-fast-lane-hybrid", "ui-fast-lane-pr-3345")
 # Dependency manifests at the repository root: the UI lane installs the
 # package (`pip install -e .`), so a change to what it installs (a Textual or
 # Rich bump) runs the lane too (TASK-43230 review I3). pyproject.toml counts

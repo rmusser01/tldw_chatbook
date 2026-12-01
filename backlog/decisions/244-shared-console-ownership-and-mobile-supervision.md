@@ -3670,3 +3670,29 @@ matching retained build and is refused before writer setup. Genuine native
 v89 has no mobile receipt table and upgrades normally. Old captures and
 journals remain evidence for their matching build. No writer, authorizer
 allowlist beyond the native one-index step, or runtime budget changes.
+
+
+### Native Chat 90 and mobile Chat 91
+
+Dev's native v89-to-v90 step indexes trace calls by run and sequence. The
+mobile receipt table is installed in the separate v90-to-v91 step. Restore
+authenticates native v90 and then validates the v91 destination. Standalone
+Chat and shared Subscriptions retain their separate exact catalog variants
+and version stamps. A receipt-bearing preview stamped 90 requires its
+matching build and is refused before writer setup.
+
+The captured source range includes exact native Chat 81 through 90. The
+canonical target and completion evidence require Chat 91, Workspace 11 and
+AgentRuns 33. Native archive timestamps are retained when the predecessor has
+that column. The existing refusal of populated, unmapped source prompt-mixin
+history applies through native v90.
+
+
+### Bounded content reads in rollback source verification
+
+The final source proof exhausted the existing 16 MiB allowance with a
+14,916,317-byte canonical ciphertext. The bounded single-entry path
+reserves two live 4 KiB chunks for ordinary content reads. Trees, unbounded
+callers, and the existing prepaid workspaces retain their original chunk
+size. The topology pass, complete SHA-256, identity and retirement checks,
+and all three fresh SafetyCopy source proofs still run.
