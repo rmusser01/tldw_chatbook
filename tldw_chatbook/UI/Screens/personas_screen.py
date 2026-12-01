@@ -68,10 +68,14 @@ from textual.widget import Widget
 from textual.worker import Worker, WorkerCancelled, WorkerFailed
 from textual.widgets import (
     Button,
+    Checkbox,
+    DataTable,
     Input,
     ListView,
+    OptionList,
     Select,
     Static,
+    Switch,
     TabbedContent,
     TextArea,
 )
@@ -482,9 +486,12 @@ MODE_CHIP_ORDER: tuple[str, ...] = ("characters", "personas", "dictionaries", "l
 #: c Characters, p Personas, d Dictionaries, l Lore. ADR-299 rule 3 (htop-style
 #: printable keys) / ADR-152: the ctrl+digit chords these replaced belong to
 #: the app-global shell destination layer, which screens must not bind.
-#: Printable keys are consumed first by focused text inputs, so the letters
-#: only act from list/button focus. Known shadow: the persona-buddy overlay
-#: binds "c" (collapse) while the buddy itself holds DOM focus.
+#: Frame slice B3 (spec 4.12, G7a): ``check_action`` arms the letters only on
+#: navigation surfaces (the items, entries and conversations lists, the rail
+#: handles, and the mode strip's chips, the one Button exception until B6
+#: removes the strip: owner decision O2), never on a button, a text field or
+#: a form control. Known shadow: the persona-buddy overlay binds "c"
+#: (collapse) while the buddy itself holds DOM focus.
 MODE_HOTKEYS: tuple[str, ...] = ("c", "p", "d", "l")
 
 #: Modes genuinely coming to Roleplay — their chips carry the "· soon" marker.
@@ -716,6 +723,25 @@ def _actor_pack_import_error_copy(category: str | None) -> str:
     }.get(category, "Actor Pack import failed.")
 
 
+def _focus_role(widget: Widget) -> str:
+    """The focused widget's role for the key projection (``FocusFacts.role``).
+
+    A Select's open overlay is an OptionList whose parent is the Select, so it
+    reads as the form control it belongs to, never as a list.
+    """
+    if isinstance(widget, (Input, TextArea)):
+        return "text"
+    if isinstance(widget, (Select, Switch, Checkbox)) or isinstance(
+        widget.parent, Select
+    ):
+        return "form"
+    if isinstance(widget, Button):
+        return "button"
+    if isinstance(widget, (OptionList, ListView, DataTable)):
+        return "list"
+    return "other"
+
+
 class PersonasScreen(BaseAppScreen):
     """Characters, personas, dictionaries, and behavior profiles."""
 
@@ -756,7 +782,8 @@ class PersonasScreen(BaseAppScreen):
         # Single-letter mode keys mirror the mode strip order (MODE_CHIP_ORDER
         # + MODE_HOTKEYS), per ADR-299 rule 3 / ADR-152. The ctrl+1..4 chords
         # these replaced shadowed the app-global shell destination hotkeys on
-        # this screen, making the nav bar's ⌃1..⌃3 labels lie here.
+        # this screen, making the nav bar's ⌃1..⌃3 labels lie here. They act
+        # only where check_action arms them (frame slice B3, G7a).
         *[
             Binding(
                 key,
@@ -766,8 +793,8 @@ class PersonasScreen(BaseAppScreen):
             )
             for key, mode in zip(MODE_HOTKEYS, MODE_CHIP_ORDER)
         ],
-        # [ / ] cycle the mode strip. They are printable keys, so text widgets
-        # consume them as input first; they only act from list/button focus.
+        # [ / ] cycle the mode strip: armed where the kind letters are
+        # (check_action, frame slice B3), so a text field types them.
         Binding(
             "left_square_bracket", "personas_mode_cycle(-1)", "Prev mode", show=False
         ),
@@ -16880,6 +16907,79 @@ class PersonasScreen(BaseAppScreen):
         notify = getattr(self.app_instance, "notify", None)
         if callable(notify):
             notify(message, severity=severity, timeout=timeout, markup=False)
+
+    # ===== Keys: what the projection reads, and check_action (frame slice B3) =====
+
+    def _focus_facts(self) -> frame_state.FocusFacts:
+        """The screen's focused widget as the projection's plain values (spec 4.2)."""
+        widget = self.focused
+        if widget is None:
+            return frame_state.FocusFacts(None)
+        ancestor_ids: list[str] = []
+        for node in widget.ancestors:
+            if node is self:
+                break
+            if node.id:
+                ancestor_ids.append(node.id)
+        return frame_state.FocusFacts(
+            widget.id, tuple(ancestor_ids), _focus_role(widget)
+        )
+
+    def _key_layout(self) -> frame_state.KeyLayout:
+        """Which panes show (``_sync_personas_rails`` sets their display)."""
+
+        def shown(pane_id: str) -> bool:
+            pane = self.query_one_optional(f"#{pane_id}")
+            return pane is not None and bool(pane.display)
+
+        return frame_state.KeyLayout(
+            compact=self.size.width <= 60,
+            items_shown=shown(frame_state.ITEMS_PANE_ID),
+            inspector_shown=shown(frame_state.INSPECTOR_PANE_ID),
+        )
+
+    def _key_state(self) -> frame_state.KeyState:
+        """What the keys read besides focus: plain values, no I/O."""
+        cursor_marked = False
+        item_list = self.query_one_optional(
+            f"#{frame_state.ARRIVAL_FOCUS_ID}", RoleplayItemList
+        )
+        if item_list is not None:
+            cursor = item_list.highlighted_id()
+            cursor_marked = cursor is not None and cursor in item_list.marked_ids()
+        return frame_state.KeyState(
+            mode=self.state.active_mode, cursor_marked=cursor_marked
+        )
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Arm each key only where it acts (spec 4.2, I4; AC#4).
+
+        The kind keys (c p d l, [ ]) act on the navigation surfaces and the
+        lists, never on a button, a text field or a form control (G7a; the
+        mode strip's chips are navigation until B6: owner decision O2); the
+        active kind's own letter is not armed. False lets the key fall
+        through untouched. Every other binding works from any focus
+        (``test_every_binding_is_gated_or_universal``): never gate Tab
+        (``BaseAppScreen.BINDINGS``: False there kills it), F6, Ctrl+F or
+        Ctrl+N, which work while typing.
+
+        Args:
+            action: The binding's action name.
+            parameters: The action's parameters (the kind for ``personas_mode``).
+
+        Returns:
+            False where the key does nothing, else the default answer.
+        """
+        if action in ("personas_mode", "personas_mode_cycle"):
+            facts = self._focus_facts()
+            ctx = frame_state.focus_context(facts, self._key_layout())
+            state = self._key_state()
+            if not frame_state.key_armed("kind", ctx, state):
+                return False
+            if action == "personas_mode":
+                return bool(parameters) and parameters[0] != state.mode
+            return True
+        return super().check_action(action, parameters)
 
     # ===== Key bindings =====
 
