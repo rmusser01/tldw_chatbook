@@ -1038,10 +1038,12 @@ class ConsoleTraceBoundaryFactory:
                 # ADR-337 amendment 2026-11-30 (owner decision): once the
                 # existing proofs refuse, a turn whose last call's delivery is
                 # unknown, or that was answered without capture, may be
-                # re-recorded. The re-recording plan repeats every other check;
-                # an action's call carries its user index, which refuses it.
+                # re-recorded. The re-recording plan repeats every other check.
+                # Only a send's first call: planned as a send, an action's call
+                # would skip its own rules (Retry's one link and run set).
                 may_rerecord = (
                     after_action is None
+                    and not first_action_call
                     and segment_id == owner.root_segment_id
                     and route_record.route
                     in {ConsoleRequestRoute.AGENT_FIRST, ConsoleRequestRoute.FRESH}

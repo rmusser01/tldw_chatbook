@@ -2292,6 +2292,65 @@ async def test_compact_now_after_an_action_keeps_the_next_send(harness, action):
     assert compacted[0].memory_anchor is True
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("harness", ["agent"], indirect=True)
+async def test_an_action_its_own_proof_refuses_is_not_planned_as_a_re_record(  # noqa: F811
+    harness, monkeypatch
+):
+    """An agent-path Retry after Compact now whose rewrite needs more than
+    the one link a Retry may take (the bound patched to 4) is refused by its
+    own proof, planned once: a re-record never plans an action's first call
+    as a send's (ADR-337 amendment 2026-11-30, TASK-33621.216)."""
+    from tldw_chatbook.Chat import console_trace_service
+    from tldw_chatbook.Chat.console_context_policy import (
+        ConsoleContextPolicyOverrides,
+        ContextBudgetMode,
+        ContextCompactionMode,
+    )
+
+    harness.store.set_session_context_policy_overrides(
+        SESSION,
+        ConsoleContextPolicyOverrides(
+            budget_mode=ContextBudgetMode.CUSTOM,
+            custom_budget_tokens=1_800,
+            compaction_mode=ContextCompactionMode.OFF,
+            summary_max_tokens=100,
+        ),
+    )
+    await _four_long_turns(harness)
+    harness.adapter_error = True
+    await _history_send(harness, "a turn that fails " + "x " * 60)
+    harness.adapter_error = False
+    succeeded, copy = await harness.controller.compact_context_now(SESSION)
+    assert succeeded is True, copy
+    reply = [
+        row
+        for row in harness.store.messages_for_session(SESSION)
+        if row.role.value == "assistant"
+    ][-1]
+    plans = []
+    plan = console_trace_service.ConsoleTraceService.prepare_current_surface_delta
+
+    def counted(self, *args, **kwargs):
+        plans.append(kwargs.get("action_user_index"))
+        return plan(self, *args, **kwargs)
+
+    monkeypatch.setattr(
+        console_trace_service.ConsoleTraceService,
+        "prepare_current_surface_delta",
+        counted,
+    )
+    monkeypatch.setattr(console_trace_service, "MAX_SURFACE_REPLACEMENT_SPAN", 4)
+    reserved = len(harness.boundaries)
+
+    result = await harness.controller.retry_message(reply.id)
+
+    assert result.accepted is False
+    assert harness.failures == ["unsupported_surface_change"]
+    assert len(harness.boundaries) == reserved
+    assert plans == [0]  # the Retry's own plan, with its user index
+
+
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize("action", ["regenerate", "continue"])
 async def test_an_actions_committed_rewrite_is_read_back_after_a_post_commit_failure(
