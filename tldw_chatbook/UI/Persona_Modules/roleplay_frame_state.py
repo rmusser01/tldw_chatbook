@@ -817,15 +817,16 @@ class FocusFacts:
         widget_id: Its id, or ``None``.
         ancestor_ids: Its ancestors' ids, nearest first, up to the screen.
         role: ``text`` (Input, TextArea), ``form`` (Select, Switch, Checkbox,
-            RadioSet), ``button``, ``list`` (OptionList, ListView, DataTable),
-            ``other``, or ``none`` when nothing is focused.
+            RadioSet), ``menu`` (a Select's open menu), ``button``, ``list``
+            (OptionList, ListView, DataTable), ``other``, or ``none`` when
+            nothing is focused.
         label: A button's label as plain text (the footer's Enter chip names
             it); ``""`` for every other control.
     """
 
     widget_id: str | None
     ancestor_ids: tuple[str, ...] = ()
-    role: Literal["none", "list", "text", "form", "button", "other"] = "none"
+    role: Literal["none", "list", "text", "form", "menu", "button", "other"] = "none"
     label: str = ""
 
 
@@ -1280,7 +1281,7 @@ def focus_context(focus: FocusFacts, layout: KeyLayout) -> FocusContext:
         return "WLIST"
     if focus.role == "text":
         return "WORK_TEXT"
-    return "WORK_FORM" if focus.role == "form" else "WORK_BTN"
+    return "WORK_FORM" if focus.role in ("form", "menu") else "WORK_BTN"
 
 
 def _flag(name: str | None, state: KeyState) -> bool:
@@ -1403,7 +1404,9 @@ def escape_rung(
     """The one rung Escape runs here; the first match wins (spec 4.5, I3).
 
     Rungs are read against the pane that holds focus. Rung 0 (a modal's own
-    Escape) needs no rung here: the modal is the active screen. Owner
+    Escape) needs no rung here: the modal is the active screen. Rung 1 is a
+    Select's open menu: named for the footer and F1 only, since the menu's
+    own Escape binding closes it before the screen's runs. Owner
     decision D9 (R5): in the search box while nothing matches, rung 8 runs
     before rung 3 and focus stays in the box. R4 keeps rung 4 (transcript
     back). Rung 10 lands on the active kind's chip until B6 brings the rail.
@@ -1417,6 +1420,8 @@ def escape_rung(
         The rung, or ``None`` where Escape does nothing (rung 11: the chips
         and the rail grips; nothing focused), so ``check_action`` is False.
     """
+    if focus.role == "menu" and ctx != "NONE":
+        return EscapeRung(1, "close menu")
     if state.resume_opening and ctx in _WORK_CONTEXTS | {"NONE"}:
         return EscapeRung(2, "cancel")
     if ctx == "LIST_TEXT" and state.search_active and state.no_match_showing:

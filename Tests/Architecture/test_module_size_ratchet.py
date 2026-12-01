@@ -766,7 +766,9 @@ _BUDGETS: dict[str, int] = {
     # and the landing on resume: +14 (17,591 -> 17,605).
     # A2, Escape's rung 8 from an items-pane control lands on the list: +3
     # (17,605 -> 17,608).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17608,
+    # A3, a Select's open menu reads as its own focus role (Escape's rung 1):
+    # +2 (17,608 -> 17,610).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17610,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -836,7 +838,11 @@ _BUDGETS: dict[str, int] = {
     # T19, the guide's key table from the projection (KeyRow's guide column
     # and each row's guide text, GUIDE_FOCUS_ROWS, guide_key_rows): +125
     # (1,819 -> 1,944).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1944,
+    # The final review's fix wave: owner decision (expand limits, never
+    # contort code), TASK-33910.5, 2026-12-01.
+    # A3, Escape's rung 1 for a Select's open menu (the menu focus role):
+    # +5 (1,944 -> 1,949).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1949,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision
