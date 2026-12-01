@@ -24,9 +24,9 @@ that coordinator.
   generation provenance, legacy exchange capture, or trajectory diagnostics.
   These values do not change the provider-neutral message envelope.
 
-The structural test records 43 live SQL sink identities and 66 boundary call
-identities: 67 model-visible, 14 visibility/ownership-only, and 28
-presentation-only identities in total. These are route-layer identities, not 109
+The structural test records 45 live SQL sink identities and 66 boundary call
+identities: 67 model-visible, 14 visibility/ownership-only, and 30
+presentation-only identities in total. These are route-layer identities, not 111
 distinct user actions; a public action appears once at its boundary and again at
 the SQL sink it reaches.
 
@@ -60,7 +60,7 @@ user-facing ownership chain and must be reviewed when a route changes.
 | Message and subtree soft delete, including Sync tombstones | visibility/ownership-only | `ConsoleChatStore.delete_message`; classic/persona delete APIs; `CharactersRAGDBChatSyncSource.delete_chat_message`; a refused turn's saved reply row (`ConsolePromptMixinService._discard_refused_reply`) | retained semantic bytes and semantic-revision lineage stay unchanged; only tombstone visibility/ownership state and graph epoch advance |
 | Console Delete Undo (subtree undelete) | visibility/ownership-only | `restore_deleted_subtree` / off-loop `restore_subtree_off_loop` → `ChatPersistenceService.restore_message_subtree` → `CharactersRAGDB.restore_message_subtree` | clears exactly the tombstones one subtree delete wrote, version-checked; semantic bytes were never touched, so only visibility and graph epoch change |
 | Usage, feedback/ranking, message UI metadata | presentation-only | `ConsoleChatStore.set_message_usage`, `ConsoleChatStore.set_message_feedback`, `ConsoleChatStore.set_message_metadata`; classic ranking; DB feedback helper | local/version-neutral metadata or restricted `update_message` call |
-| Reasoning/tool trajectory diagnostics | presentation-only | `ConsoleChatStore.write_trajectory_rows`; `ChatPersistenceService.write_trajectory_rows`; `LibraryActivityContribution.write`, `LibraryPreparationContribution.write` | `message_trajectory_metadata`; tool/reasoning payload is diagnostic and is not replayed into provider kwargs |
+| Reasoning/tool trajectory diagnostics | presentation-only | `ConsoleChatStore.write_trajectory_rows`; `ChatPersistenceService.write_trajectory_rows`; `LibraryActivityContribution.write`, `LibraryPreparationContribution.write`, `RetryLibraryRecord._replace` | `message_trajectory_metadata`; tool/reasoning payload is diagnostic and is not replayed into provider kwargs |
 | Legacy exchange capture and purge | presentation-only | `ConsoleChatStore.attach_message_exchanges`, terminal exchange-flush paths, `ConsoleChatStore.commit_full_capture_purge`; `ChatPersistenceService.append_message_exchanges`, `delete_full_exchanges_for_conversation` | `message_exchanges` only |
 | Image-generation provenance | presentation-only | `ChatPersistenceService.create_message` generation metadata and attachment helpers | `message_generation_metadata`; the attachment bytes/selection remain separately model-visible |
 
@@ -254,6 +254,8 @@ FTS and Sync-log triggers are derived indexes/logs, not canonical semantic owner
 - `tldw_chatbook/Chat/console_trace_maintenance.py::LegacyTraceMaintenance._run_admitted_batch::sql:delete:message_exchanges` — presentation-only
 - `tldw_chatbook/Chat/library_activity.py::LibraryActivityContribution.write::sql:insert:message_trajectory_metadata` — presentation-only
 - `tldw_chatbook/Chat/library_preparation.py::LibraryPreparationContribution.write::sql:insert:message_trajectory_metadata` — presentation-only
+- `tldw_chatbook/Chat/console_library_preparation.py::RetryLibraryRecord._replace::sql:delete:message_trajectory_metadata` — presentation-only
+- `tldw_chatbook/Chat/console_library_preparation.py::RetryLibraryRecord._replace::sql:insert:message_trajectory_metadata` — presentation-only
 - `tldw_chatbook/Chatbooks/chatbook_importer.py::ChatbookImporter._import_conversations_with_database::sql:update:messages` — visibility/ownership-only
 - `tldw_chatbook/DB/ChaChaNotes_DB.py::CharactersRAGDB._messages_insert_statement::sql:insert:messages` — model-visible
 - `tldw_chatbook/DB/ChaChaNotes_DB.py::CharactersRAGDB._update_message_uncoordinated::sql:update:messages` — model-visible
