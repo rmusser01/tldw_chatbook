@@ -6067,3 +6067,29 @@ async def test_narrow_arrival_lands_on_a_displayed_target_outside_leaves(volume_
         bar = screen.query_one(MainNavigationBar)
         assert bar._mount_settled is True
         assert bar._settle_after_next_focus is False
+
+
+async def test_tab_after_the_items_pane_collapses_lands_inside_the_screen(volume_348):
+    """I1: the items pane's own collapse button hides the pane that holds
+    focus, which Textual's reset leaves on a hidden sibling; the next Tab
+    lands where arrival would (the work area, the list being hidden), on a
+    displayed control inside the screen's content, never on the nav bar
+    (spec 4.3, AC#2)."""
+    async with roleplay_full_app(size=SIZE, character_db=volume_348) as pilot:
+        screen = pilot.app.screen
+        pane = screen.query_one("#personas-library-pane")
+        assert await pilot.click("#personas-library-rail-collapse")
+        await wait_until(
+            pilot, lambda: not pane.display, what="the items pane collapsed"
+        )
+        await settle(pilot)
+        await pilot.press("tab")
+        focused = screen.focused
+        assert focused is not None
+        assert focused is screen.arrival_focus_target(), focused
+        assert any(node.id == "screen-content" for node in focused.ancestors), focused
+        assert focused in screen.focus_chain, focused
+        for node in focused.ancestors_with_self:
+            if node is screen:
+                break
+            assert node.display, node

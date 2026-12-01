@@ -725,6 +725,10 @@ class PersonasScreen(BaseAppScreen):
     #: settles at once (``MainNavigationBar._mark_mount_settled``).
     #: ``arrival_focus_target()`` names the same widget.
     AUTO_FOCUS = f"#{frame_state.ARRIVAL_FOCUS_ID}"
+    #: Roleplay frame B3 (spec 4.3, AC#2): Tab and Shift+Tab stay inside the
+    #: screen's content (BaseAppScreen's opt-in region); from the nav bar or
+    #: the footer the walk stays app-wide, so the chrome remains reachable.
+    TAB_REGION = "#screen-content, #screen-content *"
 
     # Escape/Ctrl+S deliberately do NOT use priority=True: on Textual 8.2.7
     # neither Input nor TextArea (with the default tab_behavior="focus")
