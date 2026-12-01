@@ -13229,13 +13229,11 @@ class TestKeyboardInteraction:
         async with app.run_test() as pilot:
             screen = await _mounted(pilot)
             await pilot.pause()
-            # Single-letter mode keys (ADR-152): p = Personas. Printable keys
-            # only fire the binding outside text inputs, so make sure focus is
-            # not sitting in the library search field.
-            search = screen.query_one("#personas-library-search")
-            if search.has_focus:
-                await pilot.press("escape")
-                await pilot.pause()
+            # Single-letter mode keys (ADR-152): p = Personas. Since frame
+            # slice B3 they act only on navigation surfaces (check_action), so
+            # the keys are pressed from the items list.
+            screen.query_one("#personas-library-rows").focus()
+            await pilot.pause()
             await pilot.press("p")
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
