@@ -2294,8 +2294,9 @@ async def test_compact_now_after_an_action_keeps_the_next_send(harness, action):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("harness", ["agent"], indirect=True)
-async def test_an_action_its_own_proof_refuses_is_not_planned_as_a_re_record(  # noqa: F811
-    harness, monkeypatch
+async def test_an_action_its_own_proof_refuses_is_not_planned_as_a_re_record(
+    harness,  # noqa: F811
+    monkeypatch,
 ):
     """An agent-path Retry after Compact now whose rewrite needs more than
     the one link a Retry may take (the bound patched to 4) is refused by its

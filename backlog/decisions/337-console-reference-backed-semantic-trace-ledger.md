@@ -1549,11 +1549,10 @@ in the trace history."
    (TASK-33621.221). An action's first call is never planned this way (the
    runtime tries a re-record only for a send's first call): planned as a send,
    it would skip the action's own rules, such as a Retry's one-link bound and
-   its run-set check. A refusal
-   is recorded once: the first plan's record is kept back while a re-record may
-   follow. When no re-record goes ahead (none qualifies, its plan is refused, or
-   an error is raised meanwhile), the re-record plan's own record is written if
-   it made one, else the first plan's.
+   its run-set check. A refusal is recorded once: the first plan's record is
+   kept back while a re-record may follow. When no re-record goes ahead (none
+   qualifies, its plan is refused, or an error is raised meanwhile), the
+   re-record plan's own record is written if it made one, else the first plan's.
 2. **How.** As the send after an action's run (2026-11-26, point 5): the
    replacement starts at or after T's user row, the row the run of that latest
    call appended (a send's first call) or re-recorded (an action's); every row
