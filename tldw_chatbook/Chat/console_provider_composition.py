@@ -687,8 +687,8 @@ def _kanban_wiring(
     """The ``kanban_service`` kwarg for ``LocalToolProvider`` (TASK-43781).
 
     Empty without a session or an app, like the character wiring. A temporary
-    chat needs no case here: its registry refuses every local tool, reads
-    included (``Chat/console_ephemeral.py::tool_blocked_reason``).
+    chat needs no case here: run composition already offers only the local
+    tools it may run (``Chat/console_ephemeral.py``, ADR-367).
     """
     if session_id is None or getattr(controller, "app", None) is None:
         return {}

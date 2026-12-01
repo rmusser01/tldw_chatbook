@@ -1304,7 +1304,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-33621.181 (owner rule 2026-10-04: raise by the change's
     # own lines): +3, exact measurement. That factory copies
     # the admitted request's re-dispatch mark.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10177,
+    # 2026-12-01, TASK-43813 (same owner rule: raise by the change's own
+    # lines): +6 (10,177 -> 10,183). Run composition registers a view of the
+    # local provider in a temporary chat so only the local tools it may run
+    # are offered (ADR-367); the policy itself is in Chat/console_ephemeral.py.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10183,
     "tldw_chatbook/Notes/file_notes_git_service.py": 11400,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-36944.2, 2026-11-03: +6 for the public `setting` Console reads.

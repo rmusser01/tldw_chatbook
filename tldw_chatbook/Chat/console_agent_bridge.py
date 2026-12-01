@@ -4282,12 +4282,18 @@ def _compose_run_registry_and_allowed(
         review_names = tuple(entry.name for entry in code_review_provider.list_catalog())
     local_names: tuple[str, ...] = ()
     if local_provider is not None:
-        registry.register_provider(local_provider)
-        local_names = tuple(e.name for e in local_provider.list_catalog())
+        from .console_ephemeral import local_tools_view  # lazy: ADR-097
+
+        # A temporary chat is offered only the local tools it may run.
+        registered_local, local_names = local_tools_view(
+            local_provider, ephemeral=ephemeral
+        )
+        registry.register_provider(registered_local)
         from .console_ordinary_tree import current_ordinary_tree
 
         ordinary = current_ordinary_tree()
         if ordinary is not None:
+            # The provider itself, never the view: the tree rejects a view.
             ordinary.bind_local_provider(local_provider, local_names)
     if virtual_cli_provider is not None:
         registry.register_provider(virtual_cli_provider)
