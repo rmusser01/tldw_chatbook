@@ -115,7 +115,9 @@ contacted". On this callout:
   the reply it got, and the failed call stays in the trace as it was. In a
   chat with a pinned response prefill your next message may stop at **Trace
   capture could not start** instead (TASK-42583); **Send without capture**
-  sends it.
+  sends it. After a Continue you stopped before any of its reply arrived, your
+  next captured messages stop again until you press **Continue** on that reply
+  once more (TASK-33621.221).
 - **Cancel send** ends the send, even when the trace reservation's state is
   unknown, and puts your message back in the composer if the composer is
   empty. Any reservation left behind is closed as not sent by Console's
