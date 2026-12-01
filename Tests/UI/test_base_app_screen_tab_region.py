@@ -194,14 +194,14 @@ async def test_opt_in_with_an_empty_content_region_never_lands_tab_on_chrome() -
 
 @pytest.mark.parametrize(
     "region",
-    ["#screen-content [", " "],
-    ids=["invalid", "blank"],
+    ["#screen-content [", " ", 42],
+    ids=["invalid", "blank", "non-string"],
 )
 def test_an_invalid_or_blank_tab_region_fails_when_the_class_is_defined(region) -> None:
     """Roleplay frame B3 (a B0 carry-over): a bad selector used to raise on
     the first Tab press, inside a binding action, where Textual turns the
-    error into an app exit. Now defining the class raises."""
-    with pytest.raises(TypeError, match="TAB_REGION"):
+    error into an app exit. Now defining the class raises, naming it."""
+    with pytest.raises(TypeError, match=r"_BadRegionProbeScreen\.TAB_REGION"):
 
         class _BadRegionProbeScreen(_ProbeScreen):
             TAB_REGION = region
@@ -260,6 +260,7 @@ async def test_tab_from_a_control_the_layout_just_hid_lands_on_the_arrival_targe
         await pilot.pause()
         screen.query_one("#probe-box").display = False
         await pilot.pause()
+        assert screen.focused is not None
         assert screen.focused not in screen.focus_chain
         await pilot.press("tab")
         assert getattr(screen.focused, "id", None) == "probe-b"
