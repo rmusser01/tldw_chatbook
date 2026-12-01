@@ -7,13 +7,13 @@ trace card. It is now traced as a new run of its turn: it freezes the
 Capture-On request an action does (:mod:`console_action_capture`), on the RETRY
 route. A shape the trace cannot record is refused with copy before anything
 changes; a refusal before dispatch sends nothing, leaves the failed reply as it
-was and brings a recovery card back (a Retry response's as Retry anyway,
-TASK-33621.209).
+was and brings its recovery card back as it was (TASK-33621.209).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import asyncio
+from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from tldw_chatbook.Chat import console_action_capture
@@ -46,6 +46,56 @@ if TYPE_CHECKING:
         ConsoleChatController,
         ConsoleSubmitResult,
     )
+
+
+class RetryDispatchCheckpoint:
+    """A Retry response's move to ``dispatch_started``, as its request goes out.
+
+    ADR-079 step 4 and its 2026-11-30 amendment (owner decision 14): the press
+    only rotates the accepted checkpoint's attempt, which the mix-in attempt
+    save and the trace's call binding need. A Retry response that stops before
+    its request goes out (the trace refused it, its task was cancelled) keeps
+    an accepted card that offers Retry response (TASK-33621.209). This is the
+    stream's ``before_provider_dispatch``: the gateway runs it after the
+    trace's dispatch commit, before the adapter; on the agent path the
+    bridge's calls carry it until one runs it. It writes once, on the
+    controller's loop, then runs ``then`` there: a Retry's Library record
+    (TASK-33621.83), which it arms only once the checkpoint says the request
+    may have gone out, so the record never claims a request the checkpoint
+    calls unsent.
+    """
+
+    at_provider_entry = True
+
+    def __init__(
+        self,
+        store: Any,
+        session_id: str,
+        reply_id: str,
+        attempt_id: str,
+        *,
+        then: Callable[[], Awaitable[None]] | None = None,
+    ):
+        self._write = lambda: store.transition_dispatch_recovery_for_retry(
+            session_id, assistant_message_id=reply_id, new_attempt_id=attempt_id
+        )
+        self._then = then
+        self._loop = asyncio.get_running_loop()
+        self._written = False
+
+    async def __call__(self) -> None:
+        if self._written:
+            return
+        if asyncio.get_running_loop() is not self._loop:  # the agent bridge's
+            if not self._loop.is_running():
+                raise RuntimeError("The Console stopped before provider entry.")
+            future = asyncio.run_coroutine_threadsafe(self(), self._loop)
+            return await asyncio.wrap_future(future)
+        if self._write() is None:
+            raise RuntimeError("Dispatch recovery changed before provider entry.")
+        self._written = True
+        if self._then is not None:
+            await self._then()
 
 
 def freeze_retry_capture(
@@ -325,4 +375,4 @@ async def stream_retry(
         return fail_stopped()
 
 
-__all__ = ["freeze_retry_capture", "stream_retry"]
+__all__ = ["RetryDispatchCheckpoint", "freeze_retry_capture", "stream_retry"]

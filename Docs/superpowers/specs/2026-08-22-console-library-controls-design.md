@@ -732,9 +732,14 @@ preparing -> ready -> committing -> accepted -> dispatch_started -> dispatched
                                -> ready      (Send once without Library)
           -> cancelled
 committing -> paused(persistence) -> committing  (Retry)
-accepted -> settled  (Discard)
+accepted -> settled | accepted  (Discard | Retry response: new attempt)
 dispatch_started -> settled | dispatch_started  (Discard | Retry anyway)
 ```
+
+(Amended 2026-11-30, ADR-079 owner decision 14: a Retry response that rebuilds
+its request rotates its attempt at the press with `accepted -> accepted` and
+moves to `dispatch_started` only immediately before the provider is invoked, as
+step 4 below says of a send.)
 
 Transitions use compare-and-set on preparation ID/state. Only one transition
 may enter `committing`; repeated Retry/Bypass/Cancel events are harmless.
@@ -819,7 +824,11 @@ checkpoint does not retain a provider request body, Retry is disabled with a
 literal reason if one-shot prefill or transient evidence cannot be reconstructed
 exactly. `dispatch_started` means delivery is indeterminate and offers
 **Retry anyway** with a duplicate-request warning or **Discard**; it is never
-automatically replayed.
+automatically replayed. (Amended 2026-11-30, ADR-079 owner decision 14:
+a Retry response's press only gives the `accepted` checkpoint a new attempt ID
+under the same revision and message-version guards; the checkpoint becomes
+`dispatch_started` immediately before the provider is invoked, so a Retry
+response stopped before then still offers **Retry response**.)
 
 Discard also calls `settle_with_assistant(...)`, atomically marking the
 assistant owner interrupted and deleting the expected-revision checkpoint; a

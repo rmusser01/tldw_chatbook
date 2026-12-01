@@ -3808,8 +3808,13 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         *,
         assistant_message_id: str,
         new_attempt_id: str,
+        state: ConsoleDispatchCheckpointState = ConsoleDispatchCheckpointState.DISPATCH_STARTED,
     ) -> ConsoleDispatchRecoveryState | None:
-        """CAS a claimed owner immediately before its explicit provider retry."""
+        """CAS a claimed owner before its explicit provider retry.
+
+        ``state`` accepted only rotates a Retry response's attempt at its press;
+        it moves to dispatch_started as its request goes out (ADR-079, 2026-11-30).
+        """
 
         with self._preparation_lock:
             current = self._dispatch_recoveries_by_session.get(session_id)
@@ -3827,7 +3832,12 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             }:
                 updated_checkpoint = replace(
                     checkpoint,
-                    state=ConsoleDispatchCheckpointState.DISPATCH_STARTED,
+                    state=state,
+                    frozen_authority=(
+                        replace(checkpoint.frozen_authority, attempt_id=new_attempt_id)
+                        if state is ConsoleDispatchCheckpointState.ACCEPTED
+                        else checkpoint.frozen_authority
+                    ),
                     checkpoint_revision=checkpoint.checkpoint_revision + 1,
                     assistant_message_version=checkpoint.assistant_message_version + 1,
                     attempt_id=new_attempt_id,
@@ -3856,7 +3866,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 expected_checkpoint_revision=checkpoint.checkpoint_revision,
                 expected_user_message_version=checkpoint.user_message_version,
                 expected_assistant_message_version=checkpoint.assistant_message_version,
-                new_state=ConsoleDispatchCheckpointState.DISPATCH_STARTED,
+                new_state=state,
                 new_attempt_id=new_attempt_id,
             )
         )

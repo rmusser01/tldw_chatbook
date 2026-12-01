@@ -361,6 +361,38 @@ def test_ephemeral_recovery_is_store_owned_and_writes_no_checkpoint(
     )
 
 
+def test_a_temporary_retry_response_rotates_its_attempt_before_it_starts(
+    tmp_path: Path,
+) -> None:
+    """ADR-079 amendment 2026-11-30, for a temporary chat's in-memory owner:
+    the press rotates the attempt and keeps Retry response; only the request
+    going out moves it to dispatch_started (TASK-33621.209)."""
+    action_id, kind, _state = _symbols()
+    _db, store, session_id = _ephemeral_store(tmp_path)
+    claimed = store.claim_dispatch_recovery_action(
+        session_id, action_id.RETRY_RESPONSE
+    )
+
+    def transition(**state):
+        return store.transition_dispatch_recovery_for_retry(
+            session_id,
+            assistant_message_id=claimed.assistant_message_id,
+            new_attempt_id="attempt-2",
+            **state,
+        )
+
+    rotated = transition(state=ConsoleDispatchCheckpointState.ACCEPTED)
+    assert (rotated.kind, rotated.checkpoint.attempt_id) == (
+        kind.EPHEMERAL_ACCEPTED,
+        "attempt-2",
+    )
+    assert rotated.checkpoint.checkpoint_revision == (
+        claimed.checkpoint.checkpoint_revision + 1
+    )
+    assert rotated.checkpoint.frozen_authority.attempt_id == "attempt-2"
+    assert transition().kind is kind.EPHEMERAL_DISPATCH_STARTED
+
+
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_ephemeral_send_crosses_started_before_provider_then_settles_in_memory(
