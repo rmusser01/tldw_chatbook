@@ -1542,8 +1542,9 @@ in the trace history."
    was measured to capture the next message and refuse the one after it, so the
    next message stops at the trace card as before (a documented limit). An
    action's first call is never planned this way: it carries its user index,
-   which refuses an after-action proof. A refusal is recorded once, by the plan
-   that refuses last.
+   which refuses an after-action proof. A refusal is recorded once: the first
+   plan's record is kept back while a re-record may follow, and recorded when
+   none does; a re-record that is refused records its own.
 2. **How.** As the send after an action's run (2026-11-26, point 5): the
    replacement starts at or after T's user row, the row the run of that latest
    call appended (a send's first call) or re-recorded (an action's); every row

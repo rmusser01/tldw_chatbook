@@ -1046,9 +1046,10 @@ class ConsoleTraceBoundaryFactory:
                     and route_record.route
                     in {ConsoleRequestRoute.AGENT_FIRST, ConsoleRequestRoute.FRESH}
                 )
+                deferred: list = []
                 try:
                     admission, surface_boundary = first(
-                        record_refusals=not may_rerecord
+                        deferred_refusals=deferred if may_rerecord else None
                     )
                 except ValueError as exc:
                     rerecord = (
@@ -1061,10 +1062,10 @@ class ConsoleTraceBoundaryFactory:
                     )
                     try:
                         if rerecord is None:
-                            if not may_rerecord:
-                                raise
-                            # Plan again to record the refusal; it raises it.
-                            admission, surface_boundary = first()
+                            # Its refusal is recorded only now.
+                            for record in deferred:
+                                record()
+                            raise
                         else:
                             admission, surface_boundary = plan(
                                 current_turn_id=turn_id,

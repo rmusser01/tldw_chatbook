@@ -2144,11 +2144,77 @@ async def test_a_reply_the_failed_run_did_not_bear_is_refused(tmp_path, monkeypa
         await app.controller.retry_message(failed.id)
         assert _last(app, "assistant").content
         sent = len(app.sent)
+        from tldw_chatbook.Chat import console_send_diagnostics
+
+        stages = []
+        record = console_send_diagnostics.record_send_stage
+
+        def recorded(phase, status="entered", **kwargs):
+            stages.append(kwargs.get("surface_refusal_kind"))
+            return record(phase, status, **kwargs)
+
+        monkeypatch.setattr(console_send_diagnostics, "record_send_stage", recorded)
 
         await app.controller.submit_draft("One more?", session_id=app.session.id)
 
         assert len(app.sent) == sent
         assert app.reservation_errors[-1] == "unsupported_surface_change"
+        # The planner's refusal is recorded once, although the send could
+        # first have been re-recorded.
+        assert len([kind for kind in stages if kind is not None]) == 1
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_refusal_no_re_record_lifts_is_recorded_once(tmp_path, monkeypatch):
+    """A generated image below the last reply in a mix-in chat (TASK-33621.215,
+    refused as on dev): the send may be re-recorded, but no turn of unknown
+    delivery qualifies, so the planner's refusal it kept back is recorded,
+    once."""
+    from tldw_chatbook.Chat import console_send_diagnostics
+    from tldw_chatbook.Chat.console_chat_models import GenerationVariantMeta
+
+    png = bytes.fromhex(
+        "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+        "0000000d49444154789c6360000002000100ffff03000006000557bfabd40000000049"
+        "454e44ae426082"
+    )
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, plain_path=True, mixins=True
+    ) as app:
+        await _send(app, "Hello")
+        app.store.append_generation_message(
+            app.session.id,
+            content="[image] a red square",
+            variants=[
+                (
+                    png,
+                    "image/png",
+                    GenerationVariantMeta(
+                        prompt="a red square",
+                        negative_prompt="",
+                        backend="b",
+                        model=None,
+                        seed=1,
+                        style=None,
+                        params={},
+                    ),
+                )
+            ],
+            persist=True,
+        )
+        kinds = []
+        record = console_send_diagnostics.record_send_stage
+
+        def recorded(phase, status="entered", **kwargs):
+            kinds.append(kwargs.get("surface_refusal_kind"))
+            return record(phase, status, **kwargs)
+
+        monkeypatch.setattr(console_send_diagnostics, "record_send_stage", recorded)
+
+        await app.controller.submit_draft("And now?", session_id=app.session.id)
+
+        assert app.reservation_errors == ["unsupported_surface_change"]
+        assert len([kind for kind in kinds if kind is not None]) == 1
 
 
 from Tests.Chat.test_console_trace_current_turn_transforms import (  # noqa: E402,F401
