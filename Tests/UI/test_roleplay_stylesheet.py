@@ -43,6 +43,7 @@ SHARED_CLAIMS = frozenset(
         "workbench-header-subtitle",
         "workbench-header-status",
         "-active",
+        "is-active",
         "option-list--option-highlighted",
         "input--placeholder",
     }
@@ -101,6 +102,7 @@ def test_every_roleplay_selector_carries_a_roleplay_token():
     # The guard itself is not vacuous:
     assert not _anchored(".workbench-header-title")
     assert not _anchored("Button.-active")
+    assert not _anchored("Button.is-active")  # B3: a shared claim, never an anchor
     assert _anchored("#personas-header .workbench-header-title")
 
 
