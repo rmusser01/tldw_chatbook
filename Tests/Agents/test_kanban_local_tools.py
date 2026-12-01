@@ -16,7 +16,7 @@ from tldw_chatbook.Agents.kanban_tool_specs import (
     KANBAN_TOOLS_GATE_KEY,
     kanban_specs,
 )
-from tldw_chatbook.Agents.local_tool_provider import LocalToolExposure, LocalToolProvider
+from tldw_chatbook.Agents.local_tool_provider import LocalToolExposure
 from tldw_chatbook.Agents.run_tool_policy import (
     PERSONA_POLICY_CALL_CAP_REFUSAL,
     RunToolPolicy,

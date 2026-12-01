@@ -49,8 +49,9 @@ Reason: Uses the existing kanban_cards.metadata_json column and LocalKanbanServi
 
 ## Implementation Notes
 
-- **Approach.** `UI/Kanban/kanban_card_editor.py` holds the editor (`EditCardModal`), the row-to-view mapper (`card_view`), and the option loaders as plain functions, so the option loading is tested against the real persona and workspace stores rather than through a screen. The board screen gained the `e` binding, `action_edit_card`, and a save that reuses `_run_mutation`, the one path that already toasts a failure, reselects the card and refreshes.
+- **Approach.** `UI/Kanban/kanban_card_editor.py` holds the editor (`EditCardModal`) and the option loaders as plain functions, so the option loading is tested against the real persona and workspace stores rather than through a screen. The row-to-view mapper (`card_view`) and the metadata parser sit beside `CardView` in `board_models.py`, which is pure. The board screen gained the `e` binding, `action_edit_card`, and a save that reuses `_run_mutation`, the one path that already toasts a failure, reselects the card and refreshes.
 - **Decisions.**
+  - The board imports the editor only when `e` is pressed. A module-scope import put one more module on the startup path and failed CI's boot-budget guard (`MAX_PASS_ADDED_MODULES`, 559 over 558); deferring the import is ADR-097's first sanctioned response and needs no exception. Reproduced locally both ways: red with the eager import, green with the lazy one.
   - The assignment is four `metadata` keys: `assigned_persona_id`, `assigned_persona_name`, `assigned_workspace_id`, `assigned_workspace_name`. The names are cached so the card renders without a lookup; the ids are authoritative.
   - A stored persona or workspace id that no longer exists stays selectable as "(missing) …" so the editor opens and the user can reassign; the prefix is display only and is never stored as the name.
   - `ctrl+s` saves in the card editor, per ADR-299's 2026-10-03 refinement (an editing form with a visible Save button). The dialog states the key, since a modal has no footer of its own.

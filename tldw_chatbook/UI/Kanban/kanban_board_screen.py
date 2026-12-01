@@ -35,6 +35,7 @@ from tldw_chatbook.UI.Kanban.board_models import (
     CardView,
     FilterState,
     SelectionState,
+    card_view,
     filter_snapshot,
     select_after_refresh,
 )
@@ -43,12 +44,6 @@ from tldw_chatbook.UI.Kanban.board_widgets import (
     BoardHeader,
     CardInspector,
     CardWidget,
-)
-from tldw_chatbook.UI.Kanban.kanban_card_editor import (
-    EditCardModal,
-    card_view,
-    persona_options,
-    workspace_options,
 )
 from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
 
@@ -488,6 +483,15 @@ class KanbanBoardScreen(BaseAppScreen):
         card = self._selected_card()
         if card is None:
             return
+        # Imported here, not at module scope: the editor pulls in Textual's
+        # form widgets, and a module-level import would load them at startup
+        # (ADR-097 boot budget). It is needed only when the user presses ``e``.
+        from tldw_chatbook.UI.Kanban.kanban_card_editor import (
+            EditCardModal,
+            persona_options,
+            workspace_options,
+        )
+
         app = self.app_instance
         try:
             personas = persona_options(getattr(app, "local_character_persona_service", None))

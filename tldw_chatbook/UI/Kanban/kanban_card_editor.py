@@ -2,13 +2,16 @@
 
 TASK-43782. The assignment lives in the card's ``metadata`` under four
 ``assigned_*`` keys, so no schema change is needed; every other metadata key
-is preserved on save. A module of its own because the board screen is pinned
-by the screen size ratchet and a five-field form belongs with its own tests.
+is preserved on save.
+
+The board imports this module only when the user presses ``e``: it pulls in
+Textual's form widgets, which have no place on the startup path (ADR-097
+boot budget). The row-to-view mapper it used to hold lives beside ``CardView``
+in ``board_models``, which is pure and already loaded there.
 """
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from textual import events
@@ -25,19 +28,6 @@ from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 _NONE = "__none__"
 
 PRIORITIES: tuple[str, ...] = ("low", "medium", "high", "urgent")
-
-
-def parse_metadata(raw: Any) -> dict[str, Any]:
-    """The card's metadata as a dict, whatever shape the store handed back."""
-    if isinstance(raw, dict):
-        return dict(raw)
-    if isinstance(raw, str) and raw.strip():
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            return {}
-        return dict(parsed) if isinstance(parsed, dict) else {}
-    return {}
 
 
 def merge_assignment(
@@ -212,24 +202,3 @@ class EditCardModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | None]):
         name = next((label for label, candidate in options if candidate == value), value)
         # The "(missing) " prefix is display only; never store it as the name.
         return value, name.removeprefix("(missing) ")
-
-
-def card_view(card: dict[str, Any], *, status: str, list_id: int) -> CardView:
-    """Map one store row onto the board's ``CardView``."""
-    metadata = parse_metadata(card.get("metadata"))
-    return CardView(
-        id=int(card["id"]),
-        list_id=int(card.get("list_id") or list_id),
-        title=str(card.get("title") or ""),
-        status=status,
-        description=str(card.get("description") or ""),
-        priority=card.get("priority"),
-        due_date=card.get("due_date"),
-        updated_at=card.get("updated_at"),
-        assigned_persona_id=metadata.get("assigned_persona_id"),
-        assigned_persona_name=metadata.get("assigned_persona_name"),
-        assigned_workspace_id=metadata.get("assigned_workspace_id"),
-        assigned_workspace_name=metadata.get("assigned_workspace_name"),
-        metadata=metadata,
-        version=card.get("version"),
-    )

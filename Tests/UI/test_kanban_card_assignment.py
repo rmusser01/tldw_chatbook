@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -14,14 +13,19 @@ from tldw_chatbook.Character_Chat.local_character_persona_service import (
 )
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
-from tldw_chatbook.UI.Kanban.board_models import BoardSnapshot, CardView, FilterState, filter_snapshot
+from tldw_chatbook.UI.Kanban.board_models import (
+    BoardSnapshot,
+    CardView,
+    FilterState,
+    card_view,
+    filter_snapshot,
+    parse_metadata,
+)
 from tldw_chatbook.UI.Kanban.board_widgets import _card_text, _inspector_text
 from tldw_chatbook.UI.Kanban.kanban_board_screen import KanbanBoardScreen, NewCardModal
 from tldw_chatbook.UI.Kanban.kanban_card_editor import (
     EditCardModal,
-    card_view,
     merge_assignment,
-    parse_metadata,
     persona_options,
     workspace_options,
 )

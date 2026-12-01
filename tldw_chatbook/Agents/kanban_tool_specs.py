@@ -8,8 +8,6 @@ the service here.
 
 from __future__ import annotations
 
-from types import MappingProxyType
-
 from tldw_chatbook.Tools.kanban_tool_service import KanbanToolService
 
 from .local_tool_provider import (
