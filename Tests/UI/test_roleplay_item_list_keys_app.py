@@ -113,6 +113,100 @@ async def test_tab_after_the_items_pane_collapses_lands_inside_the_screen(volume
             assert node.display, node
 
 
+async def _show_the_blocked_chip(pilot, screen, monkeypatch) -> None:
+    """No chat provider: the header's blocked chip (Enter opens Settings,
+    so it leaves Roleplay) shows and is a Tab stop."""
+    monkeypatch.setattr(
+        screen.preview,
+        "console_handoff_readiness",
+        lambda: (False, "No chat provider is configured."),
+    )
+    screen._update_title()
+    chip = screen.query_one("#personas-header-blocked")
+    await wait_until(pilot, lambda: chip in screen.focus_chain, what="the chip")
+
+
+@pytest.mark.parametrize("layout", ["60x24", "both rails collapsed"])
+@pytest.mark.parametrize("mode", ["lore", "dictionaries"])
+async def test_a_book_kind_with_the_list_hidden_never_tabs_onto_a_leaving_control(
+    mock_app_instance, volume_348, monkeypatch, mode, layout
+):
+    """Spec I1, I2 (R13): Lore books and Chat dictionaries hide the preview,
+    so where the layout hides the list (the one-pane layout at 60 columns,
+    or both rails collapsed) no F6 stop of a shown stage is in the focus
+    chain. Arrival then falls back to the active kind's chip, a navigation
+    control that never leaves: the one-pane re-land and Tab from nothing
+    land there, never on None or on the blocked chip, whose Enter leaves
+    for Settings. New with B3 and fixed by it: the blocked chip is a Tab
+    stop only on the B3 branch."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _show_the_blocked_chip(pilot, screen, monkeypatch)
+        assert await pilot.click(f"#personas-mode-{mode}")
+        await wait_until(pilot, lambda: screen.state.active_mode == mode, what=mode)
+        await settle(pilot)
+        item_list = screen.query_one(RoleplayItemList)
+        item_list.focus()
+        await settle(pilot)
+        if layout == "60x24":
+            await pilot.resize_terminal(60, 24)
+        else:
+            assert await pilot.click("#personas-library-rail-collapse")
+            assert await pilot.click("#personas-inspector-rail-collapse")
+        await wait_until(
+            pilot, lambda: item_list not in screen.focus_chain, what="the list hidden"
+        )
+        await settle(pilot)
+        chip = screen.query_one(f"#personas-mode-{mode}")
+        if layout == "60x24":
+            assert screen.focused is chip  # the one-pane re-land
+        await pilot.press("tab")
+        focused = screen.focused
+        assert focused is not None and focused in screen.focus_chain, focused
+        assert not frame_state.leaves_screen(focused.id, focused.classes), focused
+        screen.set_focus(None)
+        await pilot.pause()
+        await pilot.press("tab")
+        assert screen.focused is chip, screen.focused
+        assert screen.arrival_focus_target() is chip
+
+
+async def test_closing_f1_with_nothing_focused_never_lands_on_the_hidden_list(
+    volume_348,
+):
+    """Spec I1: with the items pane collapsed and nothing focused, F1 then
+    Escape gives focus back to Roleplay's arrival target. Textual re-applies
+    ``AUTO_FOCUS`` (the list) on a resume that finds nothing focused, and
+    ``focusable`` ignores a hidden pane, so without the screen's own landing
+    the closed panel left focus on the hidden list. New with B3 and fixed by
+    it: on dev the App's ``AUTO_FOCUS`` put it on the nav bar instead."""
+    from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
+
+    async with roleplay_full_app(size=SIZE, character_db=volume_348) as pilot:
+        app = pilot.app
+        screen = app.screen
+        pane = screen.query_one("#personas-library-pane")
+        assert await pilot.click("#personas-library-rail-collapse")
+        await wait_until(pilot, lambda: not pane.display, what="collapsed")
+        await settle(pilot)
+        screen.set_focus(None)
+        await pilot.pause()
+        await pilot.press("f1")
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, WorkbenchHelpPanel),
+            what="the help panel",
+        )
+        await pilot.press("escape")
+        await wait_until(pilot, lambda: app.screen is screen, what="Roleplay")
+        await settle(pilot)
+        focused = screen.focused
+        assert focused is not None and focused in screen.focus_chain, focused
+        assert focused is screen.arrival_focus_target()
+
+
 # ---- Frame slice B3: letters act only on navigation surfaces (spec 4.6, 4.12; AC#4) ----
 
 #: (what to open first, the control): a button, a text field or a form control.

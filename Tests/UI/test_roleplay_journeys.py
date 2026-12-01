@@ -451,8 +451,9 @@ async def test_enter_on_the_focused_blocked_chip_opens_provider_settings(
     """R11 (AC#15): the header's blocked chip is a Tab stop (Shift+Tab from
     the first kind chip reaches it), shows its focus (``bold underline
     reverse``, hover is ``bold underline``), and Enter on it opens Settings
-    for the chat provider, as a click does. It is in LEAVES_SCREEN_IDS, so
-    no arrival or F6 stop lands on it. On dev (B1's interim) it was
+    for the chat provider, as a click does. It is in LEAVES_SCREEN_IDS: no
+    F6 target names it, and arrival falls back to the active kind's chip
+    before Tab's region walk could start on it. On dev (B1's interim) it was
     click-only; B3 makes it keyboard-reachable."""
     async with roleplay_full_app(size=(160, 45), character_db=volume_348) as pilot:
         screen = pilot.app.screen
