@@ -2112,6 +2112,12 @@ jobs:
     # node mid-file, a mounted TldwCli): 32 passed in 14.8 s serially with this
     # step's flags at load 18-24. It now pins that a fork child of the app
     # ends by SIGTERM.
+    # TASK-42656 (round 30): two Console send files on no PR lane before. The
+    # async MCP snapshot file (sandboxed, 64 tests, about 105 s serially at load
+    # 9-11) before the bootstrap block, and the default-config second-chat send
+    # file (bootstrap_profile, 3 tests in private children, about 98 s) last.
+    # Their red nodes are strict xfails naming TASK-43746, TASK-43747 and
+    # TASK-43748. About 4-5 more minutes here, roughly 16-17 of 20.
     name: Architecture guard contracts
     if: needs.preflight.outputs.full == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
@@ -2189,6 +2195,7 @@ jobs:
             Tests/Architecture/test_timer_path_static_update_inventory.py \
             Tests/test_real_profile_guard.py \
             Tests/App/test_app_shutdown.py \
+            Tests/Chat/test_console_async_mcp_snapshot.py \
             Tests/ChaChaNotesDB/test_historical_bootstrap.py \
             Tests/ChaChaNotesDB/test_trigger_census.py \
             Tests/ChaChaNotesDB/test_index_census.py \
@@ -2196,6 +2203,7 @@ jobs:
             Tests/ChaChaNotesDB/test_portrait_regions_migration.py \
             Tests/DB/test_client_media_debug_logging.py \
             Tests/Architecture/test_persistent_terminal_privacy_boundary.py \
+            Tests/Chat/test_console_default_send_capture.py \
             --timeout=180 \
             --tb=short
 

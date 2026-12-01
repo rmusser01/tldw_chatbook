@@ -1566,6 +1566,10 @@ MINIMUM_FILES = 2998
 # - PR #3423 rebase 32 (2026-11-30): re-based onto dev a1e85a8fc9, whose
 #   census holds 2998 entries: 2998 + 39 = 3037.
 MINIMUM_FILES = 3037
+# TASK-42656 (round 30): two whole files appended, and the send-draft
+# snapshot file's four node entries merged into one whole-file entry:
+# 3037 + 2 - 3 = 3036.
+MINIMUM_FILES = 3036
 
 
 def read_census(path: Path) -> list[str]:

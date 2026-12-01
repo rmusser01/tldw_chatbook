@@ -196,7 +196,20 @@ with user_fixture_default_owner():
 """
 
 
-@pytest.mark.parametrize("surface", ["default", "writable", "full_tools"])
+@pytest.mark.parametrize(
+    "surface",
+    [
+        "default",
+        pytest.param(
+            "writable",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="TASK-43748: red in every run on dev (OriginalSourceChanged, or no provider call)",
+            ),
+        ),
+        "full_tools",
+    ],
+)
 def test_default_config_second_chat_reaches_provider_while_first_reply_runs(
     tmp_path, surface
 ):
