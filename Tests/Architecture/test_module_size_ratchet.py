@@ -745,7 +745,10 @@ _BUDGETS: dict[str, int] = {
     # _key_layout, _key_state): +100 (17,151 -> 17,251).
     # T6, the screen-level ctrl+enter retired (its binding, action and footer
     # hint): -14 (17,251 -> 17,237); the row follows it down.
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17237,
+    # T7, the Escape ladder (action_roleplay_escape and its rung helpers
+    # replace action_personas_escape; _key_state's Escape fields;
+    # _guard_would_confirm): +47 (17,237 -> 17,284).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17284,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -793,7 +796,9 @@ _BUDGETS: dict[str, int] = {
     # T4, the key projection's contexts and keys (FocusFacts, KeyLayout,
     # KeyState, KeyHint, KeyRow, KEY_TABLE, focus_context, armed_keys,
     # key_armed): +311 (874 -> 1,185).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1185,
+    # T7, the Escape ladder (EscapeRung, escape_rung, the field exits,
+    # marks_cleared_toast; KeyState's Escape fields): +130 (1,185 -> 1,315).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1315,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision

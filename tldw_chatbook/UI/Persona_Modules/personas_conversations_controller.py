@@ -1229,6 +1229,11 @@ class PersonasConversationsController:
         }.get(result.kind, "The conversation could not be opened. Retry.")
         self.screen._notify(copy, "warning")
 
+    @property
+    def resume_opening(self) -> bool:
+        """Whether a Resume chat is still opening, so ``cancel_resume`` can stop it."""
+        return self._resume_cancellation is not None
+
     def cancel_resume(self) -> bool:
         """Cancel the caller-owned opening phase before Console commit."""
 
