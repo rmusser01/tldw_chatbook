@@ -33,6 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 from ..config import coerce_int_setting, get_cli_setting
@@ -370,7 +371,9 @@ def _classify(
     )
 
 
-async def execute_recurring_question(app: Any, definition_row: dict) -> ExecutionOutcome:
+async def execute_recurring_question(
+    search_service: Any, definition_row: dict
+) -> ExecutionOutcome:
     """Run one `recurring_question` definition: scope -> retrieval -> (maybe)
     generation -> classification.
 
@@ -383,8 +386,8 @@ async def execute_recurring_question(app: Any, definition_row: dict) -> Executio
     "never raises" boundary for a scheduled run.
 
     Args:
-        app: The running `TldwCli` app instance, passed through to
-            `run_library_rag_search`.
+        search_service: The app's Library RAG search service, or `None`
+            when it is unavailable (retrieval then degrades).
         definition_row: The `recurring_question` automation-definition row
             (as a dict) to execute.
 
@@ -439,7 +442,8 @@ async def execute_recurring_question(app: Any, definition_row: dict) -> Executio
     top_k, high_confidence_only = _resolve_finding_policy(row.get("finding_policy"))
 
     retrieval_outcome = await run_library_rag_search(
-        app,
+        # `run_library_rag_search` reads the service off an app-shaped object.
+        SimpleNamespace(library_rag_search_service=search_service),
         LibraryRagSearchRequest(
             query=question,
             source_types=source_types,

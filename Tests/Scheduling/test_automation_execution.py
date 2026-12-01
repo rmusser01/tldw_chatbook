@@ -57,10 +57,9 @@ def _definition_row(**overrides: Any) -> dict:
     return row
 
 
-class _FakeApp:
-    """Stand-in `app` -- `run_library_rag_search` is monkeypatched, so this
-    never actually reads `library_rag_search_service`; it exists only
-    because `execute_recurring_question`'s signature takes an `app`.
+class _FakeSearchService:
+    """Stand-in Library RAG search service -- `run_library_rag_search` is
+    monkeypatched, so nothing calls it.
     """
 
 
@@ -131,6 +130,25 @@ def test_resolve_execution_target_max_tokens_capped_at_4000(monkeypatch):
     assert target["max_tokens"] == 4000
 
 
+# --- execute_recurring_question: search service ------------------------------
+
+
+@pytest.mark.asyncio
+async def test_retrieval_runs_on_the_search_service_it_is_given():
+    """The real `run_library_rag_search` over the passed service, no app."""
+    queries = []
+
+    class _EmptySearch:
+        async def search(self, query, *args, **kwargs):
+            queries.append(query)
+            return {"results": []}
+
+    outcome = await execute_recurring_question(_EmptySearch(), _definition_row())
+
+    assert queries == [_definition_row()["input"]["question"]]
+    assert outcome.outcome == "no_match"
+
+
 # --- execute_recurring_question: question_empty ------------------------------
 
 
@@ -144,7 +162,7 @@ async def test_question_empty_returns_degraded_without_calling_retrieval(monkeyp
         return LibraryRagSearchOutcome(status="ready", results=(_row(),))
 
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
-    outcome = await execute_recurring_question(_FakeApp(), _definition_row(input={"question": "   "}))
+    outcome = await execute_recurring_question(_FakeSearchService(), _definition_row(input={"question": "   "}))
     assert outcome.outcome == "degraded"
     assert outcome.answer_mode == "none"
     assert outcome.failure_reason == {"code": "question_empty"}
@@ -165,7 +183,7 @@ async def test_unsupported_scope_mode_returns_degraded_without_calling_retrieval
 
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
     outcome = await execute_recurring_question(
-        _FakeApp(),
+        _FakeSearchService(),
         _definition_row(config={"scope": {"mode": "bogus_mode"}}),
     )
     assert outcome.outcome == "degraded"
@@ -192,7 +210,7 @@ async def test_empty_resolved_scope_returns_degraded_without_calling_retrieval(m
 
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
     outcome = await execute_recurring_question(
-        _FakeApp(),
+        _FakeSearchService(),
         _definition_row(config={"scope": {"mode": "sources", "sources": ["not_a_real_source"]}}),
     )
     assert outcome.outcome == "degraded"
@@ -209,7 +227,7 @@ async def test_row1_retrieval_blocked_is_degraded(monkeypatch):
         return LibraryRagSearchOutcome(status="blocked", results=())
 
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
-    outcome = await execute_recurring_question(_FakeApp(), _definition_row())
+    outcome = await execute_recurring_question(_FakeSearchService(), _definition_row())
     assert outcome.outcome == "degraded"
     assert outcome.answer_mode == "none"
     assert outcome.failure_reason == {"code": "retrieval_blocked"}
@@ -222,7 +240,7 @@ async def test_row1_retrieval_failed_is_degraded(monkeypatch):
         return LibraryRagSearchOutcome(status="failed", results=())
 
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
-    outcome = await execute_recurring_question(_FakeApp(), _definition_row())
+    outcome = await execute_recurring_question(_FakeSearchService(), _definition_row())
     assert outcome.outcome == "degraded"
     assert outcome.failure_reason == {"code": "retrieval_failed"}
 
@@ -233,7 +251,7 @@ async def test_row2_zero_results_is_no_match(monkeypatch):
         return LibraryRagSearchOutcome(status="empty", results=())
 
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
-    outcome = await execute_recurring_question(_FakeApp(), _definition_row())
+    outcome = await execute_recurring_question(_FakeSearchService(), _definition_row())
     assert outcome.outcome == "no_match"
     assert outcome.answer_mode == "none"
     assert outcome.title == "No matching sources found"
@@ -255,7 +273,7 @@ async def test_row3_generation_disabled_is_evidence_only_without_generation_call
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
     monkeypatch.setattr(automation_execution, "generate_library_rag_answer", fake_generate)
     outcome = await execute_recurring_question(
-        _FakeApp(), _definition_row(config={"generation_mode": "disabled"})
+        _FakeSearchService(), _definition_row(config={"generation_mode": "disabled"})
     )
     assert outcome.outcome == "finding"
     assert outcome.answer_mode == "evidence_only"
@@ -274,7 +292,7 @@ async def test_row4_ready_answer_is_synthesized_finding(monkeypatch):
 
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
     monkeypatch.setattr(automation_execution, "generate_library_rag_answer", fake_generate)
-    outcome = await execute_recurring_question(_FakeApp(), _definition_row())
+    outcome = await execute_recurring_question(_FakeSearchService(), _definition_row())
     assert outcome.outcome == "finding"
     assert outcome.answer_mode == "synthesized"
     assert outcome.title == "Possible answer found"
@@ -298,7 +316,7 @@ async def test_row5_optional_not_ready_is_evidence_only_with_answer_dropped(monk
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
     monkeypatch.setattr(automation_execution, "generate_library_rag_answer", fake_generate)
     outcome = await execute_recurring_question(
-        _FakeApp(), _definition_row(config={"generation_mode": "optional"})
+        _FakeSearchService(), _definition_row(config={"generation_mode": "optional"})
     )
     assert outcome.outcome == "finding"
     assert outcome.answer_mode == "evidence_only"
@@ -322,7 +340,7 @@ async def test_row6_required_not_ready_is_degraded(monkeypatch, status):
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
     monkeypatch.setattr(automation_execution, "generate_library_rag_answer", fake_generate)
     outcome = await execute_recurring_question(
-        _FakeApp(), _definition_row(config={"generation_mode": "required"})
+        _FakeSearchService(), _definition_row(config={"generation_mode": "required"})
     )
     assert outcome.outcome == "degraded"
     assert outcome.answer_mode == "none"
@@ -343,7 +361,7 @@ async def test_finding_policy_top_k_override_is_passed_through_in_range(monkeypa
 
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
     await execute_recurring_question(
-        _FakeApp(), _definition_row(finding_policy={"preset": "balanced_findings", "top_k": 25})
+        _FakeSearchService(), _definition_row(finding_policy={"preset": "balanced_findings", "top_k": 25})
     )
     assert captured["top_k"] == 25
 
@@ -362,7 +380,7 @@ async def test_finding_policy_top_k_override_out_of_range_falls_back_to_default(
 
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
     await execute_recurring_question(
-        _FakeApp(), _definition_row(finding_policy={"preset": "balanced_findings", "top_k": 500})
+        _FakeSearchService(), _definition_row(finding_policy={"preset": "balanced_findings", "top_k": 500})
     )
     assert captured["top_k"] == 10
 
@@ -404,7 +422,7 @@ async def test_high_confidence_only_drops_weak_scored_rows(monkeypatch):
     monkeypatch.setattr(automation_execution, "run_library_rag_search", fake_search)
     monkeypatch.setattr(automation_execution, "generate_library_rag_answer", fake_generate)
     outcome = await execute_recurring_question(
-        _FakeApp(),
+        _FakeSearchService(),
         _definition_row(finding_policy={"preset": "high_confidence_only"}),
     )
     assert outcome.outcome == "finding"
@@ -490,7 +508,7 @@ async def test_scheduled_run_calls_the_handler_key_for_a_readiness_only_provider
     target = resolve_execution_target(_definition_row())
     assert (target["provider"], target["model"]) == (provider, "qwen3")
 
-    outcome = await execute_recurring_question(_FakeApp(), _definition_row())
+    outcome = await execute_recurring_question(_FakeSearchService(), _definition_row())
 
     assert len(calls) == 1, outcome
     assert calls[0]["api_endpoint"] == handler_key

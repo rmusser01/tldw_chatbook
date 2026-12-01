@@ -1,6 +1,10 @@
 import pytest
 
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.Notifications.client_notifications_db import ClientNotificationsDB
+from tldw_chatbook.Notifications.notification_dispatch_service import (
+    NotificationDispatchService,
+)
 from tldw_chatbook.Study_Interop import StudyScopeService
 from tldw_chatbook.Study_Interop.local_study_service import LocalStudyService
 
@@ -252,6 +256,22 @@ def test_local_study_service_lists_and_creates_decks():
         ("create_deck", "Biology", "Cell review"),
         ("get_deck", "deck-local-1"),
     ]
+
+
+def test_local_study_service_toasts_a_created_deck(tmp_path):
+    toasts = []
+    service = LocalStudyService(
+        db=FakeDB(),
+        notification_dispatch_service=NotificationDispatchService(
+            ClientNotificationsDB(tmp_path / "notifications.db")
+        ),
+        notify=lambda message, **_kwargs: toasts.append(message),
+    )
+
+    service.create_deck(name="Biology")
+
+    (toast,) = toasts
+    assert toast.startswith("Local study deck created: ") and toast.endswith("Biology")
 
 
 def test_local_study_service_counts_decks_and_due_flashcards():

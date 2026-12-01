@@ -170,8 +170,8 @@ class SchedulerLoop:
         # below is where the row's own fired/enabled/next_run_at state
         # actually changes, so this fires AFTER that write, on both the
         # handler-succeeded and handler-failed branches (both call it).
-        # Posting from `ReminderHandler.handle` instead (which also has
-        # an `app_getter`) would race the DB write: that call returns
+        # Posting from `ReminderHandler.handle` instead (which holds only a
+        # toast callable anyway) would race the DB write: that call returns
         # before `mark_reminder_dispatched` runs, so a UI refresh
         # triggered there could reload the pre-fire row. Guarded the same
         # way `on_queue_changed` is guarded elsewhere in this package --

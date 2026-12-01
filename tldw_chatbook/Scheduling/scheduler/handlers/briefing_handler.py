@@ -99,7 +99,7 @@ class BriefingJobHandler:
         generate: Callable[..., Awaitable[dict[str, Any]]] = generate_briefing,
         chachanotes_db_getter: Callable[[], CharactersRAGDB | None] | None = None,
         dispatch_service: Any | None = None,
-        notification_app_getter: Callable[[], Any | None] | None = None,
+        notify: Callable[..., Any] | None = None,
         incident_recorder: Any | None = None,
     ) -> None:
         """Initialize the handler.
@@ -129,7 +129,7 @@ class BriefingJobHandler:
                 existing test that does not care about auto-keep), both
                 simply disable auto-keep for that attempt; nothing about
                 generation itself depends on this parameter.
-            dispatch_service: `dispatch_service`/`notification_app_getter`
+            dispatch_service: `dispatch_service`/`notify`
                 follow the same optional-collaborator discipline as
                 `chachanotes_db_getter`: absent means headless/tests and
                 every notification path is a no-op. When given (production
@@ -138,17 +138,15 @@ class BriefingJobHandler:
                 notification is dispatched per generation completion or
                 failure -- never for a claim-race skip. Notification
                 failures are contained exactly like `_auto_keep`'s.
-            notification_app_getter: The app is a *getter* for the same
-                late-binding reason `chachanotes_db` is: passed as `app=`
-                to `dispatch` at call time (the dispatch service only
-                uses it for transient toast delivery, never persistence),
-                resolved fresh on every notification.
+            notify: The app's bound `notify`, passed to `dispatch` (which
+                uses it only for transient toast delivery, never
+                persistence).
         """
         self.subscriptions_db = subscriptions_db
         self._generate = generate
         self._chachanotes_db_getter = chachanotes_db_getter
         self.dispatch_service = dispatch_service
-        self._notification_app_getter = notification_app_getter
+        self._notify = notify
         # TASK-26027: optional failure-incident recorder. None keeps
         # today's behavior (every failure notifies). When present it
         # groups repeat failures of one watchlist's brief by error
@@ -478,13 +476,8 @@ class BriefingJobHandler:
                     f"'{status}'" + (f": {error}" if error else "") + "."
                 )
                 severity = "warning"
-            app = (
-                self._notification_app_getter()
-                if self._notification_app_getter is not None
-                else None
-            )
             self.dispatch_service.dispatch(
-                app=app,
+                notify=self._notify,
                 category="briefing",
                 title=title,
                 message=message,
@@ -555,13 +548,8 @@ class BriefingJobHandler:
             return
         try:
             name = await asyncio.to_thread(self._watchlist_name, watchlist_id)
-            app = (
-                self._notification_app_getter()
-                if self._notification_app_getter is not None
-                else None
-            )
             self.dispatch_service.dispatch(
-                app=app,
+                notify=self._notify,
                 category="briefing",
                 title="Daily brief failed",
                 message=(

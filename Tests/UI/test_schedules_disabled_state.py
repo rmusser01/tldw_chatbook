@@ -418,9 +418,7 @@ async def test_a_dispatched_weekly_row_paints_its_relative_next_run(tmp_path, si
 
     db, _task_id = _dispatched_weekly_db(tmp_path)
     app = ConsolidatedCSSApp(css_path=[str(path) for path in APP_STYLESHEETS])
-    app.scheduling_service = SchedulingService(
-        db=db, runtime_source="local", app_getter=lambda: app
-    )
+    app.scheduling_service = SchedulingService(db=db, runtime_source="local")
     try:
         async with app.run_test(size=size) as pilot:
             workbench = SchedulesWorkbench(app_instance=pilot.app)

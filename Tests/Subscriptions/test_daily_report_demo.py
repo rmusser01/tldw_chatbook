@@ -15,6 +15,10 @@ from types import SimpleNamespace
 import pytest
 
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
+from tldw_chatbook.Notifications.client_notifications_db import ClientNotificationsDB
+from tldw_chatbook.Notifications.notification_dispatch_service import (
+    NotificationDispatchService,
+)
 from tldw_chatbook.Subscriptions import daily_report_demo
 from tldw_chatbook.Subscriptions.daily_report_demo import (
     DEMO_CADENCE_SECONDS,
@@ -106,7 +110,6 @@ def _service(tmp_path, monkeypatch, *, chat=None, profiles=(), fail_fetch=False)
         subscriptions_db=db,
         local_watchlists_getter=lambda: local,
         dispatch_service=spy,
-        app_getter=lambda: None,
         tts_service_getter=lambda: None,
         tts_profile_service_getter=lambda: _ProfileService(profiles),
         chat=chat if chat is not None else _FakeChat(),
@@ -254,6 +257,27 @@ async def test_run_demo_is_idempotent_when_a_schedule_exists(tmp_path, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_a_second_detached_demo_is_refused_with_a_toast(tmp_path):
+    toasts = []
+    service = DailyReportDemoService(
+        subscriptions_db=None,
+        local_watchlists_getter=lambda: None,
+        dispatch_service=NotificationDispatchService(
+            ClientNotificationsDB(tmp_path / "notifications.db")
+        ),
+        notify=lambda message, **_kwargs: toasts.append(message),
+        chat=_FakeChat(),
+    )
+
+    running = service.run_demo_detached()
+    assert running is not None
+    assert service.run_demo_detached() is None
+    await running
+
+    assert [toast.split(":")[0] for toast in toasts] == ["A demo is already running"]
+
+
+@pytest.mark.asyncio
 async def test_run_demo_without_local_service_reports_unavailable(
     tmp_path, monkeypatch
 ):
@@ -263,7 +287,6 @@ async def test_run_demo_without_local_service_reports_unavailable(
         subscriptions_db=db,
         local_watchlists_getter=lambda: None,
         dispatch_service=spy,
-        app_getter=lambda: None,
         chat=_FakeChat(),
     )
     outcome = await service.run_demo()
@@ -369,14 +392,12 @@ async def test_concurrent_run_demo_calls_cannot_double_seed(tmp_path, monkeypatc
         subscriptions_db=db,
         local_watchlists_getter=lambda: local,
         dispatch_service=spy,
-        app_getter=lambda: None,
         chat=_FakeChat(),
     )
     service_b = DailyReportDemoService(
         subscriptions_db=db,
         local_watchlists_getter=lambda: local,
         dispatch_service=spy,
-        app_getter=lambda: None,
         chat=_FakeChat(),
     )
 

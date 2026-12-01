@@ -4,13 +4,14 @@
 nothing about the app's actual media/notes/keyword seams -- it is driven
 entirely by three injected callables (``media_lister``, ``notes_lister``,
 ``tag_lister``). This module builds the REAL versions of those callables,
-wired to the app-level seams the rest of Console already uses:
+wired to the seams the rest of Console already uses. Whoever builds a lister
+passes those services in (TASK-38726):
 
-- Media: ``app.media_reading_scope_service.search_media`` (the same seam
+- Media: ``MediaReadingScopeService.search_media`` (the same seam
   ``Library.library_local_rag_search_service`` uses for scoped keyword
   search).
-- Notes: ``app.notes_scope_service.search_notes`` for text queries,
-  ``app.chachanotes_db.list_notes``/``get_keywords_for_notes_batch`` for the
+- Notes: ``NotesScopeService.search_notes`` for text queries,
+  ``CharactersRAGDB.list_notes``/``get_keywords_for_notes_batch`` for the
   untextfiltered/tag-filtered paths (see ``_NotesSourceLister`` for why).
 - Tags: a union of both DBs' Keywords vocabularies -- ``MediaDatabase.
   get_keyword_usage_stats()`` (media) and a capped scan over
@@ -24,20 +25,18 @@ visibility/workspace filtering -- restriction to a workspace's own item set
 (the picker's ``universe`` parameter) is applied entirely inside the modal
 itself, never here.
 
-All three adapters are plain, dependency-light objects over the app
-instance (mirroring ``LibraryLocalRagSearchService``'s own
-``getattr(self._app, "...", None)`` seam-lookup convention) so they can be
-constructed once per modal-open call.
+All three adapters are plain, dependency-light objects over those services,
+constructed once per modal-open call. A missing service (``None``) degrades to
+an empty result.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
-from tldw_chatbook.DB.Client_Media_DB_v2 import fetch_keywords_for_media_batch
 from tldw_chatbook.Library.library_fts_query import build_fts_match_query
 from tldw_chatbook.Chat.rag_scope import (
     SORT_TITLE,
@@ -123,25 +122,25 @@ class _MediaSourceLister:
     alone. For TWO OR MORE selected tags, OR is computed client-side
     instead (task-9 review finding 3, see ``_MEDIA_TAG_OR_FETCH_CAP``):
     ``must_have_keywords`` is no longer forwarded, and matching batch-fetches
-    each candidate's tags via ``fetch_keywords_for_media_batch`` and keeps
-    any item sharing at least one tag with the selection.
+    each candidate's tags via the injected ``fetch_keywords`` and keeps any
+    item sharing at least one tag with the selection.
     """
 
-    def __init__(self, app: Any) -> None:
-        self._app = app
-
-    def _service(self) -> Any:
-        return getattr(self._app, "media_reading_scope_service", None)
-
-    def _media_db(self) -> Any:
-        return getattr(self._app, "media_db", None)
+    def __init__(
+        self,
+        *,
+        service: Any,
+        fetch_keywords: Callable[[list[int]], Mapping[int, list[str]]] | None,
+    ) -> None:
+        self._service = service
+        self._fetch_keywords = fetch_keywords
 
     async def _keywords_for_media(
         self, media_ids: tuple[str, ...]
     ) -> dict[str, tuple[str, ...]]:
         """Batch-fetch keyword tags for a set of media ids, off-loop.
 
-        Single query via ``fetch_keywords_for_media_batch`` (task-9 review
+        Single query via the injected ``fetch_keywords`` (task-9 review
         finding 3) -- mirrors ``_NotesSourceLister._tags_for_batch``'s
         equivalent batched seam over ``get_keywords_for_notes_batch`` (PR
         #747 review). Degrades to an empty mapping (no matches) on any
@@ -149,8 +148,8 @@ class _MediaSourceLister:
         under an active tag filter, so a broken lookup must never widen to
         "everything matches".
         """
-        db = self._media_db()
-        if db is None or not media_ids:
+        fetch_keywords = self._fetch_keywords
+        if fetch_keywords is None or not media_ids:
             return {}
         try:
             int_ids = [int(media_id) for media_id in media_ids]
@@ -158,7 +157,7 @@ class _MediaSourceLister:
             return {}
         try:
             keywords_by_id = await asyncio.to_thread(
-                run_finite_local_worker, fetch_keywords_for_media_batch, db, int_ids
+                run_finite_local_worker, fetch_keywords, int_ids
             )
         except Exception:
             return {}
@@ -175,7 +174,7 @@ class _MediaSourceLister:
         Only reached for 2+ selected tags -- see the class docstring and
         ``_MEDIA_TAG_OR_FETCH_CAP``.
         """
-        service = self._service()
+        service = self._service
         if service is None:
             return []
         try:
@@ -221,7 +220,7 @@ class _MediaSourceLister:
             return await self._list_page_title_sorted(
                 text=text, tags=tags, offset=offset, limit=limit
             )
-        service = self._service()
+        service = self._service
         if service is None:
             return ScopeListPage(items=(), total_matching=0)
         kwargs: dict[str, Any] = {
@@ -261,7 +260,7 @@ class _MediaSourceLister:
         reached for 0/1 selected tags (see ``list_page``); 2+ tags route
         through ``_matching_multi_tag`` instead.
         """
-        service = self._service()
+        service = self._service
         if service is None:
             return ScopeListPage(items=(), total_matching=0)
         kwargs: dict[str, Any] = {"sort_by": "last_modified_desc"}
@@ -287,7 +286,7 @@ class _MediaSourceLister:
         if len(tags) >= 2:
             matched = await self._matching_multi_tag(text=text, tags=tags)
             return tuple(item.source_id for item in matched)
-        service = self._service()
+        service = self._service
         if service is None:
             return ()
         kwargs: dict[str, Any] = {}
@@ -311,9 +310,22 @@ class _MediaSourceLister:
         )
 
 
-def build_media_source_lister(app: Any) -> SourceLister:
-    """Build the picker's real media ``SourceLister``."""
-    return _MediaSourceLister(app)
+def build_media_source_lister(
+    *,
+    service: Any,
+    fetch_keywords: Callable[[list[int]], Mapping[int, list[str]]] | None,
+) -> SourceLister:
+    """Build the picker's real media ``SourceLister``.
+
+    Args:
+        service: The app's ``MediaReadingScopeService``, or ``None``.
+        fetch_keywords: Blocking batch read of media id -> keyword texts, run
+            on a worker thread; ``None`` when there is no Media database.
+
+    Returns:
+        A lister over every local media item.
+    """
+    return _MediaSourceLister(service=service, fetch_keywords=fetch_keywords)
 
 
 # -- notes ---------------------------------------------------------------------
@@ -337,19 +349,17 @@ class _NotesSourceLister:
     filter caveats this adapter works around.
     """
 
-    def __init__(self, app: Any, *, user_id: str) -> None:
-        self._app = app
+    def __init__(self, *, db: Any, service: Any, user_id: str) -> None:
+        self._db = db
+        self._service = service
         self._user_id = user_id
 
-    def _db(self) -> Any:
-        return getattr(self._app, "chachanotes_db", None)
-
     async def _candidate_rows(self, *, text: str) -> list[dict[str, Any]]:
-        db = self._db()
+        db = self._db
         if db is None:
             return []
         if text:
-            service = getattr(self._app, "notes_scope_service", None)
+            service = self._service
             if service is None:
                 return []
             try:
@@ -386,7 +396,7 @@ class _NotesSourceLister:
         an active tag filter, so a broken lookup must never widen to
         "everything matches".
         """
-        db = self._db()
+        db = self._db
         if db is None or not note_ids:
             return {}
         try:
@@ -446,9 +456,20 @@ class _NotesSourceLister:
         return tuple(item.source_id for item in matched)
 
 
-def build_notes_source_lister(app: Any, *, user_id: str) -> SourceLister:
-    """Build the picker's real notes ``SourceLister`` for ``user_id``."""
-    return _NotesSourceLister(app, user_id=user_id)
+def build_notes_source_lister(
+    *, db: Any, service: Any, user_id: str
+) -> SourceLister:
+    """Build the picker's real notes ``SourceLister``.
+
+    Args:
+        db: The ChaChaNotes database, or ``None``.
+        service: The app's ``NotesScopeService``, or ``None``.
+        user_id: The notes user whose notes a text query searches.
+
+    Returns:
+        A lister over every local note.
+    """
+    return _NotesSourceLister(db=db, service=service, user_id=user_id)
 
 
 # -- tags ------------------------------------------------------------------------
@@ -491,7 +512,7 @@ def _notes_tag_usage(db: Any) -> dict[str, int]:
     return counts
 
 
-def build_keyword_tag_lister(app: Any) -> TagLister:
+def build_keyword_tag_lister(*, media_db: Any, notes_db: Any) -> TagLister:
     """Build the picker's real ``TagLister``, unioning media + notes vocabularies.
 
     Per design spec section 4: the chip/suggestion vocabulary itself is a
@@ -505,6 +526,13 @@ def build_keyword_tag_lister(app: Any) -> TagLister:
     ``run_finite_local_worker``. A bare executor read keeps that pool thread's
     connection, whose lease a backup's local pause never revokes, so an idle
     Create backup after opening the picker ended in ``admission_timeout``.
+
+    Args:
+        media_db: The Media database, or ``None``.
+        notes_db: The ChaChaNotes database, or ``None``.
+
+    Returns:
+        A tag lister that builds its vocabulary once, on first use.
     """
 
     # task-32804.12: the unioned usage vocabulary does not depend on `query`
@@ -519,7 +547,6 @@ def build_keyword_tag_lister(app: Any) -> TagLister:
     async def _build_counts() -> dict[str, int]:
         counts: dict[str, int] = {}
 
-        media_db = getattr(app, "media_db", None)
         if media_db is not None:
             try:
                 stats = await asyncio.to_thread(
@@ -539,11 +566,10 @@ def build_keyword_tag_lister(app: Any) -> TagLister:
                     continue
                 counts[text] = counts.get(text, 0) + usage
 
-        chachanotes_db = getattr(app, "chachanotes_db", None)
-        if chachanotes_db is not None:
+        if notes_db is not None:
             try:
                 notes_counts = await asyncio.to_thread(
-                    run_finite_local_worker, _notes_tag_usage, chachanotes_db
+                    run_finite_local_worker, _notes_tag_usage, notes_db
                 )
             except Exception:
                 notes_counts = {}

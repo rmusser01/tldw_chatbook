@@ -154,7 +154,10 @@ async def test_recurring_question_end_to_end(db, monkeypatch):
     dispatch_service = NotificationDispatchService(store=store)
     app = _FakeApp()
     handler = AutomationDefinitionHandler(
-        db=db, app_getter=lambda: app, dispatch_service=dispatch_service
+        db=db,
+        rag_search_service_getter=lambda: app.library_rag_search_service,
+        notify=app.notify,
+        dispatch_service=dispatch_service,
     )
 
     loop = SchedulerLoop(

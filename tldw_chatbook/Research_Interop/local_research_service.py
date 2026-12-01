@@ -9,7 +9,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from loguru import logger
 
@@ -94,7 +94,7 @@ class LocalResearchService:
         *,
         notification_dispatcher: Any | None = None,
         notification_dispatch_service: Any | None = None,
-        notification_app: Any | None = None,
+        notify: Callable[..., Any] | None = None,
     ):
         self.db = None
         self._memory_conn: sqlite3.Connection | None = None
@@ -109,7 +109,7 @@ class LocalResearchService:
         self.notification_dispatcher = (
             notification_dispatcher or notification_dispatch_service
         )
-        self.notification_app = notification_app
+        self.notify = notify
         #: Degraded, per-instance lease bookkeeping used only in external-db
         #: mode (task-3 review finding 6): ``self.db`` is an arbitrary
         #: external object with no lease columns and no lease API of its
@@ -598,7 +598,7 @@ class LocalResearchService:
         # complete the flow.
         try:
             dispatch(
-                app=self.notification_app,
+                notify=self.notify,
                 category="research",
                 title=f"Local research session {event}",
                 message=str(
@@ -1951,7 +1951,7 @@ class LocalResearchService:
         # the run whose terminal state this reports.
         try:
             dispatch(
-                app=self.notification_app,
+                notify=self.notify,
                 category="research",
                 title=f"Research run {status}",
                 message=str(

@@ -64,12 +64,6 @@ from tldw_chatbook.Scheduling.services.server_client import (
 _successful_begins = 0
 
 
-class _FakeApp:
-    """Only ``active_server_id`` is read by the transfer facade."""
-
-    active_server_id = "1"
-
-
 class _FakeReminderServerClient:
     """Stateful fake modeling the server side of ONE reminder's transfer.
 
@@ -165,7 +159,7 @@ class TransferInvariantMachine(RuleBasedStateMachine):
             db=self.db,
             server_client=self.server,
             runtime_source="local",
-            app_getter=lambda: _FakeApp(),
+            active_server_id_getter=lambda: "1",
         )
         # task-3 (ruling 4): `transfer_refusal` now also gates on a real
         # `refresh_server_reachability` probe (default `False`) -- this

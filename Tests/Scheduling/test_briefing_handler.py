@@ -948,7 +948,7 @@ async def test_the_real_app_wiring_getter_reads_chachanotes_db_live_not_frozen_a
 #
 # `_run_generation` auto-keeps completed briefings but never told the user
 # anything; these tests pin the optional `dispatch_service` /
-# `notification_app_getter` collaborators (same optional-collaborator
+# `notify` collaborators (same optional-collaborator
 # discipline as `chachanotes_db_getter`, and the same `ReminderHandler`
 # dispatch seam): one `category="briefing"` notification per generation
 # completion/failure, nothing on a claim-race skip, and silence when no
@@ -1000,13 +1000,13 @@ def _seeded_watchlist(db: SubscriptionsDB, name: str = "Daily Brief") -> int:
     return watchlist_id
 
 
-def _notify_handler(db, spy, *, generate=None, app_marker=object()):
+def _notify_handler(db, spy, *, generate=None, notify_marker=object()):
     return BriefingJobHandler(
         subscriptions_db=db,
         generate=generate or functools.partial(generate_briefing, chat=_canned_chat),
         chachanotes_db_getter=lambda: None,
         dispatch_service=spy,
-        notification_app_getter=lambda: app_marker,
+        notify=notify_marker,
     )
 
 
@@ -1015,9 +1015,9 @@ async def test_complete_scheduled_generation_dispatches_briefing_notification(tm
     db = SubscriptionsDB(tmp_path / "subs.db", "test")
     watchlist_id = _seeded_watchlist(db)
     spy = _DispatchSpy()
-    app_marker = object()
+    notify_marker = object()
 
-    handler = _notify_handler(db, spy, app_marker=app_marker)
+    handler = _notify_handler(db, spy, notify_marker=notify_marker)
     await handler._run_generation(watchlist_id)
 
     assert len(spy.calls) == 1
@@ -1027,7 +1027,7 @@ async def test_complete_scheduled_generation_dispatches_briefing_notification(tm
     assert "Daily Brief" in call["message"]
     assert call["source_entity_kind"] == "briefing"
     assert int(call["source_entity_id"]) >= 1
-    assert call["app"] is app_marker
+    assert call["notify"] is notify_marker
 
 
 @pytest.mark.asyncio

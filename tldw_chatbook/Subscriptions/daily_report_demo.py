@@ -224,7 +224,7 @@ class DailyReportDemoService:
         *,
         local_watchlists_getter: Callable[[], Any | None],
         dispatch_service: Any | None,
-        app_getter: Callable[[], Any | None],
+        notify: Callable[..., Any] | None = None,
         tts_service_getter: Callable[[], Any | None] | None = None,
         tts_profile_service_getter: Callable[[], Any | None] | None = None,
         chat: Callable[..., Any] = chat_api_call,
@@ -233,7 +233,7 @@ class DailyReportDemoService:
         self._db = subscriptions_db
         self._local_getter = local_watchlists_getter
         self._dispatch = dispatch_service
-        self._app_getter = app_getter
+        self._toast = notify
         self._tts_getter = tts_service_getter or (lambda: None)
         self._tts_profiles_getter = tts_profile_service_getter or (lambda: None)
         self._chat = chat
@@ -637,7 +637,7 @@ class DailyReportDemoService:
             return
         try:
             self._dispatch.dispatch(
-                app=self._app_getter(),
+                notify=self._toast,
                 category="briefing",
                 title=title,
                 message=message,

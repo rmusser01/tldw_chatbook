@@ -2392,7 +2392,7 @@ class ServiceWiringMixin(
             LocalStudyService(
                 self.chachanotes_db,
                 notification_dispatch_service=self.notification_dispatch_service,
-                notification_app=self,
+                notify=self.notify,
             )
             if self.chachanotes_db is not None
             else None
@@ -2401,7 +2401,7 @@ class ServiceWiringMixin(
             LocalQuizService(
                 self.chachanotes_db,
                 notification_dispatch_service=self.notification_dispatch_service,
-                notification_app=self,
+                notify=self.notify,
             )
             if self.chachanotes_db is not None
             else None
@@ -2451,7 +2451,7 @@ class ServiceWiringMixin(
             self.local_research_service = LocalResearchService(
                 get_research_db_path(),
                 notification_dispatcher=self.notification_dispatch_service,
-                notification_app=self,
+                notify=self.notify,
             )
         except Exception:
             logger.opt(exception=True).warning(
@@ -2509,7 +2509,7 @@ class ServiceWiringMixin(
                     self, "local_watchlists_service", None
                 ),
                 dispatch_service=self.notification_dispatch_service,
-                app_getter=lambda: self,
+                notify=self.notify,
                 tts_service_getter=lambda: getattr(self, "tts_service", None),
                 tts_profile_service_getter=lambda: getattr(
                     self, "_tts_profile_service", None
@@ -2538,6 +2538,12 @@ class ServiceWiringMixin(
         if notes_db is None:
             return {str(note_id) for note_id in note_ids}
         return set(notes_db.note_ids_present(note_ids))
+
+    def _local_automation_health(self, row: dict[str, Any]) -> tuple[str, str]:
+        """Return one definition row's read-time ``(health, reason)``."""
+        from .Scheduling.automation_health import compute_local_health
+
+        return compute_local_health(self, row)
 
     def _wire_watchlists_and_notifications_services(self) -> None:
         """Initialize source-aware watchlists and local notification services."""
@@ -2673,19 +2679,13 @@ class ServiceWiringMixin(
                 if getattr(self, "scheduler_loop", None) is not None
                 else None
             ),
-            # schedules-handoff PR-2, Task 6: `run_automation_now` (manual
-            # dispatch) resolves the app for read-time health
-            # (`compute_local_health`) and the automation handler through
-            # these getters rather than importing the handler module
-            # itself (ADR-097 boot-census rule) or holding either
-            # reference directly -- both are late-binding lambdas closing
-            # over `self`, same discipline as `on_queue_changed` above:
-            # `self` is still mid-`__init__` here, and
-            # `_get_automation_definition_handler` reads
-            # `self.scheduling_service` (assigned by this very statement)
-            # and `self.notification_dispatch_service`, neither resolved
-            # until the getter is actually called.
-            app_getter=lambda: self,
+            # schedules-handoff PR-2, Task 6: manual dispatch reaches health
+            # and the handler through callables, without importing the handler
+            # module (ADR-097) or holding the app (ADR-250). They resolve when
+            # called: `self` is still mid-`__init__` here, and the handler
+            # reads `self.scheduling_service`, which this statement assigns.
+            active_server_id_getter=lambda: self.active_server_id,
+            local_health=self._local_automation_health,
             automation_handler_getter=lambda: self._get_automation_definition_handler(),
         )
 
@@ -2727,7 +2727,7 @@ class ServiceWiringMixin(
                 subscriptions_db=subscriptions_db,
                 chachanotes_db_getter=lambda: getattr(self, "chachanotes_db", None),
                 dispatch_service=self.notification_dispatch_service,
-                notification_app_getter=lambda: self,
+                notify=self.notify,
                 # TASK-26027: group repeat brief failures into one incident
                 # (the ScheduledTasks DB owns the durable state machine).
                 incident_recorder=getattr(
@@ -2745,7 +2745,7 @@ class ServiceWiringMixin(
         handlers: dict[str, Handler] = {
             "reminder": ReminderHandler(
                 dispatch_service=self.notification_dispatch_service,
-                app_getter=lambda: self,
+                notify=self.notify,
             ),
         }
         if watchlist_handler is not None:

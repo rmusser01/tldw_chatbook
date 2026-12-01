@@ -6,6 +6,7 @@ import asyncio
 import re
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 from loguru import logger
@@ -30,6 +31,7 @@ from ...Chat.scope_picker_listers import (
     build_media_source_lister,
     build_notes_source_lister,
 )
+from ...DB.Client_Media_DB_v2 import fetch_keywords_for_media_batch
 from ...Event_Handlers.Chat_Events.chat_rag_events import (
     capture_console_staged_evidence_for_chat,
     resolve_effective_scope_for_chat,
@@ -337,10 +339,20 @@ class ConsoleRetrievalController:
     def _console_scope_picker_listers(self) -> tuple[Any, Any, Any]:
         """Build the real media, notes, and keyword listers."""
         user_id = getattr(self.app_instance, "notes_user_id", None) or "default_user"
+        services = self.app_instance.services
+        media_db = services.storage.media
+        notes_db = services.storage.chachanotes
         return (
-            build_media_source_lister(self.app_instance),
-            build_notes_source_lister(self.app_instance, user_id=user_id),
-            build_keyword_tag_lister(self.app_instance),
+            build_media_source_lister(
+                service=services.media.scope,
+                fetch_keywords=None
+                if media_db is None
+                else partial(fetch_keywords_for_media_batch, media_db),
+            ),
+            build_notes_source_lister(
+                db=notes_db, service=services.notes.scope, user_id=user_id
+            ),
+            build_keyword_tag_lister(media_db=media_db, notes_db=notes_db),
         )
 
     async def _apply_console_retrieval_scope_save(

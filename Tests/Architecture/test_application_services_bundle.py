@@ -10,6 +10,9 @@ last reader migrates (ADR-250 section 4). Three things are pinned here:
   through its alias, or is on the exclusion list below;
 * the module imports only the standard library at module level (ADR-097).
 
+Services the wiring builds with narrow callables (TASK-41051) are pinned here
+too: none of them receives, holds or returns the app.
+
 The shared profile-storage factory is tested here too (ADR-250 section 6,
 TASK-36947.7), with the Q2 census of ad hoc profile-database constructions. So
 is the MCP server's use of it: the per-user notes handles come from its opener,
@@ -34,6 +37,7 @@ import subprocess
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -343,6 +347,70 @@ def test_app_services_imports_only_the_standard_library_at_module_level() -> Non
             assert root == "__future__" or root in sys.stdlib_module_names, (
                 f"app_services.py imports {root!r} at module level (ADR-097)"
             )
+
+
+# Services the app's wiring builds with narrow callables, never the app itself
+# (ADR-250 section 2, rule 5; TASK-41051). Grows as more consumers migrate.
+NARROWLY_BUILT = frozenset(
+    {
+        "LocalStudyService",
+        "LocalQuizService",
+        "LocalResearchService",
+        "DailyReportDemoService",
+        "SchedulingService",
+        "AutomationDefinitionHandler",
+        "BriefingJobHandler",
+        "ReminderHandler",
+    }
+)
+
+
+def _hands_over_self(node: ast.AST) -> bool:
+    """Whether ``node`` uses ``self`` as a value, or reads its ``app`` property.
+
+    ``self.member`` and ``getattr(self, "member", ...)`` read one member; any
+    other use (``self``, ``lambda: self``, ``partial(f, self)``) passes the app.
+    """
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        return node.value.id == "self" and node.attr == "app"
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "getattr"
+        and isinstance(node.args[0], ast.Name)
+        and isinstance(node.args[1], ast.Constant)
+    ):
+        return node.args[1].value == "app" or any(
+            _hands_over_self(arg) for arg in node.args[2:]
+        )
+    if isinstance(node, ast.Name):
+        return node.id == "self"
+    return any(_hands_over_self(child) for child in ast.iter_child_nodes(node))
+
+
+@pytest.mark.unit
+def test_the_wiring_hands_the_app_to_none_of_its_narrowly_built_services() -> None:
+    built: set[str] = set()
+    handed: list[str] = []
+    for path in sorted(PACKAGE.glob("app*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id in NARROWLY_BUILT
+            ):
+                continue
+            built.add(node.func.id)
+            for value in [*node.args, *(keyword.value for keyword in node.keywords)]:
+                if _hands_over_self(value):
+                    handed.append(
+                        f"{path.name}:{value.lineno} {node.func.id}({ast.unparse(value)})"
+                    )
+    assert not handed, (
+        f"{handed}: pass the members or bound callables the service uses, not the "
+        "app (ADR-250 section 2, rule 5)."
+    )
+    assert built == NARROWLY_BUILT, f"not built in app*.py: {NARROWLY_BUILT - built}"
 
 
 # ADR-250 Q2 (TASK-36947.7): constructions of the ProfileStorage database classes
@@ -809,6 +877,56 @@ def test_every_alias_is_the_bundle_field_after_construction(request) -> None:
     from Tests.UI.app_factory import _build_test_app
 
     assert not _misaligned(_build_test_app())
+
+
+@private_profile_test
+def test_no_narrowly_built_service_holds_or_returns_the_app(request) -> None:
+    from Tests.UI.app_factory import _build_test_app
+
+    app = _build_test_app()
+    app.chachanotes_db = object()  # the factory app opens none, so has no study/quiz
+    app._wire_study_services()
+    scheduling, handler = app.scheduling_service, app._get_automation_definition_handler()
+    toasts = {  # service -> the attribute that holds its toast callable
+        app.local_study_service: "notify",
+        app.local_quiz_service: "notify",
+        app.local_research_service: "notify",
+        app.daily_report_demo_service: "_toast",
+        handler: "notify",
+        app._briefing_job_handler: "_notify",
+        app.scheduler_loop.handlers["reminder"]: "notify",
+    }
+    services = [scheduling, *toasts]
+    assert {type(service).__name__ for service in services} == NARROWLY_BUILT
+
+    def holds(value) -> bool:
+        if isinstance(value, partial):
+            return any(holds(part) for part in (*value.args, *value.keywords.values()))
+        return value is app
+
+    offenders = {
+        f"{type(service).__name__}.{name}"
+        for service in services
+        for name, value in vars(service).items()
+        if holds(value)
+        or (name.endswith("_getter") and value is not None and holds(value()))
+    }
+    assert not offenders, f"hold or return the app: {sorted(offenders)}"
+
+    # What they receive instead still reaches the app's own members.
+    from tldw_chatbook.Scheduling.automation_health import compute_local_health
+
+    wrong = {
+        type(service).__name__
+        for service, name in toasts.items()
+        if getattr(service, name) != app.notify
+    }
+    assert not wrong, f"their toast is not app.notify: {sorted(wrong)}"
+    assert scheduling.local_health == app._local_automation_health
+    row = {"family": "recurring_question", "config": {}}
+    assert scheduling.local_health(row) == compute_local_health(app, row)
+    assert scheduling.local_health(row) != compute_local_health(None, row)
+    assert handler.rag_search_service_getter() is app.library_rag_search_service
 
 
 @private_profile_test

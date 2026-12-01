@@ -30,6 +30,11 @@ f0e896122; 13 modules, stable across consecutive runs): the
 Persona_Visual/visual_identity wiring, Persona_Buddy preferences,
 Scheduling migration modules, the Subscriptions startup reconcile, and the
 Video_Generation store family. See `ALLOWED_CONSTRUCT_IMPORTS`.
+Re-measured 2026-11-29 (TASK-41041, base dev f25b733e25): 26 modules. Four
+more (`Chat.prompt_history`, `Backup_Recovery.async_file_participants`,
+`Notes.file_notes_replica`, `Widgets.emoji_picker`) were imported only to ask
+whether a backup participant's source was theirs; `_raw_participant` now looks
+them up in `sys.modules` instead.
 
 Raising: when this fails, the message names the unlisted modules. Prefer
 deferring the import to first feature use (the `Persona_Buddy.controller`
@@ -68,8 +73,27 @@ import pytest
 #: warm profile. Adding a row is the reviewed decision this guard forces.
 ALLOWED_CONSTRUCT_IMPORTS: frozenset[str] = frozenset(
     {
+        # ConsoleRuntime.__init__ reads the Canvas kill switch through it, to
+        # latch a disabled Canvas for this run.
+        "tldw_chatbook.Canvas.config_policy",
+        # seed_builtin_content, when _open_profile_chachanotes opens the
+        # profile's database (a parallel-init worker thread).
+        "tldw_chatbook.Character_Chat.builtin_pixel_migu",
+        # _wire_character_persona_services builds the local chat-dictionary
+        # service (build_dictionary_service).
+        "tldw_chatbook.Character_Chat.local_chat_dictionary_service",
+        # ConsoleRuntime.__init__ builds NativePluginHookPreparation; the
+        # Console screen imports it at module level too.
+        "tldw_chatbook.Chat.console_preparation_reads",
+        # _wire_server_context_provider migrates the legacy config target
+        # (upsert_legacy_config_target), which first checks through it that
+        # the MCP target store is readable.
+        "tldw_chatbook.MCP.recovery_activation",
         # Persona wiring (_wire_character_persona_services; the review's
         # original sighting -- reviewed and accepted as-is for now).
+        # persona_visual_participants is Persona_Visual.repository's
+        # module-level backup participant.
+        "tldw_chatbook.Backup_Recovery.persona_visual_participants",
         "tldw_chatbook.Character_Chat.visual_identity",
         "tldw_chatbook.Persona_Buddy.preferences",
         "tldw_chatbook.Persona_Visual",
@@ -82,11 +106,29 @@ ALLOWED_CONSTRUCT_IMPORTS: frozenset[str] = frozenset(
         "tldw_chatbook.Scheduling.db.migrations.v2_to_v3",
         # Subscriptions startup reconcile.
         "tldw_chatbook.Subscriptions.startup_reconcile",
-        # Video generation store wiring.
+        # build_default_tts_service binds the default clone-reference
+        # materializer there.
+        "tldw_chatbook.TTS.profile_source",
+        # Video generation store wiring. generated_media_lifetime is
+        # video_store's module-level backup participant; Media_Generation
+        # holds the config machinery Video_Generation.config is built on.
+        # config_machinery imports keyring at module level (the package's only
+        # such import): with jaraco and more_itertools, 19 of the 26
+        # third-party modules a warm construct newly loads, about 6 ms. Only
+        # keyring_get uses it.
+        "tldw_chatbook.Backup_Recovery.generated_media_lifetime",
+        "tldw_chatbook.Media_Generation",
+        "tldw_chatbook.Media_Generation.config_machinery",
         "tldw_chatbook.Video_Generation",
         "tldw_chatbook.Video_Generation.config",
         "tldw_chatbook.Video_Generation.video_formats",
         "tldw_chatbook.Video_Generation.video_store",
+        # TldwCli.__init__ installs the Select exit gate before Textual's own
+        # construct, so it covers every Select (TASK-41141).
+        "tldw_chatbook.Widgets.prune_safe_select",
+        # ConsoleRuntime.bind_change_review_consent_service builds the native
+        # initialization issuer from it.
+        "tldw_chatbook.Workspaces.change_tracking",
         # Research source-association readiness adapters
         # (_wire_research_source_association). TASK-23023 made the
         # Research_Workspace facade lazy, so this function-level import --

@@ -273,7 +273,7 @@ class TransferWorkbenchTestApp(ConsolidatedCSSApp):
             db=db,
             server_client=server_client,
             runtime_source="local",
-            app_getter=lambda: self,
+            active_server_id_getter=lambda: self.active_server_id,
         )
 
 

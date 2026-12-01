@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 
 class LocalQuizService:
@@ -13,20 +13,20 @@ class LocalQuizService:
         db: Any,
         *,
         notification_dispatch_service: Any = None,
-        notification_app: Any = None,
+        notify: Callable[..., Any] | None = None,
     ):
         self.db = db
         self.notification_dispatch_service = notification_dispatch_service
-        self.notification_app = notification_app
+        self.notify = notify
 
     def configure_notification_dispatch(
         self,
         *,
         notification_dispatch_service: Any = None,
-        notification_app: Any = None,
+        notify: Callable[..., Any] | None = None,
     ) -> None:
         self.notification_dispatch_service = notification_dispatch_service
-        self.notification_app = notification_app
+        self.notify = notify
 
     def _require_learning(self) -> Any:
         # Resolved on use, not in __init__: the services are built at boot and
@@ -51,7 +51,7 @@ class LocalQuizService:
             return None
         try:
             return dispatch(
-                app=getattr(self, "notification_app", None),
+                notify=getattr(self, "notify", None),
                 category="study",
                 title=title,
                 message=message,

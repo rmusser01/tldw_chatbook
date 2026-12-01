@@ -5650,7 +5650,7 @@ def _connected_service(tmp_path, app):
         db=db,
         server_client=_FakeConnectedServerClient(),
         runtime_source="local",
-        app_getter=lambda: app,
+        active_server_id_getter=lambda: app.active_server_id,
     )
     # task-3 (ruling 4): `transfer_refusal`/`_server_available` now also
     # gate on a real `refresh_server_reachability` probe (default
@@ -5712,7 +5712,7 @@ async def test_header_paints_checking_not_a_false_unreachable_during_mount_probe
         db=db,
         server_client=server_client,
         runtime_source="local",
-        app_getter=lambda: app,
+        active_server_id_getter=lambda: app.active_server_id,
     )
     app.scheduling_service = service
     try:
