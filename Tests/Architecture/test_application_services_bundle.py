@@ -393,6 +393,51 @@ def _hands_over_self(node: ast.AST) -> bool:
     return any(_hands_over_self(child) for child in ast.iter_child_nodes(node))
 
 
+def _is_self(node: ast.AST) -> bool:
+    return isinstance(node, ast.Name) and node.id == "self"
+
+
+def _stores_the_app(node: ast.AST) -> list[str]:
+    """The targets on another object that ``node`` stores the app into.
+
+    ``x.attr = <value>``, ``x.attr: T = <value>`` and ``setattr(x, "attr",
+    <value>)`` where the value hands over ``self``; a store on the app itself
+    (``self.attr = ...``) is composition, not a hand-off.
+    """
+    if isinstance(node, ast.Assign):
+        targets, value = node.targets, node.value
+    elif isinstance(node, ast.AnnAssign) and node.value is not None:
+        targets, value = [node.target], node.value
+    elif (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "setattr"
+        and len(node.args) == 3
+        and not _is_self(node.args[0])
+        and _hands_over_self(node.args[2])
+    ):
+        return [ast.unparse(node)]
+    else:
+        return []
+    if not _hands_over_self(value):
+        return []
+    return [
+        f"{ast.unparse(target)} = {ast.unparse(value)}"
+        for target in targets
+        if isinstance(target, ast.Attribute) and not _is_self(target.value)
+    ]
+
+
+def _narrowly_built_class(call: ast.Call) -> str | None:
+    """The listed class ``call`` builds: ``Cls(...)`` or ``Cls.from_app(...)``."""
+    func = call.func
+    if isinstance(func, ast.Attribute):
+        func = func.value
+    if isinstance(func, ast.Name) and func.id in NARROWLY_BUILT:
+        return func.id
+    return None
+
+
 @pytest.mark.unit
 def test_the_wiring_hands_the_app_to_none_of_its_narrowly_built_services() -> None:
     built: set[str] = set()
@@ -400,25 +445,15 @@ def test_the_wiring_hands_the_app_to_none_of_its_narrowly_built_services() -> No
     for path in sorted(PACKAGE.glob("app*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             # Nor is the app stored on another object after it is built
-            # (``service.notification_app = self``).
-            if isinstance(node, ast.Assign) and _hands_over_self(node.value):
-                handed += [
-                    f"{path.name}:{node.lineno} {ast.unparse(target)} = {ast.unparse(node.value)}"
-                    for target in node.targets
-                    if isinstance(target, ast.Attribute)
-                    and not (isinstance(target.value, ast.Name) and target.value.id == "self")
-                ]
-            if not (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id in NARROWLY_BUILT
-            ):
+            # (``service.notification_app = self``, or through ``setattr``).
+            handed += [f"{path.name}:{node.lineno} {store}" for store in _stores_the_app(node)]
+            if not isinstance(node, ast.Call) or (name := _narrowly_built_class(node)) is None:
                 continue
-            built.add(node.func.id)
+            built.add(name)
             for value in [*node.args, *(keyword.value for keyword in node.keywords)]:
                 if _hands_over_self(value):
                     handed.append(
-                        f"{path.name}:{value.lineno} {node.func.id}({ast.unparse(value)})"
+                        f"{path.name}:{value.lineno} {ast.unparse(node.func)}({ast.unparse(value)})"
                     )
     assert not handed, (
         f"{handed}: pass the members or bound callables the service uses, not the "
