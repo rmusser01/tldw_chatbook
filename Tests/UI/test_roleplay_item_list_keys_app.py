@@ -1177,6 +1177,31 @@ async def test_escape_from_the_list_focuses_the_active_kind_chip(
         assert screen.focused is screen.query_one("#personas-mode-lore")
 
 
+async def test_escape_on_a_toolbar_button_clears_the_search_and_lands_on_the_list(
+    mock_app_instance, volume_348
+):
+    """Spec 4.5 rung 8: Escape on an items-pane control while a search is
+    active clears the search and its tag and focus goes to the list, as it
+    does from the list itself. New with B3 and fixed by it: B3's ladder
+    cleared the search but left focus on the button (dev's Escape did
+    nothing there)."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        await _search_settled(pilot, screen, "Character 00")
+        sort = screen.query_one("#personas-library-sort")
+        sort.focus()
+        await settle(pilot)
+        assert screen.focused is sort
+        await pilot.press("escape")
+        await wait_until(pilot, lambda: screen.state.search_query == "", what="clear")
+        await settle(pilot)
+        assert screen.query_one("#personas-library-search", Input).value == ""
+        assert screen.focused is item_list, screen.focused
+
+
 async def test_escape_on_a_chip_does_nothing(mock_app_instance, volume_348):
     """Rung 11: on a chip Escape runs nothing; check_action is False, so the
     key falls through (no app binding takes it) and focus, kind and screen
