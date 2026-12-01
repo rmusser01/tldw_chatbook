@@ -2962,10 +2962,12 @@ jobs:
     # The deselected nodes were red at dev 26b2e677dd outside TASK-40306's five
     # files (drift, local-profile refusals and fixed child budgets); TASK-40307
     # lists each one's first error. Remove a line when its node is fixed.
-    # TASK-41116 re-admitted five, then (round 30) the last three: the
-    # plain-config node reads through a selected config source, and the
-    # native-content and f9 nodes passed 3 of 3 with this step's flags at load
-    # 14-17 (the native-content node with a 600 s mark). None is deselected now.
+    # TASK-41116 re-admitted five, then (round 30) the last three. The
+    # plain-config node runs here. The native-content and f9 nodes (green 3 of
+    # 3 with this step's flags at load 14-17; about 2.5 and 5 min each) run in
+    # backup-recovery-binding-dev instead and are deselected here: this step
+    # took 81.3, 52.1, 80.5, 80.75 and 51.5 of its 85 min on the 2026-11-26..30
+    # nightlies, and a cap hit loses every owner-suite result that night.
     # timeout-minutes: three local runs of this step took 30.6-42.9 min (-n 4,
     # load 22-57 on a shared 18-core host); the persona rollback test alone
     # takes 9.6 min of it. Re-read the first CI runs before tightening a cap.
@@ -3046,6 +3048,8 @@ jobs:
             Tests/Personal_Context/test_runtime_policy.py \
             Tests/Personal_Context/test_service.py \
             Tests/App/test_personal_context_wiring.py \
+            --deselect="Tests/Backup_Recovery/test_complete_roundtrip.py::test_two_captured_profiles_restore_and_open_with_native_content" \
+            --deselect="Tests/Backup_Recovery/test_later_rollback_credential_ui.py::test_f9_later_rollback_requires_explicit_credential_review" \
             -n 4 \
             --timeout=300 \
             --tb=short
@@ -3077,10 +3081,18 @@ jobs:
     # job's 30 adds checkout and the install.
     # test_default_service_replacement.py stays off: its fixed 150 s and
     # 300 s child budgets fail under load at dev too.
+    # Round 30 review (TASK-41116, TASK-33621.173): with tiered CI on, this job
+    # runs on the nightly only. It now also runs the owner suites' native-
+    # content and f9 nodes in its first step and the slow 1000-send test in
+    # its own step. Over the 2026-11-26..30 nightlies (it runs on no PR) the
+    # job took 7.3-8.5 min and its step 6.1-7.2. Measured locally: the two
+    # nodes about 2.5 and 5 min of worker time at -n 2 (load 14-17), the slow
+    # test 455 s serially; so about 7.2 + 5 and 8-11 min more in CI. Cap
+    # 30 -> 40, about 15 min above that.
     name: Backup_Recovery recovery and first-binding suites (push to dev)
     if: (github.event_name == 'push' && github.ref == 'refs/heads/dev' && vars.CI_TIERED_ENABLED != 'true') || (github.event_name == 'workflow_dispatch' && inputs.nightly)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - uses: actions/checkout@v4
@@ -3104,6 +3116,21 @@ jobs:
             Tests/Backup_Recovery/test_first_replacement_binding.py \
             Tests/Backup_Recovery/test_first_user_data_binding.py \
             Tests/Backup_Recovery/test_legacy_chat_context_roundtrip.py \
+            Tests/Backup_Recovery/test_complete_roundtrip.py::test_two_captured_profiles_restore_and_open_with_native_content \
+            Tests/Backup_Recovery/test_later_rollback_credential_ui.py::test_f9_later_rollback_requires_explicit_credential_review \
             -n 4 \
             --timeout=300 \
+            --tb=short
+
+      # TASK-33621.173 (round 30 review): the durable-turn round-1 file's
+      # 1000-send cleanup test, marked slow (Tests/conftest.py skips it without
+      # --run-slow), so it runs here alone: 455 s serially at load ~18. It has
+      # its own 1800 s pytest mark. Its file runs whole elsewhere
+      # (dreams-boundary), where this test is skipped.
+      - name: Run the slow Console durable-turn cleanup test
+        timeout-minutes: 20
+        run: |
+          pytest \
+            Tests/Chat/test_console_durable_turn_fix_round1.py::test_success_cleanup_drops_content_and_bounds_minimal_tombstones \
+            --run-slow \
             --tb=short

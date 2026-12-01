@@ -18,13 +18,13 @@ dependencies: []
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Found in round 30 (TASK-41116), which re-admitted `Tests/Backup_Recovery/test_later_rollback_credential_ui.py::test_f9_later_rollback_requires_explicit_credential_review` to the push-to-dev "Backup_Recovery owner suites" job after 3 of 3 passes with the job's flags at load 14-17. Its call took 271-287 s there.
+Found in round 30 (TASK-41116), which re-admitted `Tests/Backup_Recovery/test_later_rollback_credential_ui.py::test_f9_later_rollback_requires_explicit_credential_review` after 3 of 3 passes with the owner-suite job's flags at load 14-17. Its review round moved it to the "Backup_Recovery recovery and first-binding suites" job. That job is nightly-only under tiered CI; it ran on pushes to dev while tiering was off. Its call took 271-287 s there.
 
 The node still runs on fixed budgets:
 - its child subprocess gets `timeout=300` (the comment says Linux measured 189 s);
 - the child's script waits with fixed `asyncio.timeout(...)` values of 1-65 s, and `recovery_service.wait(..., timeout=20..120)`.
 
-In round 15, at load ~100, it failed on the restart driver's 20 s timeout. Round 15 replaced the other owner-suite children's fixed budgets with a CPU-idleness wait (`_wait_while_busy`). The job is push-to-dev only and not required, so a red there is visible without blocking a merge.
+In round 15, at load ~100, it failed on the restart driver's 20 s timeout. Round 15 replaced the other owner-suite children's fixed budgets with a CPU-idleness wait (`_wait_while_busy`). The job is not required, so a red there is visible without blocking a merge.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

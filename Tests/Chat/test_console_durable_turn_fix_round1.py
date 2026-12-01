@@ -722,7 +722,8 @@ async def test_retry_anyway_follows_the_turns_automatic_library_choice(
 @pytest.mark.asyncio
 @pytest.mark.timeout(1800)
 # TASK-33621.173: 1000 sends, 455 s serially at load ~18 (the rest of this file
-# takes ~50 s), so no PR lane has room for it; nightly-deep runs it (--run-slow).
+# takes ~50 s), so no PR lane has room for it. It runs alone, with --run-slow,
+# in the nightly backup-recovery-binding-dev job.
 @pytest.mark.slow
 async def test_success_cleanup_drops_content_and_bounds_minimal_tombstones(
     tmp_path,

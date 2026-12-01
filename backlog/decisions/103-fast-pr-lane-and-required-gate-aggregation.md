@@ -528,8 +528,11 @@ all existing selectors remain exactly once across the three required profiles.
 job of its own, `backup-owner-suites-dev` ("Backup_Recovery owner suites (push
 to dev)"), runs the 13 Backup_Recovery owner suites that ran on no lane (27 of
 their nodes had gone red on dev unseen, TASK-40306) and the restore-journal
-file, whole, with no node deselected (11 at first; review r14bk-rev1
-re-admitted three, TASK-40307; TASK-41116 the other eight), on every push to dev and
+file, whole, with two nodes deselected by name (11 at first; review r14bk-rev1
+re-admitted three, TASK-40307; TASK-41116 the other eight, of which the two
+slow native nodes run in `backup-recovery-binding-dev` since 2026-11-30, as
+this step ran up to 81 of its 85 min), on every push to dev (the nightly only
+while tiered CI is on) and
 never on a pull request, like `library-shell-dev`. It is not in the required
 check's `needs`, so no PR runner and no PR verdict: the counts above are
 unchanged (30 concurrent test runners, 31 with perf-guard, 48 eligible test

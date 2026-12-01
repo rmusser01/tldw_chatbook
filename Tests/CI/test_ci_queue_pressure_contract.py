@@ -1044,10 +1044,19 @@ BACKUP_BINDING_SUITE_TARGETS = (
     "Tests/Backup_Recovery/test_first_user_data_binding.py",
     "Tests/Backup_Recovery/test_legacy_chat_context_roundtrip.py",
 )
-#: Red at dev 26b2e677dd, outside TASK-40306's five files; TASK-40307's notes
-#: give each node's first error. Remove a node when it is fixed. TASK-41116
-#: re-admitted the last three in round 30, so none is deselected now.
-BACKUP_OWNER_SUITES_DESELECTED: tuple[str, ...] = ()
+#: Deselected from the owner-suite step. TASK-41116 re-admitted every node
+#: once red there; these two (green, about 2.5 and 5 min each) run in
+#: backup-recovery-binding-dev instead, because the owner step ran up to 81.3
+#: of its 85 min on the 2026-11-26..30 nightlies (round 30 review).
+BACKUP_OWNER_SUITES_DESELECTED = (
+    "Tests/Backup_Recovery/test_complete_roundtrip.py::test_two_captured_profiles_restore_and_open_with_native_content",
+    "Tests/Backup_Recovery/test_later_rollback_credential_ui.py::test_f9_later_rollback_requires_explicit_credential_review",
+)
+#: TASK-33621.173 (round 30 review): the slow 1000-send test, run alone.
+DURABLE_SLOW_NODE = (
+    "Tests/Chat/test_console_durable_turn_fix_round1.py::"
+    "test_success_cleanup_drops_content_and_bounds_minimal_tombstones"
+)
 DREAMS_ADMISSION_TARGETS = (
     # TASK-33621.173: the sandboxed Console mix-in files first.
     "Tests/Chat/test_console_prompt_mixin_composition.py",
@@ -2298,8 +2307,14 @@ def test_backup_owner_suites_run_on_dev_pushes_only_and_are_never_required() -> 
     assert len(set(BACKUP_OWNER_SUITE_TARGETS)) == len(BACKUP_OWNER_SUITE_TARGETS)
     for target in BACKUP_OWNER_SUITE_TARGETS:
         assert "::" not in target and (PROJECT_ROOT / target).is_file()
+    binding = _named_step(
+        jobs["backup-recovery-binding-dev"],
+        "Run the Backup_Recovery recovery and first-binding suites",
+    )
     for node in BACKUP_OWNER_SUITES_DESELECTED:
         assert node.split("::", 1)[0] in BACKUP_OWNER_SUITE_TARGETS
+        # Deselected here only because the binding job runs it.
+        assert node in _pytest_targets(binding["run"])
     # No other step lists one of these files whole; single nodes may run on
     # PRs elsewhere.
     others = [
@@ -2355,7 +2370,7 @@ def test_backup_binding_suites_run_on_dev_pushes_only_and_are_never_required() -
     assert not job.get("continue-on-error", False)
     assert job["runs-on"] == owner["runs-on"] == "ubuntu-latest"
     assert "strategy" not in job
-    assert len(job["steps"]) == 4
+    assert len(job["steps"]) == 5
     assert job["steps"][:2] == owner["steps"][:2]
     assert shlex.split(_named_step(job, "Install fast-lane dependencies")["run"]) == [
         *shlex.split(_named_step(owner, "Install fast-lane dependencies")["run"]),
@@ -2371,9 +2386,20 @@ def test_backup_binding_suites_run_on_dev_pushes_only_and_are_never_required() -
     assert tuple(shlex.split(step["run"].replace("\\\n", " "), comments=True)) == (
         "pytest",
         *BACKUP_BINDING_SUITE_TARGETS,
+        *BACKUP_OWNER_SUITES_DESELECTED,
         "-n",
         "4",
         "--timeout=300",
+        "--tb=short",
+    )
+    # TASK-33621.173: the slow 1000-send test, alone, last.
+    slow = _named_step(job, "Run the slow Console durable-turn cleanup test")
+    assert job["steps"][-1] is slow
+    assert 0 < slow["timeout-minutes"] < job["timeout-minutes"]
+    assert tuple(shlex.split(slow["run"].replace("\\\n", " "), comments=True)) == (
+        "pytest",
+        DURABLE_SLOW_NODE,
+        "--run-slow",
         "--tb=short",
     )
     assert len(set(BACKUP_BINDING_SUITE_TARGETS)) == len(BACKUP_BINDING_SUITE_TARGETS)

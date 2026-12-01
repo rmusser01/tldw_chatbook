@@ -101,6 +101,12 @@ Commits 6673ea6661, 146f5156af, 7d9c3988b1, a7816ce8b5, 829b7d3047. Net, five no
   - native-content: setup 22-31 s, call 119-127 s;
   - f9: call 271-287 s, under its own 600 s mark.
 - The native-content node now carries `@pytest.mark.timeout(600)`: 2x its slowest measured run, 299 s at load 72-98 (setup 141 + call 158), which the job's 300 s limit cut off.
-- Residual risk, f9: its child subprocess has a fixed 300 s budget and its replays fixed `asyncio.timeout`s, the load-sensitive budgets that failed at load ~100 in round 15. The job is push-to-dev only and not required, so a red there is visible without blocking a merge.
-- Removed: the three `--deselect` lines. `BACKUP_OWNER_SUITES_DESELECTED` is now empty. ADR-103's paragraph says no node is deselected. Tests/CI pins plus the inventory file: 645 passed at `-n 2`.
+- Residual risk, f9: its child subprocess has a fixed 300 s budget and its replays fixed `asyncio.timeout`s, the load-sensitive budgets that failed at load ~100 in round 15. The job is not required, so a red there is visible without blocking a merge. With tiered CI on it runs on the nightly only; it ran on each push to dev before that.
+- Removed: the three `--deselect` lines. `BACKUP_OWNER_SUITES_DESELECTED` was emptied, and ADR-103's paragraph said no node was deselected. Tests/CI pins plus the inventory file: 645 passed at `-n 2`. (Review round 1 moved two nodes; below.)
+
+**Review round 1 (2026-11-30): the two slow nodes run in `backup-recovery-binding-dev`.**
+- Over the 2026-11-26..30 nightlies, the owner-suite step took 81.3, 52.1, 80.5, 80.75 and 51.5 of its 85-min cap. The native-content node (about 2.5 min) and f9 (about 5 min) would push the slow nights over it, and a cap hit loses every owner-suite result that night.
+- Both nodes are listed in the binding job's step (`-n 4`, `--timeout=300`; their own 600 s marks apply) and deselected again in the owner step. `BACKUP_OWNER_SUITES_DESELECTED` now means "run in the binding job", and its pin requires each one to be in the binding step.
+- Over the same nightlies the binding job took 7.3-8.5 of its 30 min (step 6.1-7.2). With these two and the slow durable test, its cap goes to 40 (step 20 each).
+- Both jobs run on the nightly only while tiered CI is on (`CI_TIERED_ENABLED`), not on pushes to dev. AC#1 still holds: each node passes and runs on a lane, one job over.
 
