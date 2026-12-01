@@ -864,7 +864,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-10-30 after the final fix wave (1,573), then +5 the same day for
     # the wave's residual (a failed Retry refocuses only if the focus is
     # still where the blank left it) (B2b rows).
-    "tldw_chatbook/Widgets/Persona_Widgets/personas_library_pane.py": 992,
+    # Roleplay frame B3 (TASK-33910.5), owner decision (expand limits, never
+    # contort code), TASK-33910.5, 2026-11-26: T16, focus on a marks action
+    # a narrower bar drops moves to the list: +5 (992 -> 997).
+    "tldw_chatbook/Widgets/Persona_Widgets/personas_library_pane.py": 997,
     # TASK-33007.8 (closes task-31202): pinned at its measured size after
     # model-config Phase 7 moved the Providers & Models card out (34,179 at
     # the branch base 9b28ce1479 -> 33,607). task-1378 owns the rest of the
