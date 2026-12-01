@@ -1459,6 +1459,56 @@ async def test_the_footer_names_only_f6_when_focus_leaves_for_nothing(
         assert footer.shortcut_text.startswith("F6 next pane | ")
 
 
+@pytest.mark.parametrize("where", ["persona editor", "lore entries"])
+async def test_an_open_select_menu_advertises_escape_as_close_menu(
+    mock_app_instance, volume_348, where
+):
+    """Spec 4.5 rung 1 (I3, AC#3): while a Select's menu is open the footer
+    reads ``esc close menu``, the rung that runs: the menu's own Escape
+    closes it, focus goes back to the Select, and the persona editor stays
+    open (a read view's Entries tab keeps its loaded book). In the editors
+    this exists on dev (``esc back``) and in read views it is new with B3
+    (``esc to list``); B3 fixes both."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        if where == "persona editor":
+            await _open_editor(pilot, screen, "persona")
+            selector = "#personas-editor-mode"
+        else:
+            book = await _lore_book_shown(pilot, screen, volume_348)
+            await select_roleplay_item(pilot, screen, book)
+            selector = "#personas-lore-entry-position"
+        select = screen.query_one(selector)
+        await wait_until(pilot, lambda: select in screen.focus_chain, what=selector)
+        loaded = screen.state.selected_entity_id
+        select.focus()
+        await settle(pilot)
+        await pilot.press("enter")
+        await wait_until(pilot, lambda: select.expanded, what="the open menu")
+        await settle(pilot)
+        assert screen.focused is not None and screen.focused.parent is select
+        footer = screen.query_one(AppFooterStatus)
+        chips = footer.shortcut_text.split(" | ")
+        assert "esc close menu" in chips, footer.shortcut_text
+        assert not [
+            chip
+            for chip in chips
+            if chip.startswith("esc ") and chip != "esc close menu"
+        ]
+        await pilot.press("escape")
+        await wait_until(pilot, lambda: not select.expanded, what="the closed menu")
+        await settle(pilot)
+        assert screen.focused is select, screen.focused
+        assert pilot.app.screen is screen
+        if where == "persona editor":
+            assert screen._edit_mode == "create"
+            assert screen.query_one("#ccp-persona-editor-view").display
+        else:
+            assert loaded is not None and screen.state.selected_entity_id == loaded
+
+
 async def _footer_context_l0(pilot, screen, db) -> None:
     screen.query_one(RoleplayItemList).focus()
 
@@ -1530,6 +1580,9 @@ _FOOTER_CONTEXTS = {
 }
 #: A chip's keys besides the key table's rows.
 _CHIP_BINDING_KEYS = {"esc": ("escape",), "enter": ("enter",), "ctrl+s": ("ctrl+s",)}
+#: The screen action Escape must reach. Enter's binding is the focused
+#: widget's own; ``ctrl+s`` is a key-table row, checked against its actions.
+_CHIP_ACTIONS = {"escape": "roleplay_escape"}
 
 
 @pytest.mark.parametrize("context_name", list(_FOOTER_CONTEXTS))
@@ -1575,6 +1628,11 @@ async def test_advertised_keys_are_armed_in_the_focus_they_show_in(
                 assert key in active and active[key].enabled, (action, key)
                 if row is not None:
                     assert parse(active[key].binding.action)[1] in row.actions
+                elif key == "enter":
+                    assert active[key].node is screen.focused, (action, active[key])
+                else:
+                    bound = parse(active[key].binding.action)[1]
+                    assert bound == _CHIP_ACTIONS[key], (action, bound)
                 checked += 1
         assert checked >= 2, context.render()
 
