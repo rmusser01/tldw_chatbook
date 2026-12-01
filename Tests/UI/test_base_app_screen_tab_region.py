@@ -192,6 +192,52 @@ async def test_opt_in_with_an_empty_content_region_never_lands_tab_on_chrome() -
     assert await _walk(_EmptyOptInProbeScreen, "tab", None, presses=1) == [None]
 
 
+@pytest.mark.parametrize(
+    "region",
+    ["#screen-content [", " "],
+    ids=["invalid", "blank"],
+)
+def test_an_invalid_or_blank_tab_region_fails_when_the_class_is_defined(region) -> None:
+    """Roleplay frame B3 (a B0 carry-over): a bad selector used to raise on
+    the first Tab press, inside a binding action, where Textual turns the
+    error into an app exit. Now defining the class raises."""
+    with pytest.raises(TypeError, match="TAB_REGION"):
+
+        class _BadRegionProbeScreen(_ProbeScreen):
+            TAB_REGION = region
+
+
+class _HiddenArrivalProbeScreen(_ProbeScreen):
+    """Opted in; the arrival hook names a button under a hidden container."""
+
+    TAB_REGION = _REGION
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(id="probe-nav"):
+            yield Button("Home", id="probe-nav-home")
+            yield Button("Console", id="probe-nav-console")
+        with Container(id="screen-content"):
+            yield Input(id="probe-a")
+            yield Button("B", id="probe-b")
+            hidden = Container(Button("Hidden", id="probe-hidden-b"), id="probe-hidden")
+            hidden.display = False
+            yield hidden
+        yield Button("Footer", id="probe-footer")
+
+    def arrival_focus_target(self):
+        return self.query_one("#probe-hidden-b")
+
+
+async def test_an_arrival_target_under_a_hidden_container_falls_back_to_the_region_walk() -> (
+    None
+):
+    """Roleplay frame B3 (a B0 carry-over): ``focusable`` reads visibility,
+    not an ancestor's ``display``, so the hook's target must be in the focus
+    chain; a target under a ``display: none`` container is ignored and Tab
+    takes the region walk's first control instead of focusing it unseen."""
+    assert await _walk(_HiddenArrivalProbeScreen, "tab", None, presses=1) == ["probe-a"]
+
+
 async def test_a_screen_that_redeclares_tab_keeps_its_own_binding() -> None:
     app = _Host(_OwnTabProbeScreen)
     async with app.run_test(size=(100, 30)) as pilot:
