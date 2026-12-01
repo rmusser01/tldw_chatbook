@@ -418,7 +418,9 @@ transcript:
   rewrite point, still stops at **Trace capture blocked**.
 - A fork shares the immutable trace prefix visible at its boundary and adds only
   its own suffix. The complete inherited history remains coherent in the fork
-  without copying the prefix.
+  without copying the prefix. The fork's first message is captured with project
+  instructions too: it records its own instructions in place of the ones the
+  source's last turn sent, and the source chat's trace does not change.
 
 Because prefixes are shared, purging the source conversation's trace may not
 reclaim history still owned by a fork. Console reports the remaining owners.

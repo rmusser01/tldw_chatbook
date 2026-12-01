@@ -65,6 +65,7 @@ from tldw_chatbook.Chat.console_trace_models import (
     TraceOmission,
 )
 from tldw_chatbook.Chat.console_trace_provenance import (
+    TURN_CONTEXT_SOURCES,
     DerivedTraceProvenance,
     OmittedTraceProvenance,
     ProviderArtifactTraceProvenance,
@@ -2929,8 +2930,9 @@ class ConsoleTraceService:
                     or domains[len(descriptors) - 1 - suffix]
                     == "provider_continuations"
                 )
-                # The current turn's transformed user row is new, even when
-                # its bytes equal an earlier turn's (TASK-33621.217).
+                # The current turn's transformed user row and context rows are
+                # new, even when their bytes equal an earlier turn's
+                # (TASK-33621.217; a fork's first message, TASK-33621.208).
                 and not _is_current_turn_transform(
                     descriptors[len(descriptors) - 1 - suffix]
                 )
@@ -6763,10 +6765,13 @@ def _route(provenance: ProviderRequestProvenance) -> str:
 
 
 def _is_current_turn_transform(descriptor: TraceProvenance) -> bool:
-    return type(descriptor) is DerivedTraceProvenance and descriptor.transform in {
-        TraceTransformKind.CURRENT_TURN_TEXT,
-        TraceTransformKind.PROMPT_MIXINS,
-    }
+    return (
+        type(descriptor) is DerivedTraceProvenance
+        and descriptor.transform
+        in {TraceTransformKind.CURRENT_TURN_TEXT, TraceTransformKind.PROMPT_MIXINS}
+        or type(descriptor) is ProviderArtifactTraceProvenance
+        and descriptor.source in TURN_CONTEXT_SOURCES
+    )
 
 
 def _surface_reference_domain(key: SurfaceReferenceKey) -> str:

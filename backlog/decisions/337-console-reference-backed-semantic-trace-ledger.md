@@ -1640,6 +1640,22 @@ About 4 product lines; the earlier history is proved as before."
 
 The owner answered three questions on 2026-11-30, each with the recommended option.
 
+**Decision 9, TASK-33621.208, "Replace inherited rows (Recommended)"**, verbatim:
+"The fork's first message may replace the inherited trailing project-context rows
+of the source's last turn, as the re-record rule does. Project context is sent
+fresh for each turn anyway. The source chat and its calls are untouched."
+
+- **How.** The turn's context rows (`TURN_CONTEXT_SOURCES`) at the end of a request
+  are never matched as an unchanged suffix, as the current turn's transformed user
+  row is not (TASK-33621.217): they belong to the turn that asked for them. The
+  fork's first message is then planned as an ordinary rewritten tail (2026-10-27,
+  with decision 5 of 2026-11-30): it replaces the inherited trailing context rows
+  with the source turn's saved reply (the fork's copy), the new user and its own
+  context rows. The rows before them are matched by value as before, and the
+  history is proved from the fork's saved branch.
+- **Untouched.** The source chat's calls and events; the fork writes only its own
+  segment.
+
 **Decision 11, TASK-33621.213, "Let it go ahead (Recommended)"**, verbatim: "Relax
 point 8 for this one case. A held Retry response, your explicit press resending the
 exact accepted request, may proceed over its own unresolved call. The call stays

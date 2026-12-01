@@ -5031,3 +5031,49 @@ async def test_other_messages_whose_history_is_rewritten_record_their_context_ro
         await _two_captured(app)
 
         assert len(_calls(app)) == before + 2
+
+
+@pytest.mark.parametrize(
+    ("shape", "plain_path"),
+    [("agents_md", False), ("agents_md+mixins", False), ("agents_md", True)],
+    ids=["agents_md-agent", "agents_md+mixins-agent", "agents_md-plain_path"],
+)
+async def test_the_first_message_in_a_fork_replaces_the_inherited_context_rows(
+    tmp_path, monkeypatch, shape, plain_path
+):
+    """The fork inherits the source's last turn with its project rows; its
+    first message replaces them and is captured, and the source chat and its
+    calls are untouched (ADR-337 amendment 2026-11-30, owner decision 9;
+    TASK-33621.208)."""
+    from Tests.Chat.test_console_fork_fresh_lineage import _fork_and_commit
+
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        source_calls = _calls(app)
+        events = (
+            "SELECT segment_id, COUNT(*), MAX(sequence) FROM console_trace_events "
+            "GROUP BY segment_id"
+        )
+        with app.db.transaction() as cursor:
+            source_events = cursor.execute(events).fetchall()
+        _fork_and_commit(app.db, app.store, _last(app, "assistant"))
+        (fork,) = [row for row in app.store.sessions() if row.id != app.session.id]
+        await app.store.hydrate_session_library_policy(fork.id)
+        app.store.switch_session(fork.id)
+        app.session = fork
+
+        await _two_captured(app)
+
+        assert _calls(app)[: len(source_calls)] == source_calls
+        with app.db.transaction() as cursor:
+            after = {tuple(row[:1]): tuple(row) for row in cursor.execute(events)}
+        assert [after[tuple(row[:1])] for row in source_events] == [
+            tuple(row) for row in source_events
+        ]

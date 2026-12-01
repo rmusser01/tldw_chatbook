@@ -1725,6 +1725,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-01, TASK-33621.216 review fix round 1 (same rule): 7162 -> 7174
     # (+12), exact measurement. A refused plan that may still be re-recorded
     # keeps its refusal's record for the caller.
+    # 2026-11-30, TASK-33621.208 (owner decision 9; same rule): 7174 -> 7179
+    # (+5), exact measurement. The turn's context rows are never an unchanged
+    # suffix.
+    "tldw_chatbook/Chat/console_trace_service.py": 7179,
     "tldw_chatbook/Chat/console_trace_service.py": 7174,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
