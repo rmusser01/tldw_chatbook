@@ -110,7 +110,15 @@ contacted". On this callout:
   behind, it says so on the callout ("Trace capture could not be confirmed for
   this send ...") and sends nothing; **Send without capture** then becomes the
   first action, and **Cancel send** remains available.
-- **Send without capture** sends the turn once with capture off.
+- **Send without capture** sends the turn once with capture off. Your next
+  messages are captured as usual: the next one records that turn again, with
+  the reply it got, and the failed call stays in the trace as it was. In a
+  chat with a pinned response prefill your next message may stop at **Trace
+  capture could not start** instead (TASK-42583); **Send without capture**
+  sends it. After a Continue you stopped before any of its reply arrived, your
+  next captured messages stop again (TASK-33621.221). To clear it, press
+  **Continue** on the last reply: that Continue and your messages after it are
+  captured.
 - **Cancel send** ends the send, even when the trace reservation's state is
   unknown, and puts your message back in the composer if the composer is
   empty. Any reservation left behind is closed as not sent by Console's
@@ -320,16 +328,23 @@ transcript:
   turn's last request may have been answered (you discarded it after a crash, or
   stopped it). An action that
   follows the chat's Capture setting, captured or not, uses up the one-time
-  **Next send** choice as a send does.
+  **Next send** choice as a send does. After a Regenerate sent with Capture off
+  (a one-time **Next send** choice, or the chat's Capture turned off for it),
+  in a chat with project instructions on the agent path, your next message may
+  stop at **Trace capture could not start**; **Send without capture** sends it.
 - Some actions still send with capture off, whatever the Capture setting: Edit
   & resend, Regenerate and a Resend that starts again from your message in a
   chat with a pinned response prefill (they send the prefill; a plain Continue
   sends none and is captured), any of these and Continue in a chat whose
   provider replays its own reasoning checkpoints (Kimi), and Continue of a
   message that has later messages after it (its reply is added at the end of
-  the chat; with project instructions your next message then stops at **Trace
-  capture could not start**, as before, TASK-42586). These leave a one-time
-  **Next send** choice of Capture on for your next send. In a temporary chat
+  the chat). These leave a one-time **Next send** choice of Capture on for your
+  next send. After a Continue of a message with later messages your next
+  message is captured as usual, with project instructions too. In a chat with
+  a pinned response prefill it may not be (TASK-42583): after Edit & resend the
+  next message stops at **Trace capture could not start**, and after a
+  Regenerate the next one or the one after it does; **Send without capture**
+  sends it. In a temporary chat
   with Capture On, an action that would be captured asks you to save the chat
   or turn Capture off first.
 - **Retry** of a failed reply, **Retry anyway**, and a **Retry response** that
@@ -344,10 +359,21 @@ transcript:
   Regenerate and Continue of the retried reply, and your next messages, are
   captured as usual. A Retry follows the chat's Capture setting and uses up
   the one-time **Next send** choice, as a send does. If Chatbook closed or
-  crashed while a Retry was out, or you stopped it, press **Retry** or
-  **Resend** again; a new message instead may stop at **Trace capture could
-  not start** with project instructions or prompt mix-ins, as after a stopped
-  send (**Send without capture** sends it). In a character chat a captured
+  crashed while a Retry or a Regenerate was out, or you pressed Stop before
+  any of a reply arrived, your next message is captured as usual, also after
+  several such Stops in a row: it records that turn again. The interrupted
+  call stays in the trace; after a crash, Console's startup trace maintenance
+  closes it as delivery unknown. Pressing **Retry** or **Resend** first works
+  too. After a Continue you stopped before any of its reply arrived, your next
+  message usually stops at **Trace capture could not start** (TASK-33621.221):
+  only in a chat with project instructions on the agent path is it captured,
+  and there, with prompt mix-ins on too, the message after it stops.
+  **Send without capture** sends the stopped message, but the next captured one
+  stops again. To clear it right after the Stop, press **Continue** on the reply
+  you continued: that Continue is sent without capture, and your messages after
+  it are captured. After a **Send without capture**, press **Continue** on the
+  last reply instead: that Continue and your messages after it are captured. In a
+  character chat a captured
   send, Regenerate or Retry carries the instruction that asks for an `Emote:`
   line, as with Capture off, and its trace records that instruction as part of
   the request.

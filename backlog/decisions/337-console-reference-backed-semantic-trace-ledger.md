@@ -1274,7 +1274,8 @@ unchanged: Retry is TASK-42555's; Impersonate never adds to the transcript.
 Still refused: an action call over provider continuations in the replaced
 range (as for any rewritten tail); a re-record whose matched prefix stops
 before history the rewritten tail cannot prove; project context in a
-rewritten tail of any other send; and every shape the rules above do not
+rewritten tail of any other send (lifted for the send's own turn by the
+amendment of 2026-11-30, owner decision 5); and every shape the rules above do not
 name. An action the trace refused before dispatch no longer leaves a failed,
 empty reply on the path (point 7, 2026-11-26), so the sends after it are
 planned as after no action; a kept reply's next send is planned by point 5.
@@ -1505,7 +1506,134 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   been answered. After a crash that is a chat with prompt mix-ins, or with
   AGENTS.md on the agent path (TASK-33621.207); after a Stop likewise
   (TASK-33621.216). Before, the Retry was untraced, so a message after one
-  stopped in a mix-in chat was captured.
+  stopped in a mix-in chat was captured. Superseded by the amendment of
+  2026-11-30 below.
+
+### Amendment recorded 2026-11-30 (owner-approved): the next message may re-record a turn of unknown delivery (TASK-33621.207, TASK-33621.216, TASK-42658)
+
+The owner decided on 2026-11-30, "Re-record the turn (Recommended)". The question,
+verbatim: "Three cases: Stop before any reply arrives; the app crashes during a
+Retry or Regenerate; or Send without capture is used after a captured call failed.
+In each, the trace can't know whether that call's request was answered. In chats
+with AGENTS.md or prompt mix-ins, the next message then stops at "Trace capture
+could not start" every time. Proposed rule (an ADR-337 amendment): the next
+message may re-record that turn's rows, the way an approved Retry does. The
+unknown call stays "delivery unknown" in the trace, and the trace records exactly
+the new request. Nothing is ever reported as answered or not sent." The option,
+verbatim: "The next message is sent and captured in every shape measured. Rows of
+other turns stay protected, and the bound is the same 256 rows. Earlier calls stay
+in the trace history."
+
+1. **When.** Only when the proofs of the 2026-09-05, 2026-11-26 and 2026-11-29
+   amendments refuse the next message's first call (a send's, not an action's,
+   in the chat's own segment), so a shape captured before keeps its proof. The
+   segment's latest sent call (calls never sent passed over, as in point 7 of
+   2026-11-26) belongs to an earlier turn T, bore no response (no response start,
+   no response link; its run bore none either), and is:
+   - `dispatch_unknown`, or `dispatch_started` left by a crash before startup
+     recovery; or
+   - `error`, when the request carries a saved reply of T that no call of T
+     bore: T was answered without capture (Send without capture, a Capture Off
+     Retry). The reply may be a partial one that was stopped.
+
+   The existing proofs' refusal must be one of the surface shape's
+   (`_REFUSALS_A_RERECORD_MAY_LIFT`). `surface_replacement_checkpoint_unavailable`
+   is not. It refuses the message after a Continue stopped before any reply in
+   every chat except one with AGENTS.md on the agent path (no AGENTS.md, AGENTS.md
+   on the plain path, prompt mix-ins; agent and plain path), and in mix-in chats a
+   re-record was measured to capture that message and refuse the one after it.
+   So after a stopped Continue the next message stops at the trace card as
+   before; with AGENTS.md and mix-ins on the agent path it is captured and the
+   one after it stops (`unsupported_surface_change`). Send without capture does
+   not clear it. Right after the Stop, a Continue of the same reply clears it (that
+   Continue is sent without capture: the stopped reply now follows it); after a
+   Send without capture, a Continue of the last reply does (traced). A documented limit
+   (TASK-33621.221). An action's first call is never planned this way (the
+   runtime tries a re-record only for a send's first call): planned as a send,
+   it would skip the action's own rules, such as a Retry's one-link bound and
+   its run-set check. A refusal is recorded once: the first plan's record is
+   kept back while a re-record may follow. When no re-record goes ahead (none
+   qualifies, its plan is refused, or an error is raised meanwhile), the
+   re-record plan's own record is written if it made one, else the first plan's.
+2. **How.** As the send after an action's run (2026-11-26, point 5): the
+   replacement starts at or after T's user row, the row the run of that latest
+   call appended (a send's first call) or re-recorded (an action's); every row
+   after it was written by that run (a send's call that itself re-recorded the
+   turn before it, as after two Stops in a row, replaced that turn's context
+   rows with its user row: that replacement counts too); the rows the request carries are the saved
+   branch, parent-linked through the new user (rewritten tail; run-hook rows
+   passed over, 2026-11-29); between T's user row and the new user only T's saved
+   replies that no call of T bore, or a reply the request skips; the new turn's
+   project rows may follow; one replacement of at most 256 stored sequences.
+3. **What the trace says.** T's calls keep their states: an unknown delivery stays
+   unknown, a failed call failed. Nothing is reported answered, failed or never
+   sent. The new call records exactly its request; T's earlier calls and heads stay.
+4. **A reply the request skips.** The proofs' skipped reply (2026-11-26) is a
+   failed reply, or now any reply that holds nothing (no text, image, attachment,
+   continuation or thinking): a Stop before any response leaves one, and so does a
+   crash during a Regenerate. The request skips both, in every state. After two
+   Stops in a row in a mix-in chat both replies hold nothing: the one above the
+   re-recorded turn's user row and the one below it are skipped together.
+5. **Still refused.** A latest call that is reserved or answering, or that bore a
+   response (only the completed-turn proof may carry a response); a failed turn
+   with no answer outside the trace (its own proofs); a replacement reaching before
+   T's user row (an ordinary rewritten tail); another turn's message between T and
+   the new message; another owner's or a child's rows. Binding re-reads the latest
+   call (it must be the one planned) and the saved chain. A reply of T is never
+   carried when a call of T bore a response linked only as a sanitized artifact
+   (an Emote-stripped character reply, or any unverified response): that link
+   names no message, and only a verification proof may carry a reply a call bore.
+
+This supersedes the documented limits of 2026-11-29 for a crash or a Stop during a
+Retry, and TASK-42658's refusal after Send without capture. No schema change.
+
+### Amendment recorded 2026-11-30 (owner-approved): after a request sent with Capture Off, the next message records its own turn's context rows (TASK-33621.220)
+
+The owner decided on 2026-11-30 (decision 5 of that day, from the hook-context
+design TASK-33620.1.18.1.9), "Admit them (Recommended)". The question, verbatim:
+"With full support, a prompt hook's context is recorded like AGENTS.md. Today
+AGENTS.md agent chats already stop the next captured message at 'Trace capture
+could not start' after any request sent with Capture Off: Send without capture,
+Continue from an earlier message, a one-time Capture Off send or Edit & resend
+(measured on dev). Hook chats would inherit that. Proposed ADR-337 change: a
+message after such a request may record its own turn's context rows (hook
+context and AGENTS.md) at the end of the rewritten history, under its frozen
+policy, as Edit & resend and Retry already may." The option, verbatim: "Measured:
+all four journeys are sent and captured in every shape (hook, AGENTS.md, mix-ins,
+agent and plain path). It also fixes four AGENTS.md reds that are on dev today.
+About 4 product lines; the earlier history is proved as before."
+
+1. **Rule.** An ordinary rewritten tail (2026-10-27) may end with the current
+   turn's own context rows, under the call's frozen policy. Everything before
+   them is proved as before: the saved branch, parent-linked through the current
+   user, with its anchor; one replacement of at most 256 stored sequences. The
+   dispatch binding rechecks the rows' kind.
+2. **The turn's context rows** are one named family
+   (`console_trace_provenance.TURN_CONTEXT_SOURCES`): today project
+   instructions; a prompt hook's context joins it with TASK-33620.1.18.1.9.
+3. **Lifted.** "Project context in a rewritten tail of any other send" (Still
+   refused, 2026-11-26) for the send's own turn. The owner kept this reach on
+   2026-12-01 (decision 12, "Keep the wider reach (Recommended)", verbatim: "Those
+   messages are captured too (measured two shapes, two messages each). The ADR
+   lists every case the rule now lifts."). In AGENTS.md agent chats, with and
+   without prompt mix-ins, the next messages are now captured after:
+   - Send without capture (after a trace pause, or after a binding refused over its
+     reservation, TASK-33621.206);
+   - a one-time Capture Off send, or a one-time Capture Off Edit & resend;
+   - a Continue of an earlier message (the documented limit of TASK-42586);
+   - a captured Edit & resend, then a switch back to the original branch;
+   - a later turn deleted;
+   - Compact now.
+   Each has a test in `Tests/Chat/test_console_trace_action_calls.py`, red on dev
+   a1e85a8fc9.
+4. **Still refused.** Context rows of another policy; history the rewritten tail
+   cannot prove. The message after a Regenerate sent with Capture Off (a one-time
+   choice, or the chat's Capture turned off and on again) in an AGENTS.md chat on
+   the agent path may stay refused (`completed_tool_turn_revision`; measured
+   refused with AGENTS.md alone, captured with AGENTS.md and prompt mix-ins): the
+   completed-turn transition is chosen there although the reply before the new
+   user is not the one its finished call bore. That is an applicability
+   clarification of the transition, left to TASK-33620.1.18.1.9.
 
 ## Current-owner integration amendment (2026-10-13)
 

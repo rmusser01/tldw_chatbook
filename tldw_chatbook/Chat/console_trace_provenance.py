@@ -66,6 +66,11 @@ class TraceProvenanceSource(str, Enum):
     PREFILL = "prefill"
 
 
+#: A turn's own context rows: provider-only rows after the user row of the
+#: turn that asked for them, renewed every turn, never replayed in history.
+TURN_CONTEXT_SOURCES = frozenset({TraceProvenanceSource.PROJECT_INSTRUCTION})
+
+
 class TraceOmissionReason(str, Enum):
     """Closed content-free reasons a semantic component is unavailable."""
 

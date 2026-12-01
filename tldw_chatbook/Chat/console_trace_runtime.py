@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import sqlite3
 import threading
@@ -118,6 +119,21 @@ def _current_text_revision_ids(descriptor: TraceProvenance) -> Iterator[str]:
         else:
             for nested in descriptor.inputs:
                 yield from _current_text_revision_ids(nested)
+
+
+#: The refusals a re-record may lift (ADR-337 amendment 2026-11-30). Not
+#: `surface_replacement_checkpoint_unavailable`: after a stopped Continue in a
+#: mix-in chat the re-recorded turn's next message would be refused instead.
+_REFUSALS_A_RERECORD_MAY_LIFT = frozenset(
+    {
+        "unsupported_surface_change",
+        "surface_prefix_mismatch",
+        "completed_tool_turn_unavailable",
+        "completed_tool_turn_revision",
+        "completed_tool_turn_lineage",
+        "completed_tool_turn_range",
+    }
+)
 
 
 class ConsoleTraceBoundaryFactory:
@@ -991,46 +1007,92 @@ class ConsoleTraceBoundaryFactory:
                                     else None
                                 ),
                             )
+                plan = functools.partial(
+                    self.service.prepare_current_surface_delta,
+                    cursor,
+                    owner_id=owner.owner_id,
+                    segment_id=segment_id,
+                    route_identity=route_identity,
+                    preparation_identity=preparation_identity,
+                    provenance=provenance,
+                    values=tuple(request.messages_payload) + continuation_values,
+                )
+                first = functools.partial(
+                    plan,
+                    completed_tool_turn=completed_tool_turn,
+                    live_native_custody=custody,
+                    live_native_ordinal=live_ordinal,
+                    live_native_previous_call_id=(
+                        previous.call_id if tool_loop else None
+                    ),
+                    current_turn_id=turn_id,
+                    current_policy_id=policy.policy_id,
+                    known_credentials=(getattr(_resolution, "api_key", None) or "",),
+                    fallback_parent=fallback,
+                    action_user_index=(
+                        active_descriptor_index if first_action_call else None
+                    ),
+                    after_action=after_action,
+                    retry=(first_action_call and action is ConsoleRequestRoute.RETRY),
+                )
+                # ADR-337 amendment 2026-11-30 (owner decision): once the
+                # existing proofs refuse, a turn whose last call's delivery is
+                # unknown, or that was answered without capture, may be
+                # re-recorded. The re-recording plan repeats every other check.
+                # Only a send's first call: planned as a send, an action's call
+                # would skip its own rules (Retry's one link and run set).
+                may_rerecord = (
+                    after_action is None
+                    and not first_action_call
+                    and segment_id == owner.root_segment_id
+                    and route_record.route
+                    in {ConsoleRequestRoute.AGENT_FIRST, ConsoleRequestRoute.FRESH}
+                )
+                deferred: list = []
                 try:
-                    admission, surface_boundary = (
-                        self.service.prepare_current_surface_delta(
-                            cursor,
-                            owner_id=owner.owner_id,
-                            segment_id=segment_id,
-                            route_identity=route_identity,
-                            preparation_identity=preparation_identity,
-                            provenance=provenance,
-                            values=tuple(request.messages_payload)
-                            + continuation_values,
-                            completed_tool_turn=completed_tool_turn,
-                            live_native_custody=custody,
-                            live_native_ordinal=live_ordinal,
-                            live_native_previous_call_id=(
-                                previous.call_id if tool_loop else None
-                            ),
+                    admission, surface_boundary = first(
+                        deferred_refusals=deferred if may_rerecord else None
+                    )
+                except ValueError as exc:
+                    own: list = []
+                    try:
+                        rerecord = (
+                            after_action_call(
+                                self.service,
+                                cursor,
+                                segment_id=segment_id,
+                                rerecord=True,
+                            )
+                            if may_rerecord
+                            and (exc.args or (None,))[0]
+                            in _REFUSALS_A_RERECORD_MAY_LIFT
+                            else None
+                        )
+                        if rerecord is None:
+                            raise
+                        admission, surface_boundary = plan(
                             current_turn_id=turn_id,
                             current_policy_id=policy.policy_id,
                             known_credentials=(
                                 getattr(_resolution, "api_key", None) or "",
                             ),
-                            fallback_parent=fallback,
-                            action_user_index=(
-                                active_descriptor_index if first_action_call else None
-                            ),
-                            after_action=after_action,
-                            retry=(
-                                first_action_call
-                                and action is ConsoleRequestRoute.RETRY
-                            ),
+                            after_action=rerecord,
+                            deferred_refusals=own,
                         )
-                    )
-                except ValueError as exc:
-                    if exc.args != ("unsupported_surface_change",):
-                        raise
-                    # This refusal precedes reserve_call in this transaction.
-                    # A successful rollback proves no reservation was created;
-                    # an error while unwinding remains an unknown failure.
-                    raise TraceSurfaceChangeRefused() from exc
+                    except BaseException as refused:
+                        # No re-record went ahead: one refusal is recorded, the
+                        # re-record plan's own if it made one, else the first's.
+                        for record in own or deferred:
+                            record()
+                        if not isinstance(refused, ValueError) or refused.args != (
+                            "unsupported_surface_change",
+                        ):
+                            raise
+                        # This refusal precedes reserve_call in this
+                        # transaction. A successful rollback proves no
+                        # reservation was created; an error while unwinding
+                        # remains an unknown failure.
+                        raise TraceSurfaceChangeRefused() from refused
                 if (
                     failed_call_retry
                     and admission.fallback_rewrite is None

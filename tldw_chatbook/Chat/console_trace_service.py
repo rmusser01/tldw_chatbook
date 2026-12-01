@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import sqlite3
 from collections import Counter
@@ -2523,6 +2524,7 @@ class ConsoleTraceService:
         fallback_parent: TraceCallRecord | None = None,
         action_user_index: int | None = None,
         after_action: object | None = None,
+        deferred_refusals: list[Callable[[], None]] | None = None,
         retry: bool = False,
     ) -> tuple[SurfaceDeltaAdmission, object]:
         """Plan an append, no-op, or one-item bounded surface replacement.
@@ -2556,6 +2558,10 @@ class ConsoleTraceService:
                 turn from there (ADR-337 amendment 2026-11-26). None otherwise.
             after_action: For the send after such a call's run, the run's
                 evidence (``AfterActionCall``); its rows may be replaced.
+            deferred_refusals: For a send the caller may plan again as a
+                re-recorded turn (ADR-337 amendment 2026-11-30), and for that
+                plan: the refusal's record is kept here, and the caller writes
+                one such record when no plan succeeds.
             retry: The action is a Retry, which removes only its own turn's
                 rows, in one link (ADR-337 amendment 2026-11-29).
 
@@ -2923,6 +2929,11 @@ class ConsoleTraceService:
                     or domains[len(descriptors) - 1 - suffix]
                     == "provider_continuations"
                 )
+                # The current turn's transformed user row is new, even when
+                # its bytes equal an earlier turn's (TASK-33621.217).
+                and not _is_current_turn_transform(
+                    descriptors[len(descriptors) - 1 - suffix]
+                )
                 and matches(len(active) - 1 - suffix, len(descriptors) - 1 - suffix)
             ):
                 suffix += 1
@@ -2934,7 +2945,13 @@ class ConsoleTraceService:
 
                 changed = active[prefix : len(active) - suffix]
                 sequences = [sequence for _ordinal, sequence, _key in changed]
-                record_send_stage(
+                (
+                    record_send_stage
+                    if deferred_refusals is None
+                    else lambda *args, **fields: deferred_refusals.append(
+                        functools.partial(record_send_stage, *args, **fields)
+                    )
+                )(
                     "trace_reservation",
                     "failed",
                     error=ValueError("unsupported_surface_change"),
@@ -3545,7 +3562,16 @@ class ConsoleTraceService:
         complete_assistant_id: str | None = None,
         untraced: bool = False,
     ) -> str | None:
-        """Prove one exact closed parent pair without inferring delivery."""
+        """Prove one exact closed parent pair without inferring delivery.
+
+        The current user's parent is its history parent: a run hook's SYSTEM
+        rows between them are passed over (ADR-337 amendment 2026-11-29).
+        """
+        from tldw_chatbook.Chat.console_trace_rewritten_tail import history_parents
+
+        parents = history_parents(cursor, conversation_id, (current_turn_id,))
+        if parents is None:
+            return None
         row = cursor.execute(
             """SELECT closed.id, closed.assistant_generation_state,
                       coalesce(closed.content, '') = '',
@@ -3556,7 +3582,7 @@ class ConsoleTraceService:
                                       WHERE attachment.message_id = closed.id),
                       closed.metadata_json
                  FROM messages current
-                 JOIN messages closed ON closed.id = current.parent_message_id
+                 JOIN messages closed ON closed.id = ?
                  JOIN messages prior ON prior.id = closed.parent_message_id
                 WHERE current.id = ? AND current.conversation_id = ?
                   AND current.role = 'user' AND current.deleted = 0
@@ -3576,7 +3602,13 @@ class ConsoleTraceService:
                   AND (? = 0 OR NOT EXISTS (
                       SELECT 1 FROM console_trace_calls call WHERE call.turn_id = prior.id))
             """,
-            (current_turn_id, conversation_id, previous_turn_id, int(untraced)),
+            (
+                parents[current_turn_id],
+                current_turn_id,
+                conversation_id,
+                previous_turn_id,
+                int(untraced),
+            ),
         ).fetchone()
         if row is None:
             return None
@@ -6728,6 +6760,13 @@ def _route(provenance: ProviderRequestProvenance) -> str:
     if len(routes) != 1:
         raise ValueError("request_route_unavailable")
     return routes[0].route.value
+
+
+def _is_current_turn_transform(descriptor: TraceProvenance) -> bool:
+    return type(descriptor) is DerivedTraceProvenance and descriptor.transform in {
+        TraceTransformKind.CURRENT_TURN_TEXT,
+        TraceTransformKind.PROMPT_MIXINS,
+    }
 
 
 def _surface_reference_domain(key: SurfaceReferenceKey) -> str:
