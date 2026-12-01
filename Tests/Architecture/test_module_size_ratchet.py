@@ -1995,10 +1995,10 @@ _BUDGETS: dict[str, int] = {
     # own model reference, and a library-loaded model is materialized on its
     # loading thread (MLX streams are per thread).
     # owner decision 2026-10-04 (expand limits): 2026-11-30 TASK-33621.110.1
-    # PR review +59 -- a replaced model's lease waits until no call or claim
+    # PR review +71 -- a replaced model's lease waits until no call or claim
     # can use it, and a returned streaming transcriber claims its managed
     # model until close() or collection.
-    "tldw_chatbook/Local_Ingestion/transcription_service.py": 4782,
+    "tldw_chatbook/Local_Ingestion/transcription_service.py": 4794,
     # 2026-10-29 (TASK-33620.3, owner decision: a fix over a size ratchet
     # raises the row): 4263 -> 4272 (+9) -- the durable turn commit writes
     # a legacy/imported chat's missing Library-policy row (the safe

@@ -70,8 +70,9 @@ library download.
      only idle holders' models and leases. A model mid-load,
      mid-transcription (counted per call) or claimed is never dropped. Claims
      (`hold_speech_model`) are taken by a live capture (dictation, a meeting)
-     until its processors have exited, so a tail flush still running after a
-     timed-out stop keeps it, and by a returned streaming transcriber until
+     until its processors have exited (a failed start stops its processor),
+     so a tail flush still running after a timed-out stop keeps it, and by a
+     returned streaming transcriber until
      `close()` or collection. A replaced model's lease is closed only once no
      call or claim on that backend can still use it. The drain waits until
      its deadline and then refuses with the holder's reason

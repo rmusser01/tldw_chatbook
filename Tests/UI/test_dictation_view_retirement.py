@@ -310,7 +310,10 @@ async def test_failed_start_still_retires_owned_processor(
         service, recorder = captures[0]
         assert service.state == DictationState.ERROR
         assert not view.is_dictating
-        assert service.processing_thread.is_alive()
+        # The failed start stops its own processor (TASK-33621.110.1): a
+        # leaked one also kept a managed speech model's claim pending.
+        assert service.stop_processing.is_set()
+        await _until(lambda: not service.processing_thread.is_alive())
         assert await pilot.click("#leave")
         await _until(lambda: not view.is_attached)
         assert (
