@@ -1656,6 +1656,13 @@ fresh for each turn anyway. The source chat and its calls are untouched."
 - **Untouched.** The source chat's calls and events; the fork writes only its own
   segment.
 
+**Decision 10, TASK-33621.215, "Admit saved image rows (Recommended)"**, verbatim:
+"Only the request's own image rows built from a saved generated-image message on
+the chat's branch are allowed there, checked the way voice media already is. The
+trace records the image as part of the new call." Not built yet; until it is, the
+message after a generated image in an AGENTS.md agent chat or a mix-in chat is
+refused as before.
+
 **Decision 11, TASK-33621.213, "Let it go ahead (Recommended)"**, verbatim: "Relax
 point 8 for this one case. A held Retry response, your explicit press resending the
 exact accepted request, may proceed over its own unresolved call. The call stays
