@@ -2401,6 +2401,35 @@ async def test_escape_on_the_marks_bar_clears_the_marks_and_focus_lands_on_the_l
         assert screen.focused is screen.query_one(RoleplayItemList)
 
 
+@pytest.mark.parametrize("action", ["export", "clear"], ids=["Export", "Clear"])
+async def test_focus_on_a_marks_action_that_a_resize_hides_moves_to_the_list(
+    action, mock_app_instance, volume_348
+):
+    """I1 (the B2a carry-over): a narrower bar drops Clear, then Export.
+
+    On dev the dropped button kept focus until Textual blurred it, and its
+    reset moved focus to the bar's next visible sibling, Delete, a move the
+    user never made. The pane now hands focus to the list, as the no-match
+    block and the hidden bar already did.
+    """
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(220, 55), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _mark_rows(pilot, screen, visible_item_ids(screen)[:2])
+        button = screen.query_one(f"#personas-library-marks-{action}", Button)
+        assert button.display
+        button.focus()
+        await settle(pilot)
+        assert screen.focused is button
+        await pilot.resize_terminal(80, 24)
+        await settle(pilot)
+        assert not button.display
+        assert screen.query_one("#personas-library-marks-delete", Button).display
+        assert screen.focused is screen.query_one(RoleplayItemList)
+        assert len(screen._marked_rows) == 2
+
+
 # ---- An append extends only the list its rows came from (spec 1.5.6 "Window fence") ----
 
 
