@@ -4114,3 +4114,70 @@ async def test_the_message_after_a_captured_continue_with_an_emote_line_is_sent(
         assert [call[:2] for call in _calls(app)[-1:]] == [("fresh", "complete")]
         _assert_traced_as_sent(app, every_request=False)
         assert _traced_system(app) == systems[-1]
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("artifact", ["matches", "differs"])
+async def test_the_message_after_a_captured_continue_with_an_emote_line_under_pii(
+    tmp_path, monkeypatch, artifact
+):
+    """TASK-33621.214 review A2-m2: with PII redaction on, the stored response
+    is redacted by the call's frozen ruleset, and the proof refused it. It now
+    redacts the saved reply by the same ruleset before the exact comparison;
+    a reply that still differs (the negative control) is refused."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Character_Chat import emote_directives
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, replies=replies
+    ) as app:
+        controller, session = app.controller, app.session.id
+        app.store.replace_session_trace_privacy_override(
+            session,
+            capture_enabled=True,
+            pii_redaction_enabled=True,
+            expected_policy_revision=controller.capture_policy_snapshot(
+                session
+            ).policy_revision,
+        )
+        await _send(app, "Hello")
+        _make_character_chat(app)
+        replies.append({"role": "assistant", "content": "I am"})
+        await _send(app, "Who are you?")
+        replies.append(
+            {
+                "role": "assistant",
+                "content": "Ava. Write to ava@example.com.\nEmote: happy\nGlad to meet you.",
+            }
+        )
+        assert (await _act(app, "continue")).accepted
+        with app.db.transaction() as cursor:
+            redacting, stored = cursor.execute(
+                "SELECT p.pii_redaction_enabled, a.sanitized_bytes "
+                "FROM console_trace_calls c "
+                "JOIN console_trace_policies p ON p.policy_id = c.policy_id "
+                "JOIN console_trace_response_links l ON l.call_id = c.call_id "
+                "JOIN console_trace_artifacts a ON a.artifact_id = l.artifact_id "
+                "ORDER BY c.rowid DESC LIMIT 1"
+            ).fetchone()
+        # The Continue's call was captured under PII redaction, and its stored
+        # response is redacted and keeps its Emote line.
+        assert redacting and b"ava@example.com" not in bytes(stored)
+        assert b"Emote: happy" in bytes(stored)
+        if artifact == "differs":
+            parse = emote_directives.parse_character_emote_directives
+            monkeypatch.setattr(
+                emote_directives,
+                "parse_character_emote_directives",
+                lambda text: replace(parse(text), clean_text=parse(text).clean_text + "!"),
+            )
+
+        await app.controller.submit_draft("Finally?", session_id=session)
+
+        if artifact == "differs":
+            assert app.reservation_errors == ["unsupported_surface_change"]
+            return
+        assert app.reservation_errors == []
+        assert [call[:2] for call in _calls(app)[-1:]] == [("fresh", "complete")]

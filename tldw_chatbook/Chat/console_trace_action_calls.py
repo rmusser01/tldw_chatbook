@@ -395,9 +395,11 @@ def emote_stripped_reply(
     made the captured request ask for those lines). This is that verification
     with the one transform the app applied: the saved revision, projected and
     sanitized as settlement projects it, must equal the stored response with
-    its directive lines removed, byte for byte. Anything else (PII redaction,
-    a provider-specific response projection, no directive removed, any other
-    difference) proves nothing.
+    its directive lines removed, byte for byte. With PII redaction on, the
+    saved side is redacted by the ruleset revision the call's policy froze,
+    as its artifact was, so the comparison stays exact. Anything else (a
+    ruleset that cannot run, a provider-specific response projection, no
+    directive removed, any other difference) proves nothing.
 
     Args:
         repository: The trace repository.
@@ -415,6 +417,9 @@ def emote_stripped_reply(
     )
     from tldw_chatbook.Chat.console_semantic_revision import (
         project_semantic_revision_provider_message,
+    )
+    from tldw_chatbook.Chat.console_trace_custom_pii import (
+        redact_pii_value_for_ruleset_revision,
     )
     from tldw_chatbook.Chat.console_trace_models import TraceCallState
     from tldw_chatbook.Chat.console_trace_redaction import CredentialSanitizer
@@ -436,7 +441,7 @@ def emote_stripped_reply(
     artifact = repository.get_artifact(cursor, link.artifact_id)
     if (
         policy is None
-        or policy.pii_redaction_enabled
+        or (policy.pii_redaction_enabled and policy.pii_ruleset_revision_id is None)
         or header is None
         or "response_projection" in header.adapter_defaults
         or owner is None
@@ -458,14 +463,22 @@ def emote_stripped_reply(
                 response_call=call,
             )
         )
+        if not projected.available:
+            return False
+        saved = projected.value
+        if policy.pii_redaction_enabled:
+            # Settlement redacts the canonical response bytes' value.
+            redacted = redact_pii_value_for_ruleset_revision(
+                json.loads(_canonical_bytes(saved)), policy.pii_ruleset_revision_id
+            )
+            if not redacted.available:
+                return False
+            saved = redacted.value
     except Exception:  # noqa: BLE001 -- an unreadable value proves nothing
         return False
-    return (
-        clean != content
-        and projected.available
-        and _canonical_bytes({**response, "content": clean})
-        == _canonical_bytes(projected.value)
-    )
+    return clean != content and _canonical_bytes(
+        {**response, "content": clean}
+    ) == _canonical_bytes(saved)
 
 
 def unanswered_reply(
