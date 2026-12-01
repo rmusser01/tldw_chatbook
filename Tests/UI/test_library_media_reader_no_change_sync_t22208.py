@@ -46,6 +46,7 @@ import tldw_chatbook.UI.Library_Modules.library_media_controller as library_medi
 from Tests.UI.test_library_media_reader_flow import (
     ControlledDetailMediaService,
     _row_identity,
+    _wait_for_detail_call,
 )
 from Tests.UI.test_library_media_reader_traversal_t22207 import (
     _load_row,
@@ -163,6 +164,7 @@ def _count_state_builds():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_no_change_traversal_builds_no_preview_and_copies_no_content():
     """Pass-through keystrokes past a loaded image item: 0 factory calls, 0 state builds."""
     app, service = _probe_app()
@@ -205,7 +207,10 @@ async def test_no_change_traversal_builds_no_preview_and_copies_no_content():
             f"copy_bytes~={pass_through_state_builds * len(content)}"
         )
 
-        # Settle the final row so teardown is clean before asserting.
+        # Settle the final row so teardown is clean before asserting. Its
+        # fetch starts after a traversal debounce, and only a fetch that has
+        # started can be released (TASK-41772).
+        await _wait_for_detail_call(service, final_backing_id)
         _release_everything(service)
         await _wait_for_condition(
             pilot,
@@ -288,6 +293,7 @@ async def test_new_image_item_still_rebuilds_preview_from_new_source():
 
 @pytest.mark.asyncio
 @pytest.mark.timeout(600)
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_image_item_traversal_wall_time_probe():
     """Per-keystroke wall time on an image item with a large document.
 
@@ -346,7 +352,9 @@ async def test_image_item_traversal_wall_time_probe():
 
         screen.query_one("#library-media-row-0", Button).focus()
         await pilot.pause()
-        final_id, _, _ = _row_identity(screen.query_one("#library-media-row-5", Button))
+        final_id, final_backing_id, _ = _row_identity(
+            screen.query_one("#library-media-row-5", Button)
+        )
         per_keystroke_ms: list[float] = []
         with _count_state_builds() as state_counts:
             for _ in range(5):
@@ -364,6 +372,7 @@ async def test_image_item_traversal_wall_time_probe():
             + f" state_builds={pass_through_state_builds}"
         )
 
+        await _wait_for_detail_call(service, final_backing_id)
         _release_everything(service)
         await _wait_for_condition(
             pilot,

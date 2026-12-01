@@ -165,6 +165,7 @@ def _assert_notes_footer_is_current(screen) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_type_filter_keeps_selected_id_in_step_with_the_canvas():
     """CRITICAL: the media sync branch must mirror the resolved selection.
 

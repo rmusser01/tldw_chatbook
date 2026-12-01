@@ -8,9 +8,9 @@ ran a SECOND full ``find_content_matches`` and rebuilt the whole Rich
 ``Text`` (up to three appends per line of the document) purely to move one
 line's highlight from ``reverse`` to ``reverse bold``.
 
-The probes below count the document passes at their two shared seams --
-``find_content_matches`` (imported by both the screen and the content
-widget) and the content widget's renderable/plan builders -- and pin the
+The probes below count the document passes at ``find_content_matches``
+(in its three importers: the media controller, the content widget and the
+viewer) and pin the
 mounted ``Static``'s renderable OBJECT IDENTITY across clicks, which is
 what "patched, not rebuilt" actually means. No wall-clock thresholds are
 asserted (the 15457 probe rule); the multi-megabyte probe prints its
@@ -29,6 +29,7 @@ from textual.widgets import Button, Input, Markdown, Static
 
 import tldw_chatbook.UI.Library_Modules.library_media_controller as library_media_controller_module
 import tldw_chatbook.Widgets.Library.library_media_content as media_content_module
+import tldw_chatbook.Widgets.Library.library_media_viewer as media_viewer_module
 from Tests.UI.test_library_media_reader_flow import (
     _flow_app,
     _row_identity,
@@ -87,23 +88,25 @@ def _count_document_passes():
     """Count every O(document) pass the match-navigation path can take.
 
     Three seams, all module globals (never ``@on`` handlers, so class-free
-    monkeypatching is dispatch-safe):
+    monkeypatching is dispatch-safe), counted apart so a caller can show
+    each wrap is live (``_assert_wraps_live``):
 
     * ``find_content_matches`` as the media controller imported it,
     * ``find_content_matches`` as the content widget imported it,
-    * the content widget's renderable builder and -- once TASK-22209 adds
-      it -- its highlight-plan builder, each of which walks every line.
+    * ``find_content_matches`` as the viewer imported it (the Find bar's own
+      scan when it mounts, and a Reader recompose).
 
-    The plan builder is looked up defensively so this probe still runs (and
-    reds honestly) against the pre-task tree, where it does not exist.
+    The content widget's renderable and highlight-plan builders were deleted
+    by TASK-22500 (the virtualized view styles per row instead of rebuilding
+    a whole-document Text). A name missing from its module raises
+    ``AttributeError`` (TASK-41765): a wrap that silently wrapped nothing
+    would read like coverage.
     """
-    counts = {"matches": 0, "renderable": 0, "plan": 0}
+    counts = {"controller": 0, "widget": 0, "viewer": 0}
     originals: list[tuple[object, str, object]] = []
 
     def _wrap(module: object, name: str, key: str) -> None:
-        original = getattr(module, name, None)
-        if original is None:
-            return
+        original = getattr(module, name)
 
         def counting(*args, **kwargs):
             counts[key] += 1
@@ -112,14 +115,10 @@ def _count_document_passes():
         originals.append((module, name, original))
         setattr(module, name, counting)
 
-    _wrap(library_media_controller_module, "find_content_matches", "matches")
-    _wrap(media_content_module, "find_content_matches", "matches")
-    # `build_raw_content_renderable` / `build_raw_content_highlight_plan`
-    # were deleted by TASK-22500 (the virtualized view styles per row instead
-    # of rebuilding a whole-document Text). `_wrap` returns early on a
-    # missing attribute, so naming them here would be a silent no-op that
-    # reads like coverage; the gate now rides on `find_content_matches`.
     try:
+        _wrap(library_media_controller_module, "find_content_matches", "controller")
+        _wrap(media_content_module, "find_content_matches", "widget")
+        _wrap(media_viewer_module, "find_content_matches", "viewer")
         yield counts
     finally:
         for module, name, original in originals:
@@ -127,7 +126,16 @@ def _count_document_passes():
 
 
 def _total(counts: dict[str, int]) -> int:
-    return counts["matches"] + counts["renderable"] + counts["plan"]
+    return sum(counts.values())
+
+
+def _assert_wraps_live(counts: dict[str, int]) -> None:
+    """Fail when opening Find and submitting a query left a wrapped scan unrun.
+
+    The zero-per-click assertions below mean nothing over a wrap the product
+    never calls (TASK-41765).
+    """
+    assert all(counts.values()), f"A wrapped scan never ran: {counts}."
 
 
 def _seed_row_document(screen, service, index: int, content: str):
@@ -249,6 +257,7 @@ def _highlighted_words_in_raw(raw: VirtualizedRawContent) -> set[str]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_match_navigation_takes_no_document_pass_per_click():
     """Six Prev/Next clicks after a submitted query re-read nothing."""
     app, service = _flow_app(count=12)
@@ -257,12 +266,13 @@ async def test_match_navigation_takes_no_document_pass_per_click():
     async with host.run_test(size=WIDE_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
         await _load_row_with_document(screen, pilot, service, 0, _document())
-        await _submit_query(screen, pilot, NEEDLE)
 
-        next_button = screen.query_one("#library-media-content-search-next", Button)
-        prev_button = screen.query_one("#library-media-content-search-prev", Button)
         per_click: list[int] = []
         with _count_document_passes() as counts:
+            await _submit_query(screen, pilot, NEEDLE)
+            _assert_wraps_live(counts)
+            next_button = screen.query_one("#library-media-content-search-next", Button)
+            prev_button = screen.query_one("#library-media-content-search-prev", Button)
             for step, button in enumerate((next_button,) * 4 + (prev_button,) * 2):
                 before = _total(counts)
                 button.press()
@@ -438,6 +448,7 @@ async def test_a_cleared_detail_releases_the_cached_match_list():
 
 @pytest.mark.asyncio
 @pytest.mark.timeout(600)
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_multi_megabyte_document_match_navigation_timings():
     """Record per-click wall on a multi-MB document; pin the pass count."""
     app, service = _flow_app(count=12)
@@ -456,15 +467,17 @@ async def test_multi_megabyte_document_match_navigation_timings():
     async with host.run_test(size=WIDE_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
         await _load_row_with_document(screen, pilot, service, 0, big_document)
-        await _submit_query(screen, pilot, NEEDLE)
 
         per_click_ms: list[float] = []
         with _count_document_passes() as counts:
+            await _submit_query(screen, pilot, NEEDLE)
+            _assert_wraps_live(counts)
+            before = _total(counts)
             for _ in range(6):
                 started = perf_counter()
                 screen._media_controller._advance_library_media_content_match(1)
                 per_click_ms.append((perf_counter() - started) * 1000.0)
-            passes = _total(counts)
+            passes = _total(counts) - before
 
         print(
             f"TASK-22209 {len(big_document) / 1_000_000:.1f}MB per-click: "

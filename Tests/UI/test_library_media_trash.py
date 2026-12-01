@@ -688,6 +688,7 @@ async def test_trash_page_past_fold_reachable_stacked_layout():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_entry_requests_one_independent_initial_page():
     """Entry ignores normal Media filters and exposes no fabricated result."""
     from Tests.UI.app_factory import _build_test_app
@@ -738,10 +739,16 @@ async def test_media_trash_entry_requests_one_independent_initial_page():
                 ),
                 message="Normal Media query scope never applied.",
             )
-
-            opener = screen.query_one("#library-media-trash-open", Button)
-            opener.focus()
-            await pilot.press("enter")
+            # The scope applies before the page repaints, and the repaint
+            # replaces the opener and then moves focus, so an Enter can be
+            # lost (TASK-41772). Press the opener of the painted page.
+            await _wait_for_condition(
+                pilot,
+                lambda: "Interview"
+                in str(screen.query_one("#library-media-scope-line", Static).renderable),
+                message="The filtered Media page never painted.",
+            )
+            screen.query_one("#library-media-trash-open", Button).press()
             await _wait_for_condition(
                 pilot,
                 feed.entered.is_set,
@@ -760,10 +767,10 @@ async def test_media_trash_entry_requests_one_independent_initial_page():
             assert controller.state.requested_scope == MediaTrashScope()
             assert controller.state.applied_result is None
             assert controller.state.loading is True
-            assert (
-                screen.query_one("#library-media-trash-status", Static).renderable
-                == "Loading Trash…"
+            status = await _wait_for_selector(
+                screen, pilot, "#library-media-trash-status"
             )
+            assert status.renderable == "Loading Trash…"
 
             feed.release.set()
             await _wait_for_condition(
@@ -1358,6 +1365,7 @@ async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_render_retry_matches_recoverable_browse_authority():
     """Retry copy, control, and focus exist only for a retryable browse."""
     from Tests.UI.app_factory import _build_test_app
@@ -1530,6 +1538,7 @@ async def test_media_trash_filter_draft_survives_background_recompose():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_compact_status_folds_after_two_readable_rows():
     """An overflowing compact status paints two rows plus a clear fold."""
     from Tests.UI.app_factory import _build_test_app
@@ -1619,6 +1628,7 @@ async def test_media_trash_compact_status_folds_after_two_readable_rows():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_focus_recovers_after_suppressed_canvas_sync(monkeypatch):
     """A suppressed sync releases focus authority to a later real Tab."""
     from Tests.UI.app_factory import _build_test_app
@@ -1684,6 +1694,7 @@ async def test_media_trash_focus_recovers_after_suppressed_canvas_sync(monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_disabled_browse_controls_name_mutation_interlock():
     """Every conflicting browse control is visibly disabled during mutation."""
     from Tests.UI.app_factory import _build_test_app
@@ -2466,6 +2477,7 @@ async def test_media_trash_restore_bounds_request_and_retained_summary():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", ((160, 50), (120, 35), (100, 30), (80, 24)))
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_geometry_four_sizes_paints_all_fixed_controls(size):
     """All four postures keep the bounded vertical grammar in the Items pane."""
     from Tests.UI.app_factory import _build_test_app
@@ -2812,6 +2824,7 @@ async def test_media_trash_back_and_escape_restore_distinct_media_return(exit_ke
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_back_generation_fences_late_reactivated_completion():
     """Back invalidation survives a later reactivation of the same subview."""
     from Tests.UI.app_factory import _build_test_app
@@ -2934,6 +2947,7 @@ async def test_media_trash_unmount_generation_fences_late_completion():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_unmount_fences_inflight_restore_completion():
     """A detached Trash route releases its interlock without projecting success."""
     from Tests.UI.app_factory import _build_test_app
@@ -4684,6 +4698,7 @@ async def test_trash_header_paints_in_full():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_trash_status_fold_recaps_the_list_so_actions_stay_inside():
     """A status fold appearing re-measures the cap (task-28015 review).
 
@@ -4694,9 +4709,15 @@ async def test_trash_status_fold_recaps_the_list_so_actions_stay_inside():
     """
     from Tests.UI.test_library_shell import _wait_for_condition, _wait_for_selector
 
-    long_copy = (
-        "Could not load this Trash page. The local source stayed available "
-        "but its full recovery detail does not fit in the compact status area."
+    # TASK-41772: with no item open the Items pane takes the Reader's columns
+    # (task-32217), so at 235 the status is 132 wide. The single sentence pair
+    # fits its two rows there; three of them do not.
+    long_copy = " ".join(
+        [
+            "Could not load this Trash page. The local source stayed available "
+            "but its full recovery detail does not fit in the compact status area."
+        ]
+        * 3
     )
     host = _trash_production_host()
     async with host.run_test(size=(235, 52)) as pilot:
@@ -4948,6 +4969,7 @@ async def test_media_trash_keys_restore_and_arm_permanent_delete():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_footer_advertises_the_restore_and_delete_keys():
     """Item 3: the keys are announced where every other Library key is.
 

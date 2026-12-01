@@ -1570,6 +1570,10 @@ MINIMUM_FILES = 3037
 # snapshot file's four node entries merged into one whole-file entry:
 # 3037 + 2 - 3 = 3036.
 MINIMUM_FILES = 3036
+# 2026-11-29, TASK-41772: append the 63 media-series guards at the tail. The floor is the measured entry count.
+MINIMUM_FILES = 3099
+# 2026-11-29, TASK-41769: append the phase-C media row census. The floor is the measured entry count.
+MINIMUM_FILES = 3100
 
 
 def read_census(path: Path) -> list[str]:

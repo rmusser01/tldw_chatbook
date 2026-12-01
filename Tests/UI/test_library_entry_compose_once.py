@@ -849,6 +849,7 @@ def _entry_worker_terminal(case: _EntryWorkerCase, screen: LibraryScreen) -> boo
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(60, 20), (170, 48)])
 @pytest.mark.parametrize("case", _ENTRY_WORKER_CASES, ids=lambda case: case.name)
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_automatic_entry_worker_composes_screen_once_and_routes_in_place(
     case: _EntryWorkerCase,
     size: tuple[int, int],
@@ -1037,11 +1038,7 @@ async def test_automatic_entry_worker_composes_screen_once_and_routes_in_place(
             "pending-conversations": "Design review notes",
             "pending-prompt": "Entry prompt",
         }[case.name]
-        if case.name == "skills" and size == (60, 20):
-            # The narrow adaptive shell retains the Items canvas mounted but
-            # paints the Work pane until the user opens Items explicitly.
-            painted_copy = "Select a skill to inspect it here."
-        elif case.name == "pending-conversations" and size == (60, 20):
+        if case.name == "pending-conversations" and size == (60, 20):
             # The narrow dedicated reader paints semantic load status in the
             # viewport. task-32067: that status names the conversation by
             # TITLE -- it used to print the raw id ("Loaded chat-2").
@@ -1988,6 +1985,7 @@ async def test_media_reader_sync_rereads_state_without_replacing_items() -> None
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_stale_media_detail_cannot_project_after_route_switch() -> None:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), media=_two_media_items())

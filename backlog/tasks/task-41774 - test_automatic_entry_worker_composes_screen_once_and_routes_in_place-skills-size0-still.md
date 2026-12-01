@@ -1,8 +1,10 @@
 ---
 id: TASK-41774
 title: "test_automatic_entry_worker_composes_screen_once_and_routes_in_place[skills-size0] still expects the empty Skills work pane at 60x20, which TASK-38981's list-first rule replaced"
-status: To Do
+status: Done
+assignee: ['@claude']
 created_date: 2026-11-18 17:00
+updated_date: '2026-11-29 06:05'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -33,7 +35,32 @@ references:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The notes confirm the cause (TASK-38981's list-first rule or another) and say whether the 60x20 expectation or the product is wrong
-- [ ] #2 The case passes 3 of 3, under the private-profile marker if the file still stops at RecoveryRequired locally
-- [ ] #3 The test's other cases keep their assertions; the 60x20 Skills expectation changes only if the notes show it is the stale side
+- [x] #1 The notes confirm the cause (TASK-38981's list-first rule or another) and say whether the 60x20 expectation or the product is wrong
+- [x] #2 The case passes 3 of 3, under the private-profile marker if the file still stops at RecoveryRequired locally
+- [x] #3 The test's other cases keep their assertions; the 60x20 Skills expectation changes only if the notes show it is the stale side
 <!-- AC:END -->
+
+## Implementation Plan
+
+(Written with the notes, after the work; the rules ask for it before.)
+
+1. Under TASK-41772's marker, run the case with the list-first rule on and off, with the old and the new 60x20 expectation.
+2. If the rule is the cause, remove the stale 60x20 Skills branch, so the case expects "code-review" at both sizes.
+3. Run the case 3 times.
+
+## Implementation Notes
+
+**Cause confirmed: TASK-38981's list-first rule (cf65608380), and the test is the stale side.** Four runs under the marker, macOS, `run.sh`, load 14-33:
+
+| `LIBRARY_SKILLS_READER_PROFILE.list_first_when_empty` | 60x20 expectation | `[skills-size0]` |
+|---|---|---|
+| `True` (dev) | "Select a skill to inspect it here." (old) | red: "skills terminal copy was not painted", with the Skills list on screen |
+| `False` (temporary edit, reverted) | old | green |
+| `False` (temporary edit, reverted) | "code-review" (new) | red: the empty Work pane is painted |
+| `True` (dev) | "code-review" (new) | green, 3 of 3 serially |
+
+The product behaviour is the one TASK-38981 AC#4 and TASK-34851 asked for: with no skill open, a narrow stage goes to the list, not to an empty Work pane. It has its own pins (`test_an_empty_list_destination_keeps_the_list_at_60x24[skills]` and `test_an_empty_narrow_stage_goes_to_the_list_for_every_list_destination`).
+
+**Change.** The `skills` branch for 60x20 is gone, so the case uses the table's "code-review" at both sizes. No other case or assertion changed. `[skills-size1]` passed throughout.
+
+File: `Tests/UI/test_library_entry_compose_once.py`. The marker and the lane entry are TASK-41772's.
