@@ -672,3 +672,148 @@ def test_every_key_table_row_has_a_binding_on_personas_screen():
                 missing.append(f"{row.key}: {key!r} -> {row.actions} on {row.owner}")
     assert missing == []
     assert len({row.key for row in fs.KEY_TABLE}) == len(fs.KEY_TABLE)
+
+
+# ---- Frame slice B3: the Escape ladder (spec 4.5; R4, R5; owner decision O3) ----
+
+#: (the control's name in CLASSIFIED or a field below, the state, the rung's
+#: number, label and target).
+_FIELDS = {
+    "char editor name": ("personas-char-editor-name", "char editor"),
+    "char editor scenario": ("personas-char-editor-scenario", "char editor"),
+    "persona editor name": ("personas-editor-name", "persona editor"),
+    "lore entry keys": ("personas-lore-entry-keys", "lore entries"),
+}
+ESCAPE_CASES = {
+    "resume, a work button": (
+        "card edit",
+        {"resume_opening": True},
+        (2, "cancel", None),
+    ),
+    "resume, nothing focused": (
+        "nothing focused",
+        {"resume_opening": True},
+        (2, "cancel", None),
+    ),
+    "resume, the list waits": (
+        "items list",
+        {"resume_opening": True},
+        (10, "", "personas-mode-characters"),
+    ),
+    "no match, box clears first (D9)": (
+        "search box",
+        {"search_active": True, "no_match_showing": True},
+        (8, "clear search", None),
+    ),
+    "matches, box leaves": (
+        "search box",
+        {"search_active": True},
+        (3, "leave field", "personas-library-rows"),
+    ),
+    "empty box leaves": ("search box", {}, (3, "leave field", "personas-library-rows")),
+    "chats filter": (
+        "chats filter",
+        {},
+        (3, "leave field", "personas-conversations-list"),
+    ),
+    "character field -> Cancel (O3)": (
+        "char editor name",
+        {"editing": "character"},
+        (3, "leave field", "personas-char-editor-cancel"),
+    ),
+    "character scenario -> Cancel": (
+        "char editor scenario",
+        {"editing": "character"},
+        (3, "leave field", "personas-char-editor-cancel"),
+    ),
+    "persona field -> Cancel (O3)": (
+        "persona editor name",
+        {"editing": "persona"},
+        (3, "leave field", "personas-editor-cancel"),
+    ),
+    "preview input -> its body": (
+        "preview input",
+        {},
+        (3, "leave field", "personas-preview-pane"),
+    ),
+    "entry field -> its tab": (
+        "lore entry keys",
+        {},
+        (3, "leave field", "personas-lore-tab-entries"),
+    ),
+    "transcript (R4)": (
+        "conversations",
+        {"transcript_open": True},
+        (4, "back to chats", "personas-conversations-list"),
+    ),
+    "editor button": ("card edit", {"editing": "character"}, (5, "cancel edit", None)),
+    "dirty editor button": (
+        "editor switch",
+        {"editing": "persona", "editor_dirty": True},
+        (5, "cancel edit…", None),
+    ),
+    "work button": ("card edit", {}, (7, "to list", "personas-library-rows")),
+    "work form": ("entry position", {}, (7, "to list", "personas-library-rows")),
+    "entries list": ("lore entries", {}, (7, "to list", "personas-library-rows")),
+    "conversations": ("conversations", {}, (7, "to list", "personas-library-rows")),
+    "inspector button": (
+        "inspector delete",
+        {"marked": 3},
+        (7, "to list", "personas-library-rows"),
+    ),
+    "list, search and marks": (
+        "items list",
+        {"search_active": True, "marked": 2},
+        (8, "clear search", None),
+    ),
+    "toolbar, search": (
+        "toolbar sort",
+        {"search_active": True},
+        (8, "clear search", None),
+    ),
+    "list, marks": ("items list", {"marked": 2}, (9, "clear marks", None)),
+    "marks bar, marks": ("marks clear", {"marked": 1}, (9, "clear marks", None)),
+    "list -> the kind chip": (
+        "items list",
+        {"mode": "lore"},
+        (10, "", "personas-mode-lore"),
+    ),
+    "retry -> the kind chip": ("retry", {}, (10, "", "personas-mode-characters")),
+    "chip (rung 11)": ("chip", {"marked": 2, "search_active": True}, None),
+    "grip (rung 11)": ("items grip", {"editing": "character"}, None),
+    "nothing focused": ("nothing focused", {"marked": 2}, None),
+    "nav bar": ("nav bar", {"transcript_open": True}, None),
+}
+
+
+@pytest.mark.parametrize("name", list(ESCAPE_CASES))
+def test_escape_rung_table(name):
+    """Spec 4.5 on today's layout: first match wins, read against the pane
+    that holds focus. D9 (R5) puts rung 8 ahead of rung 3 in a no-match box;
+    an Edit field leaves to its editor's Cancel (O3), so two presses cancel;
+    the chips and grips are rung 11 (nothing, check_action False)."""
+    control, overrides, expected = ESCAPE_CASES[name]
+    if control in _FIELDS:
+        widget_id, where = _FIELDS[control]
+        role = "text"
+    else:
+        _, widget_id, where, role = CLASSIFIED[control]
+    focus = fs.FocusFacts(widget_id, WHERE[where], role)
+    ctx = fs.focus_context(focus, fs.KeyLayout())
+    rung = fs.escape_rung(ctx, focus, fs.KeyState(**overrides))
+    got = None if rung is None else (rung.number, rung.label, rung.target_id)
+    assert got == expected
+
+
+def test_the_dirty_cancel_label_uses_ascii_dots_in_ascii_mode(ascii_mode):
+    focus = fs.FocusFacts("personas-card-edit-character", WHERE["card"], "button")
+    state = fs.KeyState(editing="character", editor_dirty=True)
+    rung = fs.escape_rung("WORK_BTN", focus, state)
+    assert rung is not None and rung.label == "cancel edit..."
+
+
+@pytest.mark.parametrize(
+    ("count", "text"), [(1, "1 mark cleared"), (12, "12 marks cleared")]
+)
+def test_marks_cleared_toast_counts_in_words(count, text):
+    assert fs.marks_cleared_toast(count) == text
