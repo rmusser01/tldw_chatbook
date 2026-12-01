@@ -594,8 +594,10 @@ ARMED_IN = {
 def test_letters_are_armed_only_on_navigation_contexts(key, ctx):
     """I5: a letter acts only on a navigation surface; never on a button, a
     text field or a form control (AC#4). The state is one where each key has
-    something to act on (``s`` a sortable kind, ``space`` a book kind)."""
-    state = fs.KeyState(mode="lore" if key == "space" else "characters")
+    something to act on (a cursor row, ``s`` a sortable kind, ``space`` a book
+    kind)."""
+    mode = "lore" if key == "space" else "characters"
+    state = fs.KeyState(mode=mode, cursor_name="Isolde")
     assert fs.key_armed(key, ctx, state) is (ctx in ARMED_IN[key])
 
 
@@ -624,9 +626,10 @@ def test_no_printable_key_is_armed_while_typing(ctx, mode):
 def test_armed_keys_name_the_list_verbs_from_the_state():
     """The list's chips follow its cursor row and kind (spec 4.6): ``m mark``
     or ``m unmark``; ``s sort`` only where the kind sorts; ``space on/off``
-    only for book kinds."""
+    only for book kinds; ``m`` and ``space`` only with a cursor row."""
 
     def hints(mode, **state):
+        state.setdefault("cursor_name", "Isolde")
         return {
             hint.key: (hint.label, hint.available)
             for hint in fs.armed_keys("LIST", fs.KeyState(mode=mode, **state))
@@ -640,6 +643,8 @@ def test_armed_keys_name_the_list_verbs_from_the_state():
     assert hints("characters", cursor_marked=True)["m"] == ("unmark", True)
     lore = hints("lore")
     assert lore["s"] == ("sort", False) and lore["space"] == ("on/off", True)
+    empty = hints("lore", cursor_name=None)
+    assert empty["m"] == ("mark", False) and empty["space"] == ("on/off", False)
     assert {hint.key for hint in fs.armed_keys("WORK_BTN", fs.KeyState())} == {
         "ctrl+f",
         "ctrl+n",
@@ -817,3 +822,241 @@ def test_the_dirty_cancel_label_uses_ascii_dots_in_ascii_mode(ascii_mode):
 )
 def test_marks_cleared_toast_counts_in_words(count, text):
     assert fs.marks_cleared_toast(count) == text
+
+
+# ---- Frame slice B3: the footer (spec 4.8; R23, R35) ----
+
+#: Controls the footer cases need besides CLASSIFIED: (widget id, where, role).
+_FOOTER_CONTROLS = {
+    "editor generate": (
+        "personas-char-editor-generate-first-message",
+        "char editor",
+        "button",
+    ),
+    "editor save": ("personas-char-editor-save", "char editor", "button"),
+    "tryit sample": ("personas-lore-tryit-sample", "lore entries", "text"),
+    "preview toggle": ("personas-preview-toggle", "preview", "button"),
+    "inspector duplicate": ("personas-duplicate", "inspector", "button"),
+}
+_CURSOR = {"cursor_name": "Ada (Debugging Partner)"}
+#: (the control, its button label, the state, the footer's own half). Each
+#: line was read live at 120x36 and 160x45 on the golden profile
+#: (.b3-evidence/draft/captures/t8-index.txt; the rp-review harness), where
+#: the footer adds the global half (``F1 help · Ctrl+P palette · Ctrl+Q
+#: quit``, ``F1 · Ctrl+P · Ctrl+Q`` on the longest lines at 120).
+FOOTER_CASES = {
+    "L0 list (arrival)": (
+        "items list",
+        "",
+        _CURSOR,
+        "enter open | c/p/d/l [ ] kind | m mark | s sort | F6 next pane",
+    ),
+    "list with no cursor row": (
+        "items list",
+        "",
+        {"search_active": True},
+        "esc clear search | c/p/d/l [ ] kind | s sort | F6 next pane",
+    ),
+    "L3 search active": (
+        "items list",
+        "",
+        {**_CURSOR, "search_active": True},
+        "enter open | esc clear search | c/p/d/l [ ] kind | m mark | s sort"
+        " | F6 next pane",
+    ),
+    "L4 two marked": (
+        "items list",
+        "",
+        {**_CURSOR, "cursor_marked": True, "marked": 2},
+        "2 marked | m unmark | esc clear marks | enter open | c/p/d/l [ ] kind"
+        " | F6 next pane",
+    ),
+    "L5 lore books": (
+        "items list",
+        "",
+        {**_CURSOR, "mode": "lore"},
+        "enter open | space on/off | c/p/d/l [ ] kind | m mark | F6 next pane",
+    ),
+    "NAV the active chip": (
+        "chip",
+        "",
+        {"mode": "lore"},
+        "c/p/d/l [ ] kind | F6 next pane",
+    ),
+    "NAV another chip": (
+        "chip",
+        "",
+        {},
+        "enter switch kind | c/p/d/l [ ] kind | F6 next pane",
+    ),
+    "NAV a grip": (
+        "items grip",
+        "",
+        {},
+        "enter show pane | c/p/d/l [ ] kind | F6 next pane",
+    ),
+    "toolbar sort": ("toolbar sort", "Name", {}, "enter change sort | F6 next pane"),
+    "also in": (
+        "also in",
+        "Lore books (1)",
+        {"search_active": True, "no_match_showing": True},
+        "enter switch kind | esc clear search | F6 next pane",
+    ),
+    "T2 search box": (
+        "search box",
+        "",
+        {},
+        "typing in field | enter go to list | esc leave field"
+        " | after esc: c/p/d/l | F6 next pane",
+    ),
+    "T2 nothing matches": (
+        "search box",
+        "",
+        {"search_active": True, "no_match_showing": True},
+        "typing in field | enter go to list | esc clear search | F6 next pane",
+    ),
+    "T1 editor field": (
+        "editor name",
+        "",
+        {"editing": "character"},
+        "typing in field | esc leave field | ctrl+s save | F6 next pane",
+    ),
+    "editor button, unsaved": (
+        "editor generate",
+        "Generate",
+        {"editing": "character", "editor_dirty": True},
+        "ctrl+s save | enter generate | esc cancel edit… | F6 next pane",
+    ),
+    "editor Save": (
+        "editor save",
+        "Save",
+        {"editing": "character"},
+        "ctrl+s save | enter save | esc cancel edit | F6 next pane",
+    ),
+    "chats filter": (
+        "chats filter",
+        "",
+        {},
+        "typing in field | esc leave field | after esc: c/p/d/l | F6 next pane",
+    ),
+    "preview input": (
+        "preview input",
+        "",
+        {},
+        "typing in field | enter send | esc leave field | F6 next pane",
+    ),
+    "Try-it sample": (
+        "tryit sample",
+        "",
+        {},
+        "typing in field | esc leave field | F6 next pane",
+    ),
+    "work button": (
+        "preview toggle",
+        "▸ Try a test chat (nothing saved)",
+        {},
+        "enter try a test chat | esc to list | F6 next pane",
+    ),
+    "inspector button": (
+        "inspector duplicate",
+        "Duplicate",
+        {},
+        "enter duplicate | esc to list | F6 next pane",
+    ),
+    "work form": ("entry position", "", {}, "esc to list | F6 next pane"),
+    "conversations": (
+        "conversations",
+        "",
+        {},
+        "esc to list | c/p/d/l [ ] kind | F6 next pane",
+    ),
+    "entries": (
+        "lore entries",
+        "",
+        {},
+        "esc to list | c/p/d/l [ ] kind | F6 next pane",
+    ),
+    "a control the layout hides": ("title import", "Import…", {}, "F6 next pane"),
+}
+#: The cases read under another layout than the three panes.
+_FOOTER_LAYOUTS = {"a control the layout hides": fs.KeyLayout(items_shown=False)}
+
+
+def _footer_focus(control: str, label: str = "") -> fs.FocusFacts:
+    if control in _FOOTER_CONTROLS:
+        widget_id, where, role = _FOOTER_CONTROLS[control]
+    else:
+        _, widget_id, where, role = CLASSIFIED[control]
+    return fs.FocusFacts(widget_id, WHERE[where], role, label)
+
+
+@pytest.mark.parametrize("name", list(FOOTER_CASES))
+def test_the_footer_names_each_context_in_its_order(name):
+    """Spec 4.8 on today's layout, minus the keys not bound yet: a state chip
+    and what resolves it lead, then Enter's verb, Escape by its rung, the
+    context's own verbs, the kind keys, the list verbs and F6; while typing
+    only non-printable keys show (item 3). Pinned from the live captures."""
+    control, label, overrides, line = FOOTER_CASES[name]
+    focus = _footer_focus(control, label)
+    ctx = fs.focus_context(focus, _FOOTER_LAYOUTS.get(name, fs.KeyLayout()))
+    context = fs.footer_context(ctx, focus, fs.KeyState(**overrides))
+    assert context.source == "personas"
+    assert all(action.available for action in context.actions)
+    assert context.render() == line
+
+
+#: States the armed-chip sweep reads every control under.
+_SWEEP_STATES = (
+    {},
+    _CURSOR,
+    {**_CURSOR, "mode": "lore"},
+    {**_CURSOR, "mode": "personas", "search_active": True},
+    {**_CURSOR, "cursor_marked": True, "marked": 3},
+    {"editing": "persona", "editor_dirty": True},
+    {"transcript_open": True, "resume_opening": True},
+    {"search_active": True, "no_match_showing": True},
+)
+
+
+@pytest.mark.parametrize("state", _SWEEP_STATES, ids=lambda state: ",".join(state))
+@pytest.mark.parametrize("control", list(CLASSIFIED))
+def test_every_footer_chip_is_armed_where_it_shows(control, state):
+    """I4, AC#3: advertised is a subset of armed. Each key-table chip in the
+    footer is armed in the context it shows in, the Escape chip names the
+    rung that will run, and no chip names a printable key while typing."""
+    _, widget_id, where, role = CLASSIFIED[control]
+    focus = fs.FocusFacts(widget_id, WHERE[where], role, "Edit")
+    ctx = fs.focus_context(focus, fs.KeyLayout())
+    key_state = fs.KeyState(**state)
+    rows = {row.chip: row for row in fs.KEY_TABLE}
+    rung = fs.escape_rung(ctx, focus, key_state)
+    for action in fs.footer_context(ctx, focus, key_state).actions:
+        if action.key in rows:
+            assert fs.key_armed(rows[action.key].key, ctx, key_state), action
+        elif action.key == "esc":
+            assert rung is not None and action.label == rung.label
+        else:
+            assert action.key in ("", "enter", "ctrl+s"), action
+        if ctx in ("LIST_TEXT", "WORK_TEXT"):
+            assert action.key in ("", "enter", "esc", "ctrl+s", "F6"), action
+
+
+@pytest.mark.parametrize(
+    ("label", "chip"),
+    [
+        ("<", None),
+        ("Back to card", "enter back to card"),
+        ("Send to Console draft", "enter send to Console draft"),
+        ("Delete…", "enter delete…"),
+        ("Re\nlabel", "enter re label"),
+        ("A" + "b" * 40, "enter a" + "b" * 22 + "…"),
+    ],
+)
+def test_enter_names_a_button_by_its_label_as_a_short_verb(label, chip):
+    """The Enter chip repeats a work button's label as a verb on one line,
+    cut so a long label never takes the footer; a symbol-only label (a rail
+    collapse) names nothing."""
+    focus = fs.FocusFacts("personas-some-button", WHERE["card"], "button", label)
+    context = fs.footer_context("WORK_BTN", focus, fs.KeyState())
+    enter = [f"{a.key} {a.label}" for a in context.actions if a.key == "enter"]
+    assert enter == ([chip] if chip else [])
