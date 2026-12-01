@@ -835,10 +835,24 @@ class KeyState:
     Attributes:
         mode: The active kind's mode (``characters``, ``lore``, ...).
         cursor_marked: The list's cursor row is marked (``m`` unmarks it).
+        editing: The editor view open (``character``, ``persona``) or ``""``.
+        editor_dirty: Cancelling now asks first (the unsaved guard).
+        transcript_open: A conversation transcript shows in the work area.
+        resume_opening: A Resume chat is opening and can still be cancelled.
+        search_active: A search or a tag narrows the list.
+        no_match_showing: The list says nothing matches.
+        marked: How many rows of the kind are marked.
     """
 
     mode: str = "characters"
     cursor_marked: bool = False
+    editing: Literal["", "character", "persona"] = ""
+    editor_dirty: bool = False
+    transcript_open: bool = False
+    resume_opening: bool = False
+    search_active: bool = False
+    no_match_showing: bool = False
+    marked: int = 0
 
     @property
     def sortable(self) -> bool:
@@ -1044,14 +1058,127 @@ def key_armed(key: str, ctx: FocusContext, state: KeyState) -> bool:
     return row is not None and ctx in row.contexts and _hint(row, state).available
 
 
+# ---- Keyboard: the Escape ladder (frame slice B3, spec 4.5) ----
+
+
+@dataclass(frozen=True)
+class EscapeRung:
+    """The Escape rung that runs from here (spec 4.5).
+
+    Attributes:
+        number: The spec's rung number.
+        label: The footer chip's label (``esc <label>``); ``""`` = F1 only.
+        target_id: Where focus goes, when the rung moves it.
+    """
+
+    number: int
+    label: str
+    target_id: str | None = None
+
+
+CONVERSATIONS_SEARCH_ID = "personas-conversations-search"
+CONVERSATIONS_LIST_ID = "personas-conversations-list"
+#: Rung 3 in a character or persona Edit field lands on that editor's Cancel
+#: (owner decision O3), where no letter is armed and a second Escape cancels.
+EDITOR_CANCEL_IDS: dict[str, str] = {
+    "ccp-character-editor-view": "personas-char-editor-cancel",
+    "ccp-persona-editor-view": "personas-editor-cancel",
+}
+#: Rung 3's "same body" for any other work field (Library's rule,
+#: ``LibraryScreen.action_library_blur_text_field``): Escape lands on the first
+#: control inside the nearest of these that is not a text field.
+FIELD_BODY_IDS: frozenset[str] = frozenset(
+    {
+        "personas-lore-tab-entries",
+        "personas-lore-tab-settings",
+        "personas-lore-tab-attachments",
+        "personas-dict-tab-entries",
+        "personas-dict-tab-settings",
+        "personas-dict-tab-stats",
+        "personas-dict-tab-versions",
+        "personas-dict-tab-attachments",
+        "personas-preview-pane",
+        *WORK_PANE_IDS,
+    }
+)
+#: The work pane in the Escape sense: rungs 2, 4, 5 and 7 run from here.
+_WORK_CONTEXTS: frozenset[FocusContext] = frozenset(
+    {"WORK_BTN", "WORK_TEXT", "WORK_FORM", "WLIST", "ENTRIES"}
+)
+_ITEMS_CONTEXTS: frozenset[FocusContext] = frozenset({"LIST", "LIST_BTN"})
+
+
+def _field_exit(ctx: FocusContext, focus: FocusFacts) -> str:
+    """Where rung 3 sends focus from a text field."""
+    if ctx == "LIST_TEXT":
+        return ARRIVAL_FOCUS_ID
+    if focus.widget_id == CONVERSATIONS_SEARCH_ID:
+        return CONVERSATIONS_LIST_ID
+    for ancestor in focus.ancestor_ids:
+        if ancestor in EDITOR_CANCEL_IDS:
+            return EDITOR_CANCEL_IDS[ancestor]
+    return next((a for a in focus.ancestor_ids if a in FIELD_BODY_IDS), WORK_AREA_ID)
+
+
+def escape_rung(
+    ctx: FocusContext, focus: FocusFacts, state: KeyState
+) -> EscapeRung | None:
+    """The one rung Escape runs here; the first match wins (spec 4.5, I3).
+
+    Rungs are read against the pane that holds focus. Rung 0 (a modal's own
+    Escape) needs no rung here: the modal is the active screen. Owner
+    decision D9 (R5): in the search box while nothing matches, rung 8 runs
+    before rung 3 and focus stays in the box. R4 keeps rung 4 (transcript
+    back). Rung 10 lands on the active kind's chip until B6 brings the rail.
+
+    Args:
+        ctx: The focus context.
+        focus: The focused widget as plain values (rung 3's exit is per field).
+        state: What the keys read besides focus.
+
+    Returns:
+        The rung, or ``None`` where Escape does nothing (rung 11: the chips
+        and the rail grips; nothing focused), so ``check_action`` is False.
+    """
+    if state.resume_opening and ctx in _WORK_CONTEXTS | {"NONE"}:
+        return EscapeRung(2, "cancel")
+    if ctx == "LIST_TEXT" and state.search_active and state.no_match_showing:
+        return EscapeRung(8, "clear search")
+    if ctx in ("LIST_TEXT", "WORK_TEXT"):
+        return EscapeRung(3, "leave field", _field_exit(ctx, focus))
+    if state.transcript_open and ctx in _WORK_CONTEXTS:
+        return EscapeRung(4, "back to chats", CONVERSATIONS_LIST_ID)
+    if state.editing and ctx in _WORK_CONTEXTS:
+        dots = resolve_glyph(_ELLIPSIS) if state.editor_dirty else ""
+        return EscapeRung(5, f"cancel edit{dots}")
+    if ctx in _WORK_CONTEXTS:
+        return EscapeRung(7, "to list", ARRIVAL_FOCUS_ID)
+    if ctx in _ITEMS_CONTEXTS:
+        if state.search_active:
+            return EscapeRung(8, "clear search")
+        if state.marked:
+            return EscapeRung(9, "clear marks")
+        return EscapeRung(10, "", f"personas-mode-{state.mode}")
+    return None
+
+
+def marks_cleared_toast(count: int) -> str:
+    """Rung 9's toast (spec 4.5): ``12 marks cleared``, ``1 mark cleared``."""
+    return f"{plural(count, 'mark')} cleared"
+
+
 __all__ = [
     "ALSO_IN_LABEL",
     "ALSO_IN_ORDER",
     "ARRIVAL_FOCUS_ID",
     "CHIP_CHROME_CELLS",
     "CONTROL_GAP_CELLS",
+    "CONVERSATIONS_LIST_ID",
+    "CONVERSATIONS_SEARCH_ID",
     "DELETE_MODAL_MAX_NAMES",
+    "EDITOR_CANCEL_IDS",
     "ENTRIES_IDS",
+    "FIELD_BODY_IDS",
     "FOCUS_CONTEXTS",
     "HEADER_PADDING_CELLS",
     "HEADER_TITLE",
@@ -1105,6 +1232,7 @@ __all__ = [
     "Collection",
     "DeleteModalCopy",
     "DraftSnapshotLike",
+    "EscapeRung",
     "FocusContext",
     "FocusFacts",
     "ItemPrompt",
@@ -1140,6 +1268,7 @@ __all__ = [
     "ellipsize_cells",
     "empty_kind_text",
     "escape_markup",
+    "escape_rung",
     "fit_header_item",
     "fit_items_toolbar",
     "focus_context",
@@ -1162,6 +1291,7 @@ __all__ = [
     "loading_text",
     "lore_scent",
     "marks_bar_view",
+    "marks_cleared_toast",
     "middle_ellipsize_cells",
     "mode_descriptor",
     "new_chooser_options",
