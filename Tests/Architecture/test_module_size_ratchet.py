@@ -1728,7 +1728,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-33621.208 (owner decision 9; same rule): 7174 -> 7179
     # (+5), exact measurement. The turn's context rows are never an unchanged
     # suffix.
-    "tldw_chatbook/Chat/console_trace_service.py": 7179,
+    # 2026-11-30, TASK-33621.215 (owner decision 10; same rule, growth only):
+    # 7179 -> 7181 (+2), exact measurement. The rewritten tail gets the
+    # request's values to prove saved generated images' rows.
+    "tldw_chatbook/Chat/console_trace_service.py": 7181,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and

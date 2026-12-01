@@ -19,11 +19,12 @@ messages and memory records only; it writes nothing.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from tldw_chatbook.Chat.console_trace_final_values import (
     RewrittenTailWitness,
+    is_image_row,
     rewritten_history_revision_id,
 )
 from tldw_chatbook.Chat.console_trace_provenance import (
@@ -102,6 +103,60 @@ def history_parents(
     return parents
 
 
+#: A saved generated image: an undeleted assistant message holding one.
+GENERATED_IMAGE_SQL = """SELECT m.content FROM messages m
+ WHERE m.id = ? AND m.conversation_id = ? AND m.deleted = 0
+   AND m.role = 'assistant' AND EXISTS (
+     SELECT 1 FROM message_generation_metadata g WHERE g.message_id = m.id)"""
+
+
+def saved_image_messages(
+    cursor: sqlite3.Cursor,
+    conversation_id: str,
+    rows: Sequence[object],
+    *,
+    before_id: str,
+) -> tuple[tuple[str, ...], str | None] | None:
+    """Prove the request's own rows of saved generated images.
+
+    ADR-337 amendment 2026-11-30 (owner decision 10): provider history sends
+    a saved generated image as its text only, a provider artifact of the
+    request. Walking the saved branch up from ``before_id``, each row (newest
+    first) must stand for its history parent: an undeleted assistant message
+    of the conversation with generation metadata, whose saved text the row
+    carries exactly. The rewritten tail uses it at planning and at binding.
+
+    Args:
+        cursor: Cursor in the caller-owned transaction.
+        conversation_id: The request's conversation.
+        rows: The image rows' provider values, oldest first.
+        before_id: The saved message hanging off the newest image.
+
+    Returns:
+        The images' messages, oldest first, and the message the oldest hangs
+        off; None when a row is not proven.
+    """
+    found: list[str] = []
+    child: str | None = before_id
+    for row in reversed(rows):
+        parents = history_parents(cursor, conversation_id, (child,))
+        child = None if parents is None else parents[child]
+        saved = (
+            None
+            if child is None
+            else cursor.execute(GENERATED_IMAGE_SQL, (child, conversation_id)).fetchone()
+        )
+        if (
+            saved is None
+            or not isinstance(row, Mapping)
+            or dict(row) != {"role": "assistant", "content": saved[0]}
+        ):
+            return None
+        found.insert(0, child)
+    parents = history_parents(cursor, conversation_id, (child,))
+    return None if parents is None else (tuple(found), parents[child])
+
+
 def _active_memory_boundary(
     cursor: sqlite3.Cursor, conversation_id: str, message_id: str
 ) -> bool:
@@ -119,7 +174,7 @@ def _chain_messages(
     repository: ConsoleTraceRepository,
     *,
     conversation_id: str,
-    revision_ids: Sequence[str],
+    revision_ids: Sequence[str | Mapping],
     current_turn_id: str,
     replies: int = 0,
     skipped_reply_id: str | None = None,
@@ -130,16 +185,43 @@ def _chain_messages(
     Continue's, TASK-42560; the planner found them as assistant rows, and
     binding compares each row with its saved value). With
     ``skipped_reply_id``, the user hangs off that failed, empty reply, whose
-    parent is the row before the user; the request skips it.
+    parent is the row before the user; the request skips it. A row value in
+    place of a revision is a saved generated image's row, proven by
+    :func:`saved_image_messages` above the next message (decision 10).
     """
     from tldw_chatbook.Chat.console_trace_action_calls import unanswered_reply
 
-    messages: list[str] = []
+    messages: list[str | None] = []
     for revision_id in revision_ids:
+        if not isinstance(revision_id, str):
+            messages.append(None)
+            continue
         revision = repository.get_semantic_revision(cursor, revision_id)
         if revision is None or revision.source_conversation_id != conversation_id:
             return None
         messages.append(revision.source_message_id)
+    end = len(messages) - 1
+    while end >= 0:
+        start = end
+        while start >= 0 and messages[start] is None:
+            start -= 1
+        if start < end:
+            # Rows start+1..end are images, each above the message after it.
+            after = messages[end + 1] if end + 1 < len(messages) else None
+            found = (
+                None
+                if after is None
+                else saved_image_messages(
+                    cursor,
+                    conversation_id,
+                    revision_ids[start + 1 : end + 1],
+                    before_id=after,
+                )
+            )
+            if found is None:
+                return None
+            messages[start + 1 : end + 1] = found[0]
+        end = start - 1
     user = len(messages) - 1 - replies
     if messages[user] != current_turn_id:
         return None
@@ -218,7 +300,10 @@ def _after_action_proof(
 
     if removed_start is None or removed_start < after.user_sequence:
         return False
-    rest = [rewritten_history_revision_id(row) for row in history]
+    # The chain proves saved generated images' rows (decision 10).
+    rest = [
+        rewritten_history_revision_id(row) for row in history if not is_image_row(row)
+    ]
     if removed_start == after.user_sequence:
         if not rest or rest[0] != after.pin_revision_id:
             return False
@@ -296,6 +381,7 @@ def build_rewritten_tail_witness(
     segment_id: str | None = None,
     removed_start: int | None = None,
     policy_id: str | None = None,
+    values: Sequence[object] = (),
 ) -> RewrittenTailWitness | None:
     """Prove that ``incoming`` is the current saved branch after ``retained``.
 
@@ -316,6 +402,8 @@ def build_rewritten_tail_witness(
         segment_id: The call's segment.
         removed_start: First sequence the replacement removes.
         policy_id: The call's frozen disclosure policy.
+        values: The provider values of ``retained`` then ``incoming``; a
+            saved generated image's row is proven by its value (decision 10).
 
     Returns:
         The witness when every row is proven, otherwise None.
@@ -377,7 +465,13 @@ def build_rewritten_tail_witness(
     ):
         return None
     user_revision_id = current_turn_source_revision_id(incoming[position])
-    revision_ids = [rewritten_history_revision_id(row) for row in (*history, *reply)]
+    incoming_values = tuple(values[len(retained) :])
+    revision_ids = [
+        incoming_values[index]
+        if is_image_row(row) and index < min(position, len(incoming_values))
+        else rewritten_history_revision_id(row)
+        for index, row in enumerate((*history, *reply))
+    ]
     if user_revision_id is None or any(item is None for item in revision_ids):
         return None
     chain_ids = (
@@ -422,17 +516,18 @@ def build_rewritten_tail_witness(
         return None
     messages, parents = chain
     anchor = parents[messages[0]]
-    last_retained = next(
-        (
-            row
-            for row in reversed(retained)
-            if not (
-                type(row) is ProviderArtifactTraceProvenance
-                and row.source is TraceProvenanceSource.RENDERED_SYSTEM
-            )
-        ),
-        None,
-    )
+    kept = [
+        index
+        for index, row in enumerate(retained)
+        if not (
+            type(row) is ProviderArtifactTraceProvenance
+            and row.source is TraceProvenanceSource.RENDERED_SYSTEM
+        )
+    ]
+    images = 0
+    while images < len(kept) and is_image_row(retained[kept[-1 - images]]):
+        images += 1
+    last_retained = retained[kept[-1 - images]] if images < len(kept) else None
     retained_id = (
         None if last_retained is None else rewritten_history_revision_id(last_retained)
     )
@@ -440,6 +535,22 @@ def build_rewritten_tail_witness(
     if retained_id is not None:
         revision = repository.get_semantic_revision(cursor, retained_id)
         retained_message = None if revision is None else revision.source_message_id
+    if images:
+        # The retained prefix ends with saved generated images' rows; they
+        # stand between its last saved row and the replacement (decision 10).
+        found = (
+            None
+            if len(values) < len(retained) or retained_message is None
+            else saved_image_messages(
+                cursor,
+                conversation_id,
+                [values[index] for index in kept[len(kept) - images :]],
+                before_id=messages[0],
+            )
+        )
+        if found is None or found[1] != retained_message:
+            return None
+        retained_message = anchor
     unanswered = False
     if anchor is not None and anchor == retained_message:
         memory_anchor = False
@@ -502,6 +613,7 @@ def validate_rewritten_tail(
     segment_id: str | None = None,
     reserved_call_id: str | None = None,
     removed_start: int | None = None,
+    values: Sequence[object] = (),
 ) -> None:
     """Recheck an admitted witness against durable state at final binding.
 
@@ -516,6 +628,8 @@ def validate_rewritten_tail(
         segment_id: The reserved call's segment.
         reserved_call_id: The reserved call being bound.
         removed_start: First sequence the bound replacement removes.
+        values: The provider values of ``descriptors``; a saved generated
+            image's row is proven again by its value (decision 10).
 
     Raises:
         ValueError: ``rewritten_tail_unavailable`` if any proof no longer holds.
@@ -575,7 +689,12 @@ def validate_rewritten_tail(
         repository,
         conversation_id=conversation_id,
         revision_ids=(
-            *(rewritten_history_revision_id(row) for row in witness.history),
+            *(
+                values[index]
+                if is_image_row(row) and index < len(values)
+                else rewritten_history_revision_id(row)
+                for index, row in enumerate(witness.history)
+            ),
             witness.user_revision_id,
             *(rewritten_history_revision_id(row) for row in witness.reply),
         ),

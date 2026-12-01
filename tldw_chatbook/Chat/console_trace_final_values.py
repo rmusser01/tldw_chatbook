@@ -497,6 +497,19 @@ class CompletedToolTurnWitness:
         )
 
 
+def is_image_row(descriptor: TraceProvenance) -> bool:
+    """Whether a history row may be a saved generated image's text.
+
+    Provider history sends an image result as its text only, a provider
+    artifact of the request; ``saved_image_messages`` proves its message
+    (ADR-337 amendment 2026-11-30, decision 10).
+    """
+    return (
+        type(descriptor) is ProviderArtifactTraceProvenance
+        and descriptor.source is TraceProvenanceSource.ACTIVE_REQUEST
+    )
+
+
 def rewritten_history_revision_id(descriptor: TraceProvenance) -> str | None:
     """Return the saved owner of one history row a rewritten tail may carry.
 
@@ -585,7 +598,9 @@ class RewrittenTailWitness:
             or self.descriptor_count > MAX_SURFACE_REPLACEMENT_SPAN
             or any(
                 rewritten_history_revision_id(row) is None
-                for row in self.history + self.reply
+                # A saved generated image's row (decision 10).
+                and not (index < len(self.history) and is_image_row(row))
+                for index, row in enumerate(self.history + self.reply)
             )
             or bool(self.reply) is not (self.instruction is not None)
             or (

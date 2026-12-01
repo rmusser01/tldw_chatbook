@@ -1914,6 +1914,7 @@ class ConsoleTraceService:
                 segment_id=segment_id,
                 reserved_call_id=reserved_call.call_id,
                 removed_start=replacement.start_sequence,
+                values=values,
             )
         saved_delta_pairs = tuple(
             (reference_key, value)
@@ -3073,6 +3074,7 @@ class ConsoleTraceService:
                     segment_id=segment_id,
                     removed_start=min(s for _, s, _ in active[prefix:]),
                     policy_id=current_policy_id,
+                    values=values,
                 )
                 if not compound
                 and (

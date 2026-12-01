@@ -1659,9 +1659,27 @@ fresh for each turn anyway. The source chat and its calls are untouched."
 **Decision 10, TASK-33621.215, "Admit saved image rows (Recommended)"**, verbatim:
 "Only the request's own image rows built from a saved generated-image message on
 the chat's branch are allowed there, checked the way voice media already is. The
-trace records the image as part of the new call." Not built yet; until it is, the
-message after a generated image in an AGENTS.md agent chat or a mix-in chat is
-refused as before.
+trace records the image as part of the new call."
+
+- **The row.** Provider history sends a saved generated image as its text only, so
+  the request carries it as a provider artifact (`active_request`) of the new call.
+  Such a row is admitted only where it stands for the next message up the saved
+  branch: an undeleted assistant message of the conversation with generation
+  metadata, whose saved text the row carries exactly, each row for its own message
+  in order (`saved_image_messages`, `Chat/console_trace_rewritten_tail.py`). A row
+  of a plain reply, of an image on another branch, of an edited or deleted image,
+  or a second row for one image is refused, as is an image that does not hang off
+  the row kept before it.
+- **Where.** The rewritten tail (2026-10-27) carries the rows in its history, and
+  the rows a request keeps may end with them; binding proves them again from the
+  bound values. The message after an image is therefore planned as a rewritten
+  tail ending with its own context rows (decision 5); the completed-turn
+  transition is unchanged. After an action's run the image's row is passed over
+  by the run's own proof (2026-11-26) and proved by the chain.
+- **Measured** (real controller, only the provider faked): the message after an
+  image in AGENTS.md and mix-in chats, agent and plain path; after a Capture Off
+  message, an Edit & resend or a deleted message; after an Edit & resend,
+  Regenerate or Continue. All are captured; dev refuses each of them.
 
 **Decision 11, TASK-33621.213, "Let it go ahead (Recommended)"**, verbatim: "Relax
 point 8 for this one case. A held Retry response, your explicit press resending the

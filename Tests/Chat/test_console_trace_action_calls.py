@@ -5077,3 +5077,304 @@ async def test_the_first_message_in_a_fork_replaces_the_inherited_context_rows(
         assert [after[tuple(row[:1])] for row in source_events] == [
             tuple(row) for row in source_events
         ]
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path"),
+    [
+        ("agents_md", False),
+        ("mixins", False),
+        ("mixins", True),
+        ("agents_md+mixins", False),
+        ("agents_md+mixins", True),
+    ],
+    ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
+)
+async def test_the_message_after_a_generated_image_is_captured(
+    tmp_path, monkeypatch, shape, plain_path
+):
+    """The request carries the saved generated image as its own row between
+    the last reply and the new message; the trace records it as part of the
+    new call (ADR-337 amendment 2026-11-30, owner decision 10;
+    TASK-33621.215)."""
+    from Tests.Chat.test_console_capture_send_triggers import _generate_image
+
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        _generate_image(app.store, app.session.id)
+
+        await _two_captured(app)
+
+        assert ("assistant", json.dumps("[image] a red square"), False) in _rows(
+            app.sent[-2]
+        )
+
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path", "how"),
+    [
+        ("agents_md", False, "capture_off"),
+        ("agents_md", False, "edit_later"),
+        ("agents_md", False, "delete_later"),
+        ("mixins", True, "capture_off"),
+        ("mixins", True, "edit_later"),
+    ],
+    ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
+)
+async def test_a_rewritten_history_carries_a_generated_image(
+    tmp_path, monkeypatch, shape, plain_path, how
+):
+    """A generated image in the rewritten history (after a Capture Off
+    message) or at the end of the kept rows (after an Edit & resend or a
+    deleted message) is proven by its saved message, and the next messages
+    are captured (decision 10; TASK-33621.215)."""
+    from Tests.Chat.test_console_capture_send_triggers import _generate_image
+
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        _generate_image(app.store, app.session.id)
+        if how == "capture_off":
+            _one_time_capture(app, False)
+            await _send(app, "Off")
+        else:
+            await _send(app, "Later")
+            if how == "delete_later":
+                app.store.delete_message(_last(app, "user").id)
+            else:
+                _one_time_capture(app, False)
+                assert (await _act(app, "edit")).accepted
+        before = len(_calls(app))
+
+        await _two_captured(app)
+
+        assert len(_calls(app)) == before + 2
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path", "action"),
+    [
+        ("agents_md", False, "edit"),
+        ("agents_md", False, "regenerate"),
+        ("agents_md", False, "continue"),
+        ("mixins", True, "continue"),
+        ("plain", False, "continue"),
+    ],
+    ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
+)
+async def test_the_message_after_an_action_and_a_generated_image_is_captured(
+    tmp_path, monkeypatch, shape, plain_path, action
+):
+    """After an action's run, the image hangs off its reply; the next
+    message's history carries the image's row after that reply (decision 10;
+    TASK-33621.215)."""
+    from Tests.Chat.test_console_capture_send_triggers import _generate_image
+
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        assert (await _act(app, action)).accepted
+        _generate_image(app.store, app.session.id)
+
+        await _two_captured(app)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_the_binding_proves_a_generated_image_row_again(tmp_path, monkeypatch):
+    """The image's saved text changes after the request was planned: the
+    binding refuses it and nothing is sent (decision 10; TASK-33621.215)."""
+    from Tests.Chat.test_console_capture_send_triggers import _generate_image
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
+
+    async with _console(tmp_path, monkeypatch, hosted=True) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        _generate_image(app.store, app.session.id)
+        image = _last(app, "assistant").persisted_message_id
+        prepare = ConsoleTraceService.prepare_current_surface_delta
+
+        def edit_after_the_plan(self, *args, **kwargs):
+            planned = prepare(self, *args, **kwargs)
+            monkeypatch.setattr(
+                ConsoleTraceService, "prepare_current_surface_delta", prepare
+            )
+            app.db.update_message(
+                image, {"content": "[image] edited"}, 1, preserve_descendants=True
+            )
+            return planned
+
+        monkeypatch.setattr(
+            ConsoleTraceService, "prepare_current_surface_delta", edit_after_the_plan
+        )
+        sent = len(app.sent)
+
+        await app.controller.submit_draft("And then?", session_id=app.session.id)
+
+        assert app.reservation_errors == []
+        assert len(app.sent) == sent
+        assert _calls(app)[-1][1] != "complete"
+
+
+@pytest.mark.parametrize("anchored", [True, False], ids=["anchored", "skips_a_row"])
+async def test_kept_image_rows_hang_off_the_last_kept_row(ledger, anchored):
+    """An Edit & resend keeps the rows up to a generated image's row; that
+    image must hang off the last kept saved row. A saved reply between them
+    that the request leaves out refuses it (decision 10; TASK-33621.215)."""
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+    from tldw_chatbook.Chat.console_trace_provenance import (
+        ConsoleRequestRoute,
+        ProviderArtifactTraceProvenance,
+        TraceProvenanceSource,
+    )
+
+    def image(parent):
+        image_id, _ = ledger.message("[image] red", sender="assistant", parent=parent)
+        ledger.database.set_message_generation_metadata(
+            image_id,
+            [{"position": 0, "prompt": "p", "backend": "test", "params_json": "{}"}],
+        )
+        return image_id
+
+    image_row = (
+        {"role": "assistant", "content": "[image] red"},
+        ProviderArtifactTraceProvenance(
+            TraceProvenanceSource.ACTIVE_REQUEST, ledger.policy
+        ),
+    )
+    hello_id, hello = ledger.message("hello")
+    await ledger.send(
+        ConsoleRequestRoute.FRESH, [({"role": "user", "content": "hello"}, hello)]
+    )
+    answer_id, answer = ledger.message("answered", sender="assistant", parent=hello_id)
+    _, again = ledger.message("again", parent=image(answer_id))
+    kept = [
+        ({"role": "user", "content": "hello"}, hello),
+        ({"role": "assistant", "content": "answered"}, answer),
+        image_row,
+    ]
+    await ledger.send(
+        ConsoleRequestRoute.FRESH,
+        [*kept, ({"role": "user", "content": "again"}, again)],
+    )
+    if anchored:
+        parent = image(answer_id)
+    else:
+        other_id, _ = ledger.message("other", sender="assistant", parent=answer_id)
+        parent = image(other_id)
+    _, edited = ledger.message("edited", parent=parent)
+    rows = [*kept, ({"role": "user", "content": "edited"}, edited)]
+    asked = len(ledger.asked)
+
+    if anchored:
+        assert await ledger.send(ConsoleRequestRoute.EDIT, rows) == ["answered"]
+        return
+    with pytest.raises(TraceCallPersistenceError):
+        await ledger.send(ConsoleRequestRoute.EDIT, rows)
+    assert len(ledger.asked) == asked
+
+
+def test_only_the_saved_images_on_the_branch_stand_between_two_messages(tmp_path):
+    """The shared check admits each image row only for its own saved
+    generated-image message on the branch, carrying its saved text (decision
+    10): a row of a plain reply, of an image on another branch, of an edited
+    image, a second row for one image, or a deleted image is refused."""
+    from tldw_chatbook.Chat.console_trace_rewritten_tail import (
+        GENERATED_IMAGE_SQL,
+        saved_image_messages,
+    )
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    database = CharactersRAGDB(tmp_path / "images.sqlite", "images")
+    conversation = database.add_conversation({"title": "images"})
+
+    def add(content, sender, parent, *, image=False):
+        message = database.add_message(
+            {
+                "conversation_id": conversation,
+                "sender": sender,
+                "content": content,
+                "parent_message_id": parent,
+            }
+        )
+        if image:
+            database.set_message_generation_metadata(
+                message,
+                [{"position": 0, "prompt": "p", "backend": "test", "params_json": "{}"}],
+            )
+        return message
+
+    user = add("Hello", "user", None)
+    reply = add("Hi", "assistant", user)
+    image = add("[image] a red square", "assistant", reply, image=True)
+    add("[image] a blue square", "assistant", reply, image=True)  # another branch
+    plain = add("[image] a plain reply", "assistant", reply)
+    after = add("And now?", "user", image)
+    after_plain = add("And then?", "user", plain)
+
+    def row(content):
+        return {"role": "assistant", "content": content}
+
+    def between(rows, before=after, after_id=reply):
+        with database.transaction() as cursor:
+            found = saved_image_messages(cursor, conversation, rows, before_id=before)
+        return found is not None and found[1] == after_id
+
+    assert between([row("[image] a red square")])
+    assert not between([row("[image] a plain reply")], before=after_plain)
+    assert not between([row("[image] a blue square")])
+    assert not between([row("[image] a red square")] * 2)
+    assert not between([{**row("[image] a red square"), "name": "x"}])
+    with database.transaction() as cursor:
+        assert saved_image_messages(
+            cursor, conversation, [row("[image] a red square")], before_id=after
+        ) == ((image,), reply)
+    gone = add("[image] a green square", "assistant", reply, image=True)
+    after_gone = add("Next?", "user", gone)
+    assert between([row("[image] a green square")], before=after_gone)
+    database.soft_delete_message(gone, 1)
+    assert not between([row("[image] a green square")], before=after_gone)
+    database.update_message(image, {"content": "[image] edited"}, 1)
+    assert not between([row("[image] a red square")])
+    with database.transaction() as cursor:
+        assert not cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'"
+        ).fetchall()
+        plan = [
+            row[-1]
+            for row in cursor.execute(
+                f"EXPLAIN QUERY PLAN {GENERATED_IMAGE_SQL}", (image, conversation)
+            )
+        ]
+    assert plan == [
+        "SEARCH m USING INDEX idx_messages_conversation_id_id "
+        "(conversation_id=? AND id=?)",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "SEARCH g USING COVERING INDEX idx_message_generation_metadata_message "
+        "(message_id=?)",
+    ]

@@ -86,7 +86,10 @@ run chip and the Inspector's **Run** line read `Blocked — trace not saved`,
 and a message you send in the meantime is held on the shelf above the
 composer as `Not sent: Last send is blocked; resolve it first` with
 **Restore** (back to the composer) and **Discard**. Chats with a system
-prompt, a character, or a `/generate-image` result capture and send normally.
+prompt, a character, or a `/generate-image` result capture and send normally,
+including chats with project instructions (AGENTS.md) or prompt mix-ins: the
+image's text, as the provider receives it, is recorded as part of the next
+message's call.
 
 When the trace record fails *after* the message was saved, the callout stays
 until that send finishes. If **Send without capture** then finds the provider
