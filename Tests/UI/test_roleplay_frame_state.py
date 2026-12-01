@@ -542,6 +542,12 @@ WHERE = {
     "dict entries": ("personas-dict-tab-entries", "personas-dictionary-detail", *_WORK),
     "preview": (*_PREVIEW, *_CONTENT),
     "transcript": ("personas-conversation-transcript-view", *_WORK),
+    "persona select": ("personas-editor-mode", "ccp-persona-editor-view", *_WORK),
+    "entry select": (
+        "personas-lore-entry-position",
+        "personas-lore-tab-entries",
+        *_LORE,
+    ),
     "header": (
         "personas-header-tail",
         "personas-header",
@@ -585,6 +591,8 @@ CLASSIFIED = {
         "form",
     ),
     "preview input": ("WORK_TEXT", "personas-preview-input", "preview", "text"),
+    "editor menu": ("WORK_FORM", None, "persona select", "menu"),
+    "entries menu": ("WORK_FORM", None, "entry select", "menu"),
     "lore tab": (
         "WORK_BTN",
         "--content-tab-personas-lore-tab-entries",
@@ -858,6 +866,16 @@ ESCAPE_CASES = {
         (4, "back to chats", "personas-conversations-list"),
     ),
     "editor button": ("card edit", {"editing": "character"}, (5, "cancel edit", None)),
+    "an editor's open menu (rung 1)": (
+        "editor menu",
+        {"editing": "persona", "editor_dirty": True},
+        (1, "close menu", None),
+    ),
+    "a read view's open menu, ahead of resume": (
+        "entries menu",
+        {"resume_opening": True},
+        (1, "close menu", None),
+    ),
     "dirty editor button": (
         "editor switch",
         {"editing": "persona", "editor_dirty": True},
@@ -1088,6 +1106,18 @@ FOOTER_CASES = {
         "enter duplicate | esc to list | F6 next pane",
     ),
     "work form": ("entry position", "", {}, "esc to list | F6 next pane"),
+    "an editor's open menu": (
+        "editor menu",
+        "",
+        {"editing": "persona", "save_buttons": {"personas-editor-save": True}},
+        "ctrl+s save | esc close menu | F6 next pane",
+    ),
+    "a read view's open menu": (
+        "entries menu",
+        "",
+        {},
+        "esc close menu | F6 next pane",
+    ),
     "blocked chip": (
         "blocked chip",
         "",
