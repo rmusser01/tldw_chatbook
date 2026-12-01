@@ -1691,16 +1691,15 @@ class ChatScreen(BaseAppScreen):
     """
 
     BINDINGS = [
-        # Textual's Screen base class binds tab/shift+tab to the "app."-namespaced
-        # focus_next/focus_previous actions, which always dispatch to App.action_focus_next
-        # (never to a Screen override of the same name). Re-declaring the keys here without
-        # the "app." prefix replaces those merged bindings for this screen, so the actions
-        # below run on ChatScreen and can trap focus inside the blocking Console setup modal
-        # instead of tunnelling into the workbench beneath it. The inherited tab/shift+tab
-        # entries are dropped from the ``BaseAppScreen.BINDINGS`` spread below (rather than
-        # simply appended after them): Textual merges same-class BINDINGS entries that share
-        # a key into one list checked in declaration order, so keeping both would let the
-        # inherited "app.focus_next"/"app.focus_previous" entries win every time.
+        # BaseAppScreen binds tab/shift+tab to its region_focus_next/region_focus_previous
+        # (Roleplay frame B0, TAB_REGION). ChatScreen keeps its own focus_next/focus_previous
+        # (TASK-2154.11): its actions confine Tab to the focused Console region and trap focus
+        # inside the blocking Console setup modal instead of tunnelling into the workbench
+        # beneath it. The inherited tab/shift+tab entries are dropped from the
+        # ``BaseAppScreen.BINDINGS`` spread below (rather than simply appended after them):
+        # Textual merges same-class BINDINGS entries that share a key into one list checked
+        # in declaration order, so keeping both would let the inherited
+        # "region_focus_next"/"region_focus_previous" entries win every time.
         *(
             binding
             for binding in BaseAppScreen.BINDINGS
