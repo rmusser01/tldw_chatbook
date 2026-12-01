@@ -1432,7 +1432,7 @@ def escape_rung(
         return EscapeRung(7, "to list", ARRIVAL_FOCUS_ID)
     if ctx in _ITEMS_CONTEXTS:
         if state.search_active:
-            return EscapeRung(8, "clear search")
+            return EscapeRung(8, "clear search", ARRIVAL_FOCUS_ID)
         if state.marked:
             return EscapeRung(9, "clear marks")
         return EscapeRung(10, "", f"personas-mode-{state.mode}")

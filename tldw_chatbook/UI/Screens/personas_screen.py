@@ -17263,8 +17263,11 @@ class PersonasScreen(BaseAppScreen):
             self._focus_items_list()
         elif rung.number == 8:
             # Owner decisions D4, D9: the search and its tag go together; the
-            # selection and the marks stay.
+            # selection and the marks stay. From the list or another items
+            # control focus goes to the list; a no-match box keeps it (D9).
             self._clear_search_and_tag()
+            if rung.target_id is not None:
+                self._focus_items_list()
         elif rung.number == 9:
             self._clear_marks_with_toast()
         elif rung.number == 10 and rung.target_id is not None:
