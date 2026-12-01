@@ -152,7 +152,7 @@ async def test_a_created_deck_or_quiz_toasts_its_title_once(
         async with app.run_test(size=(100, 30), notifications=True) as pilot:
             create(
                 db=db, notification_dispatch_service=service,
-                notification_app=app)
+                notify=app.notify)
             await pilot.pause(0.3)
 
             shown = _toast_text(app)
