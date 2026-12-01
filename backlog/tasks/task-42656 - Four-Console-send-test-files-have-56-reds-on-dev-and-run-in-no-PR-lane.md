@@ -125,7 +125,7 @@ Round 30 (ci stream), 2026-11-30, dev a1e85a8fc9, scratch-profile wrapper, `-n 2
   - AttributeError: `test_async_snapshot_joins_sources_and_composes_on_actual_loop[True]`.
   
   That last node was misgrouped before. It fails on `'function' object has no attribute 'args'` in `capture_mounted_configuration_owned`, a product-defect candidate now in TASK-43747 item 3, not on `console_snapshot_owner_changed`.
-- **Results:** the async MCP file gave 33 passed, 27 xfailed at `-n 2`. With every mark, the four marked files gave 52 passed, 1 skipped, 47 xfailed, 1 xpassed, 0 failed, after the AttributeError fix.
+- **Results:** the async MCP file gave 33 passed, 27 xfailed at `-n 2`. With every mark, a rerun of the four marked files after the AttributeError fix gave 52 passed, 1 skipped, 47 xfailed, 2 xpassed (non-strict), 0 failed.
 
 **Review round 1, lanes.** architecture-guards took 9.9-11.7 of its 20 min on the 2026-11-26..30 nightlies and 9.8-13.9 in the full PR runs of 2026-11-30, so +229 s would have put its slowest near 18-19.
 - The async MCP snapshot file (sandboxed, about 105 s) now runs in console-p0-gate's sandboxed profile, last among its sandboxed targets: about 22.4 of 35 there.
