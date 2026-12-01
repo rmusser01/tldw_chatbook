@@ -4230,6 +4230,7 @@ async def test_a_retry_response_that_is_not_sent_still_offers_retry_response(
             ("Retry response", True),
             ("Discard", True),
         ]
+        assert (after.runtime_active, after.in_flight) == (False, False)
 
         assert (await _retry_anyway(app)).accepted
 
@@ -4320,6 +4321,7 @@ async def test_a_retry_response_that_may_have_gone_out_shows_the_unknown_card(
         card = app.store.dispatch_recovery_for_presentation(app.session.id)
         assert card.visible_copy == "Response delivery status is unknown."
         assert [row.label for row in card.actions] == ["Retry anyway", "Discard"]
+        assert (card.runtime_active, card.in_flight) == (False, False)
         assert _checkpoint_state(app) == "dispatch_started"
         app.reservation_errors.clear()
 
