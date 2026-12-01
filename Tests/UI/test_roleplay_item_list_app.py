@@ -1466,8 +1466,10 @@ async def test_the_footer_advertises_space_where_it_toggles(
     """Spec 4.6, survey R-040: Space toggles dictionaries and lore books.
 
     On dev the footer advertised ``space toggle`` in dictionaries mode only,
-    the one mode where Space acted. Lore books toggle too since this slice, so
-    the hint follows them; characters never advertise it.
+    the one mode where Space acted. Lore books toggle too since B2a, so the
+    hint follows them; characters never advertise it. Since B3 (spec 4.8) it
+    reads ``space on/off`` and shows only while the list holds focus with a
+    book under its cursor.
     """
     async with open_styled_roleplay(
         "mock", mock_app_instance, size=SIZE, character_db=volume_348
@@ -1475,10 +1477,14 @@ async def test_the_footer_advertises_space_where_it_toggles(
         screen = pilot.app.screen
         footer = screen.query_one(AppFooterStatus)
         assert "space" not in footer.shortcut_text
-        assert await pilot.click("#personas-mode-lore")
+        book = await _lore_book_shown(pilot, screen, volume_348)
+        screen.query_one(RoleplayItemList).focus()
+        await select_roleplay_item(pilot, screen, book, load=False)
         await settle(pilot)
-        assert "space toggle" in footer.shortcut_text
+        assert "space on/off" in footer.shortcut_text
         assert await pilot.click("#personas-mode-characters")
+        await settle(pilot)
+        screen.query_one(RoleplayItemList).focus()
         await settle(pilot)
         assert "space" not in footer.shortcut_text
 
@@ -6547,3 +6553,348 @@ async def test_escape_in_a_work_field_lands_on_a_control_of_its_body(
         assert not isinstance(focused, (Input, TextArea)), focused
         assert not frame_state.leaves_screen(focused.id, focused.classes), focused
         assert focused in screen.focus_chain
+
+
+# ---- Frame slice B3: the footer follows focus (spec 4.8; AC#3, the slice gates) ----
+
+
+def _record_started_workers(app) -> list:
+    """Every worker the app starts from now on (a pass-through ``add_worker``
+    spy, as ``test_console_row_menu_action_sweep``: Textual drops a finished
+    worker from ``app.workers`` at once, so looking there afterwards misses
+    a fast one)."""
+    started: list = []
+    register = app.workers.add_worker
+
+    def add_worker(worker, start=True, exclusive=True):
+        started.append(worker)
+        return register(worker, start=start, exclusive=exclusive)
+
+    app.workers.add_worker = add_worker
+    return started
+
+
+async def _lore_book_shown(pilot, screen, db) -> str:
+    """One lore book in Lore books, its row on screen; returns its option id."""
+    from tldw_chatbook.Character_Chat.world_book_manager import WorldBookManager
+
+    book = f"lore:{WorldBookManager(db).create_world_book('Codex Arcana')}"
+    assert await pilot.click("#personas-mode-lore")
+    await wait_until(pilot, lambda: book in visible_item_ids(screen), what="lore")
+    await settle(pilot)
+    return book
+
+
+async def test_a_focus_change_recomposes_nothing_and_starts_no_worker(
+    mock_app_instance, volume_348, work
+):
+    """The slice gate (spec 4.8 item 4): moving focus (list and search box,
+    five Tabs, F6, one editor field to another) only re-projects the footer:
+    0 recomposes, 0 mounts, 0 workers. The readiness poll is paused, so its
+    0.25 s tick cannot start work inside the window. Positive control: a
+    kind switch, measured by the same spy, starts the list's workers."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        screen = app.screen
+        await _open_editor(pilot, screen, "character")
+        item_list = screen.query_one(RoleplayItemList)
+        search = screen.query_one("#personas-library-search", Input)
+        description = screen.query_one("#personas-char-editor-description")
+        personality = screen.query_one("#personas-char-editor-personality")
+        item_list.focus()
+        await settle(pilot)
+        screen._console_readiness_poll_timer.pause()
+        started = _record_started_workers(app)
+        work.armed = True
+        for widget in (search, item_list):
+            widget.focus()
+            await pilot.pause()
+        await pilot.press(*["tab"] * 5, "f6")
+        for widget in (description, personality):
+            widget.focus()
+            await pilot.pause()
+        await settle(pilot)
+        work.armed = False
+        assert (work.recomposes, work.mounts) == (0, 0)
+        assert [worker.name for worker in started] == []
+        screen._console_readiness_poll_timer.resume()
+        item_list.focus()
+        await pilot.pause()
+        await pilot.press("l")
+        await wait_until(
+            pilot, lambda: screen.state.active_mode == "lore", what="Lore books"
+        )
+        await settle(pilot)
+        assert started, "the spy saw no worker of a kind switch"
+
+
+async def test_the_footer_is_pushed_only_when_it_changes(mock_app_instance, volume_348):
+    """Spec 4.8 item 4: ``set_shortcut_context`` re-renders and reflows the
+    footer on every call, so a focus move that keeps the context (one Edit
+    field to the next) pushes nothing, and one that changes it (to Save)
+    pushes once."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_editor(pilot, screen, "character")
+        screen.query_one("#personas-char-editor-description").focus()
+        await settle(pilot)
+        screen._console_readiness_poll_timer.pause()
+        footer = screen.query_one(AppFooterStatus)
+        pushes: list[str] = []
+        push = footer.set_shortcut_context
+
+        def record(context):
+            pushes.append(context.render())
+            return push(context)
+
+        footer.set_shortcut_context = record
+        screen.query_one("#personas-char-editor-personality").focus()
+        await settle(pilot)
+        assert pushes == []
+        screen.query_one("#personas-char-editor-save", Button).focus()
+        await settle(pilot)
+        assert pushes == ["ctrl+s save | enter save | esc cancel edit | F6 next pane"]
+
+
+async def test_the_footer_follows_a_search_that_stops_matching(
+    mock_app_instance, volume_348
+):
+    """I3 (spec 4.8): in the search box the Escape chip names the rung that
+    will run, ``esc leave field`` while rows match and ``esc clear search``
+    once the list says nothing matches (owner decision D9). The footer
+    changes when the rows land, with focus still in the box."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        footer = screen.query_one(AppFooterStatus)
+        search = screen.query_one("#personas-library-search", Input)
+        search.focus()
+        await settle(pilot)
+        assert "esc leave field" in footer.shortcut_text
+        await _search_settled(pilot, screen, "zzqx")
+        assert "esc clear search" in footer.shortcut_text
+        await _search_settled(pilot, screen, "")
+        assert "esc leave field" in footer.shortcut_text
+        assert screen.focused is search
+
+
+async def test_the_mark_chip_follows_the_cursor(mock_app_instance, volume_348):
+    """Spec 4.6, 4.8: ``m`` marks the cursor row or unmarks a marked one, and
+    the chip says which as the cursor moves, with focus staying on the list
+    (a cursor move is no focus change)."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        footer = screen.query_one(AppFooterStatus)
+        await _mark_rows(pilot, screen, visible_item_ids(screen)[1:2])
+        assert footer.shortcut_text.startswith("1 marked | m unmark | ")
+        for key, label in (("up", "m mark"), ("down", "m unmark")):
+            await pilot.press(key)
+            await pilot.pause()
+            assert footer.shortcut_text.startswith(f"1 marked | {label} | "), key
+
+
+async def test_the_footer_names_only_f6_when_focus_leaves_for_nothing(
+    mock_app_instance, volume_348
+):
+    """A control that disables or hides itself drops focus to nothing
+    (lessons-textual TASK-34100.14); no key but F6 acts then, so the footer
+    stops naming the list's keys at once."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        footer = screen.query_one(AppFooterStatus)
+        assert footer.shortcut_text.startswith("enter open | ")
+        screen.set_focus(None)
+        await pilot.pause()
+        assert footer.shortcut_text.startswith("F6 next pane | ")
+
+
+async def _footer_context_l0(pilot, screen, db) -> None:
+    screen.query_one(RoleplayItemList).focus()
+
+
+async def _footer_context_l3(pilot, screen, db) -> None:
+    item_list = screen.query_one(RoleplayItemList)
+    name = item_list.row(visible_item_ids(screen)[0]).name
+    await _search_settled(pilot, screen, name[:6])
+    item_list.focus()
+    await pilot.pause()
+    await pilot.press("down")
+
+
+async def _footer_context_l4(pilot, screen, db) -> None:
+    await _mark_rows(pilot, screen, visible_item_ids(screen)[1:3])
+
+
+async def _footer_context_l5(pilot, screen, db) -> None:
+    book = await _lore_book_shown(pilot, screen, db)
+    screen.query_one(RoleplayItemList).focus()
+    await select_roleplay_item(pilot, screen, book, load=False)
+
+
+async def _footer_context_nav(pilot, screen, db) -> None:
+    screen.query_one("#personas-mode-personas").focus()
+
+
+async def _footer_context_t1(pilot, screen, db) -> None:
+    await _open_editor(pilot, screen, "character")
+    screen.query_one("#personas-char-editor-description").focus()
+
+
+async def _footer_context_t2(pilot, screen, db) -> None:
+    screen.query_one("#personas-library-search").focus()
+
+
+async def _footer_context_work_btn(pilot, screen, db) -> None:
+    screen.query_one("#personas-preview-toggle").focus()
+
+
+async def _footer_context_wlist(pilot, screen, db) -> None:
+    screen.query_one("#personas-conversations-list").focus()
+
+
+async def _footer_context_entries(pilot, screen, db) -> None:
+    book = await _lore_book_shown(pilot, screen, db)
+    await select_roleplay_item(pilot, screen, book)
+    await wait_until(
+        pilot,
+        lambda: bool(screen.query("#personas-lore-entries-table")),
+        what="the entries table",
+    )
+    entries = screen.query_one("#personas-lore-entries-table")
+    await wait_until(pilot, lambda: entries in screen.focus_chain, what="entries")
+    entries.focus()
+
+
+_FOOTER_CONTEXTS = {
+    "L0": ("LIST", _footer_context_l0),
+    "L3": ("LIST", _footer_context_l3),
+    "L4": ("LIST", _footer_context_l4),
+    "L5": ("LIST", _footer_context_l5),
+    "NAV": ("NAV", _footer_context_nav),
+    "T1": ("WORK_TEXT", _footer_context_t1),
+    "T2": ("LIST_TEXT", _footer_context_t2),
+    "WORK_BTN": ("WORK_BTN", _footer_context_work_btn),
+    "WLIST": ("WLIST", _footer_context_wlist),
+    "ENTRIES": ("ENTRIES", _footer_context_entries),
+}
+#: A chip's keys besides the key table's rows.
+_CHIP_BINDING_KEYS = {"esc": ("escape",), "enter": ("enter",), "ctrl+s": ("ctrl+s",)}
+
+
+@pytest.mark.parametrize("context_name", list(_FOOTER_CONTEXTS))
+async def test_advertised_keys_are_armed_in_the_focus_they_show_in(
+    mock_app_instance, volume_348, context_name
+):
+    """AC#3, I4: every key the footer shows where focus is runs there. The
+    footer the screen pushed on the focus move is the projection's, and each
+    chip's keys are active bindings on the focused chain with check_action
+    True (the kind chip: every kind but the active one's letter), bound to
+    the action the key table names."""
+    from textual.actions import parse
+
+    expected_ctx, arrange = _FOOTER_CONTEXTS[context_name]
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await arrange(pilot, screen, volume_348)
+        await settle(pilot)
+        facts = screen._focus_facts()
+        assert frame_state.focus_context(facts, screen._key_layout()) == expected_ctx
+        context = screen._shortcut_context()
+        footer = screen.query_one(AppFooterStatus)
+        assert footer.shortcut_text.startswith(context.render())
+        letters = zip(
+            personas_screen_module.MODE_CHIP_ORDER,
+            personas_screen_module.MODE_HOTKEYS,
+            strict=True,
+        )
+        own_letter = dict(letters)[screen.state.active_mode]
+        rows = {row.chip: row for row in frame_state.KEY_TABLE}
+        active = screen.active_bindings
+        checked = 0
+        for action in context.actions:
+            if not action.key:
+                continue
+            row = rows.get(action.key)
+            keys = row.keys if row is not None else _CHIP_BINDING_KEYS[action.key]
+            for key in keys:
+                if row is not None and row.key == "kind" and key == own_letter:
+                    continue
+                assert key in active and active[key].enabled, (action, key)
+                if row is not None:
+                    assert parse(active[key].binding.action)[1] in row.actions
+                checked += 1
+        assert checked >= 2, context.render()
+
+
+@pytest.mark.parametrize(
+    "field", ["#personas-library-search", "editor field", "#personas-preview-input"]
+)
+async def test_no_printable_key_is_advertised_while_typing(
+    mock_app_instance, volume_348, field
+):
+    """AC#3 (spec 4.8 item 3): in a text field the footer leads with
+    ``typing in field`` and shows only keys a field does not type (enter,
+    esc, ctrl+s, F6); the letters wait until Escape leaves the field."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        if field == "editor field":
+            await _open_editor(pilot, screen, "character")
+            field = "#personas-char-editor-description"
+        elif field == "#personas-preview-input":
+            assert await pilot.click("#personas-preview-toggle")
+            await wait_until(
+                pilot,
+                lambda: screen.query_one(field) in screen.focus_chain,
+                what="the preview input",
+            )
+        screen.query_one(field).focus()
+        await settle(pilot)
+        context = screen._shortcut_context()
+        footer = screen.query_one(AppFooterStatus)
+        assert footer.shortcut_text.startswith("typing in field | ")
+        assert footer.shortcut_text.startswith(context.render())
+        keys = {action.key for action in context.actions if action.available}
+        assert keys <= {"", "enter", "esc", "ctrl+s", "F6"}, context.render()
+
+
+async def test_sort_and_space_hints_show_only_with_the_list_focused(
+    mock_app_instance, volume_348
+):
+    """B2a's R-040 gap: ``s`` and ``space`` are the list's own keys, so the
+    footer names them only while the list holds focus. On dev ``s sort``
+    and ``space toggle`` showed at any focus in their kinds (the search box
+    typed the letter, a button ignored it); B3 fixes it."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        footer = screen.query_one(AppFooterStatus)
+        item_list = screen.query_one(RoleplayItemList)
+        others = ("#personas-library-search", "#personas-preview-toggle")
+        for hint, lore in (("s sort", False), ("space on/off", True)):
+            item_list.focus()
+            if lore:  # a book under the cursor for space to turn on or off
+                book = await _lore_book_shown(pilot, screen, volume_348)
+                item_list.focus()
+                await select_roleplay_item(pilot, screen, book, load=False)
+            await settle(pilot)
+            assert hint in footer.shortcut_text
+            key = hint.split()[0]
+            for selector in others:
+                screen.query_one(selector).focus()
+                await settle(pilot)
+                chips = footer.shortcut_text.split(" | ")
+                assert not any(chip.startswith(f"{key} ") for chip in chips), selector
