@@ -1610,16 +1610,9 @@ class ConsolePromptQueueUIController:
         session_id: str,
         stash: "ConsoleDraftStash | None",
     ) -> ConsolePromptDispatchResult:
-        if result.status is QueueMutationStatus.FULL:
-            detail = (
-                "Queue full "
-                f"({result.snapshot.total_count}/{MAX_CONSOLE_QUEUE_ENTRIES}). "
-                "Manage or remove an item."
-            )
-        elif result.status is QueueMutationStatus.STALE_REVISION:
-            detail = "The prompt queue changed. Review it and try again."
-        else:
-            detail = result.detail or "This draft could not be queued."
+        from tldw_chatbook.Chat.console_prompt_queue import queue_refusal_copy
+
+        detail = queue_refusal_copy(result)  # shared with the received route
         self._notify(detail, "warning")
         return ConsolePromptDispatchResult(
             ConsolePromptDispatchStatus.REFUSED,

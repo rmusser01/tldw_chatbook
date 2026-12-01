@@ -784,3 +784,105 @@ async def test_a_received_refusal_is_shown_once(monkeypatch, error, shown):
         await received.run_received_intent(SimpleNamespace(view=view), record, None)
 
     assert projected == shown
+
+
+@pytest.mark.parametrize(
+    ("refusal", "copy"),
+    [
+        ("stale", "The prompt queue changed. Review it and try again."),
+        ("full", "Queue full (10/10). Manage or remove an item."),
+    ],
+)
+async def test_a_queue_refusal_on_the_received_route_reads_as_the_ordinary_routes(
+    tmp_path, monkeypatch, refusal, copy
+):
+    """TASK-33621.230 review B2-I1: a Send queued behind a running turn on the
+    received route, refused by the queue, read "Prompt queue admission
+    refused." The registry gives no detail for these statuses; both routes
+    now say what the ordinary route says. ``stale``: another prompt joins the
+    queue while the Send prepares. ``full``: the queue is already full."""
+    import threading
+
+    from Tests.UI.test_console_blocked_send_recovery import (
+        _mounted_console as _trace_console,
+        _until as _pilot_until,
+    )
+    from Tests.UI.test_console_provider_error_copy import (
+        answer_http,
+        real_provider_adapter,
+    )
+    from Tests.UI.test_console_trace_recovery_after_provider_error import (
+        DRAFT,
+        _notices,
+        _press_send,
+        _received_send_held,
+        record_bodies,
+    )
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_prompt_queue import MAX_CONSOLE_QUEUE_ENTRIES
+
+    async with _trace_console(tmp_path, monkeypatch, (160, 52)) as h:
+        real_provider_adapter(h, monkeypatch)
+        posts: list[str] = []
+        answer_http(monkeypatch, [200], posts)
+        release = threading.Event()
+        bodies = record_bodies(monkeypatch, hold=release)
+        notices = _notices(h, monkeypatch)
+        runtime = h.console._console_runtime()
+        received: list[object] = []
+        accept = runtime.accept_received_intent
+        monkeypatch.setattr(
+            runtime,
+            "accept_received_intent",
+            lambda *args, **kwargs: received.append(args) or accept(*args, **kwargs),
+        )
+        await _pilot_until(
+            h.pilot,
+            lambda: not _received_send_held(h),
+            timeout=30.0,
+            what="the emergency-stop arrival read did not land",
+        )
+        registry = h.controller.prompt_queue_registry
+        session = h.session.id
+
+        def join(count: int) -> None:
+            for index in range(count):
+                joined = registry.admit(
+                    session,
+                    text=f"Queued {index}",
+                    expected_revision=registry.snapshot(session).revision,
+                )
+                assert joined.applied, joined
+
+        try:
+            await _press_send(h, DRAFT)
+            await _pilot_until(
+                h.pilot, lambda: len(bodies) == 1, timeout=30.0,
+                what="the first send did not reach the provider",
+            )
+            if refusal == "full":
+                join(MAX_CONSOLE_QUEUE_ENTRIES)
+            else:
+                queue = ConsoleChatController.queue_prompt
+
+                async def joined_meanwhile(self, session_id, **kwargs):
+                    join(1)
+                    return await queue(self, session_id, **kwargs)
+
+                monkeypatch.setattr(ConsoleChatController, "queue_prompt", joined_meanwhile)
+            before = registry.snapshot(session).total_count
+            notices.clear()
+            await _press_send(h, "Name another color")
+            await _pilot_until(
+                h.pilot,
+                lambda: bool(notices),
+                timeout=30.0,
+                what="the refused Send showed nothing",
+            )
+        finally:
+            release.set()
+
+        assert len(received) == 2  # the received route took both Sends
+        assert notices == [copy], notices
+        assert registry.snapshot(session).total_count == before + (refusal == "stale")
+        assert h.console._console_composer_or_none().draft_text() == "Name another color"

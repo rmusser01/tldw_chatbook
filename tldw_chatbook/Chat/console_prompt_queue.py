@@ -104,6 +104,28 @@ class QueueMutationStatus(str, Enum):
     SHUTTING_DOWN = "shutting_down"
 
 
+def queue_refusal_copy(result: PromptQueueMutationResult) -> str:
+    """Say why the queue refused a Send, the same on both Send routes.
+
+    TASK-33621.230. The registry gives no detail for a stale revision, a full
+    queue, a closing chat or shutdown; this is the copy the composer shows.
+
+    Args:
+        result: The queue's refusal.
+
+    Returns:
+        The notice copy.
+    """
+    if result.status is QueueMutationStatus.FULL:
+        return (
+            f"Queue full ({result.snapshot.total_count}/{MAX_CONSOLE_QUEUE_ENTRIES}). "
+            "Manage or remove an item."
+        )
+    if result.status is QueueMutationStatus.STALE_REVISION:
+        return "The prompt queue changed. Review it and try again."
+    return result.detail or "This draft could not be queued."
+
+
 class QueueThreadViolation(RuntimeError):
     """Raised when queue state is touched outside its creating thread."""
 
@@ -1506,6 +1528,7 @@ class ConsolePromptQueueRegistry:
 
 
 __all__ = [
+    "queue_refusal_copy",
     "MAX_CONSOLE_QUEUE_ENTRIES",
     "MAX_CONSOLE_QUEUED_PROMPT_LENGTH",
     "PROMPT_PREVIEW_CELL_BUDGET",

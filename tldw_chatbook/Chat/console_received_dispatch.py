@@ -511,7 +511,9 @@ async def _run_received_intent_bound(runtime, record, source):
             return queued
         require_received_source(runtime, record, source)
         if queued.status is not QueueMutationStatus.REROUTE_NORMAL_SEND:
-            raise RuntimeError(queued.detail or "Prompt queue admission refused.")
+            from .console_prompt_queue import queue_refusal_copy
+
+            raise RuntimeError(queue_refusal_copy(queued))  # TASK-33621.230
         claim = store.claim_received_turn(
             record.session_id,
             record.turn_id,
