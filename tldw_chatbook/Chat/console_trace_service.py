@@ -2558,10 +2558,10 @@ class ConsoleTraceService:
                 turn from there (ADR-337 amendment 2026-11-26). None otherwise.
             after_action: For the send after such a call's run, the run's
                 evidence (``AfterActionCall``); its rows may be replaced.
-            deferred_refusals: While a refused send may still be planned
-                again as a re-recorded turn (ADR-337 amendment 2026-11-30), its
-                refusal's record is kept here; the caller records it only if
-                that plan does not succeed.
+            deferred_refusals: For a send the caller may plan again as a
+                re-recorded turn (ADR-337 amendment 2026-11-30), and for that
+                plan: the refusal's record is kept here, and the caller writes
+                one such record when no plan succeeds.
             retry: The action is a Retry, which removes only its own turn's
                 rows, in one link (ADR-337 amendment 2026-11-29).
 

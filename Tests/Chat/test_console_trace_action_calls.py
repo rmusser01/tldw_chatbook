@@ -4387,6 +4387,19 @@ async def _two_captured(app):
         _assert_traced_as_sent(app, every_request=False)
 
 
+async def _stop_a_continue(app, replies):
+    """Two turns, then a Continue of the last reply stopped before any of it."""
+    import threading
+
+    done = threading.Event()
+    await _send(app, "Hello")
+    await _send(app, "And now?")
+    replies.append(_stopped_while_held(app, done))
+    await _act(app, "continue")
+    await _settled(app, done)
+    assert _states(app)[-1] == "dispatch_unknown"
+
+
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
     ("what", "shape", "plain_path"),
@@ -4497,11 +4510,9 @@ async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusa
     re-record its turn and are captured, and no refused trace reservation is
     logged for them (TASK-33621.216). In a mix-in chat the next message stops
     at the trace card, as on dev: its refusal is not one a re-record lifts."""
-    import threading
-
     from tldw_chatbook.Chat import console_send_diagnostics
 
-    replies, done = [], threading.Event()
+    replies = []
     async with _console(
         tmp_path,
         monkeypatch,
@@ -4511,12 +4522,7 @@ async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusa
         mixins="mixins" in shape,
         replies=replies,
     ) as app:
-        await _send(app, "Hello")
-        await _send(app, "And now?")
-        replies.append(_stopped_while_held(app, done))
-        await _act(app, "continue")
-        await _settled(app, done)
-        assert _states(app)[-1] == "dispatch_unknown"
+        await _stop_a_continue(app, replies)
         stages = []
         record = console_send_diagnostics.record_send_stage
 
@@ -4535,6 +4541,75 @@ async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusa
         await _two_captured(app)
 
         assert ("trace_reservation", "failed") not in stages
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("how", ["refused", "error", "own"])
+async def test_a_re_record_that_does_not_go_ahead_records_one_refusal(
+    tmp_path, monkeypatch, how
+):
+    """After a stopped Continue in an AGENTS.md agent chat the next message's
+    first plan keeps its refusal's record back for a re-record. When the
+    re-record is refused with a code that records nothing, or an error is
+    raised after the record was kept back, that record is written; when the
+    re-record plan records its own refusal, only that one is (TASK-33621.216).
+    """
+    from tldw_chatbook.Chat import (
+        console_send_diagnostics,
+        console_trace_runtime,
+        console_trace_service,
+    )
+
+    replies = []
+    async with _console(tmp_path, monkeypatch, hosted=True, replies=replies) as app:
+        await _stop_a_continue(app, replies)
+        if how == "error":
+            read = console_trace_runtime.after_action_call
+
+            def failed(*args, **kwargs):
+                if kwargs.get("rerecord"):
+                    raise sqlite3.OperationalError("disk I/O error")
+                return read(*args, **kwargs)
+
+            monkeypatch.setattr(console_trace_runtime, "after_action_call", failed)
+        else:
+            service = console_trace_service.ConsoleTraceService
+            plan = service.prepare_current_surface_delta
+
+            def planned(self, *args, **kwargs):
+                if not getattr(kwargs.get("after_action"), "rerecord", None):
+                    return plan(self, *args, **kwargs)
+                if how == "refused":
+                    raise ValueError("trace_turn_unavailable")
+                kwargs["deferred_refusals"].append(
+                    lambda: console_send_diagnostics.record_send_stage(
+                        "trace_reservation", "failed", surface_refusal_kind="own"
+                    )
+                )
+                raise ValueError("unsupported_surface_change")
+
+            monkeypatch.setattr(service, "prepare_current_surface_delta", planned)
+        kinds = []
+        record = console_send_diagnostics.record_send_stage
+
+        def recorded(phase, status="entered", **kwargs):
+            kinds.append(kwargs.get("surface_refusal_kind"))
+            return record(phase, status, **kwargs)
+
+        monkeypatch.setattr(console_send_diagnostics, "record_send_stage", recorded)
+
+        await app.controller.submit_draft("And then?", session_id=app.session.id)
+
+        assert app.reservation_errors == [
+            {
+                "refused": "trace_turn_unavailable",
+                "error": "disk I/O error",
+                "own": "unsupported_surface_change",
+            }[how]
+        ]
+        assert [kind for kind in kinds if kind is not None] == [
+            "own" if how == "own" else "count_or_span"
+        ]
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")

@@ -1054,31 +1054,39 @@ class ConsoleTraceBoundaryFactory:
                         deferred_refusals=deferred if may_rerecord else None
                     )
                 except ValueError as exc:
-                    rerecord = (
-                        after_action_call(
-                            self.service, cursor, segment_id=segment_id, rerecord=True
-                        )
-                        if may_rerecord
-                        and (exc.args or (None,))[0] in _REFUSALS_A_RERECORD_MAY_LIFT
-                        else None
-                    )
+                    own: list = []
                     try:
-                        if rerecord is None:
-                            # Its refusal is recorded only now.
-                            for record in deferred:
-                                record()
-                            raise
-                        else:
-                            admission, surface_boundary = plan(
-                                current_turn_id=turn_id,
-                                current_policy_id=policy.policy_id,
-                                known_credentials=(
-                                    getattr(_resolution, "api_key", None) or "",
-                                ),
-                                after_action=rerecord,
+                        rerecord = (
+                            after_action_call(
+                                self.service,
+                                cursor,
+                                segment_id=segment_id,
+                                rerecord=True,
                             )
-                    except ValueError as refused:
-                        if refused.args != ("unsupported_surface_change",):
+                            if may_rerecord
+                            and (exc.args or (None,))[0]
+                            in _REFUSALS_A_RERECORD_MAY_LIFT
+                            else None
+                        )
+                        if rerecord is None:
+                            raise
+                        admission, surface_boundary = plan(
+                            current_turn_id=turn_id,
+                            current_policy_id=policy.policy_id,
+                            known_credentials=(
+                                getattr(_resolution, "api_key", None) or "",
+                            ),
+                            after_action=rerecord,
+                            deferred_refusals=own,
+                        )
+                    except BaseException as refused:
+                        # No re-record went ahead: one refusal is recorded, the
+                        # re-record plan's own if it made one, else the first's.
+                        for record in own or deferred:
+                            record()
+                        if not isinstance(refused, ValueError) or refused.args != (
+                            "unsupported_surface_change",
+                        ):
                             raise
                         # This refusal precedes reserve_call in this
                         # transaction. A successful rollback proves no
