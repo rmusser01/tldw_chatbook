@@ -63,6 +63,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import QueryError
 from textual.events import Click, DescendantBlur, DescendantFocus, Key
+from textual.message import Message
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.worker import Worker, WorkerCancelled, WorkerFailed
@@ -750,6 +751,24 @@ def _focus_role(widget: Widget) -> str:
     return "other"
 
 
+class _BlockedChip(FittedText):
+    """The header's blocked chip (frame slice B3, R11): a Tab stop whose
+    Enter opens Settings for the chat provider, as a click does.
+
+    It is in ``LEAVES_SCREEN_IDS``, so no arrival or F6 stop lands on it
+    (spec I2). On dev (B1's interim) it was click-only.
+    """
+
+    can_focus = True
+    BINDINGS = [Binding("enter", "open_settings", "Open Settings", show=False)]
+
+    class Activated(Message):
+        """Enter on the focused chip."""
+
+    def action_open_settings(self) -> None:
+        self.post_message(self.Activated())
+
+
 class PersonasScreen(BaseAppScreen):
     """Characters, personas, dictionaries, and behavior profiles."""
 
@@ -831,6 +850,12 @@ class PersonasScreen(BaseAppScreen):
             "right_square_bracket", "personas_mode_cycle(1)", "Next mode", show=False
         ),
     ]
+    #: F6's static targets (R12; dynamic F6 is B7's). None is a control
+    #: whose Enter leaves Roleplay (spec I2; dev's named Resume chat and
+    #: Send to Console draft): ``test_no_f6_stop_leaves_and_the_items_pane_
+    #: starts_at_the_list`` fails on one, and arrival walks this list too.
+    #: The items pane starts at the list (spec 4.4); with a transcript open
+    #: the work pane's stop is its scroll, the view the pane shows.
     _WORKBENCH_FOCUS_TARGETS = (
         WorkbenchPaneTarget(
             "personas-library-rail-handle",
@@ -839,6 +864,7 @@ class PersonasScreen(BaseAppScreen):
         WorkbenchPaneTarget(
             "personas-library-pane",
             (
+                frame_state.ARRIVAL_FOCUS_ID,
                 "personas-library-search",
                 "personas-library-rail-collapse",
                 "personas-library-new",
@@ -847,7 +873,7 @@ class PersonasScreen(BaseAppScreen):
         WorkbenchPaneTarget(
             "personas-work-area",
             (
-                "personas-conversation-resume",
+                "personas-transcript-scroll",
                 "personas-preview-input",
                 "personas-preview-toggle",
             ),
@@ -857,7 +883,6 @@ class PersonasScreen(BaseAppScreen):
             (
                 "personas-conversations-list",
                 "personas-inspector-rail-collapse",
-                "personas-attach-to-console",
             ),
         ),
         WorkbenchPaneTarget(
@@ -1291,7 +1316,7 @@ class PersonasScreen(BaseAppScreen):
                         fit=frame_state.fit_header_item, id="personas-header-item"
                     ),
                     FittedText(hide_when_empty=True, id="personas-header-unsaved"),
-                    FittedText(hide_when_empty=True, id="personas-header-blocked"),
+                    _BlockedChip(hide_when_empty=True, id="personas-header-blocked"),
                     id="personas-header-tail",
                 ),
                 id="personas-header",
@@ -7762,8 +7787,12 @@ class PersonasScreen(BaseAppScreen):
         self.preview.open_provider_settings()
 
     @on(Click, "#personas-header-blocked")
-    def _open_chat_provider_settings(self, event: Click) -> None:
-        """The blocked chip opens Settings for the provider a chat would use."""
+    @on(_BlockedChip.Activated)
+    def _open_chat_provider_settings(
+        self, event: Click | _BlockedChip.Activated
+    ) -> None:
+        """The blocked chip (a click, or Enter on it) opens Settings for the
+        provider a chat would use."""
         event.stop()
         self.preview.open_provider_settings(defaults_key="chat_defaults")
 
@@ -17330,7 +17359,8 @@ class PersonasScreen(BaseAppScreen):
         The items list while it is in the focus chain. Otherwise (the items
         pane collapsed, or the one-pane layout at 60 columns or fewer showing
         another stage) the first preferred F6 target, in a shown stage, that
-        is in the focus chain and never leaves Roleplay (``LEAVES_SCREEN_IDS``).
+        is in the focus chain; no F6 target leaves Roleplay
+        (``_WORKBENCH_FOCUS_TARGETS``, spec I2).
 
         Returns:
             The landing, or ``None`` so Tab falls back to the region walk.
@@ -17344,11 +17374,7 @@ class PersonasScreen(BaseAppScreen):
                 continue
             for widget_id in target.preferred_focus_ids:
                 widget = next(iter(self.query(f"#{widget_id}")), None)
-                if (
-                    widget is not None
-                    and widget in chain
-                    and not frame_state.leaves_screen(widget.id, widget.classes)
-                ):
+                if widget is not None and widget in chain:
                     return widget
         return None
 

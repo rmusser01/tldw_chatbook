@@ -98,6 +98,16 @@
     text-style: bold underline;
 }
 
+/* Frame slice B3 (R11): the chip is a Tab stop; focus reads apart from
+   hover, and no border, so the row's height never changes. No outline
+   either: the app's `*:focus` outline (core/_reset.tcss) paints over a
+   one-row widget's only line, so the chip's words vanished behind a box;
+   the reverse text is the cue. */
+#personas-header-blocked:focus {
+    text-style: bold underline reverse;
+    outline: none;
+}
+
 /* Adaptive pane shell (spec 2.12 item 2): the Library's shell and grip rules
    (features/_library.tcss) keyed to Roleplay's destination classes
    (ROLEPLAY_PANE_CLASS_NAMES in UI/Persona_Modules/roleplay_frame_state.py).

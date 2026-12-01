@@ -233,19 +233,47 @@ def test_unsaved_chip_is_short_below_100_columns_and_absent_when_clean():
     assert fs.build_header_view(dirty, 100).unsaved_chip == "Unsaved changes"
     clean = fs.RoleplayHeaderInputs(mode="characters")
     assert fs.build_header_view(clean, 160).unsaved_chip == ""
+    # Frame slice B3: where the long unsaved chip leaves no room, it yields
+    # before the server label and the blocked chip do (R11's longer chip).
+    tight = fs.RoleplayHeaderInputs(
+        mode="dictionaries",
+        unsaved=True,
+        provider_blocked=True,
+        runtime_source="server",
+        server_label="home",
+    )
+    view = fs.build_header_view(tight, 100)
+    assert (view.unsaved_chip, view.blocked_chip, view.status_plain) == (
+        "Unsaved",
+        "Chat provider not ready · Settings ›",
+        "Server · read-only",
+    )
 
 
 def test_blocked_chip_shows_only_for_a_blocked_destination():
+    """R11 (frame slice B3): one copy for every not-ready reason (a missing
+    key, invalid settings, an unknown provider), never only "no provider";
+    B1's "No chat provider" said that for each of them."""
     blocked = fs.RoleplayHeaderInputs(mode="characters", provider_blocked=True)
     assert fs.build_header_view(blocked, 160).blocked_chip == (
-        "No chat provider · Settings ›"
+        "Chat provider not ready · Settings ›"
     )
     assert fs.build_header_view(blocked, 66).blocked_chip in {
-        "No chat provider · Settings ›",
-        "No chat provider ›",
+        "Chat provider not ready · Settings ›",
+        "Chat not ready ›",
     }
     ready = fs.RoleplayHeaderInputs(mode="characters")
     assert fs.build_header_view(ready, 160).blocked_chip == ""
+
+
+def test_the_blocked_chip_reads_in_ascii_mode(ascii_mode):
+    """Review focus 5: the separator and the "go there" mark follow the ASCII
+    glyph mode, and the chip is measured in the cells it paints."""
+    blocked = fs.RoleplayHeaderInputs(mode="characters", provider_blocked=True)
+    assert fs.build_header_view(blocked, 160).blocked_chip == (
+        "Chat provider not ready - Settings >"
+    )
+    assert fs._blocked_text(2) == "Chat not ready >"
 
 
 def test_server_status_is_escaped_for_the_markup_header_but_measured_plain():
@@ -397,9 +425,9 @@ def test_degrade_order_is_pinned_at_each_step_boundary():
     full = ("Server: home-tldw.example.internal:8000 · read-only", fs._blocked_text(0))
     forms = [
         full,
-        ("Server · read-only", "No chat provider · Settings ›"),
-        ("Server · read-only", "No chat provider ›"),
-        ("Server", "No chat provider ›"),
+        ("Server · read-only", "Chat provider not ready · Settings ›"),
+        ("Server · read-only", "Chat not ready ›"),
+        ("Server", "Chat not ready ›"),
     ]
     needed = [
         fs._required_cells(kind, ("", blocked), status) for status, blocked in forms
@@ -465,6 +493,19 @@ def test_leaves_screen_ids_names_every_control_that_leaves():
     assert not fs.leaves_screen(None)
 
 
+def test_no_f6_stop_leaves_and_the_items_pane_starts_at_the_list():
+    """R12, spec I2 and 4.4: F6's static targets are filtered through
+    LEAVES_SCREEN_IDS (dev's had Resume chat and Send to Console draft), and
+    F6 into the items pane lands on the list, not the search box."""
+    from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+
+    targets = PersonasScreen._WORKBENCH_FOCUS_TARGETS
+    ids = [widget_id for target in targets for widget_id in target.preferred_focus_ids]
+    assert ids and not [widget_id for widget_id in ids if fs.leaves_screen(widget_id)]
+    items = next(t for t in targets if t.pane_id == fs.ITEMS_PANE_ID)
+    assert items.preferred_focus_ids[0] == fs.ARRIVAL_FOCUS_ID
+
+
 def test_arrival_target_and_auto_focus_name_the_same_widget():
     """R2 probe P-A: first paint (``AUTO_FOCUS``) and the Tab-from-nothing
     hook land on the same widget, the items list (spec 4.3)."""
@@ -501,6 +542,12 @@ WHERE = {
     "dict entries": ("personas-dict-tab-entries", "personas-dictionary-detail", *_WORK),
     "preview": (*_PREVIEW, *_CONTENT),
     "transcript": ("personas-conversation-transcript-view", *_WORK),
+    "header": (
+        "personas-header-tail",
+        "personas-header",
+        "personas-shell",
+        "screen-content",
+    ),
     "nav bar": ("main-navigation",),
     "nowhere": (),
 }
@@ -545,6 +592,7 @@ CLASSIFIED = {
         "other",
     ),
     "transcript": ("WORK_BTN", "personas-transcript-scroll", "transcript", "other"),
+    "blocked chip": ("WORK_BTN", "personas-header-blocked", "header", "other"),
     "nav bar": ("NONE", "nav-home", "nav bar", "button"),
     "nothing focused": ("NONE", None, "nowhere", "none"),
 }
@@ -1035,6 +1083,12 @@ FOOTER_CASES = {
         "enter duplicate | esc to list | F6 next pane",
     ),
     "work form": ("entry position", "", {}, "esc to list | F6 next pane"),
+    "blocked chip": (
+        "blocked chip",
+        "",
+        {},
+        "enter open Settings | esc to list | F6 next pane",
+    ),
     "conversations": (
         "conversations",
         "",
