@@ -1636,7 +1636,7 @@ About 4 product lines; the earlier history is proved as before."
    user is not the one its finished call bore. That is an applicability
    clarification of the transition, left to TASK-33620.1.18.1.9.
 
-### Amendment recorded 2026-11-30 (owner-approved): decisions 9, 10 and 11 (TASK-33621.208, TASK-33621.215, TASK-33621.213)
+### Amendment recorded 2026-11-30 (owner-approved): decisions 9, 10, 11 and 13 (TASK-33621.208, TASK-33621.215, TASK-33621.213, TASK-33621.206)
 
 The owner answered three questions on 2026-11-30, each with the recommended option.
 
@@ -1707,19 +1707,22 @@ exact accepted request, may proceed over its own unresolved call. The call stays
 - **What the trace says.** The earlier call keeps `dispatch_unknown`. The new call
   is recorded after a re-dispatch record of the turn (2026-11-29, point 2) and
   records exactly its request.
-- **Still refused.** Point 8 is unchanged for every other first call: the held
-  request resumed any other way (a resume after a restart), and a new send. Retry
+- **Still refused.** Point 8 is unchanged for every other first call, a new send
+  included. In the app only the press resumes a held request (a restart drops
+  it); a held request resumed without the press is refused, which a code-level
+  negative control pins. Retry
   anyway never reaches a held request: Chatbook holds it only behind a "waiting
   for dispatch" card, and Retry anyway is offered only on a "delivery unknown"
   card, where the request is rebuilt (four journeys measured, 2026-12-01).
 - **The next message.** It proves the turn from the press's call. When the
   turn's first row is a transform (prompt mix-ins), the lineage rule
   (2026-11-28, TASK-33621.6) reads the rows the first call appended; that call
-  may be the held one of unknown delivery when it is the turn's only earlier
-  call, the press having gone directly over it (review round 1, 2026-12-01).
+  may be a lone first call of unknown delivery (the turn's only earlier call).
+  The rule does not check for the press, but only the held Retry response
+  reaches it (629 nodes instrumented, review round 2, 2026-12-01).
   Otherwise every earlier call of the turn must still have failed.
 
-**Decision 13, TASK-33621.206, "Clarify the ADR (Recommended)"** (2026-12-01),
+**Decision 13, TASK-33621.206, "Clarify the ADR (Recommended)"** (2026-11-30),
 verbatim: "ADR-337 says `not_dispatched` means 'the captured path never sent it',
 not 'nothing reached a provider'. No code or schema change; the task notes say
 why a new record is unnecessary." It covers the reservation that Send without

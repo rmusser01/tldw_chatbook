@@ -5044,7 +5044,7 @@ async def test_the_messages_after_send_without_capture_over_a_kept_reservation(
     captured path (after startup recovery, `not_dispatched`). The next two
     messages are captured: the never-sent skips
     (TASK-42560) and the lineage rule (TASK-33621.6) pass the call over, and
-    no proof reads it as the turn's answer (ADR-337 amendment 2026-12-01,
+    no proof reads it as the turn's answer (ADR-337 amendment 2026-11-30,
     owner decision 13; TASK-33621.206)."""
     async with _console(
         tmp_path,
