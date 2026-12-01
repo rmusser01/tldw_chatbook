@@ -267,7 +267,7 @@ def test_blocked_chip_shows_only_for_a_blocked_destination():
 
 
 def test_the_blocked_chip_reads_in_ascii_mode(ascii_mode):
-    """Review focus 5: the separator and the "go there" mark follow the ASCII
+    """The blocked chip: the separator and the "go there" mark follow the ASCII
     glyph mode, and the chip is measured in the cells it paints."""
     blocked = fs.RoleplayHeaderInputs(mode="characters", provider_blocked=True)
     assert fs.build_header_view(blocked, 160).blocked_chip == (
@@ -494,9 +494,10 @@ def test_leaves_screen_ids_names_every_control_that_leaves():
 
 
 def test_no_f6_stop_leaves_and_the_items_pane_starts_at_the_list():
-    """R12, spec I2 and 4.4: F6's static targets are filtered through
-    LEAVES_SCREEN_IDS (dev's had Resume chat and Send to Console draft), and
-    F6 into the items pane lands on the list, not the search box."""
+    """R12, spec I2 and 4.4: F6's static targets name no id in
+    LEAVES_SCREEN_IDS (a clean literal; dev's had Resume chat and Send to
+    Console draft), and F6 into the items pane lands on the list, not the
+    search box."""
     from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
 
     targets = PersonasScreen._WORKBENCH_FOCUS_TARGETS
@@ -714,6 +715,14 @@ def test_armed_keys_name_the_list_verbs_from_the_state():
         "F6",
         "tab",
     }
+    # NONE arms no context key; the screen-wide rows stay armed.
+    assert {hint.key for hint in fs.armed_keys("NONE", fs.KeyState())} == {
+        "ctrl+f",
+        "ctrl+n",
+        "ctrl+s",
+        "F6",
+        "tab",
+    }
     assert fs.key_armed("no-such-key", "LIST", fs.KeyState()) is False
 
 
@@ -726,6 +735,7 @@ def test_n_and_ctrl_n_stay_armed_but_unadvertised_where_new_is_off():
     off = fs.KeyState(**_CURSOR, create_allowed=False)
     items = _footer_focus("items list")
     assert fs.key_armed("n", "LIST", off) and fs.key_armed("n", "NAV", off)
+    assert fs.key_armed("ctrl+n", "LIST", off)
     assert fs.footer_context("LIST", items, off).render() == (
         "enter open | / search | i import | c/p/d/l [ ] kind | m mark | s sort"
         " | F6 next pane"
@@ -766,6 +776,15 @@ def test_del_leads_the_marks_line_and_is_f1_only_on_the_plain_list():
     assert "del" not in {key for key, _ in rows}
     assert not fs.key_armed("del", "LIST", fs.KeyState())
     assert not fs.key_armed("del", "LIST_BTN", plain)
+
+
+def test_key_state_hashes_and_compares_its_save_buttons():
+    """``KeyState`` is frozen, so it hashes; its ``save_buttons`` map takes
+    part in equality but not in the hash (a dict cannot be hashed)."""
+    shown = fs.KeyState(save_buttons={"personas-char-editor-save": True})
+    assert hash(shown) == hash(fs.KeyState())
+    assert shown != fs.KeyState()
+    assert shown == fs.KeyState(save_buttons={"personas-char-editor-save": True})
 
 
 def test_every_key_table_row_has_a_binding_on_personas_screen():
@@ -971,9 +990,8 @@ _CURSOR = {"cursor_name": "Ada (Debugging Partner)"}
 #: Character Edit with its Save shown and enabled (``PersonasScreen._key_state``).
 _EDITING = {"editing": "character", "save_buttons": {"personas-char-editor-save": True}}
 #: (the control, its button label, the state, the footer's own half). Each
-#: line was read live at 120x36 and 160x45 on the golden profile
-#: (.b3-evidence/draft/captures/t8-index.txt; the rp-review harness), where
-#: the footer adds the global half (``F1 help · Ctrl+P palette · Ctrl+Q
+#: line was read live at 120x36 and 160x45 on the golden profile (the
+#: isolated live harness, spec 5.7.5), where the footer adds the global half (``F1 help · Ctrl+P palette · Ctrl+Q
 #: quit``, ``F1 · Ctrl+P · Ctrl+Q`` on the longest lines at 120). The keys
 #: bound after those captures (``/``, ``n``, ``i``) sit in their spec 4.8
 #: slots: find, then create, after Escape and the context's own verbs and
@@ -1038,6 +1056,12 @@ FOOTER_CASES = {
         " | F6 next pane",
     ),
     "toolbar sort": ("toolbar sort", "Name", {}, "enter change sort | F6 next pane"),
+    "marks bar Clear": (
+        "marks clear",
+        "Clear esc",
+        {"marked": 1},
+        "enter clear marks | esc clear marks | F6 next pane",
+    ),
     "also in": (
         "also in",
         "Lore books (1)",

@@ -20,9 +20,10 @@ Press **Ctrl+4** to open **Roleplay & Chat Dictionaries**, then click
 **Dictionaries** in the "Kind:" strip — or press **d**, which picks that
 mode from a list, a kind chip or a pane handle (the mode keys are the
 single letters **c / p / d / l**; a text box types the letter and a button
-ignores it, so from a field press **F6** to the Library's list or
-**Escape** in the search box, or click the chip; Escape from a field can
-stop on a button, where the letters do nothing). The descriptor above the
+ignores it, so from a field press **Shift+F6** to the Library's list (or
+**F6** until focus reaches it) or **Escape** in the search box, or click
+the chip; Escape from a field can stop on a button, where the letters do
+nothing). The descriptor above the
 rail reads "Dictionaries — text find/replace rules."
 
 The Library rail lists your dictionaries; before you have any it reads "No
