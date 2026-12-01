@@ -23,6 +23,7 @@ from Tests.Chat.test_console_project_instruction_traces import (
     _project_console,
 )
 from Tests.Chat.test_console_trace_slot_drop import _fail_after_commit
+from Tests.Chat.console_controller_factory import bind_app
 
 # The Console bridge reads the tool gates through config, which keeps the
 # collection-time profile only (TASK-41508; RecoveryRequired otherwise).
@@ -2964,11 +2965,11 @@ def _library(app, found):
         note_id = app.db.add_note(title="Colors", content=text)
         return {"runtime_backend": "local", "results": [_row(text, note_id)]}
 
-    app.controller.app = SimpleNamespace(
+    bind_app(app.controller, SimpleNamespace(
         workspace_registry_service=app.registry,
         chachanotes_db=app.db,
         library_rag_search_service=SimpleNamespace(search=search),
-    )
+    ))
     app.store.stage_session_library_policy(
         app.session.id,
         ConsoleLibraryPolicyCandidate(
