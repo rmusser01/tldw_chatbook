@@ -62,3 +62,8 @@ Round 30 (ci stream). Reproduced, fixed and pinned.
 
 **Lane.** `Tests/App/test_app_shutdown.py` was on no PR lane; it runs in `architecture-guards` after the real-profile guard file and before the bootstrap block (its one `bootstrap_profile` node mounts `TldwCli` mid-file): 32 passed in 14.8 s serially with the step's flags at load 18-24. Pin: `ARCHITECTURE_GUARD_TARGETS`.
 
+**Review round 1 (2026-11-30).**
+- The test now also asserts that after the raise the forking thread has neither SIGTERM nor SIGINT blocked (`signal.pthread_sigmask(signal.SIG_BLOCK, [])`).
+- **Mutation:** with `after_in_parent` replaced by a no-op, the test fails (`{SIGINT, SIGTERM} & {SIGINT, SIGTERM}`); restored, it passes. Both runs went under `ulimit -u` (current + 60) and forked once.
+- The reviewer's probe showed the fix also works when the fork comes from a worker thread (child exit code -15). The committed test covers the main thread.
+

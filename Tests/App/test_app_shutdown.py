@@ -728,6 +728,10 @@ def test_a_fork_child_of_the_app_ends_by_sigterm_and_the_app_keeps_its_handler(
         (child,) = started
         # terminate() then join(1): ended by the SIGTERM itself, not alive.
         assert child.exitcode == -signal.SIGTERM
+        # The forking thread got its signals back after the fork (review m1).
+        assert not {signal.SIGTERM, signal.SIGINT} & signal.pthread_sigmask(
+            signal.SIG_BLOCK, []
+        )
         for sig in (signal.SIGTERM, signal.SIGINT):
             assert signal.getsignal(sig) is app_shutdown._handle_termination_signal
     finally:
