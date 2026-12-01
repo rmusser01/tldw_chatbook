@@ -4327,6 +4327,50 @@ async def test_a_retry_response_that_may_have_gone_out_shows_the_unknown_card(
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
+@pytest.mark.parametrize("refused", [False, True], ids=["sent", "refused"])
+async def test_a_retry_response_of_an_automatic_turn_starts_then_records_once(
+    tmp_path, monkeypatch, refused, plain_path
+):
+    """A Retry response of an Automatic Library turn searches again and
+    replaces the turn's Library record (TASK-33621.83). As its request goes
+    out, its checkpoint moves to dispatch_started and then its record is
+    replaced, each once. One the trace refuses before dispatch does neither:
+    its press only rotated the attempt (TASK-33621.209)."""
+    from tldw_chatbook.Chat.console_library_preparation import RetryLibraryRecord
+
+    writes = []
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "evidence", kind="never_sent", plain_path=plain_path
+    ) as app:
+        transition = app.store.transition_dispatch_recovery_for_retry
+        replace_record = RetryLibraryRecord._replace
+
+        def checkpoint(*args, **kwargs):
+            writes.append(getattr(kwargs.get("state"), "value", "dispatch_started"))
+            return transition(*args, **kwargs)
+
+        def record(self):
+            writes.append("record")
+            replace_record(self)
+
+        monkeypatch.setattr(app.store, "transition_dispatch_recovery_for_retry", checkpoint)
+        monkeypatch.setattr(RetryLibraryRecord, "_replace", record)
+        with monkeypatch.context() as patch:
+            if refused:
+                _refuse_next_reservation(patch)
+
+            result = await _retry_anyway(app)
+
+        app.reservation_errors.clear()
+        assert result.accepted is not refused, result.visible_copy
+        assert writes == (
+            ["accepted"] if refused else ["accepted", "dispatch_started", "record"]
+        )
+        assert ("SECOND-EVIDENCE" in json.dumps(app.sent)) is not refused
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
     ("press", "plain_path"), [("retry", False), ("resend", True)]
 )
