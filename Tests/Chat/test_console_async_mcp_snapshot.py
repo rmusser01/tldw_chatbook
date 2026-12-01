@@ -156,7 +156,7 @@ def _loop_projection(case):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="TASK-43747: the native read runs on the event loop")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43747: the native read runs on the event loop")
 async def test_queue_capture_reads_native_mcp_sources_off_caller_loop(snapshot_case):
     case = snapshot_case
     _loop_projection(case)
@@ -174,7 +174,7 @@ async def test_queue_capture_reads_native_mcp_sources_off_caller_loop(snapshot_c
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("screen", [False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="TASK-43747: RecoveryRequired console_snapshot_owner_changed in the catalog helpers (not traced)"))])
+@pytest.mark.parametrize("screen", [False, pytest.param(True, marks=pytest.mark.xfail(strict=True, raises=AttributeError, reason="TASK-43747: capture_mounted_configuration_owned reads .args of this test's plain-function scratch provider"))])
 async def test_async_snapshot_joins_sources_and_composes_on_actual_loop(
     snapshot_case, screen
 ):
@@ -473,7 +473,7 @@ async def test_standard_provider_inventory_governance_stays_on_actual_loop(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="TASK-43747: the native read runs on the event loop")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43747: the native read runs on the event loop")
 async def test_actual_async_local_composer_reads_switch_off_loop(snapshot_case):
     from Tests.Chat.test_console_local_review_hook import _test_execution_context
 
@@ -528,74 +528,13 @@ class _PermissionProbe(_MaximumProbe):
             assert self.release.wait(8)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["cancel", "path", "session", "app_config"])
-@pytest.mark.xfail(strict=True, raises=AttributeError, reason="TASK-43747: _compose_local_provider_async never existed on dev (3e618d7119)")
-async def test_local_async_composer_retains_native_custody_and_refuses_changed_owner(
-    snapshot_case, tmp_path, change
-):
-    from Tests.Chat.test_console_local_review_hook import _test_execution_context
-
-    case = snapshot_case
-    case.app.app_config = {}
-    context = _test_execution_context(
-        case.controller._scratch_spaces.snapshot(case.session.id),
-        session_id=case.session.id,
-        tool_configuration={"local_tools_enabled": True},
-    )
-    old_path = case.permissions.path
-    replacement = tmp_path / "redirected-permissions.json"
-    probe = _PermissionProbe(case.source, case.permissions)
-    with probe.installed():
-        task = asyncio.create_task(
-            case.controller._compose_local_provider_async(
-                session_id=case.session.id,
-                turn_context=context,
-                admitted_roots=(),
-            )
-        )
-        try:
-            await catalog_controls._worker_entered(probe, task)
-            if change == "cancel":
-                case.service._maintenance_close_admission()
-                task.cancel()
-                await asyncio.sleep(0)
-                task.cancel()
-                await asyncio.sleep(0)
-                assert not task.done()
-                assert not await case.service._maintenance_drain(
-                    time.monotonic() + 0.03
-                )
-                assert probe.leases and all(
-                    lease in storage_admission._live_leases for lease in probe.leases
-                )
-            elif change == "path":
-                case.permissions.path = replacement
-            elif change == "app_config":
-                case.app.app_config = {}
-            else:
-                case.store._sessions[case.session.id] = copy.copy(case.session)
-            probe.release.set()
-            if change == "cancel":
-                with pytest.raises(asyncio.CancelledError):
-                    await task
-                assert await case.service._maintenance_drain(time.monotonic() + 0.5)
-            elif change in {"session", "app_config"}:
-                with pytest.raises(
-                    bootstrap.RecoveryRequired, match="console_snapshot_owner_changed"
-                ):
-                    await task
-            else:
-                assert await task == (None, None)
-                assert not replacement.exists()
-            assert all(
-                lease not in storage_admission._live_leases for lease in probe.leases
-            )
-        finally:
-            case.permissions.path = old_path
-            await catalog_controls._settle(task, probe)
-            if case.service._producer_lifetime.closed:
-                case.service._maintenance_resume()
+# TASK-42656 (round 30): test_local_async_composer_retains_native_custody_and_refuses_changed_owner
+# was retired. It drove ConsoleChatController._compose_local_provider_async, which no commit
+# under tldw_chatbook/ ever defined: 3e618d7119 (2026-10-15, a wip checkpoint) added only this
+# test, so its four cases were red from birth. The async composer that exists,
+# _compose_agent_request_providers, reads the permission state on the event loop
+# (test_actual_async_local_composer_reads_switch_off_loop, TASK-43747), so the
+# custody it pinned has no product code to port to.
 
 
 @pytest.mark.asyncio
@@ -664,7 +603,7 @@ def wired_case(snapshot_case, monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["normal", "queued"])
-@pytest.mark.xfail(strict=True, reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
+@pytest.mark.xfail(strict=True, raises=(RuntimeError, AssertionError), reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
 async def test_actual_screen_wiring_prepares_native_mcp_sources_off_ui_loop(
     wired_case, route
 ):
@@ -722,7 +661,7 @@ async def test_actual_screen_wiring_prepares_native_mcp_sources_off_ui_loop(
         "builder",
     ],
 )
-@pytest.mark.xfail(strict=True, reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
+@pytest.mark.xfail(strict=True, raises=(RuntimeError, AssertionError), reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
 async def test_actual_wired_preparation_refuses_drift_without_turn_or_draft_loss(
     wired_case, change
 ):
@@ -824,7 +763,7 @@ async def test_actual_wired_preparation_refuses_drift_without_turn_or_draft_loss
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="TASK-43747: not traced (assert False)")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="TASK-43747: not traced (assert False)")
 async def test_actual_queued_capture_rejects_replaced_controller_before_queue_or_draft_commit(
     wired_case, monkeypatch
 ):
@@ -887,7 +826,7 @@ async def test_actual_queued_capture_rejects_replaced_controller_before_queue_or
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="TASK-43747: RecoveryRequired console_snapshot_owner_changed in the catalog helpers (not traced)")
+@pytest.mark.xfail(strict=True, raises=RuntimeError, reason="TASK-43747: RecoveryRequired console_snapshot_owner_changed in the catalog helpers (not traced)")
 async def test_async_maximum_rejects_replaced_inventory_callback_during_native_read(
     snapshot_case, monkeypatch
 ):
@@ -1173,7 +1112,7 @@ async def test_standard_provider_shared_keeper_accepts_only_its_lazy_publication
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["inventory", "permission_marker"])
-@pytest.mark.xfail(strict=True, reason="TASK-43747: RecoveryRequired console_snapshot_owner_changed in the catalog helpers (not traced)")
+@pytest.mark.xfail(strict=True, raises=RuntimeError, reason="TASK-43747: RecoveryRequired console_snapshot_owner_changed in the catalog helpers (not traced)")
 async def test_async_maximum_rejects_equal_callable_in_retained_binding_slot(
     snapshot_case, monkeypatch, method
 ):
@@ -1276,7 +1215,7 @@ async def _retire_wired_preparation(case, task, probe):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stored_text", ["", "previous draft", "unchanged input"])
-@pytest.mark.xfail(strict=True, reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
+@pytest.mark.xfail(strict=True, raises=(RuntimeError, AssertionError), reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
 async def test_actual_wired_preparation_accepts_only_mirroring_of_unchanged_composer(
     wired_composer_case, stored_text
 ):
@@ -1373,7 +1312,7 @@ async def test_actual_wired_preparation_accepts_only_mirroring_of_unchanged_comp
 @pytest.mark.parametrize(
     "change", ["edit", "edit_away_and_back", "same_text_scope", "store_only"]
 )
-@pytest.mark.xfail(strict=True, reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
+@pytest.mark.xfail(strict=True, raises=(RuntimeError, AssertionError), reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
 async def test_actual_wired_preparation_still_refuses_real_draft_drift(
     wired_composer_case, change
 ):
@@ -1439,7 +1378,7 @@ async def test_actual_wired_preparation_still_refuses_real_draft_drift(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["normal", "queued"])
-@pytest.mark.xfail(strict=True, reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
+@pytest.mark.xfail(strict=True, raises=(RuntimeError, AssertionError), reason="TASK-43746: wired_case is an unmounted ChatScreen; its preparation falls back to the capture #3480 refuses")
 async def test_actual_wired_user_entry_issues_archive_proof_without_changing_captured_configuration(
     wired_case, route
 ):

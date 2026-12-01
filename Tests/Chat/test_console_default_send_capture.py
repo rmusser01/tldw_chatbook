@@ -204,6 +204,7 @@ with user_fixture_default_owner():
             "writable",
             marks=pytest.mark.xfail(
                 strict=True,
+                raises=AssertionError,
                 reason="TASK-43748: red in every run on dev (OriginalSourceChanged, or no provider call)",
             ),
         ),

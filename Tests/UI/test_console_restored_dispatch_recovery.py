@@ -114,6 +114,7 @@ class _UnavailableGateway(_NoReplayGateway):
             "retry_anyway",
             marks=pytest.mark.xfail(
                 strict=False,
+                raises=AssertionError,
                 reason="TASK-43749: red 3 of 4 runs on dev (resolve_calls stays 0)",
             ),
         ),

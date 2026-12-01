@@ -33,6 +33,8 @@ Found in round 30 (TASK-42656). Twenty nodes of `Tests/Chat/test_console_async_m
 - Preparation then falls back to the synchronous `capture_authority` in a finite local worker (`console_configuration_preparation.py` about line 2853). Since 11d71e5db5 (#3480) that path raises "Console preparation source unavailable; Send again." whenever the app has a managed Console runtime. So the probe's native read is never entered, and the tests fail on `_worker_entered` or on that refusal.
 - In the app the mounted Console prepares on the stock mounted route, so this state is test-only.
 
+**Tried in round 30's review round:** sharing the screen runtime's `_scratch_spaces` with the controller (the first gate in `select_configuration_values`) is not enough. The probe still never enters a native read, and the remaining gates (the screen's `_session` owner, the app instance, policy producers, readiness) need a mounted Console. The marks now say `raises=(RuntimeError, AssertionError)`.
+
 **Fix needed:** rebuild `wired_case` on a mounted, ready Console (see `_wait_for_production_console_ready` in `Tests/UI/test_console_mcp_approval.py`) with stock producers, keeping each test's assertions. The tests' subject, native MCP reads off the UI loop and drift refused without loss, still exists on the mounted route.
 <!-- SECTION:DESCRIPTION:END -->
 

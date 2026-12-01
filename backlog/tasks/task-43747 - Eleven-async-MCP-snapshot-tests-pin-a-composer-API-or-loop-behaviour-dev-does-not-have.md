@@ -21,18 +21,16 @@ dependencies: []
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Found in round 30 (TASK-42656). Eleven nodes of `Tests/Chat/test_console_async_mcp_snapshot.py` are red on dev a1e85a8fc9 in each of four runs. They are strict xfails naming this task.
+Found in round 30 (TASK-42656). Eleven nodes of `Tests/Chat/test_console_async_mcp_snapshot.py` are red on dev a1e85a8fc9 in each of four runs. The seven that remain (items 2-4) are strict xfails naming this task, each with the exception it raises.
 
-1. **Stale tests, red from birth (4):** `test_local_async_composer_retains_native_custody_and_refuses_changed_owner[cancel|path|session|app_config]` call `ConsoleChatController._compose_local_provider_async`.
-   - `git log -S` finds that name in no commit under `tldw_chatbook/`; it came only with these tests (3e618d7119, 2026-10-15, a wip checkpoint).
-   - The current API is `_compose_agent_request_providers` (async), which calls the synchronous `_compose_local_provider`.
-   - Update them to it with the same four owner changes, or retire them naming 3e618d7119.
+1. **Retired in round 30 (TASK-42656), 4 stale tests, red from birth:** `test_local_async_composer_retains_native_custody_and_refuses_changed_owner[cancel|path|session|app_config]` called `ConsoleChatController._compose_local_provider_async`, which `git log -S` finds in no commit under `tldw_chatbook/`. It came only with this test in 3e618d7119 (2026-10-15, a wip checkpoint). The async composer that exists (`_compose_agent_request_providers`) reads the permission state on the loop (item 2), so the custody it pinned has nothing to port to.
 2. **Product-defect candidates: native reads on the event loop (2).**
    - `test_actual_async_local_composer_reads_switch_off_loop` fails "actual async local composer blocks on native permission state": `_compose_agent_request_providers` reads `MCPPermissionStore._load_locked` on the loop thread.
    - `test_queue_capture_reads_native_mcp_sources_off_caller_loop` fails "actual queue caller still blocks on native MCP source reads".
    - Both pin TASK-36161's ownership rule (native reads on a worker). Confirm on the mounted route before calling them defects.
-3. **Not traced (5):**
-   - `test_async_snapshot_joins_sources_and_composes_on_actual_loop[True]`, `test_async_maximum_rejects_equal_callable_in_retained_binding_slot[inventory|permission_marker]` and `test_async_maximum_rejects_replaced_inventory_callback_during_native_read` fail with `RecoveryRequired: console_snapshot_owner_changed`, raised in `Tests/MCP/test_external_catalog_worker_ownership.py`'s helpers (TASK-42575).
+3. **A product-defect candidate (1):** `test_async_snapshot_joins_sources_and_composes_on_actual_loop[True]` fails with `AttributeError: 'function' object has no attribute 'args'` at `Chat/console_configuration_preparation.py` about line 2575. `capture_mounted_configuration_owned` reads `owner._scratch_snapshot_provider.args[0]` without checking that the provider is the stock `partial`, and this test gives it a plain function. Either guard it (decline to the fallback, as the other custom producers do) or call the test stale.
+4. **Not traced (4):**
+   - `test_async_maximum_rejects_equal_callable_in_retained_binding_slot[inventory|permission_marker]` and `test_async_maximum_rejects_replaced_inventory_callback_during_native_read` fail with `RecoveryRequired: console_snapshot_owner_changed`, raised in `Tests/MCP/test_external_catalog_worker_ownership.py`'s helpers (TASK-42575).
    - `test_actual_queued_capture_rejects_replaced_controller_before_queue_or_draft_commit` fails with `assert False`.
 <!-- SECTION:DESCRIPTION:END -->
 

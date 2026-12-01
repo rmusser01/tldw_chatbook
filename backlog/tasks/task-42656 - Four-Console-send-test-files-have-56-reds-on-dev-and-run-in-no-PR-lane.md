@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - '@claude'
 created_date: 2026-11-28 21:35
-updated_date: '2026-12-01 00:08'
+updated_date: '2026-12-01 01:19'
 labels:
 - follow-up
 - tests
@@ -57,8 +57,8 @@ None of the four files is a whole-file PR-lane target. Only four `send_draft_sna
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Every red node is classified with evidence as a stale test, a local-environment trap or a product defect
-- [x] #2 Stale tests are updated to the current API with their assertions kept or explicitly retired with the commit that changed what they pinned; product defects are fixed or filed
-- [x] #3 The four files and the restored-recovery node pass on dev under the scratch-profile wrapper, and each runs in a PR lane
+- [ ] #2 Stale tests are updated to the current API with their assertions kept or explicitly retired with the commit that changed what they pinned; product defects are fixed or filed
+- [ ] #3 The four files and the restored-recovery node pass on dev under the scratch-profile wrapper, and each runs in a PR lane
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -114,5 +114,16 @@ Round 30 (ci stream), 2026-11-30, dev a1e85a8fc9, scratch-profile wrapper, `-n 2
 - **architecture-guards:** `Tests/Chat/test_console_async_mcp_snapshot.py` (sandboxed, about 105 s) before the bootstrap block, and `Tests/Chat/test_console_default_send_capture.py` (bootstrap_profile, about 98 s) last. Pinned in `ARCHITECTURE_GUARD_TARGETS`.
 - `Tests/CI`: 2319 passed, 2 skipped at `-n 2`. `check_ui_pr_gate_census.py`: OK, 2997 entries (3036 after the rebase onto cad3453e54).
 
-**AC#1 is still open** for the nodes filed as not traced or unconfirmed: the 5 in TASK-43747, the default-config writable send, the restored-recovery node, and the 9 flaky send-draft nodes. AC#2 and AC#3 are met: the one cheap stale test is fixed, and the rest are filed with evidence (TASK-43746..43749).
+**AC#1 is still open** for the nodes filed as not traced or unconfirmed: the 5 in TASK-43747, the default-config writable send, the restored-recovery node, and the 9 flaky send-draft nodes. (Corrected in review round 1, below: AC#2 and AC#3 are not met.)
+
+**Review round 1 (2026-11-30).** AC#2 and AC#3 were ticked wrongly and are unticked again. AC#2 does not allow a stale test to stay an xfail, and the restored-recovery node does not pass.
+- **Retired:** `test_local_async_composer_retains_native_custody_and_refuses_changed_owner` (4 cases), naming 3e618d7119. `git log -S` finds `_compose_local_provider_async` in no commit under `tldw_chatbook/`; that commit, a wip checkpoint, added only this test. A port has nothing to land on. The existing async composer, `_compose_agent_request_providers`, reads the permission state on the loop (TASK-43747 item 2), so the off-loop custody the test pinned does not exist anywhere.
+- **TASK-43746's fixture: one fixture-level change tried, and it is not enough.** `capture_mounted_configuration_owned` returns None at `select_configuration_values`, whose first runtime gate is the scratch owner. Sharing the screen runtime's `_scratch_spaces` with the controller in `wired_case` (the two were different objects in every case) cleared that gate. The `refuses_drift[draft]` case still failed: the probe never entered a native read. The remaining gates need a mounted Console: the screen's `_session` owner, the app instance, the policy producers, and readiness. That is a fixture rewrite onto `app.run_test()`, so the twenty stay strict xfails (now `raises=(RuntimeError, AssertionError)`, the two observed failures) and TASK-43746 holds the work.
+- **`raises=` on every mark, from the JUnit failures of the two dev runs:**
+  - AssertionError: the send-draft marks (strict and not), the default writable send, the restored node, the two loop-read nodes and the queued replaced-controller node;
+  - RuntimeError (`RecoveryRequired`): the three helper nodes;
+  - AttributeError: `test_async_snapshot_joins_sources_and_composes_on_actual_loop[True]`.
+  
+  That last node was misgrouped before. It fails on `'function' object has no attribute 'args'` in `capture_mounted_configuration_owned`, a product-defect candidate now in TASK-43747 item 3, not on `console_snapshot_owner_changed`.
+- **Results:** the async MCP file gave 33 passed, 27 xfailed at `-n 2`. With every mark, the four marked files gave 52 passed, 1 skipped, 47 xfailed, 1 xpassed, 0 failed, after the AttributeError fix.
 
