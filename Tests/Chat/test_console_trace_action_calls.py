@@ -4499,17 +4499,31 @@ async def test_the_message_after_stops_in_a_row_is_captured(
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
-    ("shape", "plain_path"),
-    [("agents_md", False), ("mixins", False), ("mixins", True)],
-    ids=["agents_md-agent", "mixins-agent", "mixins-plain_path"],
+    ("shape", "plain_path", "captured"),
+    [
+        ("agents_md", False, 2),
+        ("agents_md+mixins", False, 1),
+        ("mixins", False, 0),
+        ("mixins", True, 0),
+        ("bare", False, 0),
+    ],
+    ids=[
+        "agents_md-agent",
+        "agents_md+mixins-agent",
+        "mixins-agent",
+        "mixins-plain_path",
+        "bare-agent",
+    ],
 )
 async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusal(
-    tmp_path, monkeypatch, shape, plain_path
+    tmp_path, monkeypatch, shape, plain_path, captured
 ):
-    """A Continue stopped before any reply: with AGENTS.md the next messages
-    re-record its turn and are captured, and no refused trace reservation is
-    logged for them (TASK-33621.216). In a mix-in chat the next message stops
-    at the trace card, as on dev: its refusal is not one a re-record lifts."""
+    """A Continue stopped before any reply: with AGENTS.md on the agent path
+    the next messages re-record its turn and are captured, and no refused
+    trace reservation is logged for them (TASK-33621.216). With prompt mix-ins
+    too, only the next one is: the one after it stops. In the other chats the
+    next message stops at the trace card, as on dev: its refusal is not one a
+    re-record lifts (TASK-33621.221)."""
     from tldw_chatbook.Chat import console_send_diagnostics
 
     replies = []
@@ -4532,15 +4546,17 @@ async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusa
 
         monkeypatch.setattr(console_send_diagnostics, "record_send_stage", recorded)
 
-        if "mixins" in shape:
-            await app.controller.submit_draft("And then?", session_id=app.session.id)
-            assert app.reservation_errors == [
-                "surface_replacement_checkpoint_unavailable"
-            ]
-            return
-        await _two_captured(app)
-
+        for text in ("And then?", "Finally?")[:captured]:
+            await _send(app, text)
+            _assert_traced_as_sent(app, every_request=False)
         assert ("trace_reservation", "failed") not in stages
+        if captured < 2:
+            await app.controller.submit_draft("One more?", session_id=app.session.id)
+            assert app.reservation_errors == [
+                "unsupported_surface_change"
+                if captured
+                else "surface_replacement_checkpoint_unavailable"
+            ]
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")

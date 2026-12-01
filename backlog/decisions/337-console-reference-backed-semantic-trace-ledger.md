@@ -1538,12 +1538,18 @@ in the trace history."
 
    The existing proofs' refusal must be one of the surface shape's
    (`_REFUSALS_A_RERECORD_MAY_LIFT`). `surface_replacement_checkpoint_unavailable`
-   is not: after a Continue stopped before any reply in a mix-in chat, a re-record
-   was measured to capture the next message and refuse the one after it, so the
-   next message stops at the trace card as before (a documented limit). An
-   action's first call is never planned this way (the runtime tries a re-record
-   only for a send's first call): planned as a send, it would skip the action's
-   own rules, such as a Retry's one-link bound and its run-set check. A refusal
+   is not. It refuses the message after a Continue stopped before any reply in
+   every chat except one with AGENTS.md on the agent path (no AGENTS.md, AGENTS.md
+   on the plain path, prompt mix-ins; agent and plain path), and in mix-in chats a
+   re-record was measured to capture that message and refuse the one after it.
+   So after a stopped Continue the next message stops at the trace card as
+   before; with AGENTS.md and mix-ins on the agent path it is captured and the
+   one after it stops (`unsupported_surface_change`). Send without capture does
+   not clear it; a Continue of the same reply again does. A documented limit
+   (TASK-33621.221). An action's first call is never planned this way (the
+   runtime tries a re-record only for a send's first call): planned as a send,
+   it would skip the action's own rules, such as a Retry's one-link bound and
+   its run-set check. A refusal
    is recorded once: the first plan's record is kept back while a re-record may
    follow. When no re-record goes ahead (none qualifies, its plan is refused, or
    an error is raised meanwhile), the re-record plan's own record is written if

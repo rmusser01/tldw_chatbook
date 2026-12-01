@@ -361,9 +361,13 @@ transcript:
   several such Stops in a row: it records that turn again. The interrupted
   call stays in the trace; after a crash, Console's startup trace maintenance
   closes it as delivery unknown. Pressing **Retry** or **Resend** first works
-  too. After a Continue you stopped before any of its reply arrived, in a chat
-  with prompt mix-ins, your next message stops at **Trace capture could not
-  start**; **Send without capture** sends it. In a
+  too. After a Continue you stopped before any of its reply arrived, your next
+  message usually stops at **Trace capture could not start** (TASK-33621.221):
+  only in a chat with project instructions on the agent path is it captured,
+  and there, with prompt mix-ins on too, the message after it stops.
+  **Send without capture** sends the stopped message, but the next captured one
+  stops again. To clear it, press **Continue** on the same reply again: that
+  Continue and your messages after it are captured. In a
   character chat a captured
   send, Regenerate or Retry carries the instruction that asks for an `Emote:`
   line, as with Capture off, and its trace records that instruction as part of
