@@ -787,6 +787,10 @@ class PersonasScreen(BaseAppScreen):
         # types it (lessons-textual: a non-priority key bubbles too late).
         Binding("slash", "roleplay_search", "Search", show=False, priority=True),
         Binding("ctrl+f", "personas_search", "Search", priority=True),
+        # `n` New and `i` Import act from the kind strip and the list (frame
+        # slice B3, spec 4.6); a text field types them first.
+        Binding("n", "roleplay_new", "New", show=False),
+        Binding("i", "roleplay_import", "Import", show=False),
         # Frame slice B3 (G9c): no screen-level ctrl+enter. Its "Send to
         # Console draft" staged a card that never reached the model; the
         # Try-it samples keep their own ctrl+enter (Run preview).
@@ -16905,6 +16909,7 @@ class PersonasScreen(BaseAppScreen):
             loaded_name=self.state.selected_entity_name or None,
             save_buttons=save_buttons,
             stray_chip=self._stray_save_chip,
+            create_allowed=self._create_allowed(),
         )
 
     @staticmethod
@@ -16930,9 +16935,10 @@ class PersonasScreen(BaseAppScreen):
         lists, never on a button, a text field or a form control (G7a; the
         mode strip's chips are navigation until B6: owner decision O2); the
         active kind's own letter is not armed. Escape is armed where a rung of
-        the ladder applies (``frame_state.escape_rung``), and ``/`` where the
-        kind keys are. False lets the key fall through untouched (a priority
-        ``/`` reaches a text field). Every other binding works from any focus
+        the ladder applies (``frame_state.escape_rung``), ``/`` where the
+        kind keys are, ``n`` and ``i`` on the strip and the list. False lets
+        the key fall through untouched (a priority ``/`` reaches a text
+        field). Every other binding works from any focus
         (``test_every_binding_is_gated_or_universal``): never gate Tab
         (``BaseAppScreen.BINDINGS``: False there kills it), F6, Ctrl+F or
         Ctrl+N, which work while typing.
@@ -16948,10 +16954,11 @@ class PersonasScreen(BaseAppScreen):
             facts = self._focus_facts()
             ctx = frame_state.focus_context(facts, self._key_layout())
             return frame_state.escape_rung(ctx, facts, self._key_state()) is not None
-        if action == "roleplay_search":
+        if action in ("roleplay_search", "roleplay_new", "roleplay_import"):
+            key = {"roleplay_search": "/", "roleplay_new": "n"}.get(action, "i")
             facts = self._focus_facts()
             ctx = frame_state.focus_context(facts, self._key_layout())
-            return frame_state.key_armed("/", ctx, self._key_state())
+            return frame_state.key_armed(key, ctx, self._key_state())
         if action in ("personas_mode", "personas_mode_cycle"):
             facts = self._focus_facts()
             ctx = frame_state.focus_context(facts, self._key_layout())
@@ -16968,6 +16975,33 @@ class PersonasScreen(BaseAppScreen):
     def action_personas_new(self) -> None:
         """Ctrl+N: same code path as the library New button (the New chooser)."""
         self.post_message(PersonaActionRequested(action="new"))
+
+    def action_roleplay_new(self) -> None:
+        """``n``: the New chooser, as ``+ New`` and Ctrl+N (spec 4.6; RP-040).
+
+        Bound with guidance (ADR-299 task-1340): where ``+ New`` is off
+        (server Characters) the footer and F1 never name ``n`` and a press
+        says why; Ctrl+N there stays silent, as on dev.
+        """
+        if not self._create_allowed():
+            self._notify(frame_state.SERVER_CHARACTERS_READ_ONLY, "information")
+            return
+        self.post_message(PersonaActionRequested(action="new"))
+
+    def action_roleplay_import(self) -> None:
+        """``i``: the one Import picker, as ``Import…`` (spec 4.6; RP-043).
+
+        Import is offered in every kind and runtime (B2b); a press while an
+        import runs says so, as the button does.
+        """
+        self.post_message(PersonaActionRequested(action="import"))
+
+    def _create_allowed(self) -> bool:
+        """New is offered: everywhere but server Characters (``+ New`` off)."""
+        return (
+            self.state.active_mode != "characters"
+            or self._local_character_actions_allowed()
+        )
 
     def action_personas_search(self) -> None:
         """Ctrl+F: the items search, from any focus (it works while typing)."""

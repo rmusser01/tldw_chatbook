@@ -32,6 +32,7 @@ from Tests.UI.roleplay_frame_harness import (
     VOLUME_SIZES,
     StyledRoleplayMockApp,
     also_in_targets,
+    fake_file_picker,
     highlighted_item_id,
     item_at,
     list_state,
@@ -6317,6 +6318,125 @@ async def test_slash_is_inert_on_buttons_and_types_in_fields(
             assert widget.value.endswith("/") and widget.value != before
         else:
             assert getattr(widget, "value", None) == before
+
+
+# ---- Frame slice B3: `n` and `i` (spec 4.6; RP-040, RP-043) ----
+
+
+@pytest.mark.parametrize(
+    "start", ["#personas-library-rows", "#personas-mode-characters"]
+)
+async def test_n_opens_the_new_chooser_from_the_list_and_the_strip(
+    mock_app_instance, volume_348, start
+):
+    """RP-040: ``n`` opens the one New chooser on the active kind's Blank, as
+    ``+ New`` and Ctrl+N do, from the list and from the kind strip; Escape
+    closes it with nothing created and focus back where ``n`` was pressed.
+    On dev ``n`` was unbound; B3 binds it."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        widget = screen.query_one(start)
+        widget.focus()
+        await settle(pilot)
+        await pilot.press("n")
+        options = await wait_for_chooser(pilot)
+        assert options.highlighted_option.id == "character:blank"
+        await pilot.press("escape")
+        await wait_until(
+            pilot, lambda: pilot.app.screen is screen, what="the chooser closed"
+        )
+        await settle(pilot)
+        assert screen._edit_mode != "create"
+        assert screen.focused is widget
+
+
+@pytest.mark.parametrize(
+    "start", ["#personas-library-rows", "#personas-mode-characters"]
+)
+async def test_i_opens_the_import_picker(
+    mock_app_instance, volume_348, monkeypatch, start
+):
+    """RP-043: ``i`` opens the one Import picker, as ``Import…`` does, from
+    the list and from the kind strip; a Cancel imports nothing. On dev ``i``
+    was unbound; B3 binds it."""
+    opened = fake_file_picker(monkeypatch, None)
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        widget = screen.query_one(start)
+        widget.focus()
+        await settle(pilot)
+        rows = visible_item_ids(screen)
+        await pilot.press("i")
+        await wait_until(pilot, lambda: len(opened) == 1, what="the Import picker")
+        await settle(pilot)
+        assert opened[0].get("context") == "character_import"
+        assert pilot.app.screen is screen and not screen._roleplay_import_running
+        assert visible_item_ids(screen) == rows
+
+
+@pytest.mark.parametrize("target", list(_INERT_TARGETS))
+async def test_n_and_i_are_inert_on_buttons_and_type_in_fields(
+    mock_app_instance, volume_348, monkeypatch, target
+):
+    """AC#4: ``n`` and ``i`` act on the kind strip and the list only. On a
+    button or a form control they open nothing, and a text field types
+    them."""
+    opened = fake_file_picker(monkeypatch, None)
+    editor, selector = _INERT_TARGETS[target]
+    service, _ = _persona_service(_personas(3))
+    mock_app_instance.character_persona_scope_service = service
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_editor(pilot, screen, editor)
+        widget = screen.query_one(selector)
+        before = getattr(widget, "value", None)
+        widget.focus()
+        await pilot.pause()
+        assert screen.focused is widget
+        await pilot.press("n", "i")
+        await settle(pilot)
+        assert pilot.app.screen is screen and opened == []
+        assert not screen._new_chooser_open
+        assert screen.focused is widget
+        if isinstance(widget, Input):  # typed (focus selects the old text)
+            assert widget.value.endswith("ni") and widget.value != before
+        else:
+            assert getattr(widget, "value", None) == before
+
+
+async def test_server_characters_never_advertise_n_new(mock_app_instance, monkeypatch):
+    """The read-only runtime: in server Characters ``+ New`` is off, so the
+    footer and F1 name neither ``n`` nor Ctrl+N, and ``n`` still answers,
+    with the read-only reason and no chooser (ADR-299 task-1340: bound with
+    guidance). ``i import`` stays: Import is offered in every kind (B2b)."""
+    remote = [{"id": n, "name": f"Remote {n:03d}"} for n in range(1, 4)]
+    _server_world(mock_app_instance, remote=remote, search=[])
+    async with open_styled_roleplay("mock", mock_app_instance, size=(160, 45)) as pilot:
+        screen = pilot.app.screen
+        await wait_until(
+            pilot, lambda: len(visible_item_ids(screen)) == 3, what="the server rows"
+        )
+        screen.query_one(RoleplayItemList).focus()
+        await settle(pilot)
+        notices = _record_notices(monkeypatch, screen)
+        chips = screen.query_one(AppFooterStatus).shortcut_text.split(" | ")
+        assert "i import" in chips, chips
+        assert not any(chip.startswith(("n ", "ctrl+n")) for chip in chips), chips
+        facts = screen._focus_facts()
+        ctx = frame_state.focus_context(facts, screen._key_layout())
+        content = frame_state.help_state(ctx, facts, screen._key_state())
+        keys = {key for _, rows in content.groups for key, _ in rows}
+        assert keys.isdisjoint({"n", "ctrl+n"}), keys
+        await pilot.press("n")
+        await settle(pilot)
+        assert notices == [frame_state.SERVER_CHARACTERS_READ_ONLY]
+        assert pilot.app.screen is screen and not screen._new_chooser_open
 
 
 #: Bindings that work from every focus: check_action passes them everywhere
