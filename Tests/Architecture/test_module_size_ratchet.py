@@ -776,7 +776,11 @@ _BUDGETS: dict[str, int] = {
     # (17,539 -> 17,589).
     # T17, the kind strip's label reads "Kind:" (its comment): +2
     # (17,589 -> 17,591).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17591,
+    # The final review's fix wave: owner decision (expand limits, never
+    # contort code), TASK-33910.5, 2026-12-01.
+    # A1, arrival's last fallback (the active kind chip), its two None guards
+    # and the landing on resume: +14 (17,591 -> 17,605).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17605,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

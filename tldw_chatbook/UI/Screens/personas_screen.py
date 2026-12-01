@@ -755,8 +755,10 @@ class _BlockedChip(FittedText):
     """The header's blocked chip (frame slice B3, R11): a Tab stop whose
     Enter opens Settings for the chat provider, as a click does.
 
-    It is in ``LEAVES_SCREEN_IDS``, so no arrival or F6 stop lands on it
-    (spec I2). On dev (B1's interim) it was click-only.
+    It is in ``LEAVES_SCREEN_IDS`` (spec I2): no F6 target names it, and
+    arrival falls back to the active kind's chip before Tab's region walk
+    could start on it (``PersonasScreen.arrival_focus_target``). On dev (B1's
+    interim) it was click-only.
     """
 
     can_focus = True
@@ -2070,7 +2072,9 @@ class PersonasScreen(BaseAppScreen):
         ):
             self.set_focus(target)
             return
-        self.set_focus(self.arrival_focus_target())
+        target = self.arrival_focus_target()
+        if target is not None:  # None would blur the user's focus
+            self.set_focus(target)
 
     def _set_persona_editor_runtime_source(self, runtime_source: str) -> None:
         """Synchronize the screen state and mounted Persona editor source."""
@@ -2194,7 +2198,10 @@ class PersonasScreen(BaseAppScreen):
         A modal pop also delivers ``ScreenResume``, but only a real leave sets
         the flag. No ``super()``: the dispatcher calls every handler along the
         MRO (TASK-31418). ``Also in:`` counts the leave cut short count again.
+        Focus lands first (spec I1): a resume that finds nothing focused
+        re-applies ``AUTO_FOCUS``, the list, even where the layout hides it.
         """
+        self._land_arrival_focus()
         reload = self._window_state.returned()
         self._resume_also_in()
         if not reload:
@@ -17523,7 +17530,11 @@ class PersonasScreen(BaseAppScreen):
         pane collapsed, or the one-pane layout at 60 columns or fewer showing
         another stage) the first preferred F6 target, in a shown stage, that
         is in the focus chain; no F6 target leaves Roleplay
-        (``_WORKBENCH_FOCUS_TARGETS``, spec I2).
+        (``_WORKBENCH_FOCUS_TARGETS``, spec I2). Last, the active kind's
+        chip: Lore books and Chat dictionaries hide the preview, so with the
+        list hidden no stage target may be in the chain, and the region walk
+        would start at the header's blocked chip, whose Enter leaves (R13).
+        The chip always shows, fits at 60 columns and is navigation.
 
         Returns:
             The landing, or ``None`` so Tab falls back to the region walk.
@@ -17539,7 +17550,8 @@ class PersonasScreen(BaseAppScreen):
                 widget = next(iter(self.query(f"#{widget_id}")), None)
                 if widget is not None and widget in chain:
                     return widget
-        return None
+        chip = self.query_one_optional(f"#personas-mode-{self.state.active_mode}")
+        return chip if chip is not None and chip in chain else None
 
     def _land_arrival_focus(self) -> None:
         """Land arrival on ``arrival_focus_target()`` unless focus is in the chain."""
@@ -17563,7 +17575,9 @@ class PersonasScreen(BaseAppScreen):
         """
         focused = self.focused
         if focused is not None and focused not in self.focus_chain:
-            self.set_focus(self.arrival_focus_target())
+            target = self.arrival_focus_target()
+            if target is not None:
+                self.set_focus(target)
 
     def action_focus_next_workbench_pane(self) -> None:
         """F6: move focus to the next Personas workbench pane."""
