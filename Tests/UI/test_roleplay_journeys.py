@@ -44,7 +44,10 @@ from Tests.UI.roleplay_frame_harness import (
 )
 from Tests.UI.roleplay_import_fixtures import png_card_bytes
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
-from tldw_chatbook.UI.Navigation.main_navigation import MainNavigationBar
+from tldw_chatbook.UI.Navigation.main_navigation import (
+    MainNavigationBar,
+    NavigationButton,
+)
 from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
 from tldw_chatbook.UI.Workbench.workbench_widgets import FittedText
 
@@ -333,3 +336,23 @@ async def test_arrival_never_swallows_the_next_nav_focus(volume_348):
             lambda: bar._deliberate_focus_id == "nav-home",
             what="nav-home recorded as a deliberate focus",
         )
+
+
+# ---- Frame slice B3: the Tab region (spec 4.3, AC#2) ----
+
+
+@b3_sizes
+async def test_sixty_tabs_never_reach_a_navigation_button(size, volume_348):
+    """AC#2: from arrival, 60 Tabs and then 60 Shift+Tabs stay inside the
+    screen's content (on dev Tab walks out through the footer into the nav
+    bar)."""
+    async with roleplay_full_app(
+        size=size, entry="ctrl+4", character_db=volume_348
+    ) as pilot:
+        app = pilot.app
+        for key in ("tab", "shift+tab"):
+            for step in range(60):
+                await pilot.press(key)
+                focused = app.focused
+                assert not isinstance(focused, NavigationButton), (key, step, focused)
+                assert _inside_screen_content(focused), (key, step, focused)
