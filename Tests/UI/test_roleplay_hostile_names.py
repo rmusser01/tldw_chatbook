@@ -567,6 +567,53 @@ async def test_the_delete_modal_names_marked_and_open_items_literally(
 
 
 @pytest.mark.parametrize("name", HOSTILE_NAMES)
+async def test_del_names_a_hostile_cursor_row_literally(
+    name, mock_app_instance, monkeypatch
+):
+    """Frame slice B3 (owner decision O4): ``del`` with no marks names the
+    list's cursor row in the one delete modal, painted literally (R33) and
+    on one line; Escape cancels and nothing is deleted."""
+    seed_mock_characters(
+        monkeypatch,
+        [
+            {"id": 1, "name": name, "description": "d", "version": 1},
+            {"id": 2, "name": f"{name} 2", "description": "d", "version": 1},
+        ],
+    )
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Screens.personas_screen.PersonasScreen._character_db",
+        lambda _self: object(),
+    )
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, app_class=_RecordingStyledApp
+    ) as pilot:
+        app = pilot.app
+        screen = app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        item_list.focus()
+        await select_roleplay_item(pilot, screen, "character:1", load=False)
+        await settle(pilot)
+        await pilot.press("delete")
+        await wait_until(
+            pilot,
+            lambda: (
+                isinstance(app.screen, ConfirmationDialog)
+                and bool(app.screen.query("#confirm-button"))
+            ),
+            what="the delete modal",
+        )
+        await pilot.pause()
+        dialog = app.screen
+        lines = _painted_message(dialog)
+        # The modal wraps the sentence at a space; read it as one line.
+        assert " ".join(lines).strip() == f"Delete {name}? This cannot be undone here."
+        await _assert_message_inert(pilot, dialog, name)
+        await pilot.press("escape")
+        await settle(pilot)
+        assert app.screen is screen and not screen._marked_rows
+
+
+@pytest.mark.parametrize("name", HOSTILE_NAMES)
 async def test_the_import_toast_paints_a_hostile_card_name_literally(
     name, mock_app_instance, monkeypatch, tmp_path
 ):

@@ -586,6 +586,7 @@ ARMED_IN = {
     "/": {"NAV", "LIST", "ENTRIES", "WLIST"},
     "n": {"NAV", "LIST"},
     "i": {"NAV", "LIST"},
+    "del": {"LIST"},
     "m": {"LIST"},
     "s": {"LIST"},
     "space": {"LIST"},
@@ -681,6 +682,34 @@ def test_n_and_ctrl_n_stay_armed_but_unadvertised_where_new_is_off():
     lore = fs.KeyState(**_CURSOR, mode="lore")
     books = fs.footer_context("LIST", items, lore).render()
     assert "| n new book | i import |" in books, books
+
+
+def test_del_leads_the_marks_line_and_is_f1_only_on_the_plain_list():
+    """Owner decision O4, spec 4.8 L0/L4 and 4.9: ``del`` deletes the marks,
+    else the cursor row. With rows marked the footer names its target right
+    after the count (``del delete 2 marked``, exception 1); on the plain list
+    the footer leaves it out (L0 teaches ``/ n i``, the kind keys, ``m s``)
+    and F1's Now lists it once. In server Characters (read-only) it stays
+    armed and nothing names it; with no row it is not armed."""
+    items = _footer_focus("items list")
+    plain = fs.KeyState(**_CURSOR)
+    assert fs.key_armed("del", "LIST", plain)
+    assert "del" not in fs.footer_context("LIST", items, plain).render()
+    rows = _help_rows(fs.help_state("LIST", items, plain))
+    assert [row for row in rows if row[0] == "del"] == [
+        ("del", "delete row or marked (asks)")
+    ]
+    marked = fs.KeyState(**_CURSOR, marked=2)
+    rows = _help_rows(fs.help_state("LIST", items, marked))
+    assert [row for row in rows if row[0] == "del"] == [("del", "delete 2 marked")]
+    read_only = fs.KeyState(**_CURSOR, marked=2, delete_allowed=False)
+    assert fs.key_armed("del", "LIST", read_only)
+    line = fs.footer_context("LIST", items, read_only).render()
+    assert line.startswith("2 marked | m mark | esc clear marks | "), line
+    rows = _help_rows(fs.help_state("LIST", items, read_only))
+    assert "del" not in {key for key, _ in rows}
+    assert not fs.key_armed("del", "LIST", fs.KeyState())
+    assert not fs.key_armed("del", "LIST_BTN", plain)
 
 
 def test_every_key_table_row_has_a_binding_on_personas_screen():
@@ -878,7 +907,9 @@ _EDITING = {"editing": "character", "save_buttons": {"personas-char-editor-save"
 #: bound after those captures (``/``, ``n``, ``i``) sit in their spec 4.8
 #: slots: find, then create, after Escape and the context's own verbs and
 #: before the kind keys (item 2: with no item verbs shown, the create chips
-#: precede the kind chip).
+#: precede the kind chip). ``del`` shows only on the marks line (L4), where
+#: it names its target; elsewhere F1 lists it (L0, "Marks announce their
+#: target before del").
 FOOTER_CASES = {
     "L0 list (arrival)": (
         "items list",
@@ -905,8 +936,8 @@ FOOTER_CASES = {
         "items list",
         "",
         {**_CURSOR, "cursor_marked": True, "marked": 2},
-        "2 marked | m unmark | esc clear marks | enter open | c/p/d/l [ ] kind"
-        " | F6 next pane",
+        "2 marked | del delete 2 marked | m unmark | esc clear marks | enter open"
+        " | c/p/d/l [ ] kind | F6 next pane",
     ),
     "L5 lore books": (
         "items list",
@@ -1056,7 +1087,7 @@ _SWEEP_STATES = (
     {"editing": "persona", "editor_dirty": True},
     {"transcript_open": True, "resume_opening": True},
     {"search_active": True, "no_match_showing": True},
-    {**_CURSOR, "create_allowed": False},
+    {**_CURSOR, "create_allowed": False, "delete_allowed": False},
 )
 
 
