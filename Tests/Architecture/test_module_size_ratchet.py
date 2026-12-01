@@ -790,7 +790,10 @@ _BUDGETS: dict[str, int] = {
     # Roleplay frame B3 (TASK-33910.5), owner decision (expand limits, never
     # contort code), TASK-33910.5, 2026-11-26: T16, focus on a marks action
     # a narrower bar drops moves to the list: +5 (992 -> 997).
-    "tldw_chatbook/Widgets/Persona_Widgets/personas_library_pane.py": 997,
+    # The final review's fix wave: owner decision (expand limits, never
+    # contort code), TASK-33910.5, 2026-12-01. A5, the pane reads its own
+    # screen's focus, never a covering modal's: +3 (997 -> 1,000).
+    "tldw_chatbook/Widgets/Persona_Widgets/personas_library_pane.py": 1000,
     # TASK-33007.8 (closes task-31202): pinned at its measured size after
     # model-config Phase 7 moved the Providers & Models card out (34,179 at
     # the branch base 9b28ce1479 -> 33,607). task-1378 owns the rest of the
