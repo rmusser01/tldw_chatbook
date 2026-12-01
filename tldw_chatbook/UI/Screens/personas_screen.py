@@ -779,7 +779,14 @@ class PersonasScreen(BaseAppScreen):
             priority=True,
         ),
         Binding("ctrl+n", "personas_new", "New"),
-        Binding("ctrl+f", "personas_search", "Search"),
+        # `/` and Ctrl+F focus the items search (frame slice B3, R9). Both are
+        # priority bindings: the App runs them before it forwards the next
+        # key, so in a fast `/isolde` the letters type into the box instead
+        # of reaching the list (`s` sort, `l` Lore books). check_action is
+        # False for `/` outside the strip and the lists, so a text field
+        # types it (lessons-textual: a non-priority key bubbles too late).
+        Binding("slash", "roleplay_search", "Search", show=False, priority=True),
+        Binding("ctrl+f", "personas_search", "Search", priority=True),
         # Frame slice B3 (G9c): no screen-level ctrl+enter. Its "Send to
         # Console draft" staged a card that never reached the model; the
         # Try-it samples keep their own ctrl+enter (Run preview).
@@ -16923,8 +16930,9 @@ class PersonasScreen(BaseAppScreen):
         lists, never on a button, a text field or a form control (G7a; the
         mode strip's chips are navigation until B6: owner decision O2); the
         active kind's own letter is not armed. Escape is armed where a rung of
-        the ladder applies (``frame_state.escape_rung``). False lets the key
-        fall through untouched. Every other binding works from any focus
+        the ladder applies (``frame_state.escape_rung``), and ``/`` where the
+        kind keys are. False lets the key fall through untouched (a priority
+        ``/`` reaches a text field). Every other binding works from any focus
         (``test_every_binding_is_gated_or_universal``): never gate Tab
         (``BaseAppScreen.BINDINGS``: False there kills it), F6, Ctrl+F or
         Ctrl+N, which work while typing.
@@ -16940,6 +16948,10 @@ class PersonasScreen(BaseAppScreen):
             facts = self._focus_facts()
             ctx = frame_state.focus_context(facts, self._key_layout())
             return frame_state.escape_rung(ctx, facts, self._key_state()) is not None
+        if action == "roleplay_search":
+            facts = self._focus_facts()
+            ctx = frame_state.focus_context(facts, self._key_layout())
+            return frame_state.key_armed("/", ctx, self._key_state())
         if action in ("personas_mode", "personas_mode_cycle"):
             facts = self._focus_facts()
             ctx = frame_state.focus_context(facts, self._key_layout())
@@ -16958,11 +16970,32 @@ class PersonasScreen(BaseAppScreen):
         self.post_message(PersonaActionRequested(action="new"))
 
     def action_personas_search(self) -> None:
-        """Ctrl+F: focus the library search input."""
-        try:
-            self.query_one("#personas-library-search", Input).focus()
-        except QueryError:
-            pass
+        """Ctrl+F: the items search, from any focus (it works while typing)."""
+        self._focus_items_search()
+
+    def action_roleplay_search(self) -> None:
+        """``/``: the items search, from the kind strip or a list (spec 4.6).
+
+        No entries or chats filter exists yet, so ``/`` searches the items
+        from the entries and conversations lists too (R7).
+        """
+        self._focus_items_search()
+
+    def _focus_items_search(self) -> None:
+        """Focus the items search box, its pane shown first (R9, spec I1).
+
+        A collapsed pane reopens as its rail grip does; at 60 columns or fewer
+        the one-pane layout switches to the list stage. ``set_focus`` moves
+        focus at once (``Widget.focus`` defers it), so the next key of a
+        burst is already typed into the box. On dev Ctrl+F focused the box
+        even while its pane was hidden (``focusable`` ignores ``display``),
+        and a fast Ctrl+F burst typed its letters on the list; B3 fixes both.
+        """
+        search = self.query_one_optional("#personas-library-search", Input)
+        if search is None:
+            return
+        self._reveal_items_pane()
+        self.set_focus(search)
 
     def action_roleplay_save(self) -> None:
         """Ctrl+S: press the visible Save of the editor that holds focus.

@@ -813,7 +813,9 @@ class TestWorkbenchShell:
             # footer names that context's keys (F-038's accelerators among
             # them); ctrl+f and ctrl+n are F1 only, and no hint shows a key
             # that does nothing here (task-445).
-            assert rendered.startswith("enter open | c/p/d/l [ ] kind | m mark")
+            assert rendered.startswith(
+                "enter open | / search | c/p/d/l [ ] kind | m mark"
+            )
             assert "F6 next pane" in rendered
             assert "save" not in rendered.lower()
             assert "attach" not in rendered.lower()
