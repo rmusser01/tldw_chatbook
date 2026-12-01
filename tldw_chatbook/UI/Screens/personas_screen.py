@@ -533,6 +533,14 @@ _ARRIVAL_STAGE_IDS = (
     "personas-work-area",
     "personas-inspector-pane",
 )
+#: Roleplay frame B3 (spec 4.6): the screen actions check_action arms by
+#: their key table row (``frame_state.key_armed``).
+_GATED_KEY_ACTIONS = {
+    "roleplay_search": "/",
+    "roleplay_new": "n",
+    "roleplay_import": "i",
+    "roleplay_delete": "del",
+}
 PERSONAS_SEARCH_DEBOUNCE_SECONDS = 0.2
 #: Debounce for the inspector's conversations search (F14): the same 0.2 s
 #: window as the library search above, so a typing burst runs one Keyword
@@ -791,6 +799,10 @@ class PersonasScreen(BaseAppScreen):
         # slice B3, spec 4.6); a text field types them first.
         Binding("n", "roleplay_new", "New", show=False),
         Binding("i", "roleplay_import", "Import", show=False),
+        # `del` deletes the marked rows, else the list's cursor row, through
+        # the one delete modal (frame slice B3, owner decision O4); armed on
+        # the items list only. A text field keeps its own delete key.
+        Binding("delete", "roleplay_delete", "Delete", show=False),
         # Frame slice B3 (G9c): no screen-level ctrl+enter. Its "Send to
         # Console draft" staged a card that never reached the model; the
         # Try-it samples keep their own ctrl+enter (Run preview).
@@ -15570,11 +15582,23 @@ class PersonasScreen(BaseAppScreen):
         await self._run_guarded(self._begin_delete_selection)
 
     async def _begin_delete_marked(self) -> None:
-        """Validate the marked set and launch the bulk delete-confirm worker."""
-        marks = tuple(self._marked_rows)
-        if not marks:
+        """The marks bar's Delete… (and ``del`` with marks): the marked set,
+        read once the unsaved guard has run."""
+        await self._begin_delete_rows(tuple(self._marked_rows), bulk=True)
+
+    async def _begin_delete_rows(
+        self, rows: tuple[tuple[str, str, str], ...], *, bulk: bool
+    ) -> None:
+        """Validate ``rows`` and launch the one delete-confirm worker (R32).
+
+        Args:
+            rows: ``(kind, id, name)`` per row, all of the list's kind.
+            bulk: The marked set (the ``N marked`` copy); False for the one
+                cursor row ``del`` asks about (the single-delete copy, O4).
+        """
+        if not rows:
             return
-        if marks[0][0] == "character" and not self._local_character_actions_allowed():
+        if rows[0][0] == "character" and not self._local_character_actions_allowed():
             self._notify(_SERVER_READ_ONLY_TOOLTIP, "warning")
             return
         if self._delete_dialog_active:
@@ -15582,7 +15606,7 @@ class PersonasScreen(BaseAppScreen):
             return
         self._delete_dialog_active = True
         self.run_worker(
-            self._delete_marked_worker(marks),
+            self._delete_marked_worker(rows, bulk=bulk),
             group="personas-io",
         )
 
@@ -15595,14 +15619,14 @@ class PersonasScreen(BaseAppScreen):
     }
 
     async def _delete_marked_worker(
-        self, marks: tuple[tuple[str, str, str], ...]
+        self, marks: tuple[tuple[str, str, str], ...], *, bulk: bool = True
     ) -> None:
-        """One modal naming the marked items (R32), then each item's backend delete."""
+        """One modal naming the rows (R32), then each row's backend delete."""
         try:
             kind = marks[0][0]
             noun = self._BULK_NOUNS.get(kind, "items")
             copy = frame_state.delete_modal_copy(
-                kind, [name for _kind, _id, name in marks], bulk=True
+                kind, [name for _kind, _id, name in marks], bulk=bulk
             )
             if not await self._confirm_delete(copy):
                 return
@@ -15641,6 +15665,8 @@ class PersonasScreen(BaseAppScreen):
                     "error",
                 )
             else:
+                if len(deleted_ids) == 1:  # the cursor row, or one mark
+                    noun = frame_state.ITEM_KINDS.get(kind, ("item",))[0]
                 self._notify(f"Deleted {len(deleted_ids)} {noun}.", "information")
         finally:
             self._delete_dialog_active = False
@@ -17022,7 +17048,8 @@ class PersonasScreen(BaseAppScreen):
             loaded_name=self.state.selected_entity_name or None,
             save_buttons=save_buttons,
             stray_chip=self._stray_save_chip,
-            create_allowed=self._create_allowed(),
+            create_allowed=self._kind_writable(),
+            delete_allowed=self._kind_writable(),
         )
 
     @staticmethod
@@ -17049,9 +17076,10 @@ class PersonasScreen(BaseAppScreen):
         mode strip's chips are navigation until B6: owner decision O2); the
         active kind's own letter is not armed. Escape is armed where a rung of
         the ladder applies (``frame_state.escape_rung``), ``/`` where the
-        kind keys are, ``n`` and ``i`` on the strip and the list. False lets
-        the key fall through untouched (a priority ``/`` reaches a text
-        field). Every other binding works from any focus
+        kind keys are, ``n`` and ``i`` on the strip and the list, ``del`` on
+        the list with rows to delete. False lets the key fall through
+        untouched (a priority ``/`` reaches a text field). Every other
+        binding works from any focus
         (``test_every_binding_is_gated_or_universal``): never gate Tab
         (``BaseAppScreen.BINDINGS``: False there kills it), F6, Ctrl+F or
         Ctrl+N, which work while typing.
@@ -17067,8 +17095,8 @@ class PersonasScreen(BaseAppScreen):
             facts = self._focus_facts()
             ctx = frame_state.focus_context(facts, self._key_layout())
             return frame_state.escape_rung(ctx, facts, self._key_state()) is not None
-        if action in ("roleplay_search", "roleplay_new", "roleplay_import"):
-            key = {"roleplay_search": "/", "roleplay_new": "n"}.get(action, "i")
+        key = _GATED_KEY_ACTIONS.get(action)
+        if key is not None:
             facts = self._focus_facts()
             ctx = frame_state.focus_context(facts, self._key_layout())
             return frame_state.key_armed(key, ctx, self._key_state())
@@ -17096,7 +17124,7 @@ class PersonasScreen(BaseAppScreen):
         (server Characters) the footer and F1 never name ``n`` and a press
         says why; Ctrl+N there stays silent, as on dev.
         """
-        if not self._create_allowed():
+        if not self._kind_writable():
             self._notify(frame_state.SERVER_CHARACTERS_READ_ONLY, "information")
             return
         self.post_message(PersonaActionRequested(action="new"))
@@ -17109,12 +17137,38 @@ class PersonasScreen(BaseAppScreen):
         """
         self.post_message(PersonaActionRequested(action="import"))
 
-    def _create_allowed(self) -> bool:
-        """New is offered: everywhere but server Characters (``+ New`` off)."""
+    def _kind_writable(self) -> bool:
+        """New and Delete are offered: everywhere but server Characters,
+        which are read-only here (``+ New`` and the Inspector's Delete off)."""
         return (
             self.state.active_mode != "characters"
             or self._local_character_actions_allowed()
         )
+
+    async def action_roleplay_delete(self) -> None:
+        """``del``: the marked rows, else the cursor row (owner decision O4).
+
+        Marks go the marks bar's way (its Delete…, the ``N marked`` copy);
+        with none, the cursor row is captured now and asked about with the
+        single-delete copy ("Delete <name>?"). Both run through the unsaved
+        guard and the one delete modal (R32); in server Characters the
+        delete refuses with the read-only reason.
+        """
+        if self._marked_rows:
+            await self._run_guarded(self._begin_delete_marked)
+            return
+        row = self._cursor_row()
+        if row is not None:
+            await self._run_guarded(lambda: self._begin_delete_rows((row,), bulk=False))
+
+    def _cursor_row(self) -> tuple[str, str, str] | None:
+        """The items list's cursor row as ``(kind, id, name)``, or None."""
+        item_list = self.query_one_optional(
+            f"#{frame_state.ARRIVAL_FOCUS_ID}", RoleplayItemList
+        )
+        cursor = item_list.highlighted_id() if item_list is not None else None
+        row = item_list.row(cursor) if cursor is not None else None
+        return (row.kind, row.item_id, row.name) if row is not None else None
 
     def action_personas_search(self) -> None:
         """Ctrl+F: the items search, from any focus (it works while typing)."""
