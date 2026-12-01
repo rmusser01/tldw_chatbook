@@ -594,6 +594,18 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
                 "personas-work",
                 "personas-more",
                 "personas-try",
+                # Roleplay frame B3 (TASK-33910.5): the kind strip's focus
+                # rules. Exact-token compose-site audit (2026-11-29): every
+                # `personas-mode*` token is composed only in
+                # UI/Screens/personas_screen.py (roleplay_frame_state.py names
+                # the chip ids; lab_mode_strip.py only mentions the strip in a
+                # comment). The strip's boot rules in
+                # components/_agentic_terminal.tcss stay where they are: this
+                # split reads only features/_roleplay.tcss. The shared
+                # `is-active` is claimed exactly, as `-active` is below, so the
+                # active chip's focus rule leaves boot too.
+                "personas-mode",
+                "is-active",
                 "workbench-header-title",
                 "workbench-header-subtitle",
                 "workbench-header-status",

@@ -758,7 +758,9 @@ _BUDGETS: dict[str, int] = {
     # on_mouse_down and the priority focus keys; the deep-link return's
     # four checks; the TTS hand-off's intent and steal checks): +50
     # (17,539 -> 17,589).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17589,
+    # T17, the kind strip's label reads "Kind:" (its comment): +2
+    # (17,589 -> 17,591).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17591,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
