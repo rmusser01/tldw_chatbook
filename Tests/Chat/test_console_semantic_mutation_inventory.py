@@ -102,6 +102,14 @@ DIRECT_SQL_ROUTE_CLASSIFICATION: dict[str, str] = {
         {
             "tldw_chatbook/Chat/library_activity.py::LibraryActivityContribution.write::sql:insert:message_trajectory_metadata",
             "tldw_chatbook/Chat/library_preparation.py::LibraryPreparationContribution.write::sql:insert:message_trajectory_metadata",
+            # TASK-33621.83 (#3853): a Retry replaces its turn's Library outcome
+            # record when its request goes out, as the two writers above record
+            # it on a send. A later Retry reads these rows only to see whether
+            # the turn bypassed the Library (retry_searches_library); this writer
+            # runs only after a Retry searched and never writes `bypassed`, so it
+            # cannot change that answer -- request preparation, not a revision.
+            "tldw_chatbook/Chat/console_library_preparation.py::RetryLibraryRecord._replace::sql:delete:message_trajectory_metadata",
+            "tldw_chatbook/Chat/console_library_preparation.py::RetryLibraryRecord._replace::sql:insert:message_trajectory_metadata",
             "tldw_chatbook/Chat/console_trace_maintenance.py::LegacyTraceMaintenance._run_admitted_batch::sql:delete:message_exchanges",
             "tldw_chatbook/DB/ChaChaNotes_DB.py::CharactersRAGDB.append_message_attachment_with_metadata.append_attachment::sql:insert:message_generation_metadata",
             "tldw_chatbook/DB/ChaChaNotes_DB.py::CharactersRAGDB._set_message_feedback_uncoordinated::sql:update:messages",
@@ -3816,7 +3824,7 @@ def test_inventory_document_exists_and_names_the_contract() -> None:
     assert "ADR-337" in inventory
     assert "Hard deletion" in inventory
     assert "Generated and dynamic SQL" in inventory
-    assert "43 live SQL sink identities and 66 boundary call" in inventory
+    assert "45 live SQL sink identities and 66 boundary call" in inventory
     all_classifications = (
         *DIRECT_SQL_ROUTE_CLASSIFICATION.values(),
         *BOUNDARY_CALL_ROUTE_CLASSIFICATION.values(),
@@ -3827,9 +3835,9 @@ def test_inventory_document_exists_and_names_the_contract() -> None:
     } == {
         "model-visible": 67,
         "visibility/ownership-only": 14,
-        "presentation-only": 28,
+        "presentation-only": 30,
     }
-    assert "67 model-visible, 14 visibility/ownership-only, and 28" in inventory
+    assert "67 model-visible, 14 visibility/ownership-only, and 30" in inventory
     for phrase in (
         "generation settlement",
         "Edit and regeneration replacement",
