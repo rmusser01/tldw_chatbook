@@ -1343,8 +1343,10 @@ class PersonasScreen(BaseAppScreen):
             with DestinationModeStrip(
                 id="personas-mode-strip", classes="destination-mode-strip"
             ):
+                # Frame slice B3 (RC-10): the strip picks the kind of item
+                # (dev "Modes:"); B6 removes the strip and its label.
                 yield Static(
-                    "Modes:", id="personas-mode-label", classes="destination-section"
+                    "Kind:", id="personas-mode-label", classes="destination-section"
                 )
                 for index, mode in enumerate(MODE_CHIP_ORDER):
                     classes = "personas-mode-chip"
