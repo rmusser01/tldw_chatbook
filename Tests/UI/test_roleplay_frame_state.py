@@ -583,6 +583,7 @@ def test_focus_context_classifies_every_roleplay_control(name):
 #: entries and conversations lists arm only the kind keys and ``/``).
 ARMED_IN = {
     "kind": {"NAV", "LIST", "ENTRIES", "WLIST"},
+    "/": {"NAV", "LIST", "ENTRIES", "WLIST"},
     "m": {"LIST"},
     "s": {"LIST"},
     "space": {"LIST"},
@@ -848,26 +849,28 @@ _EDITING = {"editing": "character", "save_buttons": {"personas-char-editor-save"
 #: line was read live at 120x36 and 160x45 on the golden profile
 #: (.b3-evidence/draft/captures/t8-index.txt; the rp-review harness), where
 #: the footer adds the global half (``F1 help · Ctrl+P palette · Ctrl+Q
-#: quit``, ``F1 · Ctrl+P · Ctrl+Q`` on the longest lines at 120).
+#: quit``, ``F1 · Ctrl+P · Ctrl+Q`` on the longest lines at 120). The keys
+#: bound after those captures (``/``) sit in their spec 4.8 slots: find
+#: after Escape and the context's own verbs, before the kind keys.
 FOOTER_CASES = {
     "L0 list (arrival)": (
         "items list",
         "",
         _CURSOR,
-        "enter open | c/p/d/l [ ] kind | m mark | s sort | F6 next pane",
+        "enter open | / search | c/p/d/l [ ] kind | m mark | s sort | F6 next pane",
     ),
     "list with no cursor row": (
         "items list",
         "",
         {"search_active": True},
-        "esc clear search | c/p/d/l [ ] kind | s sort | F6 next pane",
+        "esc clear search | / search | c/p/d/l [ ] kind | s sort | F6 next pane",
     ),
     "L3 search active": (
         "items list",
         "",
         {**_CURSOR, "search_active": True},
-        "enter open | esc clear search | c/p/d/l [ ] kind | m mark | s sort"
-        " | F6 next pane",
+        "enter open | esc clear search | / search | c/p/d/l [ ] kind | m mark"
+        " | s sort | F6 next pane",
     ),
     "L4 two marked": (
         "items list",
@@ -880,25 +883,26 @@ FOOTER_CASES = {
         "items list",
         "",
         {**_CURSOR, "mode": "lore"},
-        "enter open | space on/off | c/p/d/l [ ] kind | m mark | F6 next pane",
+        "enter open | space on/off | / search | c/p/d/l [ ] kind | m mark"
+        " | F6 next pane",
     ),
     "NAV the active chip": (
         "chip",
         "",
         {"mode": "lore"},
-        "c/p/d/l [ ] kind | F6 next pane",
+        "/ search | c/p/d/l [ ] kind | F6 next pane",
     ),
     "NAV another chip": (
         "chip",
         "",
         {},
-        "enter switch kind | c/p/d/l [ ] kind | F6 next pane",
+        "enter switch kind | / search | c/p/d/l [ ] kind | F6 next pane",
     ),
     "NAV a grip": (
         "items grip",
         "",
         {},
-        "enter show pane | c/p/d/l [ ] kind | F6 next pane",
+        "enter show pane | / search | c/p/d/l [ ] kind | F6 next pane",
     ),
     "toolbar sort": ("toolbar sort", "Name", {}, "enter change sort | F6 next pane"),
     "also in": (
@@ -973,13 +977,13 @@ FOOTER_CASES = {
         "conversations",
         "",
         {},
-        "esc to list | c/p/d/l [ ] kind | F6 next pane",
+        "esc to list | / search | c/p/d/l [ ] kind | F6 next pane",
     ),
     "entries": (
         "lore entries",
         "",
         {},
-        "esc to list | c/p/d/l [ ] kind | F6 next pane",
+        "esc to list | / search | c/p/d/l [ ] kind | F6 next pane",
     ),
     "a control the layout hides": ("title import", "Import…", {}, "F6 next pane"),
 }
@@ -999,8 +1003,9 @@ def _footer_focus(control: str, label: str = "") -> fs.FocusFacts:
 def test_the_footer_names_each_context_in_its_order(name):
     """Spec 4.8 on today's layout, minus the keys not bound yet: a state chip
     and what resolves it lead, then Enter's verb, Escape by its rung, the
-    context's own verbs, the kind keys, the list verbs and F6; while typing
-    only non-printable keys show (item 3). Pinned from the live captures."""
+    context's own verbs, find (``/``), the kind keys, the list verbs and F6;
+    while typing only non-printable keys show (item 3). Pinned from the live
+    captures."""
     control, label, overrides, line = FOOTER_CASES[name]
     focus = _footer_focus(control, label)
     ctx = fs.focus_context(focus, _FOOTER_LAYOUTS.get(name, fs.KeyLayout()))
@@ -1300,8 +1305,8 @@ def test_a_stray_ctrl_s_chip_leads_the_footer():
     focus = _footer_focus("items list")
     state = fs.KeyState(**_CURSOR, stray_chip=fs.SAVE_NOTHING_CHIP)
     assert fs.footer_context("LIST", focus, state).render() == (
-        "ctrl+s: nothing to save here | enter open | c/p/d/l [ ] kind | m mark"
-        " | s sort | F6 next pane"
+        "ctrl+s: nothing to save here | enter open | / search | c/p/d/l [ ] kind"
+        " | m mark | s sort | F6 next pane"
     )
 
 

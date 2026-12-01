@@ -8,9 +8,9 @@ reading the save back.
 
 From frame slice B2a: J1 fast, ``/ isolde ⏎ ⏎ o`` (spec 1.6, 5.7.3), as a
 passing prefix test of the steps delivered so far plus a strict
-``xfail(raises=NotYetDelivered)`` full-journey test (RC-7). ``/`` is frame
-slice B3's key and ``o`` is B5c's; until B3, Ctrl+F is the prefix's search key
-(spec 0.4 keeps ``Ctrl+F > name > Enter > Enter``). Later slices add J1-J4.
+``xfail(raises=NotYetDelivered)`` full-journey test (RC-7). Frame slice B3
+binds ``/``, and ``o`` is B5c's; Ctrl+F stays a prefix of its own (spec 0.4
+keeps ``Ctrl+F > name > Enter > Enter``). Later slices add J1-J4.
 
 From frame slice B2b: J1, import a PNG card and chat with it (spec 5.7.3), the
 same way: a passing prefix (Import, the one picker, the card selected and
@@ -145,8 +145,8 @@ async def _start_on_another_card(pilot, db) -> str:
 
 async def test_j1_fast_prefix_ctrl_f_isolde_enter_enter_opens_the_card(volume_348):
     """B2a AC#3 on the 348-character volume profile, on the real app: four
-    keystrokes with no waits between them open Isolde's card. ``/`` arrives
-    with frame slice B3; Ctrl+F is the same search box (spec 0.4)."""
+    keystrokes with no waits between them open Isolde's card. Ctrl+F opens
+    the same search box as ``/`` (spec 0.4)."""
     isolde = str(volume_348.get_character_card_by_name(ISOLDE)["id"])
     async with roleplay_full_app(size=(120, 36), character_db=volume_348) as pilot:
         screen = pilot.app.screen
@@ -165,22 +165,43 @@ async def test_j1_fast_prefix_ctrl_f_isolde_enter_enter_opens_the_card(volume_34
         assert highlighted_item_id(screen) == f"character:{isolde}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=NotYetDelivered,
-    reason="J1 fast: / is frame slice B3's key, o is B5c's",
-)
-async def test_j1_fast_full_journey_slash_isolde_enter_enter_o(volume_348):
-    """``/ isolde ⏎ ⏎ o``: the card opens and ``o`` starts its chat (spec 1.6).
-    Every undelivered step raises ``NotYetDelivered``; the slice that delivers
-    a step replaces its raise with the step."""
+async def test_j1_fast_prefix_slash_isolde_enter_enter_opens_the_card(volume_348):
+    """AC#6 (spec 1.6), keyboard only from the arrival focus: ``/`` moves
+    from the list to the items search, ``isolde`` types there, the first
+    Enter goes to the list and the second opens Isolde's card. On dev ``/``
+    was unbound; B3 binds it."""
     isolde = str(volume_348.get_character_card_by_name(ISOLDE)["id"])
     async with roleplay_full_app(size=(120, 36), character_db=volume_348) as pilot:
         screen = pilot.app.screen
         await _start_on_another_card(pilot, volume_348)
-        screen.query_one("#personas-library-rows").focus()
+        assert screen.focused is screen.query_one("#personas-library-rows")
+        await pilot.press("slash", *"isolde", "enter", "enter")
+        await wait_until(
+            pilot,
+            lambda: screen.state.selected_entity_id == isolde,
+            what="Isolde's card",
+        )
         await settle(pilot)
-        not_yet_delivered("/ focuses the items search from the list", "B3")
+        card_name = screen.query_one("#personas-character-card-name", Static)
+        assert str(card_name.render()) == f"Name: {ISOLDE}"
+        assert screen.query_one("#personas-library-search").value == "isolde"
+        assert highlighted_item_id(screen) == f"character:{isolde}"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=NotYetDelivered,
+    reason="J1 fast: o is frame slice B5c's key",
+)
+async def test_j1_fast_full_journey_slash_isolde_enter_enter_o(volume_348):
+    """``/ isolde ⏎ ⏎ o``: the card opens and ``o`` starts its chat (spec 1.6).
+    Every undelivered step raises ``NotYetDelivered``; the slice that delivers
+    a step replaces its raise with the step. From frame slice B3 the ``/``
+    step runs from the arrival focus."""
+    isolde = str(volume_348.get_character_card_by_name(ISOLDE)["id"])
+    async with roleplay_full_app(size=(120, 36), character_db=volume_348) as pilot:
+        screen = pilot.app.screen
+        await _start_on_another_card(pilot, volume_348)
         await pilot.press("slash", *"isolde", "enter", "enter")
         await wait_until(
             pilot,
