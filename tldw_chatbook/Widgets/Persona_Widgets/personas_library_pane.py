@@ -539,10 +539,11 @@ class PersonasLibraryPane(Vertical):
     def _show_no_match(self, view: frame_state.NoMatchView | None) -> None:
         """Show or hide the no-match message; updated in place, never mounted.
 
-        A target that held focus and hides hands it to the list (I1).
+        A target that held focus and hides hands it to the list (I1). Focus is
+        this pane's screen's, never the app's (a modal's, while one covers it).
         """
         block = self.query_one("#personas-library-nomatch", Vertical)
-        focused = self.app.focused if self.is_attached else None
+        focused = self.screen.focused if self.is_attached else None
         held = focused is not None and block in focused.ancestors
         if view is None:
             self._no_match_args = None
@@ -652,7 +653,7 @@ class PersonasLibraryPane(Vertical):
             self.item_list.focus()
         retry.display = shown
         if shown and owed:
-            focused = self.app.focused if self.is_attached else None
+            focused = self.screen.focused if self.is_attached else None
             if focused is None or focused is self.item_list:
                 retry.focus()
 
@@ -776,7 +777,9 @@ class PersonasLibraryPane(Vertical):
             filtered=self._escape_filter_active,
         )
         was_shown = bar.display
-        focused = self.app.focused if self.is_attached else None
+        # This pane's screen's focus: a resize under a modal (the Export
+        # picker) must not read the modal's.
+        focused = self.screen.focused if self.is_attached else None
         had_focus = focused is not None and bar in focused.ancestors
         if view is None:
             bar.display = False
