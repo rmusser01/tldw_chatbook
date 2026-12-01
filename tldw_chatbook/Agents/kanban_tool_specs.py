@@ -39,8 +39,8 @@ _WORKTREE_EFFECT = "none"
 def kanban_specs(kanban_service: KanbanToolService) -> list[LocalToolSpec]:
     """The six Console-only local Kanban specs, three reads then three writes.
 
-    Temporary chats need no variant here: the run's registry refuses every
-    local tool in one (``Chat/console_ephemeral.py::tool_blocked_reason``).
+    Temporary chats need no variant here: run composition offers only the
+    local tools a temporary chat may run (``Chat/console_ephemeral.py``, ADR-367).
     """
     console_only = LocalToolExposure.CONSOLE_ONLY
     reads = [

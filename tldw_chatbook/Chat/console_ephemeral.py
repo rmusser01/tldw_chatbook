@@ -55,6 +55,8 @@ See ``Docs/superpowers/specs/2026-07-31-temporary-conversations-design.md``
 
 from __future__ import annotations
 
+from typing import Any
+
 #: Composer-menu action id for promoting a temporary chat.
 ACTION_SAVE_CHAT = "save-chat"
 
@@ -107,8 +109,10 @@ TEMPORARY_TOOLTIP = (
 #: reusing the one dict keeps UI actions and these three built-in tool
 #: names in one place instead of splitting them across two lists that
 #: could drift apart. This is NOT a single registry for every
-#: artifact-producing sink; in particular it is only ever consulted for
-#: AUDITED (built-in) tools. MCP tools (``Agents/mcp_tool_provider.py``'s
+#: artifact-producing sink; in particular this dict is only ever consulted
+#: for AUDITED (built-in) tools, and local tools are judged by name against
+#: ``EPHEMERAL_ALLOWED_LOCAL_TOOLS`` instead (ADR-367). MCP tools
+#: (``Agents/mcp_tool_provider.py``'s
 #: ``MCPToolProvider``) and skill-provided tools (``Agents/
 #: tool_catalog.py``'s ``SkillToolProvider``) are arbitrary third-party
 #: code whose write behavior cannot be determined by name, so they are
@@ -223,6 +227,10 @@ def tool_blocked_reason(
       ``EPHEMERAL_BLOCKED_ACTIONS`` -- the write-shaped ones are refused and
       the read-only ones (``read_file``/``list_directory``/``glob_files``/
       ``grep_files``/``calculator``/``get_current_datetime``) keep working.
+    * A **local** tool (``source == "local"``) is judged by name against the
+      allowlist ``EPHEMERAL_ALLOWED_LOCAL_TOOLS``: the reads and the in-memory
+      tools run, every writer is refused with a reason that says what it
+      writes, and a local tool nobody has classified is refused (ADR-367).
     * A tool from **any other** source -- skills, MCP servers, a provider
       added after this was written, or a caller that could not determine the
       source at all (``None``) -- is refused outright. That code is arbitrary
@@ -248,5 +256,163 @@ def tool_blocked_reason(
         return None
     if source in EPHEMERAL_AUDITED_TOOL_SOURCES:
         return blocked_reason(tool_name, ephemeral=True)
+    if source == "local":
+        return local_tool_blocked_reason(tool_name, ephemeral=True)
     phrase = _UNAUDITED_SOURCE_PHRASES.get(source or "", _UNKNOWN_SOURCE_PHRASE)
     return EPHEMERAL_UNAUDITED_TOOL_REASON.format(name=tool_name, source=phrase)
+
+
+# -- local tools (ADR-367) -------------------------------------------------------
+# An ALLOWLIST, not a blocklist. The built-ins above are a small, fixed,
+# enumerated set, so a list of their write-shaped names is enough. Local tools
+# are many and growing, so the fail-closed property is kept per name: a local
+# tool that is not on ``EPHEMERAL_ALLOWED_LOCAL_TOOLS`` is refused, including a
+# local tool added after this was written.
+
+#: Local tools a temporary chat may run. Every name was read for anything that
+#: outlives the chat: the file and git reads issue no write, the web tools write
+#: nothing locally, ``ask_user`` touches only the user's attention, the todo
+#: store is in memory, and the store reads execute no write statement.
+EPHEMERAL_ALLOWED_LOCAL_TOOLS: frozenset[str] = frozenset({
+    "fs_list",
+    "fs_read",
+    "fs_glob",
+    "fs_grep",
+    "git_diff",
+    "git_log",
+    "git_blame",
+    "git_branches",
+    "web_search",
+    "web_fetch",
+    "web_crawl",
+    "web_deep_search",
+    "ask_user",
+    "todo_create",
+    "todo_update",
+    "todo_get",
+    "todo_list",
+    "character_search",
+    "character_get",
+    "watchlists_get_briefing",
+    "watchlists_get_item",
+    "watchlists_get_operation_status",
+    "watchlists_get_operations_status",
+    "watchlists_list_briefings",
+    "watchlists_list_collections",
+    "watchlists_list_sources",
+    "watchlists_search_items",
+    "kanban_get_card",
+    "kanban_list_boards",
+    "kanban_list_cards",
+})
+
+
+def _local_reason(name: str, writes: str) -> str:
+    return f"The {name} tool {writes} — not available in a temporary chat."
+
+
+#: Why each refused local tool is refused. A local tool that is neither allowed
+#: nor named here gets ``EPHEMERAL_LOCAL_TOOL_REASON``.
+EPHEMERAL_LOCAL_TOOL_REASONS: dict[str, str] = {
+    # Writes a file to disk; the built-in write_file is refused for the same reason.
+    "fs_edit": _local_reason("fs_edit", "writes a file to disk"),
+    "fs_mkdir": _local_reason("fs_mkdir", "creates a directory on disk"),
+    "fs_patch": _local_reason("fs_patch", "writes a file to disk"),
+    "fs_write": _local_reason("fs_write", "writes a file to disk"),
+    # Writes an app store that the chat is never saved with.
+    "character_save": _local_reason(
+        "character_save", "writes to the local character store"
+    ),
+    "watchlists_check_sources": _local_reason(
+        "watchlists_check_sources",
+        "updates the local Watchlists store and contacts sources",
+    ),
+    "watchlists_create_collection": _local_reason(
+        "watchlists_create_collection", "writes to the local Watchlists store"
+    ),
+    "watchlists_create_sources": _local_reason(
+        "watchlists_create_sources", "writes to the local Watchlists store"
+    ),
+    "watchlists_generate_briefing": _local_reason(
+        "watchlists_generate_briefing",
+        "saves a briefing to the local Watchlists store and spends LLM calls",
+    ),
+    "watchlists_set_briefing_schedule": _local_reason(
+        "watchlists_set_briefing_schedule", "writes to the local Watchlists store"
+    ),
+    "watchlists_update_collection_sources": _local_reason(
+        "watchlists_update_collection_sources", "writes to the local Watchlists store"
+    ),
+    "kanban_add_comment": _local_reason(
+        "kanban_add_comment", "writes to the local Kanban board"
+    ),
+    "kanban_move_card": _local_reason(
+        "kanban_move_card", "writes to the local Kanban board"
+    ),
+    "kanban_update_card": _local_reason(
+        "kanban_update_card", "writes to the local Kanban board"
+    ),
+    # Not certified as read-only: git_status runs without --no-optional-locks and
+    # so can rewrite the repository's index; the project-index package writes to
+    # disk and the index's own storage was not traced.
+    "fs_search_index": _local_reason("fs_search_index", "may write an index to disk"),
+    "git_status": _local_reason("git_status", "may rewrite the repository's index"),
+}
+
+#: Refusal for a local tool that is neither allowed nor named above.
+EPHEMERAL_LOCAL_TOOL_REASON = (
+    "The {name} tool may write to this device — not available in a temporary chat."
+)
+
+
+def local_tool_blocked_reason(tool_name: str, *, ephemeral: bool) -> str | None:
+    """Return why a **local** tool is refused in a temporary session, or ``None``.
+
+    ``tool_name`` runs only if it is on ``EPHEMERAL_ALLOWED_LOCAL_TOOLS``.
+    Anything else is refused with its row from ``EPHEMERAL_LOCAL_TOOL_REASONS``
+    when it has one, and with ``EPHEMERAL_LOCAL_TOOL_REASON`` when it does not,
+    which is how a local tool added after this was written is refused until
+    someone classifies it.
+
+    Args:
+        tool_name: The LLM-facing tool name the model called.
+        ephemeral: Whether the running session is temporary.
+
+    Returns:
+        The refusal sentence to hand back to the model, or ``None`` when the
+        call may proceed (which is always the case outside a temporary chat).
+    """
+    if not ephemeral or tool_name in EPHEMERAL_ALLOWED_LOCAL_TOOLS:
+        return None
+    return EPHEMERAL_LOCAL_TOOL_REASONS.get(
+        tool_name, EPHEMERAL_LOCAL_TOOL_REASON.format(name=tool_name)
+    )
+
+
+def local_tools_view(provider: Any, *, ephemeral: bool) -> tuple[Any, tuple[str, ...]]:
+    """The provider to register for a run, and the local tool names it offers.
+
+    Outside a temporary chat this is ``(provider, every name)``, unchanged. In a
+    temporary chat it is a read-time view listing only the allowed local tools,
+    plus those names, so neither the registry's catalog nor the allow-list
+    offers a refused tool. The view is for the registry alone: the light
+    surface's ordinary tree validates the provider itself and rejects a view.
+
+    Args:
+        provider: A composed local tool provider.
+        ephemeral: Whether the running session is temporary.
+
+    Returns:
+        ``(registered_provider, offered_names)``.
+    """
+    names = tuple(entry.name for entry in provider.list_catalog())
+    if not ephemeral:
+        return provider, names
+    from tldw_chatbook.Agents.mcp_tool_provider import CollisionFilteredMCPProvider
+
+    offered = tuple(
+        name
+        for name in names
+        if local_tool_blocked_reason(name, ephemeral=True) is None
+    )
+    return CollisionFilteredMCPProvider(provider, frozenset(offered)), offered

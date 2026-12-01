@@ -2550,6 +2550,23 @@ silently.
 `[tools]` (default on). The switch is also in Settings ▸ Tools & MCP: Servers ▸ built-in
 source ▸ Tool gates ▸ **Character cards (character_\*)**.
 
+### Agent tools in a temporary chat
+
+A temporary chat is never saved, so its agent can read but cannot leave
+anything behind. In a temporary chat these work:
+
+- reading files and folders (`fs_read`, `fs_list`, `fs_glob`, `fs_grep`) and
+  the read-only git tools;
+- web search, fetch and crawl;
+- asking you a question, and the chat's own to-do list;
+- reading characters, Watchlists, briefings and Kanban cards.
+
+These do not: writing, editing or creating files; saving a character;
+anything that changes Watchlists or the Kanban board; `git status`; and
+the project index search. When one is refused, the agent is told what it
+would have written. The agent is not offered the tools that do not work, so
+it will not try them and fail. Save the chat to use them.
+
 ### Kanban board tools (kanban_\*)
 
 Off by default. When on, a Console agent with Full agent tools enabled can
@@ -2562,8 +2579,8 @@ read your local Kanban board and work on its cards:
   add a comment.
 
 Every change asks for your approval first, the same as any other local tool,
-and the board refreshes to show it. They are not available in a temporary
-chat: a temporary chat refuses every local tool, reads included.
+and the board refreshes to show it. In a temporary chat the three read tools
+work and the three that change the board do not.
 
 **Turning them on.** Set `kanban_tools_enabled = true` under `[tools]`, or use
 Settings ▸ Tools & MCP: Servers ▸ built-in source ▸ Tool gates ▸ **Kanban

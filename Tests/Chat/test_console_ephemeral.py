@@ -7,6 +7,8 @@ import pytest
 from tldw_chatbook.Chat.console_ephemeral import (
     EPHEMERAL_AUDITED_TOOL_SOURCES,
     EPHEMERAL_BLOCKED_ACTIONS,
+    EPHEMERAL_LOCAL_TOOL_REASON,
+    EPHEMERAL_LOCAL_TOOL_REASONS,
     EPHEMERAL_UNAUDITED_TOOL_REASON,
     TEMPORARY_CAPTURE_ON_LABEL,
     TEMPORARY_LABEL,
@@ -55,6 +57,8 @@ def test_user_facing_copy_never_overstates_the_guarantee():
             TEMPORARY_CAPTURE_ON_LABEL,
             TEMPORARY_TOOLTIP,
             *EPHEMERAL_BLOCKED_ACTIONS.values(),
+            *EPHEMERAL_LOCAL_TOOL_REASONS.values(),
+            EPHEMERAL_LOCAL_TOOL_REASON.format(name="tool"),
             EPHEMERAL_UNAUDITED_TOOL_REASON,
         ]
     ).lower()

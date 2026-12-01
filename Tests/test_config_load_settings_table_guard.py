@@ -743,7 +743,9 @@ def test_propagation_follows_imports_not_names():
 # 2026-12-01, TASK-43781: re-measured from the test's failure output after
 # adding the commented `[tools] kanban_tools_enabled` opt-in line, and again
 # after correcting that line's temporary-chat clause.
-_TEMPLATE_SHA256 = "208afbeebe43033c72d3a790ae06709d6e16b8530345feadb307efec6ba2166c"
+# 2026-12-01, TASK-43813: re-measured the same way after that clause gained
+# the temporary-chat behaviour ADR-367 settled (the reads are available).
+_TEMPLATE_SHA256 = "a23f5d950fecae2b46b5a6dd5e6c2ec4152b1e36706faca097e3bd39a72328ce"
 _TEMPLATE_RELATIVE = "tldw_chatbook/Config_Files/default_config.toml"
 
 
