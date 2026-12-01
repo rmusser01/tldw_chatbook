@@ -83,9 +83,11 @@ Below the chips sit three panes:
 Both rails start open, and focus starts on the Library's list. **F6** and
 **Shift+F6** cycle focus through the panes (handle → Library → centre →
 Inspector → handle): the Library lands on its list, the centre pane on an
-open conversation transcript or the test chat, the Inspector on its
-conversations. No F6 stop leaves the screen. **Tab** and **Shift+Tab** move
-through the controls of this screen and never into the nav bar.
+open conversation transcript or the test chat, the Inspector on a
+character's conversations (for any other selection, or with nothing
+selected, on its collapse button). No F6 stop leaves the screen. **Tab**
+and **Shift+Tab** move through the controls of this screen and never into
+the nav bar.
 
 From 74 to 97 columns the rails narrow and the centre keeps most of the
 width, so all three panes still fit the screen; long names in the list
@@ -416,8 +418,10 @@ answer it, Chatbook stays open and says "Quit cancelled."
 > nav layer), so on this screen the four kinds use plain letters. Letters
 > act only from a list, a kind chip or a pane handle: a focused text box
 > types them, and a focused button ignores them. From a field, press
-> **Escape** in the search box (focus lands on the list), **F6** to the
-> Library's list, or click a kind chip. An editor field's first Escape stops
+> **Escape** in the search box (focus lands on the list; while a search
+> matches nothing, the first Escape clears it in place and the next one
+> moves to the list), **Shift+F6** to the Library's list (or **F6** until
+> focus reaches it), or click a kind chip. An editor field's first Escape stops
 > on the editor's **Cancel**, where the letters do nothing. The nav bar and
 > **Ctrl+P** work here as everywhere.
 
@@ -445,7 +449,7 @@ order (Enter and Escape, the **Now** keys, then **Find and move**); F1's
 | / | Search this kind: focus the Library's search box, opening the Library first if it is collapsed (from a list, a kind chip or a pane handle) |
 | Ctrl+F | Search this kind from anywhere, a text box included; Enter there moves into the list and puts the cursor on the first match once the results appear |
 | Ctrl+N | Open the **New** chooser from anywhere (the current kind's Blank is highlighted) |
-| F6 / Shift+F6 | Next / previous pane: the Library lands on its list, the centre pane on an open transcript or the test chat, the Inspector on its conversations |
+| F6 / Shift+F6 | Next / previous pane: the Library lands on its list, the centre pane on an open transcript or the test chat, the Inspector on a character's conversations (elsewhere on its collapse button) |
 | Tab / Shift+Tab | Next / previous control on this screen; never into the nav bar |
 <!-- roleplay-keys:end -->
 
@@ -470,8 +474,9 @@ order (Enter and Escape, the **Now** keys, then **Find and move**); F1's
   created — and on a focused button other than a kind chip or a pane
   handle they do nothing. Escape from an editor field stops on the
   editor's **Cancel**, a button, so the letters still do nothing there.
-  Press **F6** to the Library's list (or **Escape** in the search box), or
-  click a kind chip.
+  Press **Shift+F6** to the Library's list (or **F6** until focus reaches
+  it), or **Escape** in the search box (twice while a search matches
+  nothing: the first clears it in place), or click a kind chip.
 - **Ctrl+2 takes me to Console now, not Personas mode.** Intended — the
   Ctrl+digit row is the global screen navigator everywhere (Roleplay's
   modes moved to **c / p / d / l**).
