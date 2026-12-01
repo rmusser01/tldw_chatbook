@@ -460,7 +460,7 @@ class LocalWatchlistsService:
         *,
         db_factory: Callable[[], SubscriptionsDB],
         notification_dispatcher: Any | None = None,
-        notification_app: Any | None = None,
+        notify: Callable[..., Any] | None = None,
         run_executor: Callable[[Mapping[str, Any]], Any] | None = None,
         filter_service: WatchlistFilterService | None = None,
         content_alert_service: WatchlistContentAlertService | None = None,
@@ -473,7 +473,7 @@ class LocalWatchlistsService:
         # than the silent double-construction this exists to prevent.
         self._db_lock = threading.Lock()
         self.notification_dispatcher = notification_dispatcher
-        self.notification_app = notification_app
+        self.notify = notify
         self.run_executor = run_executor
         self.filter_service = filter_service or WatchlistFilterService()
         self.content_alert_service = (
@@ -2991,7 +2991,7 @@ class LocalWatchlistsService:
         if dispatcher is None:
             return None
         return dispatcher.dispatch(
-            app=self.notification_app,
+            notify=self.notify,
             category="watchlists",
             title=f"Alert: {alert['rule_name']}",
             message=str(alert["message"]),

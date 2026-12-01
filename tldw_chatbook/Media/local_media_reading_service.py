@@ -14,7 +14,7 @@ from html import escape as html_escape
 from pathlib import Path
 import uuid
 import zipfile
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 from urllib.parse import quote, unquote, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -193,7 +193,7 @@ class LocalMediaReadingService:
         audio_processor_factory: Any = None,
         video_processor_factory: Any = None,
         notification_dispatcher: Any = None,
-        notification_app: Any = None,
+        notify: Callable[..., Any] | None = None,
         app_config: Any = None,
     ):
         self.media_db = media_db
@@ -204,7 +204,7 @@ class LocalMediaReadingService:
         self.audio_processor_factory = audio_processor_factory
         self.video_processor_factory = video_processor_factory
         self.notification_dispatcher = notification_dispatcher
-        self.notification_app = notification_app
+        self.notify = notify
 
     def _require_db(self) -> Any:
         if self.media_db is None:
@@ -6791,7 +6791,7 @@ class LocalMediaReadingService:
         # skip the notification, complete the flow.
         try:
             dispatch(
-                app=self.notification_app,
+                notify=self.notify,
                 category="media_ingestion",
                 title=f"Media ingestion job {status}",
                 message=str(

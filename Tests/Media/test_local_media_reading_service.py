@@ -2688,11 +2688,11 @@ def test_local_service_dispatches_completed_ingest_job_notifications(
 ):
     db = memory_db_factory()
     dispatcher = RecordingNotificationDispatcher()
-    app = object()
+    notify = object()
     service = LocalMediaReadingService(
         db,
         notification_dispatcher=dispatcher,
-        notification_app=app,
+        notify=notify,
     )
     file_path = tmp_path / "notify.txt"
     file_path.write_text("Notification body", encoding="utf-8")
@@ -2706,7 +2706,7 @@ def test_local_service_dispatches_completed_ingest_job_notifications(
     assert job["status"] == "completed"
     assert dispatcher.calls == [
         {
-            "app": app,
+            "notify": notify,
             "category": "media_ingestion",
             "title": "Media ingestion job completed",
             "message": "Completed",
@@ -2738,11 +2738,11 @@ def test_local_service_dispatches_cancelled_ingest_job_notifications(memory_db_f
         keywords=[],
     )
     dispatcher = RecordingNotificationDispatcher()
-    app = object()
+    notify = object()
     service = LocalMediaReadingService(
         db,
         notification_dispatcher=dispatcher,
-        notification_app=app,
+        notify=notify,
     )
     queued = service.reprocess_media(media_id)
 
@@ -2753,7 +2753,7 @@ def test_local_service_dispatches_cancelled_ingest_job_notifications(memory_db_f
     assert cancelled["status"] == "cancelled"
     assert dispatcher.calls == [
         {
-            "app": app,
+            "notify": notify,
             "category": "media_ingestion",
             "title": "Media ingestion job cancelled",
             "message": "Cancelled",

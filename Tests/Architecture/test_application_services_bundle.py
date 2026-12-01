@@ -10,8 +10,8 @@ last reader migrates (ADR-250 section 4). Three things are pinned here:
   through its alias, or is on the exclusion list below;
 * the module imports only the standard library at module level (ADR-097).
 
-Services the wiring builds with narrow callables (TASK-41051) are pinned here
-too: none of them receives, holds or returns the app.
+Services the wiring builds with narrow callables (TASK-41051, TASK-43107) are
+pinned here too: none of them receives, holds or returns the app.
 
 The shared profile-storage factory is tested here too (ADR-250 section 6,
 TASK-36947.7), with the Q2 census of ad hoc profile-database constructions. So
@@ -350,9 +350,14 @@ def test_app_services_imports_only_the_standard_library_at_module_level() -> Non
 
 
 # Services the app's wiring builds with narrow callables, never the app itself
-# (ADR-250 section 2, rule 5; TASK-41051). Grows as more consumers migrate.
+# (ADR-250 section 2, rule 5; TASK-41051, TASK-43107). Grows as more consumers
+# migrate.
 NARROWLY_BUILT = frozenset(
     {
+        "LocalMediaReadingService",
+        "LocalWatchlistsService",
+        "LibraryLocalRagSearchService",
+        "RuntimeServerContextProvider",
         "LocalStudyService",
         "LocalQuizService",
         "LocalResearchService",
@@ -394,6 +399,15 @@ def test_the_wiring_hands_the_app_to_none_of_its_narrowly_built_services() -> No
     handed: list[str] = []
     for path in sorted(PACKAGE.glob("app*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            # Nor is the app stored on another object after it is built
+            # (``service.notification_app = self``).
+            if isinstance(node, ast.Assign) and _hands_over_self(node.value):
+                handed += [
+                    f"{path.name}:{node.lineno} {ast.unparse(target)} = {ast.unparse(node.value)}"
+                    for target in node.targets
+                    if isinstance(target, ast.Attribute)
+                    and not (isinstance(target.value, ast.Name) and target.value.id == "self")
+                ]
             if not (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Name)
@@ -887,7 +901,10 @@ def test_no_narrowly_built_service_holds_or_returns_the_app(request) -> None:
     app.chachanotes_db = object()  # the factory app opens none, so has no study/quiz
     app._wire_study_services()
     scheduling, handler = app.scheduling_service, app._get_automation_definition_handler()
+    search, provider = app.library_rag_search_service, app.server_context_provider
     toasts = {  # service -> the attribute that holds its toast callable
+        app.local_media_reading_service: "notify",
+        app.local_watchlists_service: "notify",
         app.local_study_service: "notify",
         app.local_quiz_service: "notify",
         app.local_research_service: "notify",
@@ -896,7 +913,7 @@ def test_no_narrowly_built_service_holds_or_returns_the_app(request) -> None:
         app._briefing_job_handler: "_notify",
         app.scheduler_loop.handlers["reminder"]: "notify",
     }
-    services = [scheduling, *toasts]
+    services = [scheduling, search, provider, *toasts]
     assert {type(service).__name__ for service in services} == NARROWLY_BUILT
 
     def holds(value) -> bool:
@@ -927,6 +944,22 @@ def test_no_narrowly_built_service_holds_or_returns_the_app(request) -> None:
     assert scheduling.local_health(row) == compute_local_health(app, row)
     assert scheduling.local_health(row) != compute_local_health(None, row)
     assert handler.rag_search_service_getter() is app.library_rag_search_service
+    unread = [
+        name
+        for name in (
+            "notes_user_id",
+            "notes_scope_service",
+            "media_reading_scope_service",
+            "chachanotes_db",
+            "prompt_scope_service",
+        )
+        if getattr(search, f"_{name}_getter")() is not getattr(app, name)
+    ]
+    assert not unread, f"the Library search getters do not read the app's {unread}"
+    assert search._rag_cache_getter == app._cached_rag_service
+    assert search._rag_cache_setter == app._cache_rag_service
+    # The provider reads the app's lazily built store, the one the app hands out.
+    assert provider._credential_store_factory() is app.server_credential_store
 
 
 @private_profile_test

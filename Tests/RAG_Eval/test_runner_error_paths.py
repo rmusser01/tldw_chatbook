@@ -83,6 +83,10 @@ class _FakeSeam:
     def __init__(self, app):
         self.app = app
 
+    @classmethod
+    def from_app(cls, app):  # how the harness builds the seam (TASK-43107)
+        return cls(app)
+
     async def search(self, query, source_types, mode, **kwargs):
         if query == RAISES:
             raise RuntimeError("seam exploded")
@@ -267,6 +271,10 @@ class _ScopeRecordingSeam:
 
     def __init__(self, app):
         self.app = app
+
+    @classmethod
+    def from_app(cls, app):  # how the harness builds the seam (TASK-43107)
+        return cls(app)
 
     async def search(self, query, source_types, mode, **kwargs):
         type(self).calls.append((query, kwargs.get("scope")))

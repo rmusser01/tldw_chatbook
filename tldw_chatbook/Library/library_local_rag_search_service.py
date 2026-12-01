@@ -266,8 +266,37 @@ class LibraryLocalRagSearchService:
     the ACTIVE profile's decision, not a constant -- see `_search_rag`.
     """
 
-    def __init__(self, app_instance: Any) -> None:
-        self._app = app_instance
+    def __init__(
+        self,
+        *,
+        notes_user_id_getter: Callable[[], Any],
+        notes_scope_service_getter: Callable[[], Any],
+        media_reading_scope_service_getter: Callable[[], Any],
+        chachanotes_db_getter: Callable[[], Any],
+        prompt_scope_service_getter: Callable[[], Any],
+        rag_cache_getter: Callable[[], Any],
+        rag_cache_setter: Callable[[Any, int], None],
+    ) -> None:
+        """Read the app's search seams through narrow callables (ADR-250, TASK-43107).
+
+        Args:
+            notes_user_id_getter: Returns the Notes user id, read per search.
+            notes_scope_service_getter: Returns the Notes seam, or None.
+            media_reading_scope_service_getter: Returns the media seam, or None.
+            chachanotes_db_getter: Returns the conversations database, or None.
+            prompt_scope_service_getter: Returns the prompts seam, or None.
+            rag_cache_getter: Returns the RAG runtime cached on the app while it
+                is still current (`current_app_rag_service`), else None.
+            rag_cache_setter: Caches ``(service, generation)`` on the app
+                (`cache_app_rag_service`), where every RAG surface reads it.
+        """
+        self._notes_user_id_getter = notes_user_id_getter
+        self._notes_scope_service_getter = notes_scope_service_getter
+        self._media_reading_scope_service_getter = media_reading_scope_service_getter
+        self._chachanotes_db_getter = chachanotes_db_getter
+        self._prompt_scope_service_getter = prompt_scope_service_getter
+        self._rag_cache_getter = rag_cache_getter
+        self._rag_cache_setter = rag_cache_setter
         #: TASK-33621.20 review: the one shared-runtime build in flight, which
         #: every caller joins (see `_shared_runtime_build`), with the shared
         #: service generation it was started under.
@@ -277,6 +306,25 @@ class LibraryLocalRagSearchService:
         self._route_read: tuple[int, asyncio.Future[_ProfileRoute]] | None = None
         #: The generation whose failed route read was last warned about.
         self._route_read_warned: int | None = None
+
+    @classmethod
+    def from_app(cls, app: Any) -> LibraryLocalRagSearchService:
+        """The service over an app-like object (tests, harnesses, QA probes).
+
+        Each getter reads its member when called, with None for a missing one,
+        as the service read the app before it took callables.
+        """
+        return cls(
+            notes_user_id_getter=lambda: getattr(app, "notes_user_id", None),
+            notes_scope_service_getter=lambda: getattr(app, "notes_scope_service", None),
+            media_reading_scope_service_getter=lambda: getattr(
+                app, "media_reading_scope_service", None
+            ),
+            chachanotes_db_getter=lambda: getattr(app, "chachanotes_db", None),
+            prompt_scope_service_getter=lambda: getattr(app, "prompt_scope_service", None),
+            rag_cache_getter=partial(current_app_rag_service, app),
+            rag_cache_setter=partial(cache_app_rag_service, app),
+        )
 
     async def prewarm(self) -> bool:
         """Build the shared RAG runtime now, ahead of a time-boxed search.
@@ -330,7 +378,7 @@ class LibraryLocalRagSearchService:
             the runtime as before, so an unreadable profile never turns into
             a guessed keyword search.
         """
-        if current_app_rag_service(self._app) is not None:
+        if self._rag_cache_getter() is not None:
             return None
         try:
             for _attempt in range(_ROUTE_READ_ATTEMPTS):
@@ -585,7 +633,7 @@ class LibraryLocalRagSearchService:
         scope: Optional[EffectiveScope] = None,
     ) -> Any:
         """Fan out a keyword search over the notes/media/conversations/prompts seams."""
-        user_id = getattr(self._app, "notes_user_id", None) or "default_user"
+        user_id = self._notes_user_id_getter() or "default_user"
         is_scoped = scope is not None and scope.state == "scoped"
         note_allowlist = note_id_params(scope) if scope is not None else None
         media_allowlist = media_id_params(scope) if scope is not None else None
@@ -820,7 +868,7 @@ class LibraryLocalRagSearchService:
         id_allowlist: Optional[Sequence[str]] = None,
     ) -> tuple[SeamState, list[dict[str, Any]]]:
         """Search the notes seam. Returns (state, rows)."""
-        service = getattr(self._app, "notes_scope_service", None)
+        service = self._notes_scope_service_getter()
         if service is None:
             return SeamState.UNAVAILABLE, []
         # Forward the allowlist only when provided so an unscoped call
@@ -867,7 +915,7 @@ class LibraryLocalRagSearchService:
         id_allowlist: Optional[Sequence[str]] = None,
     ) -> tuple[SeamState, list[dict[str, Any]]]:
         """Search the media seam. Returns (state, rows)."""
-        service = getattr(self._app, "media_reading_scope_service", None)
+        service = self._media_reading_scope_service_getter()
         if service is None:
             return SeamState.UNAVAILABLE, []
         # Forward the allowlist only when provided so an unscoped call
@@ -904,7 +952,7 @@ class LibraryLocalRagSearchService:
         top_k: int,
     ) -> tuple[SeamState, list[dict[str, Any]]]:
         """Search the conversations seam. Returns (state, rows)."""
-        db = getattr(self._app, "chachanotes_db", None)
+        db = self._chachanotes_db_getter()
         if db is None:
             return SeamState.UNAVAILABLE, []
 
@@ -953,7 +1001,7 @@ class LibraryLocalRagSearchService:
         top_k: int,
     ) -> tuple[SeamState, list[dict[str, Any]]]:
         """Search the prompts seam. Returns (state, rows)."""
-        service = getattr(self._app, "prompt_scope_service", None)
+        service = self._prompt_scope_service_getter()
         if service is None:
             return SeamState.UNAVAILABLE, []
 
@@ -1251,7 +1299,7 @@ class LibraryLocalRagSearchService:
             The RAG runtime, or None when it is unavailable (missing deps or
             failed construction) -- the caller renders the recovery state.
         """
-        cached = current_app_rag_service(self._app)
+        cached = self._rag_cache_getter()
         if cached is not None:
             return cached
         if not embeddings_rag_deps_installed():
@@ -1269,7 +1317,7 @@ class LibraryLocalRagSearchService:
         # Cache on the app so every RAG surface (chat sidebar readiness,
         # repeat Library queries) sees the initialized runtime, stamped so a
         # later profile switch invalidates it.
-        cache_app_rag_service(self._app, service, generation)
+        self._rag_cache_setter(service, generation)
         return service
 
     def _shared_runtime_build(self) -> asyncio.Future[tuple[Any, Any]]:
@@ -1340,18 +1388,10 @@ class LibraryLocalRagSearchService:
         }
         if not candidates:
             return rows, ()
-        app = self._app
-        try:
-            service = app.notes_scope_service
-        except AttributeError:
-            service = None
-        lookup = getattr(service, "live_local_note_ids", None)
+        lookup = getattr(self._notes_scope_service_getter(), "live_local_note_ids", None)
         if not callable(lookup):
             return rows, ()
-        try:
-            user_id = app.notes_user_id or "default_user"
-        except AttributeError:
-            user_id = "default_user"
+        user_id = self._notes_user_id_getter() or "default_user"
         route_notes: tuple[str, ...] = ()
         try:
             live = set(await lookup(sorted(candidates), user_id=user_id))

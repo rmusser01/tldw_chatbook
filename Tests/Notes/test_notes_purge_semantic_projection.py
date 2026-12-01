@@ -133,7 +133,7 @@ async def test_semantic_search_drops_hits_for_notes_that_are_gone(
         ]
     )
     app = SimpleNamespace(notes_scope_service=profile.service, notes_user_id=USER)
-    search = LibraryLocalRagSearchService(app)
+    search = LibraryLocalRagSearchService.from_app(app)
     run = search._search_semantic if arm == "semantic" else search._search_hybrid
 
     rows = _rows(

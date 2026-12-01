@@ -94,7 +94,7 @@ def _service_with_one_note() -> tuple[LibraryLocalRagSearchService, FakeNotesSco
     notes = FakeNotesScopeService(
         rows=[{"id": "note-1", "title": "Lighthouse", "content": "Fresnel lens."}]
     )
-    return LibraryLocalRagSearchService(SimpleNamespace(notes_scope_service=notes)), notes
+    return LibraryLocalRagSearchService.from_app(SimpleNamespace(notes_scope_service=notes)), notes
 
 
 def _route_notes(result) -> tuple[str, ...]:
@@ -501,7 +501,7 @@ class Notes:
 
 
 async def main():
-    service = LibraryLocalRagSearchService(SimpleNamespace(notes_scope_service=Notes()))
+    service = LibraryLocalRagSearchService.from_app(SimpleNamespace(notes_scope_service=Notes()))
     built = await service.prewarm()
     result = await service.search("Fresnel lens", ("notes",), "rag", top_k=5)
     return built, result
