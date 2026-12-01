@@ -55,16 +55,8 @@ class KanbanToolService:
     (args dict -> text); the store's dict rows are serialized here once.
     """
 
-    def __init__(
-        self,
-        service_factory: Callable[[], LocalKanbanService],
-        *,
-        read_only: bool = False,
-    ) -> None:
+    def __init__(self, service_factory: Callable[[], LocalKanbanService]) -> None:
         self._service_factory = service_factory
-        #: A temporary chat must not change the durable store. The mutating
-        #: tools are not offered to it, and these handlers refuse as well.
-        self.read_only = read_only
 
     def _service(self) -> LocalKanbanService:
         service = self._service_factory()
@@ -72,11 +64,6 @@ class KanbanToolService:
             raise RuntimeError("Local Kanban service is unavailable")
         return service
 
-    def _require_writable(self) -> None:
-        if self.read_only:
-            raise RuntimeError(
-                "Kanban is read-only in a temporary chat; save the chat first"
-            )
 
     @staticmethod
     def _text(payload: Any) -> str:
@@ -121,7 +108,6 @@ class KanbanToolService:
         return self._text(_run_sync(self._service().get_card(card_id)))
 
     def move_card(self, args: Mapping[str, Any]) -> str:
-        self._require_writable()
         card_id = _require_positive_int(args, "card_id")
         target_list_id = _require_positive_int(args, "target_list_id")
         payload: dict[str, Any] = {"target_list_id": target_list_id}
@@ -133,7 +119,6 @@ class KanbanToolService:
         return self._text(_run_sync(self._service().move_card(card_id, payload)))
 
     def update_card(self, args: Mapping[str, Any]) -> str:
-        self._require_writable()
         card_id = _require_positive_int(args, "card_id")
         payload = {field: args[field] for field in ("title", "description", "priority", "metadata") if args.get(field) is not None}
         if not payload:
@@ -148,7 +133,6 @@ class KanbanToolService:
         )
 
     def add_comment(self, args: Mapping[str, Any]) -> str:
-        self._require_writable()
         card_id = _require_positive_int(args, "card_id")
         content = args.get("content")
         if not isinstance(content, str) or not content.strip():

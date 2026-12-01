@@ -44,9 +44,9 @@ Reason: Wires LocalKanbanService into the existing LocalToolProvider / ToolCatal
 
 1. Add a thin, lazy sync adapter over `LocalKanbanService`, keeping `LocalKanbanService` and `tldw_api` off the boot path (ADR-097) and `tldw_chatbook_kanban.db` uncreated until a Kanban tool is called (ADR-237).
 2. Register the six specs behind `[tools] kanban_tools_enabled` (default off), reads then mutating, with the mutating three tagged `mutates`.
-3. Wire a lazy service into the Console's `LocalToolProvider` composition; temporary chats get the three read tools only.
+3. Wire a lazy service into the Console's `LocalToolProvider` composition.
 4. Register the gate in the Settings ▸ Tools & MCP gate surface and the default config template.
-5. Add targeted unit and integration tests: gate, round-trip, approval, store policy denial, per-run call cap, `read_only`.
+5. Add targeted unit and integration tests: gate, round-trip, approval, store policy denial, per-run call cap, and the registry's refusal in a temporary chat.
 
 ## Implementation Notes
 
@@ -54,10 +54,10 @@ Reason: Wires LocalKanbanService into the existing LocalToolProvider / ToolCatal
 - **Decisions.**
   - Handlers return JSON text, the contract `LocalToolSpec` documents. The first version returned dicts and worked only when the service was called directly; it failed through the real registry.
   - Local tools have no read exemption: under `ask`, a read asks too. That is the documented model for every local tool and is pinned by a test rather than changed.
-  - A temporary chat is read-only for Kanban twice over: the mutating tools are not advertised, and the handlers refuse if reached directly. Other local tools are unchanged for temporary chats; this task did not widen the rule to them.
+  - A temporary chat gets no Kanban tool, reads included, and this task adds nothing to make that so. `Chat/console_ephemeral.py::tool_blocked_reason` already refuses every local tool in a temporary session because the `local` source is not audited, at the registry's dispatch point. A first version of this task added a Kanban-only read-only mode (not advertising the mutating tools, refusing them in the handlers) on the mistaken belief that other local tools still ran in a temporary chat; a probe of a registry built as the bridge builds one showed all six refused, so that mode was removed as redundant and its claim corrected here. The owner's ruling (2026-12-01) is that temporary chats are read-only for every durable-store tool; whether local reads should be audited and allowed, and durable-store writers named, is a separate decision because it loosens that fail-closed default.
   - The gate is reachable only with Full agent tools on, like the character tools, and its Settings copy says so.
   - `local_tool_provider.py` is pinned by the module size ratchet. Its row was raised by the change's own lines (5,558 to 5,576) with a dated comment, per the owner rule recorded on that row.
-- **Tests.** `Tests/Agents/test_kanban_local_tools.py` (17) covers the gate, lazy construction, spec contract, `read_only`, a round-trip against a real store, argument validation, the in-event-loop path, approval refusal and approval, the `ask` model for reads, store policy denial, and the per-run cap through a real `ToolCatalogRegistry`. Gate-list, off-count and layout pins that enumerate every gate were updated to name the new gate.
+- **Tests.** `Tests/Agents/test_kanban_local_tools.py` (17) covers the gate, lazy construction, spec contract, the registry's temporary-chat refusal of all six tools (with a saved-chat control), a round-trip against a real store, argument validation, the in-event-loop path, approval refusal and approval, the `ask` model for reads, store policy denial, and the per-run cap through a real `ToolCatalogRegistry`. Gate-list, off-count and layout pins that enumerate every gate were updated to name the new gate.
 - **Modified or added files.**
   - Added: `tldw_chatbook/Agents/kanban_tool_specs.py`, `tldw_chatbook/Tools/kanban_tool_service.py`, `Tests/Agents/test_kanban_local_tools.py`.
   - Modified: `tldw_chatbook/Agents/local_tool_provider.py`, `tldw_chatbook/Agents/builtin_tool_gate.py`, `tldw_chatbook/Chat/console_provider_composition.py`, `tldw_chatbook/Config_Files/default_config.toml`, `Docs/Architecture/tool-catalog.md`, `Docs/User_Guide/console/agent-runs-and-tools.md`, and the pin tests `Tests/Agents/test_builtin_tool_gate.py`, `Tests/UI/test_mcp_workbench.py`, `Tests/UI/test_mcp_servers_mode.py`, `Tests/test_config_load_settings_table_guard.py`, `Tests/Architecture/test_module_size_ratchet.py`.

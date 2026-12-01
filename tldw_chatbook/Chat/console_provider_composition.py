@@ -687,8 +687,8 @@ def _kanban_wiring(
     """The ``kanban_service`` kwarg for ``LocalToolProvider`` (TASK-43781).
 
     Empty without a session or an app, like the character wiring. A temporary
-    chat gets the read tools only: it is never written to storage, so it must
-    not leave changes in the durable Kanban store either.
+    chat needs no case here: its registry refuses every local tool, reads
+    included (``Chat/console_ephemeral.py::tool_blocked_reason``).
     """
     if session_id is None or getattr(controller, "app", None) is None:
         return {}
@@ -702,14 +702,7 @@ def _kanban_wiring(
 
     from tldw_chatbook.Tools.kanban_tool_service import KanbanToolService
 
-    session = next(
-        (item for item in controller.store.sessions() if item.id == session_id), None
-    )
-    return {
-        "kanban_service": KanbanToolService(
-            _service, read_only=bool(session is not None and session.ephemeral)
-        )
-    }
+    return {"kanban_service": KanbanToolService(_service)}
 
 
 def _compose_virtual_cli_provider(

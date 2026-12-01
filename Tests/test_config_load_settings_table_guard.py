@@ -741,8 +741,9 @@ def test_propagation_follows_imports_not_names():
 # this base, over dev's schema version 3, engine-preset placeholder and
 # TASK-42482 opt-in line, from the test's failure output.
 # 2026-12-01, TASK-43781: re-measured from the test's failure output after
-# adding the commented `[tools] kanban_tools_enabled` opt-in line.
-_TEMPLATE_SHA256 = "e807ab8ef88e7104a963e6ef0179bf843f9513b900674f55c1f096b2c8d7596a"
+# adding the commented `[tools] kanban_tools_enabled` opt-in line, and again
+# after correcting that line's temporary-chat clause.
+_TEMPLATE_SHA256 = "208afbeebe43033c72d3a790ae06709d6e16b8530345feadb307efec6ba2166c"
 _TEMPLATE_RELATIVE = "tldw_chatbook/Config_Files/default_config.toml"
 
 

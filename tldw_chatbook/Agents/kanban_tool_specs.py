@@ -21,7 +21,7 @@ from .local_tool_provider import (
 KANBAN_TOOLS_GATE_KEY = "kanban_tools_enabled"
 KANBAN_TOOLS_DEFAULT_ENABLED = False
 
-#: Read tools first, then mutating ones: ``read_only`` slices on this count.
+#: Read tools first, then mutating ones; tests split on this count.
 KANBAN_TOOL_NAMES: tuple[str, ...] = (
     "kanban_list_boards",
     "kanban_list_cards",
@@ -36,19 +36,11 @@ KANBAN_READ_TOOL_COUNT = 3
 _WORKTREE_EFFECT = "none"
 
 
-def kanban_specs(
-    kanban_service: KanbanToolService, *, read_only: bool = False
-) -> list[LocalToolSpec]:
+def kanban_specs(kanban_service: KanbanToolService) -> list[LocalToolSpec]:
     """The six Console-only local Kanban specs, three reads then three writes.
 
-    The mutating tools are omitted whenever either side says read-only:
-    the ``read_only`` argument, or the service's own flag (which the
-    Console wiring sets for a temporary chat, whose changes must not
-    reach the durable store).
-
-    Args:
-        kanban_service: Sync facade over ``LocalKanbanService``.
-        read_only: Also omit the three mutating tools.
+    Temporary chats need no variant here: the run's registry refuses every
+    local tool in one (``Chat/console_ephemeral.py::tool_blocked_reason``).
     """
     console_only = LocalToolExposure.CONSOLE_ONLY
     reads = [
@@ -106,8 +98,6 @@ def kanban_specs(
             tags=(),
         ),
     ]
-    if read_only or kanban_service.read_only:
-        return reads
     mutating = dict(
         exposure=console_only,
         approval_effects=(LocalApprovalEffect.MUTATES_LOCAL,),

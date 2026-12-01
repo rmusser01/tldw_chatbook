@@ -2562,8 +2562,8 @@ read your local Kanban board and work on its cards:
   add a comment.
 
 Every change asks for your approval first, the same as any other local tool,
-and the board refreshes to show it. Temporary chats get the three read tools
-only, because nothing they change is saved.
+and the board refreshes to show it. They are not available in a temporary
+chat: a temporary chat refuses every local tool, reads included.
 
 **Turning them on.** Set `kanban_tools_enabled = true` under `[tools]`, or use
 Settings ▸ Tools & MCP: Servers ▸ built-in source ▸ Tool gates ▸ **Kanban

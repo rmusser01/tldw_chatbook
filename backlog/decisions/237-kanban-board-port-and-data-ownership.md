@@ -103,7 +103,8 @@ result.
   `[tools] kanban_tools_enabled` (default off). They use the same `local:__local__`
   permission model as every other local tool, so the board's "honest empty start" is
   unchanged: a card still exists only because a user or an approved agent call put it
-  there. Temporary chats get the three read tools only.
+  there. Temporary chats get none of them: the registry refuses every local
+  tool in a temporary session (`Chat/console_ephemeral.py`), reads included.
 - **Keyboard.** One key added to the board's map: `e` edits the selected card (title,
   description, priority, assigned persona, workspace). `n` stays title-only so quick
   capture stays quick.

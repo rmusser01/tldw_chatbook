@@ -14,7 +14,6 @@ from tldw_chatbook.Agents.kanban_tool_specs import (
     KANBAN_READ_TOOL_COUNT,
     KANBAN_TOOL_NAMES,
     KANBAN_TOOLS_GATE_KEY,
-    kanban_specs,
 )
 from tldw_chatbook.Agents.local_tool_provider import LocalToolExposure
 from tldw_chatbook.Agents.run_tool_policy import (
@@ -107,14 +106,46 @@ def test_specs_follow_the_console_only_and_mutates_contract(tmp_path: Path, gate
         assert provider.hub_tool_for(name).tags == ("mutates",)
 
 
-def test_read_only_omits_the_mutating_tools_and_the_service_refuses_them(tmp_path: Path, gate: None) -> None:
-    service, ids = _store(tmp_path)
-    ro = KanbanToolService(lambda: service, read_only=True)
-    assert [s.name for s in kanban_specs(ro)] == list(READS)
-    names = {e.name for e in make_provider(root=tmp_path, kanban_service=ro).list_catalog()}
-    assert set(READS) <= names and not (set(WRITES) & names)
-    with pytest.raises(RuntimeError, match="read-only"):
-        ro.move_card({"card_id": ids["card"], "target_list_id": ids["doing"]})
+def test_a_temporary_chat_refuses_every_kanban_tool_at_the_registry(
+    tmp_path: Path, gate: None
+) -> None:
+    """A temporary chat gets no Kanban tool, reads included.
+
+    ``Chat/console_ephemeral.py`` refuses every local tool in a temporary
+    session, because the ``local`` source is not one it audits. This pins that
+    the Kanban tools are no exception and that the refusal comes before the
+    store is touched, with a saved-chat control that does reach it.
+    """
+    reached: list[str] = []
+
+    class _Never:
+        def __getattr__(self, name: str) -> Any:
+            reached.append(name)
+            raise RuntimeError(f"store reached: {name}")
+
+    provider = make_provider(
+        root=tmp_path, state=ALLOW, kanban_service=KanbanToolService(lambda: _Never())
+    )
+    args = {
+        "kanban_list_boards": {},
+        "kanban_list_cards": {"board_id": 1},
+        "kanban_get_card": {"card_id": 1},
+        "kanban_move_card": {"card_id": 1, "target_list_id": 1},
+        "kanban_update_card": {"card_id": 1, "title": "x"},
+        "kanban_add_comment": {"card_id": 1, "content": "x"},
+    }
+    temporary = ToolCatalogRegistry(ephemeral=True)
+    temporary.register_provider(provider)
+    for name in KANBAN_TOOL_NAMES:
+        result = temporary.invoke_by_name(name, args[name])
+        assert result.ok is False and result.outcome == "blocked", (name, result.error)
+        assert "not available in a temporary chat" in result.error
+    assert reached == []
+
+    saved = ToolCatalogRegistry(ephemeral=False)
+    saved.register_provider(provider)
+    control = saved.invoke_by_name("kanban_list_boards", {})
+    assert control.ok is False and "store reached: list_boards" in control.error
 
 
 def test_round_trip_against_a_real_store(tmp_path: Path, gate: None) -> None:
