@@ -97,6 +97,7 @@ from tldw_chatbook.UI.Persona_Modules.roleplay_list_window_state import (
 from tldw_chatbook.UI.Persona_Modules.roleplay_list_window_state import (
     window_wants_more as window_wants_more,
 )
+from tldw_chatbook.UI.Navigation.shortcut_context import ShortcutAction, ShortcutContext
 from tldw_chatbook.UI.Workbench.workbench_state import WorkbenchHeaderState
 from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
@@ -807,11 +808,14 @@ class FocusFacts:
         role: ``text`` (Input, TextArea), ``form`` (Select, Switch, Checkbox,
             RadioSet), ``button``, ``list`` (OptionList, ListView, DataTable),
             ``other``, or ``none`` when nothing is focused.
+        label: A button's label as plain text (the footer's Enter chip names
+            it); ``""`` for every other control.
     """
 
     widget_id: str | None
     ancestor_ids: tuple[str, ...] = ()
     role: Literal["none", "list", "text", "form", "button", "other"] = "none"
+    label: str = ""
 
 
 @dataclass(frozen=True)
@@ -834,6 +838,8 @@ class KeyState:
 
     Attributes:
         mode: The active kind's mode (``characters``, ``lore``, ...).
+        cursor_name: The name of the list's cursor row, or ``None`` when the
+            list has no row (Enter, ``m`` and ``space`` then do nothing).
         cursor_marked: The list's cursor row is marked (``m`` unmarks it).
         editing: The editor view open (``character``, ``persona``) or ``""``.
         editor_dirty: Cancelling now asks first (the unsaved guard).
@@ -845,6 +851,7 @@ class KeyState:
     """
 
     mode: str = "characters"
+    cursor_name: str | None = None
     cursor_marked: bool = False
     editing: Literal["", "character", "persona"] = ""
     editor_dirty: bool = False
@@ -855,14 +862,20 @@ class KeyState:
     marked: int = 0
 
     @property
+    def has_cursor(self) -> bool:
+        """The list has a cursor row for Enter and ``m`` to act on."""
+        return self.cursor_name is not None
+
+    @property
     def sortable(self) -> bool:
         """The kind's toolbar shows Sort, so ``s`` cycles it."""
         return "sort" in toolbar_controls(self.mode)
 
     @property
     def toggleable(self) -> bool:
-        """The kind's rows are books, so ``space`` turns one on or off."""
-        return KIND_FOR_MODE.get(self.mode) in ("lore", "dictionary")
+        """The cursor row is a book, so ``space`` turns it on or off."""
+        book = KIND_FOR_MODE.get(self.mode) in ("lore", "dictionary")
+        return self.has_cursor and book
 
 
 @dataclass(frozen=True)
@@ -892,6 +905,10 @@ class KeyRow:
         owner: ``screen`` (a PersonasScreen binding, gated by its
             check_action) or ``list`` (bound on the items list itself).
         actions: The binding actions that carry it.
+        footer: Its place in the footer line (spec 4.8 item 2: ``verb``,
+            ``kind``, ``list``, then ``pane``), or ``""`` for F1 only.
+        after_esc: How a text field's ``after esc:`` chip names it where
+            Escape lands on a control that arms it; ``""`` leaves it out.
     """
 
     key: str
@@ -903,6 +920,8 @@ class KeyRow:
     group: Literal["now", "find"] = "now"
     owner: Literal["screen", "list"] = "screen"
     actions: tuple[str, ...] = ()
+    footer: Literal["", "verb", "kind", "list", "pane"] = ""
+    after_esc: str = ""
 
 
 _ANYWHERE: frozenset[FocusContext] = frozenset(FOCUS_CONTEXTS)
@@ -923,8 +942,20 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         _KIND_CONTEXTS,
         group="find",
         actions=("personas_mode", "personas_mode_cycle"),
+        footer="kind",
+        after_esc="c/p/d/l",
     ),
-    KeyRow("m", ("m",), "m", "mark", _LIST, owner="list", actions=("toggle_mark",)),
+    KeyRow(
+        "m",
+        ("m",),
+        "m",
+        "mark",
+        _LIST,
+        available="has_cursor",
+        owner="list",
+        actions=("toggle_mark",),
+        footer="list",
+    ),
     KeyRow(
         "s",
         ("s",),
@@ -934,6 +965,7 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         available="sortable",
         owner="list",
         actions=("cycle_sort",),
+        footer="list",
     ),
     KeyRow(
         "space",
@@ -944,6 +976,7 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         available="toggleable",
         owner="list",
         actions=("toggle_highlighted",),
+        footer="verb",
     ),
     KeyRow(
         "ctrl+f",
@@ -971,6 +1004,7 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         _ANYWHERE,
         group="find",
         actions=("focus_next_workbench_pane", "focus_previous_workbench_pane"),
+        footer="pane",
     ),
     KeyRow(
         "tab",
@@ -1167,7 +1201,142 @@ def marks_cleared_toast(count: int) -> str:
     return f"{plural(count, 'mark')} cleared"
 
 
+# ---- Keyboard: the footer (frame slice B3, spec 4.8; R23, R35) ----
+
+#: The footer context's owner on the shared footer widget.
+FOOTER_SOURCE = "personas"
+#: The editor views Ctrl+S saves from (owner decision O1).
+EDITOR_VIEW_IDS: frozenset[str] = frozenset(EDITOR_CANCEL_IDS)
+#: Enter's verb where a control's own label does not say what Enter does.
+ENTER_LABELS: dict[str, str] = {
+    "personas-library-sort": "change sort",
+    "personas-library-tag": "filter by tag",
+    "personas-library-rail-collapse": "hide pane",
+    "personas-inspector-rail-collapse": "hide pane",
+    "personas-library-rail-open": "show pane",
+    "personas-inspector-rail-open": "show pane",
+    "personas-preview-input": "send",
+}
+#: The no-match block's ``Also in:`` targets switch the kind with the query.
+ALSO_IN_ID_PREFIX = "personas-library-also-in-"
+#: Button labels are app copy; the cut only keeps a long one from taking the line.
+ENTER_LABEL_MAX_CELLS = 24
+_LABEL_EDGE_SYMBOLS = " +<>‹›«»▸◂▴▾·|"
+_TYPING_CONTEXTS: frozenset[FocusContext] = frozenset({"LIST_TEXT", "WORK_TEXT"})
+#: Where rung 3 lands, as the context a text field's ``after esc:`` chip
+#: reads. A body's landing is found only at run time, so it gets no chip.
+_FIELD_EXIT_CONTEXTS: dict[str, FocusContext] = {
+    ARRIVAL_FOCUS_ID: "LIST",
+    CONVERSATIONS_LIST_ID: "WLIST",
+}
+
+
+def _button_verb(label: str) -> str:
+    """A button's label as Enter's verb: one line, a trailing aside and edge
+    symbols dropped, the first letter lowered (``▸ Try a test chat (nothing
+    saved)`` -> ``try a test chat``)."""
+    words = _one_line(label).split(" (")[0].strip(_LABEL_EDGE_SYMBOLS)
+    if not any(character.isalpha() for character in words):
+        return ""
+    if len(words) < 2 or not words[1].isupper():
+        words = words[0].lower() + words[1:]
+    return ellipsize_cells(words, ENTER_LABEL_MAX_CELLS)
+
+
+def _enter_label(ctx: FocusContext, focus: FocusFacts, state: KeyState) -> str:
+    """What Enter does on the focused control, or ``""`` where the footer
+    names nothing (spec 4.7; the first chip, RP-035)."""
+    if ctx == "LIST":
+        return "open" if state.has_cursor else ""
+    if ctx == "LIST_TEXT":
+        return "go to list"
+    widget_id = focus.widget_id or ""
+    if widget_id in MODE_CHIP_IDS:
+        return "" if widget_id == f"personas-mode-{state.mode}" else "switch kind"
+    if widget_id in ENTER_LABELS:
+        return ENTER_LABELS[widget_id]
+    if widget_id.startswith(ALSO_IN_ID_PREFIX):
+        return "switch kind"
+    return _button_verb(focus.label) if focus.role == "button" else ""
+
+
+def _row_chip(row: KeyRow, state: KeyState) -> ShortcutAction | None:
+    hint = _hint(row, state)
+    return ShortcutAction(hint.key, hint.label) if hint.available else None
+
+
+def _after_esc_chip(rung: EscapeRung | None, state: KeyState) -> ShortcutAction | None:
+    """The keys armed where rung 3 lands, named before the user leaves the
+    field (spec 4.8 item 3); none when Escape keeps focus in the field."""
+    if rung is None or rung.number != 3:
+        return None
+    landing = _FIELD_EXIT_CONTEXTS.get(rung.target_id or "")
+    if landing is None:
+        return None
+    names = [
+        row.after_esc
+        for row in KEY_TABLE
+        if row.after_esc and key_armed(row.key, landing, state)
+    ]
+    return ShortcutAction("", f"after esc: {' '.join(names)}") if names else None
+
+
+def footer_context(
+    ctx: FocusContext, focus: FocusFacts, state: KeyState
+) -> ShortcutContext:
+    """The footer for where focus is (spec 4.8; I3, I4).
+
+    Built from the key table, the Escape rung and Enter's verb, so it names
+    only keys that act here, Escape by the rung that will run. The order is
+    spec 4.8 item 2's: a state chip, a chip that resolves it, Enter, Escape,
+    the context's own verbs, the kind keys, the list verbs, F6. While typing
+    only non-printable keys show (item 3); with rows marked the marks line
+    (L4) leads with what clears them. ``ctrl+s save`` shows while an editor
+    holds focus (O1).
+
+    Args:
+        ctx: The focus context.
+        focus: The focused widget as plain values.
+        state: What the keys read besides focus.
+
+    Returns:
+        The context for ``AppFooterStatus.set_shortcut_context``; every
+        action in it is available.
+    """
+    rung = escape_rung(ctx, focus, state)
+    esc = ShortcutAction("esc", rung.label) if rung is not None and rung.label else None
+    enter = _enter_label(ctx, focus, state)
+    enter_chip = ShortcutAction("enter", enter) if enter else None
+    in_editor = not EDITOR_VIEW_IDS.isdisjoint(focus.ancestor_ids)
+    save = ShortcutAction("ctrl+s", "save") if state.editing and in_editor else None
+    slots: dict[str, list[ShortcutAction]] = {
+        slot: [] for slot in ("verb", "kind", "list", "pane")
+    }
+    for row in KEY_TABLE:
+        chip = _row_chip(row, state) if ctx in row.contexts else None
+        if row.footer and chip is not None:
+            slots[row.footer].append(chip)
+    chips: list[ShortcutAction | None]
+    if ctx == "NONE":
+        chips = [esc, *slots["pane"]]
+    elif ctx in _TYPING_CONTEXTS:
+        typing = ShortcutAction("", "typing in field")
+        after = _after_esc_chip(rung, state)
+        chips = [typing, enter_chip, esc, save, after, *slots["pane"]]
+    elif ctx == "LIST" and state.marked:
+        marked = ShortcutAction("", f"{state.marked} marked")
+        mark = _row_chip(_ROWS["m"], state)
+        chips = [marked, mark, esc, enter_chip, *slots["kind"], *slots["pane"]]
+    else:
+        chips = [save, enter_chip, esc, *slots["verb"], *slots["kind"]]
+        chips += [*slots["list"], *slots["pane"]]
+    return ShortcutContext(
+        FOOTER_SOURCE, tuple(chip for chip in chips if chip is not None)
+    )
+
+
 __all__ = [
+    "ALSO_IN_ID_PREFIX",
     "ALSO_IN_LABEL",
     "ALSO_IN_ORDER",
     "ARRIVAL_FOCUS_ID",
@@ -1177,9 +1346,13 @@ __all__ = [
     "CONVERSATIONS_SEARCH_ID",
     "DELETE_MODAL_MAX_NAMES",
     "EDITOR_CANCEL_IDS",
+    "EDITOR_VIEW_IDS",
+    "ENTER_LABELS",
+    "ENTER_LABEL_MAX_CELLS",
     "ENTRIES_IDS",
     "FIELD_BODY_IDS",
     "FOCUS_CONTEXTS",
+    "FOOTER_SOURCE",
     "HEADER_PADDING_CELLS",
     "HEADER_TITLE",
     "INSPECTOR_PANE_ID",
@@ -1253,6 +1426,8 @@ __all__ = [
     "RoleplayHeaderInputs",
     "RoleplayHeaderView",
     "Sequence",
+    "ShortcutAction",
+    "ShortcutContext",
     "ToolbarFit",
     "WindowIntent",
     "WorkbenchHeaderState",
@@ -1272,6 +1447,7 @@ __all__ = [
     "fit_header_item",
     "fit_items_toolbar",
     "focus_context",
+    "footer_context",
     "get_args",
     "gutter_mark_columns",
     "header_item",
