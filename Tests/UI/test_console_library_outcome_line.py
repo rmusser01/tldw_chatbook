@@ -491,3 +491,59 @@ async def test_a_stop_while_the_retry_record_is_written_keeps_line_and_record_eq
     assert shown == [lines[saved]], (saved, after)
     # The record is written once the request has gone out.
     assert (posts, saved) == (2, "zero_matches")
+
+
+@pytest.mark.asyncio
+async def test_a_retry_anyway_that_ends_on_an_error_waits_for_its_record(
+    tmp_path, monkeypatch
+):
+    """TASK-33621.83 review A2-m1: the Retry's request goes out (the record
+    write starts), then its in-place retry's dispatch is unknown, so the Retry
+    leaves through its error exit. It did not wait for the write there: with a
+    slow write the card came back over the first send's line while the
+    database already held the Retry's. Every exit now waits for the write, and
+    no write is left pending."""
+    import time
+
+    from Tests.UI.test_console_blocked_send_recovery import _mounted_console
+    from Tests.UI.test_console_provider_error_copy import (
+        answer_http,
+        real_provider_adapter,
+    )
+    from Tests.UI.test_console_trace_recovery_after_provider_error import (
+        fail_the_retry_reservation,
+        search_automatically,
+        unknown_delivery,
+        visible_text,
+    )
+    from tldw_chatbook.Chat import console_library_preparation as preparation
+
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        posts: list[str] = []
+        real_provider_adapter(h, monkeypatch)
+        answer_http(monkeypatch, [429], posts)
+        search_automatically(h, "FIRST-EVIDENCE", None)
+        fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown", nth=(2, 4))
+        replace = preparation.RetryLibraryRecord._replace
+
+        def slow(self):
+            time.sleep(1.5)
+            replace(self)
+
+        monkeypatch.setattr(preparation.RetryLibraryRecord, "_replace", slow)
+        await unknown_delivery(h)
+        assert ONE_SOURCE_LINE in visible_text(h)
+
+        result = await h.controller.retry_dispatch_recovery(h.session.id)
+
+        # Returned through the error exit, the card back for the unknown call.
+        assert not result.accepted and len(posts) == 2
+        assert h.store.dispatch_recovery_for_presentation(h.session.id) is not None
+        assert _outcomes(h) == ["zero_matches"]
+        assert not preparation._PENDING_RECORDS
+        await h.console._sync_native_console_chat_ui()
+        await h.pilot.pause(0.5)
+        await h.console._sync_native_console_chat_ui()
+        await h.pilot.pause(0.5)
+        assert ZERO_LINE in visible_text(h) and ONE_SOURCE_LINE not in visible_text(h)
+    assert not preparation._PENDING_RECORDS

@@ -408,7 +408,9 @@ _BUDGETS: dict[str, int] = {
     # written when the gateway reports the Retry's request dispatched (its run
     # signals and the chained report), and the Retry waits for that write.
     # 28,942 + 7 = 28,949, exact measurement.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28949,
+    # 2026-12-01, review A2-m1 (same rule): +2. Every exit of the Retry waits
+    # for its record write, before its card comes back. 28,951, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28951,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
