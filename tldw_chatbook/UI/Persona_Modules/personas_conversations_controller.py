@@ -1202,6 +1202,10 @@ class PersonasConversationsController:
         finally:
             if self._resume_cancellation is cancellation:
                 self._resume_cancellation = None
+                # Escape's rung 2 ("esc cancel") ends with the opening phase.
+                refresh = getattr(self.screen, "_refresh_key_projection", None)
+                if callable(refresh):
+                    refresh()
             if self._resume_in_flight_attempts.get(target_id) is attempt:
                 self._resume_in_flight_attempts.pop(target_id, None)
         if result.kind is ConsoleActivationResultKind.OPENED:
