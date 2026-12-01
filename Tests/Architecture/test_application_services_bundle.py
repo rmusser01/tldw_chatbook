@@ -11,7 +11,9 @@ last reader migrates (ADR-250 section 4). Three things are pinned here:
 * the module imports only the standard library at module level (ADR-097).
 
 The shared profile-storage factory is tested here too (ADR-250 section 6,
-TASK-36947.7), with the Q2 census of ad hoc profile-database constructions.
+TASK-36947.7), with the Q2 census of ad hoc profile-database constructions. So
+is the MCP server's use of it: the per-user notes handles come from its opener,
+and shutdown closes every handle on the file (TASK-41045).
 
 Only literal names are scanned: dynamic names such as ``getattr(app, name)`` are
 out of reach by design (ADR-250 section 2).
@@ -27,7 +29,11 @@ import ast
 import asyncio
 import inspect
 import re
+import sqlite3
+import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -363,7 +369,6 @@ AD_HOC_PROFILE_DB_CONSTRUCTIONS = {
     "Chatbooks/chatbook_creator.py": 8,
     "Chatbooks/chatbook_importer.py": 9,
     "Local_Ingestion/local_file_ingestion.py": 1,
-    "Notes/Notes_Library.py": 1,
     "Prompt_Management/Prompts_Interop.py": 1,
     "RAG_Search/pipeline_functions_simple.py": 1,
     "Subscriptions/site_config_manager.py": 1,
@@ -595,6 +600,190 @@ def test_profile_storage_close_logs_failures_by_type_and_never_raises(
         logger.remove(sink)
     assert not _holds_connection(media)  # one failure does not stop the others
     assert any("database=Broken error=OSError" in m for m in messages), messages
+    assert not any("secret-path" in m for m in messages)
+
+
+def _mcp_server_with_real_notes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """The real ``_init_databases()`` over temp paths, real notes service included.
+
+    ``__new__`` skips ``__init__``, so this needs neither the ``mcp`` extra nor
+    any configuration.
+    """
+    import tldw_chatbook.config as config
+    from tldw_chatbook.MCP import server as mcp_server_module
+
+    monkeypatch.setattr(config, "get_chachanotes_db_path", lambda: tmp_path / "c.db")
+    monkeypatch.setattr(config, "get_media_db_path", lambda: tmp_path / "m.db")
+    monkeypatch.setattr(config, "load_console_library_migration_seed", lambda: None)
+    instance = mcp_server_module.TldwMCPServer.__new__(mcp_server_module.TldwMCPServer)
+    instance._init_databases()
+    return instance
+
+
+def _mcp_main_serving(monkeypatch: pytest.MonkeyPatch, instance, serve):
+    """The real ``main()``, with ``serve`` standing in for the stdio gateway."""
+    from tldw_chatbook.MCP import server as mcp_server_module
+
+    async def run(_transport: str) -> int:
+        await serve()
+        return 0
+
+    monkeypatch.setattr(instance, "run", run)
+    monkeypatch.setattr(mcp_server_module, "TldwMCPServer", lambda: instance)
+    return mcp_server_module.main()
+
+
+@pytest.mark.unit
+def test_per_user_notes_handles_open_through_the_factory_opener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-41045 AC#1: the MCP server's per-user notes handles come from the
+    shared opener, with the user id as client id."""
+    from tldw_chatbook import app_services
+
+    instance = _mcp_server_with_real_notes(monkeypatch, tmp_path)
+    opened: list[tuple[str, str]] = []
+    real_open = app_services.open_chachanotes_db
+
+    def recording_open(path, *, client_id, **kwargs):
+        opened.append((str(path), client_id))
+        return real_open(path, client_id=client_id, **kwargs)
+
+    monkeypatch.setattr(app_services, "open_chachanotes_db", recording_open)
+    try:
+        instance.notes_service.notes_db("mcp-user")
+    finally:
+        instance.notes_service.close_all_user_connections()
+        instance.storage.close()
+
+    assert opened == [(instance.chachanotes_db.db_path_str, "mcp-user")]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_mcp_main_shutdown_leaves_no_notes_handle_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-41045 AC#2/#3: the note tools open their per-user handle on an
+    ``asyncio.to_thread`` worker, out of reach of a calling-thread close.
+    The real ``main()`` shutdown must still close every handle on the file."""
+    instance = _mcp_server_with_real_notes(monkeypatch, tmp_path)
+    database = instance.chachanotes_db
+    handles: list[sqlite3.Connection] = []
+
+    async def serve() -> None:
+        # As the create_note tool does (MCP/server.py).
+        await asyncio.to_thread(
+            instance.notes_service.add_note,
+            user_id="mcp-user",
+            title="Shutdown",
+            content="a per-user handle",
+        )
+        handles.extend(database._connection_quiescence._connections.values())
+
+    assert await _mcp_main_serving(monkeypatch, instance, serve) == 0
+
+    assert len(handles) >= 2  # the server's own handle and the per-user one
+    assert database.registered_connection_count() == 0
+    for handle in handles:  # native proof, not only registry bookkeeping
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            _ = handle.in_transaction
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seconds", [0.5, 6.0], ids=["short", "past-the-quiesce"])
+async def test_mcp_main_shutdown_waits_for_a_note_write_in_flight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float
+) -> None:
+    """TASK-41045 AC#2: asyncio cannot cancel a worker thread, so a note write
+    still running when ``run()`` returns must not reopen a handle afterwards.
+
+    Six seconds outlasts the 5 s quiesce: a drain that gave up sooner would
+    refuse the write and lose the note.
+    """
+    instance = _mcp_server_with_real_notes(monkeypatch, tmp_path)
+    writes: list[asyncio.Future] = []
+
+    async def serve() -> None:
+        started = threading.Event()
+
+        def late_write():
+            started.set()
+            time.sleep(seconds)  # main() is past a close that does not wait by then
+            return instance.notes_service.add_note(
+                user_id="mcp-user", title="Late", content="in flight at shutdown"
+            )
+
+        writes.append(asyncio.get_running_loop().run_in_executor(None, late_write))
+        await asyncio.to_thread(started.wait)
+
+    assert await _mcp_main_serving(monkeypatch, instance, serve) == 0
+
+    assert await writes[0]  # the write itself is not lost
+    assert instance.chachanotes_db.registered_connection_count() == 0
+
+
+@pytest.mark.unit
+def test_mcp_main_shutdown_checkpoints_the_wal_beside_another_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-41045 AC#2: SQLite checkpoints on a close only when no other process
+    has the file open, as a running TUI has, so the shutdown must do it itself."""
+    instance = _mcp_server_with_real_notes(monkeypatch, tmp_path)
+    wal = tmp_path / "c.db-wal"
+
+    async def serve() -> None:
+        await asyncio.to_thread(
+            instance.notes_service.add_note,
+            user_id="mcp-user",
+            title="Checkpoint",
+            content="in the WAL until a checkpoint",
+        )
+        assert wal.stat().st_size > 0
+
+    # An idle connection, held until this process closes the pipe.
+    hold_open = (
+        "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]);"
+        "db.execute('SELECT COUNT(*) FROM notes').fetchall();"
+        "print('open', flush=True); sys.stdin.read(); db.close()"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-I", "-c", hold_open, str(tmp_path / "c.db")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as other_process:
+        assert other_process.stdout.readline() == "open\n"
+        assert asyncio.run(_mcp_main_serving(monkeypatch, instance, serve)) == 0
+        assert other_process.poll() is None  # it held the file to the end
+        assert wal.stat().st_size == 0
+
+
+@pytest.mark.unit
+def test_mcp_close_finishes_when_the_notes_file_does_not_quiesce(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-41045: a failed quiesce is logged by type, and this thread's handles
+    close all the same."""
+    from loguru import logger
+
+    instance = _mcp_server_with_real_notes(monkeypatch, tmp_path)
+
+    def refuse(**_kwargs):
+        raise TimeoutError("secret-path")
+
+    monkeypatch.setattr(instance.chachanotes_db, "quiesce_connections", refuse)
+    messages: list[str] = []
+    sink = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    try:
+        instance.close()
+    finally:
+        logger.remove(sink)
+
+    assert not _holds_connection(instance.chachanotes_db)
+    assert not _holds_connection(instance.media_db)
+    assert any("did not quiesce: TimeoutError" in m for m in messages), messages
     assert not any("secret-path" in m for m in messages)
 
 

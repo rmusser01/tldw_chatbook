@@ -37,7 +37,7 @@ async def harness(tmp_path, monkeypatch):
 
     # Session tests own temporary Notes, not the interpreter's config binding.
     monkeypatch.setattr(
-        "tldw_chatbook.Notes.Notes_Library.load_console_library_migration_seed",
+        "tldw_chatbook.config.load_console_library_migration_seed",
         lambda: ConsoleLibraryMigrationSeed(auto_retrieve_on_send=False),
     )
     template = CharactersRAGDB(tmp_path / "notes.db", client_id="template")

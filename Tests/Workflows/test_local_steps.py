@@ -221,7 +221,7 @@ def notes_bridge(tmp_path, monkeypatch):
     # This bridge exercises real temporary Notes owners, not process-lived config
     # selection. Keep unrelated migration defaults independent of fixture HOME.
     monkeypatch.setattr(
-        "tldw_chatbook.Notes.Notes_Library.load_console_library_migration_seed",
+        "tldw_chatbook.config.load_console_library_migration_seed",
         lambda: ConsoleLibraryMigrationSeed(auto_retrieve_on_send=False),
     )
     template = CharactersRAGDB(tmp_path / "notes.db", client_id="template")

@@ -21,11 +21,14 @@ harness = session_tests.harness
 
 @pytest.fixture
 async def console_runtime(tmp_path):
-    from tldw_chatbook.Agents.run_hooks import RunHooksConfig, RunHooksEngine
+    from Tests.Agents.hook_test_utils import trusted_hook_engine
+    from tldw_chatbook.Agents.run_hooks import RunHooksConfig
     from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 
     runtime = ConsoleRuntime(SimpleNamespace())
-    runtime._run_hooks_engine = RunHooksEngine(RunHooksConfig, lambda: str(tmp_path))
+    runtime._run_hooks_engine = trusted_hook_engine(
+        RunHooksConfig, lambda: str(tmp_path)
+    )
     _ = runtime.voice_promotion_owner  # Exercise an existing reversible quit fence.
     try:
         yield runtime

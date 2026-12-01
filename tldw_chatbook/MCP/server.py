@@ -1180,6 +1180,25 @@ class TldwMCPServer:
             raise RuntimeError("MCP stdio runtime is unavailable")
         return await serve_stdio(self.mcp)
 
+    def close(self) -> None:
+        """Close the server's databases; ``main()`` calls this on the way out.
+
+        ``storage.close()`` comes first: it checkpoints the WAL on the way, which
+        the quiesce does not, and SQLite's own last close checkpoints only when
+        no other process has the file open. It closes only this thread's handles,
+        and the note tools open per-user ones on worker threads, so quiescing the
+        file then closes every handle left on it, on every thread (TASK-41045).
+        """
+        self.storage.close()  # logs, never raises
+        try:
+            with self.storage.chachanotes.quiesce_connections(timeout_seconds=5):
+                pass
+        except Exception as exc:  # noqa: BLE001 - teardown must finish regardless
+            logger.bind(operation="close_standalone_mcp_databases").warning(
+                "Standalone MCP ChaChaNotes handles did not quiesce: {}",
+                type(exc).__name__,
+            )
+
 
 async def main() -> int:
     """Main entry point for running the MCP server."""
@@ -1204,7 +1223,15 @@ async def main() -> int:
     try:
         return await server.run("stdio")
     finally:
-        server.storage.close()
+        try:
+            # A tool call still on a worker thread (asyncio cannot cancel one)
+            # would reopen a handle after the close, so let it finish first.
+            # ponytail: 300 s, what asyncio.run itself waits for the executor on
+            # the way out, so shutdown takes no longer than without this. A call
+            # that outlasts it is refused its next statement and loses its write.
+            await asyncio.get_running_loop().shutdown_default_executor(timeout=300)
+        finally:
+            server.close()
 
 
 if __name__ == "__main__":

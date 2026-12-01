@@ -1,6 +1,6 @@
 # ADR-250: Application services bundle
 
-Status: Accepted
+Status: Accepted (amended 2026-11-28: section 2 rule 3, the MCP server's SubscriptionsDB; TASK-41046)
 Date: 2026-10-27
 Accepted: 2026-10-27 by the owner, with yes to Q1 to Q5 (see "Owner rulings").
 Related tasks: [TASK-36947.1](<../tasks/task-36947.1 - Record-the-application-services-bundle-decision-as-an-ADR-ADR-036-follow-up.md>) (this record), [TASK-36947.2](<../tasks/task-36947.2 - Application-services-are-built-once-into-a-typed-bundle.md>) (implements it), TASK-36947.3 to TASK-36947.6 (first consumers), [TASK-36947.7](<../tasks/task-36947.7 - The-MCP-server-mobile-service-and-RAG-backfill-open-profile-databases-through-the-shared-factory.md>) (the other roots, Q5)
@@ -220,6 +220,24 @@ The owner answered yes to all five questions on 2026-10-27.
 3. **Q3, new late services.** May the exclusion list grow when a new service is built after composition (section 2)? Ruling: yes.
 4. **Q4, screens.** Should screens read `app_instance.services`, rather than receive slices through constructors that the navigation registry would have to supply per screen (section 7)? Ruling: yes.
 5. **Q5, roots outside the TUI.** Should one follow-up task, rather than TASK-36947.2, move the MCP server, the mobile service and the backfill CLI onto the factory (section 6)? Ruling: yes.
+
+## Amendment 2026-11-28, owner decision ("Amend rule 3"; TASK-41046)
+
+Section 2 rule 3 and section 6 disagreed about the MCP server's read-only `SubscriptionsDB`. Rule 3 moved it into `storage` when the MCP root migrated. Section 6 pins an `open_profile_storage` signature with no subscriptions path. TASK-36947.7 migrated the root under section 6 and left the database where it was, which raised the question.
+
+The owner was asked on 2026-11-28 which rule wins, and chose the option "Amend rule 3 (Recommended)":
+
+> Docs only. ADR-250 records SubscriptionsDB as a named exception that stays with the MCP server's resolver. The code already works this way, and moving it would also touch the Hub.
+
+The resolver named there is `_LazyWatchlistsDBResolver` (`MCP/local_server_tools.py`). Section 6's `open_profile_storage` signature stays as written.
+
+What this changes:
+- **Rule 3 has a named exception.** A database that a second root starts opening still moves into `storage` when that root migrates, except the MCP server's read-only `SubscriptionsDB`. That one is not a `ProfileStorage` field, and no opener constructs it.
+- **Who opens it.** `_LazyWatchlistsDBResolver` opens it on first use with `SubscriptionsDB(get_subscriptions_db_path(), read_only=True)`. The standalone server's provider (`build_server_local_provider`) and each of the in-app Hub's provider handles hold their own resolver. A Hub handle is a `HubLocalProviderHandle`; `_build_hub_local_provider_handle` builds it for both `build_hub_local_provider` and `build_hub_local_inspection_provider`.
+- **Section 6 is unchanged.** The `open_profile_storage` signature, the openers and the MCP row stay as written. The TUI's own `subscriptions_db` stays in the `watchlists` slice under rule 3, as before.
+- **No code change.** The code already follows this rule.
+
+The accepted text above is left as it was. Where it differs, this amendment governs.
 
 ## Links
 
