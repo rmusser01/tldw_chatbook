@@ -446,9 +446,11 @@ def test_bootstrap_profile_p0_tests_stay_out_of_sandboxed_invocations(task, targ
     bootstrap-marked files green), not in a sandboxed step.
 
     Two steps run other bootstrap_profile targets after their sandboxed ones:
-    the restore step its traced actions file (TASK-42560), and the sandboxed
-    step the mix-in binding, the durable reconstructability nodes and the
-    trace-recovery file (TASK-33621.6).
+    the restore step its traced actions file (TASK-42560) and the
+    default-config send file (TASK-42656), and the sandboxed step the
+    trace-recovery file (TASK-33621.6; its mix-in and durable nodes moved out
+    with their whole files in round 30). The traced profile (TASK-43740) is
+    bootstrap_profile only.
     ``test_no_sandboxed_target_follows_a_bootstrap_profile_one`` keeps them
     last."""
     lanes = _lanes()

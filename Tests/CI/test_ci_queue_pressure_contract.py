@@ -2059,11 +2059,12 @@ def test_fast_lane_is_one_serial_minimal_python_312_job(
     assert all_commands.count("pip install") == 1
 
 
-def test_console_p0_gate_runs_four_serial_minimal_python_312_profiles() -> None:
+def test_console_p0_gate_runs_five_serial_minimal_python_312_profiles() -> None:
     """TASK-40724: each unchanged invocation has its own bounded runner.
 
     TASK-42533: the admission-sensitive invocation ran 27-34 of its 35 min,
-    so its tail is a fourth profile with the same flags.
+    so its tail is a fourth profile with the same flags. TASK-43740: the
+    traced profile is the fifth.
     """
     p0 = _workflow("derived-artifacts.yml")["jobs"]["console-p0-gate"]
 
@@ -2071,8 +2072,8 @@ def test_console_p0_gate_runs_four_serial_minimal_python_312_profiles() -> None:
     assert p0["if"] == LANES
     assert p0["runs-on"] == PR_TEST_RUNNER
     assert p0["timeout-minutes"] == 35
-    # checkout, setup-python, install, sandboxed, restore, admission-sensitive,
-    # admission-sensitive 2.
+    # checkout, setup-python, install, sandboxed, restore, traced,
+    # admission-sensitive, admission-sensitive 2.
     # TASK-34986 moved PR2921's two Dreams/Guardian steps to dreams-boundary
     # (with them this job measured max 18.7 min of 20 over 76 PR runs).
     # TASK-43740: the traced profile's step follows the restore one.
