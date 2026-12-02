@@ -4482,8 +4482,11 @@ class PersonasScreen(BaseAppScreen):
                 or request.offset != len(self._dictionaries_cache)
             ):
                 return
+            panes = self.query(PersonasLibraryPane)
+            if not panes:
+                return
             self._dictionaries_cache.extend(records)
-            item_list = self.query_one(PersonasLibraryPane).item_list
+            item_list = panes.first().item_list
             item_list.append_rows(tuple(self._dictionary_row(row) for row in records))
             item_list.set_more_available(
                 bool(last_count) and offset < self._dictionary_matched
