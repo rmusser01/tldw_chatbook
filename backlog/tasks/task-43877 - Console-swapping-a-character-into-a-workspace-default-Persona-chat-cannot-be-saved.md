@@ -1,10 +1,10 @@
 ---
 id: TASK-43877
 title: "Console: swapping a character into a chat that started as the workspace default Persona applies it in memory but cannot save it"
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-01 17:15'
-updated_date: '2026-12-01 17:15'
+updated_date: '2026-12-01 17:45'
 labels:
 - console
 - characters
@@ -53,10 +53,42 @@ Not known:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Swapping a character into a chat that started as a Persona is saved like it is on a plain chat: no warning toast, the conversation row exists afterwards, and the character's greeting is present when the chat was empty.
-- [ ] #2 After that swap the session carries no Persona identity: `persona_memory_mode` and the Persona's label are cleared, and the status strip shows the character's name.
-- [ ] #3 The swapped chat still belongs to the same workspace.
-- [ ] #4 A failed save on this path logs the exception's message and traceback, not only its type.
-- [ ] #5 Roleplay's "Chat now" and the picker's "Default Assistant" are each checked against the same database rule, and either pass or are filed as their own task.
-- [ ] #6 A test drives the picker's "Swap in this chat" on a workspace-default-Persona chat through the real Console and asserts #1 to #3.
+- [x] #1 Swapping a character into a chat that started as a Persona is saved like it is on a plain chat: no warning toast, the conversation row exists afterwards, and the character's greeting is present when the chat was empty.
+- [x] #2 After that swap the session carries no Persona identity: `persona_memory_mode` and the Persona's label are cleared, and the status strip shows the character's name.
+- [x] #3 The swapped chat still belongs to the same workspace.
+- [x] #4 A failed save on this path logs the exception's message and traceback, not only its type.
+- [x] #5 Roleplay's "Chat now" is checked against the same database rule and either passes or is filed as its own task. (The picker's "Default Assistant" row is the built-in character card, so it takes the swap path #1 covers.)
+- [x] #6 A test drives the picker's "Swap in this chat" on a workspace-default-Persona chat through the real Console and asserts #1 to #3.
 <!-- AC:END -->
+
+## Implementation Plan
+
+```text
+ADR required: no
+ADR path: N/A (bug fix inside the swap's existing contract: ADR-346's one-name-set invariant already says a character swap retires the persona identity)
+Reason: No storage, boundary or contract changes; the swap clears state it already claims to retire.
+```
+
+1. Tests first. A store test with a real persistence service: swap a character into a persona session that carries a memory mode and a label, and expect a saved conversation with the persona state cleared. A real-Console test: a workspace-default-Persona chat, the picker's "Swap in this chat", asserting the save, the cleared state, the same workspace and the status strip.
+2. Fix in the one place that already owns the invariant, the store's `_swap_session_character_roleplay`: clear the session's `persona_memory_mode`, and the persona memory mode and label on its settings. The Console module keeps setting the kind and id fields as before.
+3. Make the Console's warning log the exception (message and traceback), not only its type.
+4. Check Roleplay's "Chat now" against the same rule and record the result.
+5. Raise the `console_chat_store.py` size-ratchet row by this change's own lines, with a dated comment.
+
+## Implementation Notes
+
+- **Approach.** The fix is in the one place that already owns the invariant, the store's `_swap_session_character_roleplay`: where it retires the Persona's name and system template (ADR-346's one-name-set invariant), it now also clears the session's `persona_memory_mode`, and the Persona memory mode and label on the session's settings when either is set. The Console module still sets the kind and id fields before calling the store, unchanged. Ten lines in `Chat/console_chat_store.py`.
+- **Decisions.**
+  - The settings are replaced only when they carry a Persona value, matching the file's habit of replacing settings only on a change.
+  - `settings.character_label` is cleared as well as the memory mode: the status strip and headers read that label, and on the broken path it kept showing the Persona's name.
+  - The warning in `UI/Console_Modules/session.py` now logs the exception with its traceback (`logger.opt(exception=True)`) instead of its type name, which is one line shorter than before.
+- **Tests (written first, red on the old code).**
+  - `test_character_swap_off_persona_session_with_memory_mode_is_saved`: a store over a real database; fails on the old code with `InputError: persona_memory_mode is only valid for persona-backed conversations` at `ChaChaNotes_DB.py:10989` and passes on the new one; also reads the saved conversation row back.
+  - `test_chat_now_cannot_take_over_a_workspace_default_persona_chat`: pins the precondition behind AC#5. Roleplay's **Chat now** only repurposes a chat that is pristine against the canonical defaults (`is_pristine_session`), and a workspace-default-Persona chat's baseline carries the Persona's prompt, so it never qualifies. The picker's **Default Assistant** row is the built-in character card every database has, so it takes the swap path the fix covers.
+  - `test_character_swap_on_a_workspace_default_persona_chat_is_saved` (real Console, isolated profile): a workspace whose default Persona is set, a new chat that starts as that Persona, the picker opened from the status strip's assistant segment by keyboard, **Swap in this chat**; asserts the save, the cleared Persona state, the greeting, the same workspace, no warning toast and the strip showing the character.
+- **Verification.** 69 passed on the store tests for personas, swaps, repurposing and pristine sessions; 322 passed across the real-Console test, the roleplay/workspace file, the character prompt-seed, controller, picker, context and chip-action suites, the module size ratchet and the boot-budget guard. Both lint gates pass. Red checks were run both ways for the store test (fix removed, original error; fix restored, pass).
+- **Pins.** `Tests/Architecture/test_module_size_ratchet.py`: `Chat/console_chat_store.py` 22280 -> 22290 (+10, the change's own lines); `UI/Console_Modules/session.py` 7012 -> 7011 (it shrank).
+- **Documentation.** One sentence in `Docs/Architecture/character-chat.md` recording that a character swap retires the Persona memory mode and label. A lesson in `backlog/docs/lessons-testing-evidence.md`: a store test without a persistence service cannot see a refused save.
+- **Modified or added files.** `tldw_chatbook/Chat/console_chat_store.py`, `tldw_chatbook/UI/Console_Modules/session.py`, `Tests/Chat/test_console_chat_store.py`, `Tests/UI/test_console_roleplay_model_workspace.py`, `Tests/Architecture/test_module_size_ratchet.py`, `Docs/Architecture/character-chat.md`, `backlog/docs/lessons-testing-evidence.md`, this task.
+- **Not verified.** No restart of the app on a chat that had been left in the unsaved state by the old code (those chats were never saved, so nothing is expected to repair or to break). No message was sent to a model.
+- **ADR check.** No new ADR: a bug fix inside the invariant ADR-346 already states.

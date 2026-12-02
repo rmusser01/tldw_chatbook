@@ -478,7 +478,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-33621.83 (owner rule 2026-10-04): +2. A session's
     # process-local library_outcome_revision, which a Retry that replaced a
     # turn's Library record moves so the outcome lines read it again.
-    "tldw_chatbook/Chat/console_chat_store.py": 22280,
+    # 2026-12-01, TASK-43877 (owner rule: raise by the change's own lines):
+    # 22280 -> 22290 (+10). A character swap retires the Persona memory mode
+    # and label as well as its name and template; without that the database
+    # refuses the save.
+    "tldw_chatbook/Chat/console_chat_store.py": 22290,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1549,7 +1553,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-12: re-measured after rebasing onto dev 4b90eb860b (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 7014 -> 7008.
     # 2026-11-12: re-measured after rebasing onto dev 26b2e677dd (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 7009 -> 7008.
     # 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 7008 -> 7012.
-    "tldw_chatbook/UI/Console_Modules/session.py": 7012,
+    # 2026-12-01, TASK-43877: 7012 -> 7011. The failed-swap warning now logs the
+    # exception itself, which is one line shorter than logging its type name.
+    "tldw_chatbook/UI/Console_Modules/session.py": 7011,
     "tldw_chatbook/DB/Subscriptions_DB.py": 6996,
     "tldw_chatbook/Media/local_media_reading_service.py": 6911,
     # 2026-10-31: re-measured after rebasing onto dev 198eca8b93 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6686 -> 6701.

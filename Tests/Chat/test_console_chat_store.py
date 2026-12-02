@@ -9740,6 +9740,81 @@ def test_character_swap_off_persona_session_clears_persona_identity():
     assert session.settings.system_prompt == "Be Alraune."
 
 
+def test_character_swap_off_persona_session_with_memory_mode_is_saved(tmp_path):
+    """TASK-43877: the database refuses a character conversation that still carries a
+    Persona memory mode, so the swap must clear it before the first save."""
+    db = CharactersRAGDB(tmp_path / "persona-swap.sqlite", "persona-swap")
+    try:
+        store = ConsoleChatStore(persistence=ChatPersistenceService(db))
+        character_id = db.add_character_card({"name": "Alraune"})
+        session = store.create_session(
+            title="Chat with Archivist",
+            settings=ConsoleSessionSettings(
+                provider="anthropic",
+                model="claude-3-haiku",
+                system_prompt="Be Archivist.",
+                character_label="Archivist",
+                persona_memory_mode="read_only",
+            ),
+            assistant_kind="persona",
+            assistant_id="local-persona-abc",
+            assistant_name="Archivist",
+            persona_memory_mode="read_only",
+        )
+        # The screen sets kind/id fields before calling the store seam; mirror it.
+        session.assistant_kind = "character"
+        session.assistant_id = str(character_id)
+        session.character_id = character_id
+
+        _session, greeting, persisted = store.swap_session_character_roleplay(
+            session.id,
+            character_name="Alraune",
+            system_template="Be {{char}}.",
+            greeting_template="Hello, {{user}}.",
+            global_default="Rowan",
+        )
+
+        assert persisted is True
+        assert greeting is not None and greeting.persisted_message_id is not None
+        assert session.persona_memory_mode is None
+        assert session.settings.persona_memory_mode is None
+        assert session.settings.character_label == ""
+        assert session.settings.system_prompt == "Be Alraune."
+        saved = db.get_conversation_by_id(session.persisted_conversation_id)
+        assert saved["assistant_kind"] == "character"
+        assert saved["persona_memory_mode"] is None
+        assert saved["character_id"] == character_id
+    finally:
+        db.close_connection()
+
+
+def test_chat_now_cannot_take_over_a_workspace_default_persona_chat():
+    """TASK-43877 #5: "Chat now" only repurposes a pristine chat, and a chat that
+    started as a workspace default Persona never is one, so that path never
+    reaches the database rule with a Persona memory mode still set."""
+    store = ConsoleChatStore()
+    defaults = ConsoleSessionSettings(provider="anthropic", model="claude-3-haiku")
+    persona_settings = replace(
+        defaults,
+        system_prompt="Be Archivist.",
+        character_label="Archivist",
+        persona_memory_mode="read_only",
+    )
+    session = store.create_session(
+        title="Chat with Archivist",
+        settings=persona_settings,
+        canonical_settings_baseline=persona_settings,
+        assistant_kind="persona",
+        assistant_id="local-persona-abc",
+        assistant_name="Archivist",
+        persona_memory_mode="read_only",
+    )
+
+    assert not store.is_pristine_session(session.id, expected_settings=defaults)
+    assert session.assistant_kind == "persona"
+    assert session.persona_memory_mode == "read_only"
+
+
 def test_messages_for_session_defers_pending_row_persistence_off_thread():
     """task-33081: the tick's read path folds inline but persists off-thread.
 

@@ -13025,6 +13025,16 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         # persona identity bound to this session.
         session.assistant_name = None
         session.persona_system_template = None
+        # Its memory mode too (TASK-43877): the database refuses to save a
+        # character conversation that still carries one.
+        session.persona_memory_mode = None
+        if session.settings is not None and (
+            session.settings.persona_memory_mode is not None
+            or session.settings.character_label
+        ):
+            session.settings = replace(
+                session.settings, persona_memory_mode=None, character_label=""
+            )
         if identity_changed:
             self._bump_identity_revision(session_id)
 
