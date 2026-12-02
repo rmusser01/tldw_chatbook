@@ -6192,7 +6192,7 @@ class LibraryNotesController:
         ):
             return False
         try:
-            self.query_one(".library-notes-route", LibraryAdaptiveReaderShell)
+            reader = self.query_one(".library-notes-route", LibraryAdaptiveReaderShell)
             rail = self.query_one("#library-rail", LibraryRail)
             header = self.query_one("#library-header-line", Static)
         except (NoMatches, QueryError):
@@ -6200,8 +6200,9 @@ class LibraryNotesController:
         if (
             reentering_browse
             and self._library_notes_view == "list"
-            and self._library_notes_stage == "notes"
+            and reader.effective_layout.items_open
         ):
+            self._library_notes_stage = "notes"
             return True
 
         self._acknowledge_library_destination_change()
