@@ -42,6 +42,8 @@ SRS fields on `flashcards`: `interval` (days), `repetitions`, `ease_factor` (def
 
 ## Local vs server
 
+The server Quiz adapter converts the HTTP client’s typed records and envelopes before the scope filters quizzes or presents questions and attempts. The Flashcards picker passes its workspace or global filter to the server before pagination. Legacy adapters that return mixed rows are filtered until the requested slice fills.
+
 - Local decks/cards/quizzes are manually authored; **LLM flashcard generation and source study packs are server-only** (the local service raises "Study packs are server-only"; local Library copy says so explicitly). The dashboard's source-generation action queues a server job and polls bounded times.
 - Workspace study scopes require server mode; the UI disables deck deletion in server mode by design; flashcard listing is deck-scoped by construction (scope kwargs are not accepted).
 - Every mutation passes a runtime-policy action id (`study.deck.create.local|server`, review actions, …).

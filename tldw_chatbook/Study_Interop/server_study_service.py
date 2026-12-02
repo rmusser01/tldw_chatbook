@@ -231,9 +231,20 @@ class ServerStudyService:
     async def list_decks(
         self, *, limit: int = 100, offset: int = 0
     ) -> list[dict[str, Any]]:
+        return await self._deck_page(limit, offset)
+
+    async def list_scoped_decks(
+        self, *, workspace_id: str | None, limit: int, offset: int
+    ) -> list[dict[str, Any]]:
+        """Request one global or workspace page before the server applies its limit."""
+        return await self._deck_page(
+            limit, offset, workspace_id=workspace_id, include_workspace_items=False
+        )
+
+    async def _deck_page(self, limit: int, offset: int, **scope: Any) -> list[dict[str, Any]]:
         self._enforce(self._deck_action_id("list"))
         response = await self._require_client().list_flashcard_decks(
-            limit=limit, offset=offset
+            limit=limit, offset=offset, **scope
         )
         return [self._model_to_dict(item) for item in list(response or [])]
 

@@ -52,7 +52,9 @@ class QuizScopeService:
         self.server_service = server_service
         self.policy_enforcer = policy_enforcer
 
-    def _resolve_backend(self, mode: Optional[str]) -> QuizBackend:
+    def _resolve_backend(self, mode: QuizBackend | str | None) -> QuizBackend:
+        if isinstance(mode, QuizBackend):
+            return mode
         normalized_mode = str(mode or "local").strip().lower()
         try:
             return QuizBackend(normalized_mode)
@@ -92,7 +94,7 @@ class QuizScopeService:
     def list_unsupported_capabilities(
         self,
         *,
-        mode: Optional[str] = None,
+        mode: QuizBackend | str | None = None,
     ) -> list[dict[str, Any]]:
         backend = self._resolve_backend(mode)
         if backend is QuizBackend.LOCAL:
@@ -172,7 +174,7 @@ class QuizScopeService:
     async def list_quizzes(
         self,
         *,
-        mode: Optional[str] = None,
+        mode: QuizBackend | str | None = None,
         scope_type: Optional[str] = None,
         workspace_id: Optional[str] = None,
         q: Optional[str] = None,
@@ -212,7 +214,7 @@ class QuizScopeService:
     async def count_quizzes(
         self,
         *,
-        mode: Optional[str] = None,
+        mode: QuizBackend | str | None = None,
     ) -> int:
         """Count non-deleted quizzes in the given mode.
 
@@ -246,7 +248,7 @@ class QuizScopeService:
     async def create_quiz(
         self,
         *,
-        mode: Optional[str] = None,
+        mode: QuizBackend | str | None = None,
         scope_type: Optional[str] = None,
         workspace_id: Optional[str] = None,
         name: str,
@@ -278,7 +280,7 @@ class QuizScopeService:
     async def delete_quiz(
         self,
         *,
-        mode: Optional[str] = None,
+        mode: QuizBackend | str | None = None,
         quiz_id: str | int,
         expected_version: Optional[int] = None,
         hard_delete: bool = False,
@@ -300,7 +302,7 @@ class QuizScopeService:
     async def list_questions(
         self,
         *,
-        mode: Optional[str] = None,
+        mode: QuizBackend | str | None = None,
         quiz_id: str | int,
         q: Optional[str] = None,
         include_answers: bool = False,
@@ -328,7 +330,7 @@ class QuizScopeService:
     async def create_question(
         self,
         *,
-        mode: Optional[str] = None,
+        mode: QuizBackend | str | None = None,
         quiz_id: str | int,
         **payload: Any,
     ) -> dict[str, Any]:
@@ -341,7 +343,7 @@ class QuizScopeService:
     async def delete_question(
         self,
         *,
-        mode: Optional[str] = None,
+        mode: QuizBackend | str | None = None,
         question_id: str | int,
         quiz_id: Optional[str | int] = None,
         expected_version: Optional[int] = None,
@@ -364,7 +366,7 @@ class QuizScopeService:
     async def start_attempt(
         self,
         *,
-        mode: Optional[str] = None,
+        mode: QuizBackend | str | None = None,
         scope_type: Optional[str] = None,
         workspace_id: Optional[str] = None,
         quiz_id: str | int,
@@ -381,7 +383,7 @@ class QuizScopeService:
     async def submit_attempt(
         self,
         *,
-        mode: Optional[str] = None,
+        mode: QuizBackend | str | None = None,
         scope_type: Optional[str] = None,
         workspace_id: Optional[str] = None,
         attempt_id: str | int,
@@ -401,7 +403,7 @@ class QuizScopeService:
     async def list_attempts(
         self,
         *,
-        mode: Optional[str] = None,
+        mode: QuizBackend | str | None = None,
         scope_type: Optional[str] = None,
         workspace_id: Optional[str] = None,
         quiz_id: Optional[str | int] = None,
@@ -425,7 +427,7 @@ class QuizScopeService:
     async def get_attempt(
         self,
         *,
-        mode: Optional[str] = None,
+        mode: QuizBackend | str | None = None,
         scope_type: Optional[str] = None,
         workspace_id: Optional[str] = None,
         attempt_id: str | int,
