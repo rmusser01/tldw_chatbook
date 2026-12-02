@@ -15,6 +15,7 @@ from __future__ import annotations
 import pytest
 from textual.widgets import Button
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
 
@@ -36,7 +37,8 @@ async def _open_audiobook(app, pilot):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(200, 60), (80, 24)])
-async def test_generate_is_reachable_without_scrolling(size):
+@private_profile_test
+async def test_generate_is_reachable_without_scrolling(request, size):
     """It is the reason the view exists; it measured at y=40 of 26."""
     app = _build_test_app()
     async with app.run_test(size=size) as pilot:
@@ -49,7 +51,8 @@ async def test_generate_is_reachable_without_scrolling(size):
 
 
 @pytest.mark.asyncio
-async def test_export_stays_beside_generate():
+@private_profile_test
+async def test_export_stays_beside_generate(request):
     """Export acts on what Generate produced; separating them puts the
     second half of one task several screens from the first."""
     app = _build_test_app()
@@ -61,7 +64,8 @@ async def test_export_stays_beside_generate():
 
 
 @pytest.mark.asyncio
-async def test_the_collapsible_structure_survives():
+@private_profile_test
+async def test_the_collapsible_structure_survives(request):
     """The spec keeps this view's grouping. Only the actions move."""
     app = _build_test_app()
     async with app.run_test(size=(200, 60)) as pilot:

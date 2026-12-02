@@ -344,7 +344,8 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
             try:
                 # Update metadata fields
                 title_input = self.query_one("#chapter-title-input", Input)
-                title_input.value = chapter.title
+                with title_input.prevent(Input.Changed):
+                    title_input.value = chapter.title
 
                 if chapter.narrator_notes:
                     notes_area = self.query_one("#narrator-notes", TextArea)
@@ -561,4 +562,8 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
     def set_chapters(self, chapters: List[Chapter]) -> None:
         """Set the chapter list"""
         self.chapters = chapters
-        self.selected_chapter_index = 0 if chapters else -1
+        self.set_reactive(
+            ChapterEditorWidget.selected_chapter_index, 0 if chapters else -1
+        )
+        if self.is_mounted and chapters:
+            self._sync_after_edit()
