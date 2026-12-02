@@ -69,6 +69,9 @@ from tldw_chatbook.UI.STTS_Window import (
     STTSWindow,
 )
 
+# Mounted Speech surfaces read settings from the selected private profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def test_audiobook_narrator_separator_preserves_voice_and_blend_ids() -> None:
     class _NarratorSelect:
