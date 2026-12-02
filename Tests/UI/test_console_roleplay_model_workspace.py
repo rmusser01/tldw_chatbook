@@ -236,3 +236,130 @@ async def test_roleplay_model_picker_preserves_originating_chat(
         assert (origin.settings.provider, origin.settings.model) == (
             ("vllm", "model-b") if finish == "apply" else ("llama_cpp", "model-a")
         )
+
+
+@private_profile_test
+async def test_character_swap_on_a_workspace_default_persona_chat_is_saved(
+    request, monkeypatch
+):
+    """TASK-43877: "Swap in this chat" on a chat that started as the workspace's
+    default Persona must save, shed the Persona, and stay in the workspace."""
+    from textual.widgets import Button, Input
+
+    from Tests.UI.app_factory import attach_chachanotes_db
+    from Tests.UI.test_console_workspace_action_row_geometry import StyledConsoleHarness
+    from tldw_chatbook import config as config_module
+    from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import (
+        SettingsConfigAdapter,
+    )
+    from tldw_chatbook.Widgets.Console.console_character_picker_modal import (
+        ConsoleCharacterPickerModal,
+    )
+    from tldw_chatbook.Widgets.Console.console_status_chips import ConsoleStatusChips
+    from tldw_chatbook.Workspaces.models import WorkspaceAssistantDefaults
+
+    assert SettingsConfigAdapter().save_sections(
+        {
+            "chat_defaults": {"provider": "llama_cpp", "model": "model-a"},
+            "api_settings.llama_cpp": {
+                "api_url": "http://127.0.0.1:9099",
+                "model": "model-a",
+            },
+        }
+    )
+    app = _build_test_app(user_data_dir=config_module.get_user_data_dir())
+    # The picker lists cards off-thread, which needs the profile's file-backed database.
+    attach_chachanotes_db(app, db_path=config_module.get_chachanotes_db_path())
+    app.chat_api_provider_value = "llama_cpp"
+    app.chat_api_model_value = "model-a"
+    app.providers_models = {"llama_cpp": ["model-a"]}
+    persona = app.local_character_persona_service.create_persona_profile(
+        {
+            "name": "Coding Sensei",
+            "system_prompt": "Be a pragmatic, test-driven engineer.",
+        }
+    )
+    character_id = app.chachanotes_db.add_character_card(
+        {
+            "name": "Silly Coding Expert",
+            "system_prompt": "Be a gruff coding expert.",
+            "first_message": "Ready to code?",
+        }
+    )
+    registry = app.workspace_registry_service
+    registry.create_workspace(
+        workspace_id="sensei-lab",
+        name="Coding Sensei Lab",
+        assistant_defaults=WorkspaceAssistantDefaults(assistant_id=persona["id"]),
+    )
+    registry.set_active_workspace("sensei-lab")
+
+    toasts: list[str] = []
+    host = StyledConsoleHarness(app)
+    async with host.run_test(size=(140, 40)) as pilot:
+        screen = host.screen
+        real_notify = app.notify
+
+        def notify(message, **kwargs):
+            toasts.append(str(message))
+            return real_notify(message, **kwargs)
+
+        monkeypatch.setattr(app, "notify", notify)
+        store = screen._ensure_console_chat_store()
+        # What Ctrl+T does: a new chat in the active workspace, as its default Persona.
+        await screen._session._create_native_console_session_from_active_context()
+        chat = screen._session._active_native_console_session()
+        assert chat.workspace_id == "sensei-lab"
+        assert chat.assistant_kind == "persona"
+        assert chat.persona_memory_mode == "read_only"
+        await pilot.pause(0.5)
+
+        # The picker, as the keyboard reaches it: cursor to the assistant
+        # segment and press Enter.
+        chips = screen.query_one(ConsoleStatusChips)
+        status_text = chips._status_text()
+        names = list(status_text._cursor_names())
+        status_text.focus()
+        if status_text._cursor_name is None:
+            status_text.action_cursor_right()
+        for _ in range(len(names) + 1):
+            if status_text._cursor_name == "assistant":
+                break
+            status_text.action_cursor_right()
+        assert status_text._cursor_name == "assistant"
+        await pilot.pause(0.2)
+        await pilot.press("enter")
+        for _ in range(100):
+            if isinstance(host.screen, ConsoleCharacterPickerModal):
+                break
+            await pilot.pause(0.1)
+        picker = host.screen
+        assert isinstance(picker, ConsoleCharacterPickerModal)
+        for _ in range(100):
+            if picker.query("#console-character-picker-query"):
+                break
+            await pilot.pause(0.1)
+        picker.query_one("#console-character-picker-query", Input).value = "Silly"
+        await pilot.pause(0.8)
+        await pilot.press("enter")
+        await pilot.pause(0.4)
+        picker.query_one("#console-character-placement-swap", Button).press()
+        # The screen syncs once the swap has landed.
+        for _ in range(100):
+            if chips.segment_text("assistant") == "Character: Silly Coding Expert":
+                break
+            await pilot.pause(0.1)
+
+        swapped = screen._session._active_native_console_session()
+        assert swapped.id == chat.id
+        assert swapped.workspace_id == "sensei-lab"
+        assert swapped.assistant_kind == "character"
+        assert swapped.character_id == character_id
+        assert swapped.persisted_conversation_id
+        assert swapped.persona_memory_mode is None
+        assert swapped.settings.persona_memory_mode is None
+        assert swapped.settings.character_label == ""
+        greetings = store.messages_for_session(swapped.id)
+        assert [message.content for message in greetings] == ["Ready to code?"]
+        assert not [t for t in toasts if "could not be saved" in t], toasts
+        assert chips.segment_text("assistant") == "Character: Silly Coding Expert"

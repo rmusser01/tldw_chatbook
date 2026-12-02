@@ -5011,10 +5011,9 @@ class ConsoleSessionController:
                 greeting_template=greeting_template,
                 global_default=global_default,
             )
-        except Exception as exc:
-            logger.warning(
-                "Character swap: roleplay template seed failed (error_type={}).",
-                type(exc).__name__,
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Character swap: roleplay template seed failed."
             )
             self.app_instance.notify(
                 "Character changed for this session, but the change could not be saved.",

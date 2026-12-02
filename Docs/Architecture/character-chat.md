@@ -41,7 +41,7 @@ Placeholder expansion (`replace_placeholders`) handles `{{char}}`, `{{user}}`, `
 ## Character vs persona vs buddy
 
 - **Character** — the AI-side card: multi-field, stored in the ChaChaNotes SQLite tables, session key `assistant_kind="character"` + `character_id`; seeds both system prompt and greeting; drives emotes/expressions and roleplay transcript styling; sessions take the plain provider path (no tools).
-- **Persona** — the user-profile side of the identity split (ADR-037): no multi-field join and no greeting; contributes its `system_prompt` verbatim. Stored in a JSON persona store file (not the character tables); sessions carry `persona_memory_mode` (read-only / read-write).
+- **Persona** — the user-profile side of the identity split (ADR-037): no multi-field join and no greeting; contributes its `system_prompt` verbatim. Stored in a JSON persona store file (not the character tables); sessions carry `persona_memory_mode` (read-only / read-write). A character swap (`swap_session_character_roleplay`) retires that mode and the Persona's label along with its name and template: the database refuses to save a character conversation that still carries one (TASK-43877).
 - **Buddy** — a persona-attached companion with visuals, speech, and independent conversations (ADR-139); sprite conversion via `buddy_conversion`; a character+buddy is bundled (Pixel Migu, ADR-122) with Petdex publication support (ADR-146).
 
 All three are managed in the Personas screen.
