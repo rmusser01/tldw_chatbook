@@ -11,6 +11,7 @@ import textwrap
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from textual.widgets import Button, Input, RichLog, TextArea
@@ -977,6 +978,7 @@ def _rich_log_text(log: RichLog) -> str:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_production_llm_lifecycle_generations_survive_window_replacement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1239,6 +1241,7 @@ async def test_production_llm_lifecycle_generations_survive_window_replacement(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_production_llm_async_results_require_current_owner_and_generation(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -1468,11 +1471,8 @@ async def test_transformers_browse_and_list_preserve_provider_cache_and_selected
 
             cache_root = tmp_path / "provider-cache" / "hub"
             cache_root.mkdir(parents=True)
-            assert transformers_events.hf_constants is not None
             monkeypatch.setattr(
-                transformers_events.hf_constants,
-                "HF_HUB_CACHE",
-                str(cache_root),
+                transformers_events, "hf_constants", SimpleNamespace(HF_HUB_CACHE=str(cache_root))
             )
             await window.on_button_pressed(Button.Pressed(browse_button))
             assert app.screen.query_one("#path_input", Input).value == str(cache_root)
@@ -1567,6 +1567,7 @@ async def test_transformers_browse_and_list_preserve_provider_cache_and_selected
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_production_llm_duplicate_starts_are_reserved_for_every_provider(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -1666,6 +1667,7 @@ async def test_production_llm_duplicate_starts_are_reserved_for_every_provider(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_production_llm_destination_owns_navigation_actions_and_recovery(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

@@ -7607,6 +7607,9 @@ class LibraryMediaController:
             )
         ):
             focus_identity = f"#{focused_id}"
+            focused_media_id = getattr(focused, "media_id", None)
+        else:
+            focused_media_id = None
         if exact_pending_return:
             exact_generation = self._library_list_entry_focus_generation
 
@@ -7641,6 +7644,17 @@ class LibraryMediaController:
                 self._focus_library_media_page_control(focus_identity)
 
             then = focus_page_control
+        elif focused_media_id:
+            # A loading repaint can queue this callback before the new rows arrive.
+            # Resolve the media identity against the newly mounted page.
+            def focus_retained_row() -> None:
+                for row in self.query(".library-media-row"):
+                    if getattr(row, "media_id", None) == focused_media_id:
+                        row.focus()
+                        return
+                self._focus_library_control(focus_identity)
+
+            then = focus_retained_row
         else:
             then = (
                 (lambda: self._focus_library_control(focus_identity))
