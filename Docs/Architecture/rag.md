@@ -49,7 +49,7 @@ Console send-time retrieval calls `LibraryLocalRagSearchService.prewarm()` under
 6. Embed: local transformers (cache dir `<user_data_dir>/models/embeddings`) or OpenAI API (model prefixed `openai/`); circuit breaker and memory metrics wrap it.
 7. Store: Chroma collection names are config-fingerprinted (an embedding-model or config change opens a different collection); a legacy `default` collection is adopted.
 8. Incremental state lives in `<user_data_dir>/rag_indexing.db` (`indexed_items` keyed `(item_id, item_type)` with `last_modified`; WAL, thread-local connections). Vectors live in ChromaDB; source content stays in the media/ChaCha DBs.
-9. Backfill reconciles tracked-but-deleted media, then batches all sources, resumable via the same incremental skip.
+9. Backfill reconciles tracked-but-deleted media, then batches the selected sources. The CLI opens the same installation owner as the application and requires a positive source page size. The incremental skip makes reruns resumable.
 
 ## Chunking Lab sample imports
 
