@@ -135,6 +135,33 @@ def test_actual_preparation_and_nested_borrowing_reap(tmp_path):
         pass
 
 
+@pytest.mark.skipif(
+    sys.platform != "darwin" or not hasattr(select, "poll"), reason="macOS with poll"
+)
+def test_macos_prepare_and_close_need_no_kernel_event_queue(tmp_path, monkeypatch):
+    queues = []
+    open_queue = select.kqueue
+
+    def observe_queue():
+        queue = open_queue()
+        queues.append(queue)
+        return queue
+
+    monkeypatch.setattr(select, "kqueue", observe_queue)
+    process = api()
+    path = tmp_path / "db"
+    with process.HelperAdmission().reserve(
+        transient=1, retained=0, deadline=deadline()
+    ) as owner:
+        lease = process.HelperLease.start(
+            request(path), operation="prepare", reservation=owner, deadline=deadline()
+        )
+        assert lease.initial_result.main_identity.ino == path.stat().st_ino
+    assert lease.cleanup_state == "reaped"
+    assert lease._child.returncode == 0
+    assert len(queues) == 0
+
+
 def test_reservation_exit_closes_its_child(tmp_path):
     process = api()
     with process.HelperAdmission().reserve(
@@ -394,19 +421,21 @@ def test_partial_events_do_not_reset_five_second_cap(
     process = api()
     fault_child("import os,time; os.write(1,b'\\x00'); time.sleep(30)")
     real_clock = time.monotonic
-    selector_type = process.selectors.DefaultSelector
+    selector_type = getattr(
+        process, "_PIPE_SELECTOR", process.selectors.DefaultSelector
+    )
+    real_select = selector_type.select
     waits = []
     offset = [0.0]
     monkeypatch.setattr(process.time, "monotonic", lambda: real_clock() + offset[0])
 
-    class PartialSelector(selector_type):
-        def select(self, timeout=None):
-            waits.append(timeout)
-            result = super().select(min(timeout, 0.25))
-            offset[0] += 3.0
-            return result
+    def partial_select(selector, timeout=None):
+        waits.append(timeout)
+        result = real_select(selector, min(timeout, 0.25))
+        offset[0] += 3.0
+        return result
 
-    monkeypatch.setattr(process.selectors, "DefaultSelector", PartialSelector)
+    monkeypatch.setattr(selector_type, "select", partial_select)
     with process.HelperAdmission().reserve(
         transient=1, retained=0, deadline=deadline(30)
     ) as owner:
