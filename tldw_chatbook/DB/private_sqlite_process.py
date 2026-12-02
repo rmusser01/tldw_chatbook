@@ -10,7 +10,6 @@ import copy
 import math
 import os
 import selectors
-import struct
 import subprocess
 import sys
 import threading
@@ -22,13 +21,12 @@ from pathlib import Path
 from typing import Self
 
 from tldw_chatbook.DB.private_sqlite_protocol import (
-    MAX_BODY_BYTES,
     PrepareRequest,
     PrepareResult,
     ProtocolError,
-    decode_frame,
     encode_frame,
     is_tts_authority_refusal,
+    read_frame_from,
 )
 
 #: TASK-33620.15.55: macOS has no vfork launch, so a ``close_fds=True`` helper is
@@ -504,27 +502,20 @@ class HelperLease:
                         continue
                 selector.unregister(outgoing)
                 selector.register(incoming, selectors.EVENT_READ)
-                data = bytearray()
-                expected = 4
-                while len(data) < expected:
-                    if not selector.select(deadline.remaining(phase_cap)):
-                        raise HelperTimeoutError()
-                    deadline.remaining(phase_cap)
-                    try:
-                        part = os.read(incoming, expected - len(data))
-                    except BlockingIOError:
-                        continue
-                    if not part:
-                        if data:
-                            raise HelperProtocolError()
-                        raise HelperUnavailableError()
-                    data.extend(part)
-                    if len(data) == 4 and expected == 4:
-                        length = struct.unpack("!I", data)[0]
-                        if not 0 < length <= MAX_BODY_BYTES:
-                            raise HelperProtocolError()
-                        expected += length
-                response = decode_frame(bytes(data))
+
+                def read_ready(count: int) -> bytes:
+                    while True:
+                        if not selector.select(deadline.remaining(phase_cap)):
+                            raise HelperTimeoutError()
+                        deadline.remaining(phase_cap)
+                        try:
+                            return os.read(incoming, count)
+                        except BlockingIOError:
+                            continue
+
+                response = read_frame_from(read_ready)
+                if response is None:
+                    raise HelperUnavailableError()
                 self._reject_extra_reply(incoming)
                 if response["operation"] != operation or "status" not in response:
                     raise HelperProtocolError()
