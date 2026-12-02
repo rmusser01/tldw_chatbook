@@ -2585,7 +2585,7 @@
     },
     {
       "call_count": 24,
-      "diagnostic_digest": "776badc46699ad0c117c",
+      "diagnostic_digest": "b849b667deb7a5047c08",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Scheduling/scheduler/loop.py",
       "reason": "remaining Chatbook production diagnostic owner"
