@@ -174,3 +174,24 @@ def test_process_text_multi_level_fallback_offsets_clamped(
         end = md.get("end_offset")
         assert isinstance(start, int) and isinstance(end, int)
         assert 0 <= start <= end <= len(text)
+
+
+def test_public_offline_token_chunker_accepts_one_token_chunks():
+    from tldw_chatbook.Chunking import create_token_chunker
+    from tldw_chatbook.Chunking.token_chunker import FallbackTokenizer
+
+    chunker = create_token_chunker()
+    chunker._tokenizer = FallbackTokenizer()
+    assert chunker.chunk_by_tokens("one two three", max_tokens=1) == [
+        "one",
+        "two",
+        "three",
+    ]
+    assert chunker.chunk_by_tokens("", max_tokens=1) == [""]
+    assert chunker.chunk_by_tokens("one two three", max_tokens=2) == [
+        "one",
+        "two",
+        "three",
+    ]
+    with pytest.raises(ValueError, match="overlap"):
+        chunker.chunk_by_tokens("one", max_tokens=1, overlap_tokens=1)
