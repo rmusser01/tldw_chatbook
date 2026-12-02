@@ -21,6 +21,12 @@ from tldw_chatbook.Sync_Interop.chat_sync_source import install_chat_sync_hashin
 pytestmark = pytest.mark.bootstrap_profile
 
 
+@pytest.fixture(autouse=True)
+def admit_test_embedding_backend(monkeypatch):
+    """Every case supplies a fake indexer or the offline deterministic model."""
+    monkeypatch.setattr(indexing, "embeddings_rag_deps_installed", lambda: True)
+
+
 def run(**kwargs):
     return asyncio.run(indexing.backfill_semantic_index(**kwargs))
 
