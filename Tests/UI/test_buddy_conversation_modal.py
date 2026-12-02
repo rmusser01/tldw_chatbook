@@ -106,7 +106,7 @@ def _request_retained_round(app, kind, session_id):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ("approval", "skill_install", "skill_script"))
-async def test_buddy_rendered_typed_head_spends_one_visible_allowance(kind):
+async def test_buddy_rendered_typed_head_spends_one_visible_allowance(kind, monkeypatch):
     from Tests.UI.test_console_headless_approval import _DecisionClock
     from tldw_chatbook.UI.Navigation.buddy_conversation import open_buddy_conversation
 
@@ -116,6 +116,16 @@ async def test_buddy_rendered_typed_head_spends_one_visible_allowance(kind):
     app.controller.mcp_approval_timeout_seconds = lambda: 5.0
     app.controller.skill_install_confirm_timeout_seconds = lambda: 5.0
     app.controller.skill_script_confirm_timeout_seconds = lambda: 5.0
+    expired_ids = []
+    sweep = app.controller.expire_pending_decisions
+
+    def observe_sweep():
+        # The waiting worker also sweeps. Either caller can settle the head first.
+        expired = sweep()
+        expired_ids.extend(expired)
+        return expired
+
+    monkeypatch.setattr(app.controller, "expire_pending_decisions", observe_sweep)
     async with app.run_test(size=(100, 36)) as pilot:
         binding = BuddyBinding.for_session(app.target)
         modal = open_buddy_conversation(app, binding, allow_voice=False)
@@ -150,8 +160,9 @@ async def test_buddy_rendered_typed_head_spends_one_visible_allowance(kind):
                 == head.decision_id
             )
             clock.advance(3.0)
-            assert app.controller.expire_pending_decisions() == (head.decision_id,)
+            app.controller.expire_pending_decisions()
             result = await asyncio.wait_for(pending, 3)
+            assert expired_ids == [head.decision_id]
             assert result in (
                 {"write_file": "timeout"},
                 False,
