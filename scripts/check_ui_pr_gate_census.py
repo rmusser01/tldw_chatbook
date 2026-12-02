@@ -1580,6 +1580,8 @@ MINIMUM_FILES = 3101
 MINIMUM_FILES = 3106
 # TASK-33621.190: register the first-start dictation cancellation regression.
 MINIMUM_FILES = 3107
+# TASK-32720.1: register the RAG resume mode-change regression.
+MINIMUM_FILES = 3108
 
 
 def read_census(path: Path) -> list[str]:
