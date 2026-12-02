@@ -310,6 +310,7 @@ def test_generate_document_prompt_executes_against_real_db(tmp_path):
 
 def test_gateway_runtime_maps_all_five_real_prompt_handlers(tmp_path, monkeypatch):
     """All prompt registrations dispatch through the adapter to real SQLite."""
+    pytest.importorskip("mcp_unified", reason="mcp-unified extra not installed")
     from mcp_unified.gateway import GatewayRequestContext
 
     from tldw_chatbook.MCP.gateway_runtime import ChatbookGatewayRuntime
@@ -538,6 +539,7 @@ def test_get_rag_chunk_resource_reports_not_found_for_unknown_uuid(tmp_path):
 
 def test_gateway_runtime_maps_all_real_resources_and_continues_large_text(tmp_path):
     """All five server registrations dispatch through the adapter to real SQLite."""
+    pytest.importorskip("mcp_unified", reason="mcp-unified extra not installed")
     from mcp_unified.gateway import GatewayRequestContext
 
     from tldw_chatbook.MCP.gateway_runtime import ChatbookGatewayRuntime
