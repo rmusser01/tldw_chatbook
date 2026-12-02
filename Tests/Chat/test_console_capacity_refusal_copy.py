@@ -33,10 +33,13 @@ from Tests.Chat.test_console_compaction_live_session import (
     _live_controller,
     _system_rows,
 )
+from Tests.Chat.test_console_trace_action_calls import close_idle_handles  # noqa: F401 - fixture
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_context_budget_copy import MODEL_WINDOW_SETTING
 from tldw_chatbook.Chat.console_context_policy import (
-    ContextCompactionMode,
     ConsoleContextPolicyOverrides,
+    ContextCarryForwardMode,
+    ContextCompactionMode,
 )
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -394,3 +397,175 @@ def test_only_an_overflow_alert_marks_a_turn_not_sent() -> None:
 
     assert not blocks.is_predispatch_block("assistant-other-refusal")
     assert blocks.is_predispatch_block("assistant-overflow-refusal")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", [ContextCompactionMode.ASK, ContextCompactionMode.AUTOMATIC])
+@pytest.mark.parametrize("source", ["mixin", "prefill"])
+async def test_resend_budgets_replay_inputs_before_clearing_the_stopped_turn(
+    tmp_path, monkeypatch, mode, source
+):
+    import asyncio
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_compaction_live_session import _MODEL
+    from Tests.Chat.test_console_prompt_mixin_retry import A, capture_mode, select
+    from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+    from tldw_chatbook.Chat.console_turn_resend import resend_turn
+
+    started = asyncio.Event()
+
+    class StalledGateway(_LiveProviderGateway):
+        async def stream_chat(self, resolution, messages, **kwargs):
+            self.stream_calls += 1
+            if self.stream_calls == 1:
+                started.set()
+                await asyncio.Future()
+            yield "unexpected replay"
+
+    _db, store, controller, gateway = _live_controller(
+        tmp_path,
+        gateway=StalledGateway(),
+        overrides=ConsoleContextPolicyOverrides(compaction_mode=mode),
+    )
+    capture_mode(monkeypatch, False)
+    session_id = "session-1"
+    if source == "mixin":
+        _, scope = select(SimpleNamespace(store=store, controller=controller), monkeypatch)
+        scope.records[A.record_uuid]["prompt_definition"]["body"] = "hello there " * 1200
+    first = asyncio.create_task(
+        controller.submit_draft("A short prompt", session_id=session_id)
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=10)
+    finally:
+        controller.stop_active_run()
+        await first
+    messages = store.messages_for_session(session_id)
+    old_rows = [
+        (row.id, row.status, row.content)
+        for row in messages
+        if row.role is not ConsoleMessageRole.SYSTEM
+    ]
+    user = next(row for row in messages if row.role is ConsoleMessageRole.USER)
+    if source == "prefill":
+        store.replace_session_settings(
+            session_id,
+            ConsoleSessionSettings(
+                provider="openai", model=_MODEL, pinned_prefill=" x" * 1600
+            ),
+        )
+    gateway.context_window = 1024
+
+    result = await resend_turn(controller, user.id)
+
+    assert not result.accepted
+    assert "1,024" in result.visible_copy
+    assert "/compact" not in result.visible_copy
+    assert [
+        (row.id, row.status, row.content)
+        for row in store.messages_for_session(session_id)
+        if row.role is not ConsoleMessageRole.SYSTEM
+    ] == old_rows
+    assert gateway.stream_calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", [ContextCompactionMode.ASK, ContextCompactionMode.AUTOMATIC])
+async def test_buddy_refuses_overflow_when_the_only_exchange_is_kept(tmp_path, mode):
+    _db, store, controller, gateway = _live_controller(
+        tmp_path,
+        overrides=ConsoleContextPolicyOverrides(
+            compaction_mode=mode,
+            carry_forward_mode=ContextCarryForwardMode.MEMORY_WITH_LATEST_EXCHANGE,
+        ),
+    )
+    session_id = "session-1"
+    first = await controller.submit_draft("First question.", session_id=session_id)
+    assert first.accepted
+    store.set_session_draft(session_id, "Console draft")
+    gateway.context_window = 800
+
+    result = await controller.submit_draft(
+        "New question.", session_id=session_id, preserve_composer=True
+    )
+
+    assert not result.accepted
+    assert "no older complete" in result.visible_copy
+    assert "/compact" not in result.visible_copy
+    assert store.session_draft(session_id) == "Console draft"
+    assert store.dispatch_recovery_for_presentation(session_id) is None
+    assert gateway.stream_calls == 1 and gateway.auxiliary_calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("close_idle_handles", "shut_down_console_controllers")
+async def test_a_captured_retry_excludes_withheld_hook_context_from_its_budget(
+    tmp_path, monkeypatch
+):
+    from Tests.Chat.test_console_trace_action_calls import _calls, _console, _failed_turn
+    from tldw_chatbook.Agents.run_hooks import HookOutcome
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, plain_path=True, replies=replies
+    ) as app:
+        failed = await _failed_turn(app, replies)
+        resolve = app.gateway.resolve_for_send
+        prepare = app.gateway.prepare_chat_request
+
+        async def resolve_small(*args, **kwargs):
+            return replace(await resolve(*args, **kwargs), max_tokens=120)
+
+        def prepare_small(*args, **kwargs):
+            return prepare(*args, **(kwargs | {"context_window_override_tokens": 1024}))
+
+        async def legacy_hook(*_args, **_kwargs):
+            return HookOutcome(context=" x" * 1600)
+
+        monkeypatch.setattr(app.gateway, "resolve_for_send", resolve_small)
+        monkeypatch.setattr(app.gateway, "prepare_chat_request", prepare_small)
+        monkeypatch.setattr(app.controller, "_legacy_submission_hook_input", legacy_hook)
+        app.store.set_session_context_policy_overrides(
+            app.session.id,
+            ConsoleContextPolicyOverrides(compaction_mode=ContextCompactionMode.AUTOMATIC),
+        )
+        calls_before, sent_before = len(_calls(app)), len(app.sent)
+
+        result = await app.controller.retry_message(failed.id)
+
+        assert result.accepted, result.visible_copy
+        assert len(app.sent) == sent_before + 1
+        assert app.wire()[-1] == {"role": "user", "content": "And now?"}
+        assert [call[:2] for call in _calls(app)[calls_before:]] == [("retry", "complete")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("close_idle_handles", "shut_down_console_controllers")
+async def test_a_captured_retry_keeps_its_prefill_when_the_user_changes_the_pin(
+    tmp_path, monkeypatch
+):
+    from Tests.Chat.test_console_trace_action_calls import (
+        _calls,
+        _console,
+        _failed_turn,
+        _retry_reply,
+    )
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, replies=replies
+    ) as app:
+        await _failed_turn(app, replies)
+        apply_dictionaries = app.controller._apply_chat_dictionaries
+
+        async def change_pin(*args, **kwargs):
+            rows = await apply_dictionaries(*args, **kwargs)
+            app.store.set_session_pinned_prefill(app.session.id, "Later prefix")
+            return rows
+
+        monkeypatch.setattr(app.controller, "_apply_chat_dictionaries", change_pin)
+        before = len(_calls(app))
+
+        assert (await _retry_reply(app)).accepted
+        assert len(_calls(app)) == before + 1
