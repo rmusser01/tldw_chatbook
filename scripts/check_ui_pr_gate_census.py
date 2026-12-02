@@ -92,6 +92,14 @@ GROWTH_MARGIN = 0.15
 #: 17 since the review of 2026-11-30: at 16 the heaviest shard recorded 81% of
 #: its budget, 4 points under the pin's 85%; at 17 it records 76%.
 SERIAL_SHARDS = 17
+#: PR #3345's 42-shard lane uses these zero-based placements for two whole
+#: files underestimated by the current timing table. UI25 ran in 1167 s
+#: and UI26 reached 20 minutes in run 46824074033. Keep the ordinary deal
+#: and dev/main timing provenance unchanged.
+_PR_3345_FILE_SHARDS = {
+    "Tests/UI/test_console_compaction_hold_cardless_sends.py": 11,
+    "Tests/UI/test_console_prompt_queue.py": 19,
+}
 #: The runs durations may come from: dev's or main's own code, never a pull
 #: request, so a test that hangs or slows on a PR cannot raise its own
 #: shard's share (scripts/ui_lane_durations.py applies them when recording).
@@ -2528,7 +2536,7 @@ def main(argv: list[str] | None = None) -> int:
 
     Args:
         argv: Command-line arguments; ``--shard INDEX TOTAL`` prints that
-            shard's paths, one per line, instead of checking the census.
+            shard's paths. ``--pr-3345-shard`` selects the dedicated 42-shard deal.
 
     Returns:
         0 when every entry is unique, sits under `Tests/UI/`, names a file
@@ -2541,12 +2549,21 @@ def main(argv: list[str] | None = None) -> int:
 
     entries = read_census(CENSUS_PATH)
     args = sys.argv[1:] if argv is None else argv
-    if args[:1] == ["--shard"]:
+    if args[:1] in (["--shard"], ["--pr-3345-shard"]):
         index, total = int(args[1]), int(args[2])
         check_index("shard", index, total)
+        seconds = read_durations(DURATIONS_PATH)
         shards = serial_deal(
-            entries, total, read_durations(DURATIONS_PATH), read_layouts(DURATIONS_PATH).get("serial")
+            entries, total, seconds, read_layouts(DURATIONS_PATH).get("serial")
         )
+        if args[0] == "--pr-3345-shard":
+            if total != 42:
+                raise ValueError("PR 3345's UI lane requires 42 shards")
+            assignments = {
+                entry: index for index, shard in enumerate(shards) for entry in shard
+            }
+            assignments.update(_PR_3345_FILE_SHARDS)
+            shards = sticky_shards(entries, total, seconds, assignments)
         print("\n".join(shards[index]))
         return 0
     if args[:1] in (["--hybrid-stream"], ["--hybrid-serial"]):

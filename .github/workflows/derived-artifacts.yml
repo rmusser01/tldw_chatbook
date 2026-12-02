@@ -1308,7 +1308,7 @@ jobs:
           # shards by recorded duration (TASK-43400) and says why the census may
           # not silently shrink. Written to a file first so a failing checker
           # fails the step (bash -e) instead of yielding an empty list.
-          python scripts/check_ui_pr_gate_census.py --shard \
+          python scripts/check_ui_pr_gate_census.py --pr-3345-shard \
             "${{ strategy.job-index }}" "${{ strategy.job-total }}" \
             > "$RUNNER_TEMP/ui-shard.txt"
           mapfile -t SHARD < "$RUNNER_TEMP/ui-shard.txt"

@@ -288,6 +288,14 @@ def test_pr_3345_keeps_its_published_ui_budget():
         ordinary = next(
             step for step in jobs["ui-fast-lane"]["steps"] if step.get("name") == name
         )
+        if name == "Run the gated Tests/UI slice":
+            ordinary = {
+                **ordinary,
+                "run": ordinary["run"].replace(
+                    "check_ui_pr_gate_census.py --shard",
+                    "check_ui_pr_gate_census.py --pr-3345-shard",
+                ),
+            }
         assert step == ordinary
         assert not step.get("continue-on-error", False)
     run = next(step["run"] for step in steps if step.get("name") == "Run the gated Tests/UI slice")
@@ -345,6 +353,41 @@ def test_ui_gate_shards_cover_the_census_once_each_in_census_order(total):
     assert sorted(path for shard in shards for path in shard) == sorted(census)
     for shard in shards:
         assert shard == [path for path in census if path in shard]
+
+
+def test_pr_3345_redistributes_the_two_expensive_whole_files(capsys):
+    """The dedicated plan moves only the two whole files and retains the census."""
+    import importlib.util
+
+    checker = PROJECT_ROOT / "scripts" / "check_ui_pr_gate_census.py"
+    spec = importlib.util.spec_from_file_location("check_ui_pr_gate_census", checker)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    census = module.read_census(module.CENSUS_PATH)
+    total = len(
+        _workflow()["jobs"]["ui-fast-lane-pr-3345"]["strategy"]["matrix"]["shard"]
+    )
+
+    def assignments(flag):
+        owners = {}
+        for index in range(total):
+            assert module.main([flag, str(index), str(total)]) == 0
+            shard = capsys.readouterr().out.splitlines()
+            assert shard and set(shard) <= set(census), (flag, shard[:1])
+            assert shard == [entry for entry in census if entry in shard]
+            for entry in shard:
+                assert entry not in owners
+                owners[entry] = index + 1
+        assert set(owners) == set(census)
+        return owners
+
+    ordinary = assignments("--shard")
+    integration = assignments("--pr-3345-shard")
+    relocated = {
+        "Tests/UI/test_console_compaction_hold_cardless_sends.py": 12,
+        "Tests/UI/test_console_prompt_queue.py": 20,
+    }
+    assert integration == ordinary | relocated
 
 
 def test_ui_gate_shard_refuses_an_index_outside_the_split():
