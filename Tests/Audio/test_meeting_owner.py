@@ -1725,12 +1725,15 @@ def test_owner_never_imports_an_engine_package(tmp_path):
     assert "import sherpa_onnx" not in src and "import torch" not in src
 
 
-def test_optional_deps_lists_the_onnx_diarization_feature():
-    from tldw_chatbook.Utils.optional_deps import OPTIONAL_FEATURES
+def test_onnx_diarization_runtime_is_in_the_base_install():
+    import tomllib
+    from packaging.requirements import Requirement
 
-    feature = OPTIONAL_FEATURES["diarization_onnx"]
-    assert feature.package_dependencies == ("sherpa_onnx", "numpy")
-    assert feature.label == "Speaker diarization (ONNX)"
+    with (Path(__file__).resolve().parents[2] / "pyproject.toml").open("rb") as file:
+        project = tomllib.load(file)["project"]
+    core = {Requirement(item).name for item in project["dependencies"]}
+    assert {"sherpa-onnx", "numpy"} <= core
+    assert "diarization_onnx" not in project["optional-dependencies"]
 
 
 def test_prepare_reports_store_unavailable_without_raising(tmp_path, monkeypatch):
