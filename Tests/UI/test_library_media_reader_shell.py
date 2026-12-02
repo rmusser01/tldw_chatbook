@@ -1583,3 +1583,49 @@ async def test_apply_route_rejects_an_unknown_route_before_mutating() -> None:
         assert shell.route == "media"
         assert shell.has_class("library-media-route")
         assert not shell.has_class("library-notes-route")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exit_key", ["back", "escape"])
+async def test_narrow_return_reveals_selected_media_row(exit_key):
+    app = _build_media_test_app()
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=(80, 24)) as pilot:
+        screen, shell = await _open_media_shell(host, pilot)
+        grip = screen.query_one("#library-browse-items-grip")
+        grip.focus()
+        await pilot.press("enter")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.query_one("#library-media-row-1").region.width > 0,
+            message="Items did not open",
+        )
+        row = screen.query_one("#library-media-row-1")
+        row.focus()
+        await pilot.press("enter")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._media_state.reader_session.loaded_id is not None,
+            message="Selected media did not load",
+        )
+        selected = screen._media_state.reader_session.selected_id
+        assert selected == row.media_id, (
+            selected,
+            row.media_id,
+            screen._media_state.viewer_return,
+        )
+        if exit_key == "back":
+            control = screen.query_one("#library-media-back")
+            control.focus()
+            await pilot.press("enter")
+        else:
+            await pilot.press("escape")
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                screen.focused is screen.query_one("#library-media-row-1")
+                and screen.focused.region.width > 0
+            ),
+            message="Back must focus the visible original media row",
+        )
+        assert screen._media_state.reader_session.selected_id == selected

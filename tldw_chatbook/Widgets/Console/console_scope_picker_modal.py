@@ -32,20 +32,8 @@ can be selected, counted, or select-all-matching'd. This keeps the lister
 protocol itself universe-agnostic -- Task 9's real seams only need to answer
 "what matches this filter", never "what's in this workspace".
 
-Known v1 simplification: the "All" type tab merges one page from each of
-``media_lister``/``notes_lister`` (same offset/limit) and re-sorts the
-combined result client-side, rather than a true globally-paginated merge
-cursor across both sources. For libraries small enough to fit a handful of
-pages this is exact; for very large mixed libraries with universe restrictions,
-items dropped during per-type offset application become UNREACHABLE via the All
-tab's pagination (attempting to view later offsets re-applies the per-type
-offset, skipping past already-dropped items permanently). This is a deliberate
-v1 scope-narrowing decision. Workarounds: (1) browse a single-type tab
-(exact when no universe restriction applies -- the same per-page offset/
-universe-intersection issue affects a single-type tab's own pagination too,
-once a universe restricts it) or (2) use "Select all matching" to bypass
-pagination entirely. No caller-visible API depends on guaranteed All-tab
-pagination coverage, so this is not a bug.
+The All tab merges source-ordered prefixes and slices the resulting global
+order. A restricted universe counts eligible source rows while paging.
 
 Follows ``console_prompt_picker_modal.py``'s conventions: ``ModalScreen``,
 Esc-to-cancel via ``BINDINGS``, worker-loaded data with ``group=`` (never
@@ -422,30 +410,38 @@ class ConsoleScopePickerModal(SafeModalDismissMixin, ModalScreen[None]):
                 return  # A newer change superseded this in-flight refresh.
             matching.update((source_type, i) for i in ids)
 
-            try:
-                page = await lister.list_page(
-                    text=text,
-                    tags=tags,
-                    sort=sort,
-                    offset=self._offset,
-                    limit=self._page_size,
-                )
-            except Exception:
-                page = ScopeListPage(items=(), total_matching=0)
-            if token != self._refresh_token:
-                return
-            pages[source_type] = page
-            for scope_item in page.items:
-                key = (source_type, scope_item.source_id)
-                self._details_cache[key] = scope_item
-                # A key already selected (e.g. seeded from `initial` as a
-                # source_id-only placeholder, per _placeholder_item) gets
-                # upgraded to its real title/tags/updated_at the moment any
-                # page load happens to discover it -- Selected view then
-                # reflects the discovered details on its next render instead
-                # of staying stuck on the placeholder forever.
-                if key in self._selected:
-                    self._selected[key] = scope_item
+            # The visible page is a slice of the globally sorted union. Each
+            # source can supply up to the whole prefix before that slice.
+            wanted = self._offset + self._page_size
+            source_items = []
+            source_offset = 0
+            if len(types) == 1 and self._universe is None:
+                source_offset = self._offset
+                wanted = self._page_size
+            while len(source_items) < wanted:
+                try:
+                    page = await lister.list_page(
+                        text=text,
+                        tags=tags,
+                        sort=SORT_TITLE if sort == SORT_TYPE else sort,
+                        offset=source_offset,
+                        limit=self._page_size,
+                    )
+                except Exception:
+                    break
+                if token != self._refresh_token:
+                    return
+                for scope_item in page.items:
+                    key = (source_type, scope_item.source_id)
+                    self._details_cache[key] = scope_item
+                    if key in self._selected:
+                        self._selected[key] = scope_item
+                    if self._universe is None or key in self._universe:
+                        source_items.append(scope_item)
+                source_offset += len(page.items)
+                if not page.items or source_offset >= page.total_matching:
+                    break
+            pages[source_type] = ScopeListPage(items=tuple(source_items), total_matching=len(ids))
 
         if self._universe is not None:
             matching &= self._universe
@@ -458,7 +454,8 @@ class ConsoleScopePickerModal(SafeModalDismissMixin, ModalScreen[None]):
                 if key in matching:
                     combined.append((source_type, scope_item))
         combined = self._sort_combined(combined)
-        self._page_items = combined[: self._page_size]
+        start = self._offset if len(types) > 1 or self._universe is not None else 0
+        self._page_items = combined[start : start + self._page_size]
 
         await self._render_current_view()
         self._render_footer()
