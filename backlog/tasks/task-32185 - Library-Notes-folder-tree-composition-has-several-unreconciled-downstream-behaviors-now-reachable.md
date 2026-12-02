@@ -3,10 +3,10 @@ id: TASK-32185
 title: >-
   Library Notes: folder-tree composition has several unreconciled downstream
   behaviors now reachable
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-09-09 18:16'
-updated_date: '2026-12-02T07:24:51Z'
+updated_date: '2026-12-02T08:21:32Z'
 labels:
   - library
   - notes
@@ -246,4 +246,8 @@ The two mounted journeys reproduced those failures on `296be838ec` and passed af
 **Hosted Console verification for PR #3849.** The focus check now waits for the requested Screen target and its widget focus state. The held-run check waits for the painted streaming status and its measured width within the existing five-second setup. The existing focus-style comparison, the six-poll ten-second measurement and all original layout assertions remain in place.
 
 The original tests on `dev` reproduced the hosted style mismatch and the three layout requests from a late streaming status. Both corrected tests passed the same probes. Withholding the draft restyle still failed the original focus assertion, and injecting a layout request during an unchanged poll still failed the original six-poll assertion. Both affected modules passed all 21 tests. The controlled runs identify a way each failure occurs.
+
+**PR #3849 verification.** The saved-age and Notes rail fixes completed the remaining acceptance criteria. The review correction covers both the wide reselect and the compact Library grip. The local Notes checks passed 30 mounted cases and 108 focused checks. The two Console readiness modules passed all 21 tests and retained both original regression assertions.
+
+The independently reviewed source commit `601c2d14bd` passed CI preflight, dev smoke and affected contracts, all 17 UI shards, the required aggregate, both lint gates, and Perf Guard on their first automatic attempts. [Required CI](https://github.com/rmusser01/tldw_chatbook/actions/runs/46832743235/job/143315810390) · [Lint](https://github.com/rmusser01/tldw_chatbook/actions/runs/46832743010) · [Perf Guard](https://github.com/rmusser01/tldw_chatbook/actions/runs/46832743045)
 <!-- SECTION:NOTES:END -->

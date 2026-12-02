@@ -2,10 +2,10 @@
 id: TASK-32503
 title: >-
   Library Notes: a saved note's row keeps its stale age until the next refetch
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-09-11 10:30'
-updated_date: '2026-11-30T16:25:54Z'
+updated_date: '2026-12-02T08:21:34Z'
 labels:
   - library
   - notes
@@ -67,4 +67,8 @@ Reason: The existing versioned save acknowledgement supplies the timestamp. This
 **2026-11-30 follow-up.** On dev `702260c9c3`, holding the Back snapshot refetch confirmed that the ordinary browse row already uses the saved timestamp. A body-only save left the older timestamp in the active filter window. The save patch now updates the timestamp on that note's cached filter placements in place within the existing query order. The existing rename behavior still clears a filter whose results include the renamed note.
 
 The real local save reply omits `last_modified`. The mounted filtered case exercises that fallback, and the browse case exercises an explicit save timestamp. With the original projection restored, the filtered row displayed `21w` while refetch was held. The fixed projection displayed `now` before the same release. Both cases are back in the existing Library shell push shards. ADR-293 and ADR-086 apply.
+
+**PR #3849 verification.** The saved-age regression checks browse and filtered rows against the save receipt while the next fetch is held. The mounted cases passed, and the original regression is included in the existing dev push selection.
+
+The independently reviewed source commit `601c2d14bd` passed CI preflight, dev smoke and affected contracts, all 17 UI shards, the required aggregate, both lint gates, and Perf Guard on their first automatic attempts. [Required CI](https://github.com/rmusser01/tldw_chatbook/actions/runs/46832743235/job/143315810390) · [Lint](https://github.com/rmusser01/tldw_chatbook/actions/runs/46832743010) · [Perf Guard](https://github.com/rmusser01/tldw_chatbook/actions/runs/46832743045)
 <!-- SECTION:NOTES:END -->
