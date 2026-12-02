@@ -22,7 +22,7 @@ def checked_app(profile, role, *, check_only=False):
     guard.require_checked(profile)
     if check_only:
         return result
-    observer_class = module.load("postsave_observer", "postsave-observer.py", "d9d3224e2dde9a630700bea33ef636d838bf5f79ee24676017436b1e60efe981").Observer
+    observer_class = module.load("postsave_observer", "postsave-observer.py", "840caa508fd1d607af3ea7a5bd70466f7c5ad13ac181573df6f2b910029ea3a3").Observer
     observer = observer_class(module.ROOTS[role][0], profile / "postsave-spans.json")
     observer.start()
     try:

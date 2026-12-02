@@ -86,6 +86,11 @@ EXTRA["DB/private_sqlite_process.py"].update({"HelperLease.initial_response", "H
 EXTRA["DB/private_sqlite.py"] = {"prepare_in_helper", "_helper_result", "_owned_helper", "verify_expected_named_identity", "_prepare_source_artifacts"}
 EXTRA["DB/private_sqlite_protocol.py"] = {"PrepareResult.from_payload", "FileIdentity.from_payload", "FileIdentity.__post_init__", "FileIdentity.to_payload", "validate_payload", "encode_frame", "read_frame_from", "_check_nesting"}
 
+APPEARANCE_LINES = {'ConsoleWorkspaceController.conversation_menu_presentation': [3019], 'ConsoleWorkspaceController.console_session_switcher_active_entries': [3628], 'ConsoleWorkspaceController._merge_console_browser_rows': [4424], 'ConsoleWorkspaceController._console_conversation_appearance_map': [3280, 3283, 3286, 3295, 3300, 3305, 3306, 3308, 3311, 3316, 3329, 3330, 3334], 'ConsoleWorkspaceController._request_appearance_refresh': [7327, 7335, 7336], 'ConsoleWorkspaceController._refresh_appearances': [7352, 7356, 7359, 7364, 7379, 7380, 7386], 'ConsoleWorkspaceController._write_console_conversation_appearance_off_loop': [8565]}
+EXTRA.setdefault('UI/Console_Modules/workspace.py', set()).update(APPEARANCE_LINES)
+EXTRA.setdefault("Chat/chat_conversation_service.py", set()).add("ChatConversationService.get_conversation_appearances")
+EXTRA.setdefault("DB/ChaChaNotes_DB.py", set()).add("CharactersRAGDB.get_conversations_metadata_by_ids")
+
 from importlib.util import find_spec
 
 TEXTUAL_ROOT = Path(find_spec('textual').origin).parent
@@ -110,6 +115,7 @@ class Observer:
         self.permission_thread = None
         self.tool = next(i for i in (3, 4, 5) if sys.monitoring.get_tool(i) is None)
         self.callbacks = {}
+        self.appearance_lines = {}
 
     def selected(self, code):
         prefix = str(self.root / "tldw_chatbook") + "/"
@@ -204,9 +210,15 @@ class Observer:
                     mask |= events.CALL | events.C_RETURN | events.C_RAISE
                 if code.co_qualname in HOOK_LINES | UI_LINES or code.co_name in {"prepare_console_tools", "run_preparation_read", "invoke", "refresh_presentation_if_scope_changed", "refresh_if_scope_changed"}:
                     mask |= events.LINE
+                if self.code_paths.get(code.co_filename) == "tldw_chatbook/UI/Console_Modules/workspace.py" and code.co_qualname in APPEARANCE_LINES:
+                    self.appearance_lines[code] = frozenset(APPEARANCE_LINES[code.co_qualname])
+                    mask |= events.LINE
                 monitor.set_local_events(self.tool, code, mask)
             self.record(code, "start")
         def line(code, lineno):
+            allowed = self.appearance_lines.get(code)
+            if allowed is not None and lineno not in allowed:
+                return monitor.DISABLE
             self.record(code, "line", lineno)
         def returned(code, offset, value):
             self.record(code, "return")
@@ -243,5 +255,5 @@ class Observer:
         for event in self.callbacks:
             monitor.register_callback(self.tool, event, None)
         monitor.free_tool_id(self.tool)
-        self.output.write_text(json.dumps({"rows": self.rows, "overflow": self.overflow, "tool_id": self.tool, "observer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "scope": "Focused hook-config phase diagnostic, metadata only: original _posture/_content and stdlib Path.resolve/realpath boundaries, no callback replacement, no payload/arguments/locals; post-save-only original function/import spans, global exception events disabled; spans include scheduling; no arguments/locals/content or native paint; timing baseline excludes this observer; LINE enabled only for prepare_console_tools, finite preparation-read submit/invoke functions, and the two selected Character display/freshness dispatch functions; narrow native helper/storage/fingerprint boundaries; helper starts include five optional scalar tracked code positions, never raw frames, source values or paths from frame locals; hot descriptor/file/cursor/check selections omitted; 32768 event ceiling"}, indent=2) + "\n")
+        self.output.write_text(json.dumps({"rows": self.rows, "overflow": self.overflow, "tool_id": self.tool, "observer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "scope": "Focused hook-config phase diagnostic, metadata only: original _posture/_content and stdlib Path.resolve/realpath boundaries, no callback replacement, no payload/arguments/locals; post-save-only original function/import spans, global exception events disabled; spans include scheduling; no arguments/locals/content or native paint; timing baseline excludes this observer; LINE enabled only for prepare_console_tools, finite preparation-read submit/invoke functions, and the two selected Character display/freshness dispatch functions; narrow native helper/storage/fingerprint boundaries; helper starts include five optional scalar tracked code positions, never raw frames, source values or paths from frame locals; fixed appearance cache, scheduling and publication positions; hot descriptor/file/cursor/check selections omitted; 32768 event ceiling"}, indent=2) + "\n")
         assert not self.overflow, "profile overflow; do not qualify truncated data"
