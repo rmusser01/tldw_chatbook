@@ -889,9 +889,12 @@ async def test_owned_mcp_currentness_uses_actual_worker_and_effect_lanes(
 
 
 def _post_barrier(entered, release, mode):
+    # Readers treat existence as the checkpoint, so publish only closed JSON.
+    staged = entered.with_name(entered.name + ".tmp")
     return (
         "import json,sys,time;from pathlib import Path;e=json.load(sys.stdin);"
-        f"Path({str(entered)!r}).write_text(json.dumps(e));"
+        f"staged=Path({str(staged)!r});staged.write_text(json.dumps(e));"
+        f"staged.replace({str(entered)!r});"
         f"exec({f'while not Path({str(release)!r}).exists(): time.sleep(0.01)'!r});"
         + (
             "raise SystemExit(1)"

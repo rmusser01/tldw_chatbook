@@ -609,6 +609,8 @@ def test_removing_an_older_noncritical_member_fails_current_floor(monkeypatch, c
     entries = module.read_census(module.CENSUS_PATH)
     assert module.main([]) == 0
     capsys.readouterr()
+    # Incoming selectors can leave the live census above the floor.
+    entries = entries[: module.MINIMUM_FILES]
     entries.remove("Tests/UI/test_adaptive_pane_shell.py")
     monkeypatch.setattr(module, "read_census", lambda path: entries)
     assert module.main([]) == 1
