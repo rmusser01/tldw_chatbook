@@ -867,12 +867,14 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
 ):
     """Review M1/M4: exit 5 warns and passes; any other non-zero fails, all reported."""
     trace_tests = "Tests/Chat/test_console_trace_action_calls.py"
+    recovery_tests = "Tests/UI/test_console_trace_recovery_after_provider_error.py"
     codes = {
         "Tests/CI": 0,
         "Tests/a.py": 5,
         "Tests/b.py": 1,
         "Tests/c.py": 2,
         trace_tests: 0,
+        recovery_tests: 0,
     }
     calls = []
 
@@ -882,7 +884,7 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
 
     monkeypatch.setenv(
         "CI_TEST_TARGETS",
-        json.dumps(["Tests/a.py", "Tests/b.py", "Tests/c.py", trace_tests]),
+        json.dumps(["Tests/a.py", "Tests/b.py", "Tests/c.py", trace_tests, recovery_tests]),
     )
     assert runner.main(run=fake_run) == 1
     out = capsys.readouterr().out
@@ -890,7 +892,7 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
     assert "Failed: Tests/b.py, Tests/c.py" in out
     assert all(argv[-2:] == ["--timeout=180", "--tb=short"] for argv in calls)
     parallel = [argv for argv in calls if "-n" in argv]
-    assert [argv[3] for argv in parallel] == ["Tests/CI", trace_tests]
+    assert [argv[3] for argv in parallel] == ["Tests/CI", trace_tests, recovery_tests]
     assert all(argv[4:6] == ["-n", "4"] for argv in parallel)
     monkeypatch.setenv("CI_TEST_TARGETS", json.dumps(["Tests/a.py"]))
     assert runner.main(run=fake_run) == 0
