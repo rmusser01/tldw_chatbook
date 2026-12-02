@@ -484,6 +484,7 @@ async def test_a_send_pressed_during_the_first_send_save_waits_and_is_sent(
     )
     from tldw_chatbook import config
     from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.message_metadata import terminal_receipt_id_for_message
 
     gateway = CapturingGateway()
     app = _build_console_send_test_app()
@@ -511,6 +512,22 @@ async def test_a_send_pressed_during_the_first_send_save_waits_and_is_sent(
             await _select_llamacpp_console(console)
             composer = console.query_one("#console-native-composer", ConsoleComposerBar)
             send = console.query_one("#console-send-message", Button)
+            runtime = console._console_runtime()
+            acknowledge = runtime.acknowledge_rendered_terminal_receipts
+            seen_receipts: set[tuple[str, str]] = set()
+
+            def record_acknowledged_receipts(rendered, **kwargs):
+                acknowledged = acknowledge(rendered, **kwargs)
+                seen_receipts.update(
+                    pair for pair in rendered if pair[1] in acknowledged
+                )
+                return acknowledged
+
+            monkeypatch.setitem(
+                vars(runtime),
+                "acknowledge_rendered_terminal_receipts",
+                record_acknowledged_receipts,
+            )
             composer.load_draft("first message")
             send.press()
             await _wait_for_reply(console, pilot)
@@ -518,7 +535,6 @@ async def test_a_send_pressed_during_the_first_send_save_waits_and_is_sent(
                 if saving.is_set():
                     break
                 await pilot.pause(0.05)
-            runtime = console._console_runtime()
             assert saving.is_set() and runtime._first_send_publishing
 
             composer.load_draft("second message")
@@ -536,20 +552,34 @@ async def test_a_send_pressed_during_the_first_send_save_waits_and_is_sent(
             assert len(gateway.sent_messages) == 1, "the Send did not wait"
             release.set()
             store = console._ensure_console_chat_store()
+            chat = next(s for s in store.sessions() if s.id == store.active_session_id)
 
-            def replies() -> list[str]:
+            def replies():
                 return [
-                    m.content
-                    for m in store.messages_for_session(store.active_session_id)
+                    m
+                    for m in store.messages_for_session(chat.id)
                     if m.role.value == "assistant" and m.status == "complete"
                 ]
 
-            # The second turn starts after the save's real write, then
-            # captures, admits and commits: allow for a loaded host.
+            def replies_seen() -> bool:
+                completed = replies()
+                receipts = {terminal_receipt_id_for_message(m) for m in completed}
+                return (
+                    len(completed) == len(receipts) == 2
+                    and "" not in receipts
+                    and all(
+                        (chat.persisted_conversation_id, receipt) in seen_receipts
+                        for receipt in receipts
+                    )
+                )
+
+            # The second turn starts after the real save. Keep the Console
+            # mounted until both saved replies have been rendered and acknowledged.
             deadline = time.monotonic() + 30
-            while time.monotonic() < deadline and len(replies()) < 2:
+            while time.monotonic() < deadline and not replies_seen():
                 await pilot.pause(0.05)
-            saved = replies()
+            saved = [m.content for m in replies()]
+            both_replies_seen = replies_seen()
             # Every row, so a refusal written to the transcript shows here.
             rows = [
                 (m.role.value, (m.content or "")[:80])
@@ -565,6 +595,7 @@ async def test_a_send_pressed_during_the_first_send_save_waits_and_is_sent(
     ], rows
     assert saved == ["accepted", "accepted"], rows
     assert app.app_config["console"]["onboarding"]["first_send_completed"] is True
+    assert both_replies_seen, rows
 
 
 @pytest.mark.bootstrap_profile
