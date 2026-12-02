@@ -123,11 +123,11 @@ def test_private_pipe_decodes_each_length_header_once(direction, tmp_path, monke
     if direction == "child_input":
         frames = [
             codec.encode_frame(request(path)),
-            codec.encode_frame({"version": 1, "operation": "close"}),
+            codec.encode_frame({"version": 2, "operation": "close"}),
         ]
         stream = io.BytesIO(b"".join(frames))
         assert codec.read_frame(stream) == request(path)
-        assert codec.read_frame(stream) == {"version": 1, "operation": "close"}
+        assert codec.read_frame(stream) == {"version": 2, "operation": "close"}
         assert codec.read_frame(stream) is None
     else:
 
@@ -151,7 +151,7 @@ def test_private_pipe_decodes_each_length_header_once(direction, tmp_path, monke
 
 def test_stream_keeps_next_frame_after_maximum_sized_body():
     codec = protocol()
-    close = {"version": 1, "operation": "close"}
+    close = {"version": 2, "operation": "close"}
     body = json.dumps(close).encode().ljust(codec.MAX_BODY_BYTES, b" ")
     first = framed(body)
     second = codec.encode_frame(close)

@@ -46,9 +46,6 @@ from textual.widgets import Button
 # under the collection bootstrap first, before config freezes its source owner.
 import tldw_chatbook.app  # noqa: F401
 from tldw_chatbook.Widgets import glyph_fallback
-from Tests.UI.test_console_rail_filter_typing import (
-    _settled_tray as _settled_width_tray,
-)
 from Tests.UI.test_console_run_tick_layout_requests import _LayoutRequests, _names
 from Tests.UI.test_console_send_transition_layout_requests import (
     _browser_delta,
@@ -273,9 +270,25 @@ async def _remount(host, pilot, state) -> ConsoleWorkspaceContextTray:
     )
     await host.mount(host.tray)
     tray = await _settled_tray(host, pilot)
-    # The fallback title width can outlive the first idle pump.
-    if not tray._row_width_measured or tray.recompose_in_flight:
-        await _settled_width_tray(host, pilot)
+    # The width latch flips before Textual delivers the relabel recompose.
+    # Wait for its published rows and their fitted geometry before sampling.
+    for _ in range(40):
+        if (
+            tray._row_width_measured
+            and not tray.recompose_in_flight
+            and not tray._layout_required
+            and tray.has_current_publication()
+        ):
+            browser = tray.query_one("#console-workspace-conversations")
+            if 0 < browser.virtual_region.height and (
+                browser.virtual_region.bottom == tray.region.height
+            ):
+                break
+        await pilot.pause()
+    else:
+        pytest.fail(
+            "The remounted tray did not publish and fit its measured-width rows"
+        )
     assert tray._row_width_measured and not tray.recompose_in_flight
     return tray
 

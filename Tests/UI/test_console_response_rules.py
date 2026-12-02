@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 import traceback
+from functools import partial
 
 import pytest
 from textual.errors import NoWidget
@@ -712,9 +713,45 @@ async def test_rule_phase_events_project_only_the_mounted_current_session(
             async with asyncio.timeout(5):
                 await case.helper_entered.wait()
             await case.pilot.pause()
+            delivered_fixed_timer = False
+
+            async def settle_pending_control_sync():
+                nonlocal delivered_fixed_timer
+                console = case.console
+                if (
+                    not delivered_fixed_timer
+                    and type(console._console_fixed_replay_backoff_at) is bool
+                ):
+                    pending = [
+                        timer
+                        for timer in console._timers
+                        if timer._interval == 0.2
+                        and timer._task is not None
+                        and not timer._task.done()
+                        and isinstance(timer._callback, partial)
+                        and timer._callback.func == console.call_next
+                        and timer._callback.args
+                        == (console._run_coalesced_control_bar_sync,)
+                    ]
+                    if pending:
+                        (timer,) = pending
+                        task = timer._task
+                        # Deliver the real fixed callback once inside the old
+                        # allowance. Its normal tick can occur after that window.
+                        delivered_fixed_timer = True
+                        timer.pause()
+                        try:
+                            await timer._tick(next_timer=time.monotonic(), count=0)
+                        finally:
+                            timer.stop()
+                        await asyncio.gather(task, return_exceptions=True)
+                        return
+                await asyncio.sleep(0.01)
+
             await _until(
                 lambda: not case.console._console_control_bar_sync_scheduled,
                 "Console control-bar sync settling before the rebuild hold",
+                step=settle_pending_control_sync,
                 timeout=remaining,
             )
             assert case.console._console_credential_poll_timer is not None
