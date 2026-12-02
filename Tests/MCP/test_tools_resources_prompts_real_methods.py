@@ -467,10 +467,7 @@ def test_search_conversations_uses_a_real_content_search_accessor(
 def test_search_conversations_filters_by_character_id(
     tmp_path, offline_mcp_rag_service
 ):
-    """The character_id filter reads `result.get("character_id")` off the
-    conversation row returned by `search_conversations_by_content` -- a
-    real `conversations.character_id` column -- so a non-matching filter
-    must exclude the conversation instead of raising."""
+    """A character with no matching conversations receives an empty page."""
     from tldw_chatbook.MCP.tools import MCPTools
 
     chachanotes_db, media_db = _real_dbs(tmp_path)
@@ -633,3 +630,21 @@ def test_gateway_runtime_maps_all_real_resources_and_continues_large_text(tmp_pa
         assert any(item["uri"] == f"note://{note_id}" for item in catalog)
 
     asyncio.run(exercise())
+
+
+def test_character_filter_precedes_conversation_limit(tmp_path, offline_mcp_rag_service):
+    from tldw_chatbook.MCP.tools import MCPTools
+
+    db, media_db = _real_dbs(tmp_path)
+    tools = MCPTools(db, media_db)
+    for index in range(3):
+        character = db.add_character_card({"name": f"Keeper {index}"})
+        conv = db.add_conversation({"title": f"Trip {index}", "character_id": character})
+        db.add_message({"conversation_id": conv, "sender": "user", "content": "Kyoto travel"})
+
+    ranked = asyncio.run(tools.search_conversations("Kyoto", limit=3))
+    assert len(ranked) == 3
+    last = ranked[-1]
+    assert asyncio.run(tools.search_conversations("Kyoto", limit=1)) == ranked[:1]
+    assert asyncio.run(tools.search_conversations("Kyoto", limit=1, character_id=last["character_id"])) == [last]
+    assert last["preview"] == "Kyoto travel"

@@ -244,13 +244,11 @@ class MCPTools:
                 self.chachanotes_db.search_conversations_by_content,
                 search_query=query,
                 limit=limit,
+                character_id=character_id,
             )
 
             conversations = []
             for result in results:
-                if character_id and result.get("character_id") != character_id:
-                    continue
-
                 preview = ""
                 matching_messages = await asyncio.to_thread(
                     self.chachanotes_db.search_messages_by_content,
