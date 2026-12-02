@@ -18356,6 +18356,7 @@ class ConsoleChatController:
             capture_mode=capture[0],
             prefill=prefill,
             turn_skill_bindings=skill_bindings,
+            existing_reply_id=message_id,
         ):
             return refusal  # TASK-33621.4: no new attempt to fail
         if resend_cleanup is not None and (refusal := resend_cleanup()):

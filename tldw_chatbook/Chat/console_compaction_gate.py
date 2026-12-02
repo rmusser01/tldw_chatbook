@@ -55,6 +55,7 @@ async def refuse_turn_action(
     capture_mode: ConsoleTraceCaptureMode,
     prefill: str | None = None,
     turn_skill_bindings: tuple[str, ...] = (),
+    existing_reply_id: str | None = None,
 ) -> Any | None:
     """Refuse an unavailable compaction hold or a request that cannot fit.
 
@@ -69,6 +70,7 @@ async def refuse_turn_action(
         capture_mode: The route's frozen trace capture mode.
         prefill: Optional assistant prefix used by the replay.
         turn_skill_bindings: Exact admitted skill identities for this request.
+        existing_reply_id: Failed reply being retried, if this replay owns one.
 
     Returns:
         The blocked result to return, or None to go on.
@@ -82,7 +84,10 @@ async def refuse_turn_action(
     mode = controller._compaction_mode_for(session)
     if mode is ContextCompactionMode.OFF:
         return None
-    from tldw_chatbook.Chat.console_action_capture import HookContextRow
+    from tldw_chatbook.Chat.console_action_capture import (
+        MIXIN_UNAVAILABLE_COPY,
+        HookContextRow,
+    )
     from tldw_chatbook.Chat.console_chat_controller import NATIVE_MESSAGE_ID_KEY
     from tldw_chatbook.Chat.console_prepared_request import compose_current_mixin_messages
     from tldw_chatbook.Chat.console_prompt_mixin_models import MixinSnapshotUnavailableError
@@ -112,8 +117,13 @@ async def refuse_turn_action(
                 attempt_id=turn_context.library_authority.attempt_id,
             )
         except MixinSnapshotUnavailableError:
-            # The replay owns the existing failure outcome for an unavailable snapshot.
-            return None
+            if existing_reply_id is not None:
+                return controller._block_context_preflight(
+                    session_id=session_id,
+                    assistant_message_id=existing_reply_id,
+                    visible_copy=MIXIN_UNAVAILABLE_COPY,
+                )
+            return controller._block(session_id, MIXIN_UNAVAILABLE_COPY)
     hold, alert = await controller._assess_context_compaction(
         session_id=session_id,
         resolution=resolution,
