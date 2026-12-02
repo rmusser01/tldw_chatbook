@@ -70,6 +70,8 @@ Families: cross-encoder (local, offline — loads with `local_files_only=True`; 
 
 Protected-file checks use the lightweight `RAG_Search/state_paths.py` accessors; they do not initialize the optional RAG runtime to locate its state. The existing getters in `simplified/config.py` and `config_profiles.py` retain their no-argument APIs and live configuration/user-data seams. Chroma priority remains `RAG_PERSIST_DIR` → current vector-store setting → legacy Chroma setting → user-data `chromadb`; profiles remain user-data `rag_profiles`. Resolution is live, with no new directory cache or change to sensitive-path memoization. [ADR-357](../../backlog/decisions/357-lightweight-rag-state-path-resolution.md) records the import boundary and compatibility requirements.
 
+Ordinary Backfill tracks progress for each native Chroma collection UUID. Previous unqualified receipts trigger a one-time rebuild. Conversation backfill compares a text-free message revision before opening the transcript and reads changed chats in complete chronological order without selecting attachment blobs. See [ADR-370](../../backlog/decisions/370-rag-collection-progress-and-complete-transcripts.md).
+
 ## Boundaries
 
 - `RAG_Search/simplified/` owns the engine; `RAG_Search/chunking_service.py` is the only door into `Chunking/`; `DB/RAG_Indexing_DB.py` owns incremental bookkeeping, not vectors.

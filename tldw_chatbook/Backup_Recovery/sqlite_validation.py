@@ -835,6 +835,29 @@ class _Restrictions:
                 )
                 if allowed:
                     return sqlite3.SQLITE_OK
+            if (
+                self.migration_owner == "db.rag_indexing"
+                and source is None
+                and database == "main"
+            ):
+                # The two admitted v0 schemas differ only by the embedding cache.
+                if (
+                    action == sqlite3.SQLITE_CREATE_TABLE
+                    and first in {"projection_items", "embedding_cache"}
+                    or action in {sqlite3.SQLITE_CREATE_INDEX, sqlite3.SQLITE_REINDEX}
+                    and first
+                    in {
+                        "sqlite_autoindex_projection_items_1",
+                        "sqlite_autoindex_embedding_cache_1",
+                        "idx_embedding_cache_created",
+                    }
+                    or action == sqlite3.SQLITE_INSERT
+                    and first == "sqlite_master"
+                    or action == sqlite3.SQLITE_UPDATE
+                    and first == "sqlite_master"
+                    and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                ):
+                    return sqlite3.SQLITE_OK
             # Fixed Dreams predecessor migrations only; candidate catalog matched
             # before this gate. No writes to story/profile payloads outside copy.
             if self.migration_owner == "db.dreams":

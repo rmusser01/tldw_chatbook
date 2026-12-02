@@ -38,6 +38,8 @@ Design notes:
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import queue
 import threading
 import time
@@ -56,7 +58,6 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
-    Tuple,
 )
 
 from loguru import logger
@@ -533,6 +534,7 @@ class IndexEntry:
     last_modified: datetime
     document: Dict[str, Any]
     source_path: Path | None = None
+    transcript_revision: str | None = None
 
 
 @dataclass(frozen=True)
@@ -667,7 +669,7 @@ def note_index_entry(note: Optional[Mapping[str, Any]]) -> Optional[IndexEntry]:
 
 def conversation_document(
     conversation: Optional[Mapping[str, Any]],
-    messages: Optional[Sequence[Mapping[str, Any]]],
+    messages: Optional[Iterable[Mapping[str, Any]]],
 ) -> Optional[Dict[str, Any]]:
     """Build an indexable transcript document from a conversation and its messages."""
     if not conversation:
@@ -699,7 +701,7 @@ def conversation_document(
 
 def conversation_index_entry(
     conversation: Optional[Mapping[str, Any]],
-    messages: Optional[Sequence[Mapping[str, Any]]],
+    messages: Optional[Iterable[Mapping[str, Any]]],
 ) -> Optional[IndexEntry]:
     """Build an IndexEntry from a conversation and its messages (None when empty)."""
     document = conversation_document(conversation, messages)
@@ -754,6 +756,13 @@ def _retire_indexing_db(indexing_db: Any | None) -> None:
     if type(indexing_db) is RAGIndexingDB:
         RAGIndexingDB.close_idle_connections(indexing_db)
         RAGIndexingDB.close(indexing_db)
+
+
+def _collection_progress_id(service: Any) -> str | None:
+    """Identify the actual destination when the vector store supports persistent progress."""
+    store = getattr(service, "vector_store", None)
+    value = getattr(store, "indexing_collection_id", None)
+    return value if isinstance(value, str) else None
 
 
 def _attach_embedding_cache_store(service: Any, indexing_db: Optional[Any]) -> None:
@@ -835,6 +844,7 @@ async def index_entries(
     summary["skipped"] += len(entries) - len(latest)
     entries = list(latest.values())
 
+    collection_id = _collection_progress_id(service) if indexing_db is not None else None
     to_index: List[IndexEntry] = []
     if indexing_db is None:
         to_index.extend(entries)
@@ -849,13 +859,22 @@ async def index_entries(
         # exactly as the per-entry except did -- indexing is idempotent).
         ids_by_type: Dict[str, List[str]] = {}
         for entry in entries:
-            ids_by_type.setdefault(entry.item_type, []).append(entry.item_id)
+            if entry.transcript_revision is None:
+                ids_by_type.setdefault(entry.item_type, []).append(entry.item_id)
         last_modified_by_type: Dict[str, Optional[Dict[str, datetime]]] = {}
         for item_type, item_ids in ids_by_type.items():
             try:
-                last_modified_by_type[item_type] = (
-                    indexing_db.get_indexed_items_by_ids(item_type, item_ids)
-                )
+                if collection_id is None:
+                    last_modified_by_type[item_type] = (
+                        indexing_db.get_indexed_items_by_ids(item_type, item_ids)
+                    )
+                else:
+                    receipts = indexing_db.projection_receipts(
+                        item_type, item_ids, collection_id
+                    )
+                    last_modified_by_type[item_type] = {
+                        key: modified for key, (modified, _) in receipts.items()
+                    }
             except Exception as e:
                 logger.warning(
                     "Indexing-state batch read failed; indexing batch "
@@ -947,7 +966,7 @@ async def index_entries(
 
     # Indexing-state rows for the whole batch, written in ONE transaction
     # below rather than one open+commit per item (task-15466).
-    indexed_records: List[Tuple[str, str, Any, int]] = []
+    indexed_records = []
     for entry in to_index:
         result = results_by_doc.get(entry.document["id"])
         if result is not None and result.success:
@@ -976,14 +995,15 @@ async def index_entries(
                 continue
             summary["indexed"] += 1
             if indexing_db is not None:
-                indexed_records.append(
-                    (
-                        entry.item_id,
-                        entry.item_type,
-                        entry.last_modified,
-                        result.chunks_created,
-                    )
+                record = (
+                    entry.item_id,
+                    entry.item_type,
+                    entry.last_modified,
+                    result.chunks_created,
                 )
+                if entry.transcript_revision is not None:
+                    record += ({"transcript_revision": entry.transcript_revision},)
+                indexed_records.append(record)
         else:
             error = getattr(result, "error", None) or "no indexing result returned"
             summary["failed"] += 1
@@ -994,7 +1014,10 @@ async def index_entries(
 
     if indexed_records:
         try:
-            indexing_db.mark_items_indexed(indexed_records)
+            if collection_id is None:
+                indexing_db.mark_items_indexed(indexed_records)
+            else:
+                indexing_db.mark_items_indexed(indexed_records, collection_id=collection_id)
         except Exception as e:
             # Tracking stays best-effort, exactly as the per-item form was:
             # the documents ARE indexed, so `indexed` is not decremented; an
@@ -1067,7 +1090,11 @@ async def remove_entries(
     for removal in deleted:
         if indexing_db is not None:
             try:
-                indexing_db.remove_indexed_item(removal.item_id, removal.item_type)
+                collection_id = _collection_progress_id(service)
+                if collection_id is None:
+                    indexing_db.remove_indexed_item(removal.item_id, removal.item_type)
+                else:
+                    indexing_db.remove_indexed_item(removal.item_id, removal.item_type, collection_id=collection_id)
             except Exception as e:
                 message = (
                     f"{removal.item_type} {removal.item_id} tracking cleanup "
@@ -1808,7 +1835,11 @@ async def reconcile_media_index(
     """Remove tracked media projections whose authoritative source is inactive."""
     if indexing_db is None:
         return {"removed": 0, "failed": 0, "errors": []}
-    tracked = indexing_db.get_indexed_items_by_type(ITEM_TYPE_MEDIA)
+    collection_id = _collection_progress_id(service)
+    if collection_id is None:
+        tracked = indexing_db.get_indexed_items_by_type(ITEM_TYPE_MEDIA)
+    else:
+        tracked = indexing_db.projection_receipts(ITEM_TYPE_MEDIA, None, collection_id)
     active_ids = _active_media_ids(media_db, page_size)
     removals = [
         IndexRemoval(
@@ -1839,54 +1870,62 @@ def _iter_note_entries(chachanotes_db: Any, page_size: int) -> Iterator[IndexEnt
 def _iter_conversation_entries(
     chachanotes_db: Any,
     page_size: int,
-    messages_per_conversation: int | None = 500,
-) -> Iterator[IndexEntry]:
-    """Yield IndexEntry items for all active conversations (as transcripts), paginated."""
+    *,
+    indexing_db: Any | None = None,
+    collection_id: str | None = None,
+) -> Iterator[IndexEntry | None]:
+    """Yield each complete transcript, or None for a verified unchanged source."""
     offset = 0
     while True:
         conversations = (
             chachanotes_db.list_all_active_conversations(limit=page_size, offset=offset)
             or []
         )
-        for conversation in conversations:
+        ids = [str(row["id"]) for row in conversations]
+        markers = (
+            chachanotes_db.rag_transcript_revisions(ids)
+            if indexing_db is not None
+            else {}
+        )
+        receipts = {}
+        if indexing_db is not None:
             try:
-                if messages_per_conversation is None:
-                    messages = []
-                    while True:
-                        page = chachanotes_db.get_messages_for_conversation(
-                            conversation["id"],
-                            limit=500,
-                            offset=len(messages),
-                            include_image_data=False,
-                        )
-                        messages.extend(page)
-                        if len(messages) > 100_000:
-                            raise ValueError("projection_source_limit")
-                        if len(page) < 500:
-                            break
-                else:
-                    messages = chachanotes_db.get_messages_for_conversation(
-                        conversation["id"], limit=messages_per_conversation
-                    )
-            except Exception as e:
-                if messages_per_conversation is None:
-                    raise
-                logger.warning(
-                    f"Backfill: could not load messages for conversation {conversation.get('id')}: {e}"
+                receipts = indexing_db.projection_receipts(
+                    ITEM_TYPE_CONVERSATION, ids, collection_id
                 )
-                continue
+            except Exception as exc:
+                logger.warning(
+                    f"Reading transcript progress failed (error_type={type(exc).__name__})"
+                )
+        for conversation in conversations:
+            chat_id = str(conversation["id"])
+            revision = None
+            if indexing_db is not None:
+                source = (
+                    conversation.get("title"),
+                    conversation.get("last_modified"),
+                    markers.get(chat_id),
+                )
+                revision = hashlib.sha256(
+                    json.dumps(source, default=str).encode()
+                ).hexdigest()
+                previous = receipts.get(chat_id)
+                if previous is not None and previous[1] == revision:
+                    yield None
+                    continue
+            messages = chachanotes_db.iter_rag_transcript_messages(chat_id)
             entry = conversation_index_entry(conversation, messages)
             if entry is not None:
-                yield entry
+                yield replace(entry, transcript_revision=revision)
         if len(conversations) < page_size:
             return
         offset += page_size
 
 
 def _batched(
-    iterable: Iterable[IndexEntry], batch_size: int
-) -> Iterator[List[IndexEntry]]:
-    batch: List[IndexEntry] = []
+    iterable: Iterable[IndexEntry | None], batch_size: int
+) -> Iterator[List[IndexEntry | None]]:
+    batch: List[IndexEntry | None] = []
     for item in iterable:
         batch.append(item)
         if len(batch) >= batch_size:
@@ -2044,7 +2083,14 @@ async def _backfill_with(
         sources.append(
             (
                 ITEM_TYPE_CONVERSATION,
-                _iter_conversation_entries(chachanotes_db, page_size),
+                _iter_conversation_entries(
+                    chachanotes_db,
+                    page_size,
+                    indexing_db=indexing_db,
+                    collection_id=_collection_progress_id(service)
+                    if indexing_db is not None
+                    else None,
+                ),
             )
         )
 
@@ -2052,7 +2098,9 @@ async def _backfill_with(
         type_summary = {"indexed": 0, "skipped": 0, "failed": 0}
         try:
             for batch in _batched(entry_iter, batch_size):
-                batch_summary = await index_entries(service, indexing_db, batch)
+                changed = [entry for entry in batch if entry is not None]
+                batch_summary = await index_entries(service, indexing_db, changed)
+                batch_summary["skipped"] += len(batch) - len(changed)
                 for key in ("indexed", "skipped", "failed"):
                     summary[key] += batch_summary[key]
                     type_summary[key] += batch_summary[key]

@@ -264,10 +264,21 @@ class RAGIndexingDB(SQLiteStoreKernel):
         ON embedding_cache(created_at);
         """
 
+        from .migrations.rag_indexing_v0_to_v1 import CREATE_PROJECTION_ITEMS
+
         with self.connection() as conn:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, 1):
+                raise ValueError(f"Unsupported RAG indexing schema version {version}")
             # executescript self-commits under autocommit; no explicit
             # commit is needed (and none is possible outside a transaction).
             conn.executescript(schema)
+        if version == 0:
+            with self.transaction() as conn:
+                # Recheck under the writer lock in case another opener migrated it.
+                if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
+                    conn.execute(CREATE_PROJECTION_ITEMS)
+                    conn.execute("PRAGMA user_version = 1")
 
     def mark_item_indexed(
         self,
@@ -358,6 +369,8 @@ class RAGIndexingDB(SQLiteStoreKernel):
             Tuple[str, str, datetime, int]
             | Tuple[str, str, datetime, int, Optional[Dict[str, Any]]]
         ],
+        *,
+        collection_id: str | None = None,
     ) -> int:
         """Mark a whole batch of items as indexed in ONE transaction.
 
@@ -401,6 +414,16 @@ class RAGIndexingDB(SQLiteStoreKernel):
         try:
             with self.transaction() as conn:
                 conn.executemany(_MARK_INDEXED_SQL, rows)
+                if collection_id is not None:
+                    conn.executemany(
+                        "INSERT OR REPLACE INTO projection_items "
+                        "(collection_id, item_type, item_id, last_modified, metadata) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (
+                            (collection_id, row[1], row[0], row[3], row[5])
+                            for row in rows
+                        ),
+                    )
         except Exception as e:
             log_counter(
                 "rag_indexing_db_operation_count",
@@ -715,6 +738,43 @@ class RAGIndexingDB(SQLiteStoreKernel):
                     found[row["item_id"]] = datetime.fromisoformat(row["last_modified"])
         return found
 
+    def projection_receipts(
+        self, item_type: str, ids: Sequence[str] | None, collection_id: str | None
+    ) -> dict[str, tuple[datetime, str | None]]:
+        """Read only the requested progress rows. Legacy callers use the unqualified table."""
+        if collection_id is None:
+            query = "SELECT item_id, last_modified, metadata FROM indexed_items WHERE item_type = ?"
+            params = (item_type,)
+        else:
+            query = (
+                "SELECT item_id, last_modified, metadata FROM projection_items "
+                "WHERE item_type = ? AND collection_id = ?"
+            )
+            params = (item_type, collection_id)
+        found = {}
+        with self.connection() as conn:
+
+            def collect(cursor):
+                for row in cursor:
+                    metadata = json.loads(row["metadata"]) if row["metadata"] else {}
+                    found[row["item_id"]] = (
+                        datetime.fromisoformat(row["last_modified"]),
+                        metadata.get("transcript_revision"),
+                    )
+
+            if ids is None:
+                collect(conn.execute(query, params))
+            else:
+                for start in range(0, len(ids), INDEXED_ITEMS_LOOKUP_CHUNK):
+                    part = ids[start : start + INDEXED_ITEMS_LOOKUP_CHUNK]
+                    marks = ",".join("?" * len(part))
+                    collect(
+                        conn.execute(
+                            query + f" AND item_id IN ({marks})", (*params, *part)
+                        )
+                    )
+        return found
+
     def get_indexed_items_by_type(self, item_type: str) -> Dict[str, datetime]:
         """
         Get all indexed items of a specific type with their last modified times.
@@ -737,7 +797,7 @@ class RAGIndexingDB(SQLiteStoreKernel):
                 for row in cursor
             }
 
-    def remove_indexed_item(self, item_id: str, item_type: str):
+    def remove_indexed_item(self, item_id: str, item_type: str, *, collection_id: str | None = None):
         """
         Remove an item from the indexed items tracking.
 
@@ -750,11 +810,19 @@ class RAGIndexingDB(SQLiteStoreKernel):
         query = "DELETE FROM indexed_items WHERE item_id = ? AND item_type = ?"
 
         try:
-            with self.connection() as conn:
-                # Single statement: autocommit already makes it its own
-                # transaction, so no explicit commit is needed.
-                cursor = conn.execute(query, (item_id, item_type))
-                rows_affected = cursor.rowcount
+            with self.transaction() as conn:
+                if collection_id is None:
+                    conn.execute(
+                        "DELETE FROM projection_items WHERE item_id = ? AND item_type = ?",
+                        (item_id, item_type),
+                    )
+                else:
+                    conn.execute(
+                        "DELETE FROM projection_items WHERE collection_id = ? AND item_id = ? AND item_type = ?",
+                        (collection_id, item_id, item_type),
+                    )
+                    query += " AND NOT EXISTS (SELECT 1 FROM projection_items p WHERE p.item_id = indexed_items.item_id AND p.item_type = indexed_items.item_type)"
+                rows_affected = conn.execute(query, (item_id, item_type)).rowcount
 
             # Log success metrics
             duration = time.time() - start_time
@@ -950,6 +1018,7 @@ class RAGIndexingDB(SQLiteStoreKernel):
         # The embedding cache (ADR-223) is rebuildable tracking state too --
         # a cache reset that left half the cache behind would defeat itself.
         with self.transaction() as conn:
+            conn.execute("DELETE FROM projection_items")
             conn.execute("DELETE FROM indexed_items")
             conn.execute("DELETE FROM collection_state")
             conn.execute("DELETE FROM embedding_cache")

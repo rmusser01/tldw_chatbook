@@ -15559,6 +15559,45 @@ DELETE FROM keywords
                 mutate=swap_attachment,
             )
 
+    def rag_transcript_revisions(
+        self, conversation_ids: Sequence[str]
+    ) -> dict[str, tuple]:
+        """Return text-free change markers for active or deleted chat messages."""
+        markers = {}
+        for start in range(0, len(conversation_ids), 400):
+            ids = conversation_ids[start : start + 400]
+            marks = ",".join("?" * len(ids))
+            cursor = self.execute_query(
+                "SELECT conversation_id, COUNT(*), SUM(version), MAX(last_modified) "
+                f"FROM messages WHERE conversation_id IN ({marks}) GROUP BY conversation_id",
+                tuple(ids),
+            )
+            for row in cursor.fetchall():
+                markers[row[0]] = (row[1], row[2], str(row[3]))
+        return markers
+
+    def iter_rag_transcript_messages(
+        self, conversation_id: str
+    ) -> Iterable[dict[str, Any]]:
+        """Yield visible transcript fields in stable order, without selecting image data."""
+        cursor = self.execute_query(
+            "SELECT m.sender, m.role, m.content FROM messages m "
+            "JOIN conversations c ON c.id = m.conversation_id "
+            "WHERE c.id = ? AND c.deleted = 0 AND m.deleted = 0 "
+            "ORDER BY m.timestamp, m.rowid LIMIT 100001",
+            (conversation_id,),
+        )
+        try:
+            total = 0
+            while rows := cursor.fetchmany(500):
+                total += len(rows)
+                if total > 100_000:
+                    raise ValueError("projection_source_limit")
+                for row in rows:
+                    yield dict(row)
+        finally:
+            cursor.close()
+
     def get_messages_for_conversation(
         self,
         conversation_id: str,
