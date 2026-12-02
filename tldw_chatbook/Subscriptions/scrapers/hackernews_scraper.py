@@ -316,7 +316,7 @@ class HackerNewsScrapingPipeline(BaseScrapingPipeline):
                     ValueError,
                 ) as exc:
                     logger.debug(
-                        f"HN comments unavailable for story {hn_id} ({type(exc).__name__})"
+                        "HN comment enrichment unavailable ({})", type(exc).__name__
                     )
 
         # The BaseScrapingPipeline fetch/parse seam carries text. Restore the
