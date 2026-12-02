@@ -1654,7 +1654,12 @@ def _assert_required_aggregation(workflow: dict) -> None:
     # TASK-43400: UI_LANE_MODE=hybrid (and the nightly) runs the hybrid job in
     # the serial lane's place; each has its own verdict, under its job's `if`.
     hybrid = "(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))"
-    pr_3345 = "(github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')"
+    pr_3345 = (
+        "(github.repository == 'rmusser01/tldw_chatbook' && "
+        "((github.event_name == 'pull_request' && github.event.pull_request.base.ref == "
+        "'dev' && github.event.pull_request.number == '3345') || "
+        "(github.event_name == 'workflow_dispatch' && inputs.pr == '3345')))"
+    )
     selected = "(needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true')"
     for name, job, condition in (
         ("Require successful UI fast lane", "ui-fast-lane", f"{UI_LANE} && !{hybrid} && !{pr_3345}"),

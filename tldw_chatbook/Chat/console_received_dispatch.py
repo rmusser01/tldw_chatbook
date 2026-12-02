@@ -333,6 +333,8 @@ _RECOVERY_REFUSAL_COPY: dict[str, str | None] = {
             "capture_factory_not_qualified",
             "capture_resources_not_retired",
             "connection_factory_not_qualified",
+            "mobile_cursor_factory_unqualified",
+            "mobile_native_preparation_unqualified",
             "sqlite_pin_resources_not_retired",
         ),
         "Local storage could not be opened safely, so nothing was sent. Your "

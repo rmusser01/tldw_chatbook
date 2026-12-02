@@ -1134,7 +1134,7 @@ jobs:
     # and on the nightly, ui-fast-lane-hybrid runs the census instead and this
     # job is skipped; unset, this job runs as above.
     name: UI Fast Lane
-    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && !(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && !(github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')
+    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && !(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && !(github.repository == 'rmusser01/tldw_chatbook' && ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345') || (github.event_name == 'workflow_dispatch' && inputs.pr == '3345')))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
@@ -1213,7 +1213,7 @@ jobs:
     # the recorded stream seconds, and a stream holds at most about 32 recorded
     # stream-minutes. About 160 runner-minutes a run, 7 jobs, 7 runners at peak.
     name: UI Fast Lane (hybrid)
-    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && (vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && !(github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')
+    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && (vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && !(github.repository == 'rmusser01/tldw_chatbook' && ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345') || (github.event_name == 'workflow_dispatch' && inputs.pr == '3345')))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
@@ -1277,8 +1277,9 @@ jobs:
   ui-fast-lane-pr-3345:
     needs: [preflight]
     # Preserve the existing job and case limits for this integration PR.
+    # An explicit full-gate dispatch naming this PR selects the same lane.
     name: UI Fast Lane
-    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')
+    if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.repository == 'rmusser01/tldw_chatbook' && ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345') || (github.event_name == 'workflow_dispatch' && inputs.pr == '3345')))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     strategy:
@@ -2752,7 +2753,7 @@ jobs:
       # avoid. TASK-43230: its condition is the UI lane's own `if`, so a light
       # dev PR with `ui` must pass the lane and one without may skip it.
       - name: Require successful UI fast lane
-        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && !(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && !(github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')) && needs.ui-fast-lane.result != 'success' }}
+        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && !(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && !(github.repository == 'rmusser01/tldw_chatbook' && ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345') || (github.event_name == 'workflow_dispatch' && inputs.pr == '3345')))) && needs.ui-fast-lane.result != 'success' }}
         run: |
           echo "UI Fast Lane result: ${{ needs.ui-fast-lane.result }}"
           echo "::error::The required UI fast lane did not succeed."
@@ -2762,14 +2763,14 @@ jobs:
       # lane's does: a red, cancelled or skipped leg (any stream or the serial
       # shard) fails the required check whenever the hybrid lane should run.
       - name: Require successful UI fast lane (hybrid)
-        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && (vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && !(github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')) && needs.ui-fast-lane-hybrid.result != 'success' }}
+        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && (vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && !(github.repository == 'rmusser01/tldw_chatbook' && ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345') || (github.event_name == 'workflow_dispatch' && inputs.pr == '3345')))) && needs.ui-fast-lane-hybrid.result != 'success' }}
         run: |
           echo "UI Fast Lane (hybrid) result: ${{ needs.ui-fast-lane-hybrid.result }}"
           echo "::error::The required UI fast lane (hybrid) did not succeed."
           exit 1
 
       - name: Require successful UI fast lane (PR 3345)
-        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')) && needs.ui-fast-lane-pr-3345.result != 'success' }}
+        if: ${{ !cancelled() && ((needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.repository == 'rmusser01/tldw_chatbook' && ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345') || (github.event_name == 'workflow_dispatch' && inputs.pr == '3345')))) && needs.ui-fast-lane-pr-3345.result != 'success' }}
         run: |
           echo "UI Fast Lane result: ${{ needs.ui-fast-lane-pr-3345.result }}"
           echo "::error::The required UI fast lane did not succeed."

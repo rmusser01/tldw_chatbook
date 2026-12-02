@@ -272,7 +272,15 @@ async def test_a_send_once_without_library_says_why_the_search_paused():
 
 
 async def _retry_anyway_line(
-    tmp_path, monkeypatch, first, second, *, bypass=False, refused=False, stop=False
+    tmp_path,
+    monkeypatch,
+    first,
+    second,
+    *,
+    expected_line=None,
+    bypass=False,
+    refused=False,
+    stop=False,
 ):
     """Send ``DRAFT`` on Automatic Library until its delivery is unknown, then
     press Retry anyway. Returns the turn's outcome line on screen before and
@@ -291,7 +299,6 @@ async def _retry_anyway_line(
         _mounted_console,
         _send,
         _until,
-        _until_completed,
     )
     from Tests.UI.test_console_provider_error_copy import (
         answer_http,
@@ -349,9 +356,18 @@ async def _retry_anyway_line(
             await _held_retry(h, monkeypatch, refused=refused)
         else:
             await h.pilot.press("enter")
-            await _until_completed(h)
-        await h.console._sync_native_console_chat_ui()
-        await h.pilot.pause(0.5)
+            # A completed reply can precede the Retry's saved outcome and the
+            # compositor repaint. Wait for both within the original allowance.
+            await _until(
+                h.pilot,
+                lambda: h.controller.run_state.status is ConsoleRunStatus.COMPLETED
+                and (expected_line is None or expected_line in visible_text(h)),
+                timeout=30.0,
+                what=f"the Retry did not complete and paint {expected_line!r}",
+            )
+        if expected_line is None:
+            await h.console._sync_native_console_chat_ui()
+            await h.pilot.pause(0.5)
         return before, visible_text(h), list(queries), len(posts), _outcomes(h)
 
 
@@ -453,11 +469,12 @@ async def test_a_retry_anyway_line_says_what_the_retry_sent(
     sent with the Retry's evidence read "0 matches", and one sent with none
     read "1 source sent". The line now says what the Retry sent.
     """
-    before, after, queries, posts, _ = await _retry_anyway_line(
-        tmp_path, monkeypatch, first, second
+    before, after, queries, posts, outcomes = await _retry_anyway_line(
+        tmp_path, monkeypatch, first, second, expected_line=line_after
     )
 
     assert (len(queries), posts) == (2, 2)  # searched again, then sent
+    assert outcomes == ["evidence_sent" if second else "zero_matches"]
     assert line_before in before and line_after not in before
     assert line_after in after, after
     assert line_before not in after, after

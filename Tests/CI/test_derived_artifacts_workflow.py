@@ -28,7 +28,12 @@ UI_LANE = "(needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui
 
 #: TASK-43400: the hybrid mode (variable or nightly) picks one of the two UI jobs.
 HYBRID = "(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))"
-PR_3345 = "(github.repository == 'rmusser01/tldw_chatbook' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && github.event.pull_request.number == '3345')"
+PR_3345 = (
+    "(github.repository == 'rmusser01/tldw_chatbook' && "
+    "((github.event_name == 'pull_request' && github.event.pull_request.base.ref == "
+    "'dev' && github.event.pull_request.number == '3345') || "
+    "(github.event_name == 'workflow_dispatch' && inputs.pr == '3345')))"
+)
 SERIAL_UI_LANE = f"{UI_LANE} && !{HYBRID} && !{PR_3345}"
 HYBRID_UI_LANE = f"{UI_LANE} && {HYBRID} && !{PR_3345}"
 PR_3345_UI_LANE = "(needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true')" + f" && {PR_3345}"
@@ -679,6 +684,27 @@ _TIERS = {
          "vars.UI_LANE_MODE": "hybrid"},
         {"full": "true", "light": "false", "ui": "false"},
         set(VERDICTS) - {"ui-fast-lane", "ui-fast-lane-hybrid"},
+    ),
+    "manual dispatch naming PR 3345": (
+        {
+            "github.repository": "rmusser01/tldw_chatbook",
+            "github.event_name": "workflow_dispatch",
+            "github.ref": "refs/heads/integration",
+            "inputs.pr": "3345",
+            "vars.UI_LANE_MODE": "hybrid",
+        },
+        {"full": "true", "light": "false", "ui": "false"},
+        set(VERDICTS) - {"ui-fast-lane", "ui-fast-lane-hybrid"},
+    ),
+    "manual dispatch naming a different PR": (
+        {
+            "github.repository": "rmusser01/tldw_chatbook",
+            "github.event_name": "workflow_dispatch",
+            "github.ref": "refs/heads/integration",
+            "inputs.pr": "3346",
+        },
+        {"full": "true", "light": "false", "ui": "false"},
+        set(VERDICTS) - {"ui-fast-lane-hybrid", "ui-fast-lane-pr-3345"},
     ),
     "push to dev": (
         {"github.event_name": "push", "github.ref": "refs/heads/dev"},
