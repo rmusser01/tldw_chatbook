@@ -421,6 +421,24 @@ def test_export_refuses_target_replacement_at_publication(
     db.close()
 
 
+def test_export_preserves_an_existing_target_edited_during_snapshot(tmp_path: Path) -> None:
+    db = LibraryCollectionsDB(tmp_path / "collections.db")
+    _seed_legacy(db, count=1)
+    recovery = LegacyCollectionsRecovery(db)
+    destination = tmp_path / "edited.json"
+    destination.write_text("before", encoding="utf-8")
+    approved = _identity(destination)
+    recovery._before_publish = lambda: destination.write_text("updated file", encoding="utf-8")
+
+    try:
+        with pytest.raises(LegacyCollectionsRecoveryError) as caught:
+            recovery.export_json(destination, overwrite_identity=approved)
+        assert caught.value.reason == "legacy_export_target_changed"
+        assert destination.read_text(encoding="utf-8") == "updated file"
+    finally:
+        db.close()
+
+
 @pytest.mark.parametrize("overwrite", [False, True])
 @pytest.mark.parametrize("replacement_kind", ["regular", "symlink"])
 def test_export_refuses_temporary_sibling_replacement(

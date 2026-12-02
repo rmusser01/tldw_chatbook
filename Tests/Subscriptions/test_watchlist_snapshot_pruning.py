@@ -34,7 +34,7 @@ from Tests.Subscriptions.test_watchlist_noise_not_volume import (
     _url_source,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 _URL_A = "https://example.com/alpha"
 _URL_B = "https://example.com/beta"
@@ -175,7 +175,7 @@ async def test_a_churning_url_keeps_exactly_the_newest_n_snapshots(monkeypatch):
     )
 
     kept_bodies = [row["extracted_content"] for row in survivors]
-    for expected, actual in zip(reversed(revisions[-n:]), kept_bodies):
+    for expected, actual in zip(reversed(revisions[-n:]), kept_bodies, strict=True):
         assert expected in actual, (
             "the survivors must be the NEWEST n revisions, newest first; got "
             f"{kept_bodies!r}"

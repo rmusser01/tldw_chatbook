@@ -26,7 +26,7 @@ import pytest
 
 from Tests.private_profile import private_profile_test
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 def _pin_file_log_level(monkeypatch, level_name: str = "INFO") -> None:

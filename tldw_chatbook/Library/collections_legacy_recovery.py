@@ -90,6 +90,14 @@ class LegacyCollectionsRecoveryError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class _ExportTargetVersion:
+    identity: tuple[int, int]
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+
+
+@dataclass(frozen=True)
 class LegacyCollectionRecord:
     collection_id: str
     name: str
@@ -308,7 +316,7 @@ class LegacyCollectionsRecovery:
     def _export_json_unverified(
         self,
         target: Path,
-        initial_identity: tuple[int, int] | None,
+        initial_identity: _ExportTargetVersion | None,
         parent_identity: tuple[int, int, int, int],
     ) -> Path:
         """Use an explicitly unverified path fallback on non-dirfd platforms."""
@@ -433,7 +441,7 @@ class LegacyCollectionsRecovery:
         parent_fd: int,
         temporary_leaf: str,
         target_leaf: str,
-        initial_identity: tuple[int, int] | None,
+        initial_identity: _ExportTargetVersion | None,
         temporary_identity: tuple[int, int],
     ) -> None:
         self._require_entry_identity_at(
@@ -483,7 +491,7 @@ class LegacyCollectionsRecovery:
         self,
         temporary: Path,
         target: Path,
-        initial_identity: tuple[int, int] | None,
+        initial_identity: _ExportTargetVersion | None,
         temporary_identity: tuple[int, int],
         *,
         require_private_mode: bool,
@@ -520,7 +528,7 @@ class LegacyCollectionsRecovery:
         *,
         overwrite_identity: tuple[int, int] | None,
         require_private_parent: bool,
-    ) -> tuple[Path, tuple[int, int] | None, tuple[int, int, int, int]]:
+    ) -> tuple[Path, _ExportTargetVersion | None, tuple[int, int, int, int]]:
         try:
             target = Path(destination)
             if not target.is_absolute() or target.name in {"", ".", ".."}:
@@ -550,7 +558,7 @@ class LegacyCollectionsRecovery:
                     raise LegacyCollectionsRecoveryError("legacy_export_target_changed")
             elif overwrite_identity is None:
                 raise LegacyCollectionsRecoveryError("legacy_export_target_exists")
-            elif overwrite_identity != existing:
+            elif overwrite_identity != existing.identity:
                 raise LegacyCollectionsRecoveryError("legacy_export_target_changed")
             return target, existing, parent_identity
         except LegacyCollectionsRecoveryError:
@@ -561,20 +569,18 @@ class LegacyCollectionsRecovery:
             ) from None
 
     @staticmethod
-    def _existing_identity(target: Path) -> tuple[int, int] | None:
+    def _existing_identity(target: Path) -> _ExportTargetVersion | None:
         try:
             metadata = os.lstat(target)
         except FileNotFoundError:
             return None
-        if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
-            raise LegacyCollectionsRecoveryError("invalid_legacy_export_destination")
-        return metadata.st_dev, metadata.st_ino
+        return LegacyCollectionsRecovery._target_version(metadata)
 
     @staticmethod
     def _existing_identity_at(
         parent_fd: int,
         target_leaf: str,
-    ) -> tuple[int, int] | None:
+    ) -> _ExportTargetVersion | None:
         try:
             metadata = os.stat(
                 target_leaf,
@@ -583,9 +589,19 @@ class LegacyCollectionsRecovery:
             )
         except FileNotFoundError:
             return None
+        return LegacyCollectionsRecovery._target_version(metadata)
+
+    @staticmethod
+    def _target_version(metadata: os.stat_result) -> _ExportTargetVersion:
+        """Detect edits and inode reuse while an approved overwrite is being prepared."""
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
             raise LegacyCollectionsRecoveryError("invalid_legacy_export_destination")
-        return metadata.st_dev, metadata.st_ino
+        return _ExportTargetVersion(
+            (metadata.st_dev, metadata.st_ino),
+            metadata.st_size,
+            metadata.st_mtime_ns,
+            metadata.st_ctime_ns,
+        )
 
     @staticmethod
     def _private_temporary_identity(
