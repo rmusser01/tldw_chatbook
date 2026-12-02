@@ -217,13 +217,15 @@ async def _send_until_compaction(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", [ContextCompactionMode.ASK, ContextCompactionMode.AUTOMATIC])
-async def test_resend_budgets_original_mixins_before_clearing_the_stopped_turn(
-    tmp_path, monkeypatch, mode
+@pytest.mark.parametrize("source", ["mixin", "prefill"])
+async def test_resend_budgets_replay_inputs_before_clearing_the_stopped_turn(
+    tmp_path, monkeypatch, mode, source
 ):
     import asyncio
     from types import SimpleNamespace
 
     from Tests.Chat.test_console_prompt_mixin_retry import A, capture_mode, select
+    from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
     from tldw_chatbook.Chat.console_turn_resend import resend_turn
 
     started = asyncio.Event()
@@ -231,9 +233,10 @@ async def test_resend_budgets_original_mixins_before_clearing_the_stopped_turn(
     class StalledGateway(_LiveProviderGateway):
         async def stream_chat(self, resolution, messages, **kwargs):
             self.stream_calls += 1
-            started.set()
-            await asyncio.Future()
-            yield ""
+            if self.stream_calls == 1:
+                started.set()
+                await asyncio.Future()
+            yield "unexpected replay"
 
     _db, store, controller, gateway = _live_controller(
         tmp_path,
@@ -241,9 +244,10 @@ async def test_resend_budgets_original_mixins_before_clearing_the_stopped_turn(
         overrides=ConsoleContextPolicyOverrides(compaction_mode=mode),
     )
     capture_mode(monkeypatch, False)
-    _, scope = select(SimpleNamespace(store=store, controller=controller), monkeypatch)
-    scope.records[A.record_uuid]["prompt_definition"]["body"] = "hello there " * 1200
     session_id = "session-1"
+    if source == "mixin":
+        _, scope = select(SimpleNamespace(store=store, controller=controller), monkeypatch)
+        scope.records[A.record_uuid]["prompt_definition"]["body"] = "hello there " * 1200
     first = asyncio.create_task(
         controller.submit_draft("A short prompt", session_id=session_id)
     )
@@ -259,12 +263,20 @@ async def test_resend_budgets_original_mixins_before_clearing_the_stopped_turn(
         if row.role is not ConsoleMessageRole.SYSTEM
     ]
     user = next(row for row in messages if row.role is ConsoleMessageRole.USER)
+    if source == "prefill":
+        store.replace_session_settings(
+            session_id,
+            ConsoleSessionSettings(
+                provider="openai", model=_MODEL, pinned_prefill=" x" * 1600
+            ),
+        )
     gateway.context_window = 1024
 
     result = await resend_turn(controller, user.id)
 
     assert not result.accepted
-    assert "attached context need more than" in result.visible_copy
+    assert "1,024" in result.visible_copy
+    assert "/compact" not in result.visible_copy
     assert [
         (row.id, row.status, row.content)
         for row in store.messages_for_session(session_id)

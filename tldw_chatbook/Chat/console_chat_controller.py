@@ -24505,7 +24505,7 @@ class ConsoleChatController:
         return await self._compaction_preflight._assess_context_compaction(
             session_id=session_id,
             resolution=resolution,
-            provider_messages=provider_messages,
+            provider_messages=self._provider_messages_with_prefill(provider_messages, prefill),
             uncommitted_user_message_id=uncommitted_user_message_id,
             agent_tools_enabled=self._agent_dispatch_is_eligible(owner, prefill=prefill),
             turn_skill_bindings=turn_skill_bindings,
