@@ -202,23 +202,6 @@ async def test_identical_consecutive_frames_do_not_rewrite_display(monkeypatch):
         assert update_calls == []
 
 
-# Cards whose effects are broken independently of this driver (pre-existing,
-# verified 2026-09-01 by rendering each card's frames through Textual's own
-# Content.from_markup parser): cyberpunk_glitch/hypno_swirl/phonebooths emit
-# markup that Textual rejects (cyberpunk_glitch only on some random draws,
-# which is why the intro sometimes plays fine and sometimes collapses to the
-# static card mid-playback), world_map crashes on a missing attribute, and
-# typewriter_news's update() never returns content (its render() is never
-# called). These effects are repaired under their own follow-up task.
-KNOWN_BROKEN_EFFECT_CARDS = {
-    "cyberpunk_glitch",
-    "hypno_swirl",
-    "phonebooths",
-    "typewriter_news",
-    "world_map",
-}
-
-
 async def test_every_animated_card_renders_consecutive_frames():
     """Regression smoke: every animated card renders or falls back cleanly."""
     load_all_effects()
@@ -243,14 +226,12 @@ async def test_every_animated_card_renders_consecutive_frames():
                     splash.animation_timer.stop()
                 for _ in range(5):
                     splash._update_animation()
-                if card_name in KNOWN_BROKEN_EFFECT_CARDS:
-                    # Excluded pending their own repair task: their behavior
-                    # is nondeterministic (markup validity depends on random
-                    # draws), so asserting either outcome here would make
-                    # this smoke flaky rather than informative.
-                    continue
                 assert splash.effect_handler is not None, "effect fell back to static"
                 assert splash.current_frame >= 1, "no frame ever rendered"
+                # Exercise the title and subtitle phase of absolute-clock presets.
+                splash.current_frame = max(splash.current_frame, int(6 / splash._animation_interval))
+                splash._update_animation()
+                assert splash.effect_handler is not None, "late frame fell back to static"
             except Exception as exc:  # noqa: BLE001 - collected per card below
                 failures.append(f"{card_name}: {exc!r}")
             finally:

@@ -177,22 +177,22 @@ class BookshelfBrowserEffect(BaseEffect):
                 grid[2][header_x + i] = char
 
         # Convert grid to string with styling
-        lines = []
+        styles = []
         for y, row in enumerate(grid):
-            line = ""
-            for x, char in enumerate(row):
+            row_styles = []
+            for char in row:
                 if y == 2 and char != " ":  # Header
-                    line += f"[bold yellow]{char}[/bold yellow]"
+                    row_styles.append("bold yellow")
                 elif char in "═│":  # Shelf
-                    line += f"[dim white]{char}[/dim white]"
+                    row_styles.append("dim white")
                 elif char in "╱╲╮╯╰─":  # Book outline
-                    line += f"[white]{char}[/white]"
+                    row_styles.append("white")
                 elif char in "TLDWCHATBOOK" and phase == "reveal":  # Title
-                    line += f"[bold cyan]{char}[/bold cyan]"
+                    row_styles.append("bold cyan")
                 elif char.isalpha():  # Book spines
-                    line += f"[dim yellow]{char}[/dim yellow]"
+                    row_styles.append("dim yellow")
                 else:
-                    line += char
-            lines.append(line)
+                    row_styles.append(None)
+            styles.append(row_styles)
 
-        return "\n".join(lines)
+        return self._grid_to_string(grid, styles)
