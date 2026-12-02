@@ -27,19 +27,17 @@ Study. This page is the orientation tour; the details live on these pages:
   from Search / RAG or another canvas; your Search / RAG draft is kept. A
   deep link (below) opens its own canvas instead.
 - **Ctrl+6** opens **All artifacts**. The Artifacts rail also has Chatbooks and Reports; Reports defaults to All reports with an explicit Kept filter. An empty Reports view offers **Set up a daily brief…**, which discloses the recurring watchlist, feeds, cadence and billed provider · model and asks you to confirm before creating anything.
-- Old destination names still find it: the six retired screens —
-  **notes**, **prompts**, **skills**, **ingest**, **research**, and
-  **media** — now live inside Library, and typing any of them into the
-  palette routes here. (Typing **search** or **study** also surfaces the
-  Library command — those words are aliases for it, and picking the hit
-  lands on Library. The command palette's "Media & Content: Open Media
-  Library" and "Quick Actions: Search All Content" entries are deep links
-  into Library's Media and Search/RAG rows, not separate screens; Study has
-  no palette command at all — reach it from Library's hand-off buttons.)
-  The palette also offers "Tab Navigation: Library — Skills", which lands
-  directly on the Skills row.
+- Library brings together **Notes**, **Prompts**, **Skills**, imported
+  **Media**, and search. For a research workspace or an existing research
+  run, press **F5**. [Research workspace](research_workspace.md)
+- In the command palette, **search** or **study** finds the Library command.
+  "Quick Actions: Search All Content" opens Search/RAG directly, "Media &
+  Content: Open Media Library" opens Media, and "Tab Navigation: Library —
+  Skills" opens Skills. To enter Study, use **Continue in Study** from Library.
 
 ## Get started on a new profile
+
+For a first note, choose **New note** ▸ **Blank note**, enter a title and a few words, and choose **Save**. You can do this before connecting a model. For a document you already have, choose **Import a file** instead. [First note walkthrough](getting-started.md#keep-a-note-without-a-model) · [Import and export](library/import-and-export.md)
 
 A new profile starts with a compact rail: **Import…**, **New note**, and
 **Explore all tools**. It has no search box, so **F6** lands on **Import…**
@@ -685,9 +683,9 @@ here in Library.
   actually leave Library, or **Escape** to return to the hub. Generation
   and review run in the Study screen; Escape there returns to this
   staging canvas.
-- **The palette found "Notes" but opened Library.** The standalone
-  Notes, Prompts, Skills, Ingest, Research, and Media screens were
-  retired; their names now route to the matching Library row.
+- **The palette found "Notes" but opened Library.** Choose **Library** to access
+  your notes. Under **Browse**, select **Notes** to see the list, or use
+  **New note** to start writing.
 - **A browse row says the Library sources are unavailable.** The message
   now carries a **Retry** beside it: press it to re-run the same source
   read without leaving the row. A repeated failure repaints with its

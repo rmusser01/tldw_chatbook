@@ -1,6 +1,12 @@
 # First-Run Setup
 
-> Verified against: fix/task-32959-summary-voice-line, 2026-09-27 (task-32959: the Summary gains a Voice line read back from the saved `[app_tts]` table). Previously: feat/wizard-omnivoice-tts, 2026-09-26 (task-32958: OmniVoice as a fourth Voice service).
+Choose **Quick setup** for your first chat. Have your provider's API key ready, or start your local model server before you reach **Provider**. Select a model on **Model** and use **Start chatting** on **Summary**. If Chatbook opens directly in Console, you can start there. [Your first session](getting-started.md#have-your-first-conversation)
+
+For notes, you can leave setup on **Welcome** with **Skip setup**, then open **Library** with **Ctrl+3**. If you're already on **Summary**, choose **Write your first note**. [Keep a note without a model](getting-started.md#keep-a-note-without-a-model)
+
+For details, see [the two tracks](#the-two-tracks), [local servers](#local-servers), [API keys and checks](#api-keys-and-checks), or [running setup again](#running-it-again).
+
+## If you skip a step or a save fails
 
 On your first launch, chatbook offers a guided setup. It is entirely optional —
 every step can be skipped (Next moves on without configuring it; on the

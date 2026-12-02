@@ -6,8 +6,8 @@ This page covers the Console's core chat loop: typing into the composer,
 sending, watching a reply stream in, stopping it mid-generation, and acting
 on individual messages (copy, speak, edit, fork, regenerate, save, rate,
 delete, and more).
-For an orientation to the whole screen — rails, tabs, status chips, setup —
-start with the [Console overview](../console.md).
+Jump to [Send your first message](#send-your-first-message) for the basic controls.
+For the rest of the screen, see the [Console overview](../console.md).
 
 ## Getting there
 
@@ -885,10 +885,10 @@ view, including after resizing.
 ## Common tasks
 
 ### Send your first message
-1. Open Console (Ctrl+2) and type into "Ask, command, or paste task...".
-2. Press **Enter**. The reply streams in under a "Streaming…" label; when
-   it finishes, the label disappears. The session title and tab label take
-   the text of your first message.
+
+1. Open **Console** with **Ctrl+2**. If you see **Get started**, follow the highlighted action to connect a provider and pick a model. [First-run setup](../First_Run_Setup.md)
+2. Type a question in the message box at the bottom. **Enter** sends it. **Ctrl+J** starts a new line in the same draft. You can also click **Send**.
+3. Read the reply in the transcript. In a regular chat, the first message gives the conversation its initial title. To return to it, open **Ctrl+K**, select **History**, and search by title. [Sessions, tabs and workspaces](sessions-tabs-workspaces.md)
 
 ### Stop a reply mid-stream
 1. While the reply shows "Streaming…", click **Stop** (the right end of the

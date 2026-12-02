@@ -1,5 +1,7 @@
 # Console — Chat, source handoffs, live runs, and control actions.
 
+For a first chat, follow [Your first session](getting-started.md). If you're already connected, jump to [Send your first message](console/chat-basics.md#send-your-first-message). If the message box is locked, see [the Get started card](#first-run-the-get-started-card).
+
 ## What this screen is for
 
 Console is the app's chat and agent workbench: you talk to your configured
