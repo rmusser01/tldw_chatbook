@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import os
 import sqlite3
@@ -180,6 +181,72 @@ class FileNotesReplica:
                 mtime_ns=mtime_ns,
             )
 
+    def upsert_file_stream(
+        self,
+        root: str,
+        relative_path: str,
+        chunks: Iterator[bytes],
+        *,
+        size: int,
+        mtime_ns: int,
+        moved_from: str | None = None,
+    ) -> str:
+        """Store exact chunks and replace search text atomically. Return their digest.
+
+        The iterator must deliver exactly the declared size. A failed read,
+        write, or final source validation rolls back the old bytes and FTS row.
+        """
+        digest = hashlib.sha256()
+        decoder = codecs.getincrementaldecoder("utf-8")()
+        valid_utf8 = True
+        with self._transaction() as cursor:
+            row = cursor.execute(
+                """
+                INSERT INTO files (root, relative_path, raw_bytes, content_hash,
+                                   decoded_text, size, mtime_ns, deleted_at)
+                VALUES (?, ?, zeroblob(?), '', NULL, ?, ?, NULL)
+                ON CONFLICT(root, relative_path) DO UPDATE SET
+                    raw_bytes = excluded.raw_bytes, size = excluded.size,
+                    mtime_ns = excluded.mtime_ns, decoded_text = NULL, deleted_at = NULL
+                RETURNING rowid
+                """,
+                (root, relative_path, size, size, mtime_ns),
+            ).fetchone()
+            rowid = row[0]
+            with cursor.connection.blobopen("files", "raw_bytes", rowid) as target:
+                for chunk in chunks:
+                    target.write(chunk)
+                    digest.update(chunk)
+                    if valid_utf8:
+                        try:
+                            decoder.decode(chunk)
+                        except UnicodeDecodeError:
+                            valid_utf8 = False
+                if target.tell() != size:
+                    raise ValueError("Incomplete File Notes replica stream")
+            if valid_utf8:
+                try:
+                    decoder.decode(b"", final=True)
+                except UnicodeDecodeError:
+                    valid_utf8 = False
+            content_hash = digest.hexdigest()
+            cursor.execute(
+                """UPDATE files SET content_hash = ?,
+                       decoded_text = CASE WHEN ? THEN CAST(raw_bytes AS TEXT) END
+                   WHERE rowid = ?""",
+                (content_hash, valid_utf8, rowid),
+            )
+            self._delete_fts(cursor, root, relative_path)
+            if valid_utf8:
+                cursor.execute(
+                    """INSERT INTO files_fts (root, relative_path, decoded_text)
+                       SELECT root, relative_path, decoded_text FROM files WHERE rowid = ?""",
+                    (rowid,),
+                )
+            if moved_from is not None:
+                self._delete_moved_source(cursor, root, moved_from)
+        return content_hash
+
     def get_bytes(self, root: str, relative_path: str) -> bytes | None:
         """Return exact current or tombstoned bytes for a path.
 
@@ -338,18 +405,15 @@ class FileNotesReplica:
                 size=size,
                 mtime_ns=mtime_ns,
             )
-            self._delete_fts(cursor, root, source_path)
-            cursor.execute(
-                """
-                DELETE FROM files
-                WHERE root = ?
-                  AND relative_path = ?
-                  AND deleted_at IS NULL
-                """,
-                (root, source_path),
-            )
-            removed = cursor.rowcount > 0
-        return removed
+            return self._delete_moved_source(cursor, root, source_path)
+
+    def _delete_moved_source(self, cursor: sqlite3.Cursor, root: str, source_path: str) -> bool:
+        self._delete_fts(cursor, root, source_path)
+        cursor.execute(
+            "DELETE FROM files WHERE root = ? AND relative_path = ? AND deleted_at IS NULL",
+            (root, source_path),
+        )
+        return cursor.rowcount > 0
 
     def clear_tombstone(self, root: str, relative_path: str) -> bool:
         """Clear a deletion marker and restore searchable current content.

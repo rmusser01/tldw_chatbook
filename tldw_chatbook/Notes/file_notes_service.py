@@ -7,13 +7,13 @@ import hashlib
 import os
 import stat
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import wraps
 from pathlib import Path
 from threading import RLock, current_thread
-from typing import TYPE_CHECKING, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, BinaryIO, Literal, TypeVar, cast
 
 from loguru import logger
 
@@ -474,14 +474,14 @@ class FileNotesService:
             if should_cancel is not None and should_cancel():
                 raise ScanCancelled()
             try:
-                opened = self._load_file(relative_path)
+                entry, replica_warning = self._scan_entry(
+                    relative_path, refresh_replica=self._inspection_refresh_allowed
+                )
             except (OSError, ValueError):
                 entries.append(_unreadable_entry(observed_file))
                 continue
-            entries.append(_entry_from_opened(opened))
-            if self._inspection_refresh_allowed:
-                replica_warning = self._upsert_opened(opened)
-                warning = _merge_warnings(warning, replica_warning)
+            entries.append(entry)
+            warning = _merge_warnings(warning, replica_warning)
         entries.extend(
             FileNoteEntry(
                 relative_path=relative_path,
@@ -1684,7 +1684,7 @@ class FileNotesService:
         else:
             warning = _merge_warnings(warning, "Replica unavailable")
 
-        pending_move_entries: dict[str, OpenedFileNote] = {}
+        pending_move_entries: dict[str, FileNoteEntry] = {}
         pending_move_sources: set[str] = set()
         if old_files is not None and self._replica is not None:
             for source_path, destination_path in tuple(
@@ -1718,11 +1718,12 @@ class FileNotesService:
                     old_files[moved_info.relative_path] = moved_info
                     continue
                 try:
-                    moved = self._load_file(destination_path)
+                    moved, move_warning = self._scan_entry(
+                        destination_path, refresh_replica=True, moved_from=source_path
+                    )
                 except (OSError, ValueError):
                     pending_move_sources.add(source_path)
                     continue
-                move_warning = self._move_opened(source_path, moved)
                 if move_warning is not None:
                     warning = _merge_warnings(warning, move_warning)
                     pending_move_sources.add(source_path)
@@ -1743,7 +1744,7 @@ class FileNotesService:
         for relative_path, observed_file in observed.items():
             pending_move = pending_move_entries.get(relative_path)
             if pending_move is not None:
-                entries.append(_entry_from_opened(pending_move))
+                entries.append(pending_move)
                 continue
             previous = None if old_files is None else old_files.get(relative_path)
             cached = self._entry_cache.get(relative_path)
@@ -1778,18 +1779,19 @@ class FileNotesService:
                 continue
 
             try:
-                opened = self._load_file(relative_path)
+                entry, replica_warning = self._scan_entry(
+                    relative_path, refresh_replica=True
+                )
             except (OSError, ValueError):
                 entries.append(_unreadable_entry(observed_file))
                 uncertain_paths.add(relative_path)
                 continue
-            entry = _entry_from_opened(opened)
             entries.append(entry)
-            warning = _merge_warnings(warning, self._upsert_opened(opened))
+            warning = _merge_warnings(warning, replica_warning)
             if previous is None:
                 if old_files is not None:
                     created.append(relative_path)
-            elif opened.content_hash != previous.content_hash:
+            elif entry.content_hash != previous.content_hash:
                 modified.append(relative_path)
 
         entries.extend(
@@ -2089,6 +2091,72 @@ class FileNotesService:
             signature += (("walk-incomplete",),)
         return signature
 
+    def _scan_entry(
+        self,
+        relative_path: str,
+        *,
+        refresh_replica: bool,
+        moved_from: str | None = None,
+    ) -> tuple[FileNoteEntry, str | None]:
+        """Read one pinned file; only notes within the editor limit need parsing."""
+        path = self._safe_path(relative_path)
+        with _open_regular_file(path) as (source, file_stat):
+            if file_stat.st_size <= MAX_FILE_BYTES:
+                raw = source.read(file_stat.st_size + 1)
+                _check_scanned_file(source, file_stat, len(raw))
+                opened = _parse_opened(self.root_key, relative_path, raw, file_stat)
+                warning = None
+                if moved_from is not None:
+                    warning = self._move_opened(moved_from, opened)
+                elif refresh_replica:
+                    warning = self._upsert_opened(opened)
+                return _entry_from_opened(opened), warning
+
+            def chunks() -> Iterator[bytes]:
+                count = 0
+                while chunk := source.read(EXACT_EXPORT_CHUNK_BYTES):
+                    count += len(chunk)
+                    if count > file_stat.st_size:
+                        raise OSError("File changed during scan")
+                    yield chunk
+                _check_scanned_file(source, file_stat, count)
+
+            content_hash = None
+            warning = None
+            if refresh_replica:
+                if moved_from is None:
+                    _, warning = self._materialize_pending_move(
+                        relative_path, fallback_mtime_ns=file_stat.st_mtime_ns
+                    )
+                if self._replica is None:
+                    warning = "Replica unavailable"
+                elif warning is None:
+                    try:
+                        content_hash = self._replica.upsert_file_stream(
+                            self.root_key,
+                            relative_path,
+                            chunks(),
+                            size=file_stat.st_size,
+                            mtime_ns=file_stat.st_mtime_ns,
+                            moved_from=moved_from,
+                        )
+                    except Exception as error:
+                        warning = _replica_warning(error)
+                        source.seek(0)
+            if content_hash is None:
+                digest = hashlib.sha256()
+                for chunk in chunks():
+                    digest.update(chunk)
+                content_hash = digest.hexdigest()
+        return FileNoteEntry(
+            relative_path=relative_path,
+            size=file_stat.st_size,
+            mtime_ns=file_stat.st_mtime_ns,
+            content_hash=content_hash,
+            editable=False,
+            read_only_reason="too-many-bytes",
+        ), warning
+
     def _load_file(self, relative_path: str) -> OpenedFileNote:
         path = self._safe_path(relative_path)
         if not self._is_supported(path):
@@ -2247,7 +2315,9 @@ class FileNotesService:
             return None, "Replica unavailable"
 
         try:
-            moved = self._load_file(destination_path)
+            moved, warning = self._scan_entry(
+                destination_path, refresh_replica=True, moved_from=source_path
+            )
         except FileNotFoundError:
             try:
                 retained_bytes = self._replica.get_bytes(
@@ -2281,7 +2351,6 @@ class FileNotesService:
         except (OSError, ValueError) as error:
             return None, f"Replica update deferred: {error}"
         else:
-            warning = self._move_opened(source_path, moved)
             if warning is not None:
                 return None, warning
             moved_info = ReplicaFileInfo(
@@ -2497,19 +2566,29 @@ def _publish_restored_note(staged: Path, destination: Path) -> None:
             os.close(parent_fd)
 
 
-def _read_regular_file(path: Path) -> tuple[bytes, os.stat_result]:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(path, flags)
-    try:
-        file_stat = os.fstat(descriptor)
+@contextmanager
+def _open_regular_file(path: Path) -> Iterator[tuple[BinaryIO, os.stat_result]]:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as source:
+        file_stat = os.fstat(source.fileno())
         if not stat.S_ISREG(file_stat.st_mode):
             raise ValueError(f"unsafe non-regular file: {path}")
-        with os.fdopen(descriptor, "rb") as source:
-            descriptor = -1
-            return source.read(), file_stat
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
+        yield source, file_stat
+
+
+def _check_scanned_file(source: BinaryIO, initial: os.stat_result, size: int) -> None:
+    current = os.fstat(source.fileno())
+    if size != initial.st_size or (
+        current.st_size,
+        current.st_mtime_ns,
+        current.st_ctime_ns,
+    ) != (initial.st_size, initial.st_mtime_ns, initial.st_ctime_ns):
+        raise OSError("File changed during scan")
+
+
+def _read_regular_file(path: Path) -> tuple[bytes, os.stat_result]:
+    with _open_regular_file(path) as (source, file_stat):
+        return source.read(), file_stat
 
 
 def _entry_from_opened(opened: OpenedFileNote) -> FileNoteEntry:

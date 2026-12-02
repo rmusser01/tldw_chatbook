@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import textwrap
+import tracemalloc
 import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -850,6 +851,38 @@ def test_large_file_exact_export_streams_disk_bytes_without_clobbering(
     assert not (root / "stale-copy.md").exists()
 
 
+@pytest.mark.parametrize("mib,method", [(8, "scan"), (16, "reconcile")])
+def test_oversized_scan_has_a_fixed_python_memory_budget(
+    tmp_path: Path, replica: FileNotesReplica, mib: int, method: str
+) -> None:
+    src = tmp_path / "large.md"
+    block = b" " * (64 * 1024 - 1) + b"\n"
+    with src.open("wb") as output:
+        for _ in range(mib * 16):
+            output.write(block)
+        output.write("résumé searchmark\r\n".encode())
+    service = FileNotesService(tmp_path, replica)
+    tracemalloc.start()
+    try:
+        result = getattr(service, method)()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    # Include cold session/replica admission as well as the scan's buffers.
+    assert peak < 4 * 1024 * 1024
+    (entry,) = result.entries
+    assert not result.replica_warning
+    assert not entry.editable and entry.read_only_reason == "too-many-bytes"
+    assert entry.content_hash == _digest(src.read_bytes())
+    assert replica.search(service.root_key, "résumé searchmark") == [src.name]
+    assert replica.get_bytes(service.root_key, src.name) == src.read_bytes()
+    opened = service.open_file(src.name)
+    assert opened.body == "" and not opened.is_excerpt
+    assert service.export_exact_file(opened, "export.md").status == "ok"
+    assert (tmp_path / "export.md").read_bytes() == src.read_bytes()
+
+
 def test_oversized_file_keeps_exact_replica_and_can_delete_and_restore(
     tmp_path: Path,
     replica: FileNotesReplica,
@@ -876,14 +909,14 @@ def test_oversized_file_keeps_exact_replica_and_can_delete_and_restore(
     assert replica_by_path["large.md"].content_hash == _digest(b"12345")
 
     upsert_calls = 0
-    real_upsert = replica.upsert_file
+    real_upsert = replica.upsert_file_stream
 
-    def record_upsert(*args: object, **kwargs: object) -> None:
+    def record_upsert(*args: object, **kwargs: object) -> str:
         nonlocal upsert_calls
         upsert_calls += 1
-        real_upsert(*args, **kwargs)
+        return real_upsert(*args, **kwargs)
 
-    monkeypatch.setattr(replica, "upsert_file", record_upsert)
+    monkeypatch.setattr(replica, "upsert_file_stream", record_upsert)
     assert service.reconcile().modified == ()
     assert upsert_calls == 0
 
@@ -905,6 +938,33 @@ def test_oversized_file_keeps_exact_replica_and_can_delete_and_restore(
     restored = service.restore_file("large.md")
     assert restored.status == "ok"
     assert large_path.read_bytes() == b"12345"
+
+
+def test_reconcile_streams_an_oversized_pending_move(
+    tmp_path: Path, replica: FileNotesReplica, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service_module, "MAX_FILE_BYTES", 4)
+    (tmp_path / "old.md").write_bytes(b"previous content")
+    service = FileNotesService(tmp_path, replica)
+    service.scan()
+
+    def unavailable(*args, **kwargs):
+        raise sqlite3.OperationalError("busy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(replica, "move_file", unavailable)
+        assert service.move_file("old.md", "new.md").replica_warning
+    (tmp_path / "new.md").write_bytes(b"latest content")
+
+    def unexpected_parse(*args, **kwargs):
+        pytest.fail("A pending oversized file must use the streaming scan")
+
+    monkeypatch.setattr(service_module, "_parse_opened", unexpected_parse)
+    result = service.reconcile()
+    assert not result.replica_warning
+    assert replica.get_bytes(service.root_key, "old.md") is None
+    assert replica.get_bytes(service.root_key, "new.md") == b"latest content"
+    assert replica.search(service.root_key, "latest") == ["new.md"]
 
 
 def test_save_conflict_and_protected_checkpoint_failure_never_write(
@@ -1430,14 +1490,14 @@ def test_reconcile_projects_external_changes_without_session_changes(
     (root / "deleted.md").write_text("gone", encoding="utf-8")
     owner, binding, service = _session_service(root, replica)
     assert not service.scan().offline
-    real_read = service_module._read_regular_file
+    real_open = service_module._open_regular_file
     reads: list[str] = []
 
-    def count_reads(path: Path) -> tuple[bytes, os.stat_result]:
+    def count_reads(path: Path):
         reads.append(path.name)
-        return real_read(path)
+        return real_open(path)
 
-    monkeypatch.setattr(service_module, "_read_regular_file", count_reads)
+    monkeypatch.setattr(service_module, "_open_regular_file", count_reads)
     unchanged = service.reconcile()
     assert unchanged.created == unchanged.modified == unchanged.deleted == ()
     assert reads == []
@@ -1473,14 +1533,14 @@ def test_reconcile_does_not_tombstone_a_present_file_when_its_read_fails(
     service.scan()
     gone.unlink()
     keep.write_text("changed", encoding="utf-8")
-    real_read = service_module._read_regular_file
+    real_open = service_module._open_regular_file
 
-    def fail_keep(path: Path) -> tuple[bytes, os.stat_result]:
+    def fail_keep(path: Path):
         if path == keep:
             raise PermissionError("transient")
-        return real_read(path)
+        return real_open(path)
 
-    monkeypatch.setattr(service_module, "_read_regular_file", fail_keep)
+    monkeypatch.setattr(service_module, "_open_regular_file", fail_keep)
     result = service.reconcile()
 
     assert result.deleted == ("gone.md",)

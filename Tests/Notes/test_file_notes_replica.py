@@ -92,6 +92,48 @@ def test_connections_use_registered_private_sqlite_owner(
     ]
 
 
+def test_streamed_replacement_keeps_old_bytes_and_search_after_read_error(
+    replica: FileNotesReplica,
+) -> None:
+    _upsert(replica, "/notes", "note.md", b"old content")
+
+    def interrupted():
+        yield b"new"
+        raise OSError("disk read failed")
+
+    with pytest.raises(OSError, match="disk read failed"):
+        replica.upsert_file_stream(
+            "/notes", "note.md", interrupted(), size=12, mtime_ns=2
+        )
+    assert replica.get_bytes("/notes", "note.md") == b"old content"
+    assert replica.search("/notes", "old") == ["note.md"]
+    assert replica.search("/notes", "new") == []
+
+
+@pytest.mark.parametrize(
+    ("chunks", "searchable"),
+    [
+        ([b"marker \xc3", b"\xa9"], True),
+        ([b"marker \xc3"], False),
+        ([b"marker \xff"], False),
+    ],
+)
+def test_stream_checks_utf8_across_boundaries_before_replacing_search(
+    replica: FileNotesReplica,
+    chunks: list[bytes],
+    searchable: bool,
+) -> None:
+    _upsert(replica, "/notes", "note.md", b"stale")
+    raw = b"".join(chunks)
+    digest = replica.upsert_file_stream(
+        "/notes", "note.md", iter(chunks), size=len(raw), mtime_ns=2
+    )
+    assert digest == _digest(raw)
+    assert replica.get_bytes("/notes", "note.md") == raw
+    assert replica.search("/notes", "stale") == []
+    assert replica.search("/notes", "marker") == (["note.md"] if searchable else [])
+
+
 def test_connection_operations_are_serialized_across_worker_threads(
     replica: FileNotesReplica,
 ) -> None:
