@@ -385,7 +385,7 @@ def test_pr_3345_redistributes_the_two_expensive_whole_files(capsys):
     integration = assignments("--pr-3345-shard")
     relocated = {
         "Tests/UI/test_console_compaction_hold_cardless_sends.py": 12,
-        "Tests/UI/test_console_prompt_queue.py": 20,
+        "Tests/UI/test_console_prompt_queue.py": 7,
         "Tests/UI/test_settings_session_summary_save.py": 25,
         "Tests/UI/test_library_ingest_tilde_path_and_enter_waits.py": 25,
         "Tests/UI/test_settings_save_selected_not_cancelled.py": 27,

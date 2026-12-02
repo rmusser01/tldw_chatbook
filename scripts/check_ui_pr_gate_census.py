@@ -99,9 +99,12 @@ SERIAL_SHARDS = 17
 #: UI11 also reached 20 min at 97% (run 46847022521). Its Settings Save
 #: and draft snapshot files took about 197 s and 219 s, so move them to
 #: UI27 and UI19, which each finished within 712 s on both compared heads.
+#: UI20 reached the unchanged job cap at 99% in run 46892014044. Move
+#: its whole prompt-queue file to UI7, which took 591–735 s across
+#: the three measured runs before adding that group's roughly 278 s.
 _PR_3345_FILE_SHARDS = {
     "Tests/UI/test_console_compaction_hold_cardless_sends.py": 11,
-    "Tests/UI/test_console_prompt_queue.py": 19,
+    "Tests/UI/test_console_prompt_queue.py": 6,
     "Tests/UI/test_settings_session_summary_save.py": 24,
     "Tests/UI/test_library_ingest_tilde_path_and_enter_waits.py": 24,
     "Tests/UI/test_settings_save_selected_not_cancelled.py": 26,
