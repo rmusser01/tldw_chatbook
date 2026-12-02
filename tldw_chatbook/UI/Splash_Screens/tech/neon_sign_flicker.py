@@ -70,10 +70,10 @@ class NeonSignFlickerEffect(BaseEffect):
             self.startup_progress = 1.0
 
         # Draw sign frame
-        frame_width = 60
-        frame_height = 14
+        frame_width = min(60, self.width)
+        frame_height = min(14, self.height - 1)
         frame_x = (self.width - frame_width) // 2
-        frame_y = 5
+        frame_y = min(5, self.height - frame_height - 1)
 
         if self.sign_border:
             # Top and bottom borders
@@ -211,13 +211,13 @@ class NeonSignFlickerEffect(BaseEffect):
         lines = []
         for y, row in enumerate(grid):
             line = ""
-            for x, char in enumerate(row):
+            for char in row:
                 if char in "═║╔╗╚╝":  # Frame
                     line += f"[dim white]{char}[/dim white]"
                 elif char in "╠╣╱╲":  # Neon letters
                     # Check brightness of corresponding character
                     brightness_found = False
-                    for char_key, state in self.char_states.items():
+                    for state in self.char_states.values():
                         if state["brightness"] > 0.8:
                             line += f"[bold magenta]{char}[/bold magenta]"
                             brightness_found = True
