@@ -651,23 +651,26 @@ def test_path_recovery_closes_connection_when_transaction_setup_fails(
     db = LibraryCollectionsDB(path)
     db.close()
     opened: list[sqlite3.Connection] = []
-    real_connect = sqlite3.connect
+    attempts = []
+    real_connect = recovery_module.connect_private_sqlite
 
-    class FailingBeginConnection(sqlite3.Connection):
-        def execute(self, sql, parameters=()):
-            if sql == "BEGIN DEFERRED":
-                raise sqlite3.OperationalError("injected setup failure")
-            return super().execute(sql, parameters)
+    def refuse_begin(action, operation, *args):
+        if action == sqlite3.SQLITE_TRANSACTION and operation == "BEGIN":
+            attempts.append(operation)
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
 
     def connect(*args, **kwargs):
-        connection = real_connect(*args, factory=FailingBeginConnection, **kwargs)
+        connection = real_connect(*args, **kwargs)
+        connection.set_authorizer(refuse_begin)
         opened.append(connection)
         return connection
 
-    monkeypatch.setattr(sqlite3, "connect", connect)
+    monkeypatch.setattr(recovery_module, "connect_private_sqlite", connect)
     try:
         with pytest.raises(LegacyCollectionsRecoveryError):
             LegacyCollectionsRecovery(path).list_collections(page=1)
+        assert attempts == ["BEGIN"]
         assert len(opened) == 1
         with pytest.raises(sqlite3.ProgrammingError, match="closed"):
             opened[0].execute("SELECT 1")

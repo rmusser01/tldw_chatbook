@@ -906,10 +906,14 @@ def test_successful_settings_save_rebuilds_adapter_and_console_uses_same_instanc
         enabled_backends=["comfyui"],
         backend_fields={"comfyui": {"default_workflow": "new-workflow.json"}},
     )
+    submitted = settings_screen_module.SettingsDraft(
+        category=settings_screen_module.SettingsCategoryId.VIDEO_GENERATION
+    )
     settings_screen_module.SettingsScreen._settings_save_video_gen_worker.__wrapped__(
         fake_screen,
         draft,
         [],
+        submitted,
     )
     after_registry = adapter_registry.get_registry()
 
@@ -922,7 +926,7 @@ def test_successful_settings_save_rebuilds_adapter_and_console_uses_same_instanc
         video_store=VideoStore(root=tmp_path / "videos"),
     )
 
-    assert callback_results == [(True, [])]
+    assert callback_results == [(True, [], submitted)]
     assert state["video_generation"]["comfyui"]["default_workflow"] == (
         "new-workflow.json"
     )
