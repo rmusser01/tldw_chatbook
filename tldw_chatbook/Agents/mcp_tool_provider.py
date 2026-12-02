@@ -2087,6 +2087,7 @@ class MCPToolProvider:
             from .execution_capacity import current_execution_owner
             from .run_context import current_run_actor, use_run_actor
             from .workflow_task_scope import (
+                check_mcp_task_provider,
                 check_task_provider,
                 current_task_authorization,
             )
@@ -2157,13 +2158,39 @@ class MCPToolProvider:
             # Ordinary submissions retain their exact original coroutine and
             # transfer/close contract. Only hooks need this completion observer.
             if policies:
-                from .activation import async_worker_guard
+                from tldw_chatbook.MCP.activation import tool_io_scope
 
-                execution_factory = async_worker_guard()(execute_observed)
+                from .activation import (
+                    _guard as agent_guard,
+                    execution as agent_execution,
+                )
+
+                sources = agent_guard.captured_sources(None)
+
+                @contextlib.contextmanager
+                def agent_scope():
+                    with (
+                        agent_guard.worker_isolation(),
+                        agent_execution(sources=sources),
+                    ):
+                        yield
+
+                async def execute_hook():
+                    # The agent worker supplied observations. Its native state
+                    # cannot be borrowed by either the client task or the I/O worker.
+                    with agent_guard.worker_isolation():
+                        async with tool_io_scope(
+                            agent_scope, bindings=(agent_guard.context,)
+                        ):
+                            return await execute_observed()
+
+                execution_factory = execute_hook
             else:
                 execution_factory = create_execution
 
             if task_authorization is not None:
+                from tldw_chatbook.MCP.tool_dispatch import tool_dispatch_check
+
                 prior_factory = execution_factory
 
                 async def execute_task_authorized():
@@ -2173,19 +2200,29 @@ class MCPToolProvider:
                         task_owner.activate(),
                         use_run_actor(task_actor),
                     ):
-                        check_task_provider(self, task_tool_id, args)
+
+                        async def check_task():
+                            return await check_mcp_task_provider(
+                                self, task_tool_id, args
+                            )
+
+                        await check_task()
                         task_effect_started = True
-                        return await prior_factory()
+                        with tool_dispatch_check(native=check_task):
+                            return await prior_factory()
 
                 execution_factory = execute_task_authorized
 
             if automatic_work is not None:
+                from tldw_chatbook.MCP.tool_dispatch import tool_dispatch_check
+
+                from .automatic_work_runtime import check_automatic_work_for_mcp
 
                 async def execute_authorized():
                     # Scheduling on the main loop can itself wait. Bind the
                     # captured authority and check again at actual dispatch.
                     with automatic_work.scope():
-                        automatic_work.check()
+                        await check_automatic_work_for_mcp(automatic_work)
                         if automatic_work.goal is not None:
                             from tldw_chatbook.MCP.permission_store import (
                                 definition_hash,
@@ -2208,7 +2245,10 @@ class MCPToolProvider:
                                 != definition_hash(tool.description, tool.input_schema)
                             ):
                                 raise AutomaticWorkRefused("mcp_binding_changed")
-                        return await execution_factory()
+                        with tool_dispatch_check(
+                            native=lambda: check_automatic_work_for_mcp(automatic_work)
+                        ):
+                            return await execution_factory()
 
                 invocation_factory = execute_authorized
             else:

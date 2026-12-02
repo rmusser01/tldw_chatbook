@@ -518,6 +518,7 @@ def test_activity_claim_query_rejects_wrong_footprint_and_drained_owner(task_hos
 @pytest.mark.parametrize("mode,allowed", [("scoped", False), ("exclusive", True)])
 def test_unknown_effect_mcp_requires_actual_exclusive_claim(task_host, mode, allowed):
     import asyncio
+    import sys
     import threading
 
     from Tests.Agents.test_mcp_tool_provider import (
@@ -548,9 +549,29 @@ def test_unknown_effect_mcp_requires_actual_exclusive_claim(task_host, mode, all
             ),
         )
         host.bind()
-        result = invoke(host, name, {})
+        checks, registry_checks = set(), set()
+        native_check = type(host.authorization).check.__code__
+        owner_check = type(host.authorization).permits_name.__code__
+
+        def observe(frame, event, _arg):
+            if event == "call":
+                if frame.f_code is native_check:
+                    checks.add(threading.get_ident())
+                elif frame.f_code is owner_check:
+                    registry_checks.add(threading.get_ident())
+
+        prior, all_threads = sys.getprofile(), threading.getprofile()
+        try:
+            threading.setprofile_all_threads(observe)
+            result = invoke(host, name, {})
+        finally:
+            threading.setprofile_all_threads(all_threads)
+            sys.setprofile(prior)
         assert result.ok is allowed, result.error
         assert bool(service.execute_calls) is allowed
+        assert checks and thread.ident not in checks
+        if allowed:
+            assert thread.ident in registry_checks
     finally:
         loop.call_soon_threadsafe(loop.stop)
         thread.join(2)

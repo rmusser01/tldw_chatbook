@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import threading
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from uuid import uuid4
@@ -13,7 +15,8 @@ from uuid import uuid4
 from tldw_chatbook.Plugins.admission import RunPluginSnapshot
 from tldw_chatbook.Plugins.service import PluginRunOwnership
 
-from .activation import _guard
+from .activation import tool_io_scope, tool_worker_active, tool_worker_isolation
+from .tool_dispatch import CurrentCheck, tool_dispatch_check
 
 
 @dataclass(frozen=True)
@@ -36,7 +39,16 @@ class OwnedMCPInvocation:
     snapshot: RunPluginSnapshot
     component_id: str
     tool_mapping: dict | None = None
-    check_permission: Callable[[], None] | None = None
+    check_permission: Callable[[], Awaitable[CurrentCheck | None] | None] | None = None
+
+    async def require_permission(self) -> CurrentCheck | None:
+        """Accept both externally supplied synchronous checks and the stock async reader."""
+        if self.check_permission is not None:
+            result = self.check_permission()
+            if inspect.isawaitable(result):
+                return await result
+            return self.check_permission
+        return None
 
 
 owned_invocation: ContextVar[OwnedMCPInvocation | None] = ContextVar(
@@ -263,7 +275,7 @@ class ConnectionOwnership:
     ) -> str:
         """Explicit reviewed connect reserves all root/process grants before launch."""
         await self.plugins.check_mcp_snapshot(snapshot, component_id)
-        profile = self.local.store.get_profile(profile_id)
+        profile = await self._store_call("get_profile", profile_id)
         if profile is None or profile.plugin_owner is None:
             raise PermissionError("plugin_owned_profile_required")
         mappings = [
@@ -329,9 +341,11 @@ class ConnectionOwnership:
                     token = await self._reserve(connection, snapshot)
                     connection.leases[owner_id] = token
                 if connection.launch is None:
-                    with _guard.worker_isolation():
+                    tool_call = tool_worker_active()
+                    with tool_worker_isolation():
                         connection.launch = asyncio.create_task(
-                            self._launch(connection, snapshot)
+                            self._launch_for_tool(connection, snapshot)
+                            if tool_call else self._launch(connection, snapshot)
                         )
             await asyncio.shield(connection.launch)
             async with connection.prepare_lock:
@@ -362,6 +376,12 @@ class ConnectionOwnership:
                 },
                 idle=True,
             )
+
+    async def _launch_for_tool(self, connection, snapshot):
+        # Launch can outlive the caller that reserved it. Its existing client
+        # guards and discovery save run on the child's own native worker.
+        async with tool_io_scope(nullcontext):
+            return await self._launch(connection, snapshot)
 
     async def _launch(self, connection, snapshot):
         from .local_store import TransportProfile
@@ -410,18 +430,24 @@ class ConnectionOwnership:
                 )
             connection.session = client.sessions[connection.connection_id]
             snapshot = await client.describe_server(connection.connection_id)
-            self.local.store.save_discovery_snapshot(profile.profile_id, snapshot)
+            await self._store_call("save_discovery_snapshot", profile.profile_id, snapshot)
         except BaseException:
             # No inference from missing rows: cleanup reports through the actual
             # client, including its pending-launch and retained-close owner.
             await self._close(connection)
             raise
 
+    async def _store_call(self, name, *args):
+        from .local_control_service import LocalMCPControlService
+
+        if type(self.local) is LocalMCPControlService:
+            return await self.local._tool_store_call(name, *args)
+        return getattr(self.local.store, name)(*args)
+
     async def invoke(
         self, context, profile_id, tool_name, arguments, call, *, automatic_work=None
     ):
-        if context.check_permission is not None:
-            context.check_permission()
+        await context.require_permission()
         await self.plugins.check_mcp_snapshot(context.snapshot, context.component_id)
         mapping = context.tool_mapping
         if (
@@ -462,8 +488,7 @@ class ConnectionOwnership:
             )
             if not request.accepting:
                 raise PermissionError("plugin_request_revoked")
-            if context.check_permission is not None:
-                context.check_permission()
+            await context.require_permission()
         except BaseException:
             request.outcome = "not_started"
             if request.token is not None:
@@ -475,11 +500,16 @@ class ConnectionOwnership:
             try:
                 if not request.accepting:
                     raise PermissionError("plugin_request_revoked")
-                if context.check_permission is not None:
-                    context.check_permission()
+                await context.require_permission()
                 if automatic_work is not None:
-                    automatic_work.check()
+                    from tldw_chatbook.Agents.automatic_work_runtime import (
+                        check_automatic_work_for_mcp,
+                    )
+
+                    await check_automatic_work_for_mcp(automatic_work)
                 check_mcp_invocation_policies()
+                if not request.accepting:
+                    raise PermissionError("plugin_request_revoked")
                 if current_mcp_invocation_policies() and (
                     connection.close is not None
                     or connection.leases_settled
@@ -488,8 +518,25 @@ class ConnectionOwnership:
                     or self._session_unavailable(connection.session)
                 ):
                     raise PermissionError("hook_mcp_connection_required")
-                request.dispatched = True
-                result = await call(identity, tool_name, arguments)
+
+                def require_request():
+                    self.plugins.fences.check_snapshot(context.snapshot)
+                    if (
+                        not request.accepting
+                        or connection.requests.get(request_id) is not request
+                        or connection.close is not None
+                        or connection.leases_settled
+                        or self.local.client.sessions.get(identity)
+                        is not connection.session
+                        or self._session_unavailable(connection.session)
+                    ):
+                        raise PermissionError("plugin_request_revoked")
+
+                with tool_dispatch_check(
+                    current=require_request, native=context.require_permission
+                ):
+                    request.dispatched = True
+                    result = await call(identity, tool_name, arguments)
                 request.outcome = result.dispatch_state
                 if request.outcome in {"settled", "not_started"}:
                     await self._settle(request.token)
@@ -507,15 +554,14 @@ class ConnectionOwnership:
                 if request.outcome in {"settled", "not_started"}:
                     connection.requests.pop(request_id, None)
 
-        with _guard.worker_isolation():
+        with tool_worker_isolation():
             request.task = asyncio.create_task(perform())
         try:
             result = await asyncio.shield(request.task)
             await self.plugins.check_mcp_snapshot(
                 context.snapshot, context.component_id
             )
-            if context.check_permission is not None:
-                context.check_permission()
+            await context.require_permission()
             if not request.accepting:
                 raise PermissionError("plugin_result_revoked")
             return result
