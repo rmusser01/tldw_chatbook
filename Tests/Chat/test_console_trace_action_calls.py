@@ -3893,7 +3893,55 @@ async def test_a_retry_whose_own_delivery_is_unknown(tmp_path, monkeypatch, reco
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
-async def test_a_captured_retry_keeps_its_prefill_when_the_user_changes_the_pin(tmp_path, monkeypatch):
+async def test_a_captured_retry_excludes_withheld_hook_context_from_its_budget(
+    tmp_path, monkeypatch
+):
+    from dataclasses import replace
+
+    from tldw_chatbook.Agents.run_hooks import HookOutcome
+    from tldw_chatbook.Chat.console_context_policy import (
+        ConsoleContextPolicyOverrides,
+        ContextCompactionMode,
+    )
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=False, hosted=True, plain_path=True, replies=replies
+    ) as app:
+        failed = await _failed_turn(app, replies)
+        resolve = app.gateway.resolve_for_send
+        prepare = app.gateway.prepare_chat_request
+
+        async def resolve_small(*args, **kwargs):
+            return replace(await resolve(*args, **kwargs), max_tokens=120)
+
+        def prepare_small(*args, **kwargs):
+            return prepare(*args, **(kwargs | {"context_window_override_tokens": 1024}))
+
+        async def legacy_hook(*_args, **_kwargs):
+            return HookOutcome(context=" x" * 1600)
+
+        monkeypatch.setattr(app.gateway, "resolve_for_send", resolve_small)
+        monkeypatch.setattr(app.gateway, "prepare_chat_request", prepare_small)
+        monkeypatch.setattr(app.controller, "_legacy_submission_hook_input", legacy_hook)
+        app.store.set_session_context_policy_overrides(
+            app.session.id,
+            ConsoleContextPolicyOverrides(compaction_mode=ContextCompactionMode.AUTOMATIC),
+        )
+        calls_before, sent_before = len(_calls(app)), len(app.sent)
+
+        result = await app.controller.retry_message(failed.id)
+
+        assert result.accepted, result.visible_copy
+        assert len(app.sent) == sent_before + 1
+        assert app.wire()[-1] == {"role": "user", "content": "And now?"}
+        assert [call[:2] for call in _calls(app)[calls_before:]] == [("retry", "complete")]
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_captured_retry_keeps_its_prefill_when_the_user_changes_the_pin(
+    tmp_path, monkeypatch
+):
     replies = []
     async with _console(tmp_path, monkeypatch, project=False, hosted=True, replies=replies) as app:
         await _failed_turn(app, replies)
