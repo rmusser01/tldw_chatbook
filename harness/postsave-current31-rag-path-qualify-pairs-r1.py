@@ -77,6 +77,20 @@ result={'head':M['baseline_head'],'qualified':True,'posts':1,'observed_rows':len
         'benchmark_reference':{'headers':a['headers'],'tool_schemas':{'expected':fixture[0]['tool_schemas']},'settings':r['settings']},
         'scope':'Instrumented first send, inclusive and overlapping thread CPU or wall time, one loopback stub cohort.'}
 assert hashlib.sha256(json.dumps(result['benchmark_reference'],sort_keys=True,separators=(',',':')).encode()).hexdigest()=='30cae6483407d0324edbe72acd00589075dd0c70c58c6db1fb7db0ef30c30ec9'
+site_fields = {"open_site", "store_site", "feature_site", "feature_caller_site", "worker_body_site"}
+launches = [x for x in rows if x["file"] == "tldw_chatbook/DB/private_sqlite_process.py" and x["function"] == "HelperLease.start" and x["event"] == "start"]
+launch_rows = {id(x) for x in launches}
+assert launches and all(site_fields.intersection(x) == (site_fields if id(x) in launch_rows else set()) for x in rows)
+for entry in launches:
+    assert entry["open_site"] is not None
+    for field in site_fields:
+        if entry[field] is None:
+            continue
+        relative, line = entry[field].rsplit(":", 1)
+        assert relative.startswith("tldw_chatbook/") and relative in pinned and line.isdecimal()
+        assert 1 <= int(line) <= len((G / relative).read_bytes().splitlines())
+result["helper_launches_observed"] = len(launches)
 target=E/'postsave-current31-rag-path-diagnostic-qualified.json'
+
 with target.open('x') as f: json.dump(result,f,indent=2)
 print(json.dumps({k:v for k,v in result.items() if k not in {'complete_activations','benchmark_reference'}}))

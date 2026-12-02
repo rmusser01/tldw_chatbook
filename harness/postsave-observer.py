@@ -102,6 +102,9 @@ class Observer:
     def __init__(self, root, output):
         self.root, self.output = Path(root), Path(output)
         self.rows, self.codes = [], set()
+        source_map = Path(__file__).with_name("postsave-current31-rag-path-python-prelaunch-r1.json")
+        self.code_paths = {str(self.root / name): name for name in json.loads(source_map.read_bytes())
+                           if name.startswith("tldw_chatbook/")}
         self.overflow = False
         self.active = False
         self.permission_thread = None
@@ -117,6 +120,47 @@ class Observer:
             code.co_name in NAMES or code.co_name == "<module>"
             or code.co_qualname in EXTRA.get(code.co_filename[len(prefix):], set())
         )
+
+    def helper_sites(self, code):
+        # Fixed scalar call sites in the pinned project source. Never retain frames.
+        sites = dict.fromkeys(("open_site", "store_site", "feature_site", "feature_caller_site", "worker_body_site"))
+        frame = sys._getframe(1)
+        started = False
+        previous = None
+        feature_file = None
+        for _ in range(96):
+            if frame is None:
+                break
+            fn = frame.f_code
+            path = self.code_paths.get(fn.co_filename)
+            if fn is code:
+                started = True
+            elif started and path is not None and path not in (
+                "tldw_chatbook/DB/private_sqlite.py", "tldw_chatbook/DB/private_sqlite_process.py",
+                "tldw_chatbook/DB/private_sqlite_protocol.py",
+            ):
+                pos = path + ":" + str(frame.f_lineno)
+                if sites["open_site"] is None:
+                    sites["open_site"] = pos
+                if fn.co_qualname == "run_owned_db_call.<locals>.invoke" and path == "tldw_chatbook/DB/base_db.py":
+                    sites["worker_body_site"] = previous
+                if path.startswith("tldw_chatbook/DB/") and path not in (
+                    "tldw_chatbook/DB/base_db.py", "tldw_chatbook/DB/store_kernel.py",
+                ) and sites["feature_site"] is None:
+                    sites["store_site"] = pos
+                if not path.startswith(("tldw_chatbook/DB/", "tldw_chatbook/Backup_Recovery/")):
+                    if feature_file is None:
+                        sites["feature_site"] = pos
+                        feature_file = path
+                    elif path != feature_file and sites["feature_caller_site"] is None:
+                        sites["feature_caller_site"] = pos
+                previous = pos
+            frame = frame.f_back
+        else:
+            self.overflow = True
+        if not started or sites["open_site"] is None:
+            self.overflow = True
+        return sites
 
     def record(self, code, event, current_line=None, callee=None):
         filename = Path(code.co_filename).name if event == "line" else ""
@@ -143,7 +187,8 @@ class Observer:
             task = asyncio.current_task()
         except RuntimeError:
             task = None
-        self.rows.append({"event": event, "ns": time.monotonic_ns(), "cpu_ns": time.thread_time_ns(), "handoff_seconds": sys.getswitchinterval(), "thread": threading.get_ident(), "task": id(task) if task is not None else None, "function": code.co_qualname if callee is None else code.co_qualname + " -> native:" + callee, "file": code.co_filename[len(str(self.root)) + 1:] if code.co_filename.startswith(str(self.root) + "/") else "<textual>/" + code.co_filename[len(str(TEXTUAL_ROOT)) + 1:] if code.co_filename.startswith(str(TEXTUAL_ROOT) + "/") else "<stdlib>/" + code.co_filename.rsplit("/", 1)[-1], "line": code.co_firstlineno, "at": current_line})
+        sites = self.helper_sites(code) if event == "start" and code.co_qualname == "HelperLease.start" and self.code_paths.get(code.co_filename) == "tldw_chatbook/DB/private_sqlite_process.py" else {}
+        self.rows.append({**sites, "event": event, "ns": time.monotonic_ns(), "cpu_ns": time.thread_time_ns(), "handoff_seconds": sys.getswitchinterval(), "thread": threading.get_ident(), "task": id(task) if task is not None else None, "function": code.co_qualname if callee is None else code.co_qualname + " -> native:" + callee, "file": code.co_filename[len(str(self.root)) + 1:] if code.co_filename.startswith(str(self.root) + "/") else "<textual>/" + code.co_filename[len(str(TEXTUAL_ROOT)) + 1:] if code.co_filename.startswith(str(TEXTUAL_ROOT) + "/") else "<stdlib>/" + code.co_filename.rsplit("/", 1)[-1], "line": code.co_firstlineno, "at": current_line})
 
     def start(self):
         monitor = sys.monitoring
@@ -198,5 +243,5 @@ class Observer:
         for event in self.callbacks:
             monitor.register_callback(self.tool, event, None)
         monitor.free_tool_id(self.tool)
-        self.output.write_text(json.dumps({"rows": self.rows, "overflow": self.overflow, "tool_id": self.tool, "observer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "scope": "Focused hook-config phase diagnostic, metadata only: original _posture/_content and stdlib Path.resolve/realpath boundaries, no callback replacement, no payload/arguments/locals; post-save-only original function/import spans, global exception events disabled; spans include scheduling; no arguments/locals/content or native paint; timing baseline excludes this observer; LINE enabled only for prepare_console_tools, finite preparation-read submit/invoke functions, and the two selected Character display/freshness dispatch functions; narrow native helper/storage/fingerprint boundaries; hot descriptor/file/cursor/check selections omitted; 32768 event ceiling"}, indent=2) + "\n")
+        self.output.write_text(json.dumps({"rows": self.rows, "overflow": self.overflow, "tool_id": self.tool, "observer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "scope": "Focused hook-config phase diagnostic, metadata only: original _posture/_content and stdlib Path.resolve/realpath boundaries, no callback replacement, no payload/arguments/locals; post-save-only original function/import spans, global exception events disabled; spans include scheduling; no arguments/locals/content or native paint; timing baseline excludes this observer; LINE enabled only for prepare_console_tools, finite preparation-read submit/invoke functions, and the two selected Character display/freshness dispatch functions; narrow native helper/storage/fingerprint boundaries; helper starts include five optional scalar tracked code positions, never raw frames, source values or paths from frame locals; hot descriptor/file/cursor/check selections omitted; 32768 event ceiling"}, indent=2) + "\n")
         assert not self.overflow, "profile overflow; do not qualify truncated data"
