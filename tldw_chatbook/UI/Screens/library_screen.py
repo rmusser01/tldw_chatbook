@@ -9504,13 +9504,14 @@ class LibraryScreen(BaseAppScreen):
         if (
             self._library_visit_entered
             and self._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH
+            and (rag_panels := self.query(LibrarySearchRagPanel))
         ):
             # Settings can change provider readiness without changing any
             # source counts. A retained panel still needs fresh Run/recovery
             # state on return; keep its results and history mounted.
             self.run_worker(
                 self._refresh_search_rag_panel_state_widgets(
-                    include_results_and_history=False
+                    include_results_and_history=False, resume_panel=rag_panels[0]
                 ),
                 exclusive=True,
                 group="library_rag_resume_refresh",
@@ -32973,30 +32974,18 @@ class LibraryScreen(BaseAppScreen):
         *,
         force_history_collapse: bool = False,
         include_results_and_history: bool = True,
+        resume_panel: LibrarySearchRagPanel | None = None,
     ) -> None:
         """Refresh the Search/RAG panel's live widgets from current state.
 
         Args:
-            force_history_collapse: Force the `Recent searches` collapsible
-                open/closed per `panel_state.history_collapsed` (only the
-                results-arrival transition passes True).
-            include_results_and_history: When False (B5/task-284), skip the
-                Evidence results list and Recent-searches history rebuilds
-                (each an awaited remove/mount of every row -- the ~100+
-                widget cost the audit measured). Used by the query-edit
-                path: unsubmitted query text never changes what those two
-                widgets show (search runs on Submitted), so callers that
-                DO need them (Submit/Run, evidence selection, outcome
-                application, scope/mode toggles) all pass the default True.
+            force_history_collapse: Restore history collapse on results arrival.
+            include_results_and_history: Rebuild Evidence and Recent searches.
+                Query edits and resume skip these costly rebuilds (task-284).
+            resume_panel: The retained panel that requested a resume refresh.
 
-        Serialized by `_rag_search_state.panel_refresh_lock` (PR-3 Task 4): every
-        step below is a remove-then-mount of fixed-id widgets, so two
-        overlapping calls can each capture their removal list, await, and
-        then both mount -- `DuplicateIds`. Two-phase answering made that
-        latent race routine (a retrieval outcome's refresh and its answer's
-        refresh can now overlap), so the whole sequence takes the lock, and
-        the panel state is (re)built inside it so a queued refresh renders
-        the state as of when it actually runs, not when it was requested.
+        The lock serializes fixed-id remove/mount pairs to avoid DuplicateIds.
+        Build state after taking it so queued refreshes see the latest values.
         """
         if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH or not self.query(
             "#library-search-rag-panel"
@@ -33004,28 +32993,49 @@ class LibraryScreen(BaseAppScreen):
             return
 
         async with self._rag_search_state.panel_refresh_lock:
-            # Re-checked INSIDE the lock: the check above happened before an
-            # unbounded wait, and the panel can be gone by the time this
-            # refresh actually runs (a rail switch, or a recompose, while a
-            # prior refresh held the lock). Every `query_one` below would
-            # then raise `NoMatches` out of whichever worker called us.
-            if (
-                self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH
-                or not self.query("#library-search-rag-panel")
-            ):
+            panels = self.query("#library-search-rag-panel")
+            if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH or not panels:
                 return
+            resume_anchor = None
+            scope_owner = self if resume_panel is None else resume_panel
+            if resume_panel is not None:
+                # A mode change can keep the panel but replace its children.
+                anchors = resume_panel.query_children("#library-rag-results")
+                if (
+                    panels[0] is not resume_panel
+                    or not resume_panel.is_attached
+                    or not anchors
+                    or anchors[0]._pruning
+                    or not resume_panel.query("#library-rag-run-query")
+                ):
+                    return
+                resume_anchor = anchors[0]
 
             panel_state = self._library_rag_panel_state()
 
             await self._refresh_library_rag_query_status_widgets(panel_state)
+            if resume_anchor is not None and (
+                not resume_anchor.is_attached
+                or resume_anchor._pruning
+                or not scope_owner.query("#library-rag-scope-summary")
+            ):
+                return
 
-            scope_container = self.query_one("#library-rag-source-scope", Vertical)
-            self.query_one("#library-rag-scope-summary", Static).update(
+            scope_container = scope_owner.query_one(
+                "#library-rag-source-scope", Vertical
+            )
+            scope_owner.query_one("#library-rag-scope-summary", Static).update(
                 self._library_rag_scope_summary(panel_state)
             )
             await self._apply_library_rag_scope_recovery_block(
                 scope_container, panel_state
             )
+            if resume_anchor is not None and (
+                not resume_anchor.is_attached
+                or resume_anchor._pruning
+                or not scope_container.is_attached
+            ):
+                return
             # Full refreshes also replace the rendered recovery target.
             # Record this container and visibility so the next snapshot
             # cannot skip a needed mirror using a pre-refresh cache.
@@ -33034,12 +33044,8 @@ class LibraryScreen(BaseAppScreen):
                 library_rag_scope_shows_recovery(panel_state.scope),
             )
 
-            # Deliberately ABOVE the `include_results_and_history` gate: the
-            # answer region is at most a handful of `Static`s (the same cost
-            # class as the query-status block rebuilt just above, nothing
-            # like the ~100+ result/history rows that gate exists for), and
-            # keeping it on every refresh path means it can never drift out
-            # of lockstep with `_rag_search_state.answer`/the in-flight flag.
+            # Refresh Answer on query edits and resume too so it follows
+            # the in-flight state without rebuilding Evidence or Recents.
             await self._refresh_library_rag_answer_widgets(panel_state)
 
             if not include_results_and_history:
