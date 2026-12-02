@@ -6,7 +6,7 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-09-09 18:16'
-updated_date: '2026-12-02T06:13:22Z'
+updated_date: '2026-12-02T07:24:51Z'
 labels:
   - library
   - notes
@@ -36,6 +36,7 @@ Reproduction: each named test fails at the specific assertion cited in its AC on
 - [x] #8 A blank-title save round trip agrees with the row it came from (test_library_shell.py::test_library_shell_blank_title_save_round_trip_agrees_with_the_row passes)
 - [x] #9 Entering the Notes list focuses its first row and Up/Down move that focus (test_library_shell.py::test_library_notes_list_focuses_first_row_and_arrow_keys_move_it passes)
 - [x] #10 Re-selecting the already-selected Notes rail row does not re-kick the folder tree's async reload and strand a row press issued right after it (double-click the rail row, then click a note -- nothing happens today; the tests worked around it by dropping their redundant browse-notes press)
+- [x] #11 The Console focus and held-run layout checks give the expected verdict with delayed focus delivery and streaming status layout, using the existing assertions and time limits.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -68,6 +69,16 @@ Reason: The existing save receipt supplies the age, and the retained Notes reade
 1. Gate the Back refetch in the saved-age journey. Check the first visible age after a rename in browse and a body save in an active filter. Follow TASK-32503 for the save timestamp and restore the regression to the dev push shard.
 2. Settle a real Notes Navigator, reselect Notes from the rail and open the same visible note while any unexpected replacement page is held. Keep the active list available to the next click. Verify compact entry, editor exit and Folder Files still follow their existing transitions.
 3. Run the affected Notes tests and task, architecture and CI-selection guards. Record the evidence against both open criteria.
+
+**Hosted Console verification for PR #3849**
+
+ADR required: no
+ADR path: N/A
+Reason: The change only corrects readiness in two existing tests.
+
+1. Wait for the requested focus target and widget focus events before comparing targeted and full styles.
+2. On the held reply, observe the initial streaming status layout within the original setup deadline. Keep the same six-poll measurement and layout ownership assertion.
+3. Repeat the controlled failures against the proposed waits, verify that real regressions still fail the assertions, and run both affected modules.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -231,4 +242,8 @@ Verification on dev `702260c9c3` plus the follow-up passed 25 mounted cases, a f
 **2026-12-01 rebase and review.** Rebasing onto `b6af34c6f1` preserved both repairs and both sides of the testing-lesson conflict. The initial rail guard read the Notes stage, which can disagree with the visible panes. The same guard removed a visible row after wide Escape and left Items hidden when reselecting Notes from the compact Library grip. The route now checks the retained shell's effective Items visibility. When Items is visible, selecting Notes keeps the existing rows and makes Notes the active stage. When Items is hidden, the existing pane entry path restores it.
 
 The two mounted journeys reproduced those failures on `296be838ec` and passed after the correction. The saved-age test now waits for the Back snapshot's focus handoff to finish before checking the age after the refetch. Existing ADR-086 and ADR-293 apply.
+
+**Hosted Console verification for PR #3849.** The focus check now waits for the requested Screen target and its widget focus state. The held-run check waits for the painted streaming status and its measured width within the existing five-second setup. The existing focus-style comparison, the six-poll ten-second measurement and all original layout assertions remain in place.
+
+The original tests on `dev` reproduced the hosted style mismatch and the three layout requests from a late streaming status. Both corrected tests passed the same probes. Withholding the draft restyle still failed the original focus assertion, and injecting a layout request during an unchanged poll still failed the original six-poll assertion. Both affected modules passed all 21 tests. The controlled runs identify a way each failure occurs.
 <!-- SECTION:NOTES:END -->

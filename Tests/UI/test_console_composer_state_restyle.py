@@ -378,12 +378,18 @@ async def test_a_focus_change_restyles_the_bar_and_its_draft_text_only(monkeypat
         assert len(others) > 10
 
         def moved(focused: bool):
-            # The Console's activation focus restore can hand focus back to
-            # the bar after it leaves, so move it again until it stays.
+            target = composer if focused else outside
+
             def check() -> bool:
-                if composer.has_focus is not focused:
-                    screen.set_focus(composer if focused else outside)
-                return composer.has_focus is focused
+                # Activation can restore focus before the queued Focus and
+                # Blur events update the widgets' focus state.
+                if screen.focused is not target:
+                    screen.set_focus(target)
+                return (
+                    screen.focused is target
+                    and target.has_focus
+                    and composer.has_focus is focused
+                )
 
             return check
 
