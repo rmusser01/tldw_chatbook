@@ -1236,6 +1236,35 @@ async def test_authority_focus_f1_preserves_literal_rich_markup(monkeypatch: pyt
         assert r"\[bold]literal\[/bold]" in body.render().plain
 
 
+def _stage_inspector_group_promotion(screen, inspector, monkeypatch) -> None:
+    """Keep the mounted inspector and later native publications on one source."""
+    promoted_rows = (
+        ConsoleDisplayRow("Tools", "1 ready"),
+        ConsoleDisplayRow("Approvals", "1 pending", status="blocked"),
+        ConsoleDisplayRow("Artifacts", "Chatbook available"),
+    )
+
+    def promote_groups(state: ConsoleInspectorState) -> ConsoleInspectorState:
+        rows = tuple(
+            row
+            for row in state.rows
+            if row.label not in {"Tools", "Approvals", "Artifacts"}
+        )
+        return replace(state, rows=rows + promoted_rows)
+
+    # A native control-bar refresh can publish between the synthetic
+    # promotion and its recompose. Project the same three rows there too.
+    build_state = screen._build_console_inspector_state
+
+    def build_promoted_state(pending_launch):
+        return promote_groups(build_state(pending_launch))
+
+    monkeypatch.setattr(
+        screen, "_build_console_inspector_state", build_promoted_state
+    )
+    inspector.sync_state(promote_groups(inspector.state))
+
+
 @pytest.mark.asyncio
 async def test_more_toggle_disappearance_recovers_to_next_inspector_boundary(
     monkeypatch,
@@ -1267,31 +1296,7 @@ async def test_more_toggle_disappearance_recovers_to_next_inspector_boundary(
             ),
         )
 
-        promoted_rows = (
-            ConsoleDisplayRow("Tools", "1 ready"),
-            ConsoleDisplayRow("Approvals", "1 pending", status="blocked"),
-            ConsoleDisplayRow("Artifacts", "Chatbook available"),
-        )
-
-        def promote_groups(state: ConsoleInspectorState) -> ConsoleInspectorState:
-            rows = tuple(
-                row
-                for row in state.rows
-                if row.label not in {"Tools", "Approvals", "Artifacts"}
-            )
-            return replace(state, rows=rows + promoted_rows)
-
-        # A native control-bar refresh can publish between the synthetic
-        # promotion and its recompose. Project the same three rows there too.
-        build_state = screen._build_console_inspector_state
-
-        def build_promoted_state(pending_launch):
-            return promote_groups(build_state(pending_launch))
-
-        monkeypatch.setattr(
-            screen, "_build_console_inspector_state", build_promoted_state
-        )
-        inspector.sync_state(promote_groups(inspector.state))
+        _stage_inspector_group_promotion(screen, inspector, monkeypatch)
         for _ in range(4):
             await pilot.pause()
 
@@ -1311,7 +1316,9 @@ async def test_more_toggle_disappearance_recovers_to_next_inspector_boundary(
 
 
 @pytest.mark.asyncio
-async def test_more_disappearance_does_not_steal_newer_context_focus() -> None:
+async def test_more_disappearance_does_not_steal_newer_context_focus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async with make_console_pilot() as pilot:
         await click_inspect_rail_open(pilot)
 
@@ -1325,21 +1332,22 @@ async def test_more_disappearance_does_not_steal_newer_context_focus() -> None:
         await pilot.pause()
         assert pilot.app.focused is toggle
 
-        rows = tuple(
-            row
-            for row in inspector.state.rows
-            if row.label not in {"Tools", "Approvals", "Artifacts"}
-        ) + (
-            ConsoleDisplayRow("Tools", "1 ready"),
-            ConsoleDisplayRow("Approvals", "1 pending", status="blocked"),
-            ConsoleDisplayRow("Artifacts", "Chatbook available"),
-        )
-        inspector.sync_state(replace(inspector.state, rows=rows))
+        recovered: list[str | None] = []
+        recover_focus = inspector._on_more_focus_removed
+
+        def record_recovery(section_id: str | None) -> None:
+            recovered.append(section_id)
+            recover_focus(section_id)
+
+        monkeypatch.setattr(inspector, "_on_more_focus_removed", record_recovery)
+        _stage_inspector_group_promotion(screen, inspector, monkeypatch)
         context_focus.focus()
+        await _sync_console_control_bar_now(screen)
         for _ in range(4):
             await pilot.pause()
 
         assert not list(inspector.query("#console-inspector-more-toggle"))
+        assert recovered == ["selected-conversation"]
         assert pilot.app.focused is context_focus
 
 

@@ -1865,6 +1865,10 @@ jobs:
       # took 163 s there, and this job's slowest of eight recent passes
       # was 23m20s of 35 min. Both steps keep the storage guard and 180 s
       # case limit. Coverage and the number of runners stay the same.
+      # The later 30-minute cancellation left three cases unpublished
+      # after the 14 stock skill-trust cases took 202 s. Run those 14 here,
+      # after the bootstrap-profile trace files. This job took 27m40s of
+      # 35 min on that run, and both steps retain the guard and case limit.
       - name: Run Dreams and Guardian boundary contracts
         if: ${{ !cancelled() }}
         run: |
@@ -1915,6 +1919,20 @@ jobs:
             Tests/Chat/test_automatic_wake_recovery.py \
             Tests/Chat/test_console_trace_slot_drop.py \
             Tests/Chat/test_console_child_preset_fallback_trace.py \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[cancel]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[recancel]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[shutdown]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[denied]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[ready]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[custom]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[local_winner]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[app_winner]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[runtime_dispose]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[runtime_replacement]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[app_closing]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[helper_binding]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[helper_body]" \
+            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[metadata_body]" \
             --storage-lease-guard \
             --timeout=180 \
             --tb=short
@@ -2497,9 +2515,9 @@ jobs:
       # Round 14: TASK-40316 appends the regenerate variant-stream file
       # (bootstrap_profile, 19 tests), on no lane before.
       # TASK-40323 adds the first-run wizard's subscription-readiness file
-      # (sandboxed, ~9 s) after the background-readiness one, and, last, the
-      # green held-pointer case and 14 green stock skill-trust cases
-      # (bootstrap_profile; each a private subprocess, ~30-45 s serial).
+      # (sandboxed, ~9 s) after the background-readiness one. The green
+      # held-pointer case stays here; the 14 guarded stock skill-trust
+      # cases run with the Dreams boundary step.
       # TASK-40301's four Trace export nodes (pure) and TASK-40303's
       # legacy-ledger node (in-memory DB) follow TASK-39149's.
       # Round 15: TASK-41112's Actor Pack export file (sandboxed, ~83 s serial
@@ -2629,20 +2647,6 @@ jobs:
             "Tests/Performance/test_app_wiring_held_pointer_currentness.py::test_actual_stock_held_pointer_refuses_before_foreign_access[collections]" \
             "Tests/Performance/test_app_wiring_held_pointer_currentness.py::test_actual_stock_held_pointer_refuses_before_foreign_access[skill]" \
             "Tests/Performance/test_app_wiring_held_pointer_currentness.py::test_actual_stock_held_pointer_refuses_before_foreign_access[skill-factory]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[cancel]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[recancel]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[shutdown]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[denied]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[ready]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[custom]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[local_winner]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[app_winner]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[runtime_dispose]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[runtime_replacement]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[app_closing]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[helper_binding]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[helper_body]" \
-            "Tests/Performance/test_console_skill_trust_stock_owned.py::test_stock_console_skill_setup_has_original_owned_lifetime[metadata_body]" \
             Tests/Performance/test_console_managed_received_acceptance.py \
             Tests/Agents/test_hooks_v2_execution.py::test_cancelled_close_leaves_no_thread_waiting_for_native_custody \
             Tests/Agents/test_hooks_v2_execution.py::test_mcp_hook_permission_stays_current_to_other_jobs_while_it_refreshes \
