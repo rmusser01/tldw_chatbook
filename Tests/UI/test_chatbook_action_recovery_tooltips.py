@@ -45,6 +45,7 @@ async def test_chatbook_template_use_action_explains_selection_requirement():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_chatbook_export_toolbar_actions_explain_selected_pack_requirement(
     monkeypatch, tmp_path
 ):
@@ -120,6 +121,7 @@ async def test_chatbook_export_toolbar_actions_explain_selected_pack_requirement
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_chatbook_delete_selected_opens_confirmation_with_delete_labels(tmp_path):
     class ManagementApp:
         def __init__(self):
@@ -154,6 +156,7 @@ async def test_chatbook_delete_selected_opens_confirmation_with_delete_labels(tm
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_chatbook_server_job_actions_explain_job_state(monkeypatch):
     async def no_refresh(self):
         return None

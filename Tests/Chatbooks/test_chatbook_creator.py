@@ -25,6 +25,10 @@ import tldw_chatbook.Chatbooks.chatbook_creator as creator_module
 from tldw_chatbook.Chatbooks.chatbook_importer import ChatbookImporter
 
 
+# Creator and importer use the selected profile for their temporary roots.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 class TestChatbookCreator:
     """Test ChatbookCreator functionality."""
 
