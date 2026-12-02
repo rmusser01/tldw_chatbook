@@ -21118,16 +21118,19 @@ async def test_library_shell_note_save_then_back_refreshes_list_title_and_age(
                     refetch_started.is_set,
                     message="Back never started the notes snapshot refetch.",
                 )
+                assert screen._notes_state.pending_focus_waits_for_snapshot
                 assert _edited_row_label().strip().split(" · ") == expected_label
             finally:
                 allow_refetch.set()
 
             await _wait_for_condition(
                 pilot,
-                lambda: len(service.calls) > list_calls_before,
-                message="The notes snapshot refetch did not resume.",
+                lambda: (
+                    len(service.calls) > list_calls_before
+                    and not screen._notes_state.pending_focus_waits_for_snapshot
+                ),
+                message="The refetched notes snapshot did not settle.",
             )
-            await pilot.pause()
             assert _edited_row_label().strip().split(" · ") == expected_label
     finally:
         await app._shutdown_notes_sync_runtime()
@@ -29346,7 +29349,12 @@ async def test_library_notes_list_focuses_first_row_and_arrow_keys_move_it():
 
 
 @pytest.mark.asyncio
-async def test_library_notes_reselect_does_not_drop_the_next_note_click(monkeypatch):
+@pytest.mark.parametrize(
+    "return_to_rail", [False, True], ids=["visible", "after-escape"]
+)
+async def test_library_notes_reselect_does_not_drop_the_next_note_click(
+    monkeypatch, return_to_rail
+):
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryHarness(app)
@@ -29360,6 +29368,15 @@ async def test_library_notes_reselect_does_not_drop_the_next_note_click(monkeypa
             lambda: len(screen.query(".library-notes-row")) == 2,
             message="Both Notes placements did not load.",
         )
+        if return_to_rail:
+            assert await pilot.click("#library-notes-filter")
+            await pilot.press("escape")
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._notes_state.stage == "rail",
+                message="Escape did not return to the Library rail.",
+            )
+            assert screen.query_one(".library-notes-route").items.display
         rail_row = screen.query_one("#library-row-browse-notes", Button)
         await _wait_for_condition(
             pilot,
@@ -29395,6 +29412,46 @@ async def test_library_notes_reselect_does_not_drop_the_next_note_click(monkeypa
             assert screen.query_one("#library-note-body", TextArea).text == "bravo"
         finally:
             allow_page.set()
+
+
+@pytest.mark.asyncio
+async def test_library_notes_reselect_reopens_hidden_compact_items():
+    app = _build_test_app()
+    _seed_conversations(app, _two_conversations(), notes=_two_notes())
+    host = LibraryProductionCSSHarness(app)
+
+    async with host.run_test(size=(100, 48)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _task10_open_notes_navigator(screen, pilot)
+        reader = screen.query_one(".library-notes-route")
+        assert reader.items.display
+        assert await pilot.click(reader.library_grip)
+        await _wait_for_condition(
+            pilot,
+            lambda: reader.library.display and not reader.items.display,
+            message="Opening the Library rail did not hide compact Items.",
+        )
+        await pilot.pause()
+        assert reader.library.display and not reader.items.display
+
+        assert await pilot.click("#library-row-browse-notes")
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                reader.items.display
+                and screen.query_one("#library-notes-filter").is_on_screen
+            ),
+            message="Reselecting Notes did not reveal the compact Navigator.",
+        )
+        row = await _wait_for_note_row(screen, pilot, "n-2")
+        assert await pilot.click(row)
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._notes_state.editor_armed,
+            message="The reopened compact Navigator did not open the clicked note.",
+        )
+        assert screen._notes_state.selected_note_id == "n-2"
 
 
 @pytest.mark.asyncio
