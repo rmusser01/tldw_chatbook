@@ -3024,6 +3024,77 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
             rows = conn.execute(query, params).fetchall()
             return self._rows_to_dicts(conn, rows)
 
+    def historical_presentation_rows(self, conversation_id: str) -> tuple[dict | None, list[dict]]:
+        """Read the latest primary rail summary and its children in one SQLite snapshot.
+
+        Only the five displayed primary steps and each child's last meaningful
+        detail leave SQLite. Legacy inline steps precede the newer child rows.
+        """
+        with self.connection() as conn:
+            rows = conn.execute(
+                """
+                WITH latest AS (
+                    SELECT id FROM agent_runs
+                    WHERE conversation_id = ? AND agent_kind = 'primary'
+                        AND status != 'superseded'
+                    ORDER BY created_at DESC, id DESC LIMIT 1
+                )
+                SELECT ar.id, ar.agent_kind, ar.status, ar.task, ar.result,
+                    ar.budget_tokens, ar.created_at, ar.updated_at,
+                    ar.resolved_provider, ar.resolved_model,
+                    ar.fallback_targets_json, ar.active_fallback_index,
+                    CASE WHEN ar.agent_kind = 'primary' THEN (
+                        COALESCE(json_array_length(ar.steps), 0) +
+                        (SELECT COUNT(*) FROM agent_run_steps WHERE run_id = ar.id)
+                    ) END AS step_count,
+                    CASE WHEN ar.agent_kind = 'primary' THEN (
+                        SELECT json_group_array(json(payload)) FROM (
+                            SELECT payload FROM (
+                                SELECT 0 AS generation, key AS seq, value AS payload FROM json_each(ar.steps)
+                                UNION ALL
+                                SELECT 1, seq, payload FROM (
+                                    SELECT seq, payload FROM agent_run_steps
+                                    WHERE run_id = ar.id ORDER BY seq DESC LIMIT 5
+                                )
+                            ) ORDER BY generation DESC, seq DESC LIMIT 5
+                        )
+                    ) END AS tail,
+                    CASE WHEN ar.agent_kind = 'subagent' AND COALESCE(ar.result, '') = '' THEN
+                        COALESCE(
+                            (SELECT s.payload FROM agent_run_steps s WHERE s.run_id = ar.id AND (
+                                COALESCE(json_extract(s.payload, '$.summary'), '') != '' OR
+                                COALESCE(json_extract(s.payload, '$.result'), '') != '' OR
+                                COALESCE(json_extract(s.payload, '$.tool_name'), '') != ''
+                            ) ORDER BY s.seq DESC LIMIT 1),
+                            (SELECT j.value FROM json_each(ar.steps) j WHERE (
+                                COALESCE(json_extract(j.value, '$.summary'), '') != '' OR
+                                COALESCE(json_extract(j.value, '$.result'), '') != '' OR
+                                COALESCE(json_extract(j.value, '$.tool_name'), '') != ''
+                            ) ORDER BY j.key DESC LIMIT 1)
+                        )
+                    END AS child_detail
+                FROM latest JOIN agent_runs ar ON ar.id = latest.id OR (
+                    ar.parent_run_id = latest.id AND ar.conversation_id = ? AND
+                    ar.agent_kind = 'subagent' AND ar.status != 'superseded'
+                )
+                ORDER BY ar.created_at DESC, ar.id DESC
+                """,
+                (conversation_id, conversation_id),
+            ).fetchall()
+        primary = None
+        children = []
+        for row in rows:
+            record = dict(row)
+            tail = record.pop("tail")
+            detail = record.pop("child_detail")
+            if record["agent_kind"] == "primary":
+                record["steps"] = list(reversed(json.loads(tail)))
+                primary = record
+            else:
+                record["steps"] = [json.loads(detail)] if detail else []
+                children.append(record)
+        return primary, children
+
     def list_change_review_run_anchors(self, conversation_id: str) -> list[dict]:
         """Read primary run anchors without loading unrelated history payloads.
 
