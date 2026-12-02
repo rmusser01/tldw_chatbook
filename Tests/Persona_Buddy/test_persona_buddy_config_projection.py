@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import tldw_chatbook.config as app_config
+from Tests.private_profile import private_profile_test
 from tldw_chatbook.Persona_Buddy import (
     PersonaBuddyController,
     PersonaBuddyGeometry,
@@ -159,17 +160,19 @@ def test_projection_adds_only_the_buddy_top_level_table(
     }
 
 
-def test_real_toml_independent_selection_survives_restart(tmp_path, monkeypatch):
+@pytest.mark.asyncio
+@private_profile_test
+async def test_real_toml_independent_selection_survives_restart(request):
     from tldw_chatbook.Persona_Buddy.preferences import BuddySelection
 
     independent = _BUDDY_TOML.replace('source = "local"', 'source = "buddy"').replace(
         'local_persona_id = "persona-uat"', 'buddy_id = "independent-one"'
     )
-    with _scratch_config(tmp_path, monkeypatch, independent):
-        controller = PersonaBuddyController(preferences=_load_preferences())
-        assert controller.current_preferences().selection == BuddySelection(
-            "independent-one"
-        )
-        assert controller.current_preferences().geometry == PersonaBuddyGeometry(
-            7, 5, 31, 14
-        )
+    app_config.get_cli_config_path().write_text(independent, encoding="utf-8")
+    controller = PersonaBuddyController(preferences=_load_preferences())
+    assert controller.current_preferences().selection == BuddySelection(
+        "independent-one"
+    )
+    assert controller.current_preferences().geometry == PersonaBuddyGeometry(
+        7, 5, 31, 14
+    )

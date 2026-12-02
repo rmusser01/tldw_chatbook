@@ -5,7 +5,9 @@ import tomllib
 import pytest
 from pydantic import ValidationError
 
+from Tests.private_profile import private_profile_test
 from tldw_chatbook import config
+from tldw_chatbook.config import get_cli_config_path
 from tldw_chatbook.LLM_Management.snapshot_settings import (
     SnapshotPreferences,
     load_snapshot_preferences,
@@ -84,16 +86,16 @@ def test_load_preferences_uses_real_isolated_config_owner(
     }
 
 
-def test_changed_count_round_trips_through_real_config_owner(
-    tmp_path, monkeypatch
-) -> None:
+@pytest.mark.asyncio
+@private_profile_test
+async def test_changed_count_round_trips_through_real_config_owner(request) -> None:
     """The batch persistence seam must publish a changed effective keep count."""
-    config_path = tmp_path / "config.toml"
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
     value = SnapshotPreferences(enabled=True, keep_count=37)
 
     assert save_snapshot_preferences(value) is True
     assert load_snapshot_preferences() == value
+    with get_cli_config_path().open("rb") as saved:
+        assert tomllib.load(saved)["llamacpp_snapshots"]["keep_count"] == 37
 
 
 def test_failed_save_leaves_disk_and_effective_preferences_unchanged(

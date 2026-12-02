@@ -20,7 +20,9 @@ from pathlib import Path
 import pytest
 from loguru import logger as loguru_logger
 
+from Tests.private_profile import private_profile_test
 from tldw_chatbook import config as config_module
+from tldw_chatbook.config import get_cli_config_path
 from tldw_chatbook.Evals.eval_orchestrator import EvaluationOrchestrator
 
 
@@ -98,14 +100,17 @@ def test_evals_db_path_changes_with_the_configured_profile(monkeypatch, tmp_path
     assert str(path_b).startswith(str(home_dir)), path_b
 
 
-def test_evals_db_path_still_used_for_the_default_user_profile(monkeypatch, tmp_path):
+@pytest.mark.asyncio
+@private_profile_test
+async def test_evals_db_path_still_used_for_the_default_user_profile(request):
     """A profile literally named 'default_user' is still a legitimate
     profile -- it must resolve normally, not be treated specially."""
-    home_dir = tmp_path / "home_default"
-    home_dir.mkdir()
-    _isolate_profile(monkeypatch, tmp_path, "default_user", home_dir=home_dir)
+    home_dir = Path.home()
+    get_cli_config_path().write_text('[general]\nusers_name = "default_user"\n', encoding="utf-8")
+    _reset_config_caches()
 
     orchestrator = EvaluationOrchestrator(client_id="test_default")
+    request.addfinalizer(orchestrator.db.close)
     path = Path(orchestrator.db.db_path)
 
     assert path.parent.name == "default_user"
@@ -302,7 +307,9 @@ def test_legacy_notice_still_fires_once_routed_through_path_validation(
     assert legacy_db in validated_paths, validated_paths
 
 
-def test_legacy_notice_does_not_raise_when_path_validation_fails(monkeypatch, tmp_path):
+@pytest.mark.asyncio
+@private_profile_test
+async def test_legacy_notice_does_not_raise_when_path_validation_fails(request, monkeypatch):
     """validate_path_simple() can over-reject legitimate paths (TASK-838:
     its raw-string scan for parent-directory patterns runs before
     normalization and can misfire on legitimate Windows-style paths).
@@ -310,13 +317,13 @@ def test_legacy_notice_does_not_raise_when_path_validation_fails(monkeypatch, tm
     warning about pre-existing data, so a validation failure must degrade
     to "skip the warning" -- it must never raise into
     _initialize_database and break Evals startup."""
-    home_dir = tmp_path / "home_validation_fails"
-    home_dir.mkdir()
+    home_dir = Path.home()
     legacy_dir = home_dir / ".local" / "share" / "tldw_cli" / "default_user"
-    legacy_dir.mkdir(parents=True)
+    legacy_dir.mkdir(parents=True, exist_ok=True)
     (legacy_dir / "evals.db").write_bytes(b"pretend-legacy-sqlite-bytes")
 
-    _isolate_profile(monkeypatch, tmp_path, "eta_profile", home_dir=home_dir)
+    get_cli_config_path().write_text('[general]\nusers_name = "eta_profile"\n', encoding="utf-8")
+    _reset_config_caches()
 
     def _always_reject(path, require_exists=False):
         raise ValueError("simulated TASK-838-style over-rejection")
@@ -331,6 +338,7 @@ def test_legacy_notice_does_not_raise_when_path_validation_fails(monkeypatch, tm
     try:
         # Must not raise even though validate_path_simple() always rejects.
         orchestrator = EvaluationOrchestrator(client_id="test_eta")
+        request.addfinalizer(orchestrator.db.close)
     finally:
         loguru_logger.remove(sink_id)
 

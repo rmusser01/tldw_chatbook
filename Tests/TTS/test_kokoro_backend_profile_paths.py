@@ -8,9 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from tldw_chatbook.TTS.TTS_Backends import TTSBackendManager
+from Tests.private_profile import private_profile_test
 from tldw_chatbook.TTS.backends import kokoro
 from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
+from tldw_chatbook.TTS.TTS_Backends import TTSBackendManager
 from tldw_chatbook.Utils.private_paths import (
     PrivatePathError,
     PrivatePathResult,
@@ -90,7 +91,10 @@ def test_explicit_backend_blend_directory_is_preserved(tmp_path: Path) -> None:
     assert backend.voice_blends_dir == explicit
 
 
-def test_configured_blend_directory_rejects_dangerous_path_syntax(
+@pytest.mark.asyncio
+@private_profile_test
+async def test_configured_blend_directory_rejects_dangerous_path_syntax(
+    request,
     tmp_path: Path,
 ) -> None:
     """Configured blend paths pass through the shared boundary validator.
@@ -220,7 +224,10 @@ def test_path_configured_blend_directory_is_preserved_without_hardening(
     assert blend_file.exists()
 
 
-def test_save_voice_blend_restores_memory_when_private_write_fails(
+@pytest.mark.asyncio
+@private_profile_test
+async def test_save_voice_blend_restores_memory_when_private_write_fails(
+    request,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
