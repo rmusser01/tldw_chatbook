@@ -24,7 +24,7 @@ from concurrent.futures import TimeoutError as FuturesTimeoutError  # noqa: F401
 from collections.abc import Collection, Iterator, Mapping, Set as AbstractSet
 from dataclasses import dataclass, field, replace as dataclass_replace
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, MethodType
 from typing import TYPE_CHECKING, Any, Callable, ContextManager, Literal, Sequence, cast
 from typing import Generic, TypeVar
 from uuid import uuid4
@@ -9618,10 +9618,25 @@ class ConsoleAgentBridge:
     ) -> AgentLiveSnapshot:
         # Keep the exact database captured before the worker was issued.
         database = self._db if database is None else database
-        primary_records = database.list_runs(
+        reader = database.list_runs
+        original, code, defaults = _CHANGE_REVIEW_LIST_RUNS_SOURCE
+        # Only the native reader promises a SQL limit. Keep the original
+        # call signature for adapters, including instance-level overrides.
+        primary_bounds = {}
+        if (
+            type(database) is AgentRunsDB
+            and type(reader) is MethodType
+            and reader.__self__ is database
+            and reader.__func__ is original
+            and original.__code__ is code
+            and original.__defaults__ is defaults
+        ):
+            primary_bounds["limit"] = 1
+        primary_records = reader(
             conversation_id,
             include_superseded=False,
             agent_kind=AGENT_KIND_PRIMARY,
+            **primary_bounds,
         )
         if not primary_records:
             return AgentLiveSnapshot()
