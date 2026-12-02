@@ -2724,8 +2724,32 @@ def _sources_viewport(screen):
     ).viewport
 
 
+def _restage_sources(screen, rows: int) -> None:
+    from tldw_chatbook.Chat.console_display_state import ConsoleStagedContextState
+    from tldw_chatbook.Widgets.Console.console_staged_context import (
+        ConsoleStagedContextTray,
+    )
+
+    screen.query_one(
+        "#console-staged-context-tray", ConsoleStagedContextTray
+    ).sync_state(
+        ConsoleStagedContextState(
+            heading="Sources",
+            summary="",
+            rows=tuple(
+                ConsoleDisplayRow(f"Restaged {index}", f"value {index}")
+                for index in range(rows)
+            ),
+            source_count=rows,
+        )
+    )
+
+
 @pytest.mark.asyncio
-async def test_a_scroll_inside_a_rail_scroll_area_stops_the_reveal(frozen_reveal_clock):
+@pytest.mark.parametrize("restage", (False, True), ids=("opening-viewport", "restaged"))
+async def test_a_scroll_inside_a_rail_scroll_area_stops_the_reveal(
+    frozen_reveal_clock, restage
+):
     """A wheel over the Sources tray's capped list moves no body offset and
     posts no press or focus; it still makes the rail the user's.
 
@@ -2734,11 +2758,45 @@ async def test_a_scroll_inside_a_rail_scroll_area_stops_the_reveal(frozen_reveal
     would.
     """
     from textual import events
+    from textual.css.query import NoMatches
 
     async with make_console_pilot(size=(160, 70)) as pilot:
         screen = pilot.app.screen
         await _auto_open_with_fleet(pilot, screen, tray_rows=VISIBLE_CAPPED_TRAY_ROWS)
+        await _wait_reveal(
+            pilot,
+            lambda: screen._agent._fleet_replay is not None,
+            description="the opening to arm its fleet replay",
+        )
+        replay = screen._agent._fleet_replay
         viewport = _sources_viewport(screen)
+        assert any(area is viewport for area, _ in replay.inner)
+        if restage:
+            original = viewport
+            _restage_sources(screen, VISIBLE_CAPPED_TRAY_ROWS)
+
+            def replacement_is_ready() -> bool:
+                try:
+                    replacement = _sources_viewport(screen)
+                except NoMatches:
+                    return False
+                return (
+                    replacement is not original
+                    and not original.is_attached
+                    and replacement.max_scroll_y > 0
+                    and replay.body.content_region.contains_region(replacement.region)
+                    and not replay.body.layout_settling()
+                )
+
+            await _wait_reveal(
+                pilot,
+                replacement_is_ready,
+                description="the restaged Sources viewport to settle on screen",
+                stable_polls=3,
+            )
+            viewport = _sources_viewport(screen)
+        assert screen._agent._fleet_replay is replay
+        assert viewport.scroll_y == 0, "the wheel must move the viewport"
         window = screen.query_one("#console-inspector-rail-body").content_region
         assert viewport.max_scroll_y > 0, "precondition: the Sources list is capped"
         assert window.contains_region(viewport.region), (
@@ -2767,29 +2825,12 @@ async def test_a_landing_rebuild_is_not_an_inner_scroll(frozen_reveal_clock):
     snapshotted is replaced by a new widget. The old one keeps the offset it
     had, so it reads as unmoved, and the rich landing is still replayed.
     """
-    from tldw_chatbook.Chat.console_display_state import ConsoleStagedContextState
-    from tldw_chatbook.Widgets.Console.console_staged_context import (
-        ConsoleStagedContextTray,
-    )
-
     async with make_console_pilot(size=(150, 40)) as pilot:
         screen = pilot.app.screen
         await _auto_open_with_fleet(pilot, screen, tray_rows=CAPPED_TRAY_ROWS)
         snapshotted = _sources_viewport(screen)
         assert snapshotted.max_scroll_y > 0
-        screen.query_one(
-            "#console-staged-context-tray", ConsoleStagedContextTray
-        ).sync_state(
-            ConsoleStagedContextState(
-                heading="Sources",
-                summary="",
-                rows=tuple(
-                    ConsoleDisplayRow(f"Restaged {index}", f"value {index}")
-                    for index in range(CAPPED_TRAY_ROWS)
-                ),
-                source_count=CAPPED_TRAY_ROWS,
-            )
-        )
+        _restage_sources(screen, CAPPED_TRAY_ROWS)
         await _wait_reveal(
             pilot,
             lambda: _sources_viewport(screen) is not snapshotted,
