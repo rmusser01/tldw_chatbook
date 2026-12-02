@@ -2,7 +2,7 @@
 
 Read-only rendering of one skill-eval run group's stored report (``storage.
 load_report``) plus an artifact count over the run's ``eval_results`` rows
-(``storage.iter_artifacts``). Every line is a plain ``Static`` with
+in the selected run group. Every line is a plain ``Static`` with
 ``markup=False``: report text (finding remediations, warning strings, skill
 names) is free-text that must never be parsed as Rich markup -- the same
 hazard class ``library_rail``/``evals_screen`` already guard against for
@@ -20,7 +20,7 @@ from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
-from ...Evals.skill_eval.storage import iter_artifacts, load_report
+from ...Evals.skill_eval.storage import load_report
 
 
 def _bar(value: float, width: int = 10) -> str:
@@ -95,6 +95,8 @@ class SkillEvalDetail(Widget):
         #: raised by the "show more" button so no persisted evidence is
         #: permanently unreachable.
         self._artifact_lines = self._ARTIFACT_LINES_INITIAL
+        self._artifact_counts: list[tuple[str, int]] = []
+        self._artifact_preview: list[str] = []
 
     def _bench_id_for_group(self) -> str:
         """The owning bench id: the first run row's task_id, or ''."""
@@ -153,36 +155,16 @@ class SkillEvalDetail(Widget):
             for warning in report.get("warnings", []):
                 yield Static(f"warning: {warning}", markup=False)
             if db:
-                run_rows = db.list_runs(run_group_id=self._run_group_id)
-                artifacts = [
-                    artifact
-                    for r in run_rows
-                    for artifact in iter_artifacts(db, r["id"])
-                ]
-                yield Static(f"artifacts: {len(artifacts)}", markup=False)
-                # TASK-32891 MVP: the evidence behind the scores, read
-                # only -- one line per captured artifact (sample id,
-                # kind, compact parsed payload) instead of only a count.
-                for artifact in artifacts[: self._artifact_lines]:
-                    # Rows are raw ``eval_results`` columns: the parsed
-                    # payload lives in ``metrics`` and the kind inside
-                    # ``metadata`` (``save_artifact``'s own mapping).
-                    payload = json.dumps(
-                        artifact.get("metrics"), default=str, sort_keys=True
-                    )
-                    if len(payload) > self._ARTIFACT_PAYLOAD_CHARS:
-                        payload = payload[: self._ARTIFACT_PAYLOAD_CHARS] + "…"
-                    kind = (artifact.get("metadata") or {}).get("kind", "artifact")
-                    yield Static(
-                        f"· {artifact.get('sample_id')} · {kind} · {payload}",
-                        markup=False,
-                    )
-                if len(artifacts) > self._artifact_lines:
+                total = self._read_visible_artifacts(db)
+                yield Static(f"artifacts: {total}", markup=False)
+                for line in self._artifact_preview:
+                    yield Static(line, markup=False)
+                if total > self._artifact_lines:
                     # Qodo review: the remainder affordance is interactive
                     # -- every persisted artifact stays reachable.
                     yield Button(
-                        f"Show {min(self._ARTIFACT_LINES_STEP, len(artifacts) - self._artifact_lines)} more artifacts "
-                        f"({len(artifacts) - self._artifact_lines} hidden)",
+                        f"Show {min(self._ARTIFACT_LINES_STEP, total - self._artifact_lines)} more artifacts "
+                        f"({total - self._artifact_lines} hidden)",
                         id="skill-eval-artifacts-more",
                         compact=True,
                     )
@@ -233,6 +215,29 @@ class SkillEvalDetail(Widget):
             self._artifact_lines += self._ARTIFACT_LINES_STEP
             self.refresh(recompose=True)
 
+    def _read_visible_artifacts(self, db) -> int:
+        """Append only newly visible display text and invalidate it when group membership grows."""
+        counts = db.run_group_artifact_counts(self._run_group_id)
+        if counts != self._artifact_counts:
+            self._artifact_counts = counts
+            self._artifact_preview.clear()
+        skip = len(self._artifact_preview)
+        for run_id, count in counts:
+            remaining = self._artifact_lines - len(self._artifact_preview)
+            if remaining <= 0:
+                break
+            offset = min(skip, count)
+            skip -= offset
+            take = min(remaining, count - offset)
+            if take:
+                for row in db.get_run_results(run_id, offset=offset, limit=take):
+                    payload = json.dumps(row.get("metrics"), default=str, sort_keys=True)
+                    if len(payload) > self._ARTIFACT_PAYLOAD_CHARS:
+                        payload = payload[:self._ARTIFACT_PAYLOAD_CHARS] + "…"
+                    kind = (row.get("metadata") or {}).get("kind", "artifact")
+                    self._artifact_preview.append(f"· {row.get('sample_id')} · {kind} · {payload}")
+        return sum(count for _, count in counts)
+
     def _previous_group_report(self) -> Optional[dict]:
         """The newest report-bearing run group STRICTLY OLDER than this one.
 
@@ -248,40 +253,9 @@ class SkillEvalDetail(Widget):
         if db is None or not bench_id:
             return None
         try:
-            runs = db.list_runs(task_id=bench_id, limit=200)
+            return db.previous_skill_eval_report(bench_id, self._run_group_id)
         except Exception:
             return None
-        # Each group's recency key: its newest row's created_at, with the
-        # group id as the deterministic tiebreak (rapid back-to-back runs
-        # can share a timestamp to its precision, and the listing's row
-        # order is not a reliable recency signal on ties). The baseline is
-        # the newest candidate whose key is strictly less than this
-        # group's -- never a newer run.
-        latest_by_group: dict[str, str] = {}
-        for row in runs:
-            group = row.get("run_group_id")
-            created = str(row.get("created_at") or "")
-            if group and created > latest_by_group.get(group, ""):
-                latest_by_group[group] = created
-        own_key = (
-            latest_by_group.get(self._run_group_id, ""),
-            self._run_group_id,
-        )
-        candidates = sorted(
-            (
-                (latest, group)
-                for group, latest in latest_by_group.items()
-                if group != self._run_group_id
-            ),
-            reverse=True,
-        )
-        for key in candidates:
-            if key >= own_key:
-                continue
-            report = load_report(db, key[1])
-            if report is not None:
-                return report
-        return None
 
     def _compose_comparison(self, previous: dict) -> ComposeResult:
         """Delta lines: composite, per-dimension, newer/older identity."""

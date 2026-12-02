@@ -32,6 +32,7 @@ def _bare_screen(notifications: list[tuple[str, dict]]) -> EvalsScreen:
     screen._current_app_config = lambda: {"private": "APP_CONFIG_SECRET"}
     screen._sample_bench_client_factory = None
     screen._view_model = object()
+    screen._refresh_rail_for_settled_run = lambda: None
     screen._set_sample_bench_running_ui = lambda: None
     screen._reset_sample_bench_running_ui = lambda: None
     screen._set_bench_run_running_ui = lambda: None
