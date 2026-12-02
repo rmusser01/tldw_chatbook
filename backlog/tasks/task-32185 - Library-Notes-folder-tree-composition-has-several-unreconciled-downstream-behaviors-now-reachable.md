@@ -6,7 +6,7 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-09-09 18:16'
-updated_date: '2026-11-30T16:25:57Z'
+updated_date: '2026-12-02T06:13:22Z'
 labels:
   - library
   - notes
@@ -227,4 +227,8 @@ the measured 2,998 entries, so removing an older entry fails the guard.
 **AC #3 and #10 follow-up.** TASK-32503 updates the saved timestamp in cached filtered placements before the Back refetch finishes. The ordinary browse projection already passed the held-refetch check. Reselecting an already visible Database Notes Navigator now preserves the mounted list. Holding the real placement read reproduced the old path removing the clicked note's row. The same pointer sequence opens the intended note with the fix. Compact entry, editor and Create exits, and both Notes authorities passed their existing mounted checks.
 
 Verification on dev `702260c9c3` plus the follow-up passed 25 mounted cases, a fresh 3-case regression repeat, and 249 Notes contracts and architecture checks. The unchanged SQLite fixture required the repository's bootstrap profile after its ordinary run refused the config source. Ruff's CI gate, affected format ranges, both file-size ratchets, and the existing dev-push shard selection passed. ADR-293, ADR-086 and ADR-296 govern the changes. The publication review and hosted checks are pending.
+
+**2026-12-01 rebase and review.** Rebasing onto `b6af34c6f1` preserved both repairs and both sides of the testing-lesson conflict. The initial rail guard read the Notes stage, which can disagree with the visible panes. The same guard removed a visible row after wide Escape and left Items hidden when reselecting Notes from the compact Library grip. The route now checks the retained shell's effective Items visibility. When Items is visible, selecting Notes keeps the existing rows and makes Notes the active stage. When Items is hidden, the existing pane entry path restores it.
+
+The two mounted journeys reproduced those failures on `296be838ec` and passed after the correction. The saved-age test now waits for the Back snapshot's focus handoff to finish before checking the age after the refetch. Existing ADR-086 and ADR-293 apply.
 <!-- SECTION:NOTES:END -->
