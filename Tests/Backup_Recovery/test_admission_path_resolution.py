@@ -35,10 +35,12 @@ import sys
 import threading
 from collections import Counter
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from tldw_chatbook.Backup_Recovery import bootstrap
+from tldw_chatbook.Backup_Recovery import profile_paths
 from tldw_chatbook.Backup_Recovery import storage_admission as storage
 from tldw_chatbook.Backup_Recovery.control_records import (
     admission_authority,
@@ -171,6 +173,47 @@ def test_transaction_entry_resolution_cost_does_not_grow_with_path_depth(
 
 
 # --------------------------------------------------------------------------- value
+@pytest.mark.parametrize("as_path", [False, True], ids=["string", "path"])
+def test_lexical_path_avoids_reconverting_an_absolute_spelling(tmp_path, as_path):
+    absolute = tmp_path / "missing" / "database.sqlite"
+    value = absolute if as_path else str(absolute)
+    with patch.object(os.path, "abspath", wraps=os.path.abspath) as reconvert:
+        result = profile_paths.lexical_path(value)
+    assert result == absolute
+    assert result is not value
+    reconvert.assert_not_called()
+
+
+def test_lexical_path_matches_spelling_with_fresh_home_and_cwd(tmp_path, monkeypatch):
+    spellings = (
+        "",
+        ".",
+        "../store",
+        "~/db",
+        "/",
+        "//",
+        "///root//./db",
+        "//server/./db",
+        "/a/../b",
+        "//a/b/../../c",
+        "/..notes/db",
+        "/a/~user/db",
+        "/db\0file",
+        "/café/数据",
+        "/bad\ud800",
+        "/link/../db",
+    )
+    for name in ("first", "second"):
+        home = tmp_path / name
+        home.mkdir()
+        monkeypatch.chdir(home)
+        monkeypatch.setenv("HOME", str(home))
+        for spelling in spellings:
+            for value in (spelling, Path(spelling)):
+                expected = Path(os.path.abspath(os.path.expanduser(str(value))))
+                assert profile_paths.lexical_path(value) == expected, repr(value)
+
+
 def _outcome(function, path):
     try:
         return ("value", function(path))
