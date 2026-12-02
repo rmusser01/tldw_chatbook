@@ -71,7 +71,7 @@ for the staged activation and nightly coverage boundaries.
    python -m pip install "setuptools>=77.0" build twine wheel
    ```
 
-3. Build fresh artifacts:
+3. Build fresh artifacts. The build prints the wheel and source archive it verified. Existing files for other versions stay in the output directory. Use the two printed paths when several versions are present.
 
    ```bash
    Packaging/build_dist.sh

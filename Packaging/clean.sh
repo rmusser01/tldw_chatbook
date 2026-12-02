@@ -4,11 +4,11 @@
 echo "🧹 Cleaning tldw_chatbook build artifacts..."
 
 # Navigate to project root
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 # Count items before cleaning for summary
 PYCACHE_COUNT=$(find . -type d -name "__pycache__" 2>/dev/null | wc -l)
-PYC_COUNT=$(find . -name "*.pyc" -o -name "*.pyo" 2>/dev/null | wc -l)
+PYC_COUNT=$(find . -type f \( -name "*.pyc" -o -name "*.pyo" \) 2>/dev/null | wc -l)
 DS_STORE_COUNT=$(find . -name ".DS_Store" 2>/dev/null | wc -l)
 
 # Clean Python cache directories
@@ -17,7 +17,7 @@ find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 
 # Clean compiled Python files
 echo "🐍 Removing .pyc and .pyo files..."
-find . -name "*.pyc" -o -name "*.pyo" -exec rm -f {} + 2>/dev/null || true
+find . -type f \( -name "*.pyc" -o -name "*.pyo" \) -exec rm -f {} + || exit 1
 
 # Clean macOS metadata files
 echo "🍎 Removing .DS_Store files..."
