@@ -165,6 +165,14 @@ WARMUP_CANCELLED_MESSAGE = (
     "Dictation cancelled. Model preparation may continue in the background. "
     "Quit to stop it."
 )
+WARMUP_PENDING_FAILURE = (
+    "Speech model preparation is still finishing.",
+    "Nothing was recorded. Try again when ready, or quit to stop background work.",
+)
+WARMUP_CLEANUP_FAILURE = (
+    "Speech model cleanup failed.",
+    "Nothing was recorded. Quit and restart the app before trying again.",
+)
 
 # --- Stop-side outcomes ----------------------------------------------------
 #
@@ -2252,15 +2260,9 @@ class ConsoleVoiceInputController:
             The `(reason, remedy)` pair for `_fail()`.
         """
         if isinstance(error, SpeechModelCleanupFailed):
-            return (
-                "Speech model cleanup failed.",
-                "Nothing was recorded. Quit and restart the app before trying again.",
-            )
+            return WARMUP_CLEANUP_FAILURE
         if isinstance(error, SpeechModelPreparing):
-            return (
-                "Speech model preparation is still finishing.",
-                "Nothing was recorded. Try again when ready, or quit to stop background work.",
-            )
+            return WARMUP_PENDING_FAILURE
         if isinstance(error, SpeechModelStalled):
             return (
                 WARMUP_STALLED_REASON_TEMPLATE.format(

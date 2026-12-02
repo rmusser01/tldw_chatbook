@@ -23,6 +23,23 @@ from tldw_chatbook.Widgets.Chat_Widgets.skill_script_confirm_card import (
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 
+class _BuddyDictationButton(Button):
+    """Keep a queued press bound to the action shown when it was made."""
+
+    voice_control: tuple[str, object | None] = ("idle", None)
+
+    class Pressed(Button.Pressed):
+        def __init__(self, button: _BuddyDictationButton) -> None:
+            super().__init__(button)
+            self.voice_control = button.voice_control
+
+    def press(self) -> _BuddyDictationButton:
+        if not self.disabled and self.display:
+            self._start_active_affect()
+            self.post_message(self.Pressed(self))
+        return self
+
+
 class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
     """Close only the projection and microphone, leaving accepted runtime work intact."""
 
@@ -111,7 +128,7 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
             yield BuddySpeechControls(ensure_buddy_speech(self.coordinator.app))
             with Horizontal(id="buddy-actions"):
                 if self.allow_voice:
-                    yield Button(
+                    yield _BuddyDictationButton(
                         "Dictate",
                         id="buddy-mic",
                         classes="buddy-conversation-modal-button",
@@ -203,6 +220,9 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
         notice = coordinator.notices.get(self.binding, "")
         if self.allow_voice and not busy:
             notice = coordinator.voice_preparation_notice(self, session) or notice
+        voice_control = (
+            coordinator.voice_control(self) if self.allow_voice else ("idle", None)
+        )
         gate_key = (
             available,
             fingerprint,
@@ -211,7 +231,7 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
             self.binding in coordinator.submitting,
             notice,
             coordinator.drafts.get(self.binding, ""),
-            coordinator.voice_status(self),
+            voice_control,
         )
         changed_state = force or gate_key != self._last_gate_key
         # Cadence (task-10): fast while executing, while a decision awaits
@@ -343,14 +363,18 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
             self._last_draft = draft
             self._syncing_draft = False
         if self.allow_voice:
-            mic = self.query_one("#buddy-mic", Button)
-            status = coordinator.voice_status(self)
+            mic = self.query_one("#buddy-mic", _BuddyDictationButton)
+            mic.voice_control = ("idle", None) if busy else voice_control
+            status, _ = mic.voice_control
             mic.disabled = busy or status == "transcribing"
-            mic.label = {
+            label = {
                 "starting": "Cancel dictation",
                 "recording": "Finish dictation",
                 "transcribing": "Transcribing",
             }.get(status, "Dictate")
+            if str(mic.label) != label:
+                mic.label = label
+                mic.refresh(layout=True)
 
     def _scroll_latest(self) -> None:
         if not self.is_mounted or not self._visible:
@@ -409,10 +433,14 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
         )
         self.refresh_projection()
 
-    @on(Button.Pressed, "#buddy-mic")
-    def dictate(self, event: Button.Pressed) -> None:
+    @on(_BuddyDictationButton.Pressed, "#buddy-mic")
+    def dictate(self, event: _BuddyDictationButton.Pressed) -> None:
         event.stop()
-        self.coordinator.request_voice(self, self.binding, allowed=self.allow_voice)
+        if not self.is_mounted or not self._visible:
+            return
+        self.coordinator.request_voice(
+            self, self.binding, allowed=self.allow_voice, control=event.voice_control
+        )
         self.refresh_projection()
 
     @on(Button.Pressed, "#buddy-close")

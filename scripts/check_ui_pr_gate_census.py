@@ -1576,6 +1576,8 @@ MINIMUM_FILES = 3099
 MINIMUM_FILES = 3100
 # TASK-41986: register the floating Buddy close regression.
 MINIMUM_FILES = 3101
+# TASK-33621.190: register five Buddy dictation regressions.
+MINIMUM_FILES = 3106
 
 
 def read_census(path: Path) -> list[str]:
