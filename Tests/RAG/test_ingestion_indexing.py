@@ -622,6 +622,57 @@ class TestDocumentBuilders:
 
 @pytest.mark.unit
 class TestIngestionIndexer:
+    def test_committed_media_queue_does_not_retain_backlogged_bodies(
+        self, media_db, indexer, fake_service, monkeypatch
+    ):
+        entered, release = threading.Event(), threading.Event()
+        original = fake_service.index_batch_optimized
+
+        async def hold_first(documents, **kwargs):
+            if not entered.is_set():
+                entered.set()
+                assert release.wait(15)
+            return await original(documents, **kwargs)
+
+        monkeypatch.setattr(fake_service, "index_batch_optimized", hold_first)
+        monkeypatch.setattr(ingestion_indexing, "semantic_indexing_available", lambda: True)
+        monkeypatch.setattr(ingestion_indexing, "get_ingestion_indexer", lambda: indexer)
+        install_media_ingest_hook()
+        try:
+            _add_media(media_db, url="fixture:blocker")
+            assert entered.wait(10)
+            retained_bytes = []
+            for n in range(16):
+                _add_media(media_db, url=f"fixture:item-{n}", content=f"{n} " + "T" * 65536)
+                if n in (3, 15):
+                    with indexer._queue.mutex:
+                        retained_bytes.append(sum(
+                            len(getattr(work.entry, "document", {}).get("content", ""))
+                            for work in indexer._queue.queue
+                        ))
+            assert retained_bytes == [0, 0]
+        finally:
+            release.set()
+        assert indexer.wait_until_idle(15)
+        assert indexer.stats()["indexed"] == 17
+
+    def test_duplicate_revisions_keep_newest_timestamp_and_retry_partial_writes(
+        self, indexing_db, fake_service
+    ):
+        older = _entry("revision", last_modified=datetime.now(timezone.utc))
+        newer = _entry("revision", last_modified=older.last_modified + timedelta(seconds=1))
+        older.document["content"] = "superseded"
+        newer.document["content"] = "latest"
+        fake_service.partial = True
+        result = asyncio.run(index_entries(fake_service, indexing_db, [newer, older]))
+        assert [d["content"] for d in fake_service.indexed_docs] == ["latest"]
+        assert result["failed"] == 1
+        assert indexing_db.get_indexed_item_info("revision", "media") is None
+        fake_service.partial = False
+        result = asyncio.run(index_entries(fake_service, indexing_db, [older, newer]))
+        assert result["indexed"] == 1
+        assert not indexing_db.needs_reindexing("revision", "media", newer.last_modified)
+
     def test_submit_indexes_and_marks_item(self, indexer, fake_service, indexing_db):
         entry = _entry("11")
         assert indexer.submit(entry) is True
@@ -864,6 +915,59 @@ class TestEndToEndSemanticSearch:
         finally:
             uninstall_media_ingest_hook()
             indexer.stop()
+
+    @pytest.mark.bootstrap_profile
+    def test_queued_overwrites_leave_only_the_latest_persistent_chunks(
+        self, media_db, indexing_db, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("chromadb")
+        service = _make_real_service("chroma", str(tmp_path / "chroma"))
+        indexer = IngestionIndexer(rag_service=service, indexing_db=indexing_db)
+        entered, release = threading.Event(), threading.Event()
+        original = service.index_batch_optimized
+
+        async def hold_first(documents, **kwargs):
+            if not entered.is_set():
+                entered.set()
+                assert release.wait(15)
+            return await original(documents, **kwargs)
+
+        monkeypatch.setattr(service, "index_batch_optimized", hold_first)
+        monkeypatch.setattr(ingestion_indexing, "get_ingestion_indexer", lambda: indexer)
+        install_media_ingest_hook()
+        try:
+            _add_media(media_db, url="fixture:other")
+            assert entered.wait(10)
+            media_id, _, _ = _add_media(
+                media_db, url="fixture:revision", content="previous cobalt details " * 90
+            )
+            overwritten_id, _, _ = _add_media(
+                media_db, url="fixture:revision", content="current turquoise replacement"
+            )
+            assert overwritten_id == media_id
+            removed_id, _, _ = _add_media(media_db, url="fixture:remove", content="removed document")
+            restored_id, _, _ = _add_media(media_db, url="fixture:restore", content="restored document")
+            assert media_db.soft_delete_media(removed_id)
+            assert media_db.soft_delete_media(restored_id)
+            assert media_db.undelete_media(restored_id)
+            release.set()
+            assert indexer.wait_until_idle(30)
+            stored = service.vector_store.collection.get(
+                where={"doc_id": f"media_{media_id}"}, include=["documents"]
+            )["documents"]
+            assert len(stored) == 1
+            assert "turquoise" in stored[0] and "cobalt" not in stored[0]
+            tracked = indexing_db.get_indexed_item_info(str(media_id), "media")
+            assert tracked["chunk_count"] == len(stored)
+            collection = service.vector_store.collection
+            assert not collection.get(where={"doc_id": f"media_{removed_id}"})["ids"]
+            assert collection.get(where={"doc_id": f"media_{restored_id}"})["ids"]
+            assert indexing_db.get_indexed_item_info(str(removed_id), "media") is None
+            assert indexer.stats()["failed"] == 0
+        finally:
+            release.set()
+            indexer.stop()
+            service.close()
 
     def test_semantic_search_returns_newly_ingested_document(
         self, media_db, tmp_path, monkeypatch
