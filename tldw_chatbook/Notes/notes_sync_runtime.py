@@ -5056,9 +5056,10 @@ class NotesSyncRuntimeOwner:
         # Cancelling an awaiting command does not end its shielded native read.
         # Retire those workers before closing adapter resources or store caches.
         while self._maintenance_pending:
-            await asyncio.gather(
-                *tuple(self._maintenance_pending), return_exceptions=True
-            )
+            pending = tuple(self._maintenance_pending)
+            await asyncio.gather(*pending, return_exceptions=True)
+            # A gather of finished tasks can return before their done callbacks run.
+            self._maintenance_pending.difference_update(pending)
         close_adapter = getattr(self._adapter, "close", None)
         if callable(close_adapter):
             try:
