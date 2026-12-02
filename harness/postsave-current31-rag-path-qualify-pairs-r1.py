@@ -76,6 +76,7 @@ result={'head':M['baseline_head'],'qualified':True,'posts':1,'observed_rows':len
         'complete_activations':sorted(complete,key=lambda row:-row['active_thread_cpu_ms']),
         'benchmark_reference':{'headers':a['headers'],'tool_schemas':{'expected':fixture[0]['tool_schemas']},'settings':r['settings']},
         'scope':'Instrumented first send, inclusive and overlapping thread CPU or wall time, one loopback stub cohort.'}
+assert hashlib.sha256(json.dumps(result['benchmark_reference'],sort_keys=True,separators=(',',':')).encode()).hexdigest()=='30cae6483407d0324edbe72acd00589075dd0c70c58c6db1fb7db0ef30c30ec9'
 target=E/'postsave-current31-rag-path-diagnostic-qualified.json'
 with target.open('x') as f: json.dump(result,f,indent=2)
 print(json.dumps({k:v for k,v in result.items() if k not in {'complete_activations','benchmark_reference'}}))

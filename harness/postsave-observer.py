@@ -82,6 +82,10 @@ EXTRA['Chat/console_preparation_reads.py'].add('_preparation_handoffs')
 EXTRA['DB/base_db.py'] = {'run_owned_db_call.<locals>.invoke', 'operation_owned_connection'}
 
 
+EXTRA["DB/private_sqlite_process.py"].update({"HelperLease.initial_response", "HelperLease.initial_result", "HelperLease._reject_extra_reply"})
+EXTRA["DB/private_sqlite.py"] = {"prepare_in_helper", "_helper_result", "_owned_helper", "verify_expected_named_identity", "_prepare_source_artifacts"}
+EXTRA["DB/private_sqlite_protocol.py"] = {"PrepareResult.from_payload", "FileIdentity.from_payload", "FileIdentity.__post_init__", "FileIdentity.to_payload", "validate_payload", "encode_frame", "read_frame_from", "_check_nesting"}
+
 from importlib.util import find_spec
 
 TEXTUAL_ROOT = Path(find_spec('textual').origin).parent
@@ -116,12 +120,12 @@ class Observer:
 
     def record(self, code, event, current_line=None, callee=None):
         filename = Path(code.co_filename).name if event == "line" else ""
-        if filename == "console_native_commit.py" and current_line == 950:
+        if filename == "console_native_commit.py" and current_line == 951:
             self.active = True
             event = "durable_commit_succeeded"
         if not self.active:
             return
-        if filename == "console_provider_gateway.py" and current_line == 3622:
+        if filename == "console_provider_gateway.py" and current_line == 3635:
             self.active = False
             event = "trace_reservation_entered"
         if event == 'start' and code.co_qualname == 'ConsoleChatController._hook_admission_reason':

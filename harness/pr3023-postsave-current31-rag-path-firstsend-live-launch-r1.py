@@ -10,8 +10,8 @@ spec = importlib.util.spec_from_file_location("merged_live_launcher", original)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 module.ROOTS = {
-    "baseline": (Path(os.environ["FIRSTSEND_SOURCE"]), "cf788f548edd2ba3eb865776bf8568b27219a447"),
-    "candidate": (Path(os.environ["FIRSTSEND_SOURCE"]), "cf788f548edd2ba3eb865776bf8568b27219a447"),
+    "baseline": (Path(os.environ["FIRSTSEND_SOURCE"]), "b2ecb269f0b01355e40ff65c99afedf8fa561491"),
+    "candidate": (Path(os.environ["FIRSTSEND_SOURCE"]), "b2ecb269f0b01355e40ff65c99afedf8fa561491"),
 }
 module.__file__ = __file__
 original_app = module.app
@@ -22,7 +22,7 @@ def checked_app(profile, role, *, check_only=False):
     guard.require_checked(profile)
     if check_only:
         return result
-    observer_class = module.load("postsave_observer", "postsave-observer.py", "50cb67cd8f9ea728609955eb00800edaef1f43311acfb26eb2ad61ccdf452b26").Observer
+    observer_class = module.load("postsave_observer", "postsave-observer.py", "853712f5f39401d7b9dcbcdeaf60a0a6ec7b887d88488fd4003acb4ca0468297").Observer
     observer = observer_class(module.ROOTS[role][0], profile / "postsave-spans.json")
     observer.start()
     try:
