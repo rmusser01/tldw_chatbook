@@ -89,6 +89,29 @@ def operation_owned_connection(
 
 
 @contextmanager
+def worker_owned_connection(database) -> Iterator[None]:
+    """Own a checked handle across awaits on an exclusive worker loop.
+
+    Each synchronous SQL operation still enters its own call scope. In
+    particular, a different task on this thread cannot inherit a synchronous
+    nesting marker from the awaiting provider task.
+    """
+    from tldw_chatbook.Backup_Recovery.participants import (
+        owned_call_entered,
+        owned_call_left,
+    )
+
+    counted = None
+    try:
+        counted = owned_call_entered(database)
+        with _operation_owned_connection(database):
+            database.get_connection()
+            yield
+    finally:
+        owned_call_left(counted)
+
+
+@contextmanager
 def _operation_owned_connection(
     database: object, *, read_only: bool = False
 ) -> Iterator[None]:
