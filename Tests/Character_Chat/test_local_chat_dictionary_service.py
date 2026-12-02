@@ -703,3 +703,29 @@ def test_list_character_dictionaries_entry_count_tolerates_non_list_entries(
 
     listing = service.list_character_dictionaries(char_id)
     assert listing["dictionaries"] == [{"name": "X", "entry_count": 0, "enabled": True}]
+
+
+def test_dictionary_pages_include_final_unicode_literal_match_and_exact_counts(
+    dictionary_db,
+):
+    service = LocalChatDictionaryService(dictionary_db)
+    with dictionary_db.transaction() as cursor:
+        cursor.executemany(
+            "INSERT INTO chat_dictionaries (name, enabled, client_id) VALUES (?, ?, ?)",
+            [(f"A{i:05}", i % 2, "test-client") for i in range(1999)]
+            + [("ZZ Élan_%", 1, "test-client")],
+        )
+    found = service.list_dictionaries(
+        include_inactive=True, query="éLAN_%", limit=10, offset=0, with_counts=True
+    )
+    assert [row["name"] for row in found["dictionaries"]] == ["ZZ Élan_%"]
+    assert (found["total"], found["matched"], found["enabled_count"]) == (2000, 1, 1000)
+    ids = []
+    for start in range(0, 2000, 200):
+        batch = service.list_dictionaries(
+            include_inactive=True, limit=200, offset=start, with_counts=True
+        )
+        assert len(batch["dictionaries"]) == 200
+        ids.extend(row["id"] for row in batch["dictionaries"])
+    assert len(set(ids)) == 2000
+    assert ids[-1] == found["dictionaries"][0]["id"]

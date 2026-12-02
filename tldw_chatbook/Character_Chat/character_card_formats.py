@@ -56,6 +56,31 @@ class CharacterCardFormatDetector:
             "chub": self._parse_chub_format,
         }
 
+    def normalize_source_variant(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Preserve source-specific fields before a lenient native card parse."""
+        if self._is_chub_format(data):
+            body = data.get("data", data)
+            if not isinstance(body, dict):
+                return data
+            extensions = (
+                dict(body.get("extensions") or {})
+                if isinstance(body.get("extensions"), dict)
+                else {}
+            )
+            for key in ("chub", "rating", "version_history"):
+                if key in data:
+                    extensions[key] = data[key]
+            return {**data, "data": {**body, "extensions": extensions}}
+        if (
+            "data" not in data
+            and isinstance(data.get("name"), str)
+            and data["name"].strip()
+            and self._is_agnai_format(data)
+            and (isinstance(data.get("persona"), dict) or not self._is_v1_format(data))
+        ):
+            return self._parse_agnai_format(data)
+        return data
+
     def detect_and_parse(self, data: Any) -> Tuple[Optional[Dict[str, Any]], str]:
         """
         Detect the format and parse the character card.
@@ -383,17 +408,7 @@ class CharacterCardFormatDetector:
     def _parse_chub_format(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Parse Chub.ai format to V2."""
         # Chub is already V2, but may have additional fields
-        v2_card = self._parse_v2_format(data)
-
-        # Add Chub-specific fields
-        if "chub" in data:
-            v2_card["data"]["extensions"]["chub"] = data["chub"]
-        if "rating" in data:
-            v2_card["data"]["extensions"]["rating"] = data["rating"]
-        if "version_history" in data:
-            v2_card["data"]["extensions"]["version_history"] = data["version_history"]
-
-        return v2_card
+        return self._parse_v2_format(self.normalize_source_variant(data))
 
     def _parse_generic_format(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Generic parser for unknown formats."""
