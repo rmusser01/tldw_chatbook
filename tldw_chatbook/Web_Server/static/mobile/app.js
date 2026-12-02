@@ -36,6 +36,7 @@
     statusLine: $("status-line"),
     sessionList: $("session-list"),
     sessionsEmpty: $("sessions-empty"),
+    sessionsMoreButton: $("sessions-more-button"),
     newChatButton: $("new-chat-button"),
     newChatForm: $("new-chat-form"),
     newChatTitle: $("new-chat-title"),
@@ -70,7 +71,7 @@
   };
 
   const state = {
-    sessions: [],
+    returnButton: null,
     openSessionId: null,
     viewRevision: 0,
     loadingHistory: false,
@@ -87,10 +88,7 @@
     statusTimer: 0,
     activeTab: "list", // bottom-tab root: "list" (Chats) | "library"
     librarySection: "notes", // library sub-list: "notes" | "media"
-    notesPage: 0, // last loaded notes page (0 = nothing loaded)
-    notesHasMore: false,
-    mediaPage: 0,
-    mediaHasMore: false,
+
   };
 
   // --- API helper — {"error": code} bodies become thrown codes            ---
@@ -174,40 +172,103 @@
 
   // --- Session list                                                       ---
 
-  async function refreshSessions() {
-    let data;
-    try {
-      data = await api("GET", API_BASE + "/conversations");
-    } catch (code) {
-      showError(code);
-      return;
-    }
-    // The conversations route answers the paginated envelope
-    // {"items", "page", "has_more"} like the reading routes; the session
-    // list takes items and ignores the pagination fields.
-    state.sessions = Array.isArray(data.items) ? data.items : [];
-    renderSessionList();
+  const lists = {
+    chats: {
+      path: "/conversations", element: els.sessionList, empty: els.sessionsEmpty,
+      more: els.sessionsMoreButton, key: "id", render: renderSessionRow,
+    },
+    notes: {
+      path: "/notes", element: els.notesList, empty: els.notesEmpty,
+      more: els.notesMoreButton, key: "id", render: renderNoteRow,
+    },
+    media: {
+      path: "/library", element: els.mediaList, empty: els.mediaEmpty,
+      more: els.mediaMoreButton, key: "media_id", render: renderMediaRow,
+    },
+  };
+  for (const list of Object.values(lists)) {
+    Object.assign(list, {items: new Map(), page: 0, hasMore: false, loading: false, revision: 0});
   }
 
-  function renderSessionList() {
-    els.sessionList.replaceChildren();
-    for (const session of state.sessions) {
-      const row = document.createElement("li");
-      row.dataset.sessionId = String(session.id);
-      const title = document.createElement("span");
-      title.className = "session-title";
-      title.textContent = session.title || "Untitled chat";
-      row.append(title);
-      if (session.has_folder_tools) {
-        const badge = document.createElement("span");
-        badge.className = "folder-badge";
-        badge.textContent = "folder tools";
-        row.append(badge);
+  function listVisible(list) {
+    return !list.element.closest(".view").hidden && !list.element.hidden;
+  }
+
+  async function loadPage(list, reset) {
+    if (!reset && (list.loading || (list.page > 0 && !list.hasMore))) return;
+    const revision = ++list.revision;
+    list.loading = true;
+    list.more.disabled = true;
+    let page = reset ? 1 : list.page + 1;
+    // A refresh keeps the pages the user already opened. Commit them together
+    // so a failed or superseded refresh leaves the previous list usable.
+    const lastPage = reset ? Math.max(1, list.page) : page;
+    const items = reset ? new Map() : new Map(list.items);
+    let hasMore = false;
+    try {
+      for (;;) {
+        const data = await api("GET", API_BASE + list.path + "?page=" + page);
+        if (revision !== list.revision) return;
+        for (const item of Array.isArray(data.items) ? data.items : []) {
+          items.set(String(item[list.key]), item);
+        }
+        hasMore = Boolean(data.has_more);
+        if (!hasMore || page >= lastPage) break;
+        page++;
       }
-      row.addEventListener("click", () => openSession(String(session.id)));
-      els.sessionList.append(row);
+      list.items = items;
+      list.page = page;
+      list.hasMore = hasMore;
+      const focus = list.element.contains(document.activeElement) ? document.activeElement.id : null;
+      const rows = document.createDocumentFragment();
+      for (const item of items.values()) rows.append(list.render(item));
+      list.element.replaceChildren(rows);
+      if (focus && listVisible(list)) document.getElementById(focus)?.focus();
+    } catch (code) {
+      if (revision === list.revision && listVisible(list)) showError(code);
+    } finally {
+      if (revision === list.revision) {
+        list.loading = false;
+        list.more.disabled = false;
+        list.more.hidden = !listVisible(list) || (list.page > 0 && !list.hasMore);
+        list.empty.hidden = !listVisible(list) || !list.page || list.items.size > 0;
+      }
     }
-    els.sessionsEmpty.hidden = state.sessions.length > 0;
+  }
+
+  function refreshSessions() {
+    return loadPage(lists.chats, true);
+  }
+
+  function rowButton(row, id, open) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "list-action";
+    button.id = id;
+    button.addEventListener("click", () => {
+      state.returnButton = id;
+      open();
+      els.backButton.focus();
+    });
+    row.append(button);
+    return button;
+  }
+
+  function renderSessionRow(session) {
+    const row = document.createElement("li");
+    row.dataset.sessionId = String(session.id);
+    const button = rowButton(row, "session-" + session.id, () => openSession(String(session.id)));
+    const title = document.createElement("span");
+    title.className = "session-title";
+    title.textContent = session.title || "Untitled chat";
+    button.append(title);
+    if (session.has_folder_tools) {
+      const badge = document.createElement("span");
+      badge.className = "folder-badge";
+      badge.textContent = "folder tools";
+      button.append(badge);
+    }
+    return row;
   }
 
   async function createSession(title) {
@@ -393,7 +454,7 @@
     els.transcript.replaceChildren();
     els.chatEmpty.hidden = true;
     els.chatTitle.textContent =
-      (state.sessions.find((s) => String(s.id) === sessionId) || {}).title ||
+      lists.chats.items.get(sessionId)?.title ||
       "Chat";
     restoreDraft(sessionId);
     updateComposerState();
@@ -507,70 +568,31 @@
     els.mediaEmpty.hidden = true;
     els.notesMoreButton.hidden = true;
     els.mediaMoreButton.hidden = true;
-    if (notes) {
-      loadNotes(true);
-    } else {
-      loadMedia(true);
-    }
-  }
-
-  async function loadNotes(reset) {
-    const nextPage = reset ? 1 : state.notesPage + 1;
-    let data;
-    try {
-      data = await api("GET", API_BASE + "/notes?page=" + nextPage);
-    } catch (code) {
-      showError(code);
-      return;
-    }
-    state.notesPage = typeof data.page === "number" ? data.page : nextPage;
-    state.notesHasMore = Boolean(data.has_more);
-    const items = Array.isArray(data.items) ? data.items : [];
-    if (reset) els.notesList.replaceChildren();
-    for (const note of items) {
-      els.notesList.append(renderNoteRow(note));
-    }
-    els.notesEmpty.hidden = els.notesList.children.length > 0;
-    els.notesMoreButton.hidden = !state.notesHasMore;
+    // Retire the old section's in-flight reply even if it is reopened.
+    const inactive = notes ? lists.media : lists.notes;
+    inactive.revision++;
+    inactive.loading = false;
+    loadPage(notes ? lists.notes : lists.media, true);
   }
 
   function renderNoteRow(note) {
     const row = document.createElement("li");
     row.dataset.noteId = String(note.id);
+    const button = rowButton(row, "note-" + note.id, () => openNote(note));
     const title = document.createElement("span");
     title.className = "entry-title";
     title.textContent = note.title || "Untitled note";
     const preview = document.createElement("span");
     preview.className = "entry-preview";
     preview.textContent = typeof note.preview === "string" ? note.preview : "";
-    row.append(title, preview);
-    row.addEventListener("click", () => openNote(note));
+    button.append(title, preview);
     return row;
-  }
-
-  async function loadMedia(reset) {
-    const nextPage = reset ? 1 : state.mediaPage + 1;
-    let data;
-    try {
-      data = await api("GET", API_BASE + "/library?page=" + nextPage);
-    } catch (code) {
-      showError(code);
-      return;
-    }
-    state.mediaPage = typeof data.page === "number" ? data.page : nextPage;
-    state.mediaHasMore = Boolean(data.has_more);
-    const items = Array.isArray(data.items) ? data.items : [];
-    if (reset) els.mediaList.replaceChildren();
-    for (const item of items) {
-      els.mediaList.append(renderMediaRow(item));
-    }
-    els.mediaEmpty.hidden = els.mediaList.children.length > 0;
-    els.mediaMoreButton.hidden = !state.mediaHasMore;
   }
 
   function renderMediaRow(item) {
     const row = document.createElement("li");
     row.dataset.mediaId = String(item.media_id);
+    const button = rowButton(row, "media-" + item.media_id, () => openMediaItem(item));
     const title = document.createElement("span");
     title.className = "entry-title";
     title.textContent = item.title || "Untitled media";
@@ -580,8 +602,7 @@
       typeof item.media_type === "string" && item.media_type
         ? item.media_type
         : "media";
-    row.append(title, type);
-    row.addEventListener("click", () => openMediaItem(item));
+    button.append(title, type);
     return row;
   }
 
@@ -966,7 +987,11 @@
   function wireUi() {
     els.backButton.addEventListener("click", () => {
       state.openSessionId = null;
-      showTab(state.activeTab); // Back returns to the active tab's root
+      showTab(state.activeTab);
+      if (state.returnButton) {
+        document.getElementById(state.returnButton)?.focus();
+        state.returnButton = null;
+      }
     });
     els.tabChats.addEventListener("click", () => showTab("list"));
     els.tabLibrary.addEventListener("click", () => showTab("library"));
@@ -976,8 +1001,9 @@
     els.libraryMediaButton.addEventListener("click", () =>
       showLibrarySection("media")
     );
-    els.notesMoreButton.addEventListener("click", () => loadNotes(false));
-    els.mediaMoreButton.addEventListener("click", () => loadMedia(false));
+    for (const list of Object.values(lists)) {
+      list.more.addEventListener("click", () => loadPage(list, false));
+    }
     els.newChatButton.addEventListener("click", () => {
       els.newChatForm.hidden = !els.newChatForm.hidden;
       if (!els.newChatForm.hidden) els.newChatTitle.focus();

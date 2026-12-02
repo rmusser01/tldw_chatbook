@@ -437,28 +437,23 @@ async def test_mobile_app_js_carries_the_library_surface(tmp_path) -> None:
     ):
         assert marker in js, marker
     # The four reading fetch paths, as literal path fragments.
-    assert '"/notes?page="' in js
+    assert 'path: "/notes"' in js
     assert '"/notes/"' in js
-    assert '"/library?page="' in js
+    assert 'path: "/library"' in js
     assert '"/library/"' in js
 
 
 @pytest.mark.asyncio
 async def test_mobile_app_js_reads_the_conversations_envelope(tmp_path) -> None:
-    """Task-2 (#3128 minor 7): the session list reads the conversations
-    route's paginated ``{"items", "page", "has_more"}`` envelope — the
-    caller takes ``items`` and ignores the pagination fields. Grep-style
-    pin over the served client, like the library-surface markers.
-    """
+    """The Chats surface consumes the same paginated envelope as the Library."""
     async with _logged_in_client(tmp_path) as client:
         response = await client.get("/static/mobile/app.js")
         assert response.status == 200
         js = await response.text()
 
     assert '"/conversations"' in js
-    # The session-list caller specifically (the library callers also read
-    # ``data.items``; this fragment pins the sessions assignment).
-    assert "state.sessions = Array.isArray(data.items)" in js
+    assert "Array.isArray(data.items)" in js
+    assert "Boolean(data.has_more)" in js
 
 
 @pytest.mark.asyncio
