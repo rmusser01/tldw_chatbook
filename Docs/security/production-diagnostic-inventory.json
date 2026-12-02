@@ -1388,7 +1388,7 @@
     },
     {
       "call_count": 1,
-      "diagnostic_digest": "e5b2547e13da8324ea12",
+      "diagnostic_digest": "4f227a130a911fe15a91",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Evals/character_probe/runner.py",
       "reason": "remaining Chatbook production diagnostic owner"
