@@ -743,6 +743,7 @@ class MediaReadingScopeService:
         offset: int = 0,
         id_allowlist: Optional[Sequence[Any]] = None,
         library_summary: bool = False,
+        rag_evidence: bool = False,
         match_reasons: bool = False,
         **filters: Any,
     ) -> dict[str, Any]:
@@ -762,6 +763,12 @@ class MediaReadingScopeService:
                 SELECT per page (Qodo on #2475).
         """
         normalized_mode = self._normalize_mode(mode)
+        if rag_evidence:
+            if normalized_mode != MediaReadingBackend.LOCAL or not filters.get(
+                "fts_match_query"
+            ):
+                raise ValueError("Keyword excerpts require a local FTS match query.")
+            filters["rag_evidence"] = True
         if library_summary:
             if normalized_mode != MediaReadingBackend.LOCAL:
                 raise ValueError("Library Media summaries require local mode.")
@@ -806,6 +813,19 @@ class MediaReadingScopeService:
             offset=offset,
             **filters,
         )
+        if rag_evidence:
+            return {
+                **payload,
+                "items": [
+                    {
+                        "source_id": str(row["id"]),
+                        "title": row["title"],
+                        "media_type": row["type"],
+                        "matched_excerpt": row.get("matched_excerpt"),
+                    }
+                    for row in payload["items"]
+                ],
+            }
         if library_summary:
             if not isinstance(payload, Mapping):
                 return payload
