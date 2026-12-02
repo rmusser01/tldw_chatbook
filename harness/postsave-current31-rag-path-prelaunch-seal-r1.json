@@ -1,6 +1,6 @@
 {
   "files": {
-    "PROTOCOL.md": "a8f74421f3c6d4173bfdd5e7c83eefc5dfd59ea8a1716235b86589147545e875",
+    "PROTOCOL.md": "caf842d8a9b1015fda46b1eb4358d8a156ebe9d180fe0c25eddab5c5c7a29208",
     "active_segments.py": "f02fbbfc103dab6e14849b4325be7a5126ec062d76c81de9e72ea2732ced01d1",
     "expected-send.json": "b48934c4954914363fe894ae351c9f4ca70d0533b5291d533a08634ca2f24daf",
     "fixture_environment.py": "19da2f2d27b5ae6e9933a6bb587d8564af596e75ccca318e85ce63dced3a4975",
@@ -8,18 +8,18 @@
     "postsave-current31-config-guard-r4.py": "e6dd4feafa440baa05e9dde3033121c443ebd9b2a6b46f64e5b918eb192968f6",
     "postsave-current31-config-reference-r4.json": "9418439dc3284acbdd22cc6d8beca7f1b8d464720c54cbffb9b3eed91498288f",
     "postsave-current31-rag-path-host-watch-r1.py": "cfba1e207715423b584bb70a8e1f41a4f6b5581cba7ab1c5287efa83a9b2cef3",
-    "postsave-current31-rag-path-paired-frozen-chain-r1.json": "f89b575e6efd9d0fc1807d50ba6b6008b491c1923660fa66f59199b574a16efa",
-    "postsave-current31-rag-path-python-prelaunch-r1.json": "338821c916effc6e50f321877eadb524a5bb76efe483e179b5fd6b75d104a837",
+    "postsave-current31-rag-path-paired-frozen-chain-r1.json": "3ea96cd3a1fcd0841d46ad3f4b3243e02902425bbaa7cd8dec03d6b1d0354bc8",
+    "postsave-current31-rag-path-python-prelaunch-r1.json": "daa41a0261a5cf32044d873b76640c4b8fbde9972fa86744f79cd1586416f571",
     "postsave-current31-rag-path-qualify-pairs-r1.py": "2363e3748d8a723db12a0026329cfbd7b21a50056b66e3defd1e66a9338e143b",
     "postsave-current31-rag-path-quiet-host-r1.py": "8db935b76dc7e8f035f3723b85ad80eb954f2f1a6fcc4c242ca7b7cb2b65497f",
-    "postsave-observer.py": "50cb67cd8f9ea728609955eb00800edaef1f43311acfb26eb2ad61ccdf452b26",
+    "postsave-observer.py": "fb7a5bff756dafdbecd89a209992fbfcbdd5a2c0756e49cd492bc0570d9216dc",
     "pr3023-cdp-driver-preparation-r3.py": "26f307e0c408d860cb5215851b0b86703969eb8287068f6b682c0eed8aa4979e",
     "pr3023-current-live-http-r2/sitecustomize.py": "242ec678487832bd991c7080406473c5dfefdab00dcab1cb0d7dbbc9fa11fc1f",
     "pr3023-current-live-launch-r2.py": "b30cc93e757927ec33151ec0cefcc81e36a8ddef5ef287fec8f0dd87d2327b94",
     "pr3023-matched-profile-preparation-r1.py": "860a4465bd70981bfb090e8a0b6b7bc0bcb0007e517b5673545c191d1a8c6fd0",
     "pr3023-postsave-current31-rag-path-firstsend-live-audit-r1.py": "2ed2ee749526f70ec7c0b5c8fc43e5ab0492e50b303b941ddafc0cdfa9e3a1f4",
-    "pr3023-postsave-current31-rag-path-firstsend-live-launch-r1.py": "fb05a5e18f8a6f80b6fbc45b404c273e6e453672d93456fd25d796052b17487f",
-    "pr3023-postsave-current31-rag-path-firstsend-measure-r1.py": "d4b8474131a8209509a3ad01c30f5cb2e0efb6b827164c21297f06a340e986b9",
+    "pr3023-postsave-current31-rag-path-firstsend-live-launch-r1.py": "e8e7b6de3fdcfe334e263a070b2eef91e9053a6de2e4f182f8b2d33ede091853",
+    "pr3023-postsave-current31-rag-path-firstsend-measure-r1.py": "d9e33263f74acfc4fa146f50c24601da27a260553648ba4fec904525882b6027",
     "run-ci.py": "dc41e13ea86b1fa1058387d6dde4d0ae3c140a306f350238c02ef43327b2d963"
   },
   "ports_unused": [
