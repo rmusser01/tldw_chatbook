@@ -4414,3 +4414,5 @@ Tests/UI/test_console_compaction_forecast.py::test_a_save_keeps_another_app_inst
 Tests/UI/test_console_compaction_forecast.py::test_every_ui_test_saves_tool_costs_to_its_own_file
 Tests/UI/test_console_emergency_stop_hold.py::test_a_raw_command_before_the_arrival_read_lands_is_held
 Tests/UI/test_console_emergency_stop_hold.py::test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread
+# TASK-32720.1: an in-flight RAG resume cannot repaint after a mode switch.
+Tests/UI/test_screen_navigation.py::test_rag_resume_does_not_restore_answer_after_mode_recompose
