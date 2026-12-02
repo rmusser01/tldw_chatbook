@@ -91,6 +91,7 @@ class VoiceProfileDialog(ModalScreen):
         profile_data: Optional[Dict[str, Any]] = None,
         on_submit: Optional[Callable[[Dict[str, Any]], None]] = None,
         request_reference_text: bool = False,
+        supports_tags: bool = True,
     ):
         """
         Initialize the voice profile dialog.
@@ -99,6 +100,7 @@ class VoiceProfileDialog(ModalScreen):
             reference_audio_path: Path to the reference audio file
             profile_data: Existing profile data for editing (optional)
             on_submit: Callback function when profile is submitted
+            supports_tags: Whether the selected backend persists profile tags.
             request_reference_text: Show a required transcript field for
                 backends whose cloning consumes the reference audio's exact
                 transcript (OmniVoice)
@@ -109,6 +111,7 @@ class VoiceProfileDialog(ModalScreen):
         self.on_submit = on_submit
         self.is_edit_mode = bool(profile_data)
         self.request_reference_text = request_reference_text
+        self.supports_tags = supports_tags
 
     def compose(self) -> ComposeResult:
         """Compose the dialog UI"""
@@ -130,6 +133,7 @@ class VoiceProfileDialog(ModalScreen):
                     value=self.profile_data.get("name", ""),
                     placeholder="unique_identifier",
                     id="profile-name-input",
+                    disabled=self.is_edit_mode,
                     validators=[
                         Length(minimum=1, maximum=50),
                         Regex(
@@ -144,7 +148,8 @@ class VoiceProfileDialog(ModalScreen):
             with Vertical(classes="form-group"):
                 yield Label("Display Name *", classes="form-label")
                 yield Input(
-                    value=self.profile_data.get("display_name", ""),
+                    value=self.profile_data.get("display_name")
+                    or self.profile_data.get("name", ""),
                     placeholder="My Voice",
                     id="display-name-input",
                     validators=[Length(minimum=1, maximum=100)],
@@ -153,20 +158,24 @@ class VoiceProfileDialog(ModalScreen):
             # Language
             with Vertical(classes="form-group"):
                 yield Label("Language", classes="form-label")
+                languages = [
+                    ("English", "en"),
+                    ("Spanish", "es"),
+                    ("French", "fr"),
+                    ("German", "de"),
+                    ("Italian", "it"),
+                    ("Portuguese", "pt"),
+                    ("Russian", "ru"),
+                    ("Chinese", "zh"),
+                    ("Japanese", "ja"),
+                    ("Korean", "ko"),
+                ]
+                language = self.profile_data.get("language") or "en"
+                if all(code != language for _, code in languages):
+                    languages.append((language, language))
                 yield Select(
-                    options=[
-                        ("English", "en"),
-                        ("Spanish", "es"),
-                        ("French", "fr"),
-                        ("German", "de"),
-                        ("Italian", "it"),
-                        ("Portuguese", "pt"),
-                        ("Russian", "ru"),
-                        ("Chinese", "zh"),
-                        ("Japanese", "ja"),
-                        ("Korean", "ko"),
-                    ],
-                    value=self.profile_data.get("language") or "en",
+                    options=languages,
+                    value=language,
                     id="language-select",
                 )
 
@@ -192,16 +201,17 @@ class VoiceProfileDialog(ModalScreen):
                     )
 
             # Tags
-            with Vertical(classes="form-group"):
-                yield Label("Tags", classes="form-label")
-                yield Input(
-                    value=", ".join(self.profile_data.get("tags", [])),
-                    placeholder="professional, male, narrator",
-                    id="tags-input",
-                )
-                yield Static(
-                    "Comma-separated tags for categorization", classes="help-text"
-                )
+            if self.supports_tags:
+                with Vertical(classes="form-group"):
+                    yield Label("Tags", classes="form-label")
+                    yield Input(
+                        value=", ".join(self.profile_data.get("tags", [])),
+                        placeholder="professional, male, narrator",
+                        id="tags-input",
+                    )
+                    yield Static(
+                        "Comma-separated tags for categorization", classes="help-text"
+                    )
 
             # Buttons
             with Horizontal(classes="button-row"):
@@ -233,14 +243,18 @@ class VoiceProfileDialog(ModalScreen):
 
             # Validate profile name input
             name_input = self.query_one("#profile-name-input", Input)
-            if not name_input.is_valid:
+            if not self.is_edit_mode and not name_input.is_valid:
                 self.notify("Invalid profile name format", severity="error")
                 return
 
             # Collect profile data
             language = self.query_one("#language-select", Select).value
             description = self.query_one("#description-input", TextArea).text.strip()
-            tags_text = self.query_one("#tags-input", Input).value.strip()
+            tags_text = (
+                self.query_one("#tags-input", Input).value.strip()
+                if self.supports_tags
+                else ""
+            )
 
             reference_text = ""
             if self.request_reference_text:
