@@ -13,7 +13,7 @@ references:
 - pyproject.toml
 assignee:
 - '@codex'
-updated_date: 2026-12-02 19:36
+updated_date: 2026-12-02 21:46
 ---
 
 ## Description
@@ -42,4 +42,5 @@ Reason: Align installation tooling with the existing package metadata.
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 The ONNX Meetings engine and BeautifulSoup were promoted to base dependencies. Removed the obsolete diarization_onnx extra and its unusable recovery command. Tests now assert the core ONNX requirements and the core BeautifulSoup contract from ADR-360. The remaining optional feature registry matches every declared extra.
+Updated the selected Meeting owner tests to use the admitted test profile. Two real display-name overrides use isolated admitted profiles. The voiceprint check uses log source names to identify audio messages. All 134 Meeting owner cases and 45 optional-dependency and Higgs installer tests passed together.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

@@ -10,11 +10,13 @@ from typing import Any
 
 import pytest
 
+from Tests.private_profile import private_profile_test
 from tldw_chatbook.Audio import meeting_owner as mo
 from tldw_chatbook.Audio.system_audio_tap import TapMode
 from tldw_chatbook.Audio.wav_writer import PlaceholderWavWriter, wav_needs_patch
+from tldw_chatbook.config import get_cli_config_path
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 class FakeRecorder:
@@ -202,28 +204,30 @@ def test_meeting_user_display_name_honours_a_real_override():
     assert mo.meeting_user_display_name(get_display_name=lambda default: "Alice") == "Alice"
 
 
-def test_meeting_user_display_name_treats_whitespace_only_as_unset(tmp_path, monkeypatch):
+@pytest.mark.asyncio
+@private_profile_test
+async def test_meeting_user_display_name_treats_whitespace_only_as_unset(request):
     """task 31746 review (Important): a whitespace-only configured name must
     not leak through as a literal "   " display name. Reuses Console's own
     validated getter (`get_chat_defaults_user_display_name`), which
     normalizes it away to the neutral "User" -- exercised here against a
     REAL config file, same pattern as
     `test_config_console_defaults.py::test_blank_chat_display_name_falls_back_to_user`."""
-    config_path = tmp_path / "config.toml"
+    config_path = get_cli_config_path()
     config_path.write_text("[chat_defaults]\nuser_display_name = '   '\n", encoding="utf-8")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
     assert mo.meeting_user_display_name() == "You"
 
 
-def test_meeting_user_display_name_rejects_a_control_character_name(tmp_path, monkeypatch):
+@pytest.mark.asyncio
+@private_profile_test
+async def test_meeting_user_display_name_rejects_a_control_character_name(request):
     """A hostile/control-character name is normalized/rejected the same way
     Console does, not passed through verbatim."""
-    config_path = tmp_path / "config.toml"
+    config_path = get_cli_config_path()
     invalid_value = "unsafe-secret\u202e"
     config_path.write_text(
         f'[chat_defaults]\nuser_display_name = "{invalid_value}"\n', encoding="utf-8"
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
     assert mo.meeting_user_display_name() == "You"
 
 
@@ -1013,21 +1017,17 @@ def test_prepare_enumerates_input_devices_and_choice_persists(tmp_path, monkeypa
 # ---- 31826 task 4: voiceprint match, learning offer, explicit enrollment ----
 
 @pytest.fixture
-def captured_lines():
-    """Collect every loguru message emitted during the test.
-
-    `caplog` does not see loguru's own sink -- mirrors the fixture of the same
-    name in `Tests/Audio/test_meeting_diarization_session.py`.
-    """
+def captured_log_messages():
+    """Preserve the emitting module alongside each Loguru message."""
     from loguru import logger as loguru_logger
 
-    lines: list[str] = []
+    messages: list[tuple[str, str]] = []
     sink_id = loguru_logger.add(
-        lambda message: lines.append(message.record["message"]),
+        lambda message: messages.append((message.record["name"], message.record["message"])),
         level="TRACE", format="{message}", diagnose=False,
     )
     try:
-        yield lines
+        yield messages
     finally:
         loguru_logger.remove(sink_id)
 
@@ -2688,16 +2688,18 @@ def test_a_concurrent_second_stop_still_releases_the_worker(tmp_path, monkeypatc
     assert backend.closed == 1
 
 
-def test_the_voiceprint_vector_never_reaches_a_log_line(tmp_path, monkeypatch, captured_lines):
+def test_the_voiceprint_vector_never_reaches_a_log_line(tmp_path, monkeypatch, captured_log_messages):
     """Spec §6: logs carry modes, counts and exception types -- never the
     vector, a speaker name, or a path."""
     store = _store(tmp_path, centroid=(0.123456, 0.987654))
     owner, result, backend = _stopped_owner(tmp_path, monkeypatch, voiceprint_store=store)
     offer = owner.learning_offer(result)
     owner.accept_learning(offer)
-    joined = "\n".join(captured_lines)
+    joined = "\n".join(message for _, message in captured_log_messages)
     assert "0.123456" not in joined and "0.987654" not in joined
-    # ... and no meeting log line carries the recordings path either (the
-    # config bootstrap's own startup logs are not this module's).
-    meeting_lines = [line for line in captured_lines if "meeting" in line.lower()]
-    assert not [line for line in meeting_lines if str(tmp_path) in line]
+    # Attribute audio messages by their source even when a temp directory is named "meeting".
+    assert all(
+        str(tmp_path) not in message
+        for module, message in captured_log_messages
+        if module.startswith("tldw_chatbook.Audio.")
+    )
