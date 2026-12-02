@@ -1,20 +1,21 @@
 ---
 id: TASK-41986
-title: Roleplay workbench test test_floating_buddy_close_refreshes_active_personas_inspector
-  is red on dev
-status: In Progress
+title: >-
+  Roleplay workbench test
+  test_floating_buddy_close_refreshes_active_personas_inspector is red on dev
+status: Done
 assignee: []
-created_date: 2026-11-19 13:30
+created_date: '2026-11-19T13:30:00Z'
+updated_date: '2026-12-02T07:00:20Z'
 labels:
-- roleplay
-- tests
-- personas
+  - roleplay
+  - tests
+  - personas
 dependencies: []
 references:
-- Tests/UI/test_personas_workbench.py
-- tldw_chatbook/Widgets/Persona_Widgets/persona_buddy_widget.py
+  - Tests/UI/test_personas_workbench.py
+  - tldw_chatbook/Widgets/Persona_Widgets/persona_buddy_widget.py
 priority: medium
-updated_date: 2026-11-24 17:21
 ---
 
 ## Description

@@ -1,22 +1,23 @@
 ---
 id: TASK-42350
-title: Roleplay floating buddy close test is red on dev because the buddy's open preference
-  stays True
-status: In Progress
+title: >-
+  Roleplay floating buddy close test is red on dev because the buddy's open
+  preference stays True
+status: Done
 assignee: []
-created_date: 2026-11-22 16:37
-updated_date: 2026-11-24 17:21
+created_date: '2026-11-22T16:37:00Z'
+updated_date: '2026-12-02T07:00:23Z'
 labels:
-- follow-up
-- tests
-- roleplay
-priority: medium
-references:
-- Tests/UI/test_personas_workbench.py
-- tldw_chatbook/Widgets/Persona_Widgets/persona_buddy_widget.py
-- tldw_chatbook/UI/Screens/personas_screen.py
-- scripts/ui_pr_gate_census.txt
+  - follow-up
+  - tests
+  - roleplay
 dependencies: []
+references:
+  - Tests/UI/test_personas_workbench.py
+  - tldw_chatbook/Widgets/Persona_Widgets/persona_buddy_widget.py
+  - tldw_chatbook/UI/Screens/personas_screen.py
+  - scripts/ui_pr_gate_census.txt
+priority: medium
 ---
 
 ## Description
@@ -50,7 +51,11 @@ Reason: Verify the existing design-token and Buddy preference contract.
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Mouse-down hit the 3-cell close button at x=96. Focus updated the label to Close and realigned the control to x=92, but the unstyled harness omitted w-7 so mouse-up hit the underlying frame. The styled harness loads the production width utilities and retains all three original click cells. Clicks in left, center and right each persisted open=False, removed the overlay, and refreshed the active Inspector. Added the parametrized test to the UI PR census.
 Verified in an isolated checkout using the test bootstrap scratch profile.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
+
+The rebased production-style test and CI census tests passed. The negative control failed at all three click positions when the harness omitted production styles. The census registers the exact selector and measures 3,101 entries.
+<!-- SECTION:NOTES:END -->
