@@ -52,6 +52,19 @@ class Manager:
         return True, "exported"
 
 
+@pytest.mark.asyncio
+async def test_unavailable_profile_edit_is_skipped_by_keyboard():
+    app = _Harness()
+    async with app.run_test(size=(100, 40)) as pilot:
+        widget, _ = await _ready(pilot)
+        # A selected row may still be displayed while a backend switch loads.
+        widget.backend_managers = {}
+        widget._update_button_states()
+        edit = widget.query_one("#edit-profile-btn", Button)
+        assert edit.disabled
+        assert not edit.focusable
+
+
 async def wait_until(condition, pilot):
     async with asyncio.timeout(4):
         while not condition():

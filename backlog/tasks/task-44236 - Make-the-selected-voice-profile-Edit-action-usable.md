@@ -8,7 +8,7 @@ references:
 - tldw_chatbook/UI/Voice_Cloning_Window.py
 assignee:
 - '@codex'
-updated_date: 2026-12-02 19:58
+updated_date: 2026-12-02 20:09
 ---
 
 ## Description
@@ -48,6 +48,7 @@ Reason: Correct existing Speech Lab controls and picker callback contracts witho
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Edit opens the existing profile dialog with the stored fields and immutable profile ID. The originating manager persists supported metadata; OmniVoice does not offer unsupported tags or transcript editing. Mounted save and cancellation and the manager CRUD tests passed.
+The mounted keyboard regression also covers a selected table row whose backend has become unavailable. Edit is disabled and skipped in the focus chain; 10 mounted profile-action cases passed.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

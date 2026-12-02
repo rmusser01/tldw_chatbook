@@ -473,7 +473,10 @@ Tags: {", ".join(profile["tags"]) if profile["tags"] else "None"}
         """Update button states based on selection"""
         has_selection = self.selected_profile is not None
 
-        self.query_one("#edit-profile-btn", Button).disabled = not has_selection
+        manager = self.backend_managers.get(self.current_backend)
+        self.query_one("#edit-profile-btn", Button).disabled = not (
+            has_selection and callable(getattr(manager, "update_profile", None))
+        )
         self.query_one("#delete-profile-btn", Button).disabled = not has_selection
         self.query_one("#export-profile-btn", Button).disabled = not has_selection
 
