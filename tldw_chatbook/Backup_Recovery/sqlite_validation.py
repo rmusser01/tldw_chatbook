@@ -858,6 +858,27 @@ class _Restrictions:
                     and second in {"type", "name", "tbl_name", "rootpage", "sql"}
                 ):
                     return sqlite3.SQLITE_OK
+            if (
+                self.migration_owner == "db.library_ingest_jobs"
+                and database == "main"
+                and source is None
+            ):
+                job_tables = {"ingest_jobs", "ingest_jobs_v7_transfer"}
+                if (
+                    action in {sqlite3.SQLITE_CREATE_TABLE, sqlite3.SQLITE_DROP_TABLE}
+                    and first in job_tables
+                    or action == sqlite3.SQLITE_CREATE_INDEX
+                    and (first, second)
+                    == ("sqlite_autoindex_ingest_jobs_1", "ingest_jobs")
+                    or action in {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE}
+                    and first in job_tables | {"sqlite_master"}
+                    or action == sqlite3.SQLITE_UPDATE
+                    and first == "sqlite_master"
+                    and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                    or action == sqlite3.SQLITE_UPDATE
+                    and (first, second) == ("schema_version", "version")
+                ):
+                    return sqlite3.SQLITE_OK
             # Fixed Dreams predecessor migrations only; candidate catalog matched
             # before this gate. No writes to story/profile payloads outside copy.
             if self.migration_owner == "db.dreams":
