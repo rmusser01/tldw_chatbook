@@ -111,26 +111,26 @@ class PhoneboothsDialingEffect(BaseEffect):
                                 grid[booth_y + i][booth2_x + j] = "☏"
 
         # Convert grid to string with styling
-        lines = []
+        styles = []
         for y, row in enumerate(grid):
-            line = ""
-            for x, char in enumerate(row):
+            row_styles = []
+            for char in row:
                 if char in "●○":
-                    line += f"[bold yellow]{char}[/bold yellow]"
+                    row_styles.append("bold yellow")
                 elif char == "☏":
-                    line += f"[bold red blink]{char}[/bold red blink]"
+                    row_styles.append("bold red blink")
                 elif char == "☎":
-                    line += f"[cyan]{char}[/cyan]"
+                    row_styles.append("cyan")
                 elif y == 1 and char != " ":  # Title
-                    line += f"[bold white]{char}[/bold white]"
+                    row_styles.append("bold white")
                 elif y == 3 and char != " ":  # Subtitle
-                    line += f"[dim cyan]{char}[/dim cyan]"
+                    row_styles.append("dim cyan")
                 elif char in "┌─┐│├┤└┘╔═╗║╚╝":
-                    line += f"[blue]{char}[/blue]"
+                    row_styles.append("blue")
                 elif char == "#":
-                    line += f"[dim white]{char}[/dim white]"
+                    row_styles.append("dim white")
                 else:
-                    line += char
-            lines.append(line)
+                    row_styles.append(None)
+            styles.append(row_styles)
 
-        return "\n".join(lines)
+        return self._grid_to_string(grid, styles)
