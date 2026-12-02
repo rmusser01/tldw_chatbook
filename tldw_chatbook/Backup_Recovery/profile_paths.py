@@ -16,7 +16,16 @@ from tldw_chatbook.Utils.platform_files import os
 
 def lexical_path(value: str | Path) -> Path:
     """Expand home and make absolute without resolving links or probing parents."""
-    return Path(os.path.abspath(os.path.expanduser(str(value))))
+    text = str(value)
+    if (
+        os.name == "posix"
+        and type(text) is str
+        and text.startswith("/")
+        and "/.." not in text
+    ):
+        # Path already folds dots and separators. Parent traversal needs normpath.
+        return Path(text)
+    return Path(os.path.abspath(os.path.expanduser(text)))
 
 
 def default_config_path() -> Path:
