@@ -2277,7 +2277,7 @@
     },
     {
       "call_count": 47,
-      "diagnostic_digest": "ef333258e5ecc5bf8184",
+      "diagnostic_digest": "32af2eab5e4153e52626",
       "owner": "TASK-494",
       "path": "tldw_chatbook/RAG_Search/ingestion_indexing.py",
       "reason": "remaining Chatbook production diagnostic owner"
