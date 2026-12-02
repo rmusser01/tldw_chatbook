@@ -18422,41 +18422,25 @@ class ConsoleChatController:
     ) -> ConsoleSubmitResult:
         """Regenerate a selected assistant message by forking a sibling branch.
 
-        Unlike the pre-Task-6 behavior (streaming a replacement *variant*
-        into the SAME message via ``variant_mode=True`` /
-        ``begin_variant_stream``/``finalize_variant_stream``), this forks a
-        new assistant node alongside ``message_id`` under its own parent
-        (``store.create_sibling``) and streams into that NEW node normally
-        (``variant_mode=False``). The anchor (and any old tail beneath it,
-        for a mid-conversation regenerate) is left untouched and simply
-        drops off the active path -- still reachable via
-        ``store.set_active_leaf``, never deleted.
+        The sibling shares the anchor's parent and streams normally. The anchor
+        and any old tail stay intact and reachable through ``store.set_active_leaf``.
+        The previous variant-stream path replaced text inside the same node.
 
-        All validation/blocking checks (provider readiness, "nothing to
-        regenerate before the first message", a refusing skill) run BEFORE
-        the sibling is created, mirroring the old mutate-only-once-committed
-        discipline: a blocked regenerate must not leave a stray empty node
-        forked into the tree. Because the fork shares the anchor's own
-        parent, ``provider_messages`` computed with
-        ``before_message_id=message_id`` (while ``message_id`` is still on
-        the active path) is identical to computing it against the new
-        sibling's id afterward -- both yield the anchor's ancestor chain --
-        so it is safe to build once, up front.
+        Provider readiness, ancestor availability and skill checks run before
+        the sibling is created. Since both nodes share a parent, building
+        ``provider_messages`` with ``before_message_id=message_id`` yields the
+        same ancestor chain that the new sibling would use.
 
-        On stream FAILURE, the new sibling node itself becomes a ``failed``
-        node and remains stored/retryable via ``retry_message``, while the
-        original branch becomes active again with the transcript-only failure
-        row appended beneath its anchor. The anchor is a completely separate
-        node and was never touched.
+        If the stream fails, keep the failed sibling for ``retry_message`` and
+        reactivate the original branch with a transcript-only failure row.
 
         Args:
             message_id: Identifier of the assistant message to regenerate.
-            queue_authorization: Optional authorization for a queued generation
-                to operate on the message's session when it is not active.
+            queue_authorization: Authority for a queued generation to act on
+                the message's session when that session is not active.
 
         Returns:
-            The submission result describing whether regeneration started and
-            any user-facing rejection reason.
+            Whether regeneration started and the user-facing outcome.
         """
         active_session_id = self.store.active_session_id
         if active_session_id is None and queue_authorization is None:
@@ -19515,66 +19499,35 @@ class ConsoleChatController:
     async def edit_and_resend_message(
         self, message_id: str, new_content: str
     ) -> ConsoleSubmitResult:
-        """Edit a USER message and resend it, forking a NEW sibling branch.
+        """Resend edited user text by forking a sibling branch.
 
-        Sibling counterpart to ``regenerate_message``, but the anchor is a
-        USER message rather than an assistant one, and this creates TWO new
-        nodes instead of one: a USER sibling of ``message_id`` (``store.
-        create_sibling``, parented at the anchor's own parent, carrying the
-        edited text) followed by an empty ASSISTANT node appended under it
-        (``store.append_message``, which always parents at the current
-        active leaf -- the freshly created sibling). The anchor
-        (``message_id``) and any old tail beneath it (its prior assistant
-        reply, and anything after it for a mid-conversation edit) are left
-        untouched and simply drop off the active path -- still reachable via
-        ``store.set_active_leaf``, never deleted.
+        Create a user sibling of ``message_id`` with ``store.create_sibling``,
+        then use ``store.append_message`` to append the new assistant reply
+        under that active leaf. The original user message, reply and later
+        rows stay intact and reachable through ``store.set_active_leaf``.
 
-        All validation/blocking checks (active run, message role/session
-        ownership, non-blank content, provider readiness) AND every payload
-        transform (skill substitution, chat dictionaries, world info) run
-        BEFORE either new node is created, mirroring ``regenerate_message``'s
-        "mutate last" discipline: a blocked or refused edit-and-resend must
-        not leave a stray orphan sibling -- or an un-streamed, un-retryable
-        ``"pending"`` assistant node -- forked into the tree. Unlike
-        ``regenerate_message`` (whose anchor is still on the active path, so
-        its payload can be read straight off the store), the edited text
-        does not exist as a stored node yet, so ``provider_messages`` is
-        built from the anchor's ancestors (``_provider_messages_for_session``
-        with ``before_message_id=message_id``, which excludes the anchor and
-        its subtree) plus a synthesized ``{"role": "user", "content":
-        clean_content}`` dict standing in for the not-yet-created sibling.
-        The transform pipeline operates purely on that ``list[dict]``
-        payload and never needs the real nodes to exist, so a
-        skill-substitution refusal aborts the turn via ``_block`` with
-        nothing to clean up. Only once every transform has succeeded are
-        ``new_user`` (``store.create_sibling``) and the empty ``assistant``
-        node (``store.append_message``) actually created, and the stream is
-        started against them.
+        Check for an active run, the anchor's role and session ownership, its
+        active-path membership, nonblank text and provider readiness before
+        creating either node. Build the request from the anchor's ancestors
+        (``before_message_id=message_id``) and a synthetic row for the edited
+        user text. Skill substitution, chat dictionaries and world info run
+        on that payload before either node exists. A refusal therefore
+        creates neither an orphan sibling nor a pending assistant row.
 
-        On stream FAILURE, the new assistant node becomes a ``failed`` node
-        on the active path (retryable via ``retry_message``), rather than
-        restoring the anchor's prior reply in place -- this is the intended
-        node-model behavior, not a regression: the anchor is a completely
-        separate node and was never touched.
+        After the transforms succeed, create the user and assistant nodes
+        and start streaming. A failed stream leaves its new assistant node
+        on the active path for ``retry_message``.
 
         Args:
-            message_id: Native id of the USER message being edited (the
-                anchor whose ancestor chain -- read with
-                ``before_message_id=message_id``, which excludes the anchor
-                and its own subtree -- becomes the base for the new branch).
-            new_content: The edited text to resend as the new sibling USER
-                message.
+            message_id: Native ID of the original user message, whose
+                ancestor chain becomes the base of the new branch.
+            new_content: The edited text for the new user sibling.
 
         Returns:
-            A ``ConsoleSubmitResult``. ``accepted`` is ``True`` once the new
-            USER/ASSISTANT sibling pair has been created and streaming has
-            started (whether the stream itself later completes or fails);
-            ``False`` if any pre-mutation block gate (active run, message
-            role, session ownership, off-active-path anchor, blank content,
-            provider readiness, skill refusal) rejected the resend before
-            either new node was created. ``visible_copy`` carries the
-            block/refusal copy shown to the user when ``accepted`` is
-            ``False`` (and the streamed/failure copy otherwise).
+            ``ConsoleSubmitResult`` is accepted once the new branch starts
+            streaming, even if the stream later fails. A refusal before
+            either node is created returns ``accepted=False`` with the
+            user-facing reason in ``visible_copy``.
         """
         active_rejection = self._active_run_rejection()
         if active_rejection is not None:

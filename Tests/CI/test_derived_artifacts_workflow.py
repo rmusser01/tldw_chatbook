@@ -388,6 +388,8 @@ def test_pr_3345_redistributes_the_two_expensive_whole_files(capsys):
         "Tests/UI/test_console_prompt_queue.py": 20,
         "Tests/UI/test_settings_session_summary_save.py": 25,
         "Tests/UI/test_library_ingest_tilde_path_and_enter_waits.py": 25,
+        "Tests/UI/test_settings_save_selected_not_cancelled.py": 27,
+        "Tests/UI/test_console_send_draft_snapshot.py": 19,
     }
     assert integration == ordinary | relocated
 

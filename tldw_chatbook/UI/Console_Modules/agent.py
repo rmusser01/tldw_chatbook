@@ -2799,15 +2799,18 @@ class ConsoleAgentController:
             # list is about to shrink and move the section up. Attempts made
             # while paints are held (wide windows spent 15 of 20 that way)
             # do not count, up to `FLEET_REVEAL_PAINT_HOLD_CAP_SECONDS`.
-            if (not section.region or body.layout_settling()) and attempts > 1:
+            if attempts > 1:
                 if _paints_held(section.app) and time.monotonic() < hold_cap:
-                    # Re-check on a short timer: under a hold, `Screen._on_idle`
-                    # runs after-refresh callbacks at once, so `call_after_refresh`
-                    # spun the loop (2,549 runs in a 0.5 s hold).
-                    section.set_timer(0.02, partial(run, attempts))
-                else:
+                    # While paints are held, even an existing region can
+                    # predate the Environment repaint. Pace the wait with a
+                    # timer, then queue behind the paint after release.
+                    section.set_timer(
+                        0.02, lambda: section.call_after_refresh(run, attempts)
+                    )
+                    return
+                if not section.region or body.layout_settling():
                     section.call_after_refresh(run, attempts - 1)
-                return
+                    return
             if not section.region:
                 finish_resize()
                 return  # never laid out (the rail closed again): nothing to show

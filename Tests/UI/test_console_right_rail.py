@@ -2188,10 +2188,15 @@ async def test_fleet_auto_open_scrolls_the_agents_section_into_view(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "land_during_replay", [False, True], ids=["resize", "environment-during-resize"]
+    ("land_during_replay", "hold_layout"),
+    (
+        pytest.param(False, False, id="resize"),
+        pytest.param(True, False, id="environment-during-resize"),
+        pytest.param(True, True, id="environment-during-resize-with-paint-hold"),
+    ),
 )
 async def test_fleet_reveal_rechecks_the_committed_viewport(
-    frozen_reveal_clock, land_during_replay
+    frozen_reveal_clock, land_during_replay, hold_layout
 ):
     """Keep the fleet visible across a committed resize and an overlapping landing."""
     async with make_console_pilot(size=(180, 50)) as pilot:
@@ -2202,6 +2207,14 @@ async def test_fleet_reveal_rechecks_the_committed_viewport(
         resize_task = None
         scrolls = 0
         landing_delivered = False
+        paint_hold = None
+
+        def release_paints():
+            nonlocal paint_hold
+            if paint_hold is not None:
+                paint_hold.cancel()
+                paint_hold = None
+                pilot.app._end_batch()
 
         def resize():
             nonlocal resize_task
@@ -2215,9 +2228,14 @@ async def test_fleet_reveal_rechecks_the_committed_viewport(
                 if land_during_replay and scrolls == 2:
 
                     def complete_with_landing():
-                        nonlocal landing_delivered
+                        nonlocal landing_delivered, paint_hold
                         if not landing_delivered:
                             landing_delivered = True
+                            if hold_layout:
+                                pilot.app._begin_batch()
+                                paint_hold = asyncio.get_running_loop().call_later(
+                                    0.35, release_paints
+                                )
                             _land(screen)
                         on_complete()
 
@@ -2253,6 +2271,7 @@ async def test_fleet_reveal_rechecks_the_committed_viewport(
                 assert _fleet_section_inside_rail_body(screen), _fleet_geometry(screen)
                 assert scrolls == 1 + frozen_reveal_clock.FLEET_REVEAL_REPLAY_LIMIT
         finally:
+            release_paints()
             if resize_task is not None:
                 await resize_task
 

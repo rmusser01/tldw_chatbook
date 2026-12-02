@@ -96,11 +96,16 @@ SERIAL_SHARDS = 17
 #: Console files overloaded UI25/26 in run 46824074033. After that move,
 #: UI12 reached its cap and UI25 finished in 600 s (run 46836971204).
 #: Move the two measured UI12 files to the freed UI25 slot for headroom.
+#: UI11 also reached 20 min at 97% (run 46847022521). Its Settings Save
+#: and draft snapshot files took about 197 s and 219 s, so move them to
+#: UI27 and UI19, which each finished within 712 s on both compared heads.
 _PR_3345_FILE_SHARDS = {
     "Tests/UI/test_console_compaction_hold_cardless_sends.py": 11,
     "Tests/UI/test_console_prompt_queue.py": 19,
     "Tests/UI/test_settings_session_summary_save.py": 24,
     "Tests/UI/test_library_ingest_tilde_path_and_enter_waits.py": 24,
+    "Tests/UI/test_settings_save_selected_not_cancelled.py": 26,
+    "Tests/UI/test_console_send_draft_snapshot.py": 18,
 }
 #: The runs durations may come from: dev's or main's own code, never a pull
 #: request, so a test that hangs or slows on a PR cannot raise its own

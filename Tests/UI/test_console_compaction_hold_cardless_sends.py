@@ -492,6 +492,9 @@ async def test_a_cardless_reply_over_the_ask_trigger_is_refused_before_commit(
                 assert "Run /compact in Console" in str(notice.renderable)
                 assert "Chat settings" in str(notice.renderable)
                 assert reply_box.text == reply
+                buddy.query_one("#buddy-close", Button).press()
+                await pilot.pause()
+                assert host.screen is console
             else:
                 from types import SimpleNamespace
 
