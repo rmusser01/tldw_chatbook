@@ -51,6 +51,9 @@ from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _BUNDLED_STYLESHEET = _REPO_ROOT / "tldw_chatbook/css/tldw_cli_modular.tcss"
 
+# Mounted dictation controls read the configuration admitted at collection.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class _ComposerCSSApp(ConsolidatedCSSApp):
     """Mount the composer with the production stylesheet for visual assertions."""
@@ -632,7 +635,6 @@ async def test_unavailable_microphone_fails_once_with_an_actionable_remedy(monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_a_silent_capture_tells_the_user_and_leaves_the_draft_alone(monkeypatch):
     """Nothing recognized must not smuggle whitespace into the draft.
 
@@ -1015,7 +1017,6 @@ def test_a_stale_speech_resumed_is_dropped_by_the_session_adapter():
     assert events == []
 
 
-@pytest.mark.bootstrap_profile
 def test_streaming_session_delegates_one_shot_retry_state(monkeypatch):
     calls: list[str] = []
 
@@ -1045,7 +1046,6 @@ def test_streaming_session_delegates_one_shot_retry_state(monkeypatch):
     assert calls == ["retry", "clear"]
 
 
-@pytest.mark.bootstrap_profile
 def test_streaming_retry_merges_prefix_and_classifies_each_logical_segment(monkeypatch):
     events: list = []
 
@@ -1079,7 +1079,6 @@ def test_streaming_retry_merges_prefix_and_classifies_each_logical_segment(monke
     assert session.retry_available is False
 
 
-@pytest.mark.bootstrap_profile
 def test_streaming_retry_events_keep_the_generation_that_started_the_replay(
     monkeypatch,
 ):
@@ -1123,7 +1122,6 @@ def test_streaming_retry_events_keep_the_generation_that_started_the_replay(
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_mounted_retry_keeps_prefix_and_routes_retried_stop_command(
     monkeypatch,
 ):
@@ -2287,7 +2285,6 @@ async def test_inline_new_paragraph_command_appends_a_break_and_counts_as_consum
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_inline_only_capture_returns_empty_and_does_not_raise(monkeypatch):
     """A capture of nothing but "Console, new paragraph." must not error.
 
