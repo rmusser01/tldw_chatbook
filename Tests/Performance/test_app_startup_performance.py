@@ -79,6 +79,42 @@ def _run_isolated_python(
     )
 
 
+def test_response_rule_draft_schema_loads_only_for_learning(tmp_path: Path) -> None:
+    """An ordinary rule runtime needs no helper draft schema until a draft arrives."""
+    result = _run_isolated_python(
+        tmp_path,
+        """
+        import asyncio
+        import json
+
+        from pydantic import BaseModel
+        from tldw_chatbook.Chat.response_rules.runtime import ResponseRuleRuntime
+
+        def draft_schemas():
+            fields = {"candidate", "synthetic_violation", "synthetic_correction", "synthetic_acceptable"}
+            return [
+                cls.__name__ for cls in BaseModel.__subclasses__()
+                if cls.__module__.startswith("tldw_chatbook.Chat.response_rules.")
+                and set(cls.model_fields) == fields
+            ]
+
+        at_start = draft_schemas()
+        from Tests.Chat.test_response_rules_builder import learn
+        learned, _, _ = asyncio.run(learn())
+        print(json.dumps([at_start, draft_schemas(), learned.reason]))
+        """,
+        extra_env={"PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    at_start, after_learning, reason = json.loads(
+        result.stdout.strip().splitlines()[-1]
+    )
+    assert at_start == []
+    assert len(after_learning) == 1
+    assert reason == "tested"
+
+
 def test_optional_deps_import_does_not_eagerly_check_embeddings(tmp_path: Path) -> None:
     """Importing optional_deps should not import heavyweight embeddings packages."""
 
