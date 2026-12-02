@@ -61,6 +61,8 @@ Separately from lasting sync, `FileNotesService` provides session-scoped editing
 
 Note templates (`Config_Files/create_custom_template.py`, stored in the user config dir) support `{date}`/`{time}`/`{datetime}` placeholders and feed the Library Notes UI.
 
+Restoring a File Note from a deletion or retained revision stages its exact bytes in a private directory on the destination filesystem. Restore flushes those bytes and publishes the completed file only if the destination remains absent. An interrupted write leaves the recovery copy available on the next scan. After publication, a rescan can rebuild the replica from the complete file.
+
 ## Failure behaviors
 
 | Case | Behavior |

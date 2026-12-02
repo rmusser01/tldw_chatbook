@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import os
 import sqlite3
 import stat
+import subprocess
 import sys
+import textwrap
 import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -37,6 +40,109 @@ from tldw_chatbook.Notes.file_notes_service import (  # noqa: E402
 
 def _digest(raw_bytes: bytes) -> str:
     return hashlib.sha256(raw_bytes).hexdigest()
+
+
+@pytest.mark.parametrize("supports_links", (True, False))
+def test_restore_does_not_replace_a_destination_created_during_staging(
+    tmp_path: Path, replica: FileNotesReplica, monkeypatch, supports_links: bool
+) -> None:
+    if not supports_links and sys.platform not in {"darwin", "linux"}:
+        pytest.skip("POSIX exclusive-rename fallback")
+    note = tmp_path / "draft.md"
+    note.write_bytes(b"recovery bytes")
+    service = FileNotesService(tmp_path, replica)
+    service.scan()
+    note.unlink()
+    service.reconcile()
+    flush_file = service_module.flush_file
+
+    def write_competing_note(fd: int) -> None:
+        flush_file(fd)
+        note.write_bytes(b"external edit")
+
+    monkeypatch.setattr(service_module, "flush_file", write_competing_note)
+    if not supports_links:
+
+        def no_hard_links(*args, **kwargs):
+            raise OSError(errno.ENOTSUP, "filesystem has no hard links")
+
+        monkeypatch.setattr(service_module.os, "link", no_hard_links)
+    assert service.restore_file(note.name).status == "exists"
+    assert note.read_bytes() == b"external edit"
+    assert replica.get_restore_bytes(service.root_key, note.name) == b"recovery bytes"
+
+
+@pytest.mark.parametrize("source", ("tombstone", "revision"))
+@pytest.mark.parametrize("phase", ("writing", "published"))
+def test_interrupted_restore_survives_reopen_and_rescan(tmp_path, source, phase):
+    root = tmp_path / "notes"
+    root.mkdir()
+    original = root / "meeting.md"
+    raw = b"\xef\xbb\xbf---\r\ntitle: Meeting\r\n---\r\noriginal\r\n"
+    original.write_bytes(raw)
+    original_mode = stat.S_IMODE(original.stat().st_mode)
+    db_path = tmp_path / "replica.sqlite"
+    replica = FileNotesReplica(db_path)
+    service = FileNotesService(root, replica)
+    assert service.reconcile().status == "ok"
+    if source == "tombstone":
+        original.unlink()
+        assert service.reconcile().deleted == (original.name,)
+    else:
+        assert service.delete_file(original.name, expected_hash=_digest(raw)).succeeded
+    replica.close()
+
+    child = textwrap.dedent(
+        """
+        import os, sys
+        from pathlib import Path
+        from tldw_chatbook.Notes.file_notes_replica import FileNotesReplica
+        from tldw_chatbook.Notes.file_notes_service import FileNotesService
+
+        root, database, source, phase = sys.argv[1:]
+        service = FileNotesService(Path(root), FileNotesReplica(Path(database)))
+        fdopen = os.fdopen
+        def interrupt_write(fd, mode, *args, **kwargs):
+            if mode == "wb":
+                os.write(fd, b"interrupted")
+                os._exit(73)
+            return fdopen(fd, mode, *args, **kwargs)
+        if phase == "writing":
+            os.fdopen = interrupt_write
+        else:
+            service._finish_published_file = lambda *args, **kwargs: os._exit(73)
+        if source == "tombstone":
+            service.restore_file("meeting.md")
+        else:
+            service.restore_revision("meeting.md", "copy.md", kind="delete", session_key=None)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", child, str(root), str(db_path), source, phase],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 73, result.stderr
+    destination = original if source == "tombstone" else root / "copy.md"
+    replica = FileNotesReplica(db_path)
+    try:
+        service = FileNotesService(root, replica)
+        assert service.scan().status == "ok"
+        if phase == "writing":
+            assert not destination.exists()
+            if source == "tombstone":
+                assert replica.get_restore_bytes(service.root_key, original.name) == raw
+                assert service.restore_file(destination.name).succeeded
+            else:
+                assert service.restore_revision(
+                    original.name, destination.name, kind="delete", session_key=None
+                ).succeeded
+        assert destination.read_bytes() == raw
+        assert stat.S_IMODE(destination.stat().st_mode) == original_mode
+        assert replica.get_bytes(service.root_key, destination.name) == raw
+    finally:
+        replica.close()
 
 
 @pytest.fixture
@@ -116,7 +222,7 @@ def test_injected_owner_records_only_after_disk_success(
         target.write_text("before", encoding="utf-8")
 
     owner, binding, service = _session_service(root, replica)
-    if operation in {"create", "restore"}:
+    if operation == "create":
         real_open = service_module.os.open
 
         def fail_open(
@@ -129,10 +235,14 @@ def test_injected_owner_records_only_after_disk_success(
             return real_open(path, *args, **kwargs)
 
         monkeypatch.setattr(service_module.os, "open", fail_open)
-        if operation == "create":
-            result = service.create_file("note.md", "replacement")
-        else:
-            result = service.restore_file("note.md")
+        result = service.create_file("note.md", "replacement")
+    elif operation == "restore":
+
+        def fail_publication(staged: Path, destination: Path) -> None:
+            raise PermissionError("forced disk failure")
+
+        monkeypatch.setattr(service_module, "_publish_restored_note", fail_publication)
+        result = service.restore_file("note.md")
     elif operation == "modify":
         opened = service.open_file("note.md")
         real_replace = service_module.os.replace

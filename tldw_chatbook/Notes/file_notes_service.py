@@ -29,6 +29,7 @@ from tldw_chatbook.Notes.file_notes_session_owner import (
     SessionBinding,
     SessionChange,
 )
+from tldw_chatbook.Utils.atomic_file_ops import HARD_LINK_UNSUPPORTED_ERRNOS
 from tldw_chatbook.Utils.file_durability import (
     flush_file,
     fsync_parent_directory,
@@ -1195,44 +1196,7 @@ class FileNotesService:
         if raw_bytes is None:
             return _result("missing", relative_path, "No tombstone exists")
 
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-        flags |= getattr(os, "O_NOFOLLOW", 0)
-        try:
-            descriptor = os.open(path, flags, 0o666)
-        except FileExistsError:
-            return _result(
-                "exists",
-                relative_path,
-                "Destination already exists; restore never replaces a file",
-            )
-        except FileNotFoundError:
-            return _result(
-                "missing",
-                relative_path,
-                "Parent directory is missing; restore only writes absent paths",
-            )
-        except OSError as error:
-            if error.errno in {errno.ELOOP, errno.ENOTDIR}:
-                return _result("unsafe", relative_path, str(error))
-            return _result("error", relative_path, str(error))
-        try:
-            with os.fdopen(descriptor, "wb") as destination:
-                destination.write(raw_bytes)
-        except OSError as error:
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
-            return _result("error", relative_path, str(error))
-
-        content_hash = _digest(raw_bytes)
-        return self._finish_published_file(
-            "restored",
-            relative_path,
-            path,
-            raw_bytes,
-            content_hash=content_hash,
-        )
+        return self._restore_bytes(relative_path, path, raw_bytes)
 
     def _load_revision(
         self,
@@ -1588,43 +1552,56 @@ class FileNotesService:
         except ValueError as error:
             return _result("unsafe", destination_path, str(error))
 
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-        flags |= getattr(os, "O_NOFOLLOW", 0)
+        return self._restore_bytes(destination_path, path, raw_bytes)
+
+    def _restore_bytes(
+        self, relative_path: str, path: Path, raw_bytes: bytes
+    ) -> OperationResult:
+        # A public restore target must never expose an empty placeholder. A
+        # private staging directory also preserves the normal new-file mode
+        # (0666 filtered by the current umask) without widening temp access.
+        warning = None
         try:
-            descriptor = os.open(path, flags, 0o666)
+            with tempfile.TemporaryDirectory(
+                prefix=".tldw-restore-", dir=path.parent, ignore_cleanup_errors=True
+            ) as staging_dir:
+                staged = Path(staging_dir) / "content.tmp"
+                descriptor = os.open(
+                    staged,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
+                    0o666,
+                )
+                with os.fdopen(descriptor, "wb") as output:
+                    output.write(raw_bytes)
+                    output.flush()
+                    flush_file(output.fileno())
+                _publish_restored_note(staged, path)
         except FileExistsError:
             return _result(
                 "exists",
-                destination_path,
+                relative_path,
                 "Destination already exists; restore never replaces a file",
             )
         except FileNotFoundError:
-            return _result(
-                "missing",
-                destination_path,
-                "Parent directory is missing",
-            )
+            return _result("missing", relative_path, "Parent directory is missing")
         except OSError as error:
             if error.errno in {errno.ELOOP, errno.ENOTDIR}:
-                return _result("unsafe", destination_path, str(error))
-            return _result("error", destination_path, str(error))
-        try:
-            with os.fdopen(descriptor, "wb") as destination:
-                destination.write(raw_bytes)
-        except OSError as error:
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
-            return _result("error", destination_path, str(error))
+                return _result("unsafe", relative_path, str(error))
+            return _result("error", relative_path, str(error))
 
-        content_hash = _digest(raw_bytes)
+        try:
+            fsync_parent_directory(path.parent)
+        except OSError as error:
+            # The bytes are already visible. Keep session/replica bookkeeping
+            # and report the directory durability uncertainty separately.
+            warning = f"Restored, but the folder entry is not fsync-confirmed: {error}"
         return self._finish_published_file(
             "restored",
-            destination_path,
+            relative_path,
             path,
             raw_bytes,
-            content_hash=content_hash,
+            content_hash=_digest(raw_bytes),
+            warning=warning,
         )
 
     @_serialized
@@ -2488,6 +2465,36 @@ def _serialize_body(opened: OpenedFileNote, body: str) -> bytes:
     if opened.newline == "\r\n":
         normalized = normalized.replace("\n", "\r\n")
     return opened.preserved_prefix + normalized.encode("utf-8")
+
+
+def _publish_restored_note(staged: Path, destination: Path) -> None:
+    """Publish complete staged bytes without claiming or replacing a destination."""
+    if os.name == "nt":
+        # Windows rename refuses an existing destination, including on FAT.
+        os.rename(staged, destination)
+        return
+    try:
+        os.link(staged, destination, follow_symlinks=False)
+    except OSError as error:
+        if (
+            not isinstance(error, PermissionError)
+            and error.errno not in HARD_LINK_UNSUPPORTED_ERRNOS
+        ):
+            raise
+        # Some mounted filesystems support an exclusive rename but no hard
+        # links. Never fall back to creating a visible empty destination.
+        from tldw_chatbook.Backup_Recovery.native_platform import rename_noreplace
+
+        parent_fd = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            relative_source = str(staged.relative_to(destination.parent))
+            rename_noreplace(parent_fd, relative_source, parent_fd, destination.name)
+        except AttributeError as unavailable:
+            raise OSError(
+                errno.ENOTSUP, "Exclusive restore publication unavailable"
+            ) from unavailable
+        finally:
+            os.close(parent_fd)
 
 
 def _read_regular_file(path: Path) -> tuple[bytes, os.stat_result]:
