@@ -4361,3 +4361,12 @@ Tests/UI/test_library_media_reader_no_change_sync_t22208.py::test_image_item_tra
 # row on LibraryScreen (red on dev for four unclassified rows while no lane ran
 # it). Source reads only, under 1 s.
 Tests/UI/test_library_phase_c_region_ownership.py::test_the_census_covers_every_media_row_on_the_screen_exactly_once
+# TASK-33621.190 verifies Buddy model preparation, painted Cancel ownership,
+# microphone release before retry, and safe retained-model notices.
+Tests/UI/test_buddy_conversation_modal.py::test_buddy_cancels_model_preparation_and_ignores_late_notice
+Tests/UI/test_buddy_conversation_modal.py::test_painted_buddy_cancel_retires_capture_after_startup
+Tests/UI/test_buddy_conversation_modal.py::test_buddy_dictation_retry_waits_for_local_microphone_release
+Tests/UI/test_buddy_conversation_modal.py::test_buddy_dictation_retry_explains_retained_model
+Tests/UI/test_buddy_conversation_modal.py::test_buddy_dictation_start_keeps_other_errors_private
+# TASK-33621.190 review: Cancel during first construction shares one controller.
+Tests/UI/test_console_dictation_firstrun.py::test_cancel_during_first_controller_construction_prevents_capture

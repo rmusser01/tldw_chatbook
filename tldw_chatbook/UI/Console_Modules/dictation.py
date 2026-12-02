@@ -464,20 +464,19 @@ class ConsoleStreamingDictationSession:
     @property
     def _controller(self) -> Any:
         """The voice controller, constructed on first use (TASK-22504)."""
-        controller = self._controller_impl
-        if controller is None:
-            controller = self._controller_impl = (
-                _load_console_voice_input().ConsoleVoiceInputController(
-                    emit=self._handle_event,
-                    spawn=lambda thunk: thunk(),
-                    # Not `service_factory` directly: the controller builds
-                    # the service deep inside `start()`, long after the
-                    # caller handed us its buffer-limit callback, so the
-                    # bound has to be attached here.
-                    service_factory=self._build_service,
+        # Start and discard must share the controller's abandonment latch.
+        with self._lock:
+            if self._controller_impl is None:
+                self._controller_impl = (
+                    _load_console_voice_input().ConsoleVoiceInputController(
+                        emit=self._handle_event,
+                        spawn=lambda thunk: thunk(),
+                        # The service is built inside start(), after the
+                        # session receives its buffer-limit callback.
+                        service_factory=self._build_service,
+                    )
                 )
-            )
-        return controller
+            return self._controller_impl
 
     def _build_service(self, **kwargs: Any) -> Any:
         """Build the dictation service with this session's PCM bound attached.
@@ -2267,11 +2266,11 @@ class ConsoleDictationController:
             )
         if not announce:
             return
-        message = "Dictation cancelled."
-        if preparing:
-            message += (
-                " Model preparation may continue in the background. Quit to stop it."
-            )
+        message = (
+            console_voice_input.WARMUP_CANCELLED_MESSAGE
+            if preparing
+            else "Dictation cancelled."
+        )
         self.app_instance.notify(message, severity="information", markup=False)
         if session is None:
             # Nothing to release, so nothing to wait for.

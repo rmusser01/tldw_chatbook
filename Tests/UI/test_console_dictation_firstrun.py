@@ -206,6 +206,83 @@ def _forget_warmed_models():
     voice_module.reset_model_warmup_state()
 
 
+def test_cancel_during_first_controller_construction_prevents_capture(monkeypatch):
+    _patch_availability(monkeypatch)
+    monkeypatch.setattr(voice_module, "warm_before_capture_enabled", lambda: False)
+    service = _WarmableDictationService()
+    session = _session(service)
+    session_lock = session._lock
+    controller_type = voice_module.ConsoleVoiceInputController
+    original_init, original_start = controller_type.__init__, controller_type.start
+    constructing = threading.Event()
+    release_constructor = threading.Event()
+    cancel_reached_controller = threading.Event()
+    cancel_returned = threading.Event()
+    controllers = []
+    start_failures = []
+
+    class ObservedLock:
+        def __enter__(self):
+            if threading.current_thread() is canceller:
+                cancel_reached_controller.set()
+            return session_lock.__enter__()
+
+        def __exit__(self, *args):
+            return session_lock.__exit__(*args)
+
+    def construct(controller, **kwargs):
+        original_init(controller, **kwargs)
+        controllers.append(controller)
+        if len(controllers) == 1:
+            constructing.set()
+            assert release_constructor.wait(5)
+        else:
+            # Before the fix Cancel could enter a second constructor directly.
+            cancel_reached_controller.set()
+
+    def start_after_cancel(controller, **kwargs):
+        assert cancel_returned.wait(5)
+        return original_start(controller, **kwargs)
+
+    def start():
+        try:
+            session.start()
+        except RuntimeError as error:
+            start_failures.append(str(error))
+
+    def cancel():
+        session.discard()
+        cancel_returned.set()
+
+    starter = threading.Thread(target=start, daemon=True)
+    canceller = threading.Thread(target=cancel, daemon=True)
+    monkeypatch.setattr(session, "_lock", ObservedLock())
+    monkeypatch.setattr(controller_type, "__init__", construct)
+    monkeypatch.setattr(controller_type, "start", start_after_cancel)
+
+    starter.start()
+    try:
+        assert constructing.wait(5)
+        canceller.start()
+        assert cancel_reached_controller.wait(5)
+        release_constructor.set()
+        assert cancel_returned.wait(5)
+        starter.join(5)
+        assert not starter.is_alive()
+        assert "start_dictation" not in service.calls
+        assert len(controllers) == 1
+        assert start_failures == ["Microphone dictation could not be started."]
+    finally:
+        release_constructor.set()
+        cancel_returned.set()
+        starter.join(5)
+        if canceller.ident is not None:
+            canceller.join(5)
+        if not starter.is_alive() and not canceller.is_alive():
+            for controller in controllers:
+                controller.abandon()
+
+
 # --------------------------------------------------------------------------
 # Fix 2: three empty-transcript causes, three different sentences
 # --------------------------------------------------------------------------
