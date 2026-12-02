@@ -15,6 +15,7 @@ RSS = """<rss><channel><item><title>Local story</title><link>https://example.tes
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("failure", [False, True])
 async def test_registered_enrichment_preserves_dated_external_story(
     monkeypatch, failure
