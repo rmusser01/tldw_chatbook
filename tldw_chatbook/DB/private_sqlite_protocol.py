@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import struct
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from typing import BinaryIO
 
@@ -352,7 +353,7 @@ def _reject_constant(_value: str) -> None:
     raise ProtocolError()
 
 
-def _check_nesting(body: bytes) -> None:
+def _check_nesting(body: bytes | bytearray) -> None:
     depth = 0
     quoted = escaped = False
     for byte in body:
@@ -387,15 +388,15 @@ def encode_frame(payload: dict[str, object]) -> bytes:
         raise ProtocolError() from None
 
 
-def decode_frame(frame: bytes) -> dict[str, object]:
-    """Decode exactly one frame, refusing trailing data and ambiguous JSON."""
+def _body_length(header: bytes | bytearray) -> int:
+    length = struct.unpack("!I", header)[0]
+    if not 0 < length <= MAX_BODY_BYTES:
+        raise ProtocolError()
+    return length
+
+
+def _decode_body(body: bytes | bytearray) -> dict[str, object]:
     try:
-        if type(frame) is not bytes or len(frame) < 4:
-            raise ProtocolError()
-        length = struct.unpack("!I", frame[:4])[0]
-        if not 0 < length <= MAX_BODY_BYTES or len(frame) != length + 4:
-            raise ProtocolError()
-        body = frame[4:]
         _check_nesting(body)
         return validate_payload(
             json.loads(
@@ -408,26 +409,44 @@ def decode_frame(frame: bytes) -> dict[str, object]:
         raise ProtocolError() from None
 
 
-def read_frame(stream: BinaryIO) -> dict[str, object] | None:
-    """Read a bounded frame; check its length before reading/allocating the body.
-
-    The caller owns pipe deadlines. None denotes clean EOF between frames only.
-    """
-    header = bytearray()
-    while len(header) < 4:
-        part = stream.read(4 - len(header))
-        if not part:
-            if not header:
-                return None
-            raise ProtocolError()
-        header.extend(part)
-    length = struct.unpack("!I", header)[0]
-    if not 0 < length <= MAX_BODY_BYTES:
+def decode_frame(frame: bytes) -> dict[str, object]:
+    """Decode exactly one frame, refusing trailing data and ambiguous JSON."""
+    if type(frame) is not bytes or len(frame) < 4:
         raise ProtocolError()
-    body = bytearray()
-    while len(body) < length:
-        part = stream.read(length - len(body))
+    if len(frame) != 4 + _body_length(frame[:4]):
+        raise ProtocolError()
+    return _decode_body(frame[4:])
+
+
+def _read_part(read: Callable[[int], bytes], size: int) -> bytes | bytearray:
+    """Return a complete part or an empty value at EOF; refuse a partial part."""
+    data = bytearray()
+    while len(data) < size:
+        remaining = size - len(data)
+        part = read(remaining)
         if not part:
+            if data:
+                raise ProtocolError()
+            return b""
+        if len(part) > remaining:
             raise ProtocolError()
-        body.extend(part)
-    return decode_frame(bytes(header + body))
+        if type(part) is bytes and len(part) == size:
+            return part
+        data.extend(part)
+    return data
+
+
+def read_frame_from(read: Callable[[int], bytes]) -> dict[str, object] | None:
+    """Read one bounded frame. The caller controls each read's deadline."""
+    header = _read_part(read, 4)
+    if not header:
+        return None
+    body = _read_part(read, _body_length(header))
+    if not body:
+        raise ProtocolError()
+    return _decode_body(body)
+
+
+def read_frame(stream: BinaryIO) -> dict[str, object] | None:
+    """Read one stream frame; None denotes clean EOF between frames only."""
+    return read_frame_from(stream.read)

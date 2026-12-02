@@ -20,7 +20,7 @@ Note: the "schema v37" figure that circulates in older docs is stale — read `_
 
 ## BaseDB infrastructure
 
-- **Private connections** (`connect_private_sqlite`) harden the SQLite build for user-data files.
+- **Private connections** (`connect_private_sqlite`) harden the SQLite build for user-data files. The POSIX file helper and its parent share the length-prefixed reader in `DB/private_sqlite_protocol.py`. It bounds each payload at 64 KiB before reading it. Each side enforces its own deadline, and the parent retains the child until reaping (ADR-125).
 - **Finite Workspace reads**: registry `get_workspace`, `list_workspaces` and `get_runtime_binding` use `operation_owned_connection` to retire newly acquired exact file-backed handles on their producer thread. The binding read includes Default-binding repair; borrowed handles/transactions and custom/in-memory owners keep their lifetimes. Awaiter cancellation does not retire a running callback (ADR-353).
 - **Quiescence registry**: an exclusive maintenance barrier per canonical file identity. Cursors hold use reservations until result exhaustion; `quiesce_connections()` drains and closes same-file handles so maintenance (vacuum, migration) can run without "database is locked" races.
 - **Semantic-mutation guards**: `register_semantic_mutation_guard` registers SQLite functions plus a trace callback and an authorizer that **denies COMMIT/ROLLBACK escape mid-scope** — fail-closed guards consumed by DB triggers protecting console trace/semantic state.
