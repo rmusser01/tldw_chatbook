@@ -86,6 +86,16 @@ EXTRA["DB/private_sqlite_process.py"].update({"HelperLease.initial_response", "H
 EXTRA["DB/private_sqlite.py"] = {"prepare_in_helper", "_helper_result", "_owned_helper", "verify_expected_named_identity", "_prepare_source_artifacts"}
 EXTRA["DB/private_sqlite_protocol.py"] = {"PrepareResult.from_payload", "FileIdentity.from_payload", "FileIdentity.__post_init__", "FileIdentity.to_payload", "validate_payload", "encode_frame", "read_frame_from", "_check_nesting"}
 
+TRAJECTORY_DECISIONS = {('tldw_chatbook/UI/Console_Modules/library_activity.py', 'ConsoleLibraryActivityController.sync_projection'): (195, 204, 207, 211, 213, 218, 219, 220, 227), ('tldw_chatbook/UI/Console_Modules/library_activity.py', 'ConsoleLibraryActivityController._request_durable_rows'): (269, 270), ('tldw_chatbook/UI/Console_Modules/library_activity.py', 'ConsoleLibraryActivityController._durable_read'): (314, 319, 320, 323), ('tldw_chatbook/UI/Console_Modules/library_activity.py', 'ConsoleLibraryActivityController._read_durable_rows'): (284, 288, 290, 293, 294, 295, 299), ('tldw_chatbook/UI/Console_Modules/library_activity.py', 'ConsoleLibraryOutcomeLines.lines_for'): (479, 482, 491, 494, 496, 498, 499), ('tldw_chatbook/UI/Console_Modules/library_activity.py', 'ConsoleLibraryOutcomeLines._request'): (576, 577), ('tldw_chatbook/UI/Console_Modules/library_activity.py', 'ConsoleLibraryOutcomeLines._read_on_worker'): (597, 601, 606, 610, 611, 614), ('tldw_chatbook/UI/Console_Modules/library_activity.py', 'ConsoleLibraryOutcomeLines._read_inline'): (565, 568, 571), ('tldw_chatbook/UI/Console_Modules/library_activity.py', 'ConsoleLibraryOutcomeLines._land'): (549, 555), ('tldw_chatbook/UI/Console_Modules/view_workers.py', 'owned_display_read'): (55, 57, 58), ('tldw_chatbook/UI/Screens/chat_screen.py', 'ChatScreen._project_native_console_transcript'): (17262, 17265), ('tldw_chatbook/UI/Screens/chat_screen.py', 'ChatScreen._sync_console_control_bar_under_config'): (21028,), ('tldw_chatbook/DB/ChaChaNotes_DB.py', 'CharactersRAGDB.get_trajectory_rows'): (16660,), ('tldw_chatbook/Chat/console_chat_store.py', 'ConsoleChatStore.library_activity_snapshot'): (4952, 4960, 4973, 4994, 4996, 5008, 5010, 5011), ('tldw_chatbook/Chat/library_activity.py', 'project_library_activity'): (585, 587), ('tldw_chatbook/Chat/console_library_preparation.py', 'RetryLibraryRecord._write'): (334,)}
+EXTRA.setdefault('UI/Console_Modules/library_activity.py', set()).update(('ConsoleLibraryActivityController.sync_projection', 'ConsoleLibraryActivityController.sync_transcript', 'ConsoleLibraryActivityController._worker_source', 'ConsoleLibraryActivityController._request_durable_rows', 'ConsoleLibraryActivityController._durable_read', 'ConsoleLibraryActivityController._read_durable_rows', 'ConsoleLibraryOutcomeLines.sync_transcript', 'ConsoleLibraryOutcomeLines.lines_for', 'ConsoleLibraryOutcomeLines._request', 'ConsoleLibraryOutcomeLines._read_on_worker', 'ConsoleLibraryOutcomeLines._read_inline', 'ConsoleLibraryOutcomeLines._land'))
+EXTRA.setdefault('UI/Console_Modules/view_workers.py', set()).update(('owned_display_read',))
+EXTRA.setdefault('UI/Screens/chat_screen.py', set()).update(('ChatScreen._project_native_console_transcript', 'ChatScreen._sync_console_control_bar_under_config'))
+EXTRA.setdefault('DB/ChaChaNotes_DB.py', set()).update(('CharactersRAGDB.get_trajectory_rows',))
+EXTRA.setdefault('Chat/console_chat_store.py', set()).update(('ConsoleChatStore.library_activity_snapshot', 'ConsoleChatStore._bump_library_activity_revision', 'ConsoleChatStore.flush_library_activity'))
+EXTRA.setdefault('Chat/library_activity.py', set()).update(('project_library_activity',))
+EXTRA.setdefault('Chat/library_preparation.py', set()).update(('project_library_preparation', 'LibraryPreparationContribution.write'))
+EXTRA.setdefault('Chat/console_library_preparation.py', set()).update(('RetryLibraryRecord._write',))
+
 from importlib.util import find_spec
 
 TEXTUAL_ROOT = Path(find_spec('textual').origin).parent
@@ -110,6 +120,7 @@ class Observer:
         self.permission_thread = None
         self.tool = next(i for i in (3, 4, 5) if sys.monitoring.get_tool(i) is None)
         self.callbacks = {}
+        self.trajectory_lines = {}
 
     def selected(self, code):
         prefix = str(self.root / "tldw_chatbook") + "/"
@@ -204,9 +215,18 @@ class Observer:
                     mask |= events.CALL | events.C_RETURN | events.C_RAISE
                 if code.co_qualname in HOOK_LINES | UI_LINES or code.co_name in {"prepare_console_tools", "run_preparation_read", "invoke", "refresh_presentation_if_scope_changed", "refresh_if_scope_changed"}:
                     mask |= events.LINE
+                positions = TRAJECTORY_DECISIONS.get((self.code_paths.get(code.co_filename), code.co_qualname))
+                if positions is not None:
+                    # Original full-line subjects always keep their unfiltered stream.
+                    if not mask & events.LINE:
+                        self.trajectory_lines[code] = frozenset(positions)
+                    mask |= events.LINE
                 monitor.set_local_events(self.tool, code, mask)
             self.record(code, "start")
         def line(code, lineno):
+            selected = self.trajectory_lines.get(code)
+            if selected is not None and lineno not in selected:
+                return monitor.DISABLE
             self.record(code, "line", lineno)
         def returned(code, offset, value):
             self.record(code, "return")
@@ -243,5 +263,5 @@ class Observer:
         for event in self.callbacks:
             monitor.register_callback(self.tool, event, None)
         monitor.free_tool_id(self.tool)
-        self.output.write_text(json.dumps({"rows": self.rows, "overflow": self.overflow, "tool_id": self.tool, "observer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "scope": "Focused hook-config phase diagnostic, metadata only: original _posture/_content and stdlib Path.resolve/realpath boundaries, no callback replacement, no payload/arguments/locals; post-save-only original function/import spans, global exception events disabled; spans include scheduling; no arguments/locals/content or native paint; timing baseline excludes this observer; LINE enabled only for prepare_console_tools, finite preparation-read submit/invoke functions, and the two selected Character display/freshness dispatch functions; narrow native helper/storage/fingerprint boundaries; helper starts include five optional scalar tracked code positions, never raw frames, source values or paths from frame locals; hot descriptor/file/cursor/check selections omitted; 32768 event ceiling"}, indent=2) + "\n")
+        self.output.write_text(json.dumps({"rows": self.rows, "overflow": self.overflow, "tool_id": self.tool, "observer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "scope": "Focused hook-config phase diagnostic, metadata only: original _posture/_content and stdlib Path.resolve/realpath boundaries, no callback replacement, no payload/arguments/locals; post-save-only original function/import spans, global exception events disabled; spans include scheduling; no arguments/locals/content or native paint; timing baseline excludes this observer; LINE enabled only for prepare_console_tools, finite preparation-read submit/invoke functions, and the two selected Character display/freshness dispatch functions; narrow native helper/storage/fingerprint boundaries; helper starts include five optional scalar tracked code positions, never raw frames, source values or paths from frame locals; fixed source positions for trajectory read requests, consumers and native query; hot descriptor/file/cursor/check selections omitted; 32768 event ceiling"}, indent=2) + "\n")
         assert not self.overflow, "profile overflow; do not qualify truncated data"
