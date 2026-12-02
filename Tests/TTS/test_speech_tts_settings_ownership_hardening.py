@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import tomllib
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
@@ -77,13 +76,10 @@ def _read_config(path: Path) -> dict[str, object]:
 
 
 def _studio_store(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     values: Mapping[str, object],
 ) -> tuple[StudioTTSPreferenceStore, Path]:
-    path = tmp_path / "config.toml"
+    path = get_cli_config_path()
     _write_config(path, values)
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(path))
     return StudioTTSPreferenceStore(), path
 
 
@@ -131,10 +127,8 @@ async def _no_catalog(_provider_id: str) -> TTSProviderCatalog:
 
 
 @pytest.mark.asyncio
-async def test_studio_save_reset_and_preview_preserve_other_owners(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@private_profile_test
+async def test_studio_save_reset_and_preview_preserve_other_owners(request, monkeypatch: pytest.MonkeyPatch) -> None:
     character_owner = {
         "assignment": "character-42/profile-7",
         "profile_revision": 3,
@@ -149,8 +143,6 @@ async def test_studio_save_reset_and_preview_preserve_other_owners(
         "default_speed": 1.0,
     }
     store, config_path = _studio_store(
-        tmp_path,
-        monkeypatch,
         {
             "app_tts": global_owner,
             "character_tts": character_owner,
@@ -241,10 +233,9 @@ async def test_studio_save_reset_and_preview_preserve_other_owners(
     assert _read_config(config_path)["character_tts"] == character_owner
 
 
-def test_migration_and_disabled_studio_reader_are_additive_and_idempotent(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.mark.asyncio
+@private_profile_test
+async def test_migration_and_disabled_studio_reader_are_additive_and_idempotent(request, monkeypatch: pytest.MonkeyPatch) -> None:
     raw = {
         "app_tts": {
             "default_provider": "alltalk",
@@ -263,7 +254,7 @@ def test_migration_and_disabled_studio_reader_are_additive_and_idempotent(
         "character_tts": {"assignment": "must-survive"},
     }
     older_reader_before = TTSPreferencesSnapshot.from_settings(raw)
-    store, config_path = _studio_store(tmp_path, monkeypatch, raw)
+    store, config_path = _studio_store(raw)
     real_write = config_module.atomic_private_write_text
     writes = 0
 
@@ -294,13 +285,11 @@ def test_migration_and_disabled_studio_reader_are_additive_and_idempotent(
     assert migrated["character_tts"] == raw["character_tts"]
 
     before_disabled_read = config_path.read_bytes()
-    disabled_studio_effective = asyncio.run(
-        TTSEffectiveSettingsResolver().resolve_non_studio(
-            global_preferences=older_reader_after,
-            global_preferences_revision=0,
-            provider_revision_reader=lambda _provider_id: 0,
-            catalog_reader=_no_catalog,
-        )
+    disabled_studio_effective = await TTSEffectiveSettingsResolver().resolve_non_studio(
+        global_preferences=older_reader_after,
+        global_preferences_revision=0,
+        provider_revision_reader=lambda _provider_id: 0,
+        catalog_reader=_no_catalog,
     )
     assert disabled_studio_effective.provider_id == older_reader_before.provider_id
     assert disabled_studio_effective.voice_id == older_reader_before.voice_id
@@ -325,8 +314,6 @@ async def test_privacy_sentinels_do_not_cross_owned_output_boundaries(
     }
     monkeypatch.setenv("ELEVENLABS_API_KEY", sentinels["environment"])
     store, config_path = _studio_store(
-        get_cli_config_path().parent,
-        monkeypatch,
         {
             "app_tts": {
                 "default_provider": "alltalk",

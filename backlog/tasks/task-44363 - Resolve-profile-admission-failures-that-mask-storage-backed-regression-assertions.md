@@ -16,7 +16,7 @@ references:
 - tldw_chatbook/LLM_Management/snapshot_settings.py
 assignee:
 - '@codex'
-updated_date: 2026-12-02 20:03
+updated_date: 2026-12-02 21:57
 ---
 
 ## Description
@@ -55,6 +55,7 @@ Reason: Preserve the existing production recovery boundary and isolate test owne
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 All nine originally failing nodes now select their private profile before imports and exercise their real storage assertions. The unchanged fallback reads, Kokoro rollback, privacy, projection and legacy-data checks pass; the snapshot count 37 was also read from persisted TOML. Both original refusal classes remain enforced by the unmodified recovery code. Eighteen checks passed including the native-contention and late retarget controls.
+The affected-contract workflow selects whole modules. Updated their remaining Meeting, Evals, snapshot preference, Persona Buddy, Kokoro and Speech settings cases to use admitted configuration and real isolated storage. The manager comparison starts each chosen profile in its own process. Existing rollback, validation and privacy assertions run against their original owners. All seven selected files passed together, 187 tests.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

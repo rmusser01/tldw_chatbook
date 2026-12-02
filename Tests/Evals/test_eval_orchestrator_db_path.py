@@ -15,6 +15,7 @@ one ``default_user/evals.db``. The fix resolves the path through
 in the app uses.
 """
 
+import json
 from pathlib import Path
 
 import pytest
@@ -28,9 +29,7 @@ from tldw_chatbook.Evals.eval_orchestrator import EvaluationOrchestrator
 
 @pytest.fixture(autouse=True)
 def _clear_settings_cache():
-    """Force load_settings()/get_cli_setting() to re-read the (monkeypatched)
-    active config in every test here, instead of serving a stale cross-test
-    cache (see Tests/test_user_data_dir_isolation.py for the same pattern)."""
+    """Keep cached settings from outliving a private profile's configuration."""
     _reset_config_caches()
     yield
     _reset_config_caches()
@@ -43,47 +42,32 @@ def _reset_config_caches():
     config_module._CONFIG_CACHE_SOURCE = None
 
 
-def _isolate_profile(
-    monkeypatch,
-    tmp_path,
-    profile_name: str,
-    *,
-    home_dir: Path,
-    data_dir: Path | None = None,
-) -> None:
-    """Point HOME at a scratch dir and configure the given profile name.
-
-    No ``[paths] data_dir`` is set unless ``data_dir`` is given, so
-    ``get_user_data_dir()`` normally exercises the real default-fallback
-    branch (``HOME/.local/share/tldw_cli``).
-    """
-    monkeypatch.setenv("HOME", str(home_dir))
-    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
-
-    data_dir_line = f'data_dir = "{data_dir}"\n' if data_dir is not None else ""
-    scratch_config = tmp_path / f"config_{profile_name}.toml"
-    scratch_config.write_text(
+def _configure_profile(profile_name: str, *, data_dir: Path | None = None) -> None:
+    """Select a named data directory in this process's admitted config file."""
+    data_dir_line = f"data_dir = {json.dumps(str(data_dir))}\n" if data_dir else ""
+    get_cli_config_path().write_text(
         f'[general]\nusers_name = "{profile_name}"\n\n[paths]\n{data_dir_line}',
         encoding="utf-8",
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(scratch_config))
+    _reset_config_caches()
 
 
-def test_evals_db_path_changes_with_the_configured_profile(monkeypatch, tmp_path):
+@pytest.mark.asyncio
+@private_profile_test
+def test_evals_db_path_changes_with_the_configured_profile(request):
     """Two different profiles under the same HOME must resolve to two
     different evals.db paths, and neither may be hardcoded to
     'default_user' when the configured profile says otherwise."""
-    home_dir = tmp_path / "home"
-    home_dir.mkdir()
+    home_dir = Path.home()
 
-    _isolate_profile(monkeypatch, tmp_path, "alpha_profile", home_dir=home_dir)
+    _configure_profile("alpha_profile")
     orchestrator_a = EvaluationOrchestrator(client_id="test_a")
+    request.addfinalizer(orchestrator_a.db.close)
     path_a = Path(orchestrator_a.db.db_path)
 
-    _reset_config_caches()
-
-    _isolate_profile(monkeypatch, tmp_path, "beta_profile", home_dir=home_dir)
+    _configure_profile("beta_profile")
     orchestrator_b = EvaluationOrchestrator(client_id="test_b")
+    request.addfinalizer(orchestrator_b.db.close)
     path_b = Path(orchestrator_b.db.db_path)
 
     assert path_a != path_b, (
@@ -102,7 +86,7 @@ def test_evals_db_path_changes_with_the_configured_profile(monkeypatch, tmp_path
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_evals_db_path_still_used_for_the_default_user_profile(request):
+def test_evals_db_path_still_used_for_the_default_user_profile(request):
     """A profile literally named 'default_user' is still a legitimate
     profile -- it must resolve normally, not be treated specially."""
     home_dir = Path.home()
@@ -118,27 +102,27 @@ async def test_evals_db_path_still_used_for_the_default_user_profile(request):
     assert str(path).startswith(str(home_dir))
 
 
-def test_legacy_default_user_data_notice_fires_when_legacy_exists(
-    monkeypatch, tmp_path
-):
+@pytest.mark.asyncio
+@private_profile_test
+def test_legacy_default_user_data_notice_fires_when_legacy_exists(request):
     """If the profile-resolved path has no data yet but the legacy
     default_user/evals.db does, a clear one-time warning must fire naming
     both paths -- and the legacy file must be left completely untouched
     (no silent copy or move)."""
-    home_dir = tmp_path / "home_legacy"
-    home_dir.mkdir()
+    home_dir = Path.home()
     legacy_dir = home_dir / ".local" / "share" / "tldw_cli" / "default_user"
-    legacy_dir.mkdir(parents=True)
+    legacy_dir.mkdir(parents=True, exist_ok=True)
     legacy_db = legacy_dir / "evals.db"
     legacy_db.write_bytes(b"pretend-legacy-sqlite-bytes")
     legacy_mtime = legacy_db.stat().st_mtime
 
-    _isolate_profile(monkeypatch, tmp_path, "gamma_profile", home_dir=home_dir)
+    _configure_profile("gamma_profile")
 
     messages: list[str] = []
     sink_id = loguru_logger.add(messages.append, level="WARNING", format="{message}")
     try:
         orchestrator = EvaluationOrchestrator(client_id="test_gamma")
+        request.addfinalizer(orchestrator.db.close)
     finally:
         loguru_logger.remove(sink_id)
 
@@ -160,55 +144,53 @@ def test_legacy_default_user_data_notice_fires_when_legacy_exists(
     )
 
 
-def test_no_legacy_notice_when_no_legacy_data_exists(monkeypatch, tmp_path):
+@pytest.mark.asyncio
+@private_profile_test
+def test_no_legacy_notice_when_no_legacy_data_exists(request):
     """A brand-new user with no legacy default_user/evals.db must not be
     warned about data that was never there."""
-    home_dir = tmp_path / "home_fresh"
-    home_dir.mkdir()
-    _isolate_profile(monkeypatch, tmp_path, "fresh_profile", home_dir=home_dir)
+    _configure_profile("fresh_profile")
 
     messages: list[str] = []
     sink_id = loguru_logger.add(messages.append, level="WARNING", format="{message}")
     try:
-        EvaluationOrchestrator(client_id="test_fresh")
+        EvaluationOrchestrator(client_id="test_fresh").db.close()
     finally:
         loguru_logger.remove(sink_id)
 
     assert not any("default_user" in message for message in messages), messages
 
 
-def test_no_legacy_notice_when_the_new_profile_already_has_its_own_data(
-    monkeypatch, tmp_path
-):
+@pytest.mark.asyncio
+@private_profile_test
+def test_no_legacy_notice_when_the_new_profile_already_has_its_own_data(request):
     """Once a profile has its own evals.db, the legacy notice must stop --
     it already has independent data and does not need the old file."""
-    home_dir = tmp_path / "home_has_own_data"
-    home_dir.mkdir()
+    home_dir = Path.home()
     legacy_dir = home_dir / ".local" / "share" / "tldw_cli" / "default_user"
-    legacy_dir.mkdir(parents=True)
+    legacy_dir.mkdir(parents=True, exist_ok=True)
     (legacy_dir / "evals.db").write_bytes(b"legacy-bytes")
 
-    _isolate_profile(monkeypatch, tmp_path, "delta_profile", home_dir=home_dir)
+    _configure_profile("delta_profile")
 
     # First run creates the profile's own evals.db.
-    EvaluationOrchestrator(client_id="test_delta_first")
+    EvaluationOrchestrator(client_id="test_delta_first").db.close()
 
-    _reset_config_caches()
-    _isolate_profile(monkeypatch, tmp_path, "delta_profile", home_dir=home_dir)
+    _configure_profile("delta_profile")
 
     messages: list[str] = []
     sink_id = loguru_logger.add(messages.append, level="WARNING", format="{message}")
     try:
-        EvaluationOrchestrator(client_id="test_delta_second")
+        EvaluationOrchestrator(client_id="test_delta_second").db.close()
     finally:
         loguru_logger.remove(sink_id)
 
     assert not any("default_user" in message for message in messages), messages
 
 
-def test_legacy_notice_uses_the_hardcoded_legacy_location_even_with_custom_data_dir(
-    monkeypatch, tmp_path
-):
+@pytest.mark.asyncio
+@private_profile_test
+def test_legacy_notice_uses_the_hardcoded_legacy_location_even_with_custom_data_dir(request, tmp_path):
     """The pre-fix code's `user_data_dir` lookup key never existed in
     `load_settings()`, so it ALWAYS fell back to the literal
     "~/.local/share/tldw_cli", even for a user who had configured a custom
@@ -216,30 +198,24 @@ def test_legacy_notice_uses_the_hardcoded_legacy_location_even_with_custom_data_
     therefore under HOME, not under their custom data root -- the notice
     must look there, or it would miss exactly the users most likely to have
     lost track of an old file."""
-    home_dir = tmp_path / "home_custom_data_dir"
-    home_dir.mkdir()
+    home_dir = Path.home()
     custom_data_dir = tmp_path / "somewhere_else_entirely"
     custom_data_dir.mkdir()
 
     # The TRUE legacy location the old buggy code always wrote to: hardcoded,
     # under HOME, regardless of the custom data_dir configured below.
     legacy_dir = home_dir / ".local" / "share" / "tldw_cli" / "default_user"
-    legacy_dir.mkdir(parents=True)
+    legacy_dir.mkdir(parents=True, exist_ok=True)
     legacy_db = legacy_dir / "evals.db"
     legacy_db.write_bytes(b"pretend-legacy-sqlite-bytes")
 
-    _isolate_profile(
-        monkeypatch,
-        tmp_path,
-        "epsilon_profile",
-        home_dir=home_dir,
-        data_dir=custom_data_dir,
-    )
+    _configure_profile("epsilon_profile", data_dir=custom_data_dir)
 
     messages: list[str] = []
     sink_id = loguru_logger.add(messages.append, level="WARNING", format="{message}")
     try:
         orchestrator = EvaluationOrchestrator(client_id="test_epsilon")
+        request.addfinalizer(orchestrator.db.close)
     finally:
         loguru_logger.remove(sink_id)
 
@@ -255,9 +231,9 @@ def test_legacy_notice_uses_the_hardcoded_legacy_location_even_with_custom_data_
     assert legacy_db.read_bytes() == b"pretend-legacy-sqlite-bytes"
 
 
-def test_legacy_notice_still_fires_once_routed_through_path_validation(
-    monkeypatch, tmp_path
-):
+@pytest.mark.asyncio
+@private_profile_test
+def test_legacy_notice_still_fires_once_routed_through_path_validation(request, monkeypatch):
     """Qodo (PR #959) flagged that _warn_if_legacy_data_exists() checked
     .exists() on config/env-derived paths without validating them through
     path_validation.py, unlike the rest of this file. This confirms both
@@ -265,14 +241,13 @@ def test_legacy_notice_still_fires_once_routed_through_path_validation(
     real implementation) and that doing so still lets the notice fire for
     an ordinary, legitimate legacy path -- the validation step must not
     silently swallow the happy path."""
-    home_dir = tmp_path / "home_validated_happy_path"
-    home_dir.mkdir()
+    home_dir = Path.home()
     legacy_dir = home_dir / ".local" / "share" / "tldw_cli" / "default_user"
-    legacy_dir.mkdir(parents=True)
+    legacy_dir.mkdir(parents=True, exist_ok=True)
     legacy_db = legacy_dir / "evals.db"
     legacy_db.write_bytes(b"pretend-legacy-sqlite-bytes")
 
-    _isolate_profile(monkeypatch, tmp_path, "zeta_profile", home_dir=home_dir)
+    _configure_profile("zeta_profile")
 
     from tldw_chatbook.Utils.path_validation import (
         validate_path_simple as real_validate_path_simple,
@@ -293,6 +268,7 @@ def test_legacy_notice_still_fires_once_routed_through_path_validation(
     sink_id = loguru_logger.add(messages.append, level="WARNING", format="{message}")
     try:
         orchestrator = EvaluationOrchestrator(client_id="test_zeta")
+        request.addfinalizer(orchestrator.db.close)
     finally:
         loguru_logger.remove(sink_id)
 
@@ -309,7 +285,7 @@ def test_legacy_notice_still_fires_once_routed_through_path_validation(
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_legacy_notice_does_not_raise_when_path_validation_fails(request, monkeypatch):
+def test_legacy_notice_does_not_raise_when_path_validation_fails(request, monkeypatch):
     """validate_path_simple() can over-reject legitimate paths (TASK-838:
     its raw-string scan for parent-directory patterns runs before
     normalization and can misfire on legitimate Windows-style paths).
