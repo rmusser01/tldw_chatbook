@@ -5593,7 +5593,12 @@ async def test_media_route_round_trips_to_the_library_media_row():
 
 
 @pytest.mark.asyncio
-async def test_search_route_round_trips_to_the_library_rag_row():
+@pytest.mark.parametrize(
+    "hold_resume", [False, True], ids=["ordinary", "replacement-mount"]
+)
+async def test_search_route_round_trips_to_the_library_rag_row(
+    monkeypatch, hold_resume
+):
     """The retired standalone Search screen is folded into Library (RAG UX
     v2 PR-1, Task 1): the "search" route no longer has a runtime-state seam
     of its own, so this locks that the alias's rail-row selection survives a
@@ -5603,6 +5608,66 @@ async def test_search_route_round_trips_to_the_library_rag_row():
     trip test pins generic Library re-entry to the returning landing.
     """
     from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_SEARCH
+
+    if hold_resume:
+        from textual.widget import Widget
+        from textual.worker import NoActiveWorker, get_current_worker
+
+        from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+
+        original_panel = replacement_controls = None
+        returning = False
+        resume_succeeded = False
+        replacement_started = asyncio.Event()
+        resume_finished = asyncio.Event()
+        mount = Widget.mount_composed_widgets
+        refresh = LibraryScreen._refresh_search_rag_panel_state_widgets
+
+        async def hold_replacement_children(controls, widgets):
+            nonlocal replacement_controls
+            # Let the real resume worker run before the replacement's Run
+            # button mounts. The mount then continues through Textual.
+            if (
+                returning
+                and replacement_controls is None
+                and controls.id == "library-rag-query-controls"
+                and original_panel not in controls.ancestors
+            ):
+                assert any(child.id == "library-rag-run-query" for child in widgets)
+                replacement_controls = controls
+                replacement_started.set()
+                await asyncio.wait_for(resume_finished.wait(), timeout=15)
+            return await mount(controls, widgets)
+
+        async def resume_during_replacement(screen, *args, **kwargs):
+            nonlocal resume_succeeded
+            try:
+                is_resume = get_current_worker().group == "library_rag_resume_refresh"
+            except NoActiveWorker:
+                is_resume = False
+            if not is_resume:
+                return await refresh(screen, *args, **kwargs)
+            try:
+                await asyncio.wait_for(replacement_started.wait(), timeout=15)
+                panel = screen.query_one("#library-search-rag-panel")
+                assert panel is not original_panel
+                assert (
+                    panel.query_one("#library-rag-query-controls")
+                    is replacement_controls
+                )
+                assert replacement_controls.is_attached
+                assert not panel.query("#library-rag-run-query")
+                await refresh(screen, *args, **kwargs)
+                resume_succeeded = True
+            finally:
+                resume_finished.set()
+
+        monkeypatch.setattr(Widget, "mount_composed_widgets", hold_replacement_children)
+        monkeypatch.setattr(
+            LibraryScreen,
+            "_refresh_search_rag_panel_state_widgets",
+            resume_during_replacement,
+        )
 
     app = _build_unsplashed_test_app()
 
@@ -5620,10 +5685,18 @@ async def test_search_route_round_trips_to_the_library_rag_row():
         assert type(app.screen).__name__ == "LibraryScreen"
         assert app.screen._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH
 
+        if hold_resume:
+            assert await _settle(
+                pilot, lambda: app.screen.query("#library-rag-run-query")
+            )
+            original_panel = app.screen.query_one("#library-search-rag-panel")
+
         app.post_message(NavigateToScreen("home"))
         await _settle(pilot, lambda: type(app.screen).__name__ == "HomeScreen")
         assert type(app.screen).__name__ == "HomeScreen"
 
+        if hold_resume:
+            returning = True
         app.post_message(NavigateToScreen("search"))
         await _settle(
             pilot,
@@ -5636,6 +5709,127 @@ async def test_search_route_round_trips_to_the_library_rag_row():
         restored_screen = app.screen
         assert type(restored_screen).__name__ == "LibraryScreen"
         assert restored_screen._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH
+
+        if hold_resume:
+            assert await _settle(
+                pilot,
+                lambda: (
+                    resume_succeeded
+                    and replacement_controls is not None
+                    and replacement_controls.query("#library-rag-run-query")
+                ),
+            )
+            run_button = restored_screen.query_one("#library-rag-run-query", Button)
+            assert run_button is replacement_controls.query_one(
+                "#library-rag-run-query"
+            )
+            panel_state = restored_screen._library_rag_panel_state()
+            assert run_button.disabled is not panel_state.query_state.run_action.enabled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "pause_after", ["query-status", "answer-removal", "evidence-pruning"]
+)
+async def test_rag_resume_does_not_restore_answer_after_mode_recompose(
+    monkeypatch, pause_after
+):
+    from textual.screen import Screen
+    from textual.worker import NoActiveWorker, get_current_worker
+
+    from tldw_chatbook.Library.library_rag_answer_service import LibraryRagAnswer
+
+    app = _build_unsplashed_test_app(configured_default="search")
+    async with app.run_test(size=(170, 48)) as pilot:
+        await _wait_for_initial_screen(pilot)
+        screen = app.screen
+        assert await _settle(pilot, lambda: screen.query("#library-rag-run-query"))
+        panel = screen.query_one("#library-search-rag-panel")
+        screen._rag_search_state.mode = "rag"
+        screen._rag_search_state.answer = LibraryRagAnswer(
+            status="ready", text="An answer from the earlier mode."
+        )
+        panel.sync_state(screen._library_rag_panel_state())
+        assert await _settle(pilot, lambda: panel.query("#library-rag-answer"))
+        original_results = panel.query_one("#library-rag-results")
+
+        refresh_paused, release_resume = asyncio.Event(), asyncio.Event()
+        prune_started, release_prune = asyncio.Event(), asyncio.Event()
+        resume_worker = None
+
+        async def pause_resume_worker():
+            nonlocal resume_worker
+            try:
+                worker = get_current_worker()
+            except NoActiveWorker:
+                return
+            if worker.group == "library_rag_resume_refresh":
+                resume_worker = worker
+                refresh_paused.set()
+                await release_resume.wait()
+
+        if pause_after == "query-status":
+            status_refresh = screen._refresh_library_rag_query_status_widgets
+
+            async def refresh_then_pause(panel_state):
+                await status_refresh(panel_state)
+                await pause_resume_worker()
+
+            monkeypatch.setattr(
+                screen, "_refresh_library_rag_query_status_widgets", refresh_then_pause
+            )
+        else:
+            answer = panel.query_one("#library-rag-answer")
+            remove_answer = answer.remove
+
+            async def remove_then_pause():
+                await remove_answer()
+                await pause_resume_worker()
+
+            monkeypatch.setattr(answer, "remove", remove_then_pause)
+
+        if pause_after == "evidence-pruning":
+            finish_prune = original_results._message_loop_exit
+
+            async def hold_evidence_prune():
+                prune_started.set()
+                await release_prune.wait()
+                await finish_prune()
+
+            monkeypatch.setattr(
+                original_results, "_message_loop_exit", hold_evidence_prune
+            )
+
+        try:
+            await app.push_screen(Screen())
+            await app.pop_screen()
+            await asyncio.wait_for(refresh_paused.wait(), timeout=15)
+            assert app.screen is screen
+            panel.query_one("#library-rag-mode-toggle", Button).press()
+            if pause_after == "evidence-pruning":
+                await asyncio.wait_for(prune_started.wait(), timeout=15)
+                assert original_results.is_attached and original_results._pruning
+                release_resume.set()
+                assert resume_worker is not None
+                await asyncio.wait_for(resume_worker.wait(), timeout=15)
+                assert not panel.query("#library-rag-answer")
+                release_prune.set()
+            assert await _settle(
+                pilot,
+                lambda: (
+                    not original_results.is_attached
+                    and panel.query("#library-rag-run-query")
+                ),
+            )
+            assert screen.query_one("#library-search-rag-panel") is panel
+            assert screen._rag_search_state.mode == "search"
+            assert not panel.query("#library-rag-answer")
+        finally:
+            release_resume.set()
+            release_prune.set()
+        assert resume_worker is not None
+        await asyncio.wait_for(resume_worker.wait(), timeout=15)
+        assert not panel.query("#library-rag-answer")
 
 
 def test_the_retired_ingest_route_resolves_to_library():
