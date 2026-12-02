@@ -1,7 +1,7 @@
 ---
 id: TASK-36766
 title: Consolidate legacy mobile history with recoverable ownership and quarantine
-status: In Progress
+status: Done
 created_date: 2026-10-25 17:39
 dependencies:
 - TASK-36759
@@ -17,7 +17,7 @@ documentation:
 - Docs/superpowers/plans/2026-10-25-shared-console-mobile-supervision-implementation.md
 - Docs/superpowers/specs/2026-10-25-shared-console-mobile-supervision-design.md
 - backlog/decisions/244-shared-console-ownership-and-mobile-supervision.md
-updated_date: 2026-12-01 06:05
+updated_date: 2026-12-02 19:05
 ---
 
 ## Description
@@ -28,11 +28,11 @@ Preserve existing mobile conversations, workspaces and run history in canonical 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One reviewed claim binds a physical legacy source and fingerprint to admitted destination resources across configurations; another configuration cannot re-import or redirect the same source.
-- [ ] #2 Journaled per-owner transactions preserve mapped conversations, message branches, settings, workspaces, exclusions, run trees, steps and referenced artifacts; each committed batch carries its own idempotency evidence.
-- [ ] #3 All imported automatic-work, goal, wake/chat-start and result-delivery authority remains quarantined across startup and journal recovery, including completed undelivered results, while truthful run statuses and delivery stamps are preserved.
+- [x] #1 One reviewed claim binds a physical legacy source and fingerprint to admitted destination resources across configurations; another configuration cannot re-import or redirect the same source.
+- [x] #2 Journaled per-owner transactions preserve mapped conversations, message branches, settings, workspaces, exclusions, run trees, steps and referenced artifacts; each committed batch carries its own idempotency evidence.
+- [x] #3 All imported automatic-work, goal, wake/chat-start and result-delivery authority remains quarantined across startup and journal recovery, including completed undelivered results, while truthful run statuses and delivery stamps are preserved.
 - [x] #4 Interruption fences writes until resume or rollback of the same operation; verified cutover enables canonical use, retains originals and coherent recovery copies, and never overwrites newer post-cutover data with a stale backup.
-- [ ] #5 Repeated, empty and conflicting imports are verified without duplicates; native recovery, history reading and a new manual turn do not release old imported execution authority.
+- [x] #5 Repeated, empty and conflicting imports are verified without duplicates; native recovery, history reading and a new manual turn do not release old imported execution authority.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -307,11 +307,18 @@ Recovered Suites found a stale Retry classification in the closed route census. 
 UI shard 7 on `92ac144` exposed an early sample of the asynchronous Character refresh during a real Send. Holding one native refresh reproduced the original empty publication result. The test now waits for the exact loaded conversation within its existing ten-second completion wait, then keeps the one-second paint sample and every collapse, no-recompose, no-layout, and reopen check. All 159 cases in the original shard and 16 connected controls passed locally under the existing 180-second case limit. Production and the original software UAT inputs retain their qualified bindings.
 Rebased the shared Console work on `702260c` and preserved all 164 feature commits, the original 3,275 UI selector positions, and ten incoming Notes cases. The current full UI7 shard passed all 160 cases. The 15 native task controls passed, including physical claim and three-owner receipt recovery. Both phone and desktop exercised the shared native bridge with the light-surface reader guard. All 15 original browser cases passed. Mounted operation `7edf8f1d579342bda74f048511d1663a` verified ordinary reopen, all nine retained hash pairs, and runtime and gateway closure. The source still requires its own hosted qualification.
 The incoming macOS private SQLite helper now refuses to read a request if it cannot verify inherited descriptor cleanup. ADR-125 records the startup contract. The original launch, off-macOS fallback, and deadlines are preserved. All 123 native SQLite and activation checks, nine shared-bridge and reader checks, 15 native task controls, and 15 original browser cases passed without skips. Original mounted operation 4584f47cea1343ada4b6bfdf8f00cdac verified ordinary reopen, nine matching retained hash pairs, six empty guard records, runtime and gateway shutdown, and retirement of all four observed native processes. Hosted checks on the new source commit remain pending.
+Source closeout for PR #3345 at `a24214485c92ae4c269ee7d421395a61171aa268` on `dev` `b2ecb269`. Fresh native qualification ran the original 31 acceptance cases at the existing 300-second case limit. Every case passed. The runs cover a physically bound legacy source, atomic per-owner receipts, quarantine across restart and recovery, same-operation finish and rollback, conflict and no-data outcomes, and a new manual turn with its own authority. The integration follows the existing custody contracts in ADR-244 and ADR-125. The helper tests exercise version-2 frames and the registered recovery copy owner.
+
+The original served-browser suite passed all 15 cases. Mounted operation `f0b9b162aa2444978d91321501d0a116` verified ordinary persisted-message reopen, runtime disposal and gateway closure. The native parent and all three children exited successfully, and all nine original and retained artifact pairs matched. Independent review accepted the exact source. Hosted qualification passed all 42 UI shards, the required Derived Artifacts aggregate, Windows Eval, managed plugins, GGUF, performance, lint and recovery. The documented applicability skips and original runtime and CI limits are preserved. [PR #3345](https://github.com/rmusser01/tldw_chatbook/pull/3345) · [Required aggregate](https://github.com/rmusser01/tldw_chatbook/actions/runs/46937841861/job/143695455829)
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
+TASK-36766 is Done with all five acceptance criteria checked. Source `a24214485c92ae4c269ee7d421395a61171aa268` passed all 31 native migration cases, all 15 original served-browser cases, the original mounted journey, and its full hosted qualification. Independent review accepted the exact source. Legacy imports remain bound to their physical source, preserve recoverable receipts, and retain execution quarantine. [PR #3345](https://github.com/rmusser01/tldw_chatbook/pull/3345) · [Required hosted check](https://github.com/rmusser01/tldw_chatbook/actions/runs/46937841861/job/143695455829)
+
+**Earlier source qualification**
+
 The dev 9fa2bf1 rebase preserves the feature history. Local verification closed the reproduced storage, trace diagnostic, and Plugins test issues within the original runtime limits. All 15 original browser cases and the stock mounted software operation passed on the same frozen runtime. Source publication and hosted qualification are pending.
 
 Earlier source-bound summary (historical, retained verbatim):
