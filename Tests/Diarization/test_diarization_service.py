@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 import numpy as np
+import pytest
 
 # Add parent directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -19,6 +20,7 @@ from tldw_chatbook.Local_Ingestion.diarization_service import (
 )
 
 
+@pytest.mark.bootstrap_profile
 class TestDiarizationService(unittest.TestCase):
     """Test cases for DiarizationService."""
 
