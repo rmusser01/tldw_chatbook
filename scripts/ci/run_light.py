@@ -1,8 +1,8 @@
-"""Run the light tier's selected tests: one pytest process per file (TASK-42521).
+"""Run the light tier's selected tests in a separate pytest invocation per file.
 
 bootstrap_profile and sandboxed suites must not share a process (TASK-32873),
-so each file gets its own. `Tests/CI` runs on 4 xdist workers (TASK-42628).
-Every failure is reported before the job fails.
+so each file gets its own. The CI contracts and larger trace suites use
+xdist workers to fit the light tier's time budget. Every failure is reported.
 """
 
 from __future__ import annotations
@@ -15,6 +15,12 @@ import sys
 NO_TESTS_COLLECTED = 5
 # TASK-42628: the CI contracts took about 10 min serially, most of a light run.
 CONTRACT_WORKERS = ["-n", "4"]
+# These trace suites exceeded the smoke budget when run serially.
+PARALLEL_SUITES = {
+    "Tests/CI",
+    "Tests/Chat/test_console_trace_action_calls.py",
+    "Tests/UI/test_console_trace_recovery_after_provider_error.py",
+}
 
 
 def plan(targets: object) -> list[list[str]]:
@@ -39,7 +45,7 @@ def main(run=subprocess.run) -> int:
     failed = []
     for nodes in plan(json.loads(os.environ["CI_TEST_TARGETS"])):
         # Same flags as the PR lanes: plugin autoload on, 180 s per test.
-        workers = CONTRACT_WORKERS if nodes == ["Tests/CI"] else []
+        workers = CONTRACT_WORKERS if len(nodes) == 1 and nodes[0] in PARALLEL_SUITES else []
         code = run(
             [sys.executable, "-m", "pytest", *nodes, *workers]
             + ["--timeout=180", "--tb=short"]

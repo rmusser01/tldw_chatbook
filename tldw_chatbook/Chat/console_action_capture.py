@@ -267,26 +267,23 @@ def _keeps_capture_off(
     )
 
 
-def action_capture_refusal(
+def freeze_action_capture(
     controller: ConsoleChatController,
     session_id: str,
     resolution: Any,
     prefill: str | None = None,
     *,
     earlier: bool = False,
-) -> str | None:
-    """Return refusal copy before the action changes the transcript, if any.
-
-    Only an action that would be traced is refused.
-    """
-    mode, _snapshot = _capture_mode(controller, session_id)
-    if (
-        mode is ConsoleTraceCaptureMode.CAPTURE_ON
-        and controller.store.session_is_ephemeral(session_id)
-        and not _keeps_capture_off(controller, session_id, resolution, prefill, earlier)
-    ):
-        return TEMPORARY_CAPTURE_COPY
-    return None
+) -> tuple[tuple[ConsoleTraceCaptureMode, Any], str | None]:
+    """Freeze the mode for both replay admission and dispatch."""
+    mode, snapshot = _capture_mode(controller, session_id)
+    if mode is ConsoleTraceCaptureMode.CAPTURE_ON:
+        if _keeps_capture_off(controller, session_id, resolution, prefill, earlier):
+            # Excepted actions leave a one-time choice armed.
+            return (ConsoleTraceCaptureMode.CAPTURE_OFF, None), None
+        if controller.store.session_is_ephemeral(session_id):
+            return (mode, snapshot), TEMPORARY_CAPTURE_COPY
+    return (mode, snapshot), None
 
 
 def turn_user_id(
@@ -439,7 +436,7 @@ async def stream_action(
     *,
     trace_source_messages: Sequence[Mapping[str, Any]],
     user_id: str,
-    earlier: bool = False,
+    capture: tuple[ConsoleTraceCaptureMode, Any],
     previous_leaf_id: str | None = None,
     note_ids: tuple[str, ...] = (),
     redispatch: bool = False,
@@ -451,7 +448,7 @@ async def stream_action(
         controller: The Console controller dispatching the action.
         trace_source_messages: The saved rows as read, before transforms.
         user_id: Native id of the saved user row that owns the call.
-        earlier: A Continue of a message with later rows after it.
+        capture: The mode and policy snapshot frozen at replay admission.
         previous_leaf_id: The active leaf before the action added any row.
         note_ids: Transcript-only skipped-skill notes the action added.
         redispatch: A Resend, which sends its turn again (TASK-33621.171).
@@ -470,17 +467,9 @@ async def stream_action(
     from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 
     session_id = stream["turn_context"].session_id
-    mode, snapshot = _capture_mode(controller, session_id)
-    excepted = controller.store.session_is_ephemeral(session_id) or _keeps_capture_off(
-        controller, session_id, stream["resolution"], stream.get("prefill"), earlier
-    )
-    if mode is ConsoleTraceCaptureMode.CAPTURE_OFF or excepted:
-        # An action that follows the chat's capture mode uses up a one-time
-        # choice as a normal send does; an excepted one leaves it.
-        follows = mode is ConsoleTraceCaptureMode.CAPTURE_OFF
-        return await _stream_uncaptured(
-            controller, stream, snapshot if follows else None
-        )
+    mode, snapshot = capture
+    if mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
+        return await _stream_uncaptured(controller, stream, snapshot)
     assistant_id = stream["assistant_message_id"]
     # An Edit & resend also created its edited message.
     root_id = user_id if stream["route"] is ConsoleRequestRoute.EDIT else assistant_id
@@ -853,8 +842,8 @@ __all__ = [
     "REGENERATE_REFUSED_COPY",
     "TEMPORARY_CAPTURE_COPY",
     "TRACE_REFUSED_COPY",
-    "action_capture_refusal",
     "action_dropped",
+    "freeze_action_capture",
     "kept_reply_copy",
     "restore_original_attempts",
     "take_original_attempts",

@@ -1729,6 +1729,15 @@ def _automatic_visual_input_reason(
     return None
 
 
+def _replaceable_unit_count(
+    unit_count: int, carry_forward_mode: ContextCarryForwardMode
+) -> int:
+    """Count the complete exchanges the compaction plan may replace."""
+    if carry_forward_mode is ContextCarryForwardMode.MEMORY_WITH_LATEST_EXCHANGE:
+        return max(0, unit_count - 1)
+    return unit_count
+
+
 def plan_compaction(
     *,
     semantic: PreparedConsoleRequest,
@@ -1773,12 +1782,10 @@ def plan_compaction(
             prepare_main=prepare_main,
             prepare_auxiliary=prepare_auxiliary,
         )
-    available = min(len(semantic.compactable), len(durable_units))
-    if (
-        resolved_policy.policy.carry_forward_mode
-        is ContextCarryForwardMode.MEMORY_WITH_LATEST_EXCHANGE
-    ):
-        available = max(0, available - 1)
+    available = _replaceable_unit_count(
+        min(len(semantic.compactable), len(durable_units)),
+        resolved_policy.policy.carry_forward_mode,
+    )
     if available < 1:
         return CompactionPlanResult(None, "no_complete_durable_units")
 
@@ -1943,12 +1950,9 @@ def _plan_range_to_prefix_compaction(
     if retained_count > len(semantic.compactable):
         return CompactionPlanResult(None, "range_projection_units_mismatch")
 
-    available_later = len(later)
-    if (
-        resolved_policy.policy.carry_forward_mode
-        is ContextCarryForwardMode.MEMORY_WITH_LATEST_EXCHANGE
-    ):
-        available_later = max(0, available_later - 1)
+    available_later = _replaceable_unit_count(
+        len(later), resolved_policy.policy.carry_forward_mode
+    )
 
     budget = resolved_policy.effective_conversation_budget_tokens
     if budget is None or budget <= 0:  # pragma: no cover - parent validates
@@ -3425,10 +3429,9 @@ class ConsoleCompactionPreflight:
             else None
         )
         if not snapshots:
-            if assessment_sink is not None and not owner.ephemeral:
-                # TASK-34350: a durable chat's first message is assessed for
-                # capacity alone (nothing to compact yet), so a request that
-                # cannot fit is refused before commit, like a later one.
+            if assessment_sink is not None:
+                # First messages and temporary chats have no durable history
+                # to summarize. Check that their active request can fit.
                 assessor = self.read_controller__assess_request_capacity_only()
                 prepared = {}
                 surface = await self._preflight_tool_surface(
@@ -3605,7 +3608,14 @@ class ConsoleCompactionPreflight:
                 prepared_before.accounting.memory_tokens
                 + prepared_before.accounting.compactable_tokens
             ),
-            compactable_units=len(units),
+            compactable_units=(
+                len(units)
+                if effective.kind is self.read_global_EffectiveMemoryKind().GENERATED_RANGE
+                else _replaceable_unit_count(
+                    min(len(semantic.compactable), len(units)),
+                    resolved.policy.carry_forward_mode,
+                )
+            ),
         )
         if effective.kind is self.read_global_EffectiveMemoryKind().LEGACY_PREFIX and (
             force_compaction
@@ -4045,6 +4055,7 @@ class ConsoleCompactionPreflight:
         resolution: ConsoleProviderResolution,
         provider_messages: list[dict[str, Any]],
         uncommitted_user_message_id: str | None,
+        agent_tools_enabled: bool,
         turn_skill_bindings: tuple[str, ...] = (),
     ) -> tuple[ContextCompactionHold | None, str | None]:
         """Probe whether this exact request would stop at Ask or cannot fit.
@@ -4058,6 +4069,7 @@ class ConsoleCompactionPreflight:
             resolution: The resolved provider for this send.
             provider_messages: The assembled request, current draft included.
             uncommitted_user_message_id: The send's own optimistic echo.
+            agent_tools_enabled: The eligible tool surface of the actual send.
 
         Returns:
             ``(hold, alert)``: the hold numbers when the decision is Ask, and
@@ -4083,10 +4095,7 @@ class ConsoleCompactionPreflight:
                 provider_messages=list(provider_messages),
                 assistant_message_id="",
                 turn_skill_bindings=turn_skill_bindings,
-                agent_tools_enabled=(
-                    self.read_controller__agent_runtime_enabled()
-                    and self.read_controller__agent_bridge() is not None
-                ),
+                agent_tools_enabled=agent_tools_enabled,
                 continuation_sidecar=continuation_sidecar,
                 continuation_target=continuation_target,
                 assessment_sink=lambda hold, decision, alert: captured.append(

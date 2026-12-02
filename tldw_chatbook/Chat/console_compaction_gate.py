@@ -1,4 +1,4 @@
-"""Stop a non-composer turn before commit at the Ask trigger (TASK-33621.4).
+"""Apply the compaction admission result to turns without a hold card.
 
 A composer send over the Ask compaction trigger is held before commit and
 offered the hold card (TASK-34350). Continue, Regenerate and Retry cannot
@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
@@ -37,18 +37,27 @@ from tldw_chatbook.Chat.console_context_budget_copy import (
 )
 from tldw_chatbook.Chat.console_context_policy import ContextCompactionMode
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderResolution
+from tldw_chatbook.Chat.console_trace_provenance import ConsoleTraceCaptureMode
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_turn_context import ConsoleTurnExecutionContext
 
 
-async def refuse_at_ask_trigger(
+async def refuse_turn_action(
     controller: Any,
     session_id: str,
     resolution: Any,
     provider_messages: Sequence[dict[str, Any]],
     action: str,
     *,
+    turn_context: ConsoleTurnExecutionContext,
+    mixin_anchor_id: str | None,
+    capture_mode: ConsoleTraceCaptureMode,
+    prefill: str | None = None,
     turn_skill_bindings: tuple[str, ...] = (),
+    existing_reply_id: str | None = None,
 ) -> Any | None:
-    """Refuse this turn before commit when the Ask policy would hold it.
+    """Refuse an unavailable compaction hold or a request that cannot fit.
 
     Args:
         controller: The Console chat controller.
@@ -56,7 +65,12 @@ async def refuse_at_ask_trigger(
         resolution: The turn's resolved provider.
         provider_messages: The turn's assembled request.
         action: What did not happen, e.g. ``"continued"``.
+        turn_context: The frozen turn configuration, including its mix-ins.
+        mixin_anchor_id: The synthetic user anchor, when the replay adds one.
+        capture_mode: The route's frozen trace capture mode.
+        prefill: Optional assistant prefix used by the replay.
         turn_skill_bindings: Exact admitted skill identities for this request.
+        existing_reply_id: Failed reply being retried, if this replay owns one.
 
     Returns:
         The blocked result to return, or None to go on.
@@ -65,19 +79,62 @@ async def refuse_at_ask_trigger(
     session = next(
         (row for row in controller.store.sessions() if row.id == session_id), None
     )
-    if (
-        session is None
-        or controller._compaction_mode_for(session) is not ContextCompactionMode.ASK
-    ):
+    if session is None:
         return None
-    hold, _alert = await controller._assess_context_compaction(
+    mode = controller._compaction_mode_for(session)
+    if mode is ContextCompactionMode.OFF:
+        return None
+    from tldw_chatbook.Chat.console_action_capture import (
+        MIXIN_UNAVAILABLE_COPY,
+        HookContextRow,
+    )
+    from tldw_chatbook.Chat.console_chat_controller import NATIVE_MESSAGE_ID_KEY
+    from tldw_chatbook.Chat.console_prepared_request import compose_current_mixin_messages
+    from tldw_chatbook.Chat.console_prompt_mixin_models import MixinSnapshotUnavailableError
+
+    # Use the same inputs as dispatch while leaving the saved trace source alone.
+    budget_messages = [
+        row for row in provider_messages
+        if capture_mode is ConsoleTraceCaptureMode.CAPTURE_OFF
+        or not isinstance(row, HookContextRow)
+    ]
+    mixins = turn_context.prompt_mixins
+    if mixins.items:
+        anchor_id = mixin_anchor_id or next(
+            (
+                row[NATIVE_MESSAGE_ID_KEY]
+                for row in reversed(budget_messages)
+                if row.get("role") == ConsoleMessageRole.USER.value
+                and NATIVE_MESSAGE_ID_KEY in row
+            ),
+            "",
+        )
+        try:
+            budget_messages = compose_current_mixin_messages(
+                budget_messages,
+                mixins,
+                user_message_id=anchor_id,
+                attempt_id=turn_context.library_authority.attempt_id,
+            )
+        except MixinSnapshotUnavailableError:
+            if existing_reply_id is not None:
+                return controller._block_context_preflight(
+                    session_id=session_id,
+                    assistant_message_id=existing_reply_id,
+                    visible_copy=MIXIN_UNAVAILABLE_COPY,
+                )
+            return controller._block(session_id, MIXIN_UNAVAILABLE_COPY)
+    hold, alert = await controller._assess_context_compaction(
         session_id=session_id,
         resolution=resolution,
-        provider_messages=list(provider_messages),
+        provider_messages=budget_messages,
         uncommitted_user_message_id=None,
+        prefill=prefill,
         turn_skill_bindings=turn_skill_bindings,
     )
-    if hold is None:
+    if alert is not None:
+        return controller._block(session_id, alert)
+    if hold is None or mode is not ContextCompactionMode.ASK:
         return None
     return controller._block(
         session_id,
@@ -99,8 +156,9 @@ def refuse_without_card(
     origin: Any,
     queue_entry_id: str | None,
     preserve_composer: bool,
+    alert: str | None = None,
 ) -> Any | None:
-    """Refuse a queued or Buddy send at the Ask trigger, before commit.
+    """Refuse a queued or Buddy send before commit.
 
     Cancelling the preparation removes the send's transient echo. A queued
     send's result is not accepted, so the queue returns the entry to its head
@@ -113,12 +171,14 @@ def refuse_without_card(
         origin: The send's submission origin.
         queue_entry_id: The claimed queue entry, for a queued send.
         preserve_composer: True for a Buddy reply: the Console draft stays.
+        alert: Capacity refusal from the same probe the composer uses.
 
     Returns:
         The refusal to return, or None to go on.
     """
 
-    if hold is None:
+    visible_copy = _send_refusal_copy(hold, alert, origin)
+    if visible_copy is None:
         return None
     session_id = preparation.session_id
     draft = controller.store.session_draft(session_id)
@@ -127,7 +187,7 @@ def refuse_without_card(
     # a Buddy reply's text stays in Buddy, so give the composer its own back.
     if preserve_composer and controller.store.session_draft(session_id) != draft:
         controller.store.set_session_draft(session_id, draft)
-    return _refuse_send(controller, session_id, hold, origin, queue_entry_id)
+    return _refuse_send(controller, session_id, visible_copy, origin, queue_entry_id)
 
 
 def refuse_unprepared(
@@ -138,8 +198,9 @@ def refuse_unprepared(
     echoed_user: Any,
     origin: Any,
     queue_entry_id: str | None,
+    alert: str | None = None,
 ) -> Any | None:
-    """Refuse a send that has no preparation at the Ask trigger, before commit.
+    """Refuse a send that has no preparation, before commit.
 
     Without exchange capture a "$" or "/" draft gets no preparation, so it has
     no hold card. Its echo is dropped, the way cancelling a preparation drops
@@ -153,16 +214,18 @@ def refuse_unprepared(
         echoed_user: The send's uncommitted echo row, if any.
         origin: The send's submission origin.
         queue_entry_id: The claimed queue entry, for a queued send.
+        alert: Capacity refusal from the same probe the composer uses.
 
     Returns:
         The refusal to return, or None to go on.
     """
 
-    if hold is None:
+    visible_copy = _send_refusal_copy(hold, alert, origin)
+    if visible_copy is None:
         return None
     if echoed_user is not None:
         controller.store.delete_message(echoed_user.id)
-    return _refuse_send(controller, session_id, hold, origin, queue_entry_id)
+    return _refuse_send(controller, session_id, visible_copy, origin, queue_entry_id)
 
 
 async def pause_wake_at_ask_trigger(
@@ -235,29 +298,35 @@ async def pause_wake_at_ask_trigger(
     )
 
 
+def _send_refusal_copy(
+    hold: Any, alert: str | None, origin: ConsoleSubmissionOrigin
+) -> str | None:
+    if alert is not None:
+        return alert
+    if hold is None:
+        return None
+    return ask_trigger_refusal_copy(
+        action=(
+            "sent from the queue"
+            if origin is ConsoleSubmissionOrigin.QUEUED
+            else "sent"
+        ),
+        used_tokens=hold.used_tokens,
+        budget_tokens=hold.budget_tokens,
+        trigger_tokens=hold.trigger_tokens,
+        estimated=hold.estimated,
+    )
+
+
 def _refuse_send(
     controller: Any,
     session_id: str,
-    hold: Any,
-    origin: Any,
+    visible_copy: str,
+    origin: ConsoleSubmissionOrigin,
     queue_entry_id: str | None,
 ) -> Any:
-    """Block the send with the refusal copy and keep its queue identity."""
-
-    blocked = controller._block(
-        session_id,
-        ask_trigger_refusal_copy(
-            action=(
-                "sent from the queue"
-                if origin is ConsoleSubmissionOrigin.QUEUED
-                else "sent"
-            ),
-            used_tokens=hold.used_tokens,
-            budget_tokens=hold.budget_tokens,
-            trigger_tokens=hold.trigger_tokens,
-            estimated=hold.estimated,
-        ),
-    )
+    """Block the send and return its queue identity to the drain owner."""
+    blocked = controller._block(session_id, visible_copy)
     return replace(
         blocked, session_id=session_id, origin=origin, queue_entry_id=queue_entry_id
     )

@@ -292,7 +292,8 @@ jobs:
     # TASK-42521: the light tier now also runs the PR's own changed test files.
     # TASK-43230: every PR into dev runs here and never the full lanes, unless
     # it carries `ci:full`.
-    timeout-minutes: 30
+    # TASK-33621.93: allow both trace suites to finish when selected together.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

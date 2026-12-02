@@ -2200,9 +2200,11 @@ async def test_a_replay_that_was_not_sent_changes_no_hook_row_and_no_choice(
         HOOK_CONTEXT,
         NOTICE,
     )
+    from tldw_chatbook.Chat.console_context_compaction import CompactionDecision
     from tldw_chatbook.Chat.console_prompt_mixin_models import (
         MixinSnapshotUnavailableError,
     )
+    from tldw_chatbook.Chat.console_turn_preparation import ContextCompactionHold
 
     replies = []
     async with _console(
@@ -2223,6 +2225,19 @@ async def test_a_replay_that_was_not_sent_changes_no_hook_row_and_no_choice(
         async def stops(**stream):
             if stop == "cancel":
                 raise asyncio.CancelledError
+            if assessment := stream.get("assessment_sink"):
+                assessment(
+                    ContextCompactionHold(
+                        session_id=stream["session_id"],
+                        used_tokens=20,
+                        trigger_tokens=8,
+                        budget_tokens=10,
+                        estimated=False,
+                    ),
+                    CompactionDecision.NON_COMPACTABLE,
+                    "fixture: too big",
+                )
+                return stream["provider_messages"], None
             return stream["provider_messages"], controller._block_context_preflight(
                 session_id=stream["session_id"],
                 assistant_message_id=stream["assistant_message_id"],
@@ -2243,13 +2258,16 @@ async def test_a_replay_that_was_not_sent_changes_no_hook_row_and_no_choice(
             else:
                 hooks.blocked = True
             try:
-                await _press(app, how)
+                result = await _press(app, how)
+                if how == "resend" and stop == "preflight":
+                    assert not result.accepted
+                    assert result.visible_copy == "fixture: too big"
             except asyncio.CancelledError:
                 assert stop == "cancel"
 
         assert len(app.sent) == sent
-        # A Resend had cleared its turn's rows before it stopped.
-        assert _hook_rows_of_turn(app) == ([] if how == "resend" else first)
+        # A refusal keeps the hook rows for the last request that went out.
+        assert _hook_rows_of_turn(app) == first
         assert _next_capture(app) is captured
         if how != "retry":
             return

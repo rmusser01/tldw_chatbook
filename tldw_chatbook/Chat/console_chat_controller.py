@@ -295,7 +295,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
 )
 from tldw_chatbook.Chat.console_trace_models import FrozenTracePolicy, new_opaque_id
 from tldw_chatbook.Chat.console_action_capture import (  # TASK-42560
-    action_capture_refusal,
+    freeze_action_capture,
     action_dropped,
     restore_original_attempts,
     take_original_attempts,
@@ -10970,6 +10970,7 @@ class ConsoleChatController:
                 echoed_user=echoed_user,
                 queue_entry_id=queue_entry_id,
                 after_side_effects=False,
+                prefill=selected_prefill[0],
             )
             if stop is not None:
                 return stop
@@ -11355,6 +11356,7 @@ class ConsoleChatController:
                 echoed_user=echoed_user,
                 queue_entry_id=queue_entry_id,
                 after_side_effects=True,
+                prefill=prefill,
                 turn_skill_bindings=tuple(skill_bindings),
             )
             if stop is not None:
@@ -18297,7 +18299,7 @@ class ConsoleChatController:
         )
 
     async def _retry_message_body(
-        self, message_id, resolution, turn_context, hook_rows
+        self, message_id, resolution, turn_context, hook_rows, *, resend_cleanup: Callable[[], str | None] | None = None
     ):
         session_id = turn_context.session_id
         self._set_run_state(
@@ -18344,13 +18346,21 @@ class ConsoleChatController:
             provider_messages, session_id, turn_context
         )
         provider_messages = [*provider_messages, *hook_rows]
-        from tldw_chatbook.Chat.console_compaction_gate import refuse_at_ask_trigger
+        from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
 
-        if refusal := await refuse_at_ask_trigger(
-            self, session_id, resolution, provider_messages, "retried",
+        if refusal := await refuse_turn_action(
+            self, session_id, resolution, provider_messages,
+            "resent" if resend_cleanup is not None else "retried",
+            turn_context=turn_context,
+            mixin_anchor_id=mixin_anchor_id,
+            capture_mode=capture[0],
+            prefill=prefill,
             turn_skill_bindings=skill_bindings,
+            existing_reply_id=message_id,
         ):
             return refusal  # TASK-33621.4: no new attempt to fail
+        if resend_cleanup is not None and (refusal := resend_cleanup()):
+            return self._block(session_id, refusal)
         return await stream_retry(
             self,
             capture=capture,
@@ -18503,10 +18513,16 @@ class ConsoleChatController:
         hook_rows,
         *,
         resend=False,
+        resend_cleanup: Callable[[], str | None] | None = None,
         mixin_retry_of_attempt_id=None,
         mixin_current=None,
     ):
         session_id = turn_context.session_id
+        action = (
+            "resent"
+            if resend or self.store.get_message(message_id).role is ConsoleMessageRole.USER
+            else "continued"
+        )
         if (
             resend
             and (
@@ -18543,6 +18559,37 @@ class ConsoleChatController:
             return refusal
         if refuse is not None:
             return self._block(session_id, refuse)
+        provider_messages = await self._apply_chat_dictionaries(
+            provider_messages, session_id, turn_context
+        )
+        provider_messages = await self._apply_world_info(
+            provider_messages, session_id, turn_context
+        )
+        provider_messages = [*provider_messages, *hook_rows]
+        from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
+
+        prefill = self._pinned_prefill_for_session(session_id) if resend else None
+        earlier = resend_cleanup is None and continues_earlier_message(
+            self, session_id, message_id
+        )
+        capture, trace_refusal = freeze_action_capture(
+            self, session_id, resolution, prefill, earlier=earlier
+        )
+        if refusal := await refuse_turn_action(
+            self, session_id, resolution, provider_messages, action,
+            turn_context=turn_context,
+            mixin_anchor_id=mixin_anchor_id,
+            capture_mode=capture[0],
+            prefill=prefill,
+            turn_skill_bindings=skill_bindings,
+        ):
+            return refusal  # TASK-33621.4: before commit, never Failed
+        if refusal := self._current_mixin_refusal(session_id, mixin_current):
+            return refusal
+        if trace_refusal is not None:
+            return self._block(session_id, trace_refusal)
+        if resend_cleanup is not None and (refusal := resend_cleanup()):
+            return self._block(session_id, refusal)
         leaf = self.store.active_path_message_ids(session_id)[-1]  # TASK-42560
         notes = tuple(
             # An embedded skipped-skill note is never an abort: append the
@@ -18552,28 +18599,6 @@ class ConsoleChatController:
             ).id
             for note in skill_notes
         )
-        provider_messages = await self._apply_chat_dictionaries(
-            provider_messages, session_id, turn_context
-        )
-        provider_messages = await self._apply_world_info(
-            provider_messages, session_id, turn_context
-        )
-        provider_messages = [*provider_messages, *hook_rows]
-        from tldw_chatbook.Chat.console_compaction_gate import refuse_at_ask_trigger
-
-        if refusal := await refuse_at_ask_trigger(
-            self, session_id, resolution, provider_messages, "continued",
-            turn_skill_bindings=skill_bindings,
-        ):
-            return refusal  # TASK-33621.4: before commit, never Failed
-        if refusal := self._current_mixin_refusal(session_id, mixin_current):
-            return refusal
-        prefill = self._pinned_prefill_for_session(session_id) if resend else None
-        earlier = continues_earlier_message(self, session_id, message_id)
-        if refusal := action_capture_refusal(
-            self, session_id, resolution, prefill, earlier=earlier
-        ):
-            return self._block(session_id, refusal)
         assistant = self.store.append_message(
             session_id,
             role=ConsoleMessageRole.ASSISTANT,
@@ -18584,7 +18609,7 @@ class ConsoleChatController:
             self,
             trace_source_messages=trace_source,
             user_id=turn_user_id(self, session_id, assistant.id),
-            earlier=earlier,
+            capture=capture,
             previous_leaf_id=leaf,
             note_ids=notes,
             redispatch=resend,
@@ -18758,6 +18783,31 @@ class ConsoleChatController:
             return refusal
         if refuse is not None:
             return self._block(session_id, refuse)
+        provider_messages = await self._apply_chat_dictionaries(
+            provider_messages, session_id, turn_context
+        )
+        provider_messages = await self._apply_world_info(
+            provider_messages, session_id, turn_context
+        )
+        from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
+
+        prefill = self._pinned_prefill_for_session(session_id)
+        capture, trace_refusal = freeze_action_capture(
+            self, session_id, resolution, prefill
+        )
+        if refusal := await refuse_turn_action(
+            self, session_id, resolution, provider_messages, "regenerated",
+            turn_context=turn_context,
+            mixin_anchor_id=mixin_anchor_id,
+            capture_mode=capture[0],
+            prefill=prefill,
+            turn_skill_bindings=skill_bindings,
+        ):
+            return refusal  # TASK-33621.4: before the sibling, never Failed
+        if refusal := self._current_mixin_refusal(session_id, mixin_current):
+            return refusal
+        if trace_refusal is not None:
+            return self._block(session_id, trace_refusal)
         leaf = self.store.active_path_message_ids(session_id)[-1]  # TASK-42560
         notes = tuple(
             # An embedded skipped-skill note is never an abort: append the
@@ -18767,24 +18817,6 @@ class ConsoleChatController:
             ).id
             for note in skill_notes
         )
-        provider_messages = await self._apply_chat_dictionaries(
-            provider_messages, session_id, turn_context
-        )
-        provider_messages = await self._apply_world_info(
-            provider_messages, session_id, turn_context
-        )
-        from tldw_chatbook.Chat.console_compaction_gate import refuse_at_ask_trigger
-
-        if refusal := await refuse_at_ask_trigger(
-            self, session_id, resolution, provider_messages, "regenerated",
-            turn_skill_bindings=skill_bindings,
-        ):
-            return refusal  # TASK-33621.4: before the sibling, never Failed
-        if refusal := self._current_mixin_refusal(session_id, mixin_current):
-            return refusal
-        prefill = self._pinned_prefill_for_session(session_id)
-        if refusal := action_capture_refusal(self, session_id, resolution, prefill):
-            return self._block(session_id, refusal)
         taken = take_original_attempts(self, (message_id,))  # TASK-42560
         new_message = self.store.create_sibling(
             message_id,
@@ -18799,6 +18831,7 @@ class ConsoleChatController:
             self,
             trace_source_messages=trace_source,
             user_id=turn_user_id(self, session_id, new_message.id),
+            capture=capture,
             previous_leaf_id=leaf,
             note_ids=notes,
             route=ConsoleRequestRoute.REGENERATE,
@@ -19896,6 +19929,31 @@ class ConsoleChatController:
             return refusal
         if refuse is not None:
             return self._block(session_id, refuse)
+        provider_messages = await self._apply_chat_dictionaries(
+            provider_messages, session_id, turn_context
+        )
+        provider_messages = await self._apply_world_info(
+            provider_messages, session_id, turn_context
+        )
+        from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
+
+        prefill = self._pinned_prefill_for_session(session_id)
+        capture, trace_refusal = freeze_action_capture(
+            self, session_id, resolution, prefill
+        )
+        if refusal := await refuse_turn_action(
+            self, session_id, resolution, provider_messages, "resent",
+            turn_context=turn_context,
+            mixin_anchor_id=mixin_anchor_id,
+            capture_mode=capture[0],
+            prefill=prefill,
+            turn_skill_bindings=skill_bindings,
+        ):
+            return refusal  # TASK-33621.4: before the sibling, never Failed
+        if refusal := self._current_mixin_refusal(session_id, mixin_current):
+            return refusal
+        if trace_refusal is not None:
+            return self._block(session_id, trace_refusal)
         leaf = self.store.active_path_message_ids(session_id)[-1]  # TASK-42560
         notes = tuple(
             # An embedded skipped-skill note is never an abort: append the
@@ -19905,24 +19963,6 @@ class ConsoleChatController:
             ).id
             for note in skill_notes
         )
-        provider_messages = await self._apply_chat_dictionaries(
-            provider_messages, session_id, turn_context
-        )
-        provider_messages = await self._apply_world_info(
-            provider_messages, session_id, turn_context
-        )
-        from tldw_chatbook.Chat.console_compaction_gate import refuse_at_ask_trigger
-
-        if refusal := await refuse_at_ask_trigger(
-            self, session_id, resolution, provider_messages, "resent",
-            turn_skill_bindings=skill_bindings,
-        ):
-            return refusal  # TASK-33621.4: before the sibling, never Failed
-        if refusal := self._current_mixin_refusal(session_id, mixin_current):
-            return refusal
-        prefill = self._pinned_prefill_for_session(session_id)
-        if refusal := action_capture_refusal(self, session_id, resolution, prefill):
-            return self._block(session_id, refusal)
 
         # Every transform succeeded: now (and only now) fork the edited USER
         # sibling and append the empty ASSISTANT node to stream into.
@@ -19958,6 +19998,7 @@ class ConsoleChatController:
                 self,
                 trace_source_messages=trace_source,
                 user_id=edited_message.id,
+                capture=capture,
                 previous_leaf_id=leaf,
                 note_ids=notes,
                 route=ConsoleRequestRoute.EDIT,
@@ -24368,17 +24409,17 @@ class ConsoleChatController:
         echoed_user: Any,
         queue_entry_id: str | None,
         after_side_effects: bool,
+        prefill: str | None = None,
         turn_skill_bindings: tuple[str, ...] = (),
     ) -> ConsoleSubmitResult | None:
-        """Hold or refuse one composer send before commit (TASK-34350).
+        """Hold or refuse a send before commit under the compaction policy.
 
         Returns:
             The result to return for a held or refused send, else ``None``.
         """
 
-        # TASK-33621.4: a queued or Buddy send cannot show the hold card, nor
-        # can one with no preparation ("$"/"/" with capture off); at the Ask
-        # trigger each is refused here, before commit, never Failed.
+        # Both the composer and cardless replies can hit a capacity refusal.
+        # Only a prepared composer send can offer the Ask choices.
         card = (
             origin is ConsoleSubmissionOrigin.MANUAL
             and not preserve_composer
@@ -24394,13 +24435,13 @@ class ConsoleChatController:
             )
             or not isinstance(resolution, ConsoleProviderResolution)
             or mode is ContextCompactionMode.OFF
-            or (not card and mode is not ContextCompactionMode.ASK)
         ):
             return None
         hold, alert = await self._assess_context_compaction(
             session_id=session.id,
             resolution=resolution,
             provider_messages=provider_messages,
+            prefill=prefill,
             turn_skill_bindings=turn_skill_bindings,
             uncommitted_user_message_id=(
                 echoed_user.id if echoed_user is not None else None
@@ -24416,6 +24457,7 @@ class ConsoleChatController:
                 echoed_user=echoed_user,
                 origin=origin,
                 queue_entry_id=queue_entry_id,
+                alert=alert,
             )
         if not card:
             from tldw_chatbook.Chat.console_compaction_gate import refuse_without_card
@@ -24427,6 +24469,7 @@ class ConsoleChatController:
                 origin=origin,
                 queue_entry_id=queue_entry_id,
                 preserve_composer=preserve_composer,
+                alert=alert,
             )
         if alert is not None:
             # Compacting cannot make it fit: refuse before commit, so the
@@ -24455,14 +24498,17 @@ class ConsoleChatController:
         resolution: ConsoleProviderResolution,
         provider_messages: list[dict[str, Any]],
         uncommitted_user_message_id: str | None,
+        prefill: str | None = None,
         turn_skill_bindings: tuple[str, ...] = (),
     ) -> tuple[ContextCompactionHold | None, str | None]:
         """Forward to the documented compaction preflight implementation."""
+        owner = next((row for row in self.store.sessions() if row.id == session_id), None)
         return await self._compaction_preflight._assess_context_compaction(
             session_id=session_id,
             resolution=resolution,
-            provider_messages=provider_messages,
+            provider_messages=self._provider_messages_with_prefill(provider_messages, prefill),
             uncommitted_user_message_id=uncommitted_user_message_id,
+            agent_tools_enabled=self._agent_dispatch_is_eligible(owner, prefill=prefill),
             turn_skill_bindings=turn_skill_bindings,
         )
 

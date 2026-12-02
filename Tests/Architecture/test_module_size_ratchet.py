@@ -415,7 +415,9 @@ _BUDGETS: dict[str, int] = {
     # 28,942 + 7 = 28,949, exact measurement.
     # 2026-12-01, review A2-m1 (same rule): +2. Every exit of the Retry waits
     # for its record write, before its card comes back. 28,951, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28951,
+    # TASK-33621.93 and .100: +46 for pre-commit capacity admission
+    # and freezing the same replay inputs through dispatch. 28,997, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28997,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +

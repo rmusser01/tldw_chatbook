@@ -866,7 +866,16 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
     monkeypatch, capsys
 ):
     """Review M1/M4: exit 5 warns and passes; any other non-zero fails, all reported."""
-    codes = {"Tests/CI": 0, "Tests/a.py": 5, "Tests/b.py": 1, "Tests/c.py": 2}
+    trace_tests = "Tests/Chat/test_console_trace_action_calls.py"
+    recovery_tests = "Tests/UI/test_console_trace_recovery_after_provider_error.py"
+    codes = {
+        "Tests/CI": 0,
+        "Tests/a.py": 5,
+        "Tests/b.py": 1,
+        "Tests/c.py": 2,
+        trace_tests: 0,
+        recovery_tests: 0,
+    }
     calls = []
 
     def fake_run(argv):
@@ -874,16 +883,17 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
         return subprocess.CompletedProcess(argv, codes[argv[3]])
 
     monkeypatch.setenv(
-        "CI_TEST_TARGETS", json.dumps(["Tests/a.py", "Tests/b.py", "Tests/c.py"])
+        "CI_TEST_TARGETS",
+        json.dumps(["Tests/a.py", "Tests/b.py", "Tests/c.py", trace_tests, recovery_tests]),
     )
     assert runner.main(run=fake_run) == 1
     out = capsys.readouterr().out
     assert "::warning::Tests/a.py collected no tests" in out
     assert "Failed: Tests/b.py, Tests/c.py" in out
     assert all(argv[-2:] == ["--timeout=180", "--tb=short"] for argv in calls)
-    # TASK-42628: only the CI contracts run on xdist workers.
-    assert [argv[3] for argv in calls if "-n" in argv] == ["Tests/CI"]
-    assert calls[0][4:6] == ["-n", "4"]
+    parallel = [argv for argv in calls if "-n" in argv]
+    assert [argv[3] for argv in parallel] == ["Tests/CI", trace_tests, recovery_tests]
+    assert all(argv[4:6] == ["-n", "4"] for argv in parallel)
     monkeypatch.setenv("CI_TEST_TARGETS", json.dumps(["Tests/a.py"]))
     assert runner.main(run=fake_run) == 0
 
