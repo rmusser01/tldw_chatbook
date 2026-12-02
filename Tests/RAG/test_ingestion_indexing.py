@@ -879,6 +879,7 @@ def _make_real_service(store_type="memory", persist_dir=None):
 
 
 @pytest.mark.integration
+@pytest.mark.bootstrap_profile
 @pytest.mark.skipif(
     not embeddings_rag_deps_installed(), reason="embeddings_rag deps not installed"
 )
@@ -916,7 +917,6 @@ class TestEndToEndSemanticSearch:
             uninstall_media_ingest_hook()
             indexer.stop()
 
-    @pytest.mark.bootstrap_profile
     def test_queued_overwrites_leave_only_the_latest_persistent_chunks(
         self, media_db, indexing_db, tmp_path, monkeypatch
     ):
@@ -1147,6 +1147,7 @@ class TestEndToEndSemanticSearch:
     not embeddings_rag_deps_installed(), reason="embeddings_rag deps not installed"
 )
 class TestBackfill:
+    @pytest.mark.bootstrap_profile
     def test_backfill_media_notes_conversations_and_incremental_rerun(
         self, media_db, tmp_path
     ):
@@ -1300,13 +1301,17 @@ class TestSharedRagService:
             ingestion_indexing.reset_shared_rag_service()
         assert ingestion_indexing.peek_shared_rag_service() is None
 
-    def test_chat_rag_events_uses_shared_service(self):
+    def test_chat_rag_events_uses_shared_service(self, monkeypatch):
         from types import SimpleNamespace
 
         from tldw_chatbook.Event_Handlers.Chat_Events.chat_rag_events import (
             get_or_initialize_rag_service,
         )
+        from tldw_chatbook.RAG_Search import semantic_availability
 
+        monkeypatch.setattr(
+            semantic_availability, "embeddings_rag_deps_installed", lambda: True
+        )
         fake = FakeRAGService()
         ingestion_indexing.set_shared_rag_service(fake)
         try:
