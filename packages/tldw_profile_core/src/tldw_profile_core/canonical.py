@@ -14,7 +14,8 @@ from rfc8785 import dumps
 I_JSON_MAX_INTEGER = 2**53 - 1
 CANONICAL_DATETIME_FORMAT = "utc-milliseconds-v1"
 PORTABLE_DATETIME_PATTERN = re.compile(
-    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$"
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$"
 )
 
 

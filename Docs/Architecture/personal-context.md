@@ -40,6 +40,8 @@ This document describes the user-owned memory systems that cross agent sessions:
 
 ## Boundaries
 
+Portable V1 and V2 timestamps accept UTC or a numeric offset with hours 00–23 and minutes 00–59. The shared parser validates the offset before normalizing it to UTC. V1 enforces the grammar through its required semantic vocabulary. V2 also publishes it as a JSON Schema pattern.
+
 - Personal Context is **not** general agent memory: conversation compaction (ADR-052) and Notes keep their own owners; pending-proposal records never enter agent context; diagnostics never enter model payloads, logs, exports, or sync objects.
 - The shared first-request roster read (`Chat/console_agent_bridge.py::_console_first_request_runtime_context`) uses `operation_owned_connection` to retire newly acquired worker handles while preserving borrowed connections and their active transactions.
 - The Settings inspection path (My Profile) sees the user's private records; the agent path sees only the agent-eligible view — deliberately different.

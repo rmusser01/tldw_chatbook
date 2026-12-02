@@ -41,6 +41,25 @@ def schema_resource(name="personal-context-v1.json"):
     return json.loads((ROOT / "schemas" / name).read_text(encoding="utf-8"))
 
 
+def test_exported_timestamp_fields_constrain_offset_minutes():
+    v1 = Draft202012Validator(schema_resource())
+    manifest = next(
+        f["data"].copy()
+        for f in fixtures()
+        if f["model"] == "ProfileManifest" and f["valid"]
+    )
+    v2_schema = schema_resource("personal-context-v2.json")
+    v2 = Draft202012Validator(
+        v2_schema["$defs"]["ProfileManifestV2"]["properties"]["created_at"]
+    )
+    for sign in ("+", "-"):
+        for minutes in ("59", "60", "99"):
+            stamp = f"2026-08-29T12:00:00{sign}00:{minutes}"
+            manifest["created_at"] = manifest["updated_at"] = stamp
+            assert (not combined_errors(v1, manifest)) == (minutes == "59")
+            assert v2.is_valid(stamp) == (minutes == "59")
+
+
 def combined_errors(validator, data):
     errors = list(validator.iter_errors(data))
     if errors:

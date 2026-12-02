@@ -55,6 +55,28 @@ def test_v1_native_canonical_bytes_are_unchanged(kind, v1_objects):
     assert decode_native_profile(kind, json.dumps(body)).canonical == fixed
 
 
+@pytest.mark.parametrize("sign", ["+", "-"])
+@pytest.mark.parametrize("minutes", ["59", "60", "99"])
+def test_native_timestamp_offset_minutes(v1_objects, sign, minutes):
+    from tldw_chatbook.Personal_Context.native_codec import (
+        NativeProfileDecodeError,
+        decode_native_profile,
+    )
+
+    body = json.loads(canonical_bytes(v1_objects["manifest"]))
+    body["created_at"] = body["updated_at"] = f"2026-08-29T12:00:00{sign}00:{minutes}"
+    if minutes == "59":
+        expected = "11:01" if sign == "+" else "12:59"
+        decoded = decode_native_profile("manifest", json.dumps(body))
+        assert (
+            json.loads(decoded.canonical)["created_at"]
+            == f"2026-08-29T{expected}:00.000Z"
+        )
+    else:
+        with pytest.raises(NativeProfileDecodeError):
+            decode_native_profile("manifest", json.dumps(body))
+
+
 @pytest.mark.parametrize("path", sorted((CORE_ROOT / "fixtures/v2").glob("*.json")))
 def test_explicit_v2_fixed_vectors(path):
     from tldw_chatbook.Personal_Context.native_codec import (

@@ -264,6 +264,10 @@ def test_timestamps_reject_submillisecond_precision():
         "2026-08-28 00:00:00Z",
         "2026-08-28t00:00:00z",
         "2026-08-28T00:00:00.1230Z",
+        "2026-08-28T00:00:00+00:60",
+        "2026-08-28T00:00:00-00:60",
+        "2026-08-28T00:00:00+01:99",
+        "2026-08-28T00:00:00-01:99",
     ],
 )
 def test_manifest_rejects_nonportable_wire_timestamps(timestamp):
