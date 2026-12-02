@@ -60,7 +60,7 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
 # Whole-branch review (Important): without this, CI's `pytest -m unit` run
 # DESELECTS this entire module. See the identical note in
 # `test_watchlists_item_actions.py`.
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 def _assert_visible_in_viewport(
@@ -485,6 +485,8 @@ async def test_changing_scope_clears_a_stale_entity_selection():
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=1))
         )
         await pilot.pause()
+        screen.action_switch_section("items")
+        await pilot.pause()
         screen.post_message(ItemSelected({"item_id": "item-1", "title": "RAG Eval"}))
         await pilot.pause()
 
@@ -861,6 +863,8 @@ async def test_the_editor_renders_only_for_url_family_sources():
         )
         assert not inspector.query("#inspector-save-selectors-button")
 
+        screen.action_switch_section("items")
+        await pilot.pause()
         screen.post_message(ItemSelected({"item_id": "item-1", "title": "RAG Eval"}))
         await pilot.pause()
         assert inspector.query_one("#inspector-ingest-button", Button), (
@@ -868,6 +872,8 @@ async def test_the_editor_renders_only_for_url_family_sources():
         )
         assert not inspector.query("#inspector-noise-selectors")
 
+        screen.action_switch_section("rules")
+        await pilot.pause()
         screen.post_message(
             RuleSelected(
                 {"rule_id": 3, "name": "Price drop", "condition_type": "keyword"}

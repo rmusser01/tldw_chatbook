@@ -30,6 +30,9 @@ from tldw_chatbook.Video_Generation.video_store import (
 # -- parsing ------------------------------------------------------------------
 
 
+pytestmark = pytest.mark.bootstrap_profile
+
+
 def test_parse_plain_prompt():
     args = parse_generate_video_args("a kite over the harbor")
     assert args.backend is None
@@ -943,6 +946,7 @@ def test_successful_settings_save_rebuilds_adapter_and_console_uses_same_instanc
 async def test_chat_screen_dispatch_marks_template_negative_as_style_derived(
     monkeypatch,
 ):
+    from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import ProducerLifetime
     from tldw_chatbook.UI.Console_Modules import video as video_controller_module
     from tldw_chatbook.Video_Generation import adapter_registry
     from tldw_chatbook.Video_Generation import video_templates
@@ -1001,6 +1005,7 @@ async def test_chat_screen_dispatch_marks_template_negative_as_style_derived(
     monkeypatch.setattr(asyncio, "to_thread", fake_to_thread)
 
     fake_screen = SimpleNamespace(
+        _producer_lifetime=ProducerLifetime(),
         _default_console_session_settings=lambda: object(),
         _ensure_console_chat_store=lambda: FakeStore(),
         _append_native_console_system_message=append_system_message,

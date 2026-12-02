@@ -19,7 +19,7 @@ from Tests.Subscriptions.test_watchlist_content_kind_producer import (
     _stored_items,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 def test_default_selectors_strip_noise_but_not_cookie_recipes():
