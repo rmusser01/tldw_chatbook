@@ -200,13 +200,16 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
         )
         run_state = controller.run_state_for(session.id) if available else None
         busy = not available or not run_state.is_send_allowed
+        notice = coordinator.notices.get(self.binding, "")
+        if self.allow_voice and not busy:
+            notice = coordinator.voice_preparation_notice(self, session) or notice
         gate_key = (
             available,
             fingerprint,
             run_state.status.value if available else None,
             decision_key,
             self.binding in coordinator.submitting,
-            coordinator.notices.get(self.binding, ""),
+            notice,
             coordinator.drafts.get(self.binding, ""),
             coordinator.voice_status(self),
         )
@@ -327,7 +330,6 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
             # that end state here, then surface the failure.
             coordinator.show_decisions(self, self.binding if available else None)
             raise
-        notice = coordinator.notices.get(self.binding, "")
         if "worktree_merge" in payloads:
             notice = "A worktree decision needs review. Open Console to continue."
         notice_widget = self.query_one("#buddy-reply-notice", Static)
@@ -343,16 +345,12 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
         if self.allow_voice:
             mic = self.query_one("#buddy-mic", Button)
             status = coordinator.voice_status(self)
-            mic.disabled = (
-                not available or busy or status in {"starting", "transcribing"}
-            )
-            mic.label = (
-                "Finish dictation"
-                if status == "recording"
-                else status.title()
-                if status != "idle"
-                else "Dictate"
-            )
+            mic.disabled = busy or status == "transcribing"
+            mic.label = {
+                "starting": "Cancel dictation",
+                "recording": "Finish dictation",
+                "transcribing": "Transcribing",
+            }.get(status, "Dictate")
 
     def _scroll_latest(self) -> None:
         if not self.is_mounted or not self._visible:

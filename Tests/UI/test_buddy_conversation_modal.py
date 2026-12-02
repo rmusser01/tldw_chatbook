@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from textual.app import ComposeResult
-from textual.widgets import Button, Input, TextArea
+from textual.widgets import Button, Input, Static, TextArea
 
 from Tests.Chat.test_console_runtime_lifetime import (
     ConsoleChatStore,
@@ -839,6 +839,100 @@ async def test_dictation_finishes_into_reviewable_draft_without_sending():
 
 
 @pytest.mark.asyncio
+async def test_buddy_cancels_model_preparation_and_ignores_late_notice():
+    from tldw_chatbook.Chat.console_voice_input import (
+        VoiceModelPreparing,
+        WARMUP_MESSAGE,
+        WARMUP_MESSAGE_FIRST_RUN,
+        WARMUP_STILL_PREPARING_MESSAGE,
+    )
+    from tldw_chatbook.UI.Navigation.buddy_conversation import open_buddy_conversation
+
+    show_quiet_notice, release, discarded, finished = (threading.Event() for _ in range(4))
+    release_retry = threading.Event()
+    voices = []
+    discard_threads = []
+
+    class Voice:
+        def __init__(self, *, on_event):
+            self.on_event = on_event
+            voices.append(self)
+
+        def start(self, *, on_buffer_limit):
+            if self is not voices[0]:
+                self.on_event(self, VoiceModelPreparing(WARMUP_MESSAGE))
+                release_retry.wait(15)
+                return
+            self.on_event(self, VoiceModelPreparing(WARMUP_MESSAGE_FIRST_RUN))
+            show_quiet_notice.wait(15)
+            self.on_event(self, VoiceModelPreparing(WARMUP_STILL_PREPARING_MESSAGE))
+            release.wait(15)
+            self.on_event(self, VoiceModelPreparing("Late preparation notice"))
+            on_buffer_limit()
+            finished.set()
+
+        def discard(self):
+            if self is voices[0]:
+                discard_threads.append(threading.get_ident())
+                discarded.set()
+
+    app = Harness()
+    async with app.run_test(size=(60, 20)) as pilot:
+        modal = open_buddy_conversation(app, BuddyBinding.for_session(app.target))
+        modal.coordinator.voice_factory = Voice
+        modal.coordinator.voice_availability = lambda: SimpleNamespace(ok=True)
+        await pilot.pause()
+        mic = modal.query_one("#buddy-mic", Button)
+        notice = modal.query_one("#buddy-reply-notice", Static)
+        draft = modal.query_one("#buddy-reply", TextArea)
+        draft.load_text("Keep this draft")
+        await pilot.pause()
+        mic.press()
+
+        try:
+            await until(lambda: str(notice.renderable) == WARMUP_MESSAGE_FIRST_RUN)
+            assert WARMUP_MESSAGE_FIRST_RUN in notice.render_line(0).text
+            assert str(mic.label) == "Cancel dictation"
+            assert mic.region.bottom <= app.size.height
+            assert not mic.disabled
+
+            show_quiet_notice.set()
+            await until(lambda: str(notice.renderable) == WARMUP_STILL_PREPARING_MESSAGE)
+            assert WARMUP_STILL_PREPARING_MESSAGE in notice.render_line(0).text
+            mic.press()
+            await until(discarded.is_set)
+            assert discard_threads[0] != threading.get_ident()
+            assert str(notice.renderable) == (
+                "Dictation cancelled. Model preparation may continue in the "
+                "background. Quit to stop it."
+            )
+            assert str(mic.label) == "Dictate"
+            assert modal.coordinator.voice_status(modal) == "idle"
+            assert not release.is_set()
+            await until(lambda: not app.buddy_speech_coordinator.queue.state.input_active)
+
+            mic.press()
+            await until(lambda: str(notice.renderable) == WARMUP_MESSAGE)
+            release.set()
+            await until(finished.is_set)
+            await pilot.pause()
+            modal.refresh_projection(force=False)
+            assert str(notice.renderable) == WARMUP_MESSAGE
+            assert str(mic.label) == "Cancel dictation"
+            assert app.buddy_speech_coordinator.queue.state.input_active
+
+            release_retry.set()
+            await until(lambda: str(mic.label) == "Finish dictation")
+            assert str(notice.renderable) == ""
+            assert draft.text == "Keep this draft"
+            assert not app.gateway.started.is_set()
+        finally:
+            show_quiet_notice.set()
+            release.set()
+            release_retry.set()
+
+
+@pytest.mark.asyncio
 async def test_closing_buddy_discards_microphone_and_ignores_late_result():
     from tldw_chatbook.UI.Navigation.buddy_conversation import open_buddy_conversation
 
@@ -1275,14 +1369,16 @@ async def test_recorder_buffer_callback_runs_on_textual_app_thread():
         coordinator = BuddyConversationCoordinator(app)
         binding = BuddyBinding.for_session(app.target)
         owner = object()
-        capture = _VoiceCapture(binding, Recorder(), "", Speech())
+        capture = _VoiceCapture(binding, app.target, Recorder(), "", Speech())
         coordinator._voices[owner] = capture
 
-        def voice(*args, **kwargs):
+        def finish(callback_owner, callback_capture):
+            assert callback_owner is owner
+            assert callback_capture is capture
             threads.append(threading.get_ident())
             finished.set()
 
-        coordinator.request_voice = voice
+        coordinator._request_voice_finish = finish
         await coordinator._start_voice(owner, capture)
         await asyncio.to_thread(callback[0])
         await asyncio.wait_for(finished.wait(), 2)

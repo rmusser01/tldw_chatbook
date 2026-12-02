@@ -161,6 +161,10 @@ WARMUP_STILL_PREPARING_MESSAGE = "Still preparing… or Cancel"
 #: streamed at ~31 MB/s live, about 80 s), well short of the 52 minutes the
 #: original report sat through with no word. Real progress is TASK-33621.110.
 STILL_PREPARING_NOTICE_SECONDS = 120.0
+WARMUP_CANCELLED_MESSAGE = (
+    "Dictation cancelled. Model preparation may continue in the background. "
+    "Quit to stop it."
+)
 
 # --- Stop-side outcomes ----------------------------------------------------
 #

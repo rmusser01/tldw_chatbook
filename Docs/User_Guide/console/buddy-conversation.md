@@ -29,10 +29,14 @@ can be answered; hiding the panel pauses that time. Explicit Stop and app shutdo
 still cancel work.
 
 Where voice capture is available, **Dictate** uses the configured Console speech
-input. Choose **Finish dictation**, review or edit the resulting draft, then
-**Send**. Dictation does not send or answer approvals automatically. Closing or
-covering the panel releases its microphone and discards unfinished dictation.
-Workspace inbox interaction has text controls only.
+input. First use may take several minutes while the speech model downloads or
+loads. Choose **Cancel dictation** during preparation to keep your draft. Model
+preparation may continue in the background until it finishes or you quit
+Chatbook. Once recording starts, choose **Finish dictation**, review or edit the
+resulting draft, then **Send**. Dictation does not send or answer approvals
+automatically. Closing or covering the panel releases its microphone and
+discards unfinished dictation. Workspace inbox interaction has text controls
+only.
 
 When Buddy speech is enabled, its Pause, Skip and Mute controls operate the existing
 app-owned speech queue. Playback waits during microphone capture. Closing the

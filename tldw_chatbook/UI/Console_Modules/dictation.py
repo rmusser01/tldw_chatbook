@@ -2267,11 +2267,11 @@ class ConsoleDictationController:
             )
         if not announce:
             return
-        message = "Dictation cancelled."
-        if preparing:
-            message += (
-                " Model preparation may continue in the background. Quit to stop it."
-            )
+        message = (
+            console_voice_input.WARMUP_CANCELLED_MESSAGE
+            if preparing
+            else "Dictation cancelled."
+        )
         self.app_instance.notify(message, severity="information", markup=False)
         if session is None:
             # Nothing to release, so nothing to wait for.
