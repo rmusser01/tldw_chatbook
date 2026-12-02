@@ -6,7 +6,7 @@ created_date: 2026-12-02 16:54
 priority: medium
 references:
 - tldw_chatbook/TTS/audiobook_generator.py
-updated_date: 2026-12-02 19:49
+updated_date: 2026-12-02 20:12
 ---
 
 ## Description
@@ -46,6 +46,7 @@ Reason: implement the existing audiobook export, selected-voice, and cleanup con
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Each operation uses private staging and atomically publishes to a unique reserved path. Cancellation drains the worker/encoder before cleanup. Injected provider and encoder failures and cancellation left only an independently completed output; same-title retry succeeded. Targeted checks passed with the supported audio extra, including real ffmpeg exports. Ruff lint and format checks passed.
+Reviewed the export engine's persistent diagnostic statements and rebuilt the inventory. The engine discarded eight prior statements and records only the exception class on synthesis failure. Its transient progress still exposes the provider's original error. A captured Loguru sink verifies this on first and later provider failures.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

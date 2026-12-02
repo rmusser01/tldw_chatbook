@@ -463,7 +463,7 @@ class AudioBookGenerator:
             self.progress.errors.append(str(error))
             if progress_callback:
                 await progress_callback(self.progress)
-            logger.error(f"AudioBook generation failed: {error}")
+            logger.error("Audiobook generation failed ({})", type(error).__name__)
             raise
         finally:
             if output_path is not None and not completed:

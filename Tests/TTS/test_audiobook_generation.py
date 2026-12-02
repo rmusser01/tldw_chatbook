@@ -190,8 +190,15 @@ async def test_playable_export_uses_wav_provider_intermediates(extension, codec)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["first", "later", "encode", "cancel"])
-async def test_failed_run_discards_only_its_own_files(failure, tmp_path, monkeypatch):
+async def test_failed_run_discards_only_its_own_files(
+    failure, tmp_path, monkeypatch, request
+):
     backend = RecordingBackend()
+    errors = []
+    sink = books.logger.add(
+        errors.append, level="ERROR", filter=books.__name__, format="{message}"
+    )
+    request.addfinalizer(lambda: books.logger.remove(sink))
     generator = books.AudioBookGenerator(backend)
     first = await generator.generate_audiobook(book(content="already completed"))
     original = first.read_bytes()
@@ -228,6 +235,10 @@ async def test_failed_run_discards_only_its_own_files(failure, tmp_path, monkeyp
     else:
         with pytest.raises(RuntimeError):
             await job
+        if failure in ("first", "later"):
+            assert "provider failed" in generator.progress.errors
+            assert "RuntimeError" in "".join(errors)
+            assert "provider failed" not in "".join(errors)
     assert set(tmp_path.rglob("*")) == prior
     assert first.read_bytes() == original
     backend.fail_on = None
