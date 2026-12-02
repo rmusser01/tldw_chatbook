@@ -94,6 +94,48 @@ async def learn(value=None, transport=None, current=lambda: True):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "issue",
+    ["provider", "model", "oversized", "duplicate_key", "extra_field", "fixture_bytes"],
+)
+async def test_learning_and_editing_reject_invalid_draft_results(issue):
+    class InvalidDraftTransport(Transport):
+        async def complete_auxiliary(self, request, **kwargs):
+            result = await super().complete_auxiliary(request, **kwargs)
+            if issue in ("provider", "model"):
+                return replace(result, **{issue: "different"})
+            if issue == "oversized":
+                return replace(result, text=" " * (40 * 1024) + result.text)
+            if issue == "duplicate_key":
+                return replace(
+                    result, text='{"synthetic_violation":"ignored",' + result.text[1:]
+                )
+            if issue == "extra_field":
+                return replace(result, text=json.dumps(draft(unexpected=True)))
+            return replace(
+                result, text=json.dumps(draft(synthetic_correction="é" * 4097))
+            )
+
+    transport = InvalidDraftTransport()
+    learned, _, pool = await learn(transport=transport)
+    assert learned.reason == "invalid_candidate" and learned.validation is None
+    assert len(transport.requests) == 3 and pool.unsettled_count == 0
+
+    service, transport, pool = builder(InvalidDraftTransport())
+    edited = await service.validate_edit(
+        source(),
+        candidate(),
+        "Missing evidence",
+        inputs("Missing proof"),
+        None,
+        resolution=_auxiliary_resolution(),
+        current=lambda: True,
+    )
+    assert edited.reason == "helper_unavailable" and edited.validation is None
+    assert len(transport.requests) == 1 and pool.unsettled_count == 0
+
+
+@pytest.mark.asyncio
 async def test_learning_requires_discrimination_with_hidden_expectations():
     definition = candidate(
         detector={
