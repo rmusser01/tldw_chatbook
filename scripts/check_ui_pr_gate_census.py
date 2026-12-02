@@ -1574,6 +1574,8 @@ MINIMUM_FILES = 3036
 MINIMUM_FILES = 3099
 # 2026-11-29, TASK-41769: append the phase-C media row census. The floor is the measured entry count.
 MINIMUM_FILES = 3100
+# TASK-41986: register the floating Buddy close regression.
+MINIMUM_FILES = 3101
 
 
 def read_census(path: Path) -> list[str]:
