@@ -216,6 +216,94 @@ async def _send_until_compaction(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mode", [ContextCompactionMode.ASK, ContextCompactionMode.AUTOMATIC])
+async def test_resend_budgets_original_mixins_before_clearing_the_stopped_turn(
+    tmp_path, monkeypatch, mode
+):
+    import asyncio
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_prompt_mixin_retry import A, capture_mode, select
+    from tldw_chatbook.Chat.console_turn_resend import resend_turn
+
+    started = asyncio.Event()
+
+    class StalledGateway(_LiveProviderGateway):
+        async def stream_chat(self, resolution, messages, **kwargs):
+            self.stream_calls += 1
+            started.set()
+            await asyncio.Future()
+            yield ""
+
+    _db, store, controller, gateway = _live_controller(
+        tmp_path,
+        gateway=StalledGateway(),
+        overrides=ConsoleContextPolicyOverrides(compaction_mode=mode),
+    )
+    capture_mode(monkeypatch, False)
+    _, scope = select(SimpleNamespace(store=store, controller=controller), monkeypatch)
+    scope.records[A.record_uuid]["prompt_definition"]["body"] = "hello there " * 1200
+    session_id = "session-1"
+    first = asyncio.create_task(
+        controller.submit_draft("A short prompt", session_id=session_id)
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=10)
+    finally:
+        controller.stop_active_run()
+        await first
+    messages = store.messages_for_session(session_id)
+    old_rows = [
+        (row.id, row.status, row.content)
+        for row in messages
+        if row.role is not ConsoleMessageRole.SYSTEM
+    ]
+    user = next(row for row in messages if row.role is ConsoleMessageRole.USER)
+    gateway.context_window = 1024
+
+    result = await resend_turn(controller, user.id)
+
+    assert not result.accepted
+    assert "attached context need more than" in result.visible_copy
+    assert [
+        (row.id, row.status, row.content)
+        for row in store.messages_for_session(session_id)
+        if row.role is not ConsoleMessageRole.SYSTEM
+    ] == old_rows
+    assert gateway.stream_calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", [ContextCompactionMode.ASK, ContextCompactionMode.AUTOMATIC])
+async def test_buddy_refuses_overflow_when_the_only_exchange_is_kept(tmp_path, mode):
+    from tldw_chatbook.Chat.console_context_policy import ContextCarryForwardMode
+
+    _db, store, controller, gateway = _live_controller(
+        tmp_path,
+        overrides=ConsoleContextPolicyOverrides(
+            compaction_mode=mode,
+            carry_forward_mode=ContextCarryForwardMode.MEMORY_WITH_LATEST_EXCHANGE,
+        ),
+    )
+    session_id = "session-1"
+    first = await controller.submit_draft("First question.", session_id=session_id)
+    assert first.accepted
+    store.set_session_draft(session_id, "Console draft")
+    gateway.context_window = 800
+
+    result = await controller.submit_draft(
+        "New question.", session_id=session_id, preserve_composer=True
+    )
+
+    assert not result.accepted
+    assert "no older complete" in result.visible_copy
+    assert "/compact" not in result.visible_copy
+    assert store.session_draft(session_id) == "Console draft"
+    assert store.dispatch_recovery_for_presentation(session_id) is None
+    assert gateway.stream_calls == 1 and gateway.auxiliary_calls == 0
+
+
+@pytest.mark.asyncio
 async def test_live_automatic_compaction_commits_memory_and_the_send_replies(
     tmp_path: Path,
 ) -> None:

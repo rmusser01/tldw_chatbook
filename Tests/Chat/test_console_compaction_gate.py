@@ -26,6 +26,8 @@ from tldw_chatbook.Chat.console_compaction_gate import (
 )
 from tldw_chatbook.Chat.console_context_budget_copy import ask_trigger_refusal_copy
 from tldw_chatbook.Chat.console_context_policy import ContextCompactionMode
+from tldw_chatbook.Chat.console_prompt_mixin_models import MixinAttemptSnapshot
+from tldw_chatbook.Chat.console_trace_provenance import ConsoleTraceCaptureMode
 from tldw_chatbook.Chat.console_turn_preparation import ContextCompactionHold
 
 _HOLD = ContextCompactionHold(
@@ -67,6 +69,9 @@ def _run(controller, action="continued"):
             object(),
             [{"role": "user", "content": "x"}],
             action,
+            turn_context=SimpleNamespace(prompt_mixins=MixinAttemptSnapshot()),
+            mixin_anchor_id=None,
+            capture_mode=ConsoleTraceCaptureMode.CAPTURE_OFF,
         )
     )
 

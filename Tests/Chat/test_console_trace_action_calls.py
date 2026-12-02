@@ -3893,6 +3893,25 @@ async def test_a_retry_whose_own_delivery_is_unknown(tmp_path, monkeypatch, reco
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_captured_retry_keeps_its_prefill_when_the_user_changes_the_pin(tmp_path, monkeypatch):
+    replies = []
+    async with _console(tmp_path, monkeypatch, project=False, hosted=True, replies=replies) as app:
+        await _failed_turn(app, replies)
+        apply_dictionaries = app.controller._apply_chat_dictionaries
+
+        async def change_pin(*args, **kwargs):
+            rows = await apply_dictionaries(*args, **kwargs)
+            app.store.set_session_pinned_prefill(app.session.id, "Later prefix")
+            return rows
+
+        monkeypatch.setattr(app.controller, "_apply_chat_dictionaries", change_pin)
+        before = len(_calls(app))
+
+        assert (await _retry_reply(app)).accepted
+        assert len(_calls(app)) == before + 1
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize("now", ["off", "on"])
 async def test_a_retry_keeps_the_capture_mode_of_its_press(tmp_path, monkeypatch, now):
     """The chat's Capture choice changes while the Retry prepares: it goes out

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
@@ -37,6 +37,10 @@ from tldw_chatbook.Chat.console_context_budget_copy import (
 )
 from tldw_chatbook.Chat.console_context_policy import ContextCompactionMode
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderResolution
+from tldw_chatbook.Chat.console_trace_provenance import ConsoleTraceCaptureMode
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_turn_context import ConsoleTurnExecutionContext
 
 
 async def refuse_turn_action(
@@ -46,6 +50,9 @@ async def refuse_turn_action(
     provider_messages: Sequence[dict[str, Any]],
     action: str,
     *,
+    turn_context: ConsoleTurnExecutionContext,
+    mixin_anchor_id: str | None,
+    capture_mode: ConsoleTraceCaptureMode,
     prefill: str | None = None,
     turn_skill_bindings: tuple[str, ...] = (),
 ) -> Any | None:
@@ -57,6 +64,9 @@ async def refuse_turn_action(
         resolution: The turn's resolved provider.
         provider_messages: The turn's assembled request.
         action: What did not happen, e.g. ``"continued"``.
+        turn_context: The frozen turn configuration, including its mix-ins.
+        mixin_anchor_id: The synthetic user anchor, when the replay adds one.
+        capture_mode: The route's frozen trace capture mode.
         prefill: Optional assistant prefix used by the replay.
         turn_skill_bindings: Exact admitted skill identities for this request.
 
@@ -72,10 +82,44 @@ async def refuse_turn_action(
     mode = controller._compaction_mode_for(session)
     if mode is ContextCompactionMode.OFF:
         return None
+    from tldw_chatbook.Chat.console_action_capture import (
+        MIXIN_UNAVAILABLE_COPY,
+        HookContextRow,
+    )
+    from tldw_chatbook.Chat.console_chat_controller import NATIVE_MESSAGE_ID_KEY
+    from tldw_chatbook.Chat.console_prepared_request import compose_current_mixin_messages
+    from tldw_chatbook.Chat.console_prompt_mixin_models import MixinSnapshotUnavailableError
+
+    # Use the same inputs as dispatch while leaving the saved trace source alone.
+    budget_messages = [
+        row for row in provider_messages
+        if capture_mode is ConsoleTraceCaptureMode.CAPTURE_OFF
+        or not isinstance(row, HookContextRow)
+    ]
+    mixins = turn_context.prompt_mixins
+    if mixins.items:
+        anchor_id = mixin_anchor_id or next(
+            (
+                row[NATIVE_MESSAGE_ID_KEY]
+                for row in reversed(budget_messages)
+                if row.get("role") == ConsoleMessageRole.USER.value
+                and NATIVE_MESSAGE_ID_KEY in row
+            ),
+            "",
+        )
+        try:
+            budget_messages = compose_current_mixin_messages(
+                budget_messages,
+                mixins,
+                user_message_id=anchor_id,
+                attempt_id=turn_context.library_authority.attempt_id,
+            )
+        except MixinSnapshotUnavailableError:
+            return controller._block(session_id, MIXIN_UNAVAILABLE_COPY)
     hold, alert = await controller._assess_context_compaction(
         session_id=session_id,
         resolution=resolution,
-        provider_messages=list(provider_messages),
+        provider_messages=budget_messages,
         uncommitted_user_message_id=None,
         prefill=prefill,
         turn_skill_bindings=turn_skill_bindings,

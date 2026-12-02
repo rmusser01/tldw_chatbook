@@ -1729,6 +1729,15 @@ def _automatic_visual_input_reason(
     return None
 
 
+def _replaceable_unit_count(
+    unit_count: int, carry_forward_mode: ContextCarryForwardMode
+) -> int:
+    """Count the complete exchanges the compaction plan may replace."""
+    if carry_forward_mode is ContextCarryForwardMode.MEMORY_WITH_LATEST_EXCHANGE:
+        return max(0, unit_count - 1)
+    return unit_count
+
+
 def plan_compaction(
     *,
     semantic: PreparedConsoleRequest,
@@ -1773,12 +1782,10 @@ def plan_compaction(
             prepare_main=prepare_main,
             prepare_auxiliary=prepare_auxiliary,
         )
-    available = min(len(semantic.compactable), len(durable_units))
-    if (
-        resolved_policy.policy.carry_forward_mode
-        is ContextCarryForwardMode.MEMORY_WITH_LATEST_EXCHANGE
-    ):
-        available = max(0, available - 1)
+    available = _replaceable_unit_count(
+        min(len(semantic.compactable), len(durable_units)),
+        resolved_policy.policy.carry_forward_mode,
+    )
     if available < 1:
         return CompactionPlanResult(None, "no_complete_durable_units")
 
@@ -1943,12 +1950,9 @@ def _plan_range_to_prefix_compaction(
     if retained_count > len(semantic.compactable):
         return CompactionPlanResult(None, "range_projection_units_mismatch")
 
-    available_later = len(later)
-    if (
-        resolved_policy.policy.carry_forward_mode
-        is ContextCarryForwardMode.MEMORY_WITH_LATEST_EXCHANGE
-    ):
-        available_later = max(0, available_later - 1)
+    available_later = _replaceable_unit_count(
+        len(later), resolved_policy.policy.carry_forward_mode
+    )
 
     budget = resolved_policy.effective_conversation_budget_tokens
     if budget is None or budget <= 0:  # pragma: no cover - parent validates
@@ -3604,7 +3608,14 @@ class ConsoleCompactionPreflight:
                 prepared_before.accounting.memory_tokens
                 + prepared_before.accounting.compactable_tokens
             ),
-            compactable_units=len(units),
+            compactable_units=(
+                len(units)
+                if effective.kind is self.read_global_EffectiveMemoryKind().GENERATED_RANGE
+                else _replaceable_unit_count(
+                    min(len(semantic.compactable), len(units)),
+                    resolved.policy.carry_forward_mode,
+                )
+            ),
         )
         if effective.kind is self.read_global_EffectiveMemoryKind().LEGACY_PREFIX and (
             force_compaction
