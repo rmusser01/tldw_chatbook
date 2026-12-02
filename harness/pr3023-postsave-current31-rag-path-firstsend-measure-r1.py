@@ -14,8 +14,8 @@ E = Path(__file__).resolve().parent
 OUT = E / "paired-postsave-current31-rag-path-firstsend-r1"
 ROOT = Path(os.environ["FIRSTSEND_SOURCE"])
 PYTHON = Path(sys.executable)
-BASE_HEAD = "cf788f548edd2ba3eb865776bf8568b27219a447"
-CANDIDATE_HEAD = "cf788f548edd2ba3eb865776bf8568b27219a447"
+BASE_HEAD = "b6af34c6f14b47b3b315a9c203ad9334fbcd57a8"
+CANDIDATE_HEAD = "b6af34c6f14b47b3b315a9c203ad9334fbcd57a8"
 HEAD = None
 ROLE = None
 COMPOSER_LOCATOR = "Ask, command, or"
@@ -161,7 +161,7 @@ async def run(number, plan, native):
 async def main():
     global HEAD, ROLE
     assert not OUT.exists(), "never overwrite a measurement packet"
-    assert CANDIDATE_HEAD == "cf788f548edd2ba3eb865776bf8568b27219a447"
+    assert CANDIDATE_HEAD == "b6af34c6f14b47b3b315a9c203ad9334fbcd57a8"
     assert subprocess.check_output(["git", "branch", "--show-current"], cwd=ROOT, text=True).strip() == "codex/console-postsave-current31"
     assert subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() == CANDIDATE_HEAD
     assert not subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip()
@@ -178,6 +178,8 @@ async def main():
         subprocess.run(["git", "switch", "--detach", HEAD], cwd=ROOT, check=True)
         source_path = OUT / f"{ROLE}-sources-before.json"
         current = sources()
+        pinned = json.loads((E / "postsave-current31-rag-path-python-prelaunch-r1.json").read_bytes())
+        assert current == pinned, "complete Python source map differs before launch"
         if source_path.exists():
             assert current == json.loads(source_path.read_text())
         else:
