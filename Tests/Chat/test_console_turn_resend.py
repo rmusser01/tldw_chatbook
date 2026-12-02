@@ -23,7 +23,7 @@ from Tests.Chat.test_console_dispatch_recovery import (
     _database,
     _insert,
 )
-from tldw_chatbook.Chat import console_chat_controller as controller_module
+from tldw_chatbook.Chat import console_configuration_capture
 from tldw_chatbook.Chat.attachment_core import PendingAttachment
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
@@ -515,7 +515,7 @@ async def test_resend_re_sends_a_refused_echo_as_one_user_message(
 async def test_refused_echo_resend_consumes_its_recovery_and_the_composer_copy(
     tmp_path, databases, monkeypatch
 ):
-    monkeypatch.setattr(controller_module, "is_vision_capable", lambda _p, _m: True)
+    monkeypatch.setattr(console_configuration_capture, "is_vision_capable", lambda _p, _m: True)
     console = _console(tmp_path, databases, "blocked")
     await console.controller.submit_draft("look at this")
     echo = _user(console)
@@ -683,7 +683,7 @@ async def test_refused_resend_shows_the_normal_send_readiness_copy(
 async def test_resend_applies_the_vision_gate_to_the_turns_attachments(
     tmp_path, databases, monkeypatch
 ):
-    monkeypatch.setattr(controller_module, "is_vision_capable", lambda _p, _m: True)
+    monkeypatch.setattr(console_configuration_capture, "is_vision_capable", lambda _p, _m: True)
     console = _console(tmp_path, databases, "error")
     console.store.add_pending_attachment(
         console.session_id,
@@ -700,7 +700,7 @@ async def test_resend_applies_the_vision_gate_to_the_turns_attachments(
     user = _user(console)
     assert user.attachments
     failed = _path(console)[1]
-    monkeypatch.setattr(controller_module, "is_vision_capable", lambda _p, _m: False)
+    monkeypatch.setattr(console_configuration_capture, "is_vision_capable", lambda _p, _m: False)
     console.gateway.mode = "ok"
 
     result = await resend_turn(console.controller, user.id)
@@ -1012,7 +1012,7 @@ async def test_refused_echo_resend_sends_its_own_restaged_attachments_once(
 ):
     """The staged-attachment refusal must not refuse the echo's own files when
     they are what is staged (a Restore from the unsent-turn shelf)."""
-    monkeypatch.setattr(controller_module, "is_vision_capable", lambda _p, _m: True)
+    monkeypatch.setattr(console_configuration_capture, "is_vision_capable", lambda _p, _m: True)
     console = _console(tmp_path, databases, "blocked")
     console.store.add_pending_attachment(
         console.session_id, _image("photo.png", b"own-bytes")
