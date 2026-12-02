@@ -82,10 +82,7 @@ async def refuse_turn_action(
     mode = controller._compaction_mode_for(session)
     if mode is ContextCompactionMode.OFF:
         return None
-    from tldw_chatbook.Chat.console_action_capture import (
-        MIXIN_UNAVAILABLE_COPY,
-        HookContextRow,
-    )
+    from tldw_chatbook.Chat.console_action_capture import HookContextRow
     from tldw_chatbook.Chat.console_chat_controller import NATIVE_MESSAGE_ID_KEY
     from tldw_chatbook.Chat.console_prepared_request import compose_current_mixin_messages
     from tldw_chatbook.Chat.console_prompt_mixin_models import MixinSnapshotUnavailableError
@@ -115,7 +112,8 @@ async def refuse_turn_action(
                 attempt_id=turn_context.library_authority.attempt_id,
             )
         except MixinSnapshotUnavailableError:
-            return controller._block(session_id, MIXIN_UNAVAILABLE_COPY)
+            # The replay owns the existing failure outcome for an unavailable snapshot.
+            return None
     hold, alert = await controller._assess_context_compaction(
         session_id=session_id,
         resolution=resolution,
