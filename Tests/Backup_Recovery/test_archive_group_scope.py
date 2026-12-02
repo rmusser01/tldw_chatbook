@@ -47,6 +47,63 @@ def test_version_two_reads_explicit_group_scope():
     assert doc.group_scope.effective_groups == ("settings",)
 
 
+def test_directory_validation_reuses_the_admitted_membership_set(monkeypatch):
+    from tldw_chatbook.Backup_Recovery import group_selection
+
+    raw = _group_manifest()
+    root = raw["directories"][0]
+    root["synthetic"] = False
+    for index in range(2_000):
+        logical_id = f"child-{index}"
+        raw["directories"].append(
+            {
+                **root,
+                "logical_id": logical_id,
+                "relative_path": logical_id,
+                "parent_id": "root",
+                "synthetic": False,
+            }
+        )
+        raw["producer_inventory"].append(
+            {
+                "logical_id": logical_id,
+                "owner_id": "config",
+                "status": "included_directory",
+                "dependencies": ["root"],
+            }
+        )
+    doc = _read(raw)
+    unions = []
+
+    class CountingSet(set):
+        def __or__(self, other):
+            unions.append(len(self))
+            return CountingSet(super().__or__(other))
+
+    monkeypatch.setattr(group_selection, "set", CountingSet, raising=False)
+    group_selection.validate_archive_group_scope(doc)
+    assert len(unions) <= 2
+    # The same validator accepts packaging ancestors and refuses an unknown
+    # physical directory even when all other directories are admitted.
+    extra = doc.directories[0].model_copy(
+        update={"logical_id": "unadmitted", "synthetic": False}
+    )
+    with pytest.raises(ValueError, match="unexpected_group_scope_directory"):
+        group_selection.validate_archive_group_scope(
+            doc.model_copy(update={"directories": (*doc.directories, extra)})
+        )
+    group_selection.validate_archive_group_scope(
+        doc.model_copy(
+            update={
+                "directories": (
+                    *doc.directories,
+                    extra.model_copy(update={"synthetic": True}),
+                )
+            }
+        )
+    )
+
+
 @pytest.mark.parametrize(
     "mutation",
     [
