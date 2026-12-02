@@ -36,6 +36,14 @@ from tldw_chatbook.DB.private_sqlite_protocol import (
 #: ``fork_exec``, which releases the GIL); Windows launches no helper.
 _SPAWN_WITHOUT_FORK = sys.platform == "darwin"
 
+# Each exchange waits on one anonymous pipe at a time. On macOS poll handles
+# high-numbered pipe FDs without allocating a kqueue for the exchange.
+_PIPE_SELECTOR = (
+    selectors.PollSelector
+    if sys.platform == "darwin" and hasattr(selectors, "PollSelector")
+    else selectors.DefaultSelector
+)
+
 _LEASE_KINDS = {
     "prepare": "transient",
     "pin_source": "transient",
@@ -485,7 +493,7 @@ class HelperLease:
         phase_cap = 30.0 if operation == "tts_exact_current" else 5.0
         self._busy = True
         try:
-            with selectors.DefaultSelector() as selector:
+            with _PIPE_SELECTOR() as selector:
                 incoming = self._child.stdout.fileno()
                 outgoing = self._child.stdin.fileno()
                 if self._response is not None:
