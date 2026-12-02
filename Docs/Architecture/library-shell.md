@@ -131,3 +131,12 @@ captured profile/owner getters and a refresh deferred until modal return.
 ADR-196 extends the ADR-172 fixed composite; no aggregate store or schema is added.
 
 Mixin edits affect future captures, including Regenerate and explicit Continue; queued/running attempts and original Retry retain their captured definitions. Workbench and Library share `PromptMixinEditor`. Held completions are fenced to the current mode/view/editor and raw draft; a save returns its exact saved record without discarding newer unsaved typing. The [integrated QA record](../superpowers/qa/2026-11-01-prompt-mix-ins/verification.md) distinguishes production PTY interactions from deterministic adapters and prior Pilot captures.
+
+
+## Chatbook creation and export management
+
+The creation wizard loads 100 items per content type on each worker page. Load
+more items extends the selection pool. Search and category filters apply to
+the loaded tree, and selected IDs survive filter changes and subsequent pages.
+The export manager offers Copy Path, Open Location and Delete on existing files.
+Share and Re-export have visible availability hints and no shortcuts.

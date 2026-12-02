@@ -32,6 +32,7 @@ from tldw_chatbook.Chatbooks.chatbook_models import ContentType
 from tldw_chatbook.UI.Widgets.SmartContentTree import (
     ContentNodeData,
     SmartContentTree,
+    SelectionMode,
 )
 
 SEARCH_DEBOUNCE_SECONDS = 0.3
@@ -270,7 +271,7 @@ async def test_load_completion_reapplies_settled_search_and_preserves_selection(
             await _wait_for_loaded(pilot, tree)
 
             assert tree.filtered_count == 1
-            assert [node.data.id for node in tree.all_nodes if node.display] == [
+            assert [node.data.id for node in tree.all_nodes] == [
                 "alpha"
             ]
             assert tree.get_selections() == {ContentType.NOTE: ["beta"]}
@@ -279,3 +280,94 @@ async def test_load_completion_reapplies_settled_search_and_preserves_selection(
             assert set(tree.get_selections()[ContentType.NOTE]) == {"alpha", "beta"}
     finally:
         release.set()
+
+
+@pytest.mark.asyncio
+async def test_filter_removes_nonmatching_keyboard_rows_and_preserves_selection():
+    tree = SmartContentTree(load_content=lambda: _seed_data(8))
+    app = _TreeHostApp(tree)
+    async with app.run_test() as pilot:
+        await _wait_for_loaded(pilot, tree)
+        tree._bulk_select(SelectionMode.ALL)
+        before = tree.get_selections()
+        first = tree.all_nodes[0].data
+        tree._apply_search_query(first.title.lower())
+        painted = tree.query_one("#content-tree")._tree_lines
+        assert [line.node.data.id for line in painted if line.node.data] == [first.id]
+        tree._apply_search_query("absent-exact-term")
+        assert not [
+            line
+            for line in tree.query_one("#content-tree")._tree_lines
+            if line.node.data
+        ]
+        tree._apply_search_query("")
+        assert tree.get_selections() == before
+
+
+@pytest.mark.asyncio
+async def test_more_pages_keep_prior_selections_and_expose_older_notes_and_briefings(
+    tmp_path,
+):
+    from types import SimpleNamespace
+    from tldw_chatbook.UI.Wizards.ChatbookCreationWizard import (
+        ContentSelectionStep,
+        WizardStepConfig,
+    )
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+    from textual.widgets import Button
+
+    db = CharactersRAGDB(tmp_path / "chat.db", "chatbook-test")
+    for n in range(105):
+        db.add_note(f"Research note {n:03}", "text")
+    note_id = db.list_notes(limit=1, offset=104)[0]["id"]
+    all_briefs = [
+        {"id": f"b{i}", "watchlist_name": f"Briefing {i:03}"} for i in range(205)
+    ]
+
+    class Source:
+        def __getattr__(self, name):
+            return getattr(db, name)
+
+        def list_kept_briefings(self, *, limit, offset=0):
+            return all_briefs[offset : offset + limit]
+
+        def kept_script_counts(self, ids):
+            return {}
+
+    class Host(App):
+        def compose(self):
+            yield ContentSelectionStep(
+                SimpleNamespace(
+                    app_instance=SimpleNamespace(chachanotes_db=Source()),
+                    validate_step=lambda *args: None,
+                ),
+                WizardStepConfig("selection", "Content"),
+            )
+
+    try:
+        async with Host().run_test(size=(100, 38)) as pilot:
+            tree = pilot.app.query_one(SmartContentTree)
+            await _wait_for_loaded(pilot, tree)
+            first = tree.all_nodes[0].data
+            tree.set_selections({first.type: [first.id]})
+            assert (
+                sum(node.data.type == ContentType.NOTE for node in tree.all_nodes)
+                == 100
+            )
+            for _ in range(2):
+                tree.query_one("#content-load-more", Button).press()
+                await pilot.app.workers.wait_for_complete()
+                await pilot.pause()
+            tree._apply_search_query("briefing 204")
+            assert [(n.data.type, n.data.id) for n in tree.all_nodes] == [
+                (ContentType.KEPT_BRIEFING, "b204")
+            ]
+            tree._bulk_select(SelectionMode.ALL)
+            tree._apply_search_query("")
+            assert str(note_id) in {
+                n.data.id for n in tree.all_nodes if n.data.type == ContentType.NOTE
+            }
+            assert first.id in tree.get_selections()[first.type]
+            assert "b204" in tree.get_selections()[ContentType.KEPT_BRIEFING]
+    finally:
+        db.close_connection()
