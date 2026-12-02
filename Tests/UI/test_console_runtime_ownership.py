@@ -677,6 +677,7 @@ async def test_runtime_owns_one_receipt_service_and_coalesces_hydration(
     try:
         assert bridge is not None
         assert runtime.activity_receipts is not None
+        assert bridge._model_workers is not None and bridge._tool_workers is not None
         assert bridge.runs_db is runtime._agent_runs_db
         assert runtime.profile_authority == str((tmp_path / "chat.db").resolve())
         assert runtime.authority_token

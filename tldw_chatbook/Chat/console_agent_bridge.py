@@ -2444,10 +2444,9 @@ class _ModelCallLifeline:
 
     Two owners exist:
 
-    * ``run_reply`` owns one per turn for the PRIMARY agent, torn down when
-      the turn returns (PR #629 Fix 1(c): one loop, and therefore at most
-      one ``httpx`` client swap, per run -- see ``ConsoleProviderGateway.
-      _active_http_client``).
+    * The app bridge exclusively leases an ordinary PRIMARY turn its loop
+      and retains one physically returned driver across sends (ADR-373).
+      Standalone bridges and native preparation own a dedicated turn loop.
     * Each fleet CHILD owns one of its own from birth (PR3a-1 Task 1),
       entered on the child's own thread and torn down when the child
       finishes. A child never borrows the turn's loop, so there is nothing
@@ -5416,6 +5415,7 @@ class ConsoleAgentBridge:
         change_revert_native: Any | None = None,
         runtime_capacity: RuntimeCapacity | None = None,
         runtime_capacity_factory: Callable[[], RuntimeCapacity] | None = None,
+        persistent_workers: bool = False,
         message_store: MessageStore | None = None,
         # run-hooks (Task 5): the runtime's engine accessor, supplied by
         # `ConsoleRuntime.ensure_console_agent_bridge` as its own bound
@@ -5459,6 +5459,11 @@ class ConsoleAgentBridge:
         self._progress_consumers: dict[str, Callable[[str, str, MessageIdentity], None]] = {}
         if message_store is not None:
             message_store.on_enqueue = self._on_progress_enqueue
+        from tldw_chatbook.Agents.tool_workers import DaemonToolWorkers
+        from .console_model_workers import ModelWorkers
+
+        self._model_workers = ModelWorkers(provider_gateway) if persistent_workers else None
+        self._tool_workers = DaemonToolWorkers() if persistent_workers else None
         self._runtime_capacity = runtime_capacity
         self._runtime_capacity_factory = runtime_capacity_factory
         self._runtime_capacity_lock = threading.RLock()
@@ -7556,6 +7561,13 @@ class ConsoleAgentBridge:
         except MessageError:
             return 0
 
+    def close_workers(self) -> None:
+        """Fence reusable tools and close the idle model's pool on its own loop."""
+        if self._tool_workers is not None:
+            self._tool_workers.close()
+        if self._model_workers is not None:
+            self._model_workers.close()
+
     def close_progress(
         self, session_id: str, *, conversation_id: str | None = None
     ) -> None:
@@ -7613,6 +7625,10 @@ class ConsoleAgentBridge:
         """Immediately revoke all live authority without waiting for durable SQL."""
         # This deny-only latch must never wait for initialization's SQL drain.
         self._progress_closed = True
+        if self._tool_workers is not None:
+            self._tool_workers.close()
+        if self._model_workers is not None:
+            self._model_workers.fence()
         message_store = self._message_store
         if message_store is not None:
             message_store.begin_close()
@@ -7643,6 +7659,7 @@ class ConsoleAgentBridge:
 
     def _finish_close_all_progress(self) -> None:
         """Wait away from the UI for initialization, then release exact queue state."""
+        self.close_workers()
         with self._message_store_lock:
             message_store = self._message_store
         if message_store is not None:

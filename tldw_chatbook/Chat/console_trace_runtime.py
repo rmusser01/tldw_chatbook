@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import sqlite3
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
-from dataclasses import replace
+from contextlib import ExitStack, contextmanager, nullcontext
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
 from tldw_chatbook.Chat.console_prepared_request import PreparedProviderRequest
@@ -71,9 +73,56 @@ from tldw_chatbook.Provider_Contract.provider_continuation import (
     parse_provider_continuation_json,
     validate_continuation_restore,
 )
-from tldw_chatbook.DB.base_db import operation_owned_connection
+from tldw_chatbook.DB.base_db import operation_owned_connection, worker_owned_connection
 
 REVISION_OWNER_LOOKUP_BATCH_SIZE = 256
+
+
+@dataclass
+class _AgentTraceConnections:
+    thread: threading.Thread
+    task: asyncio.Task
+    stack: ExitStack
+    databases: set = field(default_factory=set)
+    active: bool = True
+
+
+_model_trace_owner: ContextVar[_AgentTraceConnections | None] = ContextVar(
+    "model_trace_owner", default=None
+)
+
+
+@contextmanager
+def agent_trace_connections() -> Iterator[None]:
+    """Own handles lazily for one provider call on its exclusive agent loop."""
+    with ExitStack() as stack:
+        owner = _AgentTraceConnections(
+            threading.current_thread(), asyncio.current_task(), stack
+        )
+        token = _model_trace_owner.set(owner)
+        try:
+            yield
+        finally:
+            owner.active = False
+            _model_trace_owner.reset(token)
+
+
+@contextmanager
+def _reservation_connection(database) -> Iterator[None]:
+    owner = _model_trace_owner.get()
+    if (
+        owner is not None
+        and owner.active
+        and owner.thread is threading.current_thread()
+        and owner.task is asyncio.current_task()
+    ):
+        from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+        if type(database) is CharactersRAGDB and database not in owner.databases:
+            owner.stack.enter_context(worker_owned_connection(database))
+            owner.databases.add(database)
+    with operation_owned_connection(database):
+        yield
 
 
 def _utc_now() -> str:
@@ -534,7 +583,7 @@ class ConsoleTraceBoundaryFactory:
             if request.live_native_custody is None
             else request.live_native_custody.scope(),
             self._lock,
-            operation_owned_connection(self.database),
+            _reservation_connection(self.database),
         ):
             with (
                 _rolled_back_refusal(),

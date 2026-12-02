@@ -710,7 +710,13 @@ def chat_call_impl(
         from tldw_chatbook.Agents.goal_storage_lifetime import owned_goal_storage
 
         if workflow_preparation is None:
-            await _consume_body()
+            if self._capture_mode is bridge.ConsoleTraceCaptureMode.CAPTURE_ON:
+                from .console_trace_runtime import agent_trace_connections
+
+                with agent_trace_connections():
+                    await _consume_body()
+            else:
+                await _consume_body()
         else:
             with (
                 workflow_preparation._planning_storage_return()

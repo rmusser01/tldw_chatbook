@@ -36,6 +36,7 @@ FutureTimeoutError = _futures.TimeoutError
 
 
 if TYPE_CHECKING:
+    from .tool_workers import DaemonToolWorkers
     from pathlib import Path
 
     from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
@@ -2148,10 +2149,8 @@ def _call_with_timeout(
     Always returns a ToolResult: ``fn``'s value on success, ``ok=False`` with
     the message on a raised exception, or an ``ok=False`` timeout/cancelled
     result if ``fn`` does not finish in time or the run is cancelled first. A
-    per-call daemon thread (NOT a ThreadPoolExecutor ``with`` block, whose
-    __exit__ would join the hung worker and defeat the timeout; NOT a shared
-    pool, which a single hung tool would saturate) is used; on timeout the
-    worker is abandoned to die with the process — Python cannot forcibly kill
+    runtime-owned daemon may be reused after its call physically returns. A
+    timed-out worker stays occupied while new calls use another daemon — Python cannot forcibly kill
     a thread, but ``daemon`` means it never blocks interpreter shutdown, and
     for a side-effecting tool (notably an MCP call already past its own
     approval/execution bounds -- see ``RunBudget.max_tool_call_seconds``'s
@@ -2194,7 +2193,10 @@ def _call_with_timeout(
     from .automatic_work_budget import AutomaticWorkRefused
     from .automatic_work_runtime import current_automatic_work
 
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
     from .tool_output import bind_tool_output_sink, current_tool_output_sink
+    from .tool_workers import DaemonToolWorkers
 
     automatic_work = current_automatic_work()
     output_sink = current_tool_output_sink()
@@ -2259,6 +2261,13 @@ def _call_with_timeout(
         # returns at once and the run ends (TASK-40716).
         operation.retain_unproven(tool_name).hold()
 
+    def invoke_tool():
+        try:
+            return fn()
+        except BaseException as error:
+            box["call_error"] = error
+            raise
+
     @worker_guard(execution_owner)
     def _admitted_call() -> None:
         from .execution_capacity import bind_ordinary_tree
@@ -2305,7 +2314,17 @@ def _call_with_timeout(
                                 if raw_cli_call
                                 else contextlib.nullcontext(),
                             ):
-                                result = fn()
+                                try:
+                                    result = run_finite_local_worker(invoke_tool)
+                                except BaseException as error:
+                                    if (
+                                        source_scope is not None
+                                        and error is not box.get("call_error")
+                                    ):
+                                        # Native retirement failed after invocation. Preserve
+                                        # the original source and capacity until positive return.
+                                        retain_unknown_return()
+                                    raise
                                 box["result"] = (
                                     dataclasses.replace(
                                         result, dispatch_state="settled"
@@ -2384,10 +2403,19 @@ def _call_with_timeout(
                 retained_source.__exit__(None, None, None)
 
     try:
-        worker = threading.Thread(target=_runner, name=f"tool-{tool_name}", daemon=True)
-        worker.start()
-        if workflow_prepared is not None:
-            workflow_prepared._tool_workers.append(worker)
+        pool = getattr(execution_owner, "tool_workers", None)
+        if (
+            isinstance(pool, DaemonToolWorkers)
+            and workflow_prepared is None
+            and ssh_call is None
+            and raw_cli_call is None
+        ):
+            worker = pool.submit(_runner)
+        else:
+            worker = threading.Thread(target=_runner, name=f"tool-{tool_name}", daemon=True)
+            worker.start()
+            if workflow_prepared is not None:
+                workflow_prepared._tool_workers.append(worker)
     except BaseException as exc:  # noqa: BLE001 -- failed tool starts return a ToolResult
         if operation is not None:
             operation.finish()
@@ -2612,6 +2640,7 @@ class AgentService:
         ) = None,
         run_model_scope: RunModelScope | None = None,
         runtime_capacity: RuntimeCapacity | None = None,
+        tool_workers: DaemonToolWorkers | None = None,
         work_origin: WorkOrigin = WorkOrigin.MANUAL,
         work_chain_id: str | None = None,
         worktree_repo_authority: RunAdmittedWorkspaceRoot | None = None,
@@ -2627,6 +2656,7 @@ class AgentService:
         if not isinstance(work_origin, WorkOrigin):
             raise TypeError("work_origin must be a WorkOrigin")
         self.runtime_capacity = runtime_capacity or RuntimeCapacity.from_settings()
+        self.tool_workers = tool_workers
         # asyncio.to_thread carries the accepted caller context here; raw child
         # and tool threads below must explicitly bind the same immutable owner.
         self._workflow_preparation_lock = threading.Lock()
