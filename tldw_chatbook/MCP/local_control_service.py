@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 from uuid import uuid4
@@ -22,7 +23,7 @@ from tldw_chatbook.Library.library_tool_contract import (
     LibraryToolDescriptor,
 )
 
-from .activation import batch_guard, guarded, request_guard
+from .activation import batch_guard, guarded, request_guard, tool_guarded, tool_io, tool_worker_active
 from .client import MCPClient
 from .tool_results import MCPToolResult, current_dispatch, transport_failure
 from .local_runtime_delegate import LocalMCPRuntimeDelegate
@@ -207,9 +208,36 @@ class LocalMCPControlService:
             self.client._definition_store = self.store
         if isinstance(self.runtime_delegate, LocalMCPRuntimeDelegate):
             self.runtime_delegate._definition_store = self.store
+        self._tool_governance_lock = threading.Lock()
         self._runtime_activity_limit = 50
         self._goal_connected_profiles: dict[str, tuple[object, str]] = {}
         self.connection_ownership = None
+
+    async def _tool_store_call(self, name, *args, **kwargs):
+        """Read or write the installed stock store off-loop during tool dispatch."""
+        store = self.store
+        method = getattr(store, name)
+        if (
+            tool_worker_active()
+            and type(store) is LocalMCPStore
+            and getattr(method, "__func__", None) is _TOOL_STORE_METHODS[name]
+        ):
+            return await tool_io(method, *args, **kwargs)
+        return method(*args, **kwargs)
+
+    async def _tool_governance_io(self, function, *args, **kwargs):
+        """Keep custom governance callbacks on their caller's loop."""
+        if (
+            type(self) is LocalMCPControlService
+            and type(self.store) is LocalMCPStore
+            and all(
+                getattr(getattr(self, name), "__func__", None) is original
+                for name, original in _TOOL_GOVERNANCE_METHODS.items()
+            )
+            and not vars(self.store).keys() & _GOVERNANCE_STORE_METHODS
+        ):
+            return await tool_io(function, *args, **kwargs)
+        return function(*args, **kwargs)
 
     def save_owned_profile(
         self,
@@ -724,7 +752,7 @@ class LocalMCPControlService:
         if current_mcp_invocation_policies():
             raise PermissionError("hook_mcp_connection_required")
         self._require_allowed("mcp.external_profiles.launch.local")
-        profile = self.store.get_profile(profile_id)
+        profile = await self._tool_store_call("get_profile", profile_id)
         if profile is None:
             raise KeyError(f"Unknown profile_id: {profile_id}")
         profile_id = profile.profile_id
@@ -794,7 +822,7 @@ class LocalMCPControlService:
                 raise RuntimeError(
                     f"Connected profile '{profile.profile_id}' returned no discoverable capabilities"
                 )
-            self.store.save_discovery_snapshot(profile.profile_id, snapshot)
+            await self._tool_store_call("save_discovery_snapshot", profile.profile_id, snapshot)
             return snapshot
         except BaseException:
             # Only clean up the connection this call established, never a
@@ -825,10 +853,13 @@ class LocalMCPControlService:
 
     def goal_tool_binding(self, profile_id: str, tool_name: str, *, tool_id: str):
         """Snapshot an exact configured target and its currently discovered shape."""
+        profile = self.store.get_profile(profile_id)
+        return self._goal_binding_from_profile(profile, profile_id, tool_name, tool_id)
+
+    def _goal_binding_from_profile(self, profile, profile_id, tool_name, tool_id):
         from tldw_chatbook.Agents.goal_models import GoalMCPBinding
         from tldw_chatbook.MCP.permission_store import definition_hash
 
-        profile = self.store.get_profile(profile_id)
         if (
             profile is None
             or profile.transport != "stdio"
@@ -849,7 +880,7 @@ class LocalMCPControlService:
             ),
         )
 
-    def _check_goal_tool_binding(self, goal, profile_id, tool_name, *, connected):
+    async def _check_goal_tool_binding(self, goal, profile_id, tool_name, *, connected):
         from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
 
         binding = next(
@@ -861,7 +892,7 @@ class LocalMCPControlService:
             ),
             None,
         )
-        profile = self.store.get_profile(profile_id)
+        profile = await self._tool_store_call("get_profile", profile_id)
         if (
             binding is None
             or profile is None
@@ -878,10 +909,14 @@ class LocalMCPControlService:
                 or digest != binding.profile_sha256
             ):
                 raise AutomaticWorkRefused("mcp_connection_changed")
-            if (
-                self.goal_tool_binding(profile_id, tool_name, tool_id=binding.tool_id)
-                != binding
-            ):
+            resolver = self.goal_tool_binding
+            if getattr(resolver, "__func__", None) is _STOCK_GOAL_BINDING:
+                observed = self._goal_binding_from_profile(
+                    profile, profile_id, tool_name, binding.tool_id
+                )
+            else:
+                observed = resolver(profile_id, tool_name, tool_id=binding.tool_id)
+            if observed != binding:
                 raise AutomaticWorkRefused("mcp_definition_changed")
 
     @producer_call
@@ -907,7 +942,7 @@ class LocalMCPControlService:
         }
 
     @producer_call
-    @guarded
+    @tool_guarded
     async def execute_external_tool_result(
         self,
         profile_id: str,
@@ -920,7 +955,7 @@ class LocalMCPControlService:
         )
 
     @producer_call
-    @guarded
+    @tool_guarded
     async def execute_external_tool(
         self,
         profile_id: str,
@@ -958,16 +993,16 @@ class LocalMCPControlService:
 
         check_mcp_invocation_policies()
         self._require_allowed("mcp.external_profiles.trigger.local")
-        from tldw_chatbook.Agents.automatic_work_runtime import current_automatic_work
+        from tldw_chatbook.Agents.automatic_work_runtime import check_automatic_work_for_mcp, current_automatic_work
 
         automatic_work = current_automatic_work()
         if automatic_work is not None:
-            automatic_work.check()
+            await check_automatic_work_for_mcp(automatic_work)
         goal = automatic_work.goal if automatic_work is not None else None
         if goal is not None:
-            self._check_goal_tool_binding(goal, profile_id, tool_name, connected=False)
+            await self._check_goal_tool_binding(goal, profile_id, tool_name, connected=False)
         client = self._get_client()
-        profile = self.store.get_profile(profile_id)
+        profile = await self._tool_store_call("get_profile", profile_id)
         if profile is not None and profile.plugin_owner is not None:
             from .connection_ownership import owned_invocation
 
@@ -998,17 +1033,36 @@ class LocalMCPControlService:
             await self.connect_profile(profile_id)
         check_mcp_invocation_policies()
         if automatic_work is not None:
-            automatic_work.check()
+            await check_automatic_work_for_mcp(automatic_work)
         if goal is not None:
-            self._check_goal_tool_binding(goal, profile_id, tool_name, connected=True)
-        if typed_result:
-            call = getattr(client, "call_tool_result", None)
-            if not callable(call):
-                return transport_failure(
-                    "mcp_typed_result_unavailable", current_dispatch()
-                )
-            return await call(profile_id, tool_name, arguments or {})
-        payload = await client.call_tool(profile_id, tool_name, arguments or {})
+            await self._check_goal_tool_binding(
+                goal, profile_id, tool_name, connected=True
+            )
+        from .tool_dispatch import tool_dispatch_check
+
+        selected_session = getattr(client, "sessions", {}).get(profile_id)
+
+        def check_session():
+            check_mcp_invocation_policies()
+            if getattr(client, "sessions", {}).get(profile_id) is not selected_session:
+                raise PermissionError("mcp_connection_changed")
+
+        async def check_goal():
+            await self._check_goal_tool_binding(
+                goal, profile_id, tool_name, connected=True
+            )
+
+        with tool_dispatch_check(
+            current=check_session, native=check_goal if goal is not None else None
+        ):
+            if typed_result:
+                call = getattr(client, "call_tool_result", None)
+                if not callable(call):
+                    return transport_failure(
+                        "mcp_typed_result_unavailable", current_dispatch()
+                    )
+                return await call(profile_id, tool_name, arguments or {})
+            payload = await client.call_tool(profile_id, tool_name, arguments or {})
         if isinstance(payload, dict) and "error" in payload:
             raise RuntimeError(payload["error"])
         return payload
@@ -1386,33 +1440,41 @@ class LocalMCPControlService:
             "results": results,
         }
 
+    def _admit_builtin_tool(self, tool_name, arguments):
+        """Serialize an ask decision with its single pending approval publication."""
+        with self._tool_governance_lock:
+            try:
+                governance = self._require_runtime_governance_allowed(
+                    "tool.execute",
+                    {"tool_name": tool_name, "arguments": arguments},
+                )
+            except PermissionError as exc:
+                governance = self._governance_preview_for_runtime_action(
+                    "tool.execute",
+                    {"tool_name": tool_name, "arguments": arguments},
+                )
+                self._record_runtime_activity(
+                    action_name="tool.execute",
+                    target=tool_name,
+                    governance=governance,
+                    ok=False,
+                    blocked=True,
+                    error=str(exc),
+                )
+                raise
+            return governance
+
     @producer_call
-    @guarded
+    @tool_guarded
     async def execute_tool(
         self, tool_name: str, arguments: Mapping[str, Any] | None = None
     ) -> dict[str, Any]:
         self._require_allowed("mcp.runtime.trigger.local")
         normalized_tool_name = str(tool_name or "").strip()
         normalized_arguments = dict(arguments or {})
-        try:
-            governance = self._require_runtime_governance_allowed(
-                "tool.execute",
-                {"tool_name": normalized_tool_name, "arguments": normalized_arguments},
-            )
-        except PermissionError as exc:
-            governance = self._governance_preview_for_runtime_action(
-                "tool.execute",
-                {"tool_name": normalized_tool_name, "arguments": normalized_arguments},
-            )
-            self._record_runtime_activity(
-                action_name="tool.execute",
-                target=normalized_tool_name,
-                governance=governance,
-                ok=False,
-                blocked=True,
-                error=str(exc),
-            )
-            raise
+        governance = await self._tool_governance_io(
+            self._admit_builtin_tool, normalized_tool_name, normalized_arguments
+        )
         observation = current_dispatch()
         observation.state = "uncertain"
         try:
@@ -1424,7 +1486,8 @@ class LocalMCPControlService:
             observation.state = "settled"
             raise
         observation.state = "settled"
-        self._record_runtime_activity(
+        await self._tool_governance_io(
+            self._record_runtime_activity,
             action_name="tool.execute",
             target=normalized_tool_name,
             governance=governance,
@@ -1918,6 +1981,34 @@ class LocalMCPControlService:
             action_id=action_id,
             runtime_state_override=RuntimeSourceState(active_source="local"),
         )
+
+
+# Only scheduling changes for the stock synchronous governance path. Custom
+# callbacks retain their original loop and still make the authorization decision.
+_STOCK_GOAL_BINDING = LocalMCPControlService.goal_tool_binding
+_TOOL_GOVERNANCE_METHODS = {
+    name: getattr(LocalMCPControlService, name)
+    for name in (
+        "_admit_builtin_tool",
+        "_require_runtime_governance_allowed",
+        "_governance_preview_for_runtime_action",
+        "_find_governance_rule",
+        "_find_latest_approval_request",
+        "_create_pending_runtime_approval",
+        "_resolve_runtime_action_ids",
+        "_record_runtime_activity",
+    )
+}
+_GOVERNANCE_STORE_METHODS = {
+    "list_governance_rules",
+    "list_approval_requests",
+    "save_approval_request",
+    "record_runtime_activity",
+}
+_TOOL_STORE_METHODS = {
+    name: getattr(LocalMCPStore, name)
+    for name in ("get_profile", "save_discovery_snapshot")
+}
 
 
 # Callable provenance captured at definition time; no native authority is retained.

@@ -24,6 +24,7 @@ from .activation import guarded
 from .client import _JSONRPCError, _StdioJSONRPCConnection
 from .local_store import TransportProfile
 from .protocol_profiles import header_value, protocol_profile, tool_header_paths
+from .tool_dispatch import ToolDispatchRefused, require_tool_dispatch
 from .tool_results import (
     MAX_OUTPUT_LINE_BYTES,
     MCPDispatchObservation,
@@ -204,6 +205,9 @@ class StreamableHTTPConnection(_StdioJSONRPCConnection):
                         event.endswith("send_request_headers.started")
                         and _dispatch is not None
                     ):
+                        await require_tool_dispatch(_dispatch)
+                        if self._closed:
+                            raise ToolDispatchRefused("mcp_session_changed")
                         _dispatch.state = "uncertain"
 
                 exchange_started = True
@@ -226,7 +230,7 @@ class StreamableHTTPConnection(_StdioJSONRPCConnection):
                 except Exception:  # noqa: BLE001
                     logger.debug("MCP cancellation notification could not be sent")
             raise
-        except _JSONRPCError:
+        except (_JSONRPCError, ToolDispatchRefused):
             raise
         except Exception:
             # Header/credential refusal precedes transport I/O and must not kill

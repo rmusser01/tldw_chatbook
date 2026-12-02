@@ -11,8 +11,11 @@ from typing import Any
 from tldw_chatbook.Agents.agent_models import ToolCatalogEntry, ToolResult, ToolSchema
 from tldw_chatbook.Agents.mcp_tool_provider import MCPToolProvider
 from tldw_chatbook.MCP.connection_ownership import OwnedMCPInvocation, owned_invocation
+from tldw_chatbook.MCP.unified_control_plane_service import UnifiedMCPControlPlaneService
 
 _permission_profile = ContextVar("plugin_mcp_permission_profile", default=None)
+_NATIVE_GATE = UnifiedMCPControlPlaneService.gate_tool_test
+_NATIVE_ARG_RULE = UnifiedMCPControlPlaneService.arg_rule_allows_call
 
 
 class PluginMCPProvider(MCPToolProvider):
@@ -183,6 +186,104 @@ class PluginMCPProvider(MCPToolProvider):
         # Called under the original invocation's captured permission profile.
         self._check_permission(tool, args, decision)
 
+    async def _check_invocation_permission(self, tool, args, decision):
+        """Read the stock policy once, then apply the actor, profile and persona on their loop."""
+        from tldw_chatbook.MCP.activation import tool_io
+        from tldw_chatbook.MCP.console_snapshot import standard_console_sources
+        from tldw_chatbook.MCP.permission_store import (
+            arg_rule_allows,
+            resolve_effective_state,
+        )
+
+        service = self._service
+
+        def native_readers():
+            return (
+                standard_console_sources(service, _include_log=False, _bound=False)
+                and getattr(service.gate_tool_test, "__func__", None) is _NATIVE_GATE
+                and getattr(service.arg_rule_allows_call, "__func__", None)
+                is _NATIVE_ARG_RULE
+            )
+
+        custom_reads = {
+            "_check_permission",
+            "_kill_switch_engaged",
+            "_arg_rule_allows_safe",
+        }
+        if (
+            type(self) is not PluginMCPProvider
+            or custom_reads.intersection(vars(self))
+            or not native_readers()
+        ):
+            self._check_permission(tool, args, decision)
+            return lambda: self._check_permission(tool, args, decision)
+
+        self._check_actor(tool)
+        local, selected = service.local_service, service.local_service.store
+        expected = service._permission_store
+
+        def read_policy():
+            if (
+                not native_readers()
+                or service.local_service is not local
+                or local.store is not selected
+            ):
+                raise PermissionError("plugin_permission_changed")
+            store = service.permission_store
+            if store is None or (expected is not None and store is not expected):
+                raise PermissionError("plugin_permission_changed")
+            # Capture the observed token under the same reentrant lock as load.
+            # Later writes invalidate it before publishing the updated policy.
+            with store.mutation_fence():
+                payload = store.load()
+                publication = store._permission_publication
+                return store, store.path, payload, publication, publication.token
+
+        try:
+            store, path, payload, publication, token = await tool_io(read_policy)
+        except Exception:
+            # As with the synchronous kill switch, unavailable policy blocks the call.
+            raise PermissionError("plugin_permission_changed") from None
+
+        def require_current():
+            self._check_actor(tool)
+            profile = self._profile_kwargs()
+            if (
+                self._service is not service
+                or service.local_service is not local
+                or local.store is not selected
+                or service._permission_store is not store
+                or store.path != path
+                or not native_readers()
+                or profile != _permission_profile.get()
+                or payload.get("kill_switch", False)
+            ):
+                raise PermissionError("plugin_permission_changed")
+            state = self._persona_floor(
+                resolve_effective_state(payload, tool, **profile), tool
+            )
+            if state.state == "deny" or (
+                decision == "allowed"
+                and state.state != "allow"
+                and not arg_rule_allows(payload, tool, args, **profile)
+            ):
+                raise PermissionError("plugin_permission_changed")
+            if decision == "approved-session" and not self._is_session_approved_safe(
+                tool
+            ):
+                raise PermissionError("plugin_permission_changed")
+            if (
+                store._permission_publication is not publication
+                or token is None
+                or publication.token is not token
+                or publication.pending
+                or publication.uncertain
+            ):
+                raise PermissionError("plugin_permission_changed")
+
+        require_current()
+        return require_current
+
     def _result_currentness(self, tool, args, decision):
         current = super()._result_currentness(tool, args, decision)
         snapshot = self.snapshot
@@ -250,7 +351,7 @@ class PluginMCPProvider(MCPToolProvider):
                 self.snapshot,
                 mapping["component_id"],
                 mapping,
-                lambda: self._check_permission(tool, args, decision),
+                lambda: self._check_invocation_permission(tool, args, decision),
             )
         )
         try:

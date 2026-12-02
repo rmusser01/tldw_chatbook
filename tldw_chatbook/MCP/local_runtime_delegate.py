@@ -5,7 +5,7 @@ from typing import Any, Callable, Mapping
 
 from tldw_chatbook.Library.library_tool_contract import LIBRARY_TOOL_DESCRIPTORS
 
-from .activation import batch_guard, guarded, in_worker, request_guard
+from .activation import batch_guard, guarded, in_worker, request_guard, tool_guarded
 from .hub_tool_catalog import DIRECT_RUNTIME_UNAVAILABLE_TOOLS
 from .server import MCP_AVAILABLE, describe_local_mcp_capabilities
 
@@ -398,7 +398,7 @@ class LocalMCPRuntimeDelegate:
             "issues": issues,
         }
 
-    @guarded
+    @tool_guarded
     async def execute_tool(
         self, tool_name: str, arguments: Mapping[str, Any] | None = None
     ) -> Any:

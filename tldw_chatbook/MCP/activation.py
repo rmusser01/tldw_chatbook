@@ -2,12 +2,15 @@
 
 import asyncio
 import sys
+import threading
 from collections.abc import Mapping
-from functools import wraps
+from contextlib import ExitStack, asynccontextmanager, contextmanager
+from contextvars import Context, ContextVar, copy_context
+from functools import partial, wraps
 from pathlib import Path
 
 from tldw_chatbook.Backup_Recovery import bootstrap, profile_paths
-from tldw_chatbook.Backup_Recovery.admission_runtime import RecoveryAdmissionGuard
+from tldw_chatbook.Backup_Recovery.admission_runtime import RecoveryAdmissionGuard, execution_identity
 
 
 class MCPActivationRequired(PermissionError):
@@ -87,11 +90,183 @@ def execution(service, *, sources=()):
     return _guard.execution(service, sources=sources)
 
 
+# Keep sequential tool calls warm. Overlapping calls retain exclusive workers;
+# limiting idle threads never makes a parent wait for its own isolated child.
+_MAX_IDLE_TOOL_WORKERS = 4
+_tool_worker = ContextVar("mcp_tool_admission_worker", default=None)
+
+
+class _ToolWorker:
+    """Own the native execution contexts for one asyncio tool-call task."""
+
+    def __init__(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.owner = execution_identity()
+        self.bindings = (_guard.context,)
+        self.context = copy_context()
+        # A surrounding *synchronous* guard may supply observations. The
+        # worker obtains all its own leases, and never borrows that state.
+        self.context.run(_guard.context.set, None)
+        loop = asyncio.get_running_loop()
+        cache = getattr(loop, "_tldw_mcp_admission_workers", None)
+        if cache is None or cache[0] != self.owner[0]:
+            cache = (self.owner[0], [])
+            loop._tldw_mcp_admission_workers = cache
+        self.idle = cache[1]
+        self.executor = (
+            self.idle.pop()
+            if self.idle
+            else ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="mcp-tool-admission"
+            )
+        )
+
+    def close(self):
+        executor = self.executor
+        self.executor = None
+        self.context = None
+        if len(self.idle) < _MAX_IDLE_TOOL_WORKERS:
+            self.idle.append(executor)
+        else:
+            executor.shutdown(wait=False)
+
+    async def submit(self, function, *args):
+        from tldw_chatbook.Agents.hooks_v2.ownership import join_hook_worker
+
+        if self.executor is None or self.owner != execution_identity():
+            raise MCPActivationRequired()
+        submitted = threading.Event()
+        accepted = False
+
+        def invoke():
+            # ThreadPoolExecutor can enqueue and then raise on thread startup.
+            # Such an abandoned job must never enter a lease on a later call.
+            submitted.wait()
+            if accepted:
+                try:
+                    return function(*args)
+                except StopIteration as error:
+                    raise RuntimeError("MCP tool callback raised StopIteration") from error
+
+        try:
+            # Do not leak the issuing task's ambient context into a new thread.
+            pending = Context().run(
+                asyncio.get_running_loop().run_in_executor, self.executor, invoke
+            )
+            accepted = True
+        finally:
+            submitted.set()
+        return await join_hook_worker(pending)
+
+
+@contextmanager
+def tool_worker_isolation():
+    """Deliberately start independent admission for a physically owned child."""
+    token = _tool_worker.set(None)
+    try:
+        with _guard.worker_isolation():
+            yield
+    finally:
+        _tool_worker.reset(token)
+
+
+def tool_worker_active() -> bool:
+    """Whether this task is executing within its own tool admission."""
+    worker = _tool_worker.get()
+    return (
+        worker is not None
+        and worker.executor is not None
+        and worker.owner == execution_identity()
+    )
+
+
+async def tool_io(function, /, *args, **kwargs):
+    """Run and join a synchronous tool operation with its issuing context."""
+    worker = _tool_worker.get()
+    operation = partial(function, *args, **kwargs)
+    if worker is None:
+        from .console_snapshot import _owned_worker
+
+        return await _owned_worker(operation)
+    caller = copy_context()
+
+    def invoke():
+        # Dispatch/hook context can change between awaits. Install only the
+        # native guard state from this worker, in the latest caller context.
+        for variable in worker.bindings:
+            caller.run(variable.set, worker.context.get(variable))
+        return caller.run(operation)
+
+    return await worker.submit(invoke)
+
+
+@asynccontextmanager
+async def tool_io_scope(factory, *, bindings=()):
+    """Retain a physical native context until the issuing coroutine returns.
+
+    The optional ContextVars belong to the native guard and stay on its
+    owning thread, including during transient tool I/O callbacks.
+    """
+    worker = _tool_worker.get()
+    token = None
+    if worker is None:
+        worker = _ToolWorker()
+        token = _tool_worker.set(worker)
+    elif worker.executor is None or worker.owner != execution_identity():
+        raise MCPActivationRequired()
+    stack = ExitStack()
+    previous = worker.bindings
+    worker.bindings = tuple(dict.fromkeys((*previous, *bindings)))
+
+    def enter():
+        stack.enter_context(factory())
+
+    try:
+        # Even if cancellation arrives during entry, the submitted operation
+        # physically returns before this finally block unwinds the same stack.
+        await worker.submit(worker.context.run, enter)
+        yield
+    finally:
+        try:
+            await worker.submit(worker.context.run, stack.close)
+        finally:
+            worker.bindings = previous
+            if token is not None:
+                _tool_worker.reset(token)
+                worker.close()
+
+
+def _tool_execution(service):
+    parent = _guard.context.get()
+    sources = ()
+    if parent is not None:
+        if parent.identity != execution_identity():
+            raise MCPActivationRequired()
+        parent.check(MCPActivationRequired)
+        sources = parent.sources
+    return tool_io_scope(lambda: execution(service, sources=sources))
+
+
+def tool_guarded(function):
+    """Gate a tool effect without doing physical admission on its transport loop."""
+    @wraps(function)
+    async def call(self, *args, **kwargs):
+        async with _tool_execution(self):
+            return await function(self, *args, **kwargs)
+
+    call._mcp_activation_guarded = True
+    return call
+
+
 def guarded(function):
-    """Gate an actual async effect, preserving nested accepted admission."""
+    """Gate actual effects, retaining a tool call's native admission owner."""
 
     @wraps(function)
     async def call(self, *args, **kwargs):
+        if _tool_worker.get() is not None:
+            async with _tool_execution(self):
+                return await function(self, *args, **kwargs)
         with execution(self):
             return await function(self, *args, **kwargs)
 
@@ -115,13 +290,21 @@ def server_branch_guard(function):
 
 async def in_worker(service, function, *args):
     """Worker admission survives cancellation of its asyncio waiter."""
-    sources = _guard.captured_sources(service)
+    worker = _tool_worker.get()
+    if worker is not None:
+        sources = await worker.submit(
+            worker.context.run, _guard.captured_sources, service
+        )
+    else:
+        sources = _guard.captured_sources(service)
 
     def run():
-        with _guard.worker_isolation():
+        with tool_worker_isolation():
             with execution(service, sources=sources):
                 return function(*args)
 
+    # The tool body owns a fresh, independent scope until physical return.
+    # Its established API permits the UI waiter to time out or cancel first.
     return await asyncio.to_thread(run)
 
 
@@ -165,6 +348,9 @@ def batch_guard(function):
 def action_guard(function):
     @wraps(function)
     async def call(self, action_name, payload=None):
+        if action_name == "tool.execute":
+            async with _tool_execution(self):
+                return await function(self, action_name, payload)
         if getattr(self, "selected_source", None) == "server":
             with execution(self):
                 return await function(self, action_name, payload)
@@ -194,7 +380,16 @@ def action_guard(function):
 
 def client_guard(function):
     """Keep the public client bool/error-result refusal convention."""
-    checked = guarded(function)
+    return _client_result_guard(function, guarded)
+
+
+def tool_client_guard(function):
+    """Preserve the client refusal result when a direct tool needs native admission."""
+    return _client_result_guard(function, tool_guarded)
+
+
+def _client_result_guard(function, decorator):
+    checked = decorator(function)
 
     @wraps(function)
     async def call(self, *args, **kwargs):
