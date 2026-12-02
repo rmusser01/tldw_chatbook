@@ -59,6 +59,8 @@ Each synced folder is a **root** with a process lease: admission validates repar
 
 Separately from lasting sync, `FileNotesService` provides session-scoped editing of file-backed notes (open/save/move/delete/restore/reconcile) with **disk authority** (ADR-296): the file is the truth; the DB follows. Guarded git publishing (`file_notes_git_*`) performs session commits and pushes with process containment (ADR-035/038/039) — commit and push are separately gated user actions, never automatic.
 
+Scanning and reconciliation stream files above the 8,000,000-byte editor limit into the exact-byte replica. The service hashes the open file and the replica validates UTF-8 incrementally. A completed scan replaces the current bytes and search index together. An interrupted read keeps the previous recovery copy.
+
 Note templates (`Config_Files/create_custom_template.py`, stored in the user config dir) support `{date}`/`{time}`/`{datetime}` placeholders and feed the Library Notes UI.
 
 Restoring a File Note from a deletion or retained revision stages its exact bytes in a private directory on the destination filesystem. Restore flushes those bytes and publishes the completed file only if the destination remains absent. An interrupted write leaves the recovery copy available on the next scan. After publication, a rescan can rebuild the replica from the complete file.
