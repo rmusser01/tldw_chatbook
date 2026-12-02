@@ -58,7 +58,7 @@ class LibraryIngestJobLinkConflictError(RuntimeError):
     shared_connection=True,
 )
 class LibraryIngestJobsDB(BaseDB):
-    _CURRENT_SCHEMA_VERSION = 7
+    _CURRENT_SCHEMA_VERSION = 8
     _STT_LINEAGE_COLUMNS = (
         ("retry_of_job_id", "TEXT DEFAULT NULL"),
         ("stt_failure_provenance_json", "TEXT DEFAULT NULL"),
@@ -301,6 +301,20 @@ class LibraryIngestJobsDB(BaseDB):
             current_version = 6
         if current_version < 7:
             self._migrate_v6_to_v7()
+        if current_version < 8:
+            from .migrations.library_ingest_jobs_v7_to_v8 import MIGRATION
+
+            with self.transaction() as conn:
+                # Claim the writer lock before rechecking a concurrent opener.
+                conn.execute(
+                    "UPDATE schema_version SET version = version WHERE version = 7"
+                )
+                if (
+                    conn.execute("SELECT version FROM schema_version").fetchone()[0]
+                    == 7
+                ):
+                    for statement in MIGRATION:
+                        conn.execute(statement)
 
     def _migrate_v3_to_v4(self) -> None:
         """Record the id of the media row the SERVER created.

@@ -433,7 +433,7 @@ def test_fresh_v7_schema_has_validated_dispatch_hold(tmp_path):
     assert columns["dispatch_held"]["dflt_value"] == "0"
     assert (
         db._get_connection().execute("SELECT version FROM schema_version").fetchone()[0]
-        == 7
+        == db._CURRENT_SCHEMA_VERSION
     )
     with pytest.raises(sqlite3.IntegrityError):
         db._get_connection().execute(
@@ -472,7 +472,7 @@ def test_genuine_v6_migration_preserves_full_row_and_defaults_unheld(tmp_path):
     assert row["dispatch_held"] == 0
     assert (
         db._get_connection().execute("SELECT version FROM schema_version").fetchone()[0]
-        == 7
+        == db._CURRENT_SCHEMA_VERSION
     )
     db.close()
 
@@ -844,3 +844,83 @@ def test_connections_enable_foreign_key_enforcement(tmp_path):
         assert state == 1, f"foreign_keys pragma is {state}, expected 1 (ON)"
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_skipped_files_remain_terminal_after_reopening(tmp_path, existing):
+    from tldw_chatbook.DB.recovery_core_schema import CORE_SCHEMAS
+
+    path = tmp_path / "jobs.db"
+    if existing:
+        with sqlite3.connect(path) as conn:
+            version, schema = next(
+                (v, ddl)
+                for owner, v, ddl in CORE_SCHEMAS
+                if owner == "db.library_ingest_jobs"
+            )
+            assert version == 7
+            for statement in schema:
+                conn.execute(statement)
+            conn.execute("INSERT INTO schema_version VALUES (7)")
+    store = LibraryIngestJobsDB(path)
+    registry = LibraryIngestJobRegistry()
+    registry.attach_store(store)
+    skipped = registry.submit(source_path=str(tmp_path / "file.xyz"))
+    registry.mark_parsing(skipped.job_id)
+    skipped = registry.mark_skipped(
+        skipped.job_id,
+        reason="Unsupported extension",
+        error_detail={"category": "unsupported_file_type"},
+    )
+    in_progress = registry.submit(source_path=str(tmp_path / "working.txt"))
+    registry.mark_parsing(in_progress.job_id)
+    store.close()
+    reopened = LibraryIngestJobsDB(path)
+    try:
+        restored = {
+            job.job_id: job
+            for job in plan_restore(
+                reopened.all_jobs(),
+                max_persisted=50,
+                now_iso="2026-12-02T01:00:00+00:00",
+            ).jobs
+        }
+        result = restored[skipped.job_id]
+        assert result.state.value == "skipped"
+        assert (
+            result.finished_at_wall == skipped.finished_at_wall
+            and result.error == "Unsupported extension"
+        )
+        assert result.error_detail == {"category": "unsupported_file_type"}
+        assert restored[in_progress.job_id].state.value == "failed"
+        assert "Interrupted" in restored[in_progress.job_id].error
+        assert registry.requeue(skipped.job_id) is None
+    finally:
+        reopened.close()
+
+
+def test_backup_validator_migrates_exact_v7_ingest_jobs_with_rows(tmp_path):
+    from threading import Event
+    from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
+    from tldw_chatbook.DB.recovery_core import core_adapters
+    from tldw_chatbook.DB.recovery_core_schema import CORE_SCHEMAS
+
+    path = tmp_path / "retained.db"
+    _, _, schema = next(
+        row for row in CORE_SCHEMAS if row[0] == "db.library_ingest_jobs"
+    )
+    with sqlite3.connect(path) as db:
+        for ddl in schema:
+            db.execute(ddl)
+        db.execute("INSERT INTO schema_version VALUES (7)")
+        db.execute(
+            "INSERT INTO ingest_jobs(seq, job_id, source_path, state) VALUES (1,'ingest-job-1','note','done')"
+        )
+    owner = next(
+        item for item in core_adapters() if item.owner_id == "db.library_ingest_jobs"
+    )
+    assert validate_candidate(owner, path, Event(), migrate=False) == ()
+    assert validate_candidate(owner, path, Event(), migrate=True) == ()
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (8,)
+        assert db.execute("SELECT job_id, state FROM ingest_jobs").fetchone() == ("ingest-job-1","done")

@@ -92,6 +92,7 @@ Quit semantics (accepted v1 limits): a WRITING job finishes its DB write; PARSIN
 ## Boundaries
 
 - Library owns user-facing import UI + canvases; **job lifecycle authority is the media reading scope service** (ADR-014); Settings owns durable ingestion-source administration (ADR-013/014).
+- Unsupported imports persist as skipped with their reason and completion time. Queue restore keeps this terminal outcome and offers no retry. See [ADR-371](../../backlog/decisions/371-durable-skipped-library-imports.md).
 - The job registry is UI-thread-only with no internal locking; background threads marshal through `call_from_thread`; returned jobs are copies.
 - Parse workers never touch the media DB; the writer never touches parse workers.
 - The RAG search surface is documented in [rag.md](./rag.md) — this shell only hosts the canvas.
