@@ -46,6 +46,9 @@ from textual.widgets import Button
 # under the collection bootstrap first, before config freezes its source owner.
 import tldw_chatbook.app  # noqa: F401
 from tldw_chatbook.Widgets import glyph_fallback
+from Tests.UI.test_console_rail_filter_typing import (
+    _settled_tray as _settled_width_tray,
+)
 from Tests.UI.test_console_run_tick_layout_requests import _LayoutRequests, _names
 from Tests.UI.test_console_send_transition_layout_requests import (
     _browser_delta,
@@ -269,7 +272,12 @@ async def _remount(host, pilot, state) -> ConsoleWorkspaceContextTray:
         state, content="conversations", id="console-workspace-context"
     )
     await host.mount(host.tray)
-    return await _settled_tray(host, pilot)
+    tray = await _settled_tray(host, pilot)
+    # The fallback title width can outlive the first idle pump.
+    if not tray._row_width_measured or tray.recompose_in_flight:
+        await _settled_width_tray(host, pilot)
+    assert tray._row_width_measured and not tray.recompose_in_flight
+    return tray
 
 
 async def test_browser_paint_deltas_match_a_rebuild(monkeypatch) -> None:

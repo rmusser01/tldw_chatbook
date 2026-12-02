@@ -254,6 +254,8 @@ async def _open_picker(
     try:
         async with asyncio.timeout(WAIT):
             while True:
+                # Pace the readiness poll while native slice reads are pending.
+                await pilot.pause(0.02)
                 await library.wait_for_refresh()
                 found = library.query(button_id)
                 if not found or _unsettled(host, library):
