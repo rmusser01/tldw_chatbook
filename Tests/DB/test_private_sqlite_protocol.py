@@ -9,6 +9,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -93,6 +94,74 @@ def test_reader_handles_short_reads_and_clean_eof():
     assert codec.read_frame(io.BytesIO()) is None
     with pytest.raises(codec.ProtocolError):
         codec.read_frame(io.BytesIO(b"\x00"))
+
+
+@pytest.mark.parametrize(
+    "direction",
+    [
+        "child_input",
+        pytest.param(
+            "parent_reply",
+            marks=pytest.mark.skipif(os.name != "posix", reason="POSIX helper"),
+        ),
+    ],
+)
+def test_private_pipe_decodes_each_length_header_once(direction, tmp_path, monkeypatch):
+    """A prepare/close exchange decodes one header per message on either end."""
+    codec = protocol()
+    process = importlib.import_module("tldw_chatbook.DB.private_sqlite_process")
+    original_unpack = struct.unpack
+    headers = []
+
+    def count_header(format_string, data):
+        if format_string == "!I":
+            headers.append(bytes(data))
+        return original_unpack(format_string, data)
+
+    monkeypatch.setattr(struct, "unpack", count_header)
+    path = tmp_path / "private.sqlite"
+    if direction == "child_input":
+        frames = [
+            codec.encode_frame(request(path)),
+            codec.encode_frame({"version": 1, "operation": "close"}),
+        ]
+        stream = io.BytesIO(b"".join(frames))
+        assert codec.read_frame(stream) == request(path)
+        assert codec.read_frame(stream) == {"version": 1, "operation": "close"}
+        assert codec.read_frame(stream) is None
+    else:
+
+        def deadline():
+            return process.OperationDeadline(time.monotonic() + 5.0)
+
+        with process.HelperAdmission().reserve(
+            transient=1, retained=0, deadline=deadline()
+        ) as owner:
+            lease = process.HelperLease.start(
+                codec.PrepareRequest(str(path), True, True, False),
+                operation="prepare",
+                reservation=owner,
+                deadline=deadline(),
+            )
+            assert lease.initial_result.main_identity.ino == path.stat().st_ino
+        assert lease.cleanup_state == "reaped"
+
+    assert len(headers) == 2
+
+
+def test_stream_keeps_next_frame_after_maximum_sized_body():
+    codec = protocol()
+    close = {"version": 1, "operation": "close"}
+    body = json.dumps(close).encode().ljust(codec.MAX_BODY_BYTES, b" ")
+    first = framed(body)
+    second = codec.encode_frame(close)
+    stream = io.BytesIO(first + second)
+    assert codec.read_frame(stream) == close
+    assert stream.tell() == len(first)
+    assert codec.read_frame(stream) == close
+    assert codec.read_frame(stream) is None
+    with pytest.raises(codec.ProtocolError):
+        codec.decode_frame(first + second)
 
 
 def test_encode_rejects_oversized_path_and_nonfinite_values():
