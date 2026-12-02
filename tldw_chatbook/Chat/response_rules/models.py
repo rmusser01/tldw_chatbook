@@ -13,6 +13,19 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 
+CaseType = Literal[
+    "recorded_violation",
+    "synthetic_violation",
+    "synthetic_correction",
+    "synthetic_acceptable",
+]
+CASE_TYPES: tuple[CaseType, ...] = (
+    "recorded_violation",
+    "synthetic_violation",
+    "synthetic_correction",
+    "synthetic_acceptable",
+)
+
 MAX_DEFINITION_BYTES = 8192
 MAX_TITLE_CHARACTERS = 120
 MAX_APPLICABILITY_BYTES = 1024
@@ -241,12 +254,7 @@ class RuleAssessment:
 @dataclass(frozen=True, slots=True)
 class RuleCaseResult:
     case_id: str
-    case_type: Literal[
-        "recorded_violation",
-        "synthetic_violation",
-        "synthetic_correction",
-        "synthetic_acceptable",
-    ]
+    case_type: CaseType
     check: RuleCheck
 
 

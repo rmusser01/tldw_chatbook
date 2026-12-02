@@ -7,21 +7,21 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, replace
-from typing import TYPE_CHECKING, Literal, Self
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
-
-from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from tldw_chatbook.Utils.timestamps import utc_now_iso
 
 from .evaluator import ResponseRuleEvaluator, _unique_keys
 from .models import (
+    CASE_TYPES,
     EVALUATOR_PROTOCOL_VERSION,
     MAX_FIXTURE_BYTES,
     MAX_HELPER_OUTPUT_TOKENS,
     MAX_LEARNING_ATTEMPTS,
     MAX_LEARNING_SECONDS,
     RULE_SCHEMA_VERSION,
+    CaseType as CaseType,
     RuleCandidate,
     RuleCaseResult,
     RuleInput,
@@ -37,22 +37,13 @@ from .resources import RuleHelperPool
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.console_provider_gateway import (
+        AuxiliaryCompletionResult,
         ConsoleProviderGateway,
         ConsoleProviderResolution,
     )
 
-CaseType = Literal[
-    "recorded_violation",
-    "synthetic_violation",
-    "synthetic_correction",
-    "synthetic_acceptable",
-]
-CASE_TYPES: tuple[CaseType, ...] = (
-    "recorded_violation",
-    "synthetic_violation",
-    "synthetic_correction",
-    "synthetic_acceptable",
-)
+    from ._learning_draft import LearningDraft
+
 MAX_LEARNING_INPUT_BYTES = 64 * 1024
 MAX_DRAFT_BYTES = 40 * 1024
 _AUTHORITY = re.compile(
@@ -106,19 +97,21 @@ def feedback_in_scope(
     return bool(anchors & set(re.findall(r"\b\w{4,}\b", defining.casefold())))
 
 
-class _Draft(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
-    candidate: RuleCandidate = Field(repr=False)
-    synthetic_violation: str = Field(min_length=1, repr=False)
-    synthetic_correction: str = Field(min_length=1, repr=False)
-    synthetic_acceptable: str = Field(min_length=1, repr=False)
+def _read_draft(
+    result: AuxiliaryCompletionResult, resolution: ConsoleProviderResolution
+) -> LearningDraft:
+    """Check the pinned helper result before decoding its closed draft."""
+    if (
+        result.provider != resolution.provider
+        or result.model != resolution.model
+        or len(result.text.encode("utf-8")) > MAX_DRAFT_BYTES
+    ):
+        raise ValueError("draft_unavailable")
+    from ._learning_draft import LearningDraft
 
-    @model_validator(mode="after")
-    def bounded(self) -> Self:
-        for name in CASE_TYPES[1:]:
-            if len(getattr(self, name).encode("utf-8")) > MAX_FIXTURE_BYTES:
-                raise ValueError("fixture_too_large")
-        return self
+    return LearningDraft.model_validate(
+        json.loads(result.text, object_pairs_hook=_unique_keys)
+    )
 
 
 class ResponseRuleBuilder:
@@ -219,29 +212,11 @@ class ResponseRuleBuilder:
                     if self.clock() >= deadline:
                         return replace(last, reason="learning_timeout")
                     try:
-                        if (
-                            result.provider != resolution.provider
-                            or result.model != resolution.model
-                            or len(result.text.encode("utf-8")) > MAX_DRAFT_BYTES
-                        ):
-                            raise ValueError("draft_unavailable")
-                        drafted = _Draft.model_validate(
-                            json.loads(result.text, object_pairs_hook=_unique_keys)
-                        )
+                        drafted = _read_draft(result, resolution)
                     except (ValueError, TypeError):
                         last = failed("invalid_candidate")
                         continue
-                    cases = {
-                        str(uuid4()): replace(
-                            inputs,
-                            response_text=(
-                                inputs.response_text
-                                if kind == CASE_TYPES[0]
-                                else getattr(drafted, kind)
-                            ),
-                        )
-                        for kind in CASE_TYPES
-                    }
+                    cases = drafted.cases_for(inputs)
                     if progress is not None:
                         progress("testing")
                     last = await self._validate(
@@ -323,26 +298,8 @@ class ResponseRuleBuilder:
                     )
                 if not current():
                     return replace(empty, state="stale", reason="source_changed")
-                if (
-                    result.provider != resolution.provider
-                    or result.model != resolution.model
-                    or len(result.text.encode("utf-8")) > MAX_DRAFT_BYTES
-                ):
-                    raise ValueError("draft_unavailable")
-                drafted = _Draft.model_validate(
-                    json.loads(result.text, object_pairs_hook=_unique_keys)
-                )
-                cases = {
-                    str(uuid4()): replace(
-                        inputs,
-                        response_text=(
-                            inputs.response_text
-                            if kind == CASE_TYPES[0]
-                            else getattr(drafted, kind)
-                        ),
-                    )
-                    for kind in CASE_TYPES
-                }
+                drafted = _read_draft(result, resolution)
+                cases = drafted.cases_for(inputs)
                 prior = None
             except asyncio.CancelledError:
                 lease.cancel_acceptance("cancelled")
