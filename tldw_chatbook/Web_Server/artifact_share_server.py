@@ -258,7 +258,12 @@ class ArtifactShareServer:
             raise web.HTTPNotFound(text="No such artifact.")
         except _GoneKeyError:
             raise web.HTTPGone(text="This artifact is no longer available.")
-        return self._file_response(path, display_name)
+        # A shared artifact always contains a ZIP, regardless of its display title.
+        name = "".join(ch for ch in display_name if ch.isprintable()).strip()
+        name = name.replace("/", "_").replace("\\", "_") or "artifact"
+        if not name.casefold().endswith(".zip"):
+            name += ".zip"
+        return self._file_response(path, name)
 
     async def handle_bundle(self, request: "web.Request") -> "web.StreamResponse":
         """Stream the all-artifacts bundle.zip from staging.

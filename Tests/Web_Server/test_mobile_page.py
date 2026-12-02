@@ -612,16 +612,6 @@ async def test_login_page_carries_the_phone_view_discovery_link(
     assert "@media" in body
 
 
-def test_served_shell_carries_the_phone_view_discovery_link() -> None:
-    # handle_index serves exactly ``serve._SERVED_SHELL_HTML`` with only the
-    # CSRF/title/WS/font placeholders substituted, so asserting on the
-    # constant covers every served copy. (A GET "/" through the test server
-    # would additionally run ``resolve_web_font_size`` -> the guarded config
-    # loader, which fails closed under the per-test sandbox — one of the 11
-    # pre-existing environmental failures in test_web_auth_integration.py.)
-    body = serve._SERVED_SHELL_HTML
-
-    assert 'href="/m"' in body
-    assert "Phone view" in body
-    assert "@media" in body
-    assert "max-width" in body
+def test_served_shell_reserves_a_narrow_viewport_discovery_slot() -> None:
+    assert "__PHONE_VIEW_LINK__" in serve._SERVED_SHELL_HTML
+    assert "max-width" in serve._SERVED_SHELL_HTML
