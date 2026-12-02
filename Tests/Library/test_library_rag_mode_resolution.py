@@ -703,6 +703,7 @@ async def test_hybrid_rows_without_a_fusion_block_are_never_called_keyword_only(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_profile_switch_mid_session_reroutes_and_renames_the_disclosure(
     monkeypatch,
 ):
