@@ -831,10 +831,10 @@ class ServerKanbanService:
 
     @staticmethod
     def _with_record_id(
-        kind: str, payload: dict[str, Any], identifier: Any | None = None
+        kind: str, payload: dict[str, Any], identifier: Any | None, backend: str
     ) -> dict[str, Any]:
         record = dict(payload or {})
-        record.setdefault("backend", "server")
+        record["backend"] = backend
         if identifier is None:
             identifier = (
                 record.get("id")
@@ -843,7 +843,7 @@ class ServerKanbanService:
                 or record.get("list_id")
             )
         if identifier is not None:
-            record.setdefault("record_id", f"server:{kind}:{identifier}")
+            record.setdefault("record_id", f"{backend}:{kind}:{identifier}")
         return record
 
     @classmethod
@@ -853,25 +853,31 @@ class ServerKanbanService:
         *,
         kind: str | None = None,
         identifier: Any | None = None,
+        backend: str = "server",
     ) -> Any:
         payload = cls._dump(payload)
         if isinstance(payload, list):
             return [
-                cls._normalize_record(item, kind=kind, identifier=identifier)
+                cls._normalize_record(
+                    item, kind=kind, identifier=identifier, backend=backend
+                )
                 for item in payload
             ]
         if not isinstance(payload, dict):
             if kind is not None:
                 return cls._with_record_id(
-                    cls._record_kind_name(kind), {"success": bool(payload)}, identifier
+                    cls._record_kind_name(kind),
+                    {"success": bool(payload)},
+                    identifier,
+                    backend,
                 )
             return payload
 
         record = {
-            key: cls._normalize_collection_value(key, value)
+            key: cls._normalize_collection_value(key, value, backend)
             for key, value in payload.items()
         }
-        record.setdefault("backend", "server")
+        record["backend"] = backend
         record_kind = cls._record_kind_name(kind)
         if record_kind is not None:
             if kind == "board_import":
@@ -888,23 +894,30 @@ class ServerKanbanService:
                 identifier = identifier or record.get("card_id")
             elif kind == "reorder":
                 identifier = identifier or "operation"
-            return cls._with_record_id(record_kind, record, identifier)
+            return cls._with_record_id(record_kind, record, identifier, backend)
         return record
 
     @classmethod
-    def _normalize_collection_value(cls, key: str, value: Any) -> Any:
+    def _normalize_collection_value(cls, key: str, value: Any, backend: str) -> Any:
         collection_kind = _COLLECTION_KEYS.get(key)
         if collection_kind is not None and isinstance(value, list):
-            return [cls._normalize_record(item, kind=collection_kind) for item in value]
+            return [
+                cls._normalize_record(item, kind=collection_kind, backend=backend)
+                for item in value
+            ]
         if key == "board" and isinstance(value, dict):
-            return cls._normalize_record(value, kind="board")
+            return cls._normalize_record(value, kind="board", backend=backend)
         if isinstance(value, dict):
             return {
-                nested_key: cls._normalize_collection_value(nested_key, nested_value)
+                nested_key: cls._normalize_collection_value(
+                    nested_key, nested_value, backend
+                )
                 for nested_key, nested_value in value.items()
             }
         if isinstance(value, list):
-            return [cls._normalize_collection_value("", item) for item in value]
+            return [
+                cls._normalize_collection_value("", item, backend) for item in value
+            ]
         return value
 
     @staticmethod
@@ -960,8 +973,11 @@ class ServerKanbanService:
         *,
         kind: str | None = None,
         identifier: Any | None = None,
+        backend: str = "server",
     ) -> Any:
-        return cls._normalize_record(payload, kind=kind, identifier=identifier)
+        return cls._normalize_record(
+            payload, kind=kind, identifier=identifier, backend=backend
+        )
 
     async def invoke(self, operation_name: str, *args: Any, **kwargs: Any) -> Any:
         try:
