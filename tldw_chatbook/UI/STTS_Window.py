@@ -301,6 +301,7 @@ class AudioBookGenerationWidget(Widget):
         # chapters` only applies a result whose generation matches the
         # latest dispatched one.
         self._chapter_detect_generation: int = 0
+        self._published_chapter_source: Optional[str] = None
         self._last_valid_narrator_voice: str | None = None
 
     def compose(self) -> ComposeResult:
@@ -422,10 +423,6 @@ class AudioBookGenerationWidget(Widget):
                 with Horizontal(classes="form-row"):
                     yield Label("Include Chapter Markers:", classes="form-label")
                     yield Switch(id="chapter-markers-switch", value=True)
-
-                with Horizontal(classes="form-row"):
-                    yield Label("Background Music:", classes="form-label")
-                    yield Switch(id="background-music-switch", value=False)
 
             # Cost estimate
             yield Static("", id="cost-estimate", classes="cost-estimate")
@@ -878,6 +875,7 @@ class AudioBookGenerationWidget(Widget):
                 # Editing invalidates the old result before debounce dispatch,
                 # including a clear that never dispatches a replacement.
                 self._chapter_detect_generation += 1
+                self._published_chapter_source = None
             self.content_text = content
             self._queue_debounced_chapter_detection()
 
@@ -1055,6 +1053,7 @@ class AudioBookGenerationWidget(Widget):
             return
 
         self.detected_chapters = chapters
+        self._published_chapter_source = self.content_text
 
         try:
             from tldw_chatbook.Widgets.TTS.chapter_editor_widget import (
@@ -1114,13 +1113,12 @@ class AudioBookGenerationWidget(Widget):
         narrator_voice = self.query_one("#narrator-voice-select", Select).value
 
         # Validate voice selection
-        if not narrator_voice or narrator_voice == Select.BLANK:
+        if not self._is_valid_voice(narrator_voice):
             self.app.notify("Please select a valid narrator voice", severity="warning")
             return
 
         multi_voice = self.query_one("#multi-voice-switch", Switch).value
         include_chapters = self.query_one("#chapter-markers-switch", Switch).value
-        background_music = self.query_one("#background-music-switch", Switch).value
 
         # Get chapters from the chapter editor widget
         try:
@@ -1135,6 +1133,8 @@ class AudioBookGenerationWidget(Widget):
         except Exception as e:
             logger.warning(f"Could not get chapters from editor: {e}")
             chapters = self.detected_chapters
+        if not include_chapters or self._published_chapter_source != self.content_text:
+            chapters = []
 
         # Get title from first chapter or use default
         title = "Untitled AudioBook"
@@ -1170,7 +1170,6 @@ class AudioBookGenerationWidget(Widget):
             "chapter_detection": include_chapters,
             "multi_voice": multi_voice,
             "character_voices": character_voices,
-            "background_music": None if not background_music else True,
             "enable_ssml": provider in ["elevenlabs"],
             "normalize_audio": True,
         }
@@ -1184,7 +1183,7 @@ class AudioBookGenerationWidget(Widget):
         log.write(f"Content length: {len(self.content_text)} characters")
 
         # Estimate cost
-        self._estimate_cost(provider, len(self.content_text))
+        self._update_cost_estimate(provider, len(self.content_text))
 
         # Disable generate button
         self.query_one("#generate-audiobook-btn", Button).disabled = True
@@ -1193,7 +1192,7 @@ class AudioBookGenerationWidget(Widget):
         self.app.post_message(
             STTSAudioBookGenerateEvent(
                 content=self.content_text,
-                chapters=self.detected_chapters if include_chapters else [],
+                chapters=chapters,
                 narrator_voice=narrator_voice,
                 output_format=audio_format,
                 options=options,
@@ -1209,6 +1208,13 @@ class AudioBookGenerationWidget(Widget):
             "chatterbox": "chatterbox-v1",
         }
         return models.get(provider, "tts-1")
+
+    def _update_cost_estimate(self, provider: str, char_count: int) -> None:
+        """A missing estimate must leave generation and retry available."""
+        try:
+            self._estimate_cost(provider, char_count)
+        except Exception as exc:
+            logger.debug("Audiobook estimate unavailable: {}", type(exc).__name__)
 
     def _estimate_cost(self, provider: str, char_count: int) -> None:
         """Estimate and display cost"""
@@ -1229,9 +1235,13 @@ class AudioBookGenerationWidget(Widget):
         else:
             cost_display.update("Free (using local model)")
 
-    def _is_valid_voice(self, voice: str) -> bool:
-        """Check if a voice value is valid (not a separator)"""
-        return bool(voice) and not str(voice).startswith("_separator")
+    def _is_valid_voice(self, voice: object) -> bool:
+        """Accept narrator IDs while a select is being populated or edited."""
+        return (
+            isinstance(voice, str)
+            and bool(voice)
+            and not voice.startswith("_separator")
+        )
 
     @on(Select.Changed)
     def on_audiobook_selects_changed(self, event: Select.Changed) -> None:
@@ -1241,7 +1251,7 @@ class AudioBookGenerationWidget(Widget):
             self._update_voice_options(event.value)
             # Update cost estimate
             if self.content_text:
-                self._estimate_cost(event.value, len(self.content_text))
+                self._update_cost_estimate(event.value, len(self.content_text))
         elif event.select.id == "narrator-voice-select":
             voice_select = event.select
             available_voice_ids = tuple(
@@ -1253,7 +1263,7 @@ class AudioBookGenerationWidget(Widget):
                 self._last_valid_narrator_voice = event.value
                 return
             prior = self._last_valid_narrator_voice
-            voice_select.value = prior if prior in available_voice_ids else Select.BLANK
+            voice_select.value = prior if prior in available_voice_ids else Select.NULL
 
     def _update_voice_options(self, provider: str) -> None:
         """Update voice options based on provider"""

@@ -7,13 +7,17 @@ The host consumes the generation request before any synthesis can run.
 from __future__ import annotations
 
 import asyncio
+import io
+import tempfile
 import threading
+import wave
 from collections.abc import Callable
 
 import pytest
+from loguru import logger
 from textual import on
 from textual.app import App, ComposeResult
-from textual.widgets import Button, Collapsible, DataTable, Select, TextArea
+from textual.widgets import Button, Collapsible, DataTable, Input, Select, Switch, TextArea
 
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.Chat.chat_conversation_scope_service import (
@@ -23,6 +27,7 @@ from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
     STTSAudioBookGenerateEvent,
+    STTSEventHandler,
 )
 from tldw_chatbook.Notes.Notes_Library import NotesInteropService
 from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
@@ -72,11 +77,130 @@ async def _import_file(app, widget, pilot, path) -> None:
 
 async def _generate(app, widget) -> STTSAudioBookGenerateEvent:
     await _until(
-        lambda: widget.query_one("#narrator-voice-select", Select).value != Select.BLANK
+        lambda: isinstance(
+            widget.query_one("#narrator-voice-select", Select).value, str
+        )
     )
     widget.query_one("#generate-audiobook-btn", Button).press()
     await _until(lambda: bool(app.submissions))
     return app.submissions[-1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("include_chapters", [True, False])
+@private_profile_test
+async def test_generate_uses_admitted_editor_order_and_current_single_source(
+    request, monkeypatch, tmp_path, include_chapters
+):
+    app = _Host()
+    source = "Chapter 1: One\nfirst\nChapter 2: Two\nsecond."
+    observed = []
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    class RecordingBackend:
+        async def generate_audio_stream(self, speech, model):
+            observed.append((speech.input, speech.voice))
+            data = io.BytesIO()
+            with wave.open(data, "wb") as stream:
+                stream.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                stream.writeframes(b"\x10\x00" * 1000)
+            yield data.getvalue()
+    async with app.run_test(size=(120, 48)) as pilot:
+        widget = app.query_one(AudioBookGenerationWidget)
+        editor = widget.query_one(ChapterEditorWidget)
+        area = widget.query_one("#content-preview", TextArea)
+        area.load_text(source)
+        await _until(lambda: len(editor.get_chapters()) == 2)
+        # An editor change can precede delivery of its Changed message.
+        approved = list(reversed(editor.get_chapters()))
+        approved[0].content = "approved second"
+        editor.set_chapters(approved)
+        assert editor.query_one("#chapter-title-input", Input).value == "Two"
+        widget.query_one("#chapter-markers-switch", Switch).value = include_chapters
+        widget.query_one("#audiobook-format-select", Select).value = "wav"
+        await pilot.pause()
+        event = await _generate(app, widget)
+        approved[0].content = "later edit"
+        handler = STTSEventHandler(app)
+        handler._stts_service = RecordingBackend()
+        await handler.handle_audiobook_generate(event)
+        assert event.content == source
+        if include_chapters:
+            assert [chapter.title for chapter in event.chapters] == ["Two", "One"]
+            expected = ["approved second", "first"]
+        else:
+            assert not event.chapters
+            expected = [source]
+        assert [" ".join(text.split()) for text, _ in observed] == [
+            " ".join(text.split()) for text in expected
+        ]
+        assert all(voice == event.narrator_voice for _, voice in observed)
+        assert widget.generated_audiobook_path.is_file()
+        assert not widget.query_one("#generate-audiobook-btn", Button).disabled
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_estimate_failure_allows_synthesis_and_retry_without_music(
+    request, monkeypatch, tmp_path
+):
+    app = _Host()
+    attempts = []
+    notices = []
+    errors = []
+    sink = logger.add(
+        errors.append,
+        level="ERROR",
+        filter=STTSEventHandler.__module__,
+        format="{message}",
+    )
+    request.addfinalizer(lambda: logger.remove(sink))
+
+    def unavailable(*args):
+        raise RuntimeError("estimate unavailable")
+
+    class OfflineBackend:
+        def generate_audio_stream(self, speech, model):
+            attempts.append((speech.input, speech.voice))
+            raise RuntimeError("recording provider offline")
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(
+        app, "notify", lambda message, **kw: notices.append(str(message))
+    )
+    async with app.run_test(size=(120, 48)) as pilot:
+        widget = app.query_one(AudioBookGenerationWidget)
+        assert not list(widget.query("#background-music-switch"))
+        widget.query_one("#content-preview", TextArea).load_text("single text")
+        await _until(lambda: widget.content_text == "single text")
+        await _until(
+            lambda: widget.query_one("#audiobook-format-select", Select).value == "m4b"
+        )
+        widget.query_one("#audiobook-format-select", Select).value = "wav"
+        narrator = widget.query_one("#narrator-voice-select", Select)
+        await _until(lambda: narrator.value == "alloy")
+        narrator.clear()
+        # Submitting while choices are being repopulated must stay in the form.
+        widget._generate_audiobook()
+        assert notices[-1] == "Please select a valid narrator voice"
+        assert not widget.query_one("#generate-audiobook-btn", Button).disabled
+        narrator.value = "alloy"
+        await pilot.pause()
+        monkeypatch.setattr(widget, "_estimate_cost", unavailable)
+        handler = STTSEventHandler(app)
+        handler._stts_service = OfflineBackend()
+        for count in (1, 2):
+            widget.query_one("#generate-audiobook-btn", Button).press()
+            await _until(lambda count=count: len(app.submissions) == count)
+            event = app.submissions[-1]
+            assert event.options.get("background_music") is None
+            await handler.handle_audiobook_generate(event)
+            await pilot.pause()
+            assert not widget.query_one("#generate-audiobook-btn", Button).disabled
+        assert attempts == [("single text", event.narrator_voice)] * 2, notices
+        assert any("recording provider offline" in notice for notice in notices)
+        assert "RuntimeError" in "".join(errors)
+        assert "recording provider offline" not in "".join(errors)
 
 
 def _assert_full_source(

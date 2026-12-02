@@ -659,7 +659,7 @@ class STTSAudioBookGenerateEvent(Message):
     ):
         super().__init__()
         self.content = content
-        self.chapters = chapters
+        self.chapters = deepcopy(chapters)
         self.narrator_voice = narrator_voice
         self.output_format = output_format
         self.options = options
@@ -2730,6 +2730,7 @@ class STTSEventHandler:
             logger.info("AudioBook generation requested")
 
             # Initialize audiobook generator
+            audiobook_widget = None
             generator = AudioBookGenerator(self._stts_service)
             await generator.initialize()
 
@@ -2743,6 +2744,7 @@ class STTSEventHandler:
                 model=event.options.get("model", "tts-1"),
                 output_format=event.output_format,
                 chapter_detection=event.options.get("chapter_detection", True),
+                reviewed_chapters=event.chapters or None,
                 multi_voice=event.options.get("multi_voice", False),
                 character_voices=event.options.get("character_voices", {}),
                 voice_settings=event.options.get("voice_settings", {}),
@@ -2761,9 +2763,6 @@ class STTSEventHandler:
                 target_db=event.options.get("target_db", -20.0),
             )
 
-            # Get cost estimate
-            estimated_cost = generator.get_cost_estimate(audiobook_request)
-
             # Update UI with initial status
             if hasattr(self.app, "query_one"):
                 try:
@@ -2777,7 +2776,6 @@ class STTSEventHandler:
                         log.write(
                             "[bold yellow]Starting audiobook generation...[/bold yellow]"
                         )
-                        log.write(f"Estimated cost: ${estimated_cost:.2f}")
                 except Exception:
                     pass  # UI element not found, continue without UI updates
 
@@ -2879,13 +2877,8 @@ class STTSEventHandler:
                 severity="information",
             )
 
-        except ImportError as e:
-            logger.error(f"Failed to import audiobook generator: {e}")
-            self.app.notify(
-                "AudioBook generation module not available", severity="error"
-            )
         except Exception as e:
-            logger.error(f"AudioBook generation failed: {e}")
+            logger.error("Audiobook generation failed ({})", type(e).__name__)
             self.app.notify(f"AudioBook generation failed: {e}", severity="error")
 
             # Notify the UI widget of failure
