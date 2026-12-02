@@ -356,7 +356,7 @@ def test_ui_gate_shards_cover_the_census_once_each_in_census_order(total):
 
 
 def test_pr_3345_redistributes_the_two_expensive_whole_files(capsys):
-    """The dedicated plan moves only the two whole files and retains the census."""
+    """The dedicated plan moves only its reviewed files and preserves the census."""
     import importlib.util
 
     checker = PROJECT_ROOT / "scripts" / "check_ui_pr_gate_census.py"
@@ -386,6 +386,8 @@ def test_pr_3345_redistributes_the_two_expensive_whole_files(capsys):
     relocated = {
         "Tests/UI/test_console_compaction_hold_cardless_sends.py": 12,
         "Tests/UI/test_console_prompt_queue.py": 20,
+        "Tests/UI/test_settings_session_summary_save.py": 25,
+        "Tests/UI/test_library_ingest_tilde_path_and_enter_waits.py": 25,
     }
     assert integration == ordinary | relocated
 

@@ -23,19 +23,24 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 def record_native_sync_entry(screen, entered):
-    """Record each task that enters the screen's native sync.
+    """Record native sync entry and the busy flag at each task's return.
 
     The wrapper is a plain function, so a run poll's display path would treat
     it as a custom callback and drop ``_preparing_poll``; use it only while no
     run poll is active.
     """
     native_sync = screen._sync_native_console_chat_ui
+    busy_at_return = {}
 
     async def recording_sync(*args, **kwargs):
-        entered.append(asyncio.current_task())
-        return await native_sync(*args, **kwargs)
+        task = asyncio.current_task()
+        entered.append(task)
+        result = await native_sync(*args, **kwargs)
+        busy_at_return[task] = screen._console_sync_in_progress
+        return result
 
     screen._sync_native_console_chat_ui = recording_sync
+    return busy_at_return
 
 
 async def test_native_refresh_survives_worker_replacement_and_pre_entry_cancel():
@@ -67,7 +72,7 @@ async def test_native_refresh_survives_worker_replacement_and_pre_entry_cancel()
                 screen._console_sync_maintenance_resume()
 
             entered = []
-            record_native_sync_entry(screen, entered)
+            busy_at_return = record_native_sync_entry(screen, entered)
 
             def quiet():
                 return not screen._console_sync_in_progress and not getattr(
@@ -109,7 +114,9 @@ async def test_native_refresh_survives_worker_replacement_and_pre_entry_cancel()
                     assert first_task not in entered
                     assert second._task in entered
                     assert second.state == WorkerState.SUCCESS
-                    assert not screen._console_sync_in_progress
+                    # Another native pass can acquire the flag before gather
+                    # resumes this test. Observe the replacement at its exit.
+                    assert not busy_at_return[second._task]
 
             await exercise(True)
             store = screen._ensure_console_chat_store()
@@ -119,6 +126,7 @@ async def test_native_refresh_survives_worker_replacement_and_pre_entry_cancel()
                 lambda: bool(screen.query("#console-session-tab-" + session.id)), 8
             )
             assert await until(quiet, 8)
+            assert not screen._console_sync_in_progress
             original_tabs = screen._sync_console_native_session_tabs
 
             async def fail_live_tabs():
