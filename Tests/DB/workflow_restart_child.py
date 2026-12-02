@@ -50,7 +50,11 @@ if mode == "produce":
     patch.setattr(automatic_work_runtime, "_setting", setting)
     if boundary == "prepared":
         from Tests.DB.test_workflow_runs import planned
+        from tldw_chatbook.config import load_settings
 
+        # The app admits its selected config before opening an AgentRuns-only
+        # transaction. This fresh producer has no app to perform that startup.
+        load_settings()
         path = root / "runs.db"
         db = AgentRunsDB(path)
         db.automatic_work.recover(current_owner_id="old")
