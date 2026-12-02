@@ -86,6 +86,26 @@ EXTRA["DB/private_sqlite_process.py"].update({"HelperLease.initial_response", "H
 EXTRA["DB/private_sqlite.py"] = {"prepare_in_helper", "_helper_result", "_owned_helper", "verify_expected_named_identity", "_prepare_source_artifacts"}
 EXTRA["DB/private_sqlite_protocol.py"] = {"PrepareResult.from_payload", "FileIdentity.from_payload", "FileIdentity.__post_init__", "FileIdentity.to_payload", "validate_payload", "encode_frame", "read_frame_from", "_check_nesting"}
 
+# Pin the additional observations to these original source files and functions.
+EXTRA.setdefault("UI/Console_Modules/console_spend_projection.py", set()).update({
+    "ConsoleContextReadSnapshot._warm", "ConsoleContextReadSnapshot._refresh", "ConsoleContextReadSnapshot.warm",
+})
+EXTRA.setdefault("Chat/console_context_repository.py", set()).update({
+    "read_context_presentation_inputs", "read_context_presentation_inputs.<locals>.finite",
+    "read_context_presentation_inputs.<locals>.finite.<locals>.native",
+    "read_context_presentation_inputs.<locals>.probe", "may_hold_branch_memory",
+    "ConsoleContextRepository.has_active_memory_selection",
+})
+EXTRA["Chat/console_chat_controller.py"].update({
+    "ConsoleChatController.context_control_inputs", "ConsoleChatController.context_control_presentation_inputs",
+})
+BRANCH_MEMORY_LINES = {
+    ("tldw_chatbook/UI/Console_Modules/console_spend_projection.py", "ConsoleContextReadSnapshot._warm"):
+        frozenset({1592, 1594, 1596, 1598, 1604, 1608, 1610, 1612, 1613, 1614}),
+    ("tldw_chatbook/Chat/console_context_repository.py", "read_context_presentation_inputs"):
+        frozenset({1359, 1438, 1441, 1442, 1474}),
+}
+
 from importlib.util import find_spec
 
 TEXTUAL_ROOT = Path(find_spec('textual').origin).parent
@@ -110,6 +130,7 @@ class Observer:
         self.permission_thread = None
         self.tool = next(i for i in (3, 4, 5) if sys.monitoring.get_tool(i) is None)
         self.callbacks = {}
+        self.memory_line_filters = {}
 
     def selected(self, code):
         prefix = str(self.root / "tldw_chatbook") + "/"
@@ -204,9 +225,16 @@ class Observer:
                     mask |= events.CALL | events.C_RETURN | events.C_RAISE
                 if code.co_qualname in HOOK_LINES | UI_LINES or code.co_name in {"prepare_console_tools", "run_preparation_read", "invoke", "refresh_presentation_if_scope_changed", "refresh_if_scope_changed"}:
                     mask |= events.LINE
+                memory_lines = BRANCH_MEMORY_LINES.get((self.code_paths.get(code.co_filename), code.co_qualname))
+                if memory_lines is not None:
+                    self.memory_line_filters[code] = memory_lines
+                    mask |= events.LINE
                 monitor.set_local_events(self.tool, code, mask)
             self.record(code, "start")
         def line(code, lineno):
+            memory_lines = self.memory_line_filters.get(code)
+            if memory_lines is not None and lineno not in memory_lines:
+                return monitor.DISABLE
             self.record(code, "line", lineno)
         def returned(code, offset, value):
             self.record(code, "return")
@@ -243,5 +271,5 @@ class Observer:
         for event in self.callbacks:
             monitor.register_callback(self.tool, event, None)
         monitor.free_tool_id(self.tool)
-        self.output.write_text(json.dumps({"rows": self.rows, "overflow": self.overflow, "tool_id": self.tool, "observer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "scope": "Focused hook-config phase diagnostic, metadata only: original _posture/_content and stdlib Path.resolve/realpath boundaries, no callback replacement, no payload/arguments/locals; post-save-only original function/import spans, global exception events disabled; spans include scheduling; no arguments/locals/content or native paint; timing baseline excludes this observer; LINE enabled only for prepare_console_tools, finite preparation-read submit/invoke functions, and the two selected Character display/freshness dispatch functions; narrow native helper/storage/fingerprint boundaries; helper starts include five optional scalar tracked code positions, never raw frames, source values or paths from frame locals; hot descriptor/file/cursor/check selections omitted; 32768 event ceiling"}, indent=2) + "\n")
+        self.output.write_text(json.dumps({"rows": self.rows, "overflow": self.overflow, "tool_id": self.tool, "observer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "scope": "Focused hook-config phase diagnostic, metadata only: original _posture/_content and stdlib Path.resolve/realpath boundaries, no callback replacement, no payload/arguments/locals; post-save-only original function/import spans, global exception events disabled; spans include scheduling; no arguments/locals/content or native paint; timing baseline excludes this observer; LINE enabled only for prepare_console_tools, finite preparation-read submit/invoke functions, and the two selected Character display/freshness dispatch functions; narrow native helper/storage/fingerprint boundaries; helper starts include five optional scalar tracked code positions, never raw frames, source values or paths from frame locals; passive branch-memory decisions and native probe entries use fixed source positions only; hot descriptor/file/cursor/check selections omitted; 32768 event ceiling"}, indent=2) + "\n")
         assert not self.overflow, "profile overflow; do not qualify truncated data"
