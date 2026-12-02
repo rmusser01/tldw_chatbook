@@ -548,3 +548,8 @@ Current rebuild evidence and limits are recorded in the
 [implementation plan](../superpowers/plans/2026-11-07-native-phase-orchestration-rebuild.md).
 Historical [qualification receipts](../superpowers/qa/2026-11-01-native-phased-agent-workflows/README.md)
 refer to earlier source and are not current acceptance evidence.
+
+
+### Ordinary Console worker lifetime
+
+The app-owned bridge leases each ordinary primary an exclusive model loop and preserves one drained loop for the next send. Its HTTP client closes on that loop when the bridge retires. An unfinished transport, pending callback, external I/O registration or generator retires the worker through the dedicated shutdown path. Fleet children and native workflow preparation retain their individual lifelines. Ordinary tool calls can reuse one returned daemon; a still-running tool keeps its worker. Tool-created file-backed database handles retire on their native thread. Capture On reserves and records first response with the same handle on the model task, while dispatch and settlement on other threads retain their own ownership. See [ADR-373](../../backlog/decisions/373-agent-runtime-worker-ownership.md).

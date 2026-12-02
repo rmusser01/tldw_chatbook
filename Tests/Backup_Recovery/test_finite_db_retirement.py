@@ -1125,3 +1125,72 @@ async def test_console_scope_save_writes_and_reads_back_in_one_open(
         assert _local_pause_drains(), "a backup's local pause could not drain"
     finally:
         db.close_connection()
+
+
+def test_agent_tool_worker_reuses_returned_thread_and_retires_native_handles(
+    tmp_path, local_root
+):
+    from contextvars import ContextVar
+    from tldw_chatbook.Agents.agent_models import ToolResult
+    from tldw_chatbook.Agents.agent_service import _call_with_timeout
+    from tldw_chatbook.Agents.tool_workers import DaemonToolWorkers
+
+    database, media = _console_stores(tmp_path)
+    caller = database.get_connection()
+    media_caller = media.get_connection()
+    pool = DaemonToolWorkers()
+    owner = SimpleNamespace(tool_workers=pool)
+    context = ContextVar("tool_worker_control", default="fresh")
+    blocked, release = threading.Event(), threading.Event()
+    calls = []
+
+    def execute(wait=False):
+        assert context.get() == "fresh"
+        context.set("first caller only")
+        calls.append((threading.current_thread(), database.get_connection()))
+        assert media.get_connection().execute("SELECT 1").fetchone()[0] == 1
+        if wait:
+            blocked.set()
+            assert release.wait(15)
+        return ToolResult(ok=True, content="completed")
+
+    try:
+        for _ in range(2):
+            assert _call_with_timeout(execute, 3, "probe", execution_owner=owner).ok
+            assert not worker_leases(database) and not worker_leases(media)
+        assert calls[0][0] is calls[1][0]
+        assert calls[0][1] is not calls[1][1]
+        timed_out = _call_with_timeout(
+            lambda: execute(True), 0.2, "held", execution_owner=owner
+        )
+        assert blocked.wait(5) and not timed_out.ok and "timed out" in timed_out.error
+        assert worker_leases(database) and worker_leases(media)
+        assert _call_with_timeout(execute, 3, "next", execution_owner=owner).ok
+        assert calls[2][0] is not calls[3][0]
+
+        def fail():
+            execute()
+            raise ValueError("synthetic tool failure")
+
+        failed = _call_with_timeout(fail, 3, "fail", execution_owner=owner)
+        assert not failed.ok and "synthetic tool failure" in failed.error
+        assert {lease.resource_thread for lease in worker_leases(database)} == {
+            calls[2][0]
+        }
+        assert {lease.resource_thread for lease in worker_leases(media)} == {
+            calls[2][0]
+        }
+        assert media.get_connection() is media_caller
+
+        assert (
+            database.get_connection() is caller
+            and caller.execute("SELECT 1").fetchone()[0] == 1
+        )
+    finally:
+        release.set()
+        pool.close()
+        for thread, _ in calls:
+            thread.join(3)
+        database.close_connection()
+        media.close_connection()
+    assert not worker_leases(database) and not worker_leases(media)
