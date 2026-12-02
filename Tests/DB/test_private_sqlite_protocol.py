@@ -597,9 +597,8 @@ def test_isolated_entry_skips_all_package_initializers(tmp_path):
         shutil.copyfile(
             source_package / "DB" / f"{name}.py", installed / "DB" / f"{name}.py"
         )
-    shutil.copyfile(
-        source_package / "Utils/private_paths.py", installed / "Utils/private_paths.py"
-    )
+    for name in ("private_paths.py", "platform_files.py"):
+        shutil.copyfile(source_package / "Utils" / name, installed / "Utils" / name)
     result = subprocess.run(
         [
             sys.executable,
