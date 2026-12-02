@@ -62,6 +62,7 @@ from tldw_chatbook.Widgets.Console.console_send_authority_summary import (
 )
 from tldw_chatbook.Widgets.Console.console_setup_modal import ConsoleSetupModal
 from tldw_chatbook.Widgets.Console.console_status_chips import (
+    ConsoleStatusChips,
     ConsoleStatusText,
     StatusSegment,
 )
@@ -505,10 +506,22 @@ async def test_held_run_poll_ticks_request_no_layout_outside_their_owners(
                 return await original(*args, **kwargs)
 
             monkeypatch.setattr(console, "_sync_native_console_chat_ui", counted)
-            # Let the run's own start-up transitions land first.
+            chips = console.query_one("#console-status-chips", ConsoleStatusChips)
+            line = chips.query_one("#console-status-text", ConsoleStatusText)
+
+            def streaming_status_laid_out() -> bool:
+                return (
+                    chips.segment_text("run") == "Run: Streaming reply…"
+                    and line.region.width == line.segment_spans[-1][2]
+                )
+
+            # Sync entries can precede the first streaming status layout.
             deadline = time.monotonic() + 5
-            while len(ticks) < 3 and time.monotonic() < deadline:
+            while time.monotonic() < deadline and (
+                len(ticks) < 3 or not streaming_status_laid_out()
+            ):
                 await pilot.pause(0.05)
+            assert streaming_status_laid_out(), "the held run's status never laid out"
             # The transcript streams; its rows may legitimately re-lay out.
             # The Character section is collapsed here: its refresh cycle
             # (Refreshing... then the result) renders nothing until it opens
