@@ -9,7 +9,7 @@ references:
 - tldw_chatbook/Widgets/enhanced_file_picker.py
 assignee:
 - '@codex'
-updated_date: 2026-12-02 19:58
+updated_date: 2026-12-02 23:02
 ---
 
 ## Description
@@ -49,6 +49,7 @@ Reason: Correct existing Speech Lab controls and picker callback contracts witho
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 FileOpen dismissal now forwards the selected source to exactly one callback bound to its originating manager. Creation opens the details dialog, successful import refreshes the visible list, and cancellation leaves it intact. Confirmed a real OmniVoice WAV/transcript package round-trip.
+The mounted profile-action tests wait for Textual to finish mounting each picker before choosing or cancelling it. A forced push-before-mount interleave reproduced the previous failure. Ten affected profile-action cases passed with that interleave, and fourteen profile-action and delete cases passed with the normal pilot.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

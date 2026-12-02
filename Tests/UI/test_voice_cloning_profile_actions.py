@@ -71,6 +71,17 @@ async def wait_until(condition, pilot):
             await pilot.pause(0.01)
 
 
+async def mounted_dialog(pilot, dialog_type):
+    """Wait until Textual has mounted the active dialog and its controls."""
+    await wait_until(
+        lambda: (
+            isinstance(pilot.app.screen, dialog_type) and pilot.app.screen.is_mounted
+        ),
+        pilot,
+    )
+    return pilot.app.screen
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["new", "import", "export", "edit"])
 @pytest.mark.parametrize("cancel", [False, True])
@@ -89,13 +100,11 @@ async def test_selected_profile_action_resolves_once_and_returns_to_view(
         button = widget.query_one(f"#{action}-profile-btn", Button)
         button.focus()
         await pilot.press("enter")
-        await pilot.pause()
-        screen = app.screen
         dialog_type = {
             "export": EnhancedSelectDirectory,
             "edit": VoiceProfileDialog,
         }.get(action, EnhancedFileOpen)
-        assert isinstance(screen, dialog_type)
+        screen = await mounted_dialog(pilot, dialog_type)
         if cancel:
             screen.dismiss(None)
             await pilot.pause()
@@ -110,10 +119,10 @@ async def test_selected_profile_action_resolves_once_and_returns_to_view(
             path = tmp_path / "reference.wav"
             path.touch()
             screen.dismiss(path)
-            await wait_until(lambda: isinstance(app.screen, VoiceProfileDialog), pilot)
-            app.screen.query_one("#profile-name-input", Input).value = "new"
-            app.screen.query_one("#display-name-input", Input).value = "New voice"
-            app.screen.query_one("#save-btn", Button).press()
+            dialog = await mounted_dialog(pilot, VoiceProfileDialog)
+            dialog.query_one("#profile-name-input", Input).value = "new"
+            dialog.query_one("#display-name-input", Input).value = "New voice"
+            dialog.query_one("#save-btn", Button).press()
         elif action == "edit":
             assert screen.query_one("#profile-name-input", Input).disabled
             assert (
@@ -166,17 +175,17 @@ async def test_real_omnivoice_package_import_refreshes_the_mounted_list(tmp_path
         widget.selected_profile = "narrator"
         widget._update_button_states()
         widget.action_export_profile()
-        await wait_until(lambda: isinstance(app.screen, EnhancedSelectDirectory), pilot)
+        export_dialog = await mounted_dialog(pilot, EnhancedSelectDirectory)
         folder = tmp_path / "exports"
         folder.mkdir()
-        app.screen.dismiss(folder)
+        export_dialog.dismiss(folder)
         await wait_until(lambda: bool(list(folder.glob("*/profile.json"))), pilot)
         await app.workers.wait_for_complete()
         widget.backend_managers["omnivoice"] = target
         widget._update_profile_display([])
         widget.action_import_profile()
-        await wait_until(lambda: isinstance(app.screen, EnhancedFileOpen), pilot)
-        app.screen.dismiss(next(folder.glob("*/profile.json")))
+        import_dialog = await mounted_dialog(pilot, EnhancedFileOpen)
+        import_dialog.dismiss(next(folder.glob("*/profile.json")))
         await wait_until(
             lambda: any(row["name"] == "narrator" for row in widget.profiles_data),
             pilot,
