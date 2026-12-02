@@ -17,7 +17,7 @@ from textual.widgets import Button, Footer, Label
 
 ##############################################################################
 # Local imports.
-from textual_fspicker import FileOpen, FileSave, Filters, SelectDirectory
+from tldw_chatbook.Third_Party.textual_fspicker import FileOpen, FileSave, Filters, SelectDirectory
 
 
 ##############################################################################
