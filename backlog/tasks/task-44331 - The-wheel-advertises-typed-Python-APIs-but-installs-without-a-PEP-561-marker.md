@@ -1,14 +1,14 @@
 ---
 id: TASK-44331
 title: The wheel advertises typed Python APIs but installs without a PEP 561 marker
-status: In Progress
+status: Done
 created_date: 2026-12-02 17:28
 priority: low
 references:
 - pyproject.toml
 assignee:
 - '@codex'
-updated_date: 2026-12-02 19:13
+updated_date: 2026-12-02 19:23
 ---
 
 ## Description
@@ -29,8 +29,8 @@ Related work. Searched py.typed, PEP 561, Typing :: Typed, wheel type markers an
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A release claiming Typing :: Typed lets an external type checker resolve an annotated public API to its declared signature.
-- [ ] #2 The staged wheel and wheel rebuilt from the source distribution agree about the public typing contract.
+- [x] #1 A release claiming Typing :: Typed lets an external type checker resolve an annotated public API to its declared signature.
+- [x] #2 The staged wheel and wheel rebuilt from the source distribution agree about the public typing contract.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,7 +46,7 @@ Reason: Repair existing release and packaging behavior without changing the rele
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-
+Shipped the inline typing marker in the wheel and source archive and required it in both manifest checks. In two fresh consumer environments mypy inferred str from the public API in both the direct wheel and the wheel built from the sdist. Both intentionally wrong int assertions failed.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

@@ -2,7 +2,7 @@
 id: TASK-44327
 title: Release builds can recursively remove a tracked source directory selected as
   DIST_DIR
-status: In Progress
+status: Done
 created_date: 2026-12-02 17:27
 priority: high
 references:
@@ -11,7 +11,7 @@ references:
 - Packaging/build_release.sh
 assignee:
 - '@codex'
-updated_date: 2026-12-02 19:13
+updated_date: 2026-12-02 19:23
 ---
 
 ## Description
@@ -32,9 +32,9 @@ Related work. Searched active, Done, archived and draft tasks for resolve_dist_d
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A tracked subtree selected as DIST_DIR is rejected before its contents are modified.
-- [ ] #2 A pre-existing unrelated or ignored file survives a release using its directory as output, or the build refuses the directory without modifying it.
-- [ ] #3 Valid default and custom artifact directories receive the verified wheel and source archive. Existing root and outside-repository rejection still pass.
+- [x] #1 A tracked subtree selected as DIST_DIR is rejected before its contents are modified.
+- [x] #2 A pre-existing unrelated or ignored file survives a release using its directory as output, or the build refuses the directory without modifying it.
+- [x] #3 Valid default and custom artifact directories receive the verified wheel and source archive. Existing root and outside-repository rejection still pass.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -50,7 +50,7 @@ Reason: Repair existing release and packaging behavior without changing the rele
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-
+The release publisher rejects tracked trees and promotes just the verified wheel and source archive using same-filesystem replacements. Both output modes preserve unrelated files. The real clean-source build, manifest checks and Twine validation passed for a custom artifact directory alongside 29 targeted tests.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

@@ -2,14 +2,14 @@
 id: TASK-44528
 title: The packaging cleaner reports loose Python bytecode removed while leaving it
   behind
-status: In Progress
+status: Done
 created_date: 2026-12-02 18:21
 priority: low
 references:
 - Packaging/clean.sh
 assignee:
 - '@codex'
-updated_date: 2026-12-02 19:14
+updated_date: 2026-12-02 19:23
 ---
 
 ## Description
@@ -30,8 +30,8 @@ Related work. Searched packaging clean.sh, loose/stray .pyc, compiled bytecode c
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Given nested and standalone .pyc and .pyo files, the cleanup entry removes all of them while retaining unrelated Python sources.
-- [ ] #2 Its success summary reports the actual result for a mixed fixture containing both loose and __pycache__ files.
+- [x] #1 Given nested and standalone .pyc and .pyo files, the cleanup entry removes all of them while retaining unrelated Python sources.
+- [x] #2 Its success summary reports the actual result for a mixed fixture containing both loose and __pycache__ files.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,7 +47,7 @@ Reason: Repair existing release and packaging behavior without changing the rele
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-
+The cleanup entry now applies the deletion and type predicate to both suffixes. Its disposable project regression removed all four cached and loose .pyc/.pyo files, reported four, and preserved the adjacent source.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
