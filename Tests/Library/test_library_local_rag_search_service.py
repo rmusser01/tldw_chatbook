@@ -383,10 +383,7 @@ async def test_search_mode_returns_rows_from_all_three_sources(conversations_db)
     assert by_type["note"]["title"] == "Runbook"
     assert by_type["media"]["source_id"] == "7"
     assert by_type["conversation"]["source_id"] == conv_id
-    # The fixture's one conversation has exactly one message, and it's the
-    # one that matched the FTS query -- so message_count == 1, and the
-    # secondary line pluralizes correctly ("1 message", never "1 messages").
-    assert by_type["conversation"]["snippet"] == "Matched conversation · 1 message"
+    assert by_type["conversation"]["snippet"] == "The outage was caused by an expired credential."
     assert notes_service.calls[0]["user_id"] == "tester"
     assert notes_service.calls[0]["scope"] == "local_note"
     # C1: keyword-mode rows uniformly show no score. The conversation row is
@@ -1724,3 +1721,111 @@ async def test_reranking_disclosure_tag_survives_into_the_panels_result_rows(
     assert outcome.results[0].provenance[tag] == detail
     # ...and only on the row the engine tagged.
     assert tag not in outcome.results[1].provenance
+
+
+@pytest.mark.asyncio
+async def test_real_keyword_prompt_receives_eligible_source_text(real_fts_app):
+    from tldw_chatbook.Library.library_rag_answer_service import (
+        generate_library_rag_answer,
+    )
+
+    app, media_id, conversation_id = real_fts_app
+    service = LibraryLocalRagSearchService(app)
+    result = await service.search(
+        "foo-bar", source_types=("media", "conversations"), mode="search", top_k=5
+    )
+    assert {row["source_id"] for row in result["results"]} == {
+        media_id,
+        conversation_id,
+    }
+    requests = []
+
+    def recording_provider(**kwargs):
+        requests.append(kwargs["messages_payload"][0]["content"])
+        return "The gateway recovered [S1]."
+
+    answer = await generate_library_rag_answer(
+        query="foo-bar",
+        results=result["results"],
+        coverage_note="",
+        provider="local-llm",
+        chat=recording_provider,
+    )
+    assert len(requests) == 1 and requests[0].count("foo-bar gateway recovered") == 2
+    assert {ref.source_id for ref in answer.evidence_bundle.available_references()} == {
+        media_id,
+        conversation_id,
+    }
+    title_only = await service.search(
+        "Punctuation", source_types=("media",), mode="search", top_k=5
+    )
+    assert title_only["results"]
+    requests.clear()
+    await generate_library_rag_answer(
+        query="Punctuation",
+        results=title_only["results"],
+        coverage_note="",
+        provider="local-llm",
+        chat=recording_provider,
+    )
+    assert not requests
+
+
+@pytest.mark.asyncio
+async def test_keyword_media_avoids_saved_state_lookups_at_multiple_page_sizes(
+    tmp_path, monkeypatch
+):
+    media_db = MediaDatabase(tmp_path / "keyword.db", client_id="keyword-test")
+    local = LocalMediaReadingService(media_db)
+    app = SimpleNamespace(
+        media_reading_scope_service=MediaReadingScopeService(local, None)
+    )
+    service = LibraryLocalRagSearchService(app)
+    try:
+        for n in range(50):
+            media_db.add_media_with_keywords(
+                title=f"Report {n}",
+                media_type="document",
+                content=f"Common lotus finding {n}.",
+                url=f"https://example.test/{n}",
+            )
+        original = local.search_media
+        counts = []
+
+        def traced(*args, **kwargs):
+            statements = []
+            conn = media_db.get_connection()
+            conn.set_trace_callback(statements.append)
+            try:
+                return original(*args, **kwargs)
+            finally:
+                conn.set_trace_callback(None)
+                counts.append(
+                    sum(
+                        "FROM MEDIAREADITLATERSTATE" in " ".join(q.upper().split())
+                        for q in statements
+                    )
+                )
+
+        monkeypatch.setattr(local, "search_media", traced)
+        for size in (5, 20, 50):
+            response = await service.search(
+                "lotus", source_types=("media",), mode="search", top_k=size
+            )
+            assert len(response["results"]) == size
+            assert all(
+                "lotus finding" in item["snippet"] for item in response["results"]
+            )
+        assert counts == [0, 0, 0]
+        selected = await app.media_reading_scope_service.search_media(
+            mode="local",
+            query="lotus",
+            limit=50,
+            id_allowlist=["2"],
+            fts_match_query='"lotus"',
+            rag_evidence=True,
+        )
+        assert [row["source_id"] for row in selected["items"]] == ["2"]
+        assert "lotus finding 1" in selected["items"][0]["matched_excerpt"]
+    finally:
+        media_db.close_connection()

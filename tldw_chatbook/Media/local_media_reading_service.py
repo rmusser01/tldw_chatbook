@@ -576,7 +576,10 @@ class LocalMediaReadingService:
                     "limit": limit,
                 }
 
-        results_per_page = limit if library_summary else max(limit + offset, limit)
+        rag_evidence = bool(
+            filters.get("rag_evidence") and filters.get("fts_match_query")
+        )
+        results_per_page = limit if library_summary or rag_evidence else max(limit + offset, limit)
         fts_match_query = filters.get("fts_match_query")
         fts_match_kwargs = (
             {"fts_match_query": fts_match_query} if fts_match_query is not None else {}
@@ -588,6 +591,8 @@ class LocalMediaReadingService:
         library_summary_kwargs = (
             {"offset": offset, "library_summary": True} if library_summary else {}
         )
+        if rag_evidence:
+            library_summary_kwargs.update(rag_evidence=True, offset=offset)
         rows, total = db.search_media_db(
             search_query=query,
             search_fields=filters.get("fields"),
@@ -609,7 +614,7 @@ class LocalMediaReadingService:
         )
         items = (
             list(rows)
-            if library_summary
+            if library_summary or rag_evidence
             else self._enrich_rows_with_read_it_later_state(
                 list(rows)[offset : offset + limit]
             )
