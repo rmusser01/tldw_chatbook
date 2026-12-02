@@ -2651,6 +2651,7 @@ class MediaDatabase:
         offset: Optional[int] = None,
         library_summary: bool = False,
         chunking_status: Optional[str] = None,
+        rag_evidence: bool = False,
     ) -> Tuple[List[Dict[str, Any]], int]:
         """
         Searches media items based on a variety of criteria, supporting text search,
@@ -2827,6 +2828,19 @@ class MediaDatabase:
             if library_summary
             else broad_select_parts
         )
+        excerpt_params = []
+        if rag_evidence and fts_match_query:
+            # Keep an author/title-only hit browsable without citing an unrelated
+            # paragraph. The FTS snippet is centered on a body match, even late
+            # in a long document. Empty highlights leave untrusted text plain.
+            base_select_parts = [
+                "m.id",
+                "m.title",
+                "m.type",
+                "(SELECT substr(snippet(media_fts, 1, '', '', ' … ', 36), 1, 600) "
+                "FROM media_fts WHERE rowid = m.id AND media_fts MATCH ?) AS matched_excerpt",
+            ]
+            excerpt_params = [f"content : ({fts_match_query})"]
         # No DISTINCT needed here: every JOIN this builder can emit is 1:1
         # (the single possible join is `media_fts fts ON fts.rowid = m.id`;
         # media_fts is external-content FTS5 with content_rowid='id', so its
@@ -3270,7 +3284,7 @@ class MediaDatabase:
                 total_matches = count_row[0] if count_row else 0
                 results_list = []
                 if total_matches > 0 and resolved_offset < total_matches:
-                    page_params = tuple(params + [results_per_page, resolved_offset])
+                    page_params = tuple(excerpt_params + params + [results_per_page, resolved_offset])
                     results_list = [
                         dict(row)
                         for row in connection.execute(

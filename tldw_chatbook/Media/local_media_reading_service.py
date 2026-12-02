@@ -578,6 +578,12 @@ class LocalMediaReadingService:
                 }
 
         fts_match_query = filters.get("fts_match_query")
+        rag_evidence = bool(
+            filters.get("rag_evidence")
+            and not library_summary
+            and isinstance(fts_match_query, str)
+            and fts_match_query.strip()
+        )
         fts_match_kwargs = (
             {"fts_match_query": fts_match_query} if fts_match_query is not None else {}
         )
@@ -585,9 +591,13 @@ class LocalMediaReadingService:
         chunking_status_kwargs = (
             {"chunking_status": chunking_status} if chunking_status is not None else {}
         )
-        page_kwargs = {"offset": offset} if offset or library_summary else {}
+        page_kwargs: dict[str, Any] = (
+            {"offset": offset} if offset or library_summary or rag_evidence else {}
+        )
         if library_summary:
             page_kwargs["library_summary"] = True
+        if rag_evidence:
+            page_kwargs["rag_evidence"] = True
         rows, total = db.search_media_db(
             search_query=query,
             search_fields=filters.get("fields"),
@@ -609,7 +619,7 @@ class LocalMediaReadingService:
         )
         items = (
             list(rows)
-            if library_summary
+            if library_summary or rag_evidence
             else self._enrich_rows_with_read_it_later_state(list(rows))
         )
         payload = {

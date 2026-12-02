@@ -426,6 +426,16 @@ def build_library_rag_evidence_bundle(
             result,
             active_context_eligible=active_context_eligible,
         )
+        snippet = _validated_payload_text(
+            _result_value(result, "snippet"),
+            max_length=LIBRARY_RAG_PAYLOAD_SNIPPET_MAX_LENGTH,
+        )
+        if (
+            status == "available"
+            and not snippet
+            and _result_or_provenance_value(result, "evidence_status") == "available"
+        ):
+            status = "missing"
         target_id = _library_rag_target_id(
             source_authority=source_authority,
             result_id=result_id,
@@ -456,10 +466,7 @@ def build_library_rag_evidence_bundle(
                 source_id=source_id,
                 source_type=_library_rag_source_type(result),
                 title=_library_rag_title(result),
-                snippet=_validated_payload_text(
-                    _result_value(result, "snippet"),
-                    max_length=LIBRARY_RAG_PAYLOAD_SNIPPET_MAX_LENGTH,
-                ),
+                snippet=snippet,
                 authority_label=_library_rag_authority_label(
                     result=result,
                     source_authority=source_authority,
