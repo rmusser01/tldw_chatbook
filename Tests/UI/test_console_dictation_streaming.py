@@ -1015,7 +1015,8 @@ def test_a_stale_speech_resumed_is_dropped_by_the_session_adapter():
     assert events == []
 
 
-def test_streaming_session_delegates_one_shot_retry_state():
+@pytest.mark.bootstrap_profile
+def test_streaming_session_delegates_one_shot_retry_state(monkeypatch):
     calls: list[str] = []
 
     class RetryController:
@@ -1033,7 +1034,9 @@ def test_streaming_session_delegates_one_shot_retry_state():
     session = dictation_module.ConsoleStreamingDictationSession(
         on_event=lambda _session, _event: None,
     )
-    session._controller = RetryController()
+    monkeypatch.setattr(
+        voice_module, "ConsoleVoiceInputController", lambda **_kwargs: RetryController()
+    )
 
     assert session.retry_available is True
     assert session.retry_with_faster_whisper() == "recovered"
@@ -1042,7 +1045,8 @@ def test_streaming_session_delegates_one_shot_retry_state():
     assert calls == ["retry", "clear"]
 
 
-def test_streaming_retry_merges_prefix_and_classifies_each_logical_segment():
+@pytest.mark.bootstrap_profile
+def test_streaming_retry_merges_prefix_and_classifies_each_logical_segment(monkeypatch):
     events: list = []
 
     class RetryController:
@@ -1058,7 +1062,9 @@ def test_streaming_retry_merges_prefix_and_classifies_each_logical_segment():
     session = dictation_module.ConsoleStreamingDictationSession(
         on_event=lambda _session, event: events.append(event),
     )
-    session._controller = RetryController()
+    monkeypatch.setattr(
+        voice_module, "ConsoleVoiceInputController", lambda **_kwargs: RetryController()
+    )
     session._handle_event(voice_module.VoiceFinal("prefix already finalized"))
     events.clear()
 
@@ -1073,7 +1079,10 @@ def test_streaming_retry_merges_prefix_and_classifies_each_logical_segment():
     assert session.retry_available is False
 
 
-def test_streaming_retry_events_keep_the_generation_that_started_the_replay():
+@pytest.mark.bootstrap_profile
+def test_streaming_retry_events_keep_the_generation_that_started_the_replay(
+    monkeypatch,
+):
     retry_started = threading.Event()
     retry_release = threading.Event()
     events: list = []
@@ -1090,7 +1099,9 @@ def test_streaming_retry_events_keep_the_generation_that_started_the_replay():
     session = dictation_module.ConsoleStreamingDictationSession(
         on_event=lambda _session, event: events.append(event),
     )
-    session._controller = RetryController()
+    monkeypatch.setattr(
+        voice_module, "ConsoleVoiceInputController", lambda **_kwargs: RetryController()
+    )
     session._capture_generation = 1
     result: list[str] = []
     thread = threading.Thread(
@@ -1112,6 +1123,7 @@ def test_streaming_retry_events_keep_the_generation_that_started_the_replay():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_mounted_retry_keeps_prefix_and_routes_retried_stop_command(
     monkeypatch,
 ):
