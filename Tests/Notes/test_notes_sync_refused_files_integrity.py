@@ -28,6 +28,7 @@ in the runtime module and are imported from it, so nothing is duplicated:
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -52,6 +53,119 @@ from tldw_chatbook.Notes.notes_sync_models import (
 #: so the file is ``bootstrap_profile`` like the other real-stack
 #: ``test_notes_sync_*.py`` files in the admission-sensitive step.
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio, pytest.mark.bootstrap_profile]
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason"),
+    [
+        ("large", "max_file_bytes_exceeded"),
+        ("link", "link_or_reparse"),
+        ("fifo", "non_regular"),
+        ("unreadable", "operation_failed"),
+    ],
+)
+async def test_discovery_file_gate_preserves_a_bound_note_and_healthy_action(
+    tmp_path: Path, kind: str, reason: str
+) -> None:
+    root, owner, _, _, root_id = await _activate_two_file_vault(tmp_path)
+    bad = root / "old.md"
+    try:
+        if kind == "large":
+            with bad.open("wb") as output:
+                output.truncate(10 * 1024 * 1024 + 1)
+        elif kind == "link":
+            bad.unlink()
+            bad.symlink_to(root / "ok.md")
+        elif kind == "fifo":
+            bad.unlink()
+            os.mkfifo(bad)
+        else:
+            bad.chmod(0)
+            if os.access(bad, os.R_OK):
+                pytest.skip("Permission bit is bypassed by the test account")
+        (root / "ok.md").write_text("healthy change\n")
+        checked = await owner.check_root(root_id)
+        assert [
+            (s.relative_path, s.reason_code, s.bound) for s in checked.item_skips
+        ] == [("old.md", reason, True)]
+        assert [a.kind for a in checked.safe_actions] == [
+            NotesSyncActionKind.UPDATE_NOTE
+        ]
+        assert checked.attention == () and checked.deletion_groups == ()
+    finally:
+        if kind == "unreadable":
+            bad.chmod(0o600)
+        await owner.shutdown()
+
+
+async def test_discovery_still_refuses_a_subdirectory_that_cannot_be_listed(
+    tmp_path: Path,
+) -> None:
+    from tldw_chatbook.Notes.notes_sync_runtime import NotesSyncRootRefused
+
+    root, owner, _, _, root_id = await _activate_two_file_vault(tmp_path)
+    hidden = root / "inaccessible"
+    hidden.mkdir()
+    hidden.chmod(0)
+    try:
+        if os.access(hidden, os.R_OK):
+            pytest.skip("Permission bit is bypassed by the test account")
+        with pytest.raises(NotesSyncRootRefused, match="root_discovery_incomplete"):
+            await owner.check_root(root_id)
+    finally:
+        hidden.chmod(0o700)
+        await owner.shutdown()
+
+
+async def test_check_recognizes_a_bound_file_renamed_to_an_oversized_attachment(
+    tmp_path: Path,
+) -> None:
+    root, owner, _, _, root_id = await _activate_two_file_vault(tmp_path)
+    try:
+        attachment = root / "archive.bin"
+        (root / "old.md").rename(attachment)
+        with attachment.open("r+b") as output:
+            output.truncate(10 * 1024 * 1024 + 1)
+        checked = await owner.check_root(root_id)
+        assert [
+            (s.relative_path, s.reason_code, s.bound) for s in checked.item_skips
+        ] == [("archive.bin", "max_file_bytes_exceeded", True)]
+        assert not checked.deletion_groups
+    finally:
+        await owner.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_replacing_a_bound_subdirectory_with_a_link_keeps_its_notes(tmp_path: Path):
+    from tldw_chatbook.Notes.notes_sync_runtime import NotesSyncRootSetup
+
+    root = tmp_path / "vault"
+    nested = root / "nested"
+    nested.mkdir(parents=True)
+    (nested / "bound.md").write_text("bound\n")
+    (root / "ok.md").write_text("ok\n")
+    _store(tmp_path)
+    owner, _, _ = _vault_owner(tmp_path)
+    await owner.start()
+    try:
+        review = await owner.review_setup(NotesSyncRootSetup(
+            display_name="Vault", canonical_path=str(root), note_scope_id="local_note",
+            direction=NotesSyncDirection.BIDIRECTIONAL,
+        ))
+        activation = await owner.activate_root(review.root_id, review.observation_token)
+        assert activation.accepted and activation.applied_count == 2
+        moved = tmp_path / "unlinked"
+        nested.rename(moved)
+        nested.symlink_to(moved, target_is_directory=True)
+        (root / "ok.md").write_text("changed\n")
+        checked = await owner.check_root(review.root_id)
+        assert [(s.relative_path, s.reason_code, s.bound) for s in checked.item_skips] == [
+            ("nested", "link_or_reparse", True)
+        ]
+        assert [a.kind for a in checked.safe_actions] == [NotesSyncActionKind.UPDATE_NOTE]
+        assert not checked.deletion_groups and not checked.attention
+    finally:
+        await owner.shutdown()
 
 
 @pytest.mark.asyncio
