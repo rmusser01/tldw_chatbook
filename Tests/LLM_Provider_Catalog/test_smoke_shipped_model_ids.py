@@ -41,6 +41,29 @@ def _http_error(code: int, message: str = "") -> urllib.error.HTTPError:
     return urllib.error.HTTPError("https://example.test", code, "x", {}, io.BytesIO(body))
 
 
+def _http_error_with_unreadable_body(
+    code: int, failure: Exception
+) -> urllib.error.HTTPError:
+    """An HTTP error answer whose body read fails with ``failure``."""
+
+    class _Body:
+        def read(self, *_args):
+            raise failure
+
+        def close(self) -> None:
+            pass
+
+    return urllib.error.HTTPError("https://example.test", code, "x", {}, _Body())
+
+
+#: Ways reading an error answer's body fails mid-stream (review round r2, N2).
+_BODY_READ_FAILURES = pytest.mark.parametrize(
+    "failure",
+    [http.client.IncompleteRead(b"partial"), ConnectionResetError("reset by peer")],
+    ids=("incomplete-read", "connection-reset"),
+)
+
+
 class _Answer:
     def __enter__(self):
         return self
@@ -96,6 +119,20 @@ def test_each_answer_maps_to_one_verdict(smoke, monkeypatch, error, verdict) -> 
     _route(monkeypatch, smoke, {"gemini-x": error})
 
     assert smoke.probe("google", "gemini-x", "AIza-test").verdict == verdict
+
+
+@_BODY_READ_FAILURES
+def test_a_probe_error_whose_body_cannot_be_read_keeps_its_status_verdict(
+    smoke, monkeypatch, failure
+) -> None:
+    """Review round r2 (N2): the status alone decides the verdict; a body
+    that breaks off while the provider's message is read must not escape
+    the handler and stop the run."""
+    _route(monkeypatch, smoke, {"gemini-x": _http_error_with_unreadable_body(404, failure)})
+
+    outcome = smoke.probe("google", "gemini-x", "AIza-test")
+
+    assert (outcome.verdict, outcome.detail) == ("retired", "HTTP 404")
 
 
 def test_a_retired_id_fails_the_run_and_a_refused_key_stops_its_provider(
@@ -506,6 +543,33 @@ def test_an_openrouter_list_with_no_usable_answer_fails_the_run_and_names_no_mis
         f"(shipped default unchecked): openrouter ({verdict})"
     ) in out
     assert "No checked id is retired or missing." not in out
+
+
+@_BODY_READ_FAILURES
+def test_an_openrouter_error_answer_whose_body_cannot_be_read_is_no_usable_list(
+    smoke, monkeypatch, capsys, failure
+) -> None:
+    """Review round r2 (N2): ``fetch_listed_ids`` read the error body inside
+    its ``HTTPError`` handler, so a body that broke off (``IncompleteRead``,
+    ``ConnectionResetError``) escaped as a traceback. It is the same "no
+    usable list" as any other error answer, keeps its status verdict, and is
+    never a missing id."""
+    monkeypatch.setattr(smoke, "shipped_template", lambda: _OPENROUTER_TEMPLATE)
+    asked = _serve_listing(
+        monkeypatch, smoke, [_http_error_with_unreadable_body(503, failure)]
+    )
+
+    status = smoke.main(["--providers", "openrouter"])
+
+    out = capsys.readouterr().out
+    assert status == 1
+    assert len(asked) == smoke.DEFAULT_ATTEMPTS == 3
+    assert "MISSING" not in out
+    assert (
+        "No usable public model list on all 3 tries "
+        "(shipped default unchecked): openrouter (unavailable)"
+    ) in out
+    assert "openrouter: no usable public model list on all 3 tries (unavailable HTTP 503)" in out
 
 
 def test_a_bare_run_checks_openrouter_too(smoke, monkeypatch, capsys) -> None:
