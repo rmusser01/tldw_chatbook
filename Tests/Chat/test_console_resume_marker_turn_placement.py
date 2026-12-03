@@ -1156,3 +1156,23 @@ def test_a_blocked_turn_after_a_finished_unanchored_turn_stays_on_its_turn() -> 
         ERROR_ROW,
         SEND_WITHOUT_CAPTURE_ROW,
     ]
+
+
+def test_a_finished_reply_whose_run_was_superseded_is_not_an_attempts() -> None:
+    """Re-review item 2: resume lists only non-superseded runs, so a finished
+    reply whose run was superseded looks like a plain-path reply, and a NULL
+    attempt passes over it (code review item 1). That is right for the
+    shapes the app produces today. Only Retry supersedes (``prepare_retry``;
+    Regenerate forks a sibling and supersedes nothing, ``g04v6-cr-fixes/
+    rr-10``), and only failed replies can be retried, so a superseded
+    finished reply is an earlier turn's: Retry supersedes the newest primary
+    run, an earlier turn's when the failed reply had none. Here turn 3's
+    plain-path reply failed, its Retry (the NULL attempt) superseded turn 2's
+    run and was refused, then turn 4 was answered: the attempt's row goes on
+    the failed reply 3, not on turn 2's finished reply."""
+    messages = _generated(_on_path(*FOUR_TURN_PATH), a3="failed")
+    blocks = [("a1", []), (None, [_marker(ERROR_ROW)]), ("a4", [])]
+
+    result = inject_resume_agent_markers(messages, blocks)
+
+    assert _owner_of(result, ERROR_ROW) == "reply 3"
