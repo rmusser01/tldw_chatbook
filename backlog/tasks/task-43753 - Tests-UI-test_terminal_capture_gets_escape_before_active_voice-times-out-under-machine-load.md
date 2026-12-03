@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-12-03 08:16'
-updated_date: '2026-12-03 16:28'
+updated_date: '2026-12-03 19:36'
 labels:
 - follow-up
 - tests
@@ -45,3 +45,14 @@ Round 31 (ci stream). **Cause named, and the wait no longer has a wall-clock bud
 - **AC#2 soak** (`-n 4`, process count 1,147-1,163): the node 60 of 60 in 115 s at load 28.9-39.9; the whole file 18 passed at load ~31.
 
 File: `Tests/UI/test_console_terminal_return_input.py`.
+
+**Review round 1 (2026-12-03).**
+- The local wait's failure message carries the shared helper's "Visible text" diagnostic again (`_visible_text` from `Tests/UI/test_destination_shells.py`).
+- **The shared helper is fixed too.** `_wait_for_selector` in `Tests/UI/test_destination_shells.py` (imported across Tests/UI) now queries once more after its loop before raising, so a selector its last pause landed no longer reads as a timeout.
+- New test `Tests/UI/test_console_fixture_ownership.py::test_shared_selector_wait_checks_again_after_its_last_pause`: a stub screen whose node lands during a pause that outlasts the deadline.
+  - Red on the old helper: "Timed out waiting for #late".
+  - Green on the new one.
+  - It sits in that census-whole file because `test_destination_shells.py` is on no PR lane.
+- Soak (`-n 4`, process count 1,143-1,165): the node 60/60 in 93 s at load 26-41.
+- The file and the fixture-ownership file together, `-n 2`: all passed.
+

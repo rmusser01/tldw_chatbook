@@ -1106,6 +1106,10 @@ async def _wait_for_selector(
             await pilot.pause()
             return
         await pilot.pause(0.01)
+    # TASK-43753: the last pause can land it after the deadline check.
+    if screen.query(selector):
+        await pilot.pause()
+        return
     raise AssertionError(
         f"Timed out waiting for {selector}. Visible text: {_visible_text(screen)}"
     )

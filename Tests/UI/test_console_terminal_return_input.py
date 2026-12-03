@@ -12,6 +12,7 @@ from Tests.UI.test_console_terminal_integration import (
     _terminal_app,
     _wait_until,
 )
+from Tests.UI.test_destination_shells import _visible_text
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
@@ -44,7 +45,9 @@ async def _wait_for_selector(screen, pilot, selector: str) -> None:
         if screen.query(selector):
             break
         await pilot.pause(0.01)
-    assert screen.query(selector), f"{selector} never mounted"
+    assert screen.query(selector), (
+        f"{selector} never mounted. Visible text: {_visible_text(screen)}"
+    )
     await pilot.pause()
 
 
