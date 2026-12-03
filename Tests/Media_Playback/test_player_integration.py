@@ -118,3 +118,21 @@ def test_audio_branch_runs_headless(audio_video_clip, monkeypatch):
     # Both children are really gone.
     assert pipeline._ffmpeg is None and pipeline._ffplay is None
     assert ffmpeg.poll() is not None and ffplay.poll() is not None
+
+
+@pytest.mark.asyncio
+async def test_external_player_decodes_real_clip_with_audio(audio_video_clip, monkeypatch):
+    import asyncio
+    from tldw_chatbook.Media_Playback import player_pipeline
+
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_RENDER_DRIVER", "software")
+    assert probe_file(audio_video_clip).has_audio
+    player = await player_pipeline.open_external_ffplay(audio_video_clip)
+    try:
+        assert await asyncio.wait_for(player.wait(), 15) == 0
+    finally:
+        if player.returncode is None:
+            player.kill()
+            await player.wait()

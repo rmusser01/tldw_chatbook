@@ -19124,6 +19124,7 @@ class ChatScreen(BaseAppScreen):
         )
         return await worker.wait()
 
+    @staticmethod
     def _open_video_with_os(path: Path) -> None:
         """Launch a video path with the platform default player."""
         import subprocess
