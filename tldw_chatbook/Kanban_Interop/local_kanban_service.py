@@ -2390,16 +2390,17 @@ class LocalKanbanService:
         self._enforce(self._local_action_id("bulk_move_cards"))
         request = KanbanBulkMoveCardsRequest(**dict(request_data or {}))
         cards = []
-        for card_id in request.card_ids:
-            cards.append(
-                await self.move_card(
-                    card_id,
-                    {
-                        "target_list_id": request.target_list_id,
-                        "position": request.position,
-                    },
+        with self._write_batch():
+            for card_id in request.card_ids:
+                cards.append(
+                    await self.move_card(
+                        card_id,
+                        {
+                            "target_list_id": request.target_list_id,
+                            "position": request.position,
+                        },
+                    )
                 )
-            )
         return {"success": True, "moved_count": len(cards), "cards": cards}
 
     async def bulk_archive_cards(self, request_data: Any) -> dict[str, Any]:
@@ -2408,8 +2409,9 @@ class LocalKanbanService:
 
         self._enforce(self._local_action_id("bulk_archive_cards"))
         request = KanbanBulkArchiveCardsRequest(**dict(request_data or {}))
-        for card_id in request.card_ids:
-            await self.archive_card(card_id)
+        with self._write_batch():
+            for card_id in request.card_ids:
+                await self.archive_card(card_id)
         return {"success": True, "archived_count": len(request.card_ids)}
 
     async def bulk_unarchive_cards(self, request_data: Any) -> dict[str, Any]:
@@ -2418,8 +2420,9 @@ class LocalKanbanService:
 
         self._enforce(self._local_action_id("bulk_unarchive_cards"))
         request = KanbanBulkArchiveCardsRequest(**dict(request_data or {}))
-        for card_id in request.card_ids:
-            await self.unarchive_card(card_id)
+        with self._write_batch():
+            for card_id in request.card_ids:
+                await self.unarchive_card(card_id)
         return {"success": True, "unarchived_count": len(request.card_ids)}
 
     async def bulk_delete_cards(self, request_data: Any) -> dict[str, Any]:
@@ -2428,8 +2431,9 @@ class LocalKanbanService:
 
         self._enforce(self._local_action_id("bulk_delete_cards"))
         request = KanbanBulkDeleteCardsRequest(**dict(request_data or {}))
-        for card_id in request.card_ids:
-            await self.delete_card(card_id)
+        with self._write_batch():
+            for card_id in request.card_ids:
+                await self.delete_card(card_id)
         return {"success": True, "deleted_count": len(request.card_ids)}
 
     async def bulk_label_cards(self, request_data: Any) -> dict[str, Any]:
@@ -2438,11 +2442,12 @@ class LocalKanbanService:
 
         self._enforce(self._local_action_id("bulk_label_cards"))
         request = KanbanBulkLabelCardsRequest(**dict(request_data or {}))
-        for card_id in request.card_ids:
-            for label_id in request.add_label_ids or []:
-                await self.assign_label_to_card(card_id, label_id)
-            for label_id in request.remove_label_ids or []:
-                await self.remove_label_from_card(card_id, label_id)
+        with self._write_batch():
+            for card_id in request.card_ids:
+                for label_id in request.add_label_ids or []:
+                    await self.assign_label_to_card(card_id, label_id)
+                for label_id in request.remove_label_ids or []:
+                    await self.remove_label_from_card(card_id, label_id)
         return {"success": True, "updated_count": len(request.card_ids)}
 
     async def filter_board_cards(
