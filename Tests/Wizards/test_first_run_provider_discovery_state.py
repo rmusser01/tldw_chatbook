@@ -26,6 +26,7 @@ from Tests.Wizards.provider_step_harness import (
     wait_for_step,
     wait_until,
 )
+from tldw_chatbook.UI.Wizards.first_run_model_skip import SKIP_TITLE
 from tldw_chatbook.UI.Wizards.first_run_setup_state import (
     STEP_MODEL,
     STEP_PROVIDER,
@@ -68,7 +69,12 @@ async def test_a_cancelled_handoff_never_leaves_provider_checking(request):
         await pilot.press("ctrl+n")  # before the check settles
         # TASK-34100.7 AC#1: Next with no model asks first; Skip moves on.
         # Code review item 5: a confirm that never opens fails here, by name.
-        await wait_until(pilot, lambda: isinstance(app.screen, ConfirmationDialog))
+        # Re-review item 4: only the skip confirm, never "Continue anyway?".
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, ConfirmationDialog)
+            and app.screen.title == SKIP_TITLE,
+        )
         shown = app.screen
         await wait_until(pilot, lambda: shown._opened_at is not None)
         shown.query_one("#confirm-button", Button).press()

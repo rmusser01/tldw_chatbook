@@ -461,6 +461,8 @@ async def test_the_skip_confirm_says_where_the_key_it_saves_came_from(
         dialog = await _ask_and_wait(pilot, app, wizard)
         message = str(dialog.message)
         assert said in message, message
+        # Re-review item 4: the dialog names a key's source, never the key.
+        assert _TYPED_KEY not in message
         if where != "typed":
             assert "you entered" not in message, message
 
