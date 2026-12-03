@@ -286,7 +286,11 @@ class WritingScopeService:
     ) -> Any:
         normalized_mode = self._normalize_mode(mode)
         reason = None
-        if normalized_mode == WritingBackend.SERVER:
+        if action == "search_project":
+            reason = "Project-wide Writing search is unavailable for this source."
+        elif action in {"create_version", "restore_version"} and entity_kind not in {"scene", "chapter", "manuscript"}:
+            reason = "Version history is available for manuscripts, chapters and scenes."
+        elif normalized_mode == WritingBackend.SERVER:
             if action == "reparent" and entity_kind == "scene":
                 reason = REASON_SCENE_REPARENT
             elif (

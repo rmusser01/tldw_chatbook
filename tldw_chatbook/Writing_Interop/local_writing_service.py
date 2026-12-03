@@ -1418,6 +1418,15 @@ class LocalWritingService:
         **fields: Any,
     ) -> dict[str, Any]:
         if manuscript_id is not _UNSET:
+            if manuscript_id is not None:
+                chapter = self._require_one("writing_chapters", chapter_id, "chapter")
+                manuscript = self._require_one(
+                    "writing_manuscripts", manuscript_id, "manuscript"
+                )
+                if chapter["project_id"] != manuscript["project_id"]:
+                    raise ValueError(
+                        "The target manuscript does not belong to this writing project."
+                    )
             fields["manuscript_id"] = manuscript_id
         row = self._update_row(
             table="writing_chapters",
@@ -1522,6 +1531,24 @@ class LocalWritingService:
     def update_scene(
         self, scene_id: str, *, expected_version: int | None = None, **fields: Any
     ) -> dict[str, Any]:
+        if "chapter_id" in fields or "manuscript_id" in fields:
+            current = self._require_one("writing_scenes", scene_id, "scene")
+            chapter = fields.get("chapter_id", current["chapter_id"])
+            manuscript = fields.get("manuscript_id", current["manuscript_id"])
+            if (chapter is None) == (manuscript is None):
+                raise ValueError(
+                    "A scene must have exactly one chapter or manuscript parent."
+                )
+            if chapter is not None:
+                parent = self._require_one("writing_chapters", chapter, "chapter")
+            else:
+                parent = self._require_one(
+                    "writing_manuscripts", manuscript, "manuscript"
+                )
+            if parent["project_id"] != current["project_id"]:
+                raise ValueError(
+                    "The target parent does not belong to this writing project."
+                )
         if "content_markdown" in fields and fields["content_markdown"] is not None:
             fields["word_count"] = self._word_count(fields["content_markdown"])
         row = self._update_row(
