@@ -18,7 +18,9 @@ Two layers, matching this package's own split convention
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from loguru import logger as loguru_logger
@@ -44,6 +46,29 @@ _WAIT = RESULTS_PULL_DEBOUNCE_SECONDS + 0.2
 # Mounting Schedules reads the application profile. Keep its admitted config
 # path for the lifetime of these screens and their shutdown workers.
 pytestmark = pytest.mark.bootstrap_profile
+
+
+@contextmanager
+def _hold_results_debounce(screen):
+    """Start real pull timers paused so mounting can take longer than the debounce."""
+    timers = []
+    set_timer = screen.set_timer
+
+    def create_timer(delay, callback=None, **kwargs):
+        if callback != screen._start_results_pull:
+            return set_timer(delay, callback, **kwargs)
+        assert delay == RESULTS_PULL_DEBOUNCE_SECONDS
+        kwargs["pause"] = True
+        timer = set_timer(delay, callback, **kwargs)
+        timers.append(timer)
+        return timer
+
+    with patch.object(screen, "set_timer", create_timer):
+        yield
+    assert timers, "the workbench must schedule a results pull"
+    # Resuming every timer exposes any superseded timer the workbench failed to stop.
+    for timer in timers:
+        timer.resume()
 
 
 async def _wait_until(pilot, predicate, *, timeout: float = 2.0, step: float = 0.05) -> None:
@@ -342,11 +367,11 @@ async def test_automation_event_burst_of_three_triggers_exactly_one_pull(notif_d
     )
     async with app.run_test() as pilot:
         screen = SchedulesWorkbench(app_instance=pilot.app)
-        await pilot.app.push_screen(screen)
-        await pilot.pause()
-        assert scope_service.call_count == 1  # observer delivered the burst
-
-        assert server_client.calls == 0  # still inside the debounce window
+        with _hold_results_debounce(screen):
+            await pilot.app.push_screen(screen)
+            await pilot.pause()
+            assert scope_service.call_count == 1  # observer delivered the burst
+            assert server_client.calls == 0
         await pilot.pause(_WAIT)
         # Not `workers.wait_for_complete()`: the observer's own worker is
         # deliberately still running (blocked on cancel_event, an open
@@ -364,11 +389,11 @@ async def test_trigger_during_in_flight_pull_queues_exactly_one_follow_up(notif_
     app = NotificationWorkbenchTestApp(notif_db, server_client=server_client)
     async with app.run_test() as pilot:
         screen = SchedulesWorkbench(app_instance=pilot.app)
-        await pilot.app.push_screen(screen)
-        await pilot.pause()
-
         event = SimpleNamespace(payload={"data": {"kind": "automation_run_failed"}})
-        await screen._on_server_notification_event(event)
+        with _hold_results_debounce(screen):
+            await pilot.app.push_screen(screen)
+            await pilot.pause()
+            await screen._on_server_notification_event(event)
         await pilot.pause(_WAIT)  # debounce settles, pull #1 starts and blocks
         await asyncio.wait_for(server_client.call_started.wait(), timeout=2.0)
         assert screen._results_pull_running is True
@@ -397,7 +422,7 @@ async def test_pull_failure_surfaces_via_sync_error_path_without_killing_observe
     existing sync-error path `_refresh_owner_select` already renders --
     and never reaches the observer's own coroutine, which is a wholly
     separate worker."""
-    server_client = _ConnectedServerClient(fail=True)
+    server_client = _ConnectedServerClient()
     scope_service = FakeNotificationsScopeService()
     app = NotificationWorkbenchTestApp(
         notif_db, server_client=server_client, scope_service=scope_service
@@ -405,17 +430,20 @@ async def test_pull_failure_surfaces_via_sync_error_path_without_killing_observe
     async with app.run_test() as pilot:
         screen = SchedulesWorkbench(app_instance=pilot.app)
         await pilot.app.push_screen(screen)
-        await pilot.pause()
+        await _wait_until(
+            pilot, lambda: server_client.calls == 1 and not screen._results_pull_running
+        )
         assert scope_service.call_count == 1  # observer is up
 
+        # Let the mount catch-up succeed. Only the live event's pull should fail.
+        server_client.fail = True
         event = SimpleNamespace(payload={"data": {"kind": "automation_run_failed"}})
         await screen._on_server_notification_event(event)
-        await pilot.pause(_WAIT)
-        # Not `workers.wait_for_complete()` -- see `_wait_until`'s docstring:
-        # the observer's own worker is deliberately still parked here.
-        await _wait_until(pilot, lambda: not screen._results_pull_running)
+        await _wait_until(
+            pilot, lambda: server_client.calls >= 2 and not screen._results_pull_running
+        )
 
-        assert server_client.calls == 1
+        assert server_client.calls == 2
         state = notif_db.get_sync_state("local") or {}
         assert state.get("sync_errors"), "pull failure must surface as a sync error"
         assert "results endpoint down" in state["sync_errors"][-1]["message"]
@@ -548,9 +576,10 @@ async def test_mount_pulls_results_once_to_catch_up_on_acked_events(notif_db):
     )
     async with app.run_test() as pilot:
         screen = SchedulesWorkbench(app_instance=pilot.app)
-        await pilot.app.push_screen(screen)
-        await pilot.pause()
-        assert server_client.calls == 0  # still inside the debounce window
+        with _hold_results_debounce(screen):
+            await pilot.app.push_screen(screen)
+            await pilot.pause()
+            assert server_client.calls == 0
 
         await pilot.pause(_WAIT)
         await _wait_until(pilot, lambda: server_client.calls >= 1)
