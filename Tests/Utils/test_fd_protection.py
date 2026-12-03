@@ -34,7 +34,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
@@ -570,3 +570,81 @@ def test_a_quiet_protected_call_logs_nothing(monkeypatch, loguru_messages):
             pass
 
     assert not [m for m in loguru_messages if "kept off the terminal" in m]
+
+
+def test_whitespace_only_output_logs_nothing(monkeypatch, loguru_messages):
+    """A capture of bare newlines and spaces is not worth an empty log record."""
+    monkeypatch.setattr(sys, "stdout", _NonFdBackedStream())
+    monkeypatch.setattr(sys, "stderr", _NonFdBackedStream())
+
+    with _protected_real_stdio():
+        with protect_file_descriptors():
+            sys.stderr.write("\n \r\n\t\n")
+            sys.stdout.write("   \n")
+
+    assert not [m for m in loguru_messages if "kept off the terminal" in m]
+
+
+# Every environment variable the guard sets inside its window (the last three
+# on macOS only).
+_GUARD_ENV_VARS = (
+    "TOKENIZERS_PARALLELISM",
+    "HF_HUB_DISABLE_PROGRESS_BARS",
+    "OBJC_DISABLE_INITIALIZE_FORK_SAFETY",
+    "PYTHONNOUSERSITE",
+    "PYTHON_SUBPROCESS_CLOSE_FDS",
+)
+
+
+class _BodyError(Exception):
+    """The protected call's own failure (e.g. the model load raised)."""
+
+
+@pytest.mark.parametrize("body_raises", [False, True], ids=["quiet-body", "failing-body"])
+def test_a_failing_log_step_never_skips_a_restore_or_masks_the_body(
+    monkeypatch, body_raises
+):
+    """TASK-34000.33 review: logging the capture runs LAST and is guarded.
+
+    A raise from the log step must not leave the guard's environment set
+    process-wide, leave a library's ``subprocess.Popen`` swap in place, leak
+    the private sink, or replace the body's own exception.
+    """
+    import tldw_chatbook.Utils.fd_protection as fd_protection
+
+    for name in _GUARD_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    original_popen = subprocess.Popen
+    # Registers an undo, so a RED run cannot leak the swap below past the test.
+    monkeypatch.setattr(subprocess, "Popen", original_popen)
+    log_calls = []
+
+    def _failing_log(*args, **kwargs):
+        log_calls.append(args)
+        raise RuntimeError("log sink exploded")
+
+    monkeypatch.setattr(fd_protection, "_log_captured_output", _failing_log)
+    monkeypatch.setattr(sys, "stdout", _NonFdBackedStream())
+    monkeypatch.setattr(sys, "stderr", _NonFdBackedStream())
+
+    expected = (
+        pytest.raises(_BodyError, match="the model load itself failed")
+        if body_raises
+        else nullcontext()
+    )
+    with _protected_real_stdio():
+        with expected:
+            with protect_file_descriptors():
+                sink = sys.stderr
+                assert os.environ["TOKENIZERS_PARALLELISM"] == "false"
+                sys.stderr.write("Warning: something a library printed\n")
+                subprocess.Popen = object()  # a library swapping Popen
+                if body_raises:
+                    raise _BodyError("the model load itself failed")
+
+    assert log_calls, "the log step never ran -- this test would prove nothing"
+    assert sink.closed, "a failing log step leaked the private sink"
+    assert {name: os.environ.get(name) for name in _GUARD_ENV_VARS} == dict.fromkeys(
+        _GUARD_ENV_VARS
+    )
+    assert subprocess.Popen is original_popen
