@@ -127,8 +127,11 @@ FORM_ONLY_TEXT = (
 FORM_ONLY_PAGE = f"""<!doctype html><html><head><title>Doc</title></head><body>
 <form id="form1"><div><h1>Doc</h1>
 <p>{FORM_ONLY_TEXT}</p>
-<input type="text" name="q"><button type="submit">Search the archive</button>
+<select name="scope"><option>All archives</option><option>This year only</option></select>
+<textarea name="note">Type your note here</textarea>
+<input type="text" name="q" value="prefilled query"><button type="submit">Search</button>
 </div></form></body></html>"""
+FORM_CONTROL_TEXT = ("All archives", "This year only", "Type your note here")
 # Everything readable sits in the page-level <header> that pruning removes.
 HEADER_ONLY_TEXT = "Reach the study group at the library desk on weekday mornings."
 HEADER_ONLY_PAGE = f"""<!doctype html><html><head><title>Card</title>
@@ -147,6 +150,77 @@ SVG_ICON_AND_NO_TITLE = """<!doctype html><html><head><meta charset="utf-8"></he
 <button><svg width="16" height="16"><title>Menu</title><path d="M0 0h16v2H0z"/></svg></button>
 <main><h1>Tables, row by row</h1><p>Each row of a table stays on one line when imported.</p></main>
 </body></html>"""
+
+# Re-review N-1 pages: blocks the page itself shows twice. The long pages get
+# no wild-text pass (nothing to deduplicate); the short one gets one.
+CODE_HTML = "<pre><code>total = add_up_the_values(values)\nprint(total)</code></pre>"
+CODE_MD = "```\ntotal = add_up_the_values(values)\nprint(total)\n```"
+CALLOUT = "Note: back up your deck before you change the scheduler settings."
+_IDENTICAL_TABLE = (
+    "<table><tr><th>Interval</th><th>Days</th></tr><tr><td>1</td><td>1</td></tr></table>"
+)
+
+
+def _article_page(body: str) -> str:
+    return (
+        "<!doctype html><html><head><title>T</title></head><body><main><article>"
+        f"{body}</article></main></body></html>"
+    )
+
+
+LONG_CODE_PAGE = _article_page(
+    f"<h1>Guide</h1><p>{LEAD}</p><h2>Setup</h2><p>Run this once to set the total:</p>"
+    f"{CODE_HTML}<h2>Usage</h2><p>Run the same line again after each import:</p>{CODE_HTML}"
+)
+LONG_CALLOUT_PAGE = _article_page(
+    f"<h1>Guide</h1><p>{LEAD}</p><h2>Setup</h2><p>{CALLOUT}</p><p>Then pick a deck.</p>"
+    f"<h2>Usage</h2><p>{CALLOUT}</p><p>Then review daily.</p>"
+)
+LONG_TABLES_PAGE = _article_page(
+    f"<h1>Guide</h1><p>{LEAD}</p><h2>A</h2>{_IDENTICAL_TABLE}<h2>B</h2>{_IDENTICAL_TABLE}"
+)
+SHORT_CODE_PAGE = _article_page(
+    f"<h2>Setup</h2><p>Run this once:</p>{CODE_HTML}"
+    f"<h2>Usage</h2><p>Then again:</p>{CODE_HTML}"
+)
+
+# Re-review N-2 pages: the first <main>/<article> is image-only, so the
+# built-in reader's root is empty while the pruned page still has the text.
+SITE_CHROME = ("SiteBrand", "NavArchive", "FooterCopyright")
+_SITE_HEADER = (
+    "<header><a href='/'>SiteBrand</a><nav><a href='/a'>NavArchive</a></nav></header>"
+)
+_SITE_FOOTER = "<footer><p>FooterCopyright line</p></footer>"
+STORY_TEXT = (
+    "The real article text lives in a section beside the main element, and it "
+    "is long enough to read."
+)
+IMAGE_ONLY_MAIN_PAGE = (
+    f"<html><head><title>T</title></head><body>{_SITE_HEADER}"
+    "<main><img src='hero.png' alt=''></main>"
+    f"<section><h2>Story</h2><p>{STORY_TEXT}</p></section>{_SITE_FOOTER}</body></html>"
+)
+IMAGE_ONLY_FIRST_ARTICLE_PAGE = (
+    f"<html><head><title>T</title></head><body>{_SITE_HEADER}"
+    "<article><a href='/p'><img src='x.png' alt=''></a></article>"
+    f"<article><h2>Post</h2><p>{STORY_TEXT}</p></article>{_SITE_FOOTER}</body></html>"
+)
+
+# Re-review Minor 1: a WAI-ARIA accordion puts each question in a <button>.
+ACCORDION_QUESTIONS = (
+    "Can I import a whole folder of HTML files?",
+    "Do web page imports need the websearch extra?",
+)
+ACCORDION_PAGE = (
+    "<!doctype html><html><head><title>FAQ</title></head><body>"
+    f"{_SITE_HEADER}<main><h1>Import questions</h1>"
+    f"<h3><button aria-expanded='false' aria-controls='a1'>{ACCORDION_QUESTIONS[0]}</button></h3>"
+    "<div id='a1'><p>Yes, every file in the folder becomes its own entry in the library.</p></div>"
+    f"<h3><button aria-expanded='false' aria-controls='a2'>{ACCORDION_QUESTIONS[1]}</button></h3>"
+    "<div id='a2'><p>Yes, a URL import still needs trafilatura, which the websearch "
+    "extra installs.</p></div>"
+    f"</main>{_SITE_FOOTER}</body></html>"
+)
 
 
 @pytest.fixture(params=["trafilatura", "fallback"])
@@ -201,6 +275,8 @@ def test_an_article_keeps_the_heading_inside_its_own_header(extractor, tmp_path)
     content = parse_local_file_for_ingest(str(source), {})["content"]
 
     assert content.count("Field notes on sleep") == 1, content
+    # trafilatura's wild-text pass re-appends the byline on this short page.
+    assert content.count("By J. Writer") == 1, content
     assert "Sleep consolidates" in content
     assert "Copyright Example Blog" not in content
     assert "Archive" not in content
@@ -283,10 +359,12 @@ def test_url_import_keeps_every_block_of_the_page(monkeypatch, page, blocks):
         assert content.count(block) == 1, (block, content)
 
 
-def test_drop_repeated_blocks_removes_only_a_repeated_block():
-    """Review I-1, the CI pin for the dedupe: a block that repeats an
-    earlier one goes (whitespace aside); a short separator, rows inside one
-    table and lines inside one fenced code block stay."""
+def test_drop_repeated_blocks_keeps_as_many_copies_as_the_page_shows():
+    """Review I-1/N-1, the CI pin for the dedupe: a block appears no more
+    often than the page itself shows it. A replayed paragraph (rewrapped),
+    table and byline go; ``Yes.`` the page shows twice keeps two copies; a
+    separator, rows inside one table and lines inside one fenced code block
+    are never compared."""
     paragraph = "Each successful retrieval strengthens the memory trace."
     rewrapped = paragraph.replace(" the memory", "\nthe memory")
     table = "| Interval | Days |\n|---|---|\n| 1 | 1 |\n| 1 | 1 |"
@@ -297,13 +375,66 @@ def test_drop_repeated_blocks_removes_only_a_repeated_block():
         "total = add_up_the_values(values)\n"
         "```"
     )
-    text = "\n\n".join(
-        [paragraph, "* * *", table, "* * *", code, rewrapped, table]
+    html = (
+        "<html><head><title>Notes</title></head><body><main>"
+        f"<p>{paragraph}</p><hr>"
+        "<table><tr><th>Interval</th><th>Days</th></tr>"
+        "<tr><td>1</td><td>1</td></tr><tr><td>1</td><td>1</td></tr></table>"
+        "<hr><h3>Is it free?</h3><p>Yes.</p><h3>Is it open?</h3><p>Yes.</p>"
+        "<p>By J. Writer</p>"
+        "<pre><code>total = add_up_the_values(values)\n\n"
+        "total = add_up_the_values(values)</code></pre>"
+        "</main></body></html>"
     )
+    article = [paragraph, "* * *", table, "* * *", "Yes.", "Yes.", "By J. Writer", code]
+    replay = [rewrapped, table, "Yes.", "Yes.", "By J. Writer"]
 
-    assert html_article_text.drop_repeated_blocks(text) == "\n\n".join(
-        [paragraph, "* * *", table, "* * *", code]
+    assert html_article_text.drop_repeated_blocks(
+        "\n\n".join(article + replay), html
+    ) == "\n\n".join(article)
+
+
+def test_an_identical_code_block_in_two_sections_survives():
+    """A block the page shows twice keeps both copies; only trafilatura's
+    wild-text replay (more copies than the page has) goes."""
+    html = (
+        "<html><body><main><h2>Setup</h2><p>Run this once:</p>" + CODE_HTML
+        + "<h2>Usage</h2><p>Then again:</p>" + CODE_HTML + "</main></body></html>"
     )
+    article = "\n\n".join(
+        ["## Setup", "Run this once:", CODE_MD, "## Usage", "Then again:", CODE_MD]
+    )
+    # trafilatura 2.0's output for this page (under 250 characters): the
+    # article, then its wild pass re-emitting every paragraph and code block.
+    replay = "\n\n".join(["Run this once:", CODE_MD, "Then again:", CODE_MD])
+
+    assert html_article_text.drop_repeated_blocks(article + "\n\n" + replay, html) == article
+    assert html_article_text.drop_repeated_blocks(article, html) == article
+
+
+@pytest.mark.parametrize(
+    ("page", "repeated_line"),
+    [
+        (LONG_CODE_PAGE, "total = add_up_the_values(values)"),
+        (LONG_CALLOUT_PAGE, CALLOUT),
+        (LONG_TABLES_PAGE, "| 1 | 1 |"),
+        (SHORT_CODE_PAGE, "total = add_up_the_values(values)"),
+    ],
+    ids=["long-code", "long-callout", "long-tables", "short-code"],
+)
+def test_a_block_the_page_repeats_keeps_both_copies(page, repeated_line):
+    """Review N-1: a dedupe by text alone dropped a code block, callout or
+    table that the page legitimately shows twice -- on long pages, which
+    have no wild-text copies to remove. Through real trafilatura output.
+
+    LOCAL EVIDENCE (skips in PR CI): the trafilatura extraction.
+    """
+    pytest.importorskip("trafilatura")
+
+    article = html_article_text.extract_html_article(page)
+
+    assert article.extractor == "trafilatura"
+    assert article.content.count(repeated_line) == 2, article.content
 
 
 def test_a_form_wrapped_page_keeps_its_article(extractor, tmp_path):
@@ -338,9 +469,11 @@ def test_a_form_wrapped_page_without_semantic_tags_keeps_its_body(
 
     assert content.count(FORM_ONLY_TEXT) == 1, content
     if extractor == "fallback":
-        # The built-in reader drops form controls; trafilatura keeps a
-        # button's label as text, which is its own call.
-        assert "Search the archive" not in content, content
+        # The built-in reader drops the controls' own text (options, a
+        # textarea's default). trafilatura's short-page baseline keeps it,
+        # which is its own call.
+        for control_text in FORM_CONTROL_TEXT:
+            assert control_text not in content, (control_text, content)
 
 
 def test_a_page_with_nothing_left_after_pruning_keeps_its_visible_text(
@@ -375,3 +508,47 @@ def test_the_page_title_is_never_an_inline_svg_title(extractor, page, expected):
     article = html_article_text.extract_html_article(page)
 
     assert article.title == expected
+
+
+@pytest.mark.parametrize(
+    "page",
+    [IMAGE_ONLY_MAIN_PAGE, IMAGE_ONLY_FIRST_ARTICLE_PAGE],
+    ids=["image-only-main", "image-only-first-article"],
+)
+def test_an_empty_first_root_falls_back_to_the_pruned_page(extractor, tmp_path, page):
+    """Re-review N-2: the whole-page safety net is for "pruning left
+    nothing", not for "the first <main>/<article> is empty". Here the
+    pruned page still holds the article, so no site chrome comes back."""
+    source = tmp_path / "story.html"
+    source.write_text(page, encoding="utf-8")
+
+    content = parse_local_file_for_ingest(str(source), {})["content"]
+
+    assert content.count(STORY_TEXT) == 1, content
+    for chrome in SITE_CHROME:
+        assert chrome not in content, (chrome, content)
+
+
+def test_accordion_questions_in_buttons_are_kept(monkeypatch, tmp_path):
+    """Re-review Minor 1: the built-in reader drops form controls' own text,
+    never a <button>'s -- an ARIA accordion's questions are buttons. (Buttons
+    in page chrome go with the chrome.) trafilatura drops every <button>
+    itself, so this pins the built-in reader only; it runs in PR CI."""
+    real = optional_deps.get_safe_import
+    monkeypatch.setattr(
+        optional_deps,
+        "get_safe_import",
+        lambda module_name, feature_name=None: (
+            None if module_name == "trafilatura" else real(module_name, feature_name)
+        ),
+    )
+    source = tmp_path / "faq.html"
+    source.write_text(ACCORDION_PAGE, encoding="utf-8")
+
+    payload = parse_local_file_for_ingest(str(source), {})
+
+    assert payload["metadata"]["html_extractor"] == "fallback"
+    for question in ACCORDION_QUESTIONS:
+        assert payload["content"].count(question) == 1, (question, payload["content"])
+    for chrome in SITE_CHROME:
+        assert chrome not in payload["content"], (chrome, payload["content"])
