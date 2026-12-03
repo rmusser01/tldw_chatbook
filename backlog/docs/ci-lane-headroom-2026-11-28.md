@@ -4,6 +4,14 @@ Measured against `origin/dev` 2df861ec7d (the tip when the data was read). Job r
 
 PR 3804 (TASK-38716, TASK-42413) measured the PR Fast Lane and the recovered suites and now carries the owner's picks for them (a job of its own for the MCP workbench pair, the recovered suites at 40 minutes); PR 3803 (TASK-42719) did the same for the Dreams riders job (30 minutes). On 2026-11-28 the owner asked for the three to be combined, so PR 3804 now carries all of them, this note included, and PRs 3803 and 3805 are superseded by it. This note covers every other lane within 8 minutes of its cap, which is the margin TASK-35575 set for the admission-sensitive jobs (a hung test's report needs about 5.3 minutes at `--timeout=300`).
 
+## Update, 2026-12-03: what changed on dev before this landed
+
+- **Row 1, lane 4's move, is withdrawn.** TASK-42652 filled Console P0 `admission-sensitive 2` first, so the planning file stays in lane 4. The options now are in TASK-42779.
+- **Row 5, the UI shards, is moot.** TASK-43400 replaced the 42 shards with 17 dealt by recorded duration.
+- **Since TASK-43230 a pull request into dev runs none of these lanes.** They run on the nightly and on pull requests into main.
+
+The tables below are the 2026-11-28 measurements, unchanged.
+
 ## What was decided, and what the owner still has to decide
 
 | # | Lane | Where it stands | Recommended | Needs |

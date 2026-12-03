@@ -110,4 +110,6 @@ Steps 1 to 5 are done except the 20-run measurement (AC #4), which needs 20 full
 Files: `.github/workflows/derived-artifacts.yml`, `Tests/CI/test_ci_queue_pressure_contract.py`, `backlog/decisions/103-fast-pr-lane-and-required-gate-aggregation.md`, `backlog/docs/lessons-testing-evidence.md` and this task.
 
 **2026-11-28, later: combined.** The owner asked for PRs 3803, 3804 and 3805 to be combined before merging ("Combine them"). PR 3804 now carries this task's two commits, so PR 3803 is superseded by it; AC #4's 20 full runs are counted from when PR 3804 lands.
+
+**2026-12-03: dev merged in.** Since TASK-43230 the riders job runs on the nightly and on PRs into main, not on PRs into dev. Without this change it was cancelled at its 20-minute cap on the 2026-12-01 nightly (job 142539738718; annotation read) and took 19.2, 13.9, 15.2 and 18.3 min on 11-29, 11-30, 12-02 and 12-03. The 20-run criterion will now fill from nightlies and main PRs.
 <!-- SECTION:NOTES:END -->

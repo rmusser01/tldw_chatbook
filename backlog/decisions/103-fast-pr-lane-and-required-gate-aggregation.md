@@ -718,7 +718,10 @@ file, ends median 22.3 / slowest 26.3 (8.7 min under). TASK-35575's margin
 for the admission-sensitive jobs (the slowest run at least 8 min under the
 cap) is not restored for lane 4 by this move; the owner's alternatives were
 a cap of 40 or 44 and a split (+1 runner), costed in
-`backlog/docs/ci-lane-headroom-2026-11-28.md`.
+`backlog/docs/ci-lane-headroom-2026-11-28.md`. (Dated note, 2026-12-03:
+withdrawn before it landed. TASK-42652 had moved four files into the same
+profile, and with this one too it replays at 22.1-38.3 of 35 min, so the file
+stays in lane 4. TASK-42779 holds the options.)
 
 ## Amendment (2026-11-24, TASK-42533): a fourth Console P0 profile
 
@@ -957,6 +960,14 @@ under the 45-minute busy-job deadline of the self-hosted runner controller
 335 full-run attempts), so the longer cap and the new job delay no required
 check. Measurements, the per-cancellation list and the options not taken are in
 TASK-38716 and TASK-42413.
+
+(Dated note, 2026-12-03: with dev merged in, after TASK-43400 (17 UI shards)
+and TASK-43740 (a fifth Console P0 profile), the full tier with this job has 34
+eligible test jobs per PR, 34 concurrent test runners and 35 with perf-guard;
+UI hybrid mode has 24. Since TASK-43230 both lanes run on the nightly and on
+PRs into main, not on PRs into dev. On the nightlies of 2026-11-29..12-03,
+without this change, the PR Fast Lane was cancelled at its 35-min cap four
+times and the recovered suites at their 30-min cap twice.)
 
 2026-11-28 (TASK-42719, owner decision 2026-11-28): `dreams-tracking` keeps its single
 serial job, and its cap rises from 20 to 30 min. From 2026-11-25 to 2026-11-28 it

@@ -32,10 +32,10 @@ An open pull request would make lane 4 worse: PR 3717 appends a 16-test, 2.6-min
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 The owner's decision on the remedy for lane 4 (a move, a cap change or a split) is recorded in the task notes
+- [ ] #1 The owner's decision on the remedy for lane 4 (a move, a cap change or a split) is recorded in the task notes
 - [ ] #2 Over at least 20 pull-request runs after the change, lane 4's slowest job ends at least 4 minutes under its cap (the floor of TASK-34986), or 8 if the owner keeps TASK-35575's margin for it; the window and the figures are recorded in the notes
-- [x] #3 Every target that ran in lane 4 before still runs in a required PR lane with the same flags; no test leaves the required check to achieve it
-- [x] #4 The job's timing comment in the workflow states the measured median and slowest on its current list and the window they came from, and the contract tests that pin the lane reflect the change
+- [ ] #3 Every target that ran in lane 4 before still runs in a required PR lane with the same flags; no test leaves the required check to achieve it
+- [ ] #4 The job's timing comment in the workflow states the measured median and slowest on its current list and the window they came from, and the contract tests that pin the lane reflect the change
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -104,4 +104,13 @@ Lane 4 on today's list (647 tests, 21 files, reference job 140732676095: 1,583 s
 **How it was measured.** As in TASK-38716's note: job records and annotations from the GitHub API; per-file times from the job logs (a progress line is stamped when its newline arrives, so a file's time is the gap to the line before it); runner speed from the files a log shares with the reference at 1 s or more and with the same test count in both, dropping files whose ratio is outside 0.4 to 2.5 times the log's median (a pull request changed them); each job's minutes on today's list are its own setup and collection plus its speed times the reference's file seconds. The same-test-count rule matters here: without it the right-rail file, doubled in size, makes the slowest draw read 34.9 instead of 38.6. The scripts and per-log speed tables are not in the repository; `backlog/docs/ci-lane-headroom-2026-11-28.md` ("Re-measuring") states the method step by step.
 
 **2026-11-28, later: combined.** The owner asked for PRs 3803, 3804 and 3805 to be combined before merging ("Combine them"). PR 3804 now carries this task's commits, so PR 3805 is superseded by it; AC #2's 20 runs are counted from when PR 3804 lands. PR 3805's auto-merge had been armed in the meantime; the owner was asked which choice held, answered "Disarm and combine", and it was disarmed.
+
+**2026-12-03: the move was withdrawn before it landed.** AC #1, #3 and #4 are open again; the notes above stand as the record of 2026-11-28. While PR 3804 waited, TASK-42652 (round 30, owner decision 2026-11-30 "Rebalance on nightly data") moved four files, 271.7 s on the 2026-11-30 nightly, into the same Console P0 `admission-sensitive 2` profile. TASK-42652 and TASK-43740 both record that the two do not fit together (the planning file takes 328-600 s on CI; with it the profile replays at 22.1-38.3 of 35 min) and that whichever lands second re-places the file. The same profile took 16.2, 19.5 and 15.1 min on the 2026-12-01..03 nightlies. So PR 3804 leaves the file in lane 4 and pins nothing new.
+
+Lane 4 on the nightlies of 2026-11-29..12-03: 34.5, 31.6, 28.7, 27.0 and 31.6 of 35 min, no cap hit. Since TASK-43230 it runs on the nightly and on PRs into main, not on PRs into dev.
+
+No other job can take the file with the margin these lanes ask for without a cap or a runner, both the owner's decisions. Options, none applied:
+1. Cap 35 to 40 for lane 4. No runner. 5.5 min under the slowest nightly above; 1.4 under the slowest draw of the 2026-11-28 model (38.6). Recommended: the cheapest, and the lane now runs about once a day.
+2. Split lane 4 (+1 runner per full run; option 4 of 2026-11-28). The only one that restores TASK-35575's 8 minutes.
+3. Leave it. The slowest of the five nightlies ended 0.5 min under the cap.
 <!-- SECTION:NOTES:END -->
