@@ -217,7 +217,11 @@ def preview_automation_definition(payload: dict[str, Any], *, now: datetime | No
     combined_warnings = [*warnings, *schedule_warnings]
     warnings_out = [{"message": warning} for warning in combined_warnings]
 
-    schedule_preview = {**schedule, "next_occurrences": _next_occurrences(schedule, now=now)}
+    occurrences = _next_occurrences(schedule, now=now)
+    if not schedule_errors and not occurrences and schedule.get("kind") in {"one_time", "cron"}:
+        field = "schedule.run_at" if schedule["kind"] == "one_time" else "schedule.cron"
+        validation_errors.append(field_error(field, "no_future_occurrence", "Choose a schedule with a future occurrence."))
+    schedule_preview = {**schedule, "next_occurrences": occurrences}
     status = PreviewStatus.INVALID if validation_errors else PreviewStatus.VALID
 
     return AutomationPreview(
