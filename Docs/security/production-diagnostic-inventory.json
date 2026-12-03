@@ -4425,6 +4425,13 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 1,
+      "diagnostic_digest": "5e23f6a0bc74ed7e841e",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Utils/fd_protection.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 4,
       "diagnostic_digest": "bb7db7541551c0fedb59",
       "owner": "TASK-494",

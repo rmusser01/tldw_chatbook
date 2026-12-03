@@ -17,6 +17,8 @@ import sys
 import threading
 from contextlib import contextmanager
 
+from loguru import logger
+
 __all__ = ["protect_file_descriptors"]
 
 # task-640 item 4: protect_file_descriptors() mutates GLOBAL process state
@@ -57,6 +59,56 @@ __all__ = ["protect_file_descriptors"]
 # call) instead of holding the lock across unrelated, potentially slow
 # work is a follow-up, not addressed here.
 _fd_protection_lock = threading.Lock()
+
+#: TASK-34000.33 (L-33a): the most of one protected call's captured output
+#: that reaches the log. A model load prints a few warning lines; anything
+#: past this is a progress bar or a loop, and the log records how many bytes
+#: were dropped instead of carrying them.
+CAPTURED_OUTPUT_LOG_CAP_BYTES = 16 * 1024
+
+
+def _open_capture_sink():
+    """Return an owned, fd-backed text stream that is not the terminal.
+
+    A ``tempfile.TemporaryFile`` (it has no name on disk on POSIX), or
+    ``os.devnull`` when no temporary file can be made. Both are real
+    descriptors this process owns, so closing them on exit is correct.
+    """
+    import tempfile
+
+    try:
+        return tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+    except OSError:
+        return open(os.devnull, "w")
+
+
+def _log_captured_output(sink) -> None:
+    """Send what a protected call printed to the log, bounded (TASK-34000.33).
+
+    Args:
+        sink: The stream ``_open_capture_sink`` returned. A ``devnull`` sink
+            (write-only) and an empty one log nothing.
+    """
+    try:
+        if sink.closed or not sink.readable():
+            return
+        sink.flush()
+        size = os.fstat(sink.fileno()).st_size
+        if not size:
+            return
+        sink.buffer.seek(0)
+        data = sink.buffer.read(CAPTURED_OUTPUT_LOG_CAP_BYTES)
+    except (OSError, ValueError):
+        return
+    from tldw_chatbook.Utils.log_sanitizer import redact_user_paths
+
+    text = redact_user_paths(data.decode("utf-8", errors="replace")).rstrip()
+    dropped = size - len(data)
+    if dropped > 0:
+        text += f"\n[truncated {dropped} bytes]"
+    logger.info(
+        f"Output printed while loading a model (kept off the terminal):\n{text}"
+    )
 
 
 @contextmanager
@@ -102,6 +154,16 @@ def protect_file_descriptors(*, timeout: float = -1):
     ``created_err``, assigned once at creation and never re-read from
     ``sys.stdout``/``sys.stderr``) are ever closed here.
 
+    TASK-34000.33 (L-33a): the non-fd case no longer binds the terminal's
+    fd 1/2 at all. Textual owns those descriptors while the TUI runs, and a
+    library's raw print through them was drawn over the screen (the
+    review's "You are sending unauthenticated requests to the HF Hub"
+    across the tab bar). Both names are bound to ONE private, fd-backed
+    temporary file instead (``_open_capture_sink``): subprocess plumbing
+    still gets a real descriptor, and on exit the text is sent to the log,
+    capped at ``CAPTURED_OUTPUT_LOG_CAP_BYTES`` (``_log_captured_output``),
+    before the sink -- which this process owns -- is closed.
+
     task-640 item 4: the entire body below runs under a module-level lock
     (see ``_fd_protection_lock`` above) so two threads can never interleave
     their save/reassign/restore sequences against the shared global state.
@@ -141,26 +203,16 @@ def protect_file_descriptors(*, timeout: float = -1):
                 os.fstat(stdout_fd)
                 os.fstat(stderr_fd)
             except (AttributeError, ValueError, OSError):
-                # stdout/stderr are wrapped/captured or invalid, create new ones.
-                # Use the original file descriptors 1 and 2 directly --
-                # closefd=False: these text wrappers do NOT own fd 1/2 (the
-                # process's shared stdout/stderr), so they must never close
-                # them, whether explicitly or via GC finalization. See this
-                # function's docstring (task-641 round 3).
-                try:
-                    created_out = os.fdopen(1, "w", closefd=False)
-                    created_err = os.fdopen(2, "w", closefd=False)
-                    sys.stdout = created_out
-                    sys.stderr = created_err
-                except OSError:
-                    # If that fails, use devnull as a fallback. This process
-                    # DOES fully own this file, so it's fine (and correct) to
-                    # close it in the finally below.
-                    devnull = open(os.devnull, "w")
-                    created_out = devnull
-                    created_err = devnull
-                    sys.stdout = devnull
-                    sys.stderr = devnull
+                # stdout/stderr are wrapped/captured or invalid (Textual's
+                # capture reports fileno() -1). TASK-34000.33 (L-33a): bind
+                # them to a PRIVATE fd-backed sink, never the terminal's fd
+                # 1/2 -- see the docstring. The finally below logs what was
+                # written, then closes the sink this function owns.
+                sink = _open_capture_sink()
+                created_out = sink
+                created_err = sink
+                sys.stdout = sink
+                sys.stderr = sink
 
             # Set environment to prevent subprocess issues
             os.environ["TOKENIZERS_PARALLELISM"] = "false"
@@ -182,6 +234,11 @@ def protect_file_descriptors(*, timeout: float = -1):
             sys.stdout = original_stdout
             sys.stderr = original_stderr
             sys.stdin = original_stdin
+
+            # TASK-34000.33: what the protected call printed reaches the log
+            # only -- read back here, before the sink is closed below.
+            if created_out is not None:
+                _log_captured_output(created_out)
 
             # Close ONLY the wrapper(s) this function created -- NEVER whatever
             # currently sits in sys.stdout/sys.stderr (task-641 round-3 review;

@@ -268,8 +268,8 @@ def test_finally_closes_only_self_created_wrapper_not_a_foreign_stream_left_behi
             our_wrapper_err = None
             with protect_file_descriptors():
                 # protect_file_descriptors() has replaced sys.stdout/
-                # sys.stderr with its own fdopen(1/2, closefd=False)
-                # wrappers -- capture them, then simulate a nested library
+                # sys.stderr with its own private capture sink (TASK-34000.33)
+                # -- capture them, then simulate a nested library
                 # call (e.g. inside AutoTokenizer/AutoModel.from_pretrained)
                 # reassigning sys.stdout/sys.stderr to some OTHER stream it
                 # owns and never restoring it.
@@ -491,3 +491,82 @@ def test_all_call_sites_share_the_same_function_object():
     assert from_embeddings_lib is canonical
     assert from_transcription_service is canonical
     assert from_higgs is canonical
+
+
+# --- TASK-34000.33 (L-33a): a non-fd stream is bound to a PRIVATE sink, never
+# the terminal's fd 1/2. Textual owns those while the TUI runs, and a
+# library's raw print through them was drawn over the screen ("You are
+# sending unauthenticated requests to the HF Hub" over the tab bar). ---
+
+
+@pytest.fixture
+def loguru_messages():
+    """Messages loguru emits at INFO or above while the fixture is active."""
+    from loguru import logger
+
+    seen: list[str] = []
+    sink_id = logger.add(
+        lambda message: seen.append(message.record["message"]), level="INFO"
+    )
+    try:
+        yield seen
+    finally:
+        logger.remove(sink_id)
+
+
+def test_non_fd_streams_are_bound_to_a_private_descriptor_not_the_terminal(
+    monkeypatch, capfd
+):
+    """RED on dev: the guard bound fd 2 itself, so this write reached the terminal."""
+    monkeypatch.setattr(sys, "stdout", _NonFdBackedStream())
+    monkeypatch.setattr(sys, "stderr", _NonFdBackedStream())
+
+    with _protected_real_stdio():
+        with protect_file_descriptors():
+            assert sys.stdout.fileno() not in (1, 2)
+            assert sys.stderr.fileno() not in (1, 2)
+            # Still a real descriptor: subprocess plumbing needs one.
+            os.fstat(sys.stderr.fileno())
+            sys.stderr.write("LEAKED-ERR from a model load\n")
+            sys.stdout.write("LEAKED-OUT from a model load\n")
+            sys.stderr.flush()
+            sys.stdout.flush()
+
+    out, err = capfd.readouterr()
+    assert "LEAKED" not in out + err
+
+
+def test_what_a_protected_call_printed_goes_to_the_log_bounded(
+    monkeypatch, loguru_messages
+):
+    """Kept -- in the log, capped -- and the private sink is closed on exit."""
+    import tldw_chatbook.Utils.fd_protection as fd_protection
+
+    cap = fd_protection.CAPTURED_OUTPUT_LOG_CAP_BYTES
+    warning = "Warning: You are sending unauthenticated requests to the HF Hub.\n"
+    monkeypatch.setattr(sys, "stdout", _NonFdBackedStream())
+    monkeypatch.setattr(sys, "stderr", _NonFdBackedStream())
+
+    with _protected_real_stdio():
+        with protect_file_descriptors():
+            sink = sys.stderr
+            sys.stderr.write(warning)
+            sys.stdout.write("x" * (cap + 100))
+
+    assert sink.closed, "the guard leaked its private sink"
+    captured = [m for m in loguru_messages if "kept off the terminal" in m]
+    assert len(captured) == 1, loguru_messages
+    assert "unauthenticated requests to the HF Hub" in captured[0]
+    dropped = len(warning.encode("utf-8")) + 100
+    assert captured[0].endswith(f"[truncated {dropped} bytes]"), captured[0][-80:]
+
+
+def test_a_quiet_protected_call_logs_nothing(monkeypatch, loguru_messages):
+    monkeypatch.setattr(sys, "stdout", _NonFdBackedStream())
+    monkeypatch.setattr(sys, "stderr", _NonFdBackedStream())
+
+    with _protected_real_stdio():
+        with protect_file_descriptors():
+            pass
+
+    assert not [m for m in loguru_messages if "kept off the terminal" in m]
