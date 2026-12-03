@@ -1741,7 +1741,8 @@ decided to support forks and `/rewind` (point 7), and to leave the Capture Off
 Regenerate limit (point 8) to TASK-33620.1.18.1.14.
 Point 1's wording was clarified after the approval (the compactable-history
 category and the Compact now limit); no rule changed.
-Reconciled on 2026-12-03, when TASK-33620.1.18.1.9 was rebased onto dev
+Reconciled on 2026-12-03 (the owner approved this note the same day, "Approve
+the note (Recommended)"), when TASK-33620.1.18.1.9 was rebased onto dev
 6d60c2b7b1. Three owner-approved amendments of the same day now govern parts of
 points 7 and 8, and the code follows them:
 - The TASK-33621.220 amendment (decision 5; its reach kept by decision 12):
