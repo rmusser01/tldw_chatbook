@@ -95,7 +95,10 @@ async def until(done, what, idle=60.0):
             # so record the failure and leave now.
             from Tests.Backup_Recovery.later_failure_diagnostics import record_failure
             record_failure(home / "later-child-failure.json.log", error=error)
-            print(f"later child stopped: {error}", flush=True)
+            # Not print(): inside app.run_test() Textual captures stdout, and
+            # os._exit drops what it holds (review round 3).
+            sys.__stderr__.write(f"later child stopped: {error}\n")
+            sys.__stderr__.flush()
             os._exit(1)
 
 # Any awaitable, bounded the same way (TASK-43745 review).

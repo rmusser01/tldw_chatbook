@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - '@claude'
 created_date: '2026-11-30 23:42'
-updated_date: '2026-12-03 21:24'
+updated_date: '2026-12-03 22:25'
 labels:
 - follow-up
 - backup
@@ -74,4 +74,11 @@ File: `Tests/Backup_Recovery/test_later_rollback_credential_ui.py`.
 - **Run** with the job's flags: the node passed in 387.3 s at load 14-24.
 - **Follow-up filed:** TASK-43760, the replacement workflow's children (id checked free on origin/dev, every remote branch and the open PRs).
 - AC#2 stays open.
+
+**Review round 3 (2026-12-03).**
+- **The "later child stopped" line was lost** (Lens A): it was `print()`ed inside `app.run_test()`, where Textual captures stdout, and `os._exit` dropped it. It is now written to `sys.__stderr__` and flushed before `os._exit(1)`.
+- **Probe** (one child, run first under `ulimit -u`): the child's own helpers inside a Textual `App().run_test()` awaiting a never-returning `to_thread`.
+  - Exited 1 after 3.2 s with `later child stopped: stuck read: no progress for 3s` as its last output line.
+  - With the round-2 `print()` put back, the same child exited 1 with no line at all.
+- **Real-node forced hang** (a never-returning catalog read), at load ~31: it failed earlier, in the replacement stage, on that child's parent deadline ("timed out after 149.99 seconds", TASK-43760), so the later child did not run. A retry at load ~21 also failed in the replacement stage (its child exited 1), so the probe above is the evidence for this change.
 
