@@ -3013,6 +3013,7 @@ class _DurablePostcommitContinuation:
     hook_continuation: bool = False
     machine_followup: bool = False
     explicit_manual_retry: bool = False
+    held_retry_response: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -13261,7 +13262,10 @@ class ConsoleChatController:
                     ),
                     capture_mode_override=effective_capture_mode,
                     trace_request=(
-                        mark_redispatch(continuation.trace_request)
+                        mark_redispatch(
+                            continuation.trace_request,
+                            held=continuation.held_retry_response,
+                        )
                         if effective_capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON
                         else None
                     ),
@@ -13820,13 +13824,24 @@ class ConsoleChatController:
                 preparation_id = claimed.preparation_id
                 if preparation_id is None:  # pragma: no cover - authenticated above
                     raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
-                continuation = self._durable_postcommit_continuations[preparation_id]
-                if continuation.origin is ConsoleSubmissionOrigin.AGENT_CHAT_START:
-                    self._durable_postcommit_continuations[preparation_id] = replace(
-                        continuation, explicit_manual_retry=True
-                    )
-                with manual_work_scope():
-                    result = await self.resume_durable_postcommit(preparation_id)
+                # explicit_manual_retry's readers also check the origin.
+                self._durable_postcommit_continuations[preparation_id] = replace(
+                    self._durable_postcommit_continuations[preparation_id],
+                    explicit_manual_retry=True,
+                    held_retry_response=action_id
+                    is ConsoleDispatchRecoveryActionId.RETRY_RESPONSE,
+                )
+                try:
+                    with manual_work_scope():
+                        result = await self.resume_durable_postcommit(preparation_id)
+                finally:
+                    # The mark is this press's only (TASK-33621.213).
+                    if held := self._durable_postcommit_continuations.get(
+                        preparation_id
+                    ):
+                        self._durable_postcommit_continuations[preparation_id] = (
+                            replace(held, held_retry_response=False)
+                        )
                 if self.store.dispatch_recovery_for_session(session_id) is not None:
                     return result
                 notice = await self._settle_recovered_queue_owner(

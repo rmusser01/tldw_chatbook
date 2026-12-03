@@ -417,7 +417,13 @@ _BUDGETS: dict[str, int] = {
     # for its record write, before its card comes back. 28,951, exact.
     # TASK-33621.93 and .100: +46 for pre-commit capacity admission
     # and freezing the same replay inputs through dispatch. 28,997, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28997,
+    # 2026-11-30, TASK-33621.213 (owner decision 11; owner rule 2026-10-04:
+    # raise by the change's own lines): 28997 -> 29003 (+6), exact
+    # measurement. A held Retry response's press marks its re-dispatch.
+    # 2026-12-01, TASK-33621.213 review round 1 (same rule, growth only):
+    # 29003 -> 29012 (+9), exact measurement. The held mark is cleared when
+    # its press ends.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29012,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1722,7 +1728,16 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-01, TASK-33621.216 review fix round 1 (same rule): 7162 -> 7174
     # (+12), exact measurement. A refused plan that may still be re-recorded
     # keeps its refusal's record for the caller.
-    "tldw_chatbook/Chat/console_trace_service.py": 7174,
+    # 2026-11-30, TASK-33621.208 (owner decision 9; same rule): 7174 -> 7179
+    # (+5), exact measurement. The turn's context rows are never an unchanged
+    # suffix.
+    # 2026-11-30, TASK-33621.215 (owner decision 10; same rule, growth only):
+    # 7179 -> 7181 (+2), exact measurement. The rewritten tail gets the
+    # request's values to prove saved generated images' rows.
+    # 2026-12-01, TASK-33621.215 review round 1 (same rule, growth only):
+    # 7181 -> 7190 (+9), exact measurement. Binding hands the kept image rows'
+    # bound values to the rewritten-tail recheck.
+    "tldw_chatbook/Chat/console_trace_service.py": 7190,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and
