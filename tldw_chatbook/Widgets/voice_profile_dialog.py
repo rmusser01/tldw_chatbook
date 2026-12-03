@@ -183,7 +183,7 @@ class VoiceProfileDialog(ModalScreen):
             with Vertical(classes="form-group"):
                 yield Label("Description", classes="form-label")
                 yield TextArea(
-                    self.profile_data.get("description", ""), id="description-input"
+                    self.profile_data.get("description") or "", id="description-input"
                 )
 
             # Reference transcript (backends that clone from audio + transcript)
@@ -191,7 +191,7 @@ class VoiceProfileDialog(ModalScreen):
                 with Vertical(classes="form-group"):
                     yield Label("Reference transcript *", classes="form-label")
                     yield TextArea(
-                        self.profile_data.get("reference_text", ""),
+                        self.profile_data.get("reference_text") or "",
                         id="reference-text-input",
                     )
                     yield Static(
@@ -205,7 +205,7 @@ class VoiceProfileDialog(ModalScreen):
                 with Vertical(classes="form-group"):
                     yield Label("Tags", classes="form-label")
                     yield Input(
-                        value=", ".join(self.profile_data.get("tags", [])),
+                        value=", ".join(self.profile_data.get("tags") or []),
                         placeholder="professional, male, narrator",
                         id="tags-input",
                     )
