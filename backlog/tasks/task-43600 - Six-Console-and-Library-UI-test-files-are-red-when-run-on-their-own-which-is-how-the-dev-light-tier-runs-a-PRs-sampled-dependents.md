@@ -3,11 +3,11 @@ id: TASK-43600
 title: >-
   Six Console and Library UI test files are red when run on their own, which
   is how the dev light tier runs a PR's sampled dependents
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01 02:10'
-updated_date: '2026-12-03 22:50'
+updated_date: '2026-12-03 23:52'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -59,11 +59,11 @@ An eighth file comes with the fix itself (added 2026-12-03). `Tests/UI/test_libr
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each of the six files passes when run on its own, one pytest process per file as `scripts/ci/run_light.py` runs it, with no `RecoveryRequired` error.
-- [ ] #2 No test in these files writes the shared session profile's config or its cached `app_config` dict.
-- [ ] #3 The six files keep passing in their usual UI lane shards.
-- [ ] #4 `Tests/App/test_scheduler_startup_deferral.py` passes when run on its own, one pytest process per file as `scripts/ci/run_light.py` runs it, with no `RecoveryRequired` error.
-- [ ] #5 `Tests/UI/test_library_ingest_resize_focus.py` passes when run on its own, one pytest process per file as `scripts/ci/run_light.py` runs it, with no `RecoveryRequired` error.
+- [x] #1 Each of the six files passes when run on its own, one pytest process per file as `scripts/ci/run_light.py` runs it, with no `RecoveryRequired` error.
+- [x] #2 No test in these files writes the shared session profile's config or its cached `app_config` dict.
+- [x] #3 The six files keep passing in their usual UI lane shards.
+- [x] #4 `Tests/App/test_scheduler_startup_deferral.py` passes when run on its own, one pytest process per file as `scripts/ci/run_light.py` runs it, with no `RecoveryRequired` error.
+- [x] #5 `Tests/UI/test_library_ingest_resize_focus.py` passes when run on its own, one pytest process per file as `scripts/ci/run_light.py` runs it, with no `RecoveryRequired` error.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -76,3 +76,37 @@ An eighth file comes with the fix itself (added 2026-12-03). `Tests/UI/test_libr
 3. Show each file passes alone at the head the same way, and compare failing ids per file, head against base.
 4. Criterion #3: check which PR lane runs each file, and run each changed file as the UI lane runs its entries (lane flags, `-n 4`).
 5. Ruff, preflight, `Tests/Architecture` serially against the base's own failures.
+
+## Implementation Notes
+
+The seven files, and the one dependent this task's own PR makes the light tier run, now pass on their own. Each file takes the route app_factory's docstring names. `Tests/conftest.py` and production code are unchanged.
+
+**Routes**
+- `@private_profile_test` (each test also takes `request`) on the app-building tests of the three files that save config or write into `app.app_config`:
+  - `test_console_automatic_work_pause.py`: 6 tests, 13 nodes. `_app` persists a ready provider and assigns into the shared dict.
+  - `test_console_fleet_history_navigation.py`: 4 tests, 6 nodes. They persist a provider, and one calls `save_setting_to_cli_config`.
+  - `test_library_notes_reader.py`: 23 tests, 25 nodes. They write reader preferences into `app.app_config`.
+  - Their widget-only and projection-only tests build no app and are unchanged.
+- `bootstrap_profile` where no test does either:
+  - a module marker on `test_library_ingest_provider_recovery.py`, `test_library_ingest_queue_journeys.py`, `test_library_ingest_recent_journeys.py` and `test_library_ingest_resize_focus.py`;
+  - a node marker on `test_scheduler_startup_deferral.py::test_pre_ready_exit_does_not_start_the_scheduler`. Its neighbour boots in a subprocess profile of its own and needs nothing.
+
+**Scope**
+- The seventh file is the coordinator's addition (criterion #4).
+- The eighth, `test_library_ingest_resize_focus.py` (criterion #5), came from computing this PR's own light-tier selection with `tier_policy.select_changes` over the branch range. The file imports helpers from the queue and recent journey files, so it is selected. It was red alone at the base and at the first head the same way (12 nodes). Without a route, this PR would have failed its own light tier.
+- With the wall gone, one notes-reader node failed on its own assertion, at base under the marker and at head alike: `test_database_note_status_header_paints_actionable_detail`. Its validation case still expected "Next: Retry Save.", which TASK-34000.10 (M-4) removed on purpose for a standing veto; `test_library_note_autosave_veto_in_place.py` pins that. The case now asserts that no "Next:" is painted.
+
+**Evidence** (local, under the scratch-profile wrapper)
+- Base `bacc7da38f`, each file alone with `run_light.py`'s flags: 87 reds (13, 6, 16, 16, 8, 25, 3), the same counts as CI's runs, plus resize focus's 12. Every one was `RecoveryRequired: raw_source_selection_changed`. These are the red evidence; no new test was added.
+- Head, `scripts/ci/run_light.py` itself over the branch's selection (`Tests/CI` plus 11 targets: the eight files and the three base smoke files): exit 0.
+  - Per process: `Tests/CI` 2319 passed; scheduler 4, automatic work pause 14, fleet history 10, provider recovery 16, queue 16, recent 8, resize focus 12, notes reader 38 passed.
+  - No `RecoveryRequired` anywhere. No failing id at head, against 99 at base.
+- Criterion #2:
+  - A private-profile test's app runs in a child process with a fresh profile, so its writes never reach the session profile.
+  - For the 55 bootstrap-route nodes, a temporary probe plugin (not committed) ran at head. Across each test call, the shared `config.toml` stayed byte-identical and no `RecoveryRequired` was constructed.
+  - The cached dict changed in place only by product code: `TldwCli.__init__` stamps `library.rail_state` (its file write is patched out by the factory), and in the scheduler test the Console's own boot sets `console.rail_state` and `console.conversation_browser`.
+  - No test body writes either. The conftest drops config.py's caches after every bootstrap test (TASK-36478).
+- Criterion #3: no PR lane runs any of the eight files. None is in `scripts/ui_pr_gate_census.txt` or a workflow step, and `tier_policy._lanes` finds no lane for any of them; they run in the full run's sharded `pytest Tests/UI` job and the nightly. Run as the UI lane runs its entries (all eight files together, lane flags, `-n 4`): 118 passed at head, against 99 failed and 19 passed at base.
+- `Tests/Architecture`, serially: the same 6 failures at base and head (the size-ratchet rows for `Agents/agent_service.py`, `DB/AgentRuns_DB.py`, `DB/ChaChaNotes_DB.py`, `Notes/notes_sync_runtime.py` and `Personal_Context/repository.py`, and `test_backup_owner_inventory.py::test_every_persistence_source_symbol_has_reviewed_owner_row`). Preflight (Python 3.12) passes. `ruff check tldw_chatbook --select F` is clean and `Tests/lint/ruff_gate.py` passes. The edited test files carry no new ruff findings or format drift beyond what the base already had.
+- Local light-tier time for this selection was about 20 min at load 25-30. CI ran about 0.4x of loaded local time per the census notes, and the light job's cap is 30 min.
+- Lesson added to `backlog/docs/lessons-testing-evidence.md`: on the bootstrap route the app constructor itself writes into the cached `app_config`, so criterion #2 is checked as the tests' own writes, with the probe described there.
