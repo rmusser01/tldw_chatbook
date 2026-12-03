@@ -15,7 +15,7 @@ references:
 - qa/perf-structural-audit-2026-09-27/appendix-issues-by-pr.md
 assignee:
 - '@codex'
-updated_date: 2026-12-02 20:41
+updated_date: 2026-12-03 21:15
 ---
 
 ## Description
@@ -53,13 +53,12 @@ Reason: reusing physical workers and moving MCP admission across threads change 
 - AC2. Success, exception and eventual return after timeout retire the tool's own Notes and Media SQLite handles on their native thread. A blocked tool keeps its worker while another call proceeds. The caller's live handles remain usable. [PR #3919](https://github.com/rmusser01/tldw_chatbook/pull/3919)
 - AC3. Trace reservation and first response use one native SQLite connection on the model task. The per-write control acquired different connections. A separate task on the same driver still enters admission, and adapter dispatch and settlement retain their own thread ownership. [PR #3919](https://github.com/rmusser01/tldw_chatbook/pull/3919)
 - AC4. MCP admission, governance and audit I/O run off the event loop. Verified 291 integrated cases, eight worker controls and seven real accepted-lifetime cases. Controlled stdio, HTTP and revocation tests observed zero peer calls after an automatic-work pause, plugin kill switch, hook revocation or session replacement. [PR #3920](https://github.com/rmusser01/tldw_chatbook/pull/3920)
-- AC5. Both conversation-open orders fully hydrate history once for the transcript. The fleet and overview share one bounded SQLite projection. Across 16,000 four-character deltas the parser's search/copy work fell from 512,032,000 to 239,979 bytes. Seeded partition/Unicode/fence checks and the mounted native cancellation controls passed. [PR #3900](https://github.com/rmusser01/tldw_chatbook/pull/3900) and [PR #3918](https://github.com/rmusser01/tldw_chatbook/pull/3918)
+- AC5. Both conversation-open orders fully hydrate history once for the transcript. The fleet and overview share one bounded SQLite projection. Across 16,000 four-character deltas the parser's search/copy work fell from 512,032,000 to 239,979 characters. Seeded partition/Unicode/fence checks and the mounted native cancellation controls passed. [PR #3900](https://github.com/rmusser01/tldw_chatbook/pull/3900) and [PR #3918](https://github.com/rmusser01/tldw_chatbook/pull/3918)
 
 ADR-373 documents worker and connection ownership. ADR-374 documents MCP admission ownership. Apply this complete record after the supporting parser, history and MCP changes.
 
-The original description also mentions catalog-prefix measurement. ADR-104 and completed TASK-15261 govern provider-visible costing and the 10%-of-context early-stop rule. The default plain-chat surface starts with three tools and permits user-configured additions. For fully fitting 16, 32 and 64-tool probes, measurement received 136, 528 and 2,080 schema entries in total. A ceiling of five stopped a 64-tool probe on its sixth item. Six existing contract tests passed. The fully fitting path retains quadratic work. No separate optimization task or upstream fix was found. TASK-31212 tracks a separate small-context fallback concern. [ADR-104](../decisions/104-token-budgeted-agent-tool-disclosure.md) and [PR #2241](https://github.com/rmusser01/tldw_chatbook/pull/2241)
+The original description also mentions catalog-prefix measurement. ADR-104 and completed TASK-15261 govern provider-visible costing and the 10%-of-context early-stop rule. The default plain-chat surface starts with three tools and permits user-configured additions. For fully fitting 16, 32 and 64-tool probes, measurement received 136, 528 and 2,080 schema entries in total. A ceiling of five stopped a 64-tool probe on its sixth item. Six existing contract tests passed. The fully fitting path retains quadratic work. TASK-31212 tracks a separate small-context fallback concern. [ADR-104](../decisions/104-token-budgeted-agent-tool-disclosure.md) and [PR #2241](https://github.com/rmusser01/tldw_chatbook/pull/2241)
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
-
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
