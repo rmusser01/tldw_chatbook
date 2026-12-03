@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 05:04'
+updated_date: '2026-12-03 06:17'
 labels:
   - code-audit
   - notifications
@@ -63,4 +63,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 Ten observer lifecycle regressions failed on dev and passed after the fix. All 134 Notifications and mounted Schedules checks passed, including cooperative and parent cancellation, real screen unmount, eager task creation and cancellation during stream finalization. [Implementation PR #3963](https://github.com/rmusser01/tldw_chatbook/pull/3963).
+
+Hosted Scheduling smoke exposed a mount/debounce race in two assertions. The corrected tests passed all 37 Scheduling and observer cases on Python 3.12, both delayed-mount controls passed, and removing timer cancellation or dropping a live event still failed the owning assertion. [CI fix](https://github.com/rmusser01/tldw_chatbook/commit/24581561fd).
 <!-- SECTION:NOTES:END -->
