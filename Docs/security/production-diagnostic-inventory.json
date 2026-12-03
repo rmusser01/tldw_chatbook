@@ -1492,8 +1492,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 21,
-      "diagnostic_digest": "b5b6c941f0ac9f474d34",
+      "call_count": 4,
+      "diagnostic_digest": "8cb2d9739fc9f0ef9c9f",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Event_Handlers/Chat_Events/chat_rag_events.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -2297,8 +2297,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 18,
-      "diagnostic_digest": "f0b2140833517c6e2bab",
+      "call_count": 8,
+      "diagnostic_digest": "0132e63c4db755a93078",
       "owner": "TASK-494",
       "path": "tldw_chatbook/RAG_Search/pipeline_builder_simple.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -9792,38 +9792,6 @@
         }
       ],
       "path": "tldw_chatbook/RAG_Search/config_profiles.py"
-    },
-    {
-      "candidates": [
-        {
-          "call_digest": "30aacc842323c518",
-          "method": "info",
-          "path_expressions": [
-            "config_file"
-          ],
-          "scope": "load_pipelines_from_toml",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "704a076e9e56677f",
-          "method": "info",
-          "path_expressions": [
-            "user_config_file"
-          ],
-          "scope": "load_pipelines_from_toml",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "b20d759398582fe2",
-          "method": "info",
-          "path_expressions": [
-            "config_file"
-          ],
-          "scope": "load_pipelines_from_toml",
-          "status": "legacy_unreviewed"
-        }
-      ],
-      "path": "tldw_chatbook/RAG_Search/pipeline_builder_simple.py"
     },
     {
       "candidates": [
