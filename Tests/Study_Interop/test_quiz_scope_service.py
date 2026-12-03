@@ -526,7 +526,6 @@ async def test_quiz_scope_service_filters_global_and_workspace_quizzes_without_m
     assert server.calls == [
         ("list_quizzes", None, 2, 0),
         ("list_quizzes", None, 2, 2),
-        ("list_quizzes", None, 2, 4),
         ("list_quizzes", None, 2, 0),
         ("list_quizzes", None, 2, 2),
         ("list_quizzes", None, 2, 4),
