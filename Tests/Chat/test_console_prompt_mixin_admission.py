@@ -717,6 +717,20 @@ async def test_coordinator_drain_keeps_captured_mixins_after_delete(case):
     assert case.scope.calls == [(A.record_uuid,)]
 
 
+def run_owned(database, call, *args):
+    """Run an offloaded store call as the product's worker does (TASK-43744).
+
+    ``asyncio.to_thread`` runs it on a default-executor thread; the handle it
+    opens there is thread-local, so the owner's close on the test's thread
+    never reaches it and its storage lease stays live. The controller's
+    ``_run_durable_db_call`` wraps the same call in this context manager.
+    """
+    from tldw_chatbook.DB.base_db import operation_owned_connection
+
+    with operation_owned_connection(database):
+        return call(*args)
+
+
 @pytest.mark.asyncio
 async def test_temporary_promotion_seeds_preferences_atomically(tmp_path):
     from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
@@ -732,7 +746,7 @@ async def test_temporary_promotion_seeds_preferences_atomically(tmp_path):
             value=MixinPreferences(entries=(MixinSelection(A, True, "A", "before"),)),
         )
         conversation = await asyncio.to_thread(
-            store.promote_ephemeral_session, session.id
+            run_owned, database, store.promote_ephemeral_session, session.id
         )
         assert conversation and not session.ephemeral
         saved = store.persistence.get_conversation_mixin_preferences(conversation)
