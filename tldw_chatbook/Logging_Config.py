@@ -836,6 +836,25 @@ def enable_crash_forensics():
         return None
 
 
+#: Set by ``mark_console_as_server``: this process serves, and an operator,
+#: not a TUI, watches its terminal (TASK-34100.44 code review item 4).
+_server_console = False
+
+
+def mark_console_as_server() -> None:
+    """Record that this process is a server, so no TUI will draw on its terminal.
+
+    TASK-34100.44 code review item 4. Both ``--serve`` branches in
+    app_entry.py call it before the server starts. A server's operator
+    expects its errors on the console whatever thread raised them, so a
+    worker-thread record at ERROR or above prints there; lower levels keep
+    the no-TUI rule (the log when the file sink writes them). One-way: a
+    server process never starts a TUI.
+    """
+    global _server_console
+    _server_console = True
+
+
 class WorkerQuietTextualHandler(TextualHandler):
     """The root console handler, minus the worker-thread terminal echo.
 
@@ -891,8 +910,9 @@ def _drop_terminal_echo(record: logging.LogRecord) -> bool:
     worker or raw thread. Textual leaves application mode before it runs
     ``on_unmount``, so the app's own unmount is not a TUI that is drawing.
     With no TUI, a worker-thread record prints under
-    ``TLDW_VERBOSE_STARTUP=1``, and otherwise goes to the log only when the
-    private file sink will write it; when no sink will (none installed, its
+    ``TLDW_VERBOSE_STARTUP=1``, and so does one at ERROR or above in a server
+    process (``mark_console_as_server``); otherwise it goes to the log only
+    when the private file sink will write it; when no sink will (none installed, its
     level filters the record out, or storage maintenance holds it closed) the
     terminal is its only sink, so it prints (nothing is silently dropped). Elsewhere on the
     main thread -- before ``app.run()``, after the TUI has left the screen,
@@ -927,6 +947,8 @@ def _drop_terminal_echo(record: logging.LogRecord) -> bool:
 
     if not startup_stderr_is_quiet():
         return False  # TLDW_VERBOSE_STARTUP=1 shows everything (TASK-21147)
+    if _server_console and record.levelno >= logging.ERROR:
+        return False  # a server's operator watches this terminal
     return _private_file_sink_writes(record)
 
 
