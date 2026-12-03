@@ -13646,6 +13646,10 @@ class ConsoleChatController:
             raise _DispatchRecoveryRefusal(
                 "Dispatch recovery checkpoint is unavailable."
             )
+        from .console_configuration_preparation import publish_cold_skill_trust
+
+        # Its capture reads it, as a send's does (TASK-41507, TASK-43749).
+        await publish_cold_skill_trust(self.app)
         configuration = self.resolve_turn_configuration_snapshot(session_id)
         authority = await self._capture_turn_library_authority(
             session_id,

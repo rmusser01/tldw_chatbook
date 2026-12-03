@@ -111,14 +111,7 @@ class _UnavailableGateway(_NoReplayGateway):
 @pytest.mark.parametrize(
     "first_action",
     [
-        pytest.param(
-            "retry_anyway",
-            marks=pytest.mark.xfail(
-                strict=False,
-                raises=AssertionError,
-                reason="TASK-43749: red 3 of 4 runs on dev (resolve_calls stays 0)",
-            ),
-        ),
+        "retry_anyway",
         "discard",
     ],
 )
@@ -208,6 +201,12 @@ async def test_restored_recovery_can_discard_after_refusal(
                     == 0
                 )
             assert gateway.provider_states == []
+            # Discard's repaint joins a sync already running, which re-arms
+            # one more that wait_for_complete does not wait for (TASK-43749).
+            for _ in range(200):
+                if not region.display:
+                    break
+                await pilot.pause(0.05)
             assert region.display is False
             send = composer.query_one("#console-send-message", Button)
             assert not send.disabled, (send.tooltip, composer.draft_text())
