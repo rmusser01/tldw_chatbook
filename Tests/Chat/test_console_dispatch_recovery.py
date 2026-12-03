@@ -373,10 +373,38 @@ def test_an_accepted_checkpoint_changes_in_place_only_to_rotate_its_attempt(
     assert _action_projection(_reconcile(repository, conversation_id))[0][1] == (
         "Retry response"
     )
-    started = _start(repository, rotated.checkpoint)
+    # The start keeps the rotated attempt (review A-I1).
+    assert repository.cas_state(
+        replace(
+            _transition(rotated.checkpoint, "attempt-1"),
+            expected_attempt_id="attempt-1",
+        )
+    ).status is ConsoleDispatchResultStatus.CONFLICT
+    started = repository.cas_state(
+        replace(
+            _transition(rotated.checkpoint, "attempt-2"),
+            expected_attempt_id="attempt-2",
+        )
+    ).checkpoint
+    assert (started.state, started.attempt_id) == (
+        ConsoleDispatchCheckpointState.DISPATCH_STARTED,
+        "attempt-2",
+    )
     with pytest.raises(ConsoleDispatchCheckpointValidationError):
         write(started, "attempt-4")
     assert _reconcile(repository, conversation_id).checkpoint == started
+
+
+def _transition(checkpoint, attempt_id):
+    return ConsoleDispatchTransition(
+        assistant_message_id=checkpoint.assistant_message_id,
+        expected_state=checkpoint.state,
+        expected_checkpoint_revision=checkpoint.checkpoint_revision,
+        expected_user_message_version=checkpoint.user_message_version,
+        expected_assistant_message_version=checkpoint.assistant_message_version,
+        new_state=ConsoleDispatchCheckpointState.DISPATCH_STARTED,
+        new_attempt_id=attempt_id,
+    )
 
 
 @pytest.mark.parametrize("missing", ["prefill", "evidence"])

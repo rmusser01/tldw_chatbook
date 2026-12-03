@@ -1980,6 +1980,7 @@ class ConsoleDispatchRepository:
             )
             and row["state"] == transition.expected_state.value
             and row["assistant_state"] == transition.expected_state.value
+            and transition.expected_attempt_id in (None, row["attempt_id"])
         )
 
     @classmethod

@@ -3808,13 +3808,17 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         *,
         assistant_message_id: str,
         new_attempt_id: str,
-        state: ConsoleDispatchCheckpointState = ConsoleDispatchCheckpointState.DISPATCH_STARTED,
+        state: ConsoleDispatchCheckpointState | None = None,
+        expected_attempt_id: str | None = None,
     ) -> ConsoleDispatchRecoveryState | None:
         """CAS a claimed owner before its explicit provider retry.
 
         ``state`` accepted only rotates a Retry response's attempt at its press;
-        it moves to dispatch_started as its request goes out (ADR-079, 2026-11-30).
+        it moves to dispatch_started (the default) as its request goes out, from
+        ``expected_attempt_id``, its own press's attempt (ADR-079, 2026-11-30).
         """
+        accepted = ConsoleDispatchCheckpointState.ACCEPTED
+        state = state or ConsoleDispatchCheckpointState.DISPATCH_STARTED
 
         with self._preparation_lock:
             current = self._dispatch_recoveries_by_session.get(session_id)
@@ -3826,6 +3830,20 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             ):
                 return None
             checkpoint = current.checkpoint
+            if (
+                state is accepted
+                and (
+                    checkpoint.state is not accepted
+                    or checkpoint.attempt_id == new_attempt_id
+                )
+            ) or (
+                expected_attempt_id is not None
+                and (
+                    checkpoint.state is not accepted
+                    or checkpoint.attempt_id != expected_attempt_id
+                )
+            ):
+                return None  # not a rotation, or not its own press's start
             if current.kind in {
                 ConsoleDispatchRecoveryKind.EPHEMERAL_ACCEPTED,
                 ConsoleDispatchRecoveryKind.EPHEMERAL_DISPATCH_STARTED,
@@ -3835,7 +3853,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     state=state,
                     frozen_authority=(
                         replace(checkpoint.frozen_authority, attempt_id=new_attempt_id)
-                        if state is ConsoleDispatchCheckpointState.ACCEPTED
+                        if state is accepted
                         else checkpoint.frozen_authority
                     ),
                     checkpoint_revision=checkpoint.checkpoint_revision + 1,
@@ -3868,6 +3886,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 expected_assistant_message_version=checkpoint.assistant_message_version,
                 new_state=state,
                 new_attempt_id=new_attempt_id,
+                expected_attempt_id=expected_attempt_id,
             )
         )
         if (

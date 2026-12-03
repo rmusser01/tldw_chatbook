@@ -373,15 +373,18 @@ def test_a_temporary_retry_response_rotates_its_attempt_before_it_starts(
         session_id, action_id.RETRY_RESPONSE
     )
 
-    def transition(**state):
+    def transition(attempt="attempt-2", **state):
         return store.transition_dispatch_recovery_for_retry(
             session_id,
             assistant_message_id=claimed.assistant_message_id,
-            new_attempt_id="attempt-2",
+            new_attempt_id=attempt,
             **state,
         )
 
-    rotated = transition(state=ConsoleDispatchCheckpointState.ACCEPTED)
+    accepted = ConsoleDispatchCheckpointState.ACCEPTED
+    # The same attempt is no rotation (review A-m2).
+    assert transition("attempt-1", state=accepted) is None
+    rotated = transition(state=accepted)
     assert (rotated.kind, rotated.checkpoint.attempt_id) == (
         kind.EPHEMERAL_ACCEPTED,
         "attempt-2",
@@ -390,7 +393,13 @@ def test_a_temporary_retry_response_rotates_its_attempt_before_it_starts(
         claimed.checkpoint.checkpoint_revision + 1
     )
     assert rotated.checkpoint.frozen_authority.attempt_id == "attempt-2"
-    assert transition().kind is kind.EPHEMERAL_DISPATCH_STARTED
+    # The start keeps its own press's attempt (review A-I1).
+    assert transition("attempt-9", expected_attempt_id="attempt-9") is None
+    started = transition(expected_attempt_id="attempt-2")
+    assert started.kind is kind.EPHEMERAL_DISPATCH_STARTED
+    # Nothing goes back to accepted (review A-m2).
+    assert transition("attempt-3", state=accepted) is None
+    assert store.dispatch_recovery_for_session(session_id).checkpoint == started.checkpoint
 
 
 @pytest.mark.bootstrap_profile

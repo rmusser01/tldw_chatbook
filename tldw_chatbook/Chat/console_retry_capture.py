@@ -36,6 +36,7 @@ from tldw_chatbook.Chat.console_action_capture import (
     saved_rows,
     turn_user_id,
 )
+from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleTraceCaptureMode,
     TraceProvenancePersistenceError,
@@ -46,6 +47,17 @@ if TYPE_CHECKING:
         ConsoleChatController,
         ConsoleSubmitResult,
     )
+
+
+class RetryStartRefused(TraceCallPersistenceError):
+    """A Retry response's start write was refused at provider entry.
+
+    Its checkpoint changed under it (a later press rotated it, or another
+    writer), so nothing went out. Both reply paths hand a
+    ``TraceCallPersistenceError`` back unsettled, and :func:`stream_retry`
+    passes this one on, so the press puts its card back as it was
+    (TASK-33621.209 review A-m1).
+    """
 
 
 class RetryDispatchCheckpoint:
@@ -77,7 +89,10 @@ class RetryDispatchCheckpoint:
         then: Callable[[], Awaitable[None]] | None = None,
     ):
         self._write = lambda: store.transition_dispatch_recovery_for_retry(
-            session_id, assistant_message_id=reply_id, new_attempt_id=attempt_id
+            session_id,
+            assistant_message_id=reply_id,
+            new_attempt_id=attempt_id,
+            expected_attempt_id=attempt_id,  # its own press's, not a later one's
         )
         self._then = then
         self._loop = asyncio.get_running_loop()
@@ -92,7 +107,7 @@ class RetryDispatchCheckpoint:
             future = asyncio.run_coroutine_threadsafe(self(), self._loop)
             return await asyncio.wrap_future(future)
         if self._write() is None:
-            raise RuntimeError("Dispatch recovery changed before provider entry.")
+            raise RetryStartRefused(reservation_status="not_established")
         self._written = True
         if self._then is not None:
             await self._then()
@@ -260,7 +275,6 @@ async def stream_retry(
     from tldw_chatbook.Chat.console_prompt_mixin_models import (
         MixinSnapshotUnavailableError,
     )
-    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
 
     turn_context = stream["turn_context"]
     session_id = turn_context.session_id
@@ -366,6 +380,8 @@ async def stream_retry(
         )
     except TraceProvenancePersistenceError:
         return refused()
+    except RetryStartRefused:
+        raise  # nothing went out; the press puts its card back
     except TraceCallPersistenceError as exc:
         if not _dispatch_may_have_started(exc):
             return refused(exc)
@@ -375,4 +391,9 @@ async def stream_retry(
         return fail_stopped()
 
 
-__all__ = ["RetryDispatchCheckpoint", "freeze_retry_capture", "stream_retry"]
+__all__ = [
+    "RetryDispatchCheckpoint",
+    "RetryStartRefused",
+    "freeze_retry_capture",
+    "stream_retry",
+]

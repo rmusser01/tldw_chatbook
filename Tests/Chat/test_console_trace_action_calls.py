@@ -4151,7 +4151,11 @@ async def test_a_retry_responses_dispatch_write_runs_once_on_the_chats_loop():
         (
             threading.get_ident(),
             ("chat",),
-            {"assistant_message_id": "reply", "new_attempt_id": "attempt-2"},
+            {
+                "assistant_message_id": "reply",
+                "new_attempt_id": "attempt-2",
+                "expected_attempt_id": "attempt-2",
+            },
         )
     ]
 
@@ -4324,6 +4328,135 @@ async def test_a_retry_response_that_may_have_gone_out_shows_the_unknown_card(
         assert (card.runtime_active, card.in_flight) == (False, False)
         assert _checkpoint_state(app) == "dispatch_started"
         app.reservation_errors.clear()
+
+
+def _checkpoint_row(app):
+    with app.db.transaction() as cursor:
+        return tuple(
+            cursor.execute(
+                "SELECT state, attempt_id FROM console_dispatch_checkpoints"
+            ).fetchone()
+        )
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
+async def test_a_retry_response_whose_start_is_refused_keeps_its_card(
+    tmp_path, monkeypatch, plain_path
+):
+    """The start write at provider entry is refused (the checkpoint changed
+    under it): nothing goes out and the card comes back as it was, with Retry
+    response, as a refused write at the press did. It used to end the reply as
+    failed with provider-error copy (TASK-33621.209 review A-m1)."""
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "agents_md", kind="never_sent", plain_path=plain_path
+    ) as app:
+        transition = app.store.transition_dispatch_recovery_for_retry
+        refused = []
+
+        def refuse_the_start(*args, **kwargs):
+            if "state" not in kwargs and not refused:
+                refused.append(kwargs)
+                return None
+            return transition(*args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                app.store, "transition_dispatch_recovery_for_retry", refuse_the_start
+            )
+
+            result = await _retry_anyway(app)
+
+        assert refused and app.sent == []
+        assert (result.accepted, result.visible_copy) == (
+            False,
+            "Response recovery failed. Try again or discard.",
+        )
+        card = app.store.dispatch_recovery_for_presentation(app.session.id)
+        assert card.visible_copy == "Response accepted; waiting for dispatch."
+        assert [(row.label, row.enabled) for row in card.actions] == [
+            ("Retry response", True),
+            ("Discard", True),
+        ]
+        app.reservation_errors.clear()
+
+        assert (await _retry_anyway(app)).accepted
+
+        assert len(app.sent) == 1
+        _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_cancelled_retry_responses_worker_cannot_start_the_next_press(
+    tmp_path, monkeypatch
+):
+    """Press 1's task is cancelled while its agent worker is about to call the
+    provider, and press 2 rotates the attempt again. Press 1's worker then
+    reaches its start write: it is refused, so press 1 sends nothing and the
+    checkpoint keeps press 2's attempt, which press 2 sends once. It used to
+    write press 1's attempt over press 2's, and both requests went out
+    (TASK-33621.209 review A-I1)."""
+    import asyncio
+    import threading
+
+    from tldw_chatbook.Chat import console_agent_bridge as bridge
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "bare", kind="never_sent"
+    ) as app:
+        _chat_capture_off(app)
+        original = bridge._StreamingModelAdapter.chat_call
+        entered = [threading.Event(), threading.Event()]
+        release = [threading.Event(), threading.Event()]
+        calls = []
+
+        def held(self, **kwargs):
+            index = len(calls)
+            calls.append(index)
+            if index < 2:
+                entered[index].set()
+                release[index].wait(60)
+            return original(self, **kwargs)
+
+        transition = app.store.transition_dispatch_recovery_for_retry
+        starts = []
+
+        def recorded(*args, **kwargs):
+            result = transition(*args, **kwargs)
+            if "state" not in kwargs:
+                starts.append(result is not None)
+            return result
+
+        monkeypatch.setattr(bridge._StreamingModelAdapter, "chat_call", held)
+        monkeypatch.setattr(app.store, "transition_dispatch_recovery_for_retry", recorded)
+        try:
+            first = asyncio.create_task(_retry_anyway(app))
+            assert await asyncio.to_thread(entered[0].wait, 60)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            second = asyncio.create_task(_retry_anyway(app))
+            assert await asyncio.to_thread(entered[1].wait, 60)
+            rotated = _checkpoint_row(app)
+            assert rotated[0] == "accepted"
+
+            release[0].set()
+            for _ in range(200):
+                if starts:
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+
+            assert (starts, app.sent, _checkpoint_row(app)) == ([False], [], rotated)
+            release[1].set()
+            result = await asyncio.wait_for(second, 60)
+        finally:
+            for event in release:
+                event.set()
+
+        assert result.accepted, result.visible_copy
+        assert (len(app.sent), starts) == (1, [False, True])
+        assert _last(app, "assistant").content == "Hosted reply 1"
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
