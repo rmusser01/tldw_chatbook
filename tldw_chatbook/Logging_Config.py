@@ -875,12 +875,12 @@ class WorkerQuietTextualHandler(TextualHandler):
         Args:
             record: The record the root logger dispatched.
         """
-        if active_app.get(None) is None and _drop_terminal_echo():
+        if active_app.get(None) is None and _drop_terminal_echo(record):
             return
         super().emit(record)
 
 
-def _drop_terminal_echo() -> bool:
+def _drop_terminal_echo(record: logging.LogRecord) -> bool:
     """Whether to drop the print of a record that has no active app.
 
     Dropped wherever the print could land on a TUI that is drawing, that is,
@@ -891,11 +891,15 @@ def _drop_terminal_echo() -> bool:
     worker or raw thread. Textual leaves application mode before it runs
     ``on_unmount``, so the app's own unmount is not a TUI that is drawing.
     With no TUI, a worker-thread record goes to the log only when the
-    private file sink is installed; with no file sink the terminal is its
-    only sink, so it prints (nothing is silently dropped). Elsewhere on the
+    private file sink will write it; when no sink will (none installed, its
+    level filters the record out, or storage maintenance holds it closed) the
+    terminal is its only sink, so it prints (nothing is silently dropped). Elsewhere on the
     main thread -- before ``app.run()``, after the TUI has left the screen,
     or inside a loop no app owns, such as ``tldw-cli --serve``'s aiohttp
     server loop -- Textual prints, as it always did.
+
+    Args:
+        record: The record the root logger dispatched.
 
     Returns:
         Whether to drop the record's terminal echo.
@@ -917,15 +921,32 @@ def _drop_terminal_echo() -> bool:
         return tui_drawing and loop is running_app_loop()
     if tui_drawing:
         return True
-    return _private_file_sink_installed()
+    return _private_file_sink_writes(record)
 
 
-def _private_file_sink_installed() -> bool:
-    """Whether the root logger has the private rotating file handler."""
-    return any(
-        isinstance(handler, PrivateRotatingFileHandler)
-        for handler in tuple(logging.getLogger().handlers)
-    )
+def _private_file_sink_writes(record: logging.LogRecord) -> bool:
+    """Whether a private file sink on the root logger will write ``record``.
+
+    Level-aware: a sink set to ``[logging] file_log_level = "ERROR"`` does
+    not write a WARNING. A sink storage maintenance holds closed
+    (``_maintenance_closed``, Backup_Recovery/runtime_maintenance.py) writes
+    nothing and counts as absent.
+
+    Args:
+        record: The record the root logger dispatched.
+
+    Returns:
+        True when some installed sink admits the record.
+    """
+    for handler in tuple(logging.getLogger().handlers):
+        if (
+            isinstance(handler, PrivateRotatingFileHandler)
+            and not handler._maintenance_closed
+            and record.levelno >= handler.level
+            and (not handler.filters or handler.filter(record))
+        ):
+            return True
+    return False
 
 
 def configure_application_logging(app_instance):

@@ -254,6 +254,68 @@ UNMOUNT_RECORDS = (
     "unmount-probe unmounting main-thread error",
 )
 
+#: Records the worker probe logs from a raw thread before any app runs.
+WORKER_PROBE_RECORDS = {
+    level: f"worker-probe pre-tui {level}" for level in ("info", "warning", "error")
+}
+
+_WORKER_PROBE = r"""
+import json
+import logging
+import os
+import sys
+import threading
+
+from textual.css.query import QueryError
+
+from tldw_chatbook.config import get_cli_log_file_path
+from tldw_chatbook.Logging_Config import (
+    PrivateRotatingFileHandler,
+    configure_application_logging,
+)
+
+
+class EarlyApp:
+    # The shape app_entry.initialize_early_logging configures logging with.
+    app_config = {"general": {"log_level": "INFO"}}
+    _rich_log_handler = None
+
+    def query_one(self, *args, **kwargs):
+        raise QueryError("no UI before the app runs")
+
+
+configure_application_logging(EarlyApp())
+if os.environ.get("PROBE_MAINTENANCE_CLOSE"):
+    # What Backup_Recovery/runtime_maintenance.retire_local_caches does to
+    # the file sink while storage maintenance holds it.
+    for handler in tuple(logging.getLogger().handlers):
+        if type(handler) is PrivateRotatingFileHandler:
+            PrivateRotatingFileHandler._maintenance_close_admission(handler)
+lib = logging.getLogger("third_party.lib")
+
+
+def records():
+    lib.info("worker-probe pre-tui info")
+    lib.warning("worker-probe pre-tui warning")
+    lib.error("worker-probe pre-tui error")
+
+
+thread = threading.Thread(target=records)
+thread.start()
+thread.join()
+
+for handler in logging.getLogger().handlers:
+    handler.flush()
+sys.stdout.write(
+    json.dumps(
+        {
+            "log_file": str(get_cli_log_file_path()),
+            "handlers": [type(h).__name__ for h in logging.getLogger().handlers],
+        }
+    )
+)
+"""
+
 _UNMOUNT_PROBE = r"""
 import asyncio
 import contextvars
@@ -470,6 +532,7 @@ def _run_child(
     *,
     verbose: bool = False,
     config_text: str | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[str, dict]:
     """Run ``script`` in a child with an isolated profile.
 
@@ -478,6 +541,7 @@ def _run_child(
         home: The child's HOME; its config lives beneath it.
         verbose: Set ``TLDW_VERBOSE_STARTUP=1``.
         config_text: Written to the child's config file before it starts.
+        extra_env: Probe switches added to the child's environment.
 
     Returns:
         The child's stderr and the JSON report it printed last on stdout.
@@ -495,6 +559,7 @@ def _run_child(
     env["TEXTUAL_LOG"] = str(home / "textual.log")
     if verbose:
         env["TLDW_VERBOSE_STARTUP"] = "1"
+    env.update(extra_env or {})
     if config_text is not None:
         config_path.parent.mkdir(parents=True, exist_ok=True)
         config_path.write_text(config_text, encoding="utf-8")
@@ -537,14 +602,21 @@ def _run_serve_probe(home: Path, *, config_text: str | None = None) -> ServeProb
 
 
 def _run_report_probe(
-    script: str, home: Path, *, config_text: str | None = None
+    script: str,
+    home: Path,
+    *,
+    config_text: str | None = None,
+    verbose: bool = False,
+    extra_env: dict[str, str] | None = None,
 ) -> ServeProbeResult:
     """Run a probe that reports its log file and root handlers.
 
     Returns:
         Where the child's records went.
     """
-    stderr, report = _run_child(script, home, config_text=config_text)
+    stderr, report = _run_child(
+        script, home, config_text=config_text, verbose=verbose, extra_env=extra_env
+    )
     log_text = None
     if report["log_file"] is not None:
         log_file = Path(report["log_file"])
@@ -826,3 +898,61 @@ def test_mounted_worker_record_never_prints(
     print to fd 2, so a print would show here)."""
     probe = unmount_probe if sink == "with" else unmount_probe_without_file_sink
     assert "unmount-probe mounted worker-thread error" not in probe.stderr
+
+
+@pytest.fixture(scope="module")
+def worker_probe_file_level_error(tmp_path_factory) -> ServeProbeResult:
+    """Pre-TUI worker records with ``[logging] file_log_level = "ERROR"``."""
+    return _run_report_probe(
+        _WORKER_PROBE,
+        tmp_path_factory.mktemp("worker-file-error-home"),
+        config_text='[logging]\nfile_log_level = "ERROR"\n',
+    )
+
+
+@pytest.fixture(scope="module")
+def worker_probe_maintenance_closed(tmp_path_factory) -> ServeProbeResult:
+    """Pre-TUI worker records while storage maintenance holds the file sink."""
+    return _run_report_probe(
+        _WORKER_PROBE,
+        tmp_path_factory.mktemp("worker-maintenance-home"),
+        extra_env={"PROBE_MAINTENANCE_CLOSE": "1"},
+    )
+
+
+def test_worker_record_the_file_sink_filters_out_prints(
+    worker_probe_file_level_error,
+) -> None:
+    """Code review item 2: a file sink set to ERROR will not write a WARNING,
+    so for that WARNING the terminal is the only sink and it prints once.
+    RED on ae886a8959, which counted any installed file sink and dropped it."""
+    probe = worker_probe_file_level_error
+    record = WORKER_PROBE_RECORDS["warning"]
+    assert probe.stderr.count(record) == 1, probe.stderr[-2000:]
+    assert probe.log_text is not None
+    assert record not in probe.log_text  # the control: the sink really filtered it
+
+
+def test_worker_record_the_file_sink_accepts_goes_to_the_log_only(
+    worker_probe_file_level_error,
+) -> None:
+    """The ERROR the same sink does write still goes to the log only."""
+    probe = worker_probe_file_level_error
+    record = WORKER_PROBE_RECORDS["error"]
+    assert record not in probe.stderr
+    assert probe.log_text is not None
+    assert record in probe.log_text
+
+
+@pytest.mark.parametrize("level", ("warning", "error"))
+def test_worker_record_prints_while_maintenance_holds_the_file_sink(
+    worker_probe_maintenance_closed, level
+) -> None:
+    """A maintenance-closed sink writes nothing (``PrivateRotatingFileHandler.
+    emit`` relies on "the logger's other installed sinks"), so it counts as
+    absent and the record prints once. RED on ae886a8959."""
+    probe = worker_probe_maintenance_closed
+    record = WORKER_PROBE_RECORDS[level]
+    assert probe.stderr.count(record) == 1, probe.stderr[-2000:]
+    assert probe.log_text is not None
+    assert record not in probe.log_text  # the control: the sink was closed
