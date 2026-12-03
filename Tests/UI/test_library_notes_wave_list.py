@@ -243,6 +243,10 @@ def _layout_screen_fake(*, width: int, view: str):
             reader_preferences=AdaptiveReaderLayoutPreferences(),
         ),
         _library_selected_row_id="browse-notes",
+        # TASK-34000.30 follow-up (c): every screen has ``focused``; the
+        # layout sync reads it to keep a resize from stranding list focus
+        # (#3743). Nothing is focused in this fake.
+        focused=None,
         _library_adaptive_reader_allocation_is_current=lambda _shell: True,
         _library_notes_work_first_preferences=lambda preferences: preferences,
         query_one=lambda *_args, **_kwargs: shell,
@@ -1264,6 +1268,10 @@ async def test_flat_rows_render_the_same_single_line_age() -> None:
 
 
 @pytest.mark.asyncio
+# TASK-34000.30 follow-up (c): this node boots the real app, whose config
+# reads go through participant admission; under the per-test sandbox it
+# failed closed (RecoveryRequired raw_source_selection_changed).
+@pytest.mark.bootstrap_profile
 async def test_list_toolbar_uses_the_width_the_pane_has_after_a_round_trip() -> None:
     """The toolbar composes from THIS view's width, not the previous view's.
 

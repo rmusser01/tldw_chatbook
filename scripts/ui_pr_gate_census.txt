@@ -4493,3 +4493,10 @@ Tests/UI/test_console_approval_first_open_render.py
 # Whole files; serial 132 s and 114 s, hybrid stream 89-141 s and 70-90 s.
 Tests/UI/test_console_tab_publication_read_barrier.py
 Tests/UI/test_console_stop_feedback.py
+# TASK-34000.30 follow-up (c) (2026-12-03): the Notes wave-4 layout and
+# wave-list files. 8 of their tests were red on dev because no lane ran
+# either file: 7 from #3743 (a layout fake without ``focused``) and 1
+# wave-list Pilot test without its bootstrap_profile marker
+# (RecoveryRequired raw_source_selection_changed).
+Tests/UI/test_library_notes_w4_layout.py
+Tests/UI/test_library_notes_wave_list.py
