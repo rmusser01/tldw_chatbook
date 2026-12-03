@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:42'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -56,3 +56,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Omitted overlap retains the configured default. Positive overlap and invalid CLI values follow the documented behavior.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Nine checks passed. Separate CLI and app processes agreed on profile and explicit database paths. A 640-word zero-overlap input produced four disjoint stored chunks. [Implementation PR #3925](https://github.com/rmusser01/tldw_chatbook/pull/3925).
+<!-- SECTION:NOTES:END -->

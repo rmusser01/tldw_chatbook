@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:40'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -65,3 +65,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: An interrupted write leaves readable previous history. A legacy single-owner history remains readable.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All 22 scoped Audio and maintenance tests passed. Two spawned processes retained both texts, byte payloads and IDs. A failed atomic rename preserved the file and permitted retry. [Implementation PR #3949](https://github.com/rmusser01/tldw_chatbook/pull/3949).
+<!-- SECTION:NOTES:END -->

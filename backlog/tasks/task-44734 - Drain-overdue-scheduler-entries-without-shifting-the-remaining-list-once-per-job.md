@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:49'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -60,3 +60,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: For 128, 512 and 2,048 overdue jobs the number of moved/visited references for a single drain is bounded by a constant times N. A future head does not traverse the rest of the queue.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All 59 scheduler loop tests passed. The scaling test accounts for reference movement at 128, 512 and 2,048 due items and preserves equal-deadline order. The diagnostic pin records the same ID and timestamp fields. [Implementation PR #3923](https://github.com/rmusser01/tldw_chatbook/pull/3923).
+<!-- SECTION:NOTES:END -->

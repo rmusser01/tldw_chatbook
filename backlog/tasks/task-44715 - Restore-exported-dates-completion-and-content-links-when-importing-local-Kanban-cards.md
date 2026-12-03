@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:38'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -62,3 +62,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: An exported note or media association to a valid destination item is attached to the newly allocated card and re-exported. The import does not invent a destination item.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All 19 archive and service tests passed. Real databases retain ordered comments, dates, completion, linked content and full rollback after late validation failure. [Implementation PR #3939](https://github.com/rmusser01/tldw_chatbook/pull/3939).
+<!-- SECTION:NOTES:END -->

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:35'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -60,3 +60,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Checking the imported Web page uses the Web page route. Existing site/forum and unknown external type handling have explicit regression cases.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The 74 affected checks passed. Real SQLite restored RSS, Atom and Web pages. Export retained the last, empty, shared and unassigned entries at 25 and 10,001 folders with fixed query count. [Implementation PR #3924](https://github.com/rmusser01/tldw_chatbook/pull/3924).
+<!-- SECTION:NOTES:END -->

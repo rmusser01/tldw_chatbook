@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:53'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -62,3 +62,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: The documented selection modes match what the runtime can actually discover. A built-in card and an unknown card still follow their intended paths.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All 64 custom splash and configuration tests passed. Every shipped TOML example parsed, and explicit and random selection both rendered the custom content in a mounted startup widget. [Implementation PR #3947](https://github.com/rmusser01/tldw_chatbook/pull/3947).
+<!-- SECTION:NOTES:END -->

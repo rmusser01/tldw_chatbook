@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:50'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -64,3 +64,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: The ordinary config read/save still avoids importing the optional encoder; the special route visits at most one classification walk per serialization, measured at two document sizes.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All 19 encoder and subprocess lifetime tests passed. Both public writers make one classification pass at 8 and 2,048 additional values, and ordinary settings saves leave the special encoder unloaded. [Implementation PR #3935](https://github.com/rmusser01/tldw_chatbook/pull/3935).
+<!-- SECTION:NOTES:END -->

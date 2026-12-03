@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:51'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -62,3 +62,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Keep the later parameterized cases and avoid duplicating identical scenarios. A collection or static check detects another same-scope definition replacing a distinct test.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Ten Console, MCP Permissions and Notes graph scenarios passed, along with three collection guards for the affected suites. [Implementation PR #3942](https://github.com/rmusser01/tldw_chatbook/pull/3942).
+<!-- SECTION:NOTES:END -->

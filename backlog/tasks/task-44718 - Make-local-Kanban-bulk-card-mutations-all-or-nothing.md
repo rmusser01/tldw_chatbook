@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:40'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -60,3 +60,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A valid multi-card batch persists all requested changes once, as verified on a freshly opened SQLite connection.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All 19 local Kanban tests passed. Each of five bulk mutation families rolled back after a late failure. Independent SQLite readers confirmed card, label and activity state. [Implementation PR #3943](https://github.com/rmusser01/tldw_chatbook/pull/3943).
+<!-- SECTION:NOTES:END -->

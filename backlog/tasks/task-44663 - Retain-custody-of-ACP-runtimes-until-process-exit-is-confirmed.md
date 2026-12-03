@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
   - process-lifecycle
@@ -54,3 +54,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Deterministic tests cover two timeouts, later exit, and a successful replacement launch.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All eight ACP process tests passed, including a real child and deterministic repeated timeouts, later exit and a successful replacement launch. [Implementation PR #3940](https://github.com/rmusser01/tldw_chatbook/pull/3940).
+<!-- SECTION:NOTES:END -->

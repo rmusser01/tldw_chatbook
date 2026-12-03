@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:43'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -60,3 +60,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Opening the standard Plugin review and history/status paths reaches their content on the active profile. An app double and service replacement retain their supported behavior.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Four new regressions and all 12 Plugin operation tests passed. Mounted Review and History share the installed service, failed revocations remain retryable and concurrent requests coalesce only for the same reference. [Implementation PR #3945](https://github.com/rmusser01/tldw_chatbook/pull/3945).
+<!-- SECTION:NOTES:END -->

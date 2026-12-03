@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
   - performance
@@ -57,3 +57,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Counters over multiple pages verify the improvement while revision changes, raw path identity and one-shot continuation checks remain correct.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+22 directory and continuation tests passed. Three pages classified 450 entries once, down from 1,350, and retained the original first-row widget. One adjacent UI test failed in profile recovery. [Implementation PR #3948](https://github.com/rmusser01/tldw_chatbook/pull/3948).
+<!-- SECTION:NOTES:END -->

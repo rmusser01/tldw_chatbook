@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
   - providers
@@ -56,3 +56,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Mid-stream cancellation, errors and normal exhaustion retain correct cleanup.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+239 local provider and gateway tests passed. Real dispatch reached the canonical URLs, and Stop closed the acquired response before first read, during active reads and on exhaustion. [Implementation PR #3952](https://github.com/rmusser01/tldw_chatbook/pull/3952).
+<!-- SECTION:NOTES:END -->

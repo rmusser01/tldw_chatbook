@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 02:17'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -65,3 +65,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Local Study behavior and the typed question, attempt and write results from TASK-44245 keep their existing contracts.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Six regression cases and 92 Study tests passed. A live companion FastAPI and SQLite service returned the selected workspace. The picker made one request at 500, 1,000 and 5,000 quizzes. [Implementation PR #3922](https://github.com/rmusser01/tldw_chatbook/pull/3922).
+<!-- SECTION:NOTES:END -->

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:37'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -62,3 +62,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A deterministic two-owner SQLite test verifies the result returned to the caller and the persisted scope, including a valid selection that commits unchanged.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All 102 registry and Research adapter tests passed. Two database owners exercised both remove/select orders. A warmed Console reader observed committed membership changes and preserved prior state on rollback. [Implementation PR #3944](https://github.com/rmusser01/tldw_chatbook/pull/3944).
+<!-- SECTION:NOTES:END -->

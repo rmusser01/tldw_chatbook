@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:50'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -69,3 +69,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A fixture-based test covers each public save route calling the shared projection without importing Console UI from the domain.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+18 prompt regressions passed, including mounted Console save, Library save, explicit-null fingerprints, optional wire fields, empty lanes, Unicode and exact byte limits. [Implementation PR #3950](https://github.com/rmusser01/tldw_chatbook/pull/3950).
+<!-- SECTION:NOTES:END -->

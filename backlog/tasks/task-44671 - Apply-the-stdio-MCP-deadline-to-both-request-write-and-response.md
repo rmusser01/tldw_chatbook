@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
   - mcp
@@ -57,3 +57,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Deterministic direct transport tests cover stalled write phases and a healthy response.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+35 transport and control-plane tests passed. An unsent lock timeout leaves the session usable, interrupted drain settles the uncertain transport, and existing outer cancellation rules hold. [Implementation PR #3951](https://github.com/rmusser01/tldw_chatbook/pull/3951).
+<!-- SECTION:NOTES:END -->

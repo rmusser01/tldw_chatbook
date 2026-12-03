@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:47'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
 dependencies: []
@@ -56,3 +56,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: At two collection sizes (including more than 300 items) count-only preview transfers a bounded number of scalar results and does not call the all-ID enumeration path.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All 69 export scope, selection and execution tests passed. SQLite issued four scalar reads for four sources at both 3 and 305 rows per source. [Implementation PR #3938](https://github.com/rmusser01/tldw_chatbook/pull/3938).
+<!-- SECTION:NOTES:END -->

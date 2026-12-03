@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:36'
 labels:
   - code-audit
   - workspaces
@@ -58,3 +58,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A real database race test covers operation order and verifies persisted state and visible active selection.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All 64 workspace registry tests passed. Two SQLite owners archive the target during activation and verify that the previous active selection survives. [Implementation PR #3930](https://github.com/rmusser01/tldw_chatbook/pull/3930).
+<!-- SECTION:NOTES:END -->
