@@ -427,6 +427,19 @@ class LocalKanbanService:
             )
             return self._board_row_to_dict(conn, row)
 
+    async def first_active_board(self) -> dict[str, Any] | None:
+        """Return the default board's identity in the board list's display order."""
+        self._enforce(self._local_action_id("list_boards"))
+        with self.connection() as conn:
+            try:
+                row = conn.execute(
+                    "SELECT id, name FROM kanban_boards WHERE is_archived = 0 AND is_deleted = 0 "
+                    "ORDER BY updated_at DESC, id DESC LIMIT 1"
+                ).fetchone()
+                return dict(row) if row is not None else None
+            finally:
+                conn.close()
+
     async def list_boards(
         self,
         *,
