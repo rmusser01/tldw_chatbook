@@ -18,10 +18,65 @@ Supported formats:
 - Chub.ai - Extended V2 with tags and ratings
 """
 
+import copy
 import json
 import yaml
 from typing import Dict, Any, Optional, Tuple
 from loguru import logger
+
+
+from tldw_chatbook.TTS.profile_portability import (
+    CHARACTER_CARD_TTS_EXTENSION_KEY,
+    PortableTTSProfile,
+    portable_profile_payload,
+)
+
+
+def portable_v2_card_data(
+    char_data: dict[str, Any], portable_tts_profile: PortableTTSProfile | None = None
+) -> dict[str, Any]:
+    """Project a database card into portable V2 fields for JSON and Chatbook exports."""
+    data = {
+        "name": char_data.get("name", ""),
+        "description": char_data.get("description", ""),
+        "personality": char_data.get("personality", ""),
+        "scenario": char_data.get("scenario") or "",  # Ensure string
+        "first_mes": char_data.get("first_message") or "",  # Ensure string
+        "mes_example": char_data.get(
+            "message_example", char_data.get("example_messages", "")
+        ),
+        "creator_notes": char_data.get("creator_notes", ""),
+        "system_prompt": char_data.get("system_prompt", ""),
+        "post_history_instructions": char_data.get("post_history_instructions", ""),
+        "tags": char_data.get("tags", []),
+        "creator": char_data.get("creator", ""),
+        "character_version": char_data.get("character_version", "1.0"),
+        "alternate_greetings": char_data.get("alternate_greetings", []),
+    }
+
+    # Handle extensions if present
+    extensions = char_data.get("extensions")
+    if portable_tts_profile is not None:
+        if extensions is not None and type(extensions) is not dict:
+            raise ValueError("invalid_extensions")
+        export_extensions = {} if extensions is None else copy.deepcopy(extensions)
+        if CHARACTER_CARD_TTS_EXTENSION_KEY in export_extensions:
+            raise ValueError("reserved_extension_occupied")
+        export_extensions[CHARACTER_CARD_TTS_EXTENSION_KEY] = (
+            portable_profile_payload(portable_tts_profile)
+        )
+        data["extensions"] = export_extensions
+    elif type(extensions) is dict:
+        export_extensions = copy.deepcopy(extensions)
+        export_extensions.pop(CHARACTER_CARD_TTS_EXTENSION_KEY, None)
+        if export_extensions:
+            data["extensions"] = export_extensions
+    elif extensions:
+        # Preserve legacy non-dict behavior for ordinary exports. Explicit
+        # attachment export rejects this malformed namespace above.
+        data["extensions"] = extensions
+
+    return data
 
 
 class CharacterCardFormatDetector:

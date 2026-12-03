@@ -11,6 +11,7 @@ Handles the creation and packaging of chatbooks from database content.
 from tldw_chatbook.Backup_Recovery.local_content_lifetime import call as content_call
 from tldw_chatbook.Backup_Recovery.local_content_lifetime import own_database
 
+import base64
 import hashlib
 import html
 import json
@@ -1609,42 +1610,55 @@ class ChatbookCreator:
                 if not char:
                     continue
 
-                # Create character data
-                char_data = {
-                    "id": char["id"],
-                    "name": char["name"],
-                    "description": char.get("description", ""),
-                    "personality": char.get("personality", ""),
-                    "created_at": utc_now_iso(),  # Characters don't have timestamps in DB
-                    "updated_at": utc_now_iso(),
-                    "avatar_path": char.get("avatar_path"),
-                    "card": char,  # The full character card data
-                }
-
-                # Write character file (remove 'card' field which may have non-serializable objects)
-                char_file = chars_dir / f"character_{char_id}.json"
-                char_data_for_json = {k: v for k, v in char_data.items() if k != "card"}
-                with open(char_file, "w", encoding="utf-8") as f:
-                    json.dump(char_data_for_json, f, indent=2, ensure_ascii=False)
-
-                # Add to content
-                content.characters.append(char_data)
-
-                # Add to manifest
-                manifest.content_items.append(
-                    ContentItem(
-                        id=char_id,
-                        type=ContentType.CHARACTER,
-                        title=char["name"],
-                        description=char.get("description"),
-                        created_at=datetime.fromisoformat(char_data["created_at"]),
-                        updated_at=datetime.fromisoformat(char_data["updated_at"]),
-                        file_path=f"content/characters/character_{char_id}.json",
-                    )
-                )
+                self._write_character_record(char, chars_dir, manifest, content)
 
             except Exception as e:
                 logger.error(f"Error collecting character {char_id}: {e}")
+
+    @staticmethod
+    def _write_character_record(
+        character: dict,
+        directory: Path,
+        manifest: ChatbookManifest,
+        content: ChatbookContent,
+        *,
+        auto_included: bool = False,
+    ) -> None:
+        """Write one portable character in the same form for both selection routes."""
+        from ..Character_Chat.character_card_formats import portable_v2_card_data
+
+        character_id = str(character["id"])
+        timestamp = datetime.fromisoformat(utc_now_iso())
+        record = {
+            "id": character["id"],
+            "name": character["name"],
+            "description": character.get("description", ""),
+            "personality": character.get("personality", ""),
+            "created_at": timestamp.isoformat(),
+            "updated_at": timestamp.isoformat(),
+            "spec": "chara_card_v2",
+            "spec_version": "2.0",
+            "data": portable_v2_card_data(character),
+        }
+        if portrait := character.get("image"):
+            record["image"] = base64.b64encode(portrait).decode("ascii")
+            record["image_encoding"] = "base64"
+        filename = f"character_{character_id}.json"
+        with (directory / filename).open("w", encoding="utf-8") as output:
+            json.dump(record, output, indent=2, ensure_ascii=False)
+        content.characters.append(record)
+        manifest.content_items.append(
+            ContentItem(
+                id=character_id,
+                type=ContentType.CHARACTER,
+                title=character["name"],
+                description=character.get("description"),
+                created_at=timestamp,
+                updated_at=timestamp,
+                file_path=f"content/characters/{filename}",
+                metadata={"auto_included": True} if auto_included else {},
+            )
+        )
 
     @content_call(_content_sources)
     def _collect_media(
@@ -2118,43 +2132,10 @@ class ChatbookCreator:
                     logger.error(f"Character {character_id} not found in database")
                     return
 
-                # Create character data
-                char_data = {
-                    "id": char["id"],
-                    "name": char["name"],
-                    "description": char.get("description", ""),
-                    "personality": char.get("personality", ""),
-                    "created_at": utc_now_iso(),  # Characters don't have timestamps in DB
-                    "updated_at": utc_now_iso(),
-                    "avatar_path": char.get("avatar_path"),
-                    "card": char,  # The full character card data
-                }
-
-                # Create characters directory if it doesn't exist
                 chars_dir = work_dir / "content" / "characters"
                 chars_dir.mkdir(parents=True, exist_ok=True)
-
-                # Write character file (remove 'card' field which may have non-serializable objects)
-                char_file = chars_dir / f"character_{character_id}.json"
-                char_data_for_json = {k: v for k, v in char_data.items() if k != "card"}
-                with open(char_file, "w", encoding="utf-8") as f:
-                    json.dump(char_data_for_json, f, indent=2, ensure_ascii=False)
-
-                # Add to content
-                content.characters.append(char_data)
-
-                # Add to manifest
-                manifest.content_items.append(
-                    ContentItem(
-                        id=str(character_id),
-                        type=ContentType.CHARACTER,
-                        title=char["name"],
-                        description=char.get("description"),
-                        created_at=datetime.fromisoformat(char_data["created_at"]),
-                        updated_at=datetime.fromisoformat(char_data["updated_at"]),
-                        file_path=f"content/characters/character_{character_id}.json",
-                        metadata={"auto_included": True},
-                    )
+                self._write_character_record(
+                    char, chars_dir, manifest, content, auto_included=True
                 )
 
                 # Track auto-included character
