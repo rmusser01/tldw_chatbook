@@ -711,12 +711,20 @@ def test_pre_tui_worker_thread_record_goes_to_the_log_only(quiet_probe) -> None:
         assert record in quiet_probe.log_text
 
 
-def test_verbose_startup_still_echoes_main_thread_records(tmp_path) -> None:
-    """TLDW_VERBOSE_STARTUP=1 still lifts the WARNING cap on the pre-TUI
-    terminal (TASK-21147); worker-thread records stay off it either way."""
+def test_verbose_startup_still_echoes_pre_tui_records(tmp_path) -> None:
+    """TLDW_VERBOSE_STARTUP=1 still shows everything on the pre-TUI terminal
+    (TASK-21147), worker-thread records included (code review item 3: RED on
+    ae886a8959, which dropped the pre-TUI worker records); records from a
+    running TUI stay off it either way."""
     probe = _run_probe(tmp_path, verbose=True)
     assert "Logging setup complete." in probe.stderr  # an INFO record
     assert "echo-probe pre-tui main-thread warning" in probe.stderr
+    for record in (
+        "echo-probe pre-tui-raw-thread warning",
+        "echo-probe pre-tui-raw-thread error",
+    ):
+        assert probe.stderr.count(record) == 1, probe.stderr[-2000:]
+        assert record in probe.log_text
     for record in TUI_RECORDS:
         assert record not in probe.stderr
         assert record not in probe.captured
@@ -956,3 +964,25 @@ def test_worker_record_prints_while_maintenance_holds_the_file_sink(
     assert probe.stderr.count(record) == 1, probe.stderr[-2000:]
     assert probe.log_text is not None
     assert record not in probe.log_text  # the control: the sink was closed
+
+
+@pytest.fixture(scope="module")
+def worker_probe_verbose(tmp_path_factory) -> ServeProbeResult:
+    """Pre-TUI worker records under ``TLDW_VERBOSE_STARTUP=1``."""
+    return _run_report_probe(
+        _WORKER_PROBE, tmp_path_factory.mktemp("worker-verbose-home"), verbose=True
+    )
+
+
+@pytest.mark.parametrize("level", ("info", "warning", "error"))
+def test_verbose_startup_echoes_pre_tui_worker_records(
+    worker_probe_verbose, level
+) -> None:
+    """Code review item 3: verbose startup shows everything before the TUI,
+    worker-thread INFO included, once each; the log keeps them too. RED on
+    ae886a8959."""
+    probe = worker_probe_verbose
+    record = WORKER_PROBE_RECORDS[level]
+    assert probe.stderr.count(record) == 1, probe.stderr[-2000:]
+    assert probe.log_text is not None
+    assert record in probe.log_text
