@@ -61,3 +61,14 @@ A seventh file fails the same way (added 2026-12-03). PR #3983's light-tier run 
 - [ ] #3 The six files keep passing in their usual UI lane shards.
 - [ ] #4 `Tests/App/test_scheduler_startup_deferral.py` passes when run on its own, one pytest process per file as `scripts/ci/run_light.py` runs it, with no `RecoveryRequired` error.
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Reproduce at the base: run each of the seven files alone, one pytest process per file with `run_light.py`'s flags (`--timeout=180 --tb=short`), and record the failing ids.
+2. Pick a route per file, as app_factory's docstring and the coordinator's ruling ask (no edit to `Tests/conftest.py`):
+   - `@private_profile_test` on the app-building tests of a file whose tests save config or write into `app.app_config`: `test_console_automatic_work_pause.py` (assigns into the shared dict and persists a ready provider), `test_console_fleet_history_navigation.py` (persists a provider and calls `save_setting_to_cli_config`), `test_library_notes_reader.py` (writes into `app.app_config`).
+   - `bootstrap_profile` for a file whose tests do neither: the three Library ingest journey files and the scheduler deferral file, if a temporary probe confirms that, under the marker, the shared config file does not change during any test and no `RecoveryRequired` is raised.
+   - Tests that build no app need neither and stay as they are.
+3. Show each file passes alone at the head the same way, and compare failing ids per file, head against base.
+4. Criterion #3: check which PR lane runs each file, and run each changed file as the UI lane runs its entries (lane flags, `-n 4`).
+5. Ruff, preflight, `Tests/Architecture` serially against the base's own failures.
