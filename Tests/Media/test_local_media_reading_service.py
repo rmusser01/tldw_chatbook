@@ -3317,3 +3317,133 @@ def test_digest_retention_purge_survives_more_rows_than_sqlite_variables():
             "SELECT COUNT(*) FROM local_reading_digest_outputs"
         ).fetchone()[0]
         assert remaining == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "model,provider,internal_model,fmt,mime,speed",
+    [
+        ("tts-1", "openai", "openai_official_tts-1", "mp3", "audio/mpeg", None),
+        ("tts-1-hd", "openai", "openai_official_tts-1-hd", "wav", "audio/wav", 1.5),
+        ("kokoro", "kokoro", "local_kokoro_default_onnx", "opus", "audio/opus", None),
+        (
+            "chatterbox",
+            "chatterbox",
+            "local_chatterbox_default",
+            "flac",
+            "audio/flac",
+            0.75,
+        ),
+        ("alltalk", "alltalk", "alltalk_default", "aac", "audio/aac", None),
+        (
+            "higgs",
+            "higgs",
+            "local_higgs_default",
+            "pcm",
+            "application/octet-stream",
+            2.0,
+        ),
+        (
+            "elevenlabs_custom",
+            "elevenlabs",
+            "elevenlabs_elevenlabs_custom",
+            "wav",
+            "audio/wav",
+            None,
+        ),
+        ("custom_model", "openai", "custom_model", "wav", "audio/wav", None),
+    ],
+)
+async def test_shared_local_speech_routes_both_entrypoints(
+    memory_db_factory, monkeypatch, model, provider, internal_model, fmt, mime, speed
+):
+    from tldw_chatbook import TTS
+    from tldw_chatbook.Audio_Services_Interop.local_audio_services_service import (
+        LocalAudioServicesService,
+    )
+
+    class BoundSpeech:
+        def __init__(self):
+            self.calls = []
+            self.fail = False
+
+        async def generate_audio_stream(self, request, model_id):
+            self.calls.append(
+                (
+                    request.input,
+                    request.model,
+                    model_id,
+                    request.voice,
+                    request.response_format,
+                    request.speed,
+                    request.stream,
+                )
+            )
+            yield b"first "
+            if self.fail:
+                raise RuntimeError("speech failed")
+            yield bytearray(b"second")
+
+    service = BoundSpeech()
+
+    async def get_bound_service():
+        return service
+
+    monkeypatch.setitem(vars(TTS), "get_tts_service", get_bound_service)
+    db = memory_db_factory()
+    text = "Read me aloud."
+    media_id, _, _ = db.add_media_with_keywords(
+        title="Listen", content=text, media_type="article", keywords=[]
+    )
+    reader = LocalMediaReadingService(db)
+    audio = LocalAudioServicesService()
+    options = {
+        "model": model,
+        "voice": "voice_A",
+        "response_format": fmt,
+        "stream": False,
+    }
+    if speed is not None:
+        options["speed"] = speed
+    spoken = await audio.create_audio_speech({"input": text, **options})
+    reading = await reader.tts_reading_item(media_id, **options)
+
+    assert (
+        service.calls
+        == [(text, model, internal_model, "voice_A", fmt, speed or 1.0, False)] * 2
+    )
+    assert spoken["content"] == reading["content"] == b"first second"
+    assert spoken["content_type"] == reading["content_type"] == mime
+    assert spoken["provider"] == provider
+    assert (await audio.get_tts_history_entry(spoken["history_id"]))[
+        "content"
+    ] == spoken["content"]
+    assert reading["filename"] == f"reading_tts_{media_id}.{fmt}"
+    assert (
+        reading["content_disposition"] == f"attachment; filename={reading['filename']}"
+    )
+
+    service.fail = True
+    with pytest.raises(RuntimeError, match="speech failed"):
+        await audio.create_audio_speech({"input": text, **options})
+    with pytest.raises(RuntimeError, match="speech failed"):
+        await reader.tts_reading_item(media_id, **options)
+    assert (await audio.list_tts_history())["total"] == 1
+
+
+def test_shared_local_speech_mime_lookup_keeps_synthesis_runtime_lazy():
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from tldw_chatbook.TTS.local_speech import speech_content_type\n"
+            "assert speech_content_type('unknown') == 'application/octet-stream'\n"
+            "assert 'tldw_chatbook.TTS.TTS_Generation' not in sys.modules\n"
+            "assert 'tldw_chatbook.TTS.TTS_Backends' not in sys.modules\n",
+        ],
+        check=True,
+    )

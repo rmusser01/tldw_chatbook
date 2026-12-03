@@ -15,6 +15,11 @@ from pathlib import Path
 from typing import Any
 
 from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
+from tldw_chatbook.TTS.local_speech import (
+    generate_local_speech,
+    speech_content_type,
+    speech_provider_for_model,
+)
 
 _history_lock = threading.RLock()
 _history_closed = False
@@ -181,43 +186,6 @@ class LocalAudioServicesService:
             temp_path.replace(self.history_store_path)
 
     @staticmethod
-    def _tts_provider_for_model(model: str) -> str:
-        normalized = str(model or "").strip().lower()
-        if normalized in {"kokoro", "chatterbox", "alltalk", "higgs"}:
-            return normalized
-        if normalized.startswith("elevenlabs"):
-            return "elevenlabs"
-        return "openai"
-
-    @staticmethod
-    def _tts_internal_model_id(model: str) -> str:
-        normalized = str(model or "").strip().lower()
-        if normalized in {"tts-1", "tts-1-hd"}:
-            return f"openai_official_{normalized}"
-        if normalized == "kokoro":
-            return "local_kokoro_default_onnx"
-        if normalized == "chatterbox":
-            return "local_chatterbox_default"
-        if normalized == "alltalk":
-            return "alltalk_default"
-        if normalized == "higgs":
-            return "local_higgs_default"
-        if normalized.startswith("elevenlabs"):
-            return f"elevenlabs_{normalized}"
-        return normalized
-
-    @staticmethod
-    def _tts_content_type(response_format: str) -> str:
-        return {
-            "mp3": "audio/mpeg",
-            "opus": "audio/opus",
-            "aac": "audio/aac",
-            "flac": "audio/flac",
-            "wav": "audio/wav",
-            "pcm": "application/octet-stream",
-        }.get(response_format, "application/octet-stream")
-
-    @staticmethod
     def _normalize_response_format(value: Any) -> str:
         response_format = str(value or "mp3").strip().lower()
         valid_formats = {"mp3", "opus", "aac", "flac", "wav", "pcm"}
@@ -250,43 +218,6 @@ class LocalAudioServicesService:
             ):
                 return record
         raise ValueError(f"local_tts_history_not_found:{history_id}")
-
-    async def _default_tts_audio_generator(
-        self,
-        *,
-        text: str,
-        model: str,
-        voice: str,
-        response_format: str,
-        stream: bool,
-        speed: float | None,
-    ) -> bytes:
-        from tldw_chatbook.TTS import OpenAISpeechRequest, get_tts_service
-
-        app_config = {
-            "app_tts": {
-                "default_provider": self._tts_provider_for_model(model),
-                "default_voice": voice,
-                "default_model": model,
-                "default_format": response_format,
-                "default_speed": speed or 1.0,
-            }
-        }
-        service = await get_tts_service(app_config)
-        request = OpenAISpeechRequest(
-            model=model,
-            input=text,
-            voice=voice,
-            response_format=response_format,  # type: ignore[arg-type]
-            stream=stream,
-            speed=speed or 1.0,
-        )
-        chunks: list[bytes] = []
-        async for chunk in service.generate_audio_stream(
-            request, self._tts_internal_model_id(model)
-        ):
-            chunks.append(bytes(chunk))
-        return b"".join(chunks)
 
     def get_tts_health(self) -> dict[str, Any]:
         self._enforce("audio.health.observe.local")
@@ -345,7 +276,7 @@ class LocalAudioServicesService:
             stream = bool(payload.get("stream", True))
             speed = float(payload.get("speed", 1.0) or 1.0)
 
-            generator = self.tts_audio_generator or self._default_tts_audio_generator
+            generator = self.tts_audio_generator or generate_local_speech
             audio = await self._maybe_await(
                 generator(
                     text=text,
@@ -365,11 +296,11 @@ class LocalAudioServicesService:
             filename = str(
                 payload.get("filename") or f"local_speech_{history_id}.{response_format}"
             )
-            content_type = self._tts_content_type(response_format)
+            content_type = speech_content_type(response_format)
             record = {
                 "id": history_id,
                 "created_at": datetime.now(timezone.utc).isoformat(),
-                "provider": self._tts_provider_for_model(model),
+                "provider": speech_provider_for_model(model),
                 "model": model,
                 "voice": voice,
                 "response_format": response_format,
