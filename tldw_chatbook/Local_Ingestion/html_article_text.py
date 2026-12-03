@@ -20,19 +20,20 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-#: Elements that are never article text (dropped by both extractors).
-_NEVER_TEXT_TAGS: tuple[str, ...] = (
+#: What is never visible text: the last-resort pass removes only these.
+_NEVER_VISIBLE_TAGS: tuple[str, ...] = (
     "head",
     "title",
     "script",
     "style",
     "noscript",
     "template",
-    "form",
-    "iframe",
-    "nav",
-    "aside",
 )
+#: Elements that are never article text (dropped by the built-in reader).
+_NEVER_TEXT_TAGS: tuple[str, ...] = _NEVER_VISIBLE_TAGS + ("iframe", "nav", "aside")
+#: A ``<form>`` is unwrapped, not dropped: ASP.NET WebForms wraps the whole
+#: page in one. Only its controls go.
+_FORM_CONTROL_TAGS: tuple[str, ...] = ("input", "button", "select", "textarea")
 #: Page chrome only at PAGE level: an article's own ``<header>`` holds its
 #: heading and byline, and its own ``<footer>`` belongs to it.
 _PAGE_LEVEL_TAGS: tuple[str, ...] = ("header", "footer")
@@ -42,10 +43,10 @@ _PRUNE_XPATHS: tuple[str, ...] = (
     "//header[not(ancestor::article or ancestor::main)]",
     "//footer[not(ancestor::article or ancestor::main)]",
 )
-#: trafilatura appends a second "wild text" pass to an article shorter than
-#: its MIN_EXTRACTED_SIZE (250 characters): the review's page came back with
-#: its paragraphs and table twice. A short page is still a page.
-_MIN_EXTRACTED_SIZE = "1"
+#: A repeated block shorter than this (whitespace-normalised) is kept:
+#: section breaks such as ``* * *`` and one-word answers legitimately repeat.
+_MIN_DEDUPED_BLOCK_CHARS = 20
+_FENCE = re.compile(r"^\s*(```|~~~)")
 _BOILERPLATE = re.compile(
     r"^\s*(subscribe now|sign up|share on \w+|follow us|newsletter|read more|"
     r"thanks for reading|advertisement)\b.*$",
@@ -87,6 +88,50 @@ def strip_boilerplate(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
+def drop_repeated_blocks(text: str) -> str:
+    """Drop each Markdown block that repeats an earlier one, keeping order.
+
+    trafilatura re-appends a short article's paragraphs and tables in a
+    second "wild text" pass (below its MIN_EXTRACTED_SIZE, 250 characters).
+    That minimum stays at the default because the same rescues recover
+    ``<div>`` text and a second ``<article>``; the repeats are removed here
+    instead. Blocks are separated by blank lines, and a fenced code block is
+    one block, so rows of one table and lines of one code block are never
+    compared with each other. Blocks shorter than
+    ``_MIN_DEDUPED_BLOCK_CHARS`` are always kept.
+
+    Args:
+        text: Markdown.
+
+    Returns:
+        The same Markdown with later copies of a block removed and blocks
+        joined by one blank line.
+    """
+    blocks: list[list[str]] = [[]]
+    in_fence = False
+    for line in text.splitlines():
+        if _FENCE.match(line):
+            in_fence = not in_fence
+        if not line.strip() and not in_fence:
+            if blocks[-1]:
+                blocks.append([])
+            continue
+        blocks[-1].append(line)
+    seen: set[str] = set()
+    kept: list[str] = []
+    for lines in blocks:
+        if not lines:
+            continue
+        block = "\n".join(lines)
+        key = " ".join(block.split())
+        if len(key) >= _MIN_DEDUPED_BLOCK_CHARS:
+            if key in seen:
+                continue
+            seen.add(key)
+        kept.append(block)
+    return "\n\n".join(kept)
+
+
 def extract_html_article(
     html: str, *, url: str | None = None, allow_fallback: bool = True
 ) -> HtmlArticle:
@@ -101,15 +146,21 @@ def extract_html_article(
             report its empty output as such.
 
     Returns:
-        The article; ``content`` is ``""`` when nothing readable was found.
+        The article; ``content`` is ``""`` only when the page has no visible
+        text at all (the built-in reader falls back to the page's whole
+        visible text when pruning its chrome leaves nothing).
 
     Raises:
         ArticleExtractorMissing: trafilatura is unavailable and
             ``allow_fallback`` is ``False``.
     """
-    from bs4 import BeautifulSoup
-
     from ..Utils.optional_deps import get_safe_import
+
+    trafilatura = get_safe_import("trafilatura")
+    if trafilatura is None and not allow_fallback:
+        raise ArticleExtractorMissing("trafilatura is not installed")
+
+    from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
     head_title = _head_title(soup)
@@ -119,17 +170,19 @@ def extract_html_article(
     first_h1 = root.find("h1")
     title = head_title or _clean(first_h1.get_text(" ") if first_h1 else None)
 
-    trafilatura = get_safe_import("trafilatura")
-    if trafilatura is None and not allow_fallback:
-        raise ArticleExtractorMissing("trafilatura is not installed")
     if trafilatura is not None:
         try:
             content, page_title, page_author, metadata = _trafilatura_article(
                 trafilatura, html, url
             )
-        except Exception:
+        except Exception as exc:
             if not allow_fallback:
                 raise
+            from loguru import logger
+
+            logger.debug(
+                f"trafilatura failed ({type(exc).__name__}); using the built-in reader"
+            )
             content, page_title, page_author, metadata = "", None, None, {}
         if content or not allow_fallback:
             return HtmlArticle(
@@ -141,7 +194,7 @@ def extract_html_article(
                 metadata=metadata,
             )
     return HtmlArticle(
-        content=_fallback_markdown(root),
+        content=_fallback_markdown(root) or _visible_markdown(html),
         title=title,
         author=author,
         extractor="fallback",
@@ -159,8 +212,23 @@ def _meta_content(soup: Any, attribute: str, value: str) -> str | None:
     return _clean(tag.get("content") if tag is not None else None)
 
 
+def _page_title_tag(soup: Any) -> Any:
+    """The document's own ``<title>``: the head's first, never an SVG's.
+
+    An inline ``<svg>`` carries ``<title>`` as its icon label ("Menu"); a
+    page with no head ``<title>`` used to take that as its title.
+    """
+    for scope in (soup.head, soup):
+        if scope is None:
+            continue
+        for tag in scope.find_all("title"):
+            if tag.find_parent("svg") is None:
+                return tag
+    return None
+
+
 def _head_title(soup: Any) -> str | None:
-    tag = soup.find("title")
+    tag = _page_title_tag(soup)
     return _clean(tag.get_text(" ") if tag is not None else None) or _meta_content(
         soup, "property", "og:title"
     )
@@ -172,9 +240,11 @@ def _drop_page_chrome(soup: Any) -> None:
     ``decomposed`` guards a tag nested inside one removed earlier in the
     same pass: its attributes are already cleared.
     """
-    for tag in soup.find_all(list(_NEVER_TEXT_TAGS)):
+    for tag in soup.find_all(list(_NEVER_TEXT_TAGS + _FORM_CONTROL_TAGS)):
         if not tag.decomposed:
             tag.decompose()
+    for form in soup.find_all("form"):
+        form.unwrap()
     for tag in soup.find_all(list(_PAGE_LEVEL_TAGS)):
         if not tag.decomposed and tag.find_parent(["article", "main"]) is None:
             tag.decompose()
@@ -183,17 +253,12 @@ def _drop_page_chrome(soup: Any) -> None:
 def _trafilatura_article(
     trafilatura: Any, html: str, url: str | None
 ) -> tuple[str, str | None, str | None, dict[str, Any]]:
-    from trafilatura.settings import use_config
-
-    config = use_config()
-    config.set("DEFAULT", "MIN_EXTRACTED_SIZE", _MIN_EXTRACTED_SIZE)
     content = trafilatura.extract(
         html,
         output_format="markdown",
         include_comments=False,
         include_tables=True,
         prune_xpath=list(_PRUNE_XPATHS),
-        config=config,
     )
     meta = trafilatura.extract_metadata(html, default_url=url)
     metadata: dict[str, Any] = {}
@@ -203,7 +268,7 @@ def _trafilatura_article(
             for key in ("sitename", "hostname", "language", "date")
         }
     return (
-        strip_boilerplate(content or ""),
+        drop_repeated_blocks(strip_boilerplate(content or "")),
         _clean(getattr(meta, "title", None)),
         _clean(getattr(meta, "author", None)),
         metadata,
@@ -223,3 +288,20 @@ def _fallback_markdown(root: Any) -> str:
         escape_underscores=False,
     )
     return strip_boilerplate(text)
+
+
+def _visible_markdown(html: str) -> str:
+    """The page's whole visible text, for when pruning its chrome left nothing.
+
+    A page whose only text sits in what reads as chrome (a page-level
+    ``<header>``, say) still imports what dev stored; only what is never
+    visible (head, scripts, styles, templates) is removed. Runs only on that
+    rare path, so the second parse costs nothing otherwise.
+    """
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup.find_all(list(_NEVER_VISIBLE_TAGS)):
+        if not tag.decomposed:
+            tag.decompose()
+    return _fallback_markdown(soup.body or soup)
