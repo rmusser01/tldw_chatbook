@@ -2788,7 +2788,7 @@
     },
     {
       "call_count": 9,
-      "diagnostic_digest": "3b2bcd0d82a09b3bab05",
+      "diagnostic_digest": "13d06c74698cd4b32d8f",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Subscriptions/site_config_manager.py",
       "reason": "remaining Chatbook production diagnostic owner"
