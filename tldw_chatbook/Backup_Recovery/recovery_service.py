@@ -337,9 +337,14 @@ _ISSUE_MESSAGES = {
     # Review restore before anything is written, one cause per code.
     "rollback_credential_review_required": (
         "The safety copy cannot keep some credentials, and nothing has been "
-        "changed yet. Each one is listed with its cause above the plan: check each "
-        "to replace without it, then choose Review restore again; or fix its cause "
-        "and review again to keep it."
+        "changed yet. Each one is listed with its cause above the plan, and the "
+        "replacement goes ahead only once each is checked: check each to replace "
+        "without it, then choose Review restore again."
+    ),
+    "rollback_credential_review_changed": (
+        "What the safety copy cannot keep changed since you checked the list, and "
+        "nothing has been changed yet. Check what is listed above the plan now, "
+        "then choose Review restore again."
     ),
     "credential_keychain_unavailable": (
         "No secure system keychain is available here: recovery mode runs without "
@@ -350,13 +355,17 @@ _ISSUE_MESSAGES = {
     "credential_missing": (
         "Nothing is stored for it in the keychain, so there is nothing to keep."
     ),
+    # Review r1: Replace reviews in recovery mode, which opens no secure
+    # keychain and cannot unlock settings encryption, so neither cause below
+    # promises a fix the user cannot make there.
     "credential_unreadable": (
-        "The keychain did not return it; it may be locked. Unlock the keychain "
-        "and review again to keep it."
+        "It could not be read: the keychain refused it, or what is stored is not "
+        "in the expected form or no longer matches the setting that refers to "
+        "it. So the safety copy cannot keep it."
     ),
     "credential_unlock_required": (
-        "It is encrypted with your settings password, which is locked. Unlock "
-        "settings encryption and review again to keep it."
+        "It is encrypted with your settings password, which is not unlocked in "
+        "this recovery session, so the safety copy cannot read it."
     ),
     "credential_manual_recovery_required": (
         "The safety copy keeps it encrypted, but after a rollback you enter it "
@@ -1093,13 +1102,18 @@ class RecoveryService:
             require_rollback_password(rollback_password)
             with self._lock:
                 reviewed = self._credential_reviews.get(_plan_digest(plan))
-            # TASK-34100.16.1.3: an omission Review named and the user did not
-            # acknowledge is refused here, before any journal exists, instead
-            # of after it as the safety copy would.
-            if reviewed is not None and set(reviewed) - set(
-                plan.acknowledged_credential_issues
-            ):
-                raise ValueError("rollback_credential_review_required")
+            # TASK-34100.16.1.3: acknowledgements that differ from what Review
+            # found (an omission not acknowledged, or one it no longer lists)
+            # are refused here, before any journal exists, instead of after it
+            # as the safety copy's equality check would.
+            if reviewed is not None:
+                from .credential_review import acknowledgement_issue
+
+                disagreement = acknowledgement_issue(
+                    reviewed, plan.acknowledged_credential_issues
+                )
+                if disagreement is not None:
+                    raise ValueError(disagreement)
         elif plan.mode != "isolated":
             raise ValueError("invalid_restore_mode")
 

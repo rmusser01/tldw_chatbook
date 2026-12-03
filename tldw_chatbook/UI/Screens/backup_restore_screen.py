@@ -122,6 +122,9 @@ class BackupRestoreScreen(Screen):
         # Codes Review listed itself (TASK-34100.16.1.3), not after a failure.
         self._reviewed_restore_codes = ()
         self._restore_retention_accepted = False
+        # Personal Context locked cases ticked before Review's own list
+        # replaced them (TASK-34100.16.1.3 review r1).
+        self._restore_locks_accepted = ()
         self._safety_scope_seen = ()
         # TASK-40309: reviewed fetch-folder members to delete before planning.
         self._fetch_removal = ()
@@ -1687,6 +1690,7 @@ class BackupRestoreScreen(Screen):
         self._restore_review_codes_seen = ()
         self._reviewed_restore_codes = ()
         self._restore_retention_accepted = False
+        self._restore_locks_accepted = ()
         self.query_one("#backup-restore-credential-review").display = False
         for box in self.query(".backup-acknowledge-restore-credential"):
             box.value = False
@@ -2155,23 +2159,28 @@ class BackupRestoreScreen(Screen):
         area.display = True
         widgets = [
             Static(
+                # Review r1: Replace reviews in recovery mode, where none of
+                # these causes can be fixed, so the only way on is to check.
                 "Before replacing anything, the safety copy was checked: it cannot "
-                "keep these credentials, and nothing has been changed yet. Check "
-                "each one to replace without it, then choose Review restore again; "
-                "or fix its cause and review again to keep it.",
+                "keep these credentials, and nothing has been changed yet. The "
+                "replacement goes ahead only once each one is checked: check each "
+                "to replace without it, then choose Review restore again.",
                 markup=False,
             )
         ]
-        for cause in dict.fromkeys(row.cause for row in credentials.rows):
-            widgets.append(Static(cause, markup=False))
+        causes = {}
+        for row in credentials.rows:
+            causes.setdefault((row.code.split(":", 1)[0], row.cause), []).append(row)
+        for (code, cause), listed in causes.items():
+            # The cause with its code, as the screen's other refusals show one.
+            widgets.append(Static(f"{cause} ({code})", markup=False))
             widgets.extend(
                 Checkbox(
                     Text("Replace without: " + row.label),
                     name=row.code,
                     classes="backup-acknowledge-restore-credential",
                 )
-                for row in credentials.rows
-                if row.cause == cause
+                for row in listed
             )
         await area.mount(*widgets)
 
@@ -2594,6 +2603,27 @@ class BackupRestoreScreen(Screen):
             )
         elif mode == "replace" and self._restore_retention_accepted:
             acknowledged = (*acknowledged, _RETAINED_CREDENTIAL_REVIEW)
+        locked = tuple(
+            code
+            for code in self._restore_review_codes_seen
+            if code.startswith(_PERSONAL_CONTEXT_LOCKED)
+        )
+        if locked:
+            self._restore_locks_accepted = tuple(
+                code for code in acknowledged if code in locked
+            )
+        else:
+            # TASK-34100.16.1.3 review r1: Review's credential list replaces
+            # the locked cases' boxes; their ticks carry on, as an accepted
+            # retention does, so the two lists cannot undo each other.
+            acknowledged = (
+                *acknowledged,
+                *(
+                    code
+                    for code in self._restore_locks_accepted
+                    if code not in acknowledged
+                ),
+            )
         self._invalidate()
         self._preview_restore(
             self.app,
@@ -2677,10 +2707,19 @@ class BackupRestoreScreen(Screen):
                     inspection, plan, **choices
                 )
                 availability = self.service.replacement_capability(plan)
-                if availability[0] and set(credentials.codes) - set(
-                    plan.acknowledged_credential_issues
-                ):
-                    availability = (False, "rollback_credential_review_required")
+                if availability[0] and credentials.unavailable is None:
+                    # The safety copy's own rule: acknowledgements must equal
+                    # what Review found, so ticks left from a Review whose
+                    # list changed hold Start too (review r1).
+                    from tldw_chatbook.Backup_Recovery.credential_review import (
+                        acknowledgement_issue,
+                    )
+
+                    disagreement = acknowledgement_issue(
+                        credentials.codes, plan.acknowledged_credential_issues
+                    )
+                    if disagreement is not None:
+                        availability = (False, disagreement)
         except FetchRemovalRequired as error:
             self._deliver(app, self._fetch_removal_ready, revision, error.members)
         except (OSError, ValueError, RuntimeError) as error:
