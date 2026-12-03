@@ -4466,3 +4466,16 @@ Tests/UI/test_first_run_model_skip_summary.py::test_a_skip_never_ticks_a_key_not
 Tests/UI/test_first_run_model_skip_summary.py::test_a_key_removed_after_the_skip_is_not_ticked_as_saved
 Tests/UI/test_first_run_model_skip_keeps_key.py::test_a_refused_skip_never_repeats_an_earlier_attempts_reason
 Tests/UI/test_first_run_model_skip_keeps_key.py::test_the_skip_confirm_says_where_the_key_it_saves_came_from
+# 2026-12-03, TASK-34100.7 code review item 6: the credential-only persistence
+# pins (the r1-03 write-guard fence, the validator refusing a model key with no
+# chat_defaults) moved here unchanged from Tests/Chat, which no PR lane ran.
+# One node per test function; the whole file runs in ~8 s.
+Tests/UI/test_provider_setup_credential_only.py::test_a_credential_only_mutation_writes_the_connection_and_never_the_default
+Tests/UI/test_provider_setup_credential_only.py::test_a_keyless_local_server_saves_its_endpoint_only
+Tests/UI/test_provider_setup_credential_only.py::test_a_credential_only_save_refuses_a_model
+Tests/UI/test_provider_setup_credential_only.py::test_a_mutation_without_chat_defaults_may_not_write_a_model
+Tests/UI/test_provider_setup_credential_only.py::test_a_claude_sign_in_with_no_endpoint_has_nothing_to_save
+Tests/UI/test_provider_setup_credential_only.py::test_a_credential_only_save_checks_its_bound_precondition
+Tests/UI/test_provider_setup_credential_only.py::test_a_fenced_credential_only_save_is_refused
+Tests/UI/test_provider_setup_credential_only.py::test_a_precondition_binds_only_to_a_credential_only_mutation
+Tests/UI/test_provider_setup_credential_only.py::test_the_projected_precondition_is_the_config_the_write_produces

@@ -1600,6 +1600,10 @@ MINIMUM_FILES = 3148
 # Model skip, Summary and re-pick tests moved from Tests/Wizards so they gate the
 # PR. Counted on dev 267318a175. The floor is the measured entry count.
 MINIMUM_FILES = 3172
+# 2026-12-03, TASK-34100.7 code review (g01): +13 node ids at the tail. Four are
+# the fixes' new mounted pins (items 1-4); nine are the credential-only
+# persistence tests moved from Tests/Chat (item 6), which no PR lane ran. The
+MINIMUM_FILES = 3185
 
 
 def read_census(path: Path) -> list[str]:
