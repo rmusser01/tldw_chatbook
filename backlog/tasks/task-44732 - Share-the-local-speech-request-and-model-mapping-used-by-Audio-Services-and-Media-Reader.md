@@ -1,0 +1,52 @@
+---
+id: TASK-44732
+title: >-
+  Share the local speech request and model mapping used by Audio Services and
+  Media Reader
+status: To Do
+assignee: []
+created_date: '2026-12-03 01:48'
+labels:
+  - code-audit
+dependencies: []
+references:
+  - 'tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py:184'
+  - 'tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py:254'
+  - 'tldw_chatbook/Media/local_media_reading_service.py:3261'
+  - 'tldw_chatbook/Media/local_media_reading_service.py:5393'
+  - Tests/Audio_Services/test_local_audio_services_service.py
+  - 'Tests/Media/test_media_reading_scope_service.py:5497'
+documentation:
+  - Docs/Development/codebase-audit.md
+priority: low
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Remote dev cc4b278db5f5 · audit speech-reuse (P3).
+
+The two active owners implement identical synthesis, provider routing, internal model IDs and content types. The four function bodies match after source locations/docstrings are removed. A new provider or MIME rule requires coordinated edits; tests injecting a generator bypass this shared decision.
+
+Put the byte-producing adapter and pure mappings under one lazy TTS owner. Both callers should still own their admission, history and response envelopes.
+
+Related work and boundaries
+
+TASK-44669 concerns RIFF headers. ADR-023/304 distinguish TTS routing and settings owners.
+
+Evidence locations
+
+- tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py:184
+- tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py:254
+- tldw_chatbook/Media/local_media_reading_service.py:3261
+- tldw_chatbook/Media/local_media_reading_service.py:5393
+- Tests/Audio_Services/test_local_audio_services_service.py
+- Tests/Media/test_media_reading_scope_service.py:5497
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Both public callers route the same model/voice/speed/format to the same internal provider and return the same joined bytes for multiple chunks, with errors propagated.
+- [ ] #2 Pin default and explicit speeds, supported and fallback MIME mappings, and the optional-import boundary.
+- [ ] #3 Audio history side effects and Media Reader filenames/metadata stay covered independently, including custom generator injection.
+<!-- AC:END -->

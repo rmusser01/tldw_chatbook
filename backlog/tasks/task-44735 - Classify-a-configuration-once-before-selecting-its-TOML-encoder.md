@@ -1,0 +1,51 @@
+---
+id: TASK-44735
+title: Classify a configuration once before selecting its TOML encoder
+status: To Do
+assignee: []
+created_date: '2026-12-03 01:50'
+labels:
+  - code-audit
+dependencies: []
+references:
+  - 'tldw_chatbook/config.py:111'
+  - 'tldw_chatbook/config.py:151'
+  - 'tldw_chatbook/config.py:5141'
+  - 'tldw_chatbook/Utils/toml_serialization.py:21'
+  - 'tldw_chatbook/Utils/toml_serialization.py:68'
+  - Tests/Config/test_toml_codec_import_lifetime.py
+  - Tests/Utils/test_toml_serialization.py
+documentation:
+  - Docs/Development/codebase-audit.md
+priority: low
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Remote dev cc4b278db5f5 · audit config-detect (P3).
+
+The ordinary config writer and the optional TOML codec contain identical nested-container predicates. For a document containing a literal backslash-x, config.dumps_cli_config runs both over the same mapping. At 32 and 512 ordinary sibling strings the real dispatch ran two detectors for the special case and one otherwise. Worst-case detector work is two linear walks of N inspected values, versus one; encoding itself is also linear in output bytes.
+
+Share the predicate/decision and let the special encoder accept an already-classified input. Preserve the tested lazy-import boundary, public helper behavior, exact-type handling and original encoder errors.
+
+Related work and boundaries
+
+The import-lifetime test intentionally keeps the special encoder off the ordinary path. TASK-38613 concerns comment round-tripping.
+
+Evidence locations
+
+- tldw_chatbook/config.py:111
+- tldw_chatbook/config.py:151
+- tldw_chatbook/config.py:5141
+- tldw_chatbook/Utils/toml_serialization.py:21
+- tldw_chatbook/Utils/toml_serialization.py:68
+- Tests/Config/test_toml_codec_import_lifetime.py
+- Tests/Utils/test_toml_serialization.py
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Both public encoders round-trip ordinary and literal-backslash-x inputs with the same bytes/errors, including unsupported values, custom mappings and path strings.
+- [ ] #2 The ordinary config read/save still avoids importing the optional encoder; the special route visits at most one classification walk per serialization, measured at two document sizes.
+<!-- AC:END -->

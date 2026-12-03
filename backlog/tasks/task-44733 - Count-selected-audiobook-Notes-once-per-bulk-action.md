@@ -1,0 +1,45 @@
+---
+id: TASK-44733
+title: Count selected audiobook Notes once per bulk action
+status: To Do
+assignee: []
+created_date: '2026-12-03 01:49'
+labels:
+  - code-audit
+dependencies: []
+references:
+  - 'tldw_chatbook/Widgets/Note_Widgets/note_selection_dialog.py:215'
+  - 'tldw_chatbook/Widgets/Note_Widgets/note_selection_dialog.py:248'
+  - 'tldw_chatbook/UI/STTS_Window.py:675'
+  - 'Tests/UI/test_bulk_selection_tooltips.py:27'
+documentation:
+  - Docs/Development/codebase-audit.md
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Remote dev cc4b278db5f5 · audit notes-bulk (P2).
+
+Select All and Clear All set N checkbox values and each Changed event rescans all N rows. Counting widget lookups on a mounted picker measured 120 at N=10, 1,680 at 40, and 10,200 at 100 for each action with all values changing. That is N²+2N per gesture; the current picker admits 100.
+
+Coalesce the bulk recount or track selection incrementally so changing and counting N visible rows takes O(N). Preserve filtering, individual toggles and a truthful button state.
+
+Related work and boundaries
+
+TASK-34000.112 covers a different Library link picker. The tooltip test stubs loading.
+
+Evidence locations
+
+- tldw_chatbook/Widgets/Note_Widgets/note_selection_dialog.py:215
+- tldw_chatbook/Widgets/Note_Widgets/note_selection_dialog.py:248
+- tldw_chatbook/UI/STTS_Window.py:675
+- Tests/UI/test_bulk_selection_tooltips.py:27
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Select All and Clear All produce the correct selected IDs, counter and enabled state after all queued events settle, including filtered and partially selected lists.
+- [ ] #2 Instrument mounted pickers at 10, 40 and 100 rows. Each bulk gesture does at most a fixed linear budget of checkbox visits; one manual toggle still updates the counter.
+<!-- AC:END -->

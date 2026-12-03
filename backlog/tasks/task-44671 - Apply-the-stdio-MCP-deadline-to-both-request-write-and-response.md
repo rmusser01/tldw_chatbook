@@ -1,0 +1,44 @@
+---
+id: TASK-44671
+title: Apply the stdio MCP deadline to both request write and response
+status: To Do
+assignee: []
+created_date: '2026-12-02 23:01'
+labels:
+  - code-audit
+  - mcp
+dependencies: []
+references:
+  - 'tldw_chatbook/MCP/client.py:669-687'
+  - 'tldw_chatbook/MCP/client.py:998-1021'
+  - 'tldw_chatbook/MCP/unified_control_plane_service.py:2814'
+  - 'tldw_chatbook/MCP/connection_ownership.py:511-525'
+documentation:
+  - Docs/Development/codebase-audit.md
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Codebase audit AUD-17 (P2) on dev f6f6e6c5a4.
+
+The connection begins its per-request timeout after awaiting the write lock and writer drain. A call with a 20 ms deadline remained pending after 100 ms when a fake writer withheld drain and later succeeded when drain was released. Some higher-level calls have their own deadlines, while the direct request and shielded transport paths retain this gap.
+
+Source evidence
+
+- tldw_chatbook/MCP/client.py:669-687,998-1021
+- tldw_chatbook/MCP/unified_control_plane_service.py:2814
+- tldw_chatbook/MCP/connection_ownership.py:511-525
+
+Existing work checked
+
+TASK-38582 covers response deadlines and TASK-38611 covers settlement. Searched write/drain timeout coverage.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 One request deadline bounds both the outgoing write and response phases including a blocked write lock or drain.
+- [ ] #2 Recovery handles a definitely unsent request and an uncertain partial or completed send according to the transport's existing ownership rules.
+- [ ] #3 Deterministic direct transport tests cover stalled write phases and a healthy response.
+<!-- AC:END -->

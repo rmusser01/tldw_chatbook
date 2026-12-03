@@ -1,0 +1,46 @@
+---
+id: TASK-44667
+title: Persist the latest pane preference when rapid toggles overlap
+status: To Do
+assignee: []
+created_date: '2026-12-02 23:01'
+labels:
+  - code-audit
+  - tui
+dependencies: []
+references:
+  - 'tldw_chatbook/UI/Library_Modules/library_artifacts_controller.py:338-365'
+  - 'tldw_chatbook/UI/Screens/home_screen.py:986-1024'
+  - 'tldw_chatbook/UI/Screens/library_screen.py:21159-21180'
+  - 'tldw_chatbook/UI/Screens/library_screen.py:21208-21214'
+  - 'tldw_chatbook/config.py:6927-6948'
+documentation:
+  - Docs/Development/codebase-audit.md
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Codebase audit AUD-13 (P2) on dev f6f6e6c5a4.
+
+Independent preference workers can write stale whole-subsection snapshots. An Artifacts probe gated the first close save, completed the later open save, then released the close. The mounted pane remained open while its saved value became closed. Home and Library use the same writer pattern. The bool-returning save API also reports failure without raising.
+
+Source evidence
+
+- tldw_chatbook/UI/Library_Modules/library_artifacts_controller.py:338-365
+- tldw_chatbook/UI/Screens/home_screen.py:986-1024
+- tldw_chatbook/UI/Screens/library_screen.py:21159-21180,21208-21214
+- tldw_chatbook/config.py:6927-6948
+
+Existing work checked
+
+Searched pane preference races and rail persistence order. Watchlists already coordinates writes in watchlists_collections_screen.py:3661-3752.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Rapid inverse toggles leave the latest choice persisted across remount for Artifacts, Home and Library.
+- [ ] #2 A shared writer or equivalent consistent ordering keeps unrelated preference values and flushes at the appropriate lifecycle boundary.
+- [ ] #3 Tests force out-of-order completions and exercise false-return failure handling.
+<!-- AC:END -->

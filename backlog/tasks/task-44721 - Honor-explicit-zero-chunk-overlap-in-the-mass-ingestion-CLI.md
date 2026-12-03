@@ -1,0 +1,43 @@
+---
+id: TASK-44721
+title: Honor explicit zero chunk overlap in the mass-ingestion CLI
+status: To Do
+assignee: []
+created_date: '2026-12-03 01:42'
+labels:
+  - code-audit
+dependencies: []
+references:
+  - 'Helper_Scripts/Mass-Ingestion/mass_ingest.py:308'
+  - 'tldw_chatbook/Local_Ingestion/local_file_ingestion.py:1793'
+  - Tests/Local_Ingestion/test_local_file_ingestion.py
+documentation:
+  - Docs/Development/codebase-audit.md
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Remote dev cc4b278db5f5 · audit mass-zero (P2).
+
+The CLI tests the truthiness of args.chunk_overlap. A real invocation with --chunk-method words --chunk-size 200 --chunk-overlap 0 on 640 words returned success with seven overlapping chunks. The service defaulted back to 100 when the CLI omitted zero; four disjoint chunks were requested.
+
+Distinguish an omitted overlap from integer zero at the CLI boundary and keep range validation separate.
+
+Related work and boundaries
+
+The chunking engine is vendored. The value is already lost upstream of its adapter.
+
+Evidence locations
+
+- Helper_Scripts/Mass-Ingestion/mass_ingest.py:308
+- tldw_chatbook/Local_Ingestion/local_file_ingestion.py:1793
+- Tests/Local_Ingestion/test_local_file_ingestion.py
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Explicit zero produces four disjoint chunks for the 640-word fixture and every original word occurs once across the chunks.
+- [ ] #2 Omitted overlap retains the configured default. Positive overlap and invalid CLI values follow the documented behavior.
+<!-- AC:END -->

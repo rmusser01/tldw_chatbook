@@ -1,0 +1,52 @@
+---
+id: TASK-44719
+title: >-
+  Preserve both local speech history writes when two app instances use one
+  profile
+status: To Do
+assignee: []
+created_date: '2026-12-03 01:40'
+labels:
+  - code-audit
+dependencies: []
+references:
+  - 'tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py:71'
+  - 'tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py:147'
+  - 'tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py:169'
+  - 'tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py:363'
+  - 'tldw_chatbook/app_service_wiring.py:3201'
+  - 'Tests/Audio_Services/test_local_audio_services_service.py:11'
+documentation:
+  - Docs/Development/codebase-audit.md
+priority: high
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Remote dev cc4b278db5f5 · audit audio-history (P1).
+
+Two independently constructed app-scoped local audio services loaded one history JSON. Two successful sequential create_audio_speech calls returned the same ID (1). Reopening retained only the second text/audio. Atomic replacement protects a single write but each owner publishes its stale snapshot.
+
+Allocate IDs and apply history changes against current durable state as one interprocess-safe operation. Preserve the existing history format or migrate it explicitly.
+
+Related work and boundaries
+
+Speech Lab PR #3909 concerns voice profiles. The current reload test exercises one writer.
+
+Evidence locations
+
+- tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py:71
+- tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py:147
+- tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py:169
+- tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py:363
+- tldw_chatbook/app_service_wiring.py:3201
+- Tests/Audio_Services/test_local_audio_services_service.py:11
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Two independent owners of the same profile return distinct IDs and both successful audio records survive reopening, including payload and text.
+- [ ] #2 A favorite/delete interleaved with another owner's create preserves the independent mutation and unrelated entries.
+- [ ] #3 An interrupted write leaves readable previous history. A legacy single-owner history remains readable.
+<!-- AC:END -->

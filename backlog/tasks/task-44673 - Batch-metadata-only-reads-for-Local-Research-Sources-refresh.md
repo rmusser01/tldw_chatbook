@@ -1,0 +1,47 @@
+---
+id: TASK-44673
+title: Batch metadata-only reads for Local Research Sources refresh
+status: To Do
+assignee: []
+created_date: '2026-12-02 23:01'
+labels:
+  - code-audit
+  - performance
+dependencies: []
+references:
+  - 'tldw_chatbook/UI/Screens/research_workspace_screen.py:1154-1162'
+  - 'tldw_chatbook/Research_Workspace/local_adapter.py:868-875'
+  - 'tldw_chatbook/Research_Workspace/local_adapter.py:1108-1142'
+  - 'tldw_chatbook/Media/media_reading_scope_service.py:952-966'
+  - 'tldw_chatbook/Media/local_media_reading_service.py:223-235'
+  - 'tldw_chatbook/Media/local_media_reading_service.py:659-672'
+documentation:
+  - Docs/Development/codebase-audit.md
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Codebase audit AUD-19 (P2) on dev f6f6e6c5a4.
+
+A normal Sources refresh reads full Media detail for the page and then reads the same detail again for readiness. Each detail also makes progress and Read Later lookups. With 25 SQLite Media rows of roughly 128 KiB each, one refresh performed 50 detail calls, loaded 6,553,550 UTF-8 body bytes and made 50 calls to each enrichment. Neither returned projection uses the bodies.
+
+Source evidence
+
+- tldw_chatbook/UI/Screens/research_workspace_screen.py:1154-1162
+- tldw_chatbook/Research_Workspace/local_adapter.py:868-875,1108-1142
+- tldw_chatbook/Media/media_reading_scope_service.py:952-966
+- tldw_chatbook/Media/local_media_reading_service.py:223-235,659-672
+
+Existing work checked
+
+Searched Research Sources metadata, batching, full-body reads and N+1 work. ADR-322 allows canonical owner reads.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 One refresh uses a source-owned metadata projection with a bounded query count and no full-body, reading-progress or Read Later reads for rows that are only being listed.
+- [ ] #2 Readiness and selection remain accurate and explicit Preview still loads the body.
+- [ ] #3 Real database integration tests with 25 and 100 large records assert query and body-read budgets.
+<!-- AC:END -->

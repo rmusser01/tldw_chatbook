@@ -1,0 +1,49 @@
+---
+id: TASK-44713
+title: Commit Research source selection against current workspace memberships
+status: To Do
+assignee: []
+created_date: '2026-12-03 01:37'
+labels:
+  - code-audit
+dependencies: []
+references:
+  - 'tldw_chatbook/Research_Workspace/local_adapter.py:1159'
+  - 'tldw_chatbook/Research_Workspace/local_adapter.py:1174'
+  - 'tldw_chatbook/Workspaces/registry_service.py:1534'
+  - 'tldw_chatbook/Workspaces/registry_service.py:3693'
+  - 'tldw_chatbook/UI/Screens/research_workspace_screen.py:1280'
+  - Tests/Research_Workspace/test_source_adapters.py
+documentation:
+  - Docs/Development/codebase-audit.md
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Remote dev cc4b278db5f5 · audit scope-race (P2).
+
+Research Select and Remove run under different worker groups. Pausing selection of sources 1 and 2 just before its write, then removing 2, let both calls succeed. Real SQLite contained membership 1 alone and the shared RAG scope still contained 1 and 2.
+
+Let the registry validate membership and commit the selected scope atomically, or reject a stale revision and refresh the selection.
+
+Related work and boundaries
+
+TASK-21508 introduced selection. PR #3771 leaves these two operations separate.
+
+Evidence locations
+
+- tldw_chatbook/Research_Workspace/local_adapter.py:1159
+- tldw_chatbook/Research_Workspace/local_adapter.py:1174
+- tldw_chatbook/Workspaces/registry_service.py:1534
+- tldw_chatbook/Workspaces/registry_service.py:3693
+- tldw_chatbook/UI/Screens/research_workspace_screen.py:1280
+- Tests/Research_Workspace/test_source_adapters.py
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 After both orderings of a concurrent remove/select finish, every explicit local source ID in persisted scope remains a member.
+- [ ] #2 A deterministic two-owner SQLite test verifies the result returned to the caller and the persisted scope, including a valid selection that commits unchanged.
+<!-- AC:END -->
