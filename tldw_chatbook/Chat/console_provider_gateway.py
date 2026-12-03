@@ -783,6 +783,11 @@ class ConsoleProviderStreamSignals:
     provider_dispatch_callback: Callable[[], None] | None = field(
         default=None, repr=False, kw_only=True
     )
+    # The agent bridge's primary calls pass it to the gateway until one runs
+    # it: a Retry response's move to dispatch_started (TASK-33621.209).
+    before_provider_dispatch: Callable[[], Awaitable[None]] | None = field(
+        default=None, repr=False, kw_only=True
+    )
     # Usage for the provider call currently in flight. Key-merged, because a
     # single Anthropic call splits its usage across two SSE chunks
     # (message_start carries the input/cache buckets, message_delta the

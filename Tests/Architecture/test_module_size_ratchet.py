@@ -81,7 +81,9 @@ _BUDGETS: dict[str, int] = {
     # rather than squeeze unrelated code): 1156 -> 1165 (+9), run start's
     # ordinary-turn check before it imports the review composition.
     # 2026-11-14: re-measured after rebasing onto dev 14e13291aa (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 1165 -> 1164.
-    "tldw_chatbook/Chat/console_agent_reply.py": 1164,
+    # 2026-12-01, TASK-33621.209 (owner decision 14; growth only): 1164 ->
+    # 1167 (+3), exact. A Retry response's dispatch write goes to the bridge.
+    "tldw_chatbook/Chat/console_agent_reply.py": 1167,
     "tldw_chatbook/Chat/console_settings_persistence.py": 788,
     "tldw_chatbook/Chat/console_memory_banner.py": 207,
     "tldw_chatbook/Chat/console_trace_maintenance_runtime.py": 185,
@@ -423,7 +425,18 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-01, TASK-33621.213 review round 1 (same rule, growth only):
     # 29003 -> 29012 (+9), exact measurement. The held mark is cleared when
     # its press ends.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29012,
+    # 2026-12-01, TASK-33621.209 (owner decision 14, ADR-079 amendment
+    # 2026-11-30; growth only): 29012 -> 29031 (+19), exact measurement. A
+    # Retry response rotates its attempt at the press; its move to
+    # dispatch_started, then its Library record, run as its request goes
+    # out; the Retry CAS check knows both writes.
+    # 2026-12-03, TASK-33621.209 review round 1 (growth only): 29031 -> 29041
+    # (+10), exact measurement. The Retry lines are hand-formatted to the
+    # formatter's shape (review B-m2).
+    # 2026-12-03, TASK-33621.209 review round 2 (growth only): 29041 -> 29046
+    # (+5), exact measurement. Every exit of a Retry response's press marks its
+    # start gate refused, so a late agent worker cannot send.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29046,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -486,7 +499,14 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-30, TASK-33621.83 (owner rule 2026-10-04): +2. A session's
     # process-local library_outcome_revision, which a Retry that replaced a
     # turn's Library record moves so the outcome lines read it again.
-    "tldw_chatbook/Chat/console_chat_store.py": 22280,
+    # 2026-12-01, TASK-33621.209 (owner decision 14; growth only): 22,280 ->
+    # 22,290 (+10), exact. The Retry transition takes the press's accepted
+    # rotation, also for a temporary chat's in-memory owner.
+    # 2026-12-03, TASK-33621.209 review round 1 (growth only): 22,290 ->
+    # 22,309 (+19), exact. A Retry response's start keeps its own press's
+    # attempt, and a temporary chat's owner takes the repository's rotation
+    # guards (review A-I1, A-m2).
+    "tldw_chatbook/Chat/console_chat_store.py": 22309,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1483,7 +1503,10 @@ _BUDGETS: dict[str, int] = {
     # 8,432 -> 8,445 (+13), exact measurement. A background run's card names
     # the sent tool the provider refused (the kept name reaches the copy).
     # 2026-11-29: re-measured after rebasing onto dev 67b6e77e57 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8440 -> 8453.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8453,
+    # 2026-12-01, TASK-33621.209 (owner decision 14; growth only): 8,453 ->
+    # 8,458 (+5), exact. The run signals carry a Retry response's dispatch
+    # write to the agent bridge.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8458,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,

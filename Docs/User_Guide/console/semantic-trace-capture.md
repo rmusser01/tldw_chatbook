@@ -383,8 +383,12 @@ transcript:
 - A Retry that the trace cannot record is not sent: "Not sent: trace capture
   could not start. Choose Capture off for the next send, or turn Capture off
   for this chat." The failed reply keeps its text and its Retry, and a
-  recovery card stays (a **Retry response** card may come back as **Retry
-  anyway**, although nothing was sent). That holds for a failed reply with
+  recovery card stays as it was (a **Retry response** that rebuilds its
+  request, after you reopen the chat or restart, still offers **Retry
+  response**; one that sends the request Chatbook still holds, in an agent
+  chat, shows no card yet: see [Recovering an interrupted
+  response](chat-basics.md#recovering-an-interrupted-response)). That holds for
+  a failed reply with
   later messages after it (yours, or an answered reply, such as a Continue of
   it or a generated image) or with no message of yours before it, in a chat
   with a pinned response prefill (a **Retry response** that still holds its
