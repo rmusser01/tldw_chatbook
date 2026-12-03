@@ -44,7 +44,10 @@ from Tests.UI.test_library_prompts_canvas import (
 )
 from tldw_chatbook import config
 from tldw_chatbook.Library.library_content_evidence import LibraryEvidenceStatus
-from tldw_chatbook.Library.library_shell_state import build_library_shell_state
+from tldw_chatbook.Library.library_shell_state import (
+    LIBRARY_ROW_BROWSE_PROMPTS,
+    build_library_shell_state,
+)
 from tldw_chatbook.UI.Library_Modules import library_navigation_controller
 from tldw_chatbook.UI.Library_Modules.library_collections_controller import (
     LibraryCollectionsController,
@@ -612,6 +615,23 @@ def _declares(row: str, widget_id: str | None) -> bool:
     )
 
 
+def _prompt_browse_settled(screen) -> bool:
+    """Wait for the selected Prompt page and its own recompose callback."""
+    result = screen._library_prompt_browse_controller.result
+    canvases = list(screen.query("#library-prompts-canvas"))
+    if result.status != "ready" or len(canvases) != 1:
+        return False
+    canvas = canvases[0]
+    return (
+        canvas.is_mounted
+        and canvas.display
+        and canvas.mode == "list"
+        and canvas.browse_result == result
+        and not canvas._recompose_required
+        and not canvas.has_pending_recompose_callback
+    )
+
+
 async def _walk_routes(tmp_path, monkeypatch, group: int) -> list[str]:
     """Resume over nothing focused on every row of one group; report misses.
 
@@ -661,6 +681,13 @@ async def _walk_routes(tmp_path, monkeypatch, group: int) -> list[str]:
                 await _until(
                     pilot, lambda row=row: screen._library_selected_row_id == row, row
                 )
+                if row == LIBRARY_ROW_BROWSE_PROMPTS:
+                    await _until(
+                        pilot,
+                        lambda: _prompt_browse_settled(screen),
+                        "the current Prompts page and its focus restore to settle",
+                    )
+                # Let its queued native focus write run before clearing focus.
                 await pilot.pause()
                 screen._disarm_library_list_entry_focus()
                 await _clear_focus(screen, pilot)
