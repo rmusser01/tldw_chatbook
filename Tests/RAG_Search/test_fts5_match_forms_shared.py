@@ -35,6 +35,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.bootstrap_profile
+
 from tldw_chatbook.DB.Prompts_DB import PromptsDatabase
 from tldw_chatbook.Library.library_fts_query import (
     build_fts_match_query,

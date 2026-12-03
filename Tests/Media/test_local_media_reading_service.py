@@ -9,6 +9,8 @@ import threading
 import zipfile
 
 import pytest
+
+pytestmark = pytest.mark.bootstrap_profile
 from loguru import logger
 
 from tldw_chatbook.DB.Client_Media_DB_v2 import DatabaseError as MediaDatabaseError

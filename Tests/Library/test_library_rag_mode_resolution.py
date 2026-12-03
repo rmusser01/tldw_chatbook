@@ -24,6 +24,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.bootstrap_profile
+
 from tldw_chatbook.Chat.rag_scope import (
     EffectiveScope,
     SOURCE_TYPE_MEDIA,

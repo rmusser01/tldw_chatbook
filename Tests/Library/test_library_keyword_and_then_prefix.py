@@ -57,6 +57,8 @@ from typing import Callable
 
 import pytest
 
+pytestmark = pytest.mark.bootstrap_profile
+
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.DB.Prompts_DB import PromptsDatabase

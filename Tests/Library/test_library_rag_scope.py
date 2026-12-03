@@ -30,6 +30,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.bootstrap_profile
+
 import tldw_chatbook
 from tldw_chatbook.Chat.rag_scope import (
     EffectiveScope,
@@ -58,7 +60,7 @@ from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
 from tldw_chatbook.RAG_Search.pipeline_functions_simple import SCOPE_DIAGNOSTICS_KEY
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
-from Tests.UI.app_factory import _build_test_app
+from Tests.UI.app_factory import _build_test_app, attach_chachanotes_db
 
 _SCOPED_CONTENT = "The quarterly roadmap review covered migration timelines."
 
@@ -774,8 +776,9 @@ async def test_console_scope_resolution_scopes_request_for_scoped_conversation(
     # connections are thread-local -- only the thread that created the `:memory:`
     # DB sees its schema (the same trap `_search_conversations` documents).
     app = _build_test_app()
-    db = CharactersRAGDB(tmp_path / "console_scope.db", client_id="console-scope-test")
-    app.chachanotes_db = db
+    db = attach_chachanotes_db(
+        app, db_path=tmp_path / "console_scope.db", client_id="console-scope-test"
+    )
     note_id = db.add_note(title="Runbook", content="Rotate credentials")
     conv_id = db.add_conversation({"title": "Scoped console convo"})
     write_conversation_scope(
@@ -811,10 +814,11 @@ async def test_console_scope_resolution_scopes_request_for_scoped_conversation(
 @pytest.mark.asyncio
 async def test_console_scope_resolution_short_circuits_on_empty_scope(tmp_path):
     app = _build_test_app()
-    db = CharactersRAGDB(
-        tmp_path / "console_scope_empty.db", client_id="console-scope-empty-test"
+    db = attach_chachanotes_db(
+        app,
+        db_path=tmp_path / "console_scope_empty.db",
+        client_id="console-scope-empty-test",
     )
-    app.chachanotes_db = db
     conv_id = db.add_conversation({"title": "Scoped to deleted note"})
     write_conversation_scope(
         db,
