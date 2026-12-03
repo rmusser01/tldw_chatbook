@@ -1126,9 +1126,22 @@ def parse_local_file_for_ingest(
     # an empty dict is not ``None``.)
     perform_chunking = chunk_options is not None
 
+    # TASK-34000.33 (L-20): what the user typed, or None. The document's own
+    # title (PDF metadata, <title>, front matter / first H1) is read from the
+    # processor's result by the normaliser below; the file name is only the
+    # last resort. Image, audio and video processors still receive ``title``
+    # (the user's, or the stem) as before.
+    from .document_titles import (
+        MARKDOWN_SUFFIXES,
+        entered,
+        markdown_title_author,
+        resolve_title_and_author,
+    )
+
+    user_title = entered(options.get("title"))
+    user_author = entered(options.get("author"))
     # Set default values
-    if title is None:
-        title = raw_source if is_url else file_path.stem
+    title = user_title or (raw_source if is_url else file_path.stem)
     if keywords is None:
         keywords = []
     if chunk_options is None:
@@ -1263,8 +1276,8 @@ def parse_local_file_for_ingest(
                 ocr_language=options.get("ocr_language") or "en",
                 ocr_backend=options.get("ocr_backend") or "auto",
                 extract_images=options.get("extract_images", False),
-                title_override=title,
-                author_override=author,
+                title_override=user_title,
+                author_override=user_author,
                 keywords=keywords,
                 # (task-3301) The real toggle, not a hardcoded True.
                 perform_chunking=perform_chunking,
@@ -1285,8 +1298,8 @@ def parse_local_file_for_ingest(
             )
             result = _ensure_process_document()(
                 file_path=str(file_path),
-                title_override=title,
-                author_override=author,
+                title_override=user_title,
+                author_override=user_author,
                 keywords=keywords,
                 custom_prompt=custom_prompt,
                 system_prompt=system_prompt,
@@ -1312,8 +1325,8 @@ def parse_local_file_for_ingest(
                 method=options.get("extraction_method"),
                 split_chapters=options.get("split_chapters", True),
                 include_toc=options.get("include_toc", True),
-                title_override=title,
-                author_override=author,
+                title_override=user_title,
+                author_override=user_author,
                 keywords=keywords,
                 custom_prompt=custom_prompt,
                 system_prompt=system_prompt,
@@ -1670,11 +1683,17 @@ def parse_local_file_for_ingest(
                 read_ingest_file_bytes(file_path), encoding
             )
 
+            # TASK-34000.33 (L-20): a Markdown file's own title (front matter,
+            # else its first H1) and front-matter author; None for plain text.
+            md_title = md_author = None
+            if file_path.suffix.lower() in MARKDOWN_SUFFIXES:
+                md_title, md_author = markdown_title_author(content)
+
             # Simple result structure for plaintext
             result = {
                 "content": content,
-                "title": title,
-                "author": author or "Unknown",
+                "title": md_title,
+                "author": md_author,
                 "keywords": keywords,
                 "chunks": [],
                 "analysis": "",
@@ -1703,8 +1722,8 @@ def parse_local_file_for_ingest(
 
             result = {
                 "content": article.content,
-                "title": title or file_path.stem,
-                "author": author or "Unknown",
+                "title": article.title,
+                "author": article.author,
                 "keywords": keywords,
                 "chunks": [],  # produced by the shared text-type tail below
                 "analysis": "",
@@ -1741,8 +1760,17 @@ def parse_local_file_for_ingest(
 
         # Extract content and metadata
         content = result.get("content", "")
-        extracted_title = result.get("title", title)
-        extracted_author = result.get("author", author or "Unknown")
+        # TASK-34000.33 (L-20): a user-entered Title/Author always wins; then
+        # the document's own (the result's top level, then ``metadata`` --
+        # where process_pdf and process_ebook put them); the file stem (or
+        # the URL) and "Unknown" last.
+        extracted_title, extracted_author = resolve_title_and_author(
+            result,
+            user_title=user_title,
+            user_author=user_author,
+            fallback_title=raw_source if is_url else file_path.stem,
+            reject_titles=() if is_url else (file_path.name,),
+        )
         extracted_keywords = result.get("keywords", [])
         chunks = result.get("chunks", [])
         analysis = result.get("analysis", "")
@@ -2269,7 +2297,7 @@ def ingest_local_file(
     Args:
         file_path: Path to the file to ingest
         media_db: MediaDatabase instance to store the content
-        title: Optional title override (defaults to filename)
+        title: Optional title override (defaults to the document's own title -- PDF metadata, <title>, Markdown front matter or first heading -- then the file name)
         author: Optional author name
         keywords: Optional list of keywords
         custom_prompt: Optional custom prompt for analysis
