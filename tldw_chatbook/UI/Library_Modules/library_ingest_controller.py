@@ -473,6 +473,7 @@ from ...Library.library_ingest_state import (
     LibraryIngestFormState,
     build_ingest_forecast,
     folder_import_count,
+    folder_verdict_unchanged,
     format_ingest_progress_line,
     group_ingest_queue_rows,
     ingest_enter_hint,
@@ -1003,6 +1004,7 @@ class LibraryIngestController:
             start_enabled=state.start_enabled,
             source_is_folder=bool(getattr(form.preflight, "source_is_folder", False)),
             import_count=folder_import_count(state.forecast, form.preflight),
+            import_capped=bool(getattr(form.preflight, "truncated", False)),
         )
         if getattr(self, "_library_ingest_start_consent", None) is not None:
             shortcuts[1] = ("esc", "cancel")
@@ -2179,6 +2181,10 @@ class LibraryIngestController:
         """
         if generation != self._library_ingest_preflight_generation:
             return
+        form = self._library_ingest_form
+        # TASK-34000.33 fix round 1 (I1): the verdict this result replaces when
+        # it was for the same text -- the folder count a press was made on.
+        seen = form.preflight if form.preflight_path == path.strip() else None
         self._library_ingest_form.preflight = result
         self._library_ingest_form.preflight_checking = False
         self._library_ingest_form.preflight_path = path.strip()
@@ -2199,9 +2205,14 @@ class LibraryIngestController:
             return
         fire = armed == generation and self._library_ingest_submit_may_fire()
         # Owner ruling 2026-12-03 (TASK-34000.33, folders two-step): a folder
-        # is never imported by the press -- Enter or Start -- that checked it;
-        # that press shows the file count and the next one imports.
-        fire = fire and not getattr(result, "source_is_folder", False)
+        # is never imported by the press -- Enter or Start -- that FIRST
+        # checked it; that press shows the file count and the next one
+        # imports. A click from the path field re-checks on blur, so that
+        # next press imports when the re-check finds the same folder (I1).
+        fire = fire and (
+            not getattr(result, "source_is_folder", False)
+            or folder_verdict_unchanged(seen, result)
+        )
         # One-shot either way: a press that no longer describes what is on
         # screen is dropped, never deferred (fix round 1, C1 rule 3).
         self._disarm_library_ingest_submit()

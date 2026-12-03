@@ -58,13 +58,18 @@ def _hint(**fields) -> str | None:
         (dict(), "start import"),
         (dict(source_is_folder=True, import_count=3), "import 3 files"),
         (dict(source_is_folder=True, import_count=1), "import 1 file"),
+        # Fix round 1 (I2): nothing new to import keeps the generic copy; the
+        # line beside Start says what starting does (task-2223 keeps it open).
+        (dict(source_is_folder=True, import_count=0), "start import"),
+        # Fix round 1 (M2): a scan stopped at its cap says so.
+        (dict(source_is_folder=True, import_count=1000, import_capped=True), "import 1000+ files"),
         (dict(rechecks=True, start_enabled=False), "check again, then import"),
         (dict(rechecks=True, start_enabled=False, source_is_folder=True), "check again"),
         (dict(start_enabled=False), None),
     ],
     ids=[
         "blank", "whitespace", "no-verdict-file", "no-verdict-folder", "file-open",
-        "folder-open", "folder-of-one", "path-problem", "folder-refused", "gate-shut-otherwise",
+        "folder-open", "folder-of-one", "folder-nothing-new", "folder-at-scan-cap", "path-problem", "folder-refused", "gate-shut-otherwise",
     ],
 )
 def test_the_enter_chip_names_what_this_press_does(fields, expected):
@@ -107,3 +112,42 @@ def test_the_precheck_marks_a_folder_as_a_folder(tmp_path):
     (tmp_path / "a.md").write_text("# A\n", encoding="utf-8")
     assert analyze_path(str(tmp_path), probe_url=False).source_is_folder is True
     assert analyze_path(str(tmp_path / "a.md"), probe_url=False).source_is_folder is False
+
+
+def _folder(count: int, **fields) -> PreflightResult:
+    paths = [f"/x/f{n}.md" for n in range(count)]
+    base = dict(source_is_folder=True, total_files=count, type_groups={"generic": paths})
+    base.update(fields)
+    return _verdict(**base)
+
+
+def test_a_folder_with_nothing_new_keeps_the_generic_start_label():
+    """Fix round 1 (I2): every file a predicted duplicate -- Start stays open
+    (task-2223) and its label must not promise "Import 3 files"."""
+    state = build_library_ingest_state((), form=_form("/x", _folder(3, already_in_library=3)))
+    assert state.start_enabled is True
+    assert state.forecast.will_import == 0
+    assert state.start_label == "Start import"
+
+
+def test_a_folder_counted_at_the_scan_cap_reads_n_plus():
+    """Fix round 1 (M2): ``analyze_path`` stops at its cap; the submit imports
+    the whole folder, so the count is a floor."""
+    state = build_library_ingest_state((), form=_form("/x", _folder(1000, truncated=True)))
+    assert state.start_label == "Import 1000+ files"
+
+
+def test_a_folder_press_may_import_only_on_the_count_it_was_made_on():
+    """Fix round 1 (I1): a re-check of the same text may let an armed folder
+    press import only when the verdict it replaces was the same folder."""
+    from tldw_chatbook.Library.library_ingest_state import folder_verdict_unchanged
+
+    seen = _folder(3)
+    assert folder_verdict_unchanged(seen, _folder(3)) is True
+    assert folder_verdict_unchanged(None, _folder(3)) is False
+    assert folder_verdict_unchanged(seen, _folder(4)) is False
+    assert folder_verdict_unchanged(seen, _folder(3, already_in_library=1)) is False
+    assert folder_verdict_unchanged(_folder(0), _folder(1)) is False
+    assert folder_verdict_unchanged(_verdict(), _verdict()) is False
+    renamed = _folder(3, type_groups={"generic": ["/x/a.md", "/x/b.md", "/x/c.md"]})
+    assert folder_verdict_unchanged(seen, renamed) is False
