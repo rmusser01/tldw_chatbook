@@ -28080,3 +28080,23 @@ In both cases, wait on the state you assert, and make the wait fail at its bound
 **Incident.** `test_local_shortcuts_do_not_steal_editor_text` awaited the Chunking Lab's `wait_until_ready()`, called `editor.focus()`, and pressed r, p, s. At load ~40 it failed 6 of 16 repeats: Save's `LabDialog` opened. A probe showed `editor.focusable` False at the `focus()` call, with a Lab worker still running. `_load` sets ready in its `finally`. A render that had superseded the load's own `_refresh_session` (that refresh returns early on a stale generation) was still running, and only that render enables the sample region. `focus()` on the disabled editor did nothing, as the "`focus()` on a disabled widget does nothing" entry above describes, and the keys reached the screen's bindings. The same gap sat behind an `assert not ...#lab-sample.disabled` placed right after ready in the recovery suite. Separately, crit8's skill-import test waited for the rail label, which updates synchronously, then asserted the list row, which comes from its own browse request (9 of 16 failed).
 
 **What to do.** Do not treat a "ready" signal as "everything is enabled". Wait for the Lab's own workers (`settle_lab`), then for `widget.has_focus`, before sending keys. When the assertion is about element B, wait on B, not on an element A that updates earlier. Reproduce suspected load races with a temporary `@pytest.mark.parametrize("_rep", range(16))` at -n 4 on a loaded machine. Then check the fix with the same repeat; one green run proves little.
+
+## A Review-time read of live SQLite touches `-shm` and invalidates the reviewed restore plan (TASK-34100.16.1.3, 2026-12-03)
+
+**Incident.** Review restore gained a credential pass for Replace that captures
+the credential-bearing originals under a native maintenance session, as Create
+backup does. Its first form called `MaintenanceSession._discover_capture_inventory`
+with the default live discovery reads. Those open live WAL databases read-only,
+which creates or touches their `-shm`/`-wal` sidecars. A `restore_plan`
+fingerprint observes those paths (and classifies a `sqlite.transient` row as
+retire or preserve by whether the sidecar exists), so the next Confirm failed
+`target_changed`, and re-planning moved rows between `retire` and `preserve`.
+The in-process service test passed; a scratch probe that diffed
+`restore_plan._observed` before and after the pass named the three `-shm`
+files, and the real f9 workflow test refused Review with `target_changed`.
+
+**What to do.** A read that runs between Review and Confirm must not open live
+SQLite: pass `private_sqlite=True` (bounded private copies, the existing
+`_DiscoveryScope` mode) and re-plan with the same choices afterwards, refusing a
+plan that changed in anything but its fingerprint. To check, diff
+`_observed(path)` for every `_paths(plan)` entry before and after the new step.
