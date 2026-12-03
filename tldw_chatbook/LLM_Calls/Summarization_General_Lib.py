@@ -835,7 +835,8 @@ _SUMMARIZER_CHAT_SPECS: Dict[str, _SummarizerChatSpec] = {
     "openrouter": _SummarizerChatSpec(
         endpoint="openrouter",
         legacy_section="openrouter_api",
-        default_model="mistralai/mistral-7b-instruct",
+        # TASK-34100.2.2: the shipped default, in the casing OpenRouter lists.
+        default_model="meta-llama/llama-3.1-8b-instruct",
         default_temp=0.1,
         # Marker-matching on purpose: Web_Scraping's failure detector
         # recognizes "error occurred", not the legacy "not provided" shape.
