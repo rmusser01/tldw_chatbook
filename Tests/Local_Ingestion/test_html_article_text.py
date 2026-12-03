@@ -206,6 +206,21 @@ IMAGE_ONLY_FIRST_ARTICLE_PAGE = (
     f"<article><h2>Post</h2><p>{STORY_TEXT}</p></article>{_SITE_FOOTER}</body></html>"
 )
 
+# Round-2 re-review Minor 2: no <title>, and the h1 sits outside the pruned
+# root (an image-only <main>; a Pandoc-style page-level title block).
+NO_TITLE_IMAGE_ONLY_MAIN_PAGE = (
+    f"<html><head><meta charset='utf-8'></head><body>{_SITE_HEADER}"
+    "<main><img src='hero.png' alt=''></main>"
+    f"<section><h1>Story heading</h1><p>{STORY_TEXT}</p></section>{_SITE_FOOTER}"
+    "</body></html>"
+)
+NO_TITLE_TITLE_BLOCK_PAGE = (
+    "<html><head><meta charset='utf-8'></head><body>"
+    "<header id='title-block-header'><h1 class='title'>Notes on spaced repetition</h1>"
+    "<p class='author'>N. Ahmed</p></header>"
+    f"<p>{LEAD}</p></body></html>"
+)
+
 # Re-review Minor 1: a WAI-ARIA accordion puts each question in a <button>.
 ACCORDION_QUESTIONS = (
     "Can I import a whole folder of HTML files?",
@@ -552,3 +567,49 @@ def test_accordion_questions_in_buttons_are_kept(monkeypatch, tmp_path):
         assert payload["content"].count(question) == 1, (question, payload["content"])
     for chrome in SITE_CHROME:
         assert chrome not in payload["content"], (chrome, payload["content"])
+
+
+def test_a_repeat_deep_in_the_article_never_reads_the_page(monkeypatch):
+    """Round-2 re-review Minor 1: bound the dedupe's cost.
+
+    trafilatura's wild-text pass only replays a main extraction shorter than
+    its MIN_EXTRACTED_SIZE (250), which opens the output, so a repeat whose
+    first copy starts later is legitimate and needs no page lookup. Counting
+    every repeat scanned the whole page once per distinct block: 14 s at
+    6.5 MB. Timing-free: the page parse raises if it is reached.
+    """
+
+    def page_parse_reached(html):
+        raise AssertionError("a repeat outside the opening parsed the page")
+
+    monkeypatch.setattr(html_article_text, "_visible_soup", page_parse_reached)
+    markdown = "\n\n".join(
+        [
+            "# Guide",
+            LEAD,
+            "## Setup",
+            "Run this once to set the total:",
+            CODE_MD,
+            "## Usage",
+            "Run the same line again after each import:",
+            CODE_MD,
+        ]
+    )
+
+    assert html_article_text.drop_repeated_blocks(markdown, LONG_CODE_PAGE) == markdown
+
+
+@pytest.mark.parametrize(
+    ("page", "expected"),
+    [
+        (NO_TITLE_IMAGE_ONLY_MAIN_PAGE, "Story heading"),
+        (NO_TITLE_TITLE_BLOCK_PAGE, "Notes on spaced repetition"),
+    ],
+    ids=["image-only-main", "page-level-title-block"],
+)
+def test_a_page_without_a_title_takes_its_h1(extractor, page, expected):
+    """Round-2 re-review Minor 2: with no <title> or og:title, the title is
+    the page's first h1 -- the article root's, else the document's (never
+    an inline SVG's). It used to search only the pruned root, so an h1 in
+    a page-level title block or beside an image-only <main> gave None."""
+    assert html_article_text.extract_html_article(page).title == expected
