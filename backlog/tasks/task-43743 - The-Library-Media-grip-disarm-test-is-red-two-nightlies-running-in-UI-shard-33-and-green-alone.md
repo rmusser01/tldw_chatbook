@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-11-30 23:42'
-updated_date: '2026-12-03 19:06'
+updated_date: '2026-12-03 21:12'
 labels:
 - follow-up
 - ci
@@ -60,6 +60,22 @@ Files: `tldw_chatbook/UI/Screens/library_screen.py`, `Tests/UI/test_library_rail
   - without the keep-armed branch: red 2 of 2;
   - without the direct landing: red 2 of 4. The other two passed because the repaint's own re-request won the race the landing closes; a third clause (retry ticks after the page settles) was dropped for that reason, as no test could tell it apart.
 - `test_a_media_entry_waits_for_a_slow_first_page` now uses a 0.5 s page and a 2 s window (4x), not a 10 s window it idled through: 3.8 s instead of about 16 s.
-- **Size row.** `Tests/Architecture/test_screen_size_ratchet.py` follows the row's recorded owner rule ("dev's row + this branch's growth where dev's row exceeds the file"): dev's row 33,568 + this task's +34 lines = 33,602; methods unchanged at 1,315 (dev measures 33,556 / 1,315).
+- **Size row.** Superseded by review round 2 below.
 - Checks: the rail-switch file plus the screen ratchet, `-n 2`: 55 passed.
+
+**Review round 2 (2026-12-03).**
+- **The round-1 close still raced the repaint.** Its one direct landing often happened while the empty page's repaint was replacing the fallback target. `_focus_library_list_entry` then handed off to the retry chain, which does nothing past the deadline, and the close disarmed: `None`, about 40% of soaked runs (both lenses).
+- **The fix.** Once the page has settled, the close lands the entry and checks on the next tick that the landing held (focus not `None` or a grip). It keeps re-landing, at most `retries` ticks (about 1 s), the Notes branch's bound.
+- **Load bound.** The wait while the page loads is now bounded too: `LIBRARY_LIST_ENTRY_FOCUS_LOADING_RETRIES`, about 10 s of ticks. Before, a page that never settled kept the entry armed forever.
+- **New test** `test_a_media_entry_stops_waiting_for_a_page_that_never_settles`: search held forever, 0.25 s window, 4 loading ticks; the entry disarms and its timer stops.
+- **Mutations:**
+  - an unbounded load wait: that test red ("kept the entry armed");
+  - no hold check (land once, then disarm): the empty-page test red 13 of 20 at `-n 4`, load 36.
+  - A third clause, treating a focused target that is being replaced as not landed, survived its mutation 20 of 20 and was dropped.
+- **Soaks** (`-n 4`, process count 1,140-1,180):
+  - the empty-page test 100/100 at load 14-19;
+  - with the slow-page test, 100/100 (50 each) at load 19-28;
+  - the final code (without the dropped clause) 100/100 at load 23-29.
+- The stale `ponytail:` comment on `_retry_library_list_entry_focus_while_armed` now says Media and Notes land from the window's close, and only the other list canvases land nowhere past the window.
+- **Size row** (same owner rule, dev's row + growth): 33,568 + 52 = 33,620 lines; methods unchanged at 1,315.
 

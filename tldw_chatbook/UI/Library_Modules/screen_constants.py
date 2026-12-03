@@ -197,6 +197,11 @@ LIBRARY_LIST_ENTRY_FOCUS_RETRY_SECONDS = 0.05
 LIBRARY_LIST_ENTRY_FOCUS_EXPIRY_RETRIES = round(
     1.0 / LIBRARY_LIST_ENTRY_FOCUS_RETRY_SECONDS
 )
+#: TASK-43743: a Media entry whose first page is still loading when the window
+#: closes waits this many retry ticks (about 10 s) for the page, then gives up.
+LIBRARY_LIST_ENTRY_FOCUS_LOADING_RETRIES = round(
+    10.0 / LIBRARY_LIST_ENTRY_FOCUS_RETRY_SECONDS
+)
 LIBRARY_NOTES_AUTOSAVE_SECONDS = 2.0
 #: TASK-34000.1 (review N-01): the debounce above re-arms on every keystroke,
 #: so one key every 1.2 s was never saved at all. A burst of unsaved typing

@@ -1399,6 +1399,41 @@ async def test_an_empty_media_page_later_than_the_window_still_lands(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_a_media_entry_stops_waiting_for_a_page_that_never_settles(
+    monkeypatch,
+):
+    """TASK-43743 review: the window's close waits for a loading Media page
+    for a bounded number of ticks, not for as long as the page never comes.
+    """
+    never = asyncio.Event()
+
+    async def stuck_search(self, scope):
+        await never.wait()
+
+    monkeypatch.setattr(LibraryMediaBrowseController, "_search", stuck_search)
+    monkeypatch.setattr(
+        library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 0.25
+    )
+    monkeypatch.setattr(
+        library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_LOADING_RETRIES", 4
+    )
+    app = _build_test_app()
+    _seed_conversations(app, _two_conversations(), notes=_two_notes(), media=[])
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-media").press()
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._library_media_browse_controller.loading
+            and not screen._library_pending_list_entry_focus
+            and screen._library_list_entry_focus_timer is None,
+            message=lambda: "a never-loading Media page kept the entry armed",
+        )
+
+
+@pytest.mark.asyncio
 async def test_a_no_op_focus_reset_records_no_landing():
     """TASK-42473 review: Textual's reset does nothing for a widget that
     does not hold focus (a blur of an unfocused control), so it must not

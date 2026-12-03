@@ -734,6 +734,7 @@ from ..Library_Modules.screen_constants import (
     LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS,
     LIBRARY_LIST_ENTRY_FOCUS_RETRY_SECONDS,
     LIBRARY_LIST_ENTRY_FOCUS_EXPIRY_RETRIES,
+    LIBRARY_LIST_ENTRY_FOCUS_LOADING_RETRIES,
     _LIBRARY_SLASH_CANVAS_FILTERS,
     LIBRARY_NOTES_AUTOSAVE_SECONDS,
     LIBRARY_NOTES_AUTOSAVE_MAX_WAIT_SECONDS,
@@ -10685,15 +10686,17 @@ class LibraryScreen(BaseAppScreen):
         ``compose_content`` re-requests on each recompose while armed, so
         several ran concurrently for one arm).
         """
-        # ponytail: bounded by LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS (2s), so
-        # a list that takes longer than that to arrive still lands nowhere --
-        # measured live on the seeded profile, where the FIRST visit to
-        # Conversations (cold DB) misses the window and a warm re-entry hits
-        # it. The other list canvases share that ceiling (a cold Prompts visit
-        # lands in its filter rather than row 0), and task-32260 measured
-        # Library at 12.6s to open, so the miss is routine rather than rare.
-        # Upgrade path filed as task-32301: re-arm from each destination's own
-        # "list arrived" seam instead of a fixed window.
+        # ponytail: bounded by LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS (2s).
+        # Media and Notes still land from the window's close
+        # (``_expire_library_list_entry_focus``: a loading Media page is waited
+        # for, up to LIBRARY_LIST_ENTRY_FOCUS_LOADING_RETRIES ticks; Notes
+        # takes its empty target), but the other list canvases that take
+        # longer than the window to arrive land nowhere -- measured live on
+        # the seeded profile, where the FIRST visit to Conversations (cold
+        # DB) misses the window and a warm re-entry hits it, and a cold
+        # Prompts visit lands in its filter rather than row 0. Upgrade path
+        # filed as task-32301: re-arm from each destination's own "list
+        # arrived" seam instead of a fixed window.
         deadline = self._library_list_entry_focus_deadline
         if (
             self._library_list_entry_focus_retry_timer is not None
@@ -10717,7 +10720,9 @@ class LibraryScreen(BaseAppScreen):
         )
 
     def _expire_library_list_entry_focus(
-        self, retries: int = LIBRARY_LIST_ENTRY_FOCUS_EXPIRY_RETRIES
+        self,
+        retries: int = LIBRARY_LIST_ENTRY_FOCUS_EXPIRY_RETRIES,
+        loading_retries: int | None = None,
     ) -> None:
         """Close the settle window; a Notes entry still waiting lands first.
 
@@ -10731,30 +10736,43 @@ class LibraryScreen(BaseAppScreen):
 
         TASK-43743: a Media entry waits while its first page loads, so the
         window can close before the page does. Then the entry stays armed,
-        one retry tick at a time, until the page settles, and lands as an
-        in-window entry would (first row, or the empty page's fallback).
+        one retry tick at a time, until the page settles (at most
+        ``loading_retries`` ticks), and lands as an in-window entry would:
+        first row, or the empty page's fallback. The page's own repaint can
+        replace that target under the landing, so the entry stays armed
+        until a landing holds, at most ``retries`` ticks.
         """
+        if loading_retries is None:
+            loading_retries = LIBRARY_LIST_ENTRY_FOCUS_LOADING_RETRIES
         focused = self.focused
+
+        def again(retries_left: int, loading_left: int) -> None:
+            # The handle a disarm stops (a key or click still wins).
+            if self._library_list_entry_focus_timer is not None:
+                self._library_list_entry_focus_timer.stop()
+            self._library_list_entry_focus_timer = self.set_timer(
+                LIBRARY_LIST_ENTRY_FOCUS_RETRY_SECONDS,
+                partial(
+                    self._expire_library_list_entry_focus, retries_left, loading_left
+                ),
+            )
+
         if (
             self._library_pending_list_entry_focus
+            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
             and (
                 focused is None
                 or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
             )
-            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
         ):
             if self._library_media_browse_controller.loading:
-                # The handle a disarm stops (a key or click still wins).
-                if self._library_list_entry_focus_timer is not None:
-                    self._library_list_entry_focus_timer.stop()
-                self._library_list_entry_focus_timer = self.set_timer(
-                    LIBRARY_LIST_ENTRY_FOCUS_RETRY_SECONDS,
-                    partial(self._expire_library_list_entry_focus, retries),
-                )
+                if loading_retries > 0:
+                    again(retries, loading_retries - 1)
+                    return
+            elif retries > 0:
+                self._focus_library_list_entry()
+                again(retries - 1, loading_retries)  # the next tick checks it held
                 return
-            # Land now: the page's own repaint may re-request after this tick
-            # has already disarmed the entry.
-            self._focus_library_list_entry()
         if (
             self._library_pending_list_entry_focus
             and (
