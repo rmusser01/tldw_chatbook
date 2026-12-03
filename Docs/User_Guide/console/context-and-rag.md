@@ -1140,6 +1140,15 @@ RAG profile ([Settings ▸ RAG](../settings/rag.md)):
   That start-up has its own, longer 60-second limit and does not count
   against the 5 seconds, so the first send after launch does not time out
   just because the service was cold.
+- A profile that uses vectors, on an install **without** the optional search
+  extras (`tldw_chatbook[embeddings_rag]`), cannot load them, so automatic
+  search falls back to keyword search: the same Notes, Media and Conversations
+  keyword search as BM25 Only, at once and with nothing to load. It finds
+  passages that share your message's words, not ones that only mean the same
+  thing, and the turn's line says **keyword search** (below). This fallback is
+  the Console's automatic search only; Library ▸ Search / RAG in RAG mode still
+  reports RAG unavailable without the extras. With the extras installed nothing
+  changes: if the service fails to start, the send still pauses.
 
 Successful evidence is staged and then consumed by that send. **Zero results**
 is a completed retrieval, so the send continues without evidence.
@@ -1151,6 +1160,9 @@ your message:
   carried it. The count is the number of references it sent.
 - **Library: 0 matches · sent without Library evidence**: the search
   finished and found nothing.
+- **Library: 3 sources sent · keyword search** (or **Library: 0 matches ·
+  sent without Library evidence · keyword search**): the search fell back to
+  keyword search because the optional search extras aren't installed.
 - **Library: sent once without Library · search timed out** (or *search
   stopped* / *search failed*): you chose **Send once without Library** on the
   recovery card described below.
@@ -1160,7 +1172,8 @@ there after you reopen the chat, switch branches or restart the app. A retry
 that rebuilds the request (**Retry anyway**, or **Retry response** after the
 chat was closed or the app restarted) searches again, unless the turn was sent
 once without Library. When its request goes out, the line changes to say what
-that search sent, so it describes the evidence the reply was sent with. A
+that search sent, so it describes the evidence the reply was sent with,
+including **keyword search** when that search fell back to keyword. A
 retry that is not sent (its search paused, the chat changed, or trace capture
 could not start) leaves the line as it was.
 

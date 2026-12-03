@@ -71,6 +71,10 @@ Notes, Media, and Conversations search. **Agent Library access** controls whethe
 the assistant receives any Library tool schema. The **Allowed Library access**
 checkbox chooses Direct tools or the single Library RAG tool only when access
 is Allowed. Existing conversations retain their own device-local choices.
+Without the optional search extras (`tldw_chatbook[embeddings_rag]`) the
+card's first line adds that **Automatic retrieval** uses keyword search: it
+finds passages that share the message's words, not ones that only mean the
+same thing, and each such turn is marked "keyword search" in the Console.
 
 ### The Profiles card
 
