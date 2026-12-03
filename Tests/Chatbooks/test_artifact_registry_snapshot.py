@@ -288,7 +288,7 @@ async def test_snapshot_rejects_duplicate_or_inconsistent_identity(service):
 
 
 @pytest.mark.parametrize(
-    "invalid", ["bad\x00.zip", "../../escape.zip", "pack;command.zip"]
+    "invalid", ["bad\x00.zip", "../../escape.zip", r"..\..\escape.zip"]
 )
 def test_invalid_bundle_path_is_refused_before_filesystem_probes(
     tmp_path, monkeypatch, invalid
