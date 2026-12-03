@@ -1,9 +1,11 @@
 ---
 id: TASK-44727
 title: Find audiobook source Notes and Conversations beyond the first 100 rows
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:46'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -41,3 +43,16 @@ Evidence locations
 - [ ] #1 Both pickers can find and select a uniquely titled record beyond row 100 and still find first-page records.
 - [ ] #2 With 1,000 records, an initial load or individual result page materializes at most the page limit; tests assert results and rows read for later-page selection and empty searches.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/UI/STTS_Window.py and add or run the focused regression before modifying production code.
+2. Search or page at the Note/Conversation owner while preserving selection by original ID. Retain bounded per-page work for large collections.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: With 1,000 records, an initial load or individual result page materializes at most the page limit; tests assert results and rows read for later-page selection and empty searches.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

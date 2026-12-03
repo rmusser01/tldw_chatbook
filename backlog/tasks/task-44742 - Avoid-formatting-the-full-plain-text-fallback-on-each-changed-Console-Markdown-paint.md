@@ -3,10 +3,11 @@ id: TASK-44742
 title: >-
   Avoid formatting the full plain-text fallback on each changed Console Markdown
   paint
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 02:07'
-updated_date: '2026-12-03 02:11'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -63,3 +64,16 @@ Evidence locations
 - [ ] #2 The final visible text, Markdown append/replace behavior, selected variant, metadata-only changes, terminal status, and roleplay presentation remain correct.
 - [ ] #3 Selecting the actual plain-text renderer still produces its styled content. Unchanged polling does not trigger additional rows or formatter passes.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Chat/console_streaming_request.py and add or run the focused regression before modifying production code.
+2. Determine whether the active Markdown row changed without rendering its plain fallback solely to build the row signature. Keep actual plain rendering, non-append edits, variants, metadata and terminal presentation correct.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Selecting the actual plain-text renderer still produces its styled content. Unchanged polling does not trigger additional rows or formatter passes.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

@@ -1,9 +1,11 @@
 ---
 id: TASK-44739
 title: Make the custom splash-card setup instructions produce the selected card
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:53'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -47,3 +49,16 @@ Evidence locations
 - [ ] #1 Following the published custom-card instructions on an isolated profile displays the unique content of a valid static example through the startup SplashScreen.
 - [ ] #2 The documented selection modes match what the runtime can actually discover. A built-in card and an unknown card still follow their intended paths.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through Helper_Scripts/Examples/custom_splash_cards/README.md and add or run the focused regression before modifying production code.
+2. Document and test an actually supported custom-card registration route, or implement the advertised file discovery through the existing card lookup owner.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: The documented selection modes match what the runtime can actually discover. A built-in card and an unknown card still follow their intended paths.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

@@ -1,9 +1,11 @@
 ---
 id: TASK-44740
 title: Drain a failed Canvas compilation after its caller cancels on Python 3.14
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:53'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -45,3 +47,16 @@ Evidence locations
 - [ ] #1 On Python 3.14 the existing cancelled-then-failing-worker case exits promptly and the event-loop exception handler receives no diagnostic.
 - [ ] #2 The noncancelled path returns a successful result or propagates the original error. The available compiler slots fully recover after a cancelled worker finishes.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Canvas/native_authority.py and add or run the focused regression before modifying production code.
+2. Let the owner observe the worker once while retaining prompt caller cancellation, eventual slot release, and error propagation for a caller still awaiting its result.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: The noncancelled path returns a successful result or propagates the original error. The available compiler slots fully recover after a cancelled worker finishes.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

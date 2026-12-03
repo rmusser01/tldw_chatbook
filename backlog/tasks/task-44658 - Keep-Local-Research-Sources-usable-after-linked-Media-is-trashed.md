@@ -1,9 +1,11 @@
 ---
 id: TASK-44658
 title: Keep Local Research Sources usable after linked Media is trashed
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - research
@@ -44,3 +46,16 @@ TASK-21508 covers initial association and readiness. Searched for Local Research
 - [ ] #2 Healthy rows and readiness remain available on the same Sources page.
 - [ ] #3 A real Media trash and restore lifecycle verifies unavailable and recovered readiness without allowing a missing item into retrieval.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/322-research-workspace-authority-and-screen-boundaries.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/DB/Client_Media_DB_v2.py and add or run the focused regression before modifying production code.
+2. A missing or trashed association has a typed unavailable state and stays visible with the appropriate recovery actions.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A real Media trash and restore lifecycle verifies unavailable and recovered readiness without allowing a missing item into retrieval.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

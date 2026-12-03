@@ -1,9 +1,11 @@
 ---
 id: TASK-44663
 title: Retain custody of ACP runtimes until process exit is confirmed
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - process-lifecycle
@@ -39,3 +41,16 @@ TASK-60.4.1 is the original process-lifecycle work. Searched ACP timeout, reap, 
 - [ ] #2 The manager prevents a second launch and supports retrying cleanup while the prior process is still alive.
 - [ ] #3 Deterministic tests cover two timeouts, later exit, and a successful replacement launch.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/ACP_Interop/runtime_process.py and add or run the focused regression before modifying production code.
+2. A timed-out child remains owned, visible and actionable until it exits.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Deterministic tests cover two timeouts, later exit, and a successful replacement launch.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

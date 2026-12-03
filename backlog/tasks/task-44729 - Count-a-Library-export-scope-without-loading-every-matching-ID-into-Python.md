@@ -1,9 +1,11 @@
 ---
 id: TASK-44729
 title: Count a Library export scope without loading every matching ID into Python
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:47'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -41,3 +43,16 @@ Evidence locations
 - [ ] #1 Counts for Media, conversations, notes and prompts match actual eligible IDs, including soft deletion, explicit selections and unavailable optional sources.
 - [ ] #2 At two collection sizes (including more than 300 items) count-only preview transfers a bounded number of scalar results and does not call the all-ID enumeration path.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Library/library_export_scope.py and add or run the focused regression before modifying production code.
+2. Use source-owned count projections with the same active/trash and availability predicates; preserve explicit selections. Target O(1) Python result rows and memory per source instead of O(N). The engine may still scan matching index entries.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: At two collection sizes (including more than 300 items) count-only preview transfers a bounded number of scalar results and does not call the all-ID enumeration path.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

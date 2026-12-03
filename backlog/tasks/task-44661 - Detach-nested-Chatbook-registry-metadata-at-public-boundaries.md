@@ -1,9 +1,11 @@
 ---
 id: TASK-44661
 title: Detach nested Chatbook registry metadata at public boundaries
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - chatbooks
@@ -39,3 +41,16 @@ Searched nested metadata, result aliasing, detached registry snapshots and exist
 - [ ] #2 Explicit edits retain supported nested metadata and provenance behavior.
 - [ ] #3 A public API test validates the returned data, warm cache, unrelated write and reopened persisted state.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/172-library-artifacts-browse-and-navigation.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Chatbooks/local_chatbook_service.py and add or run the focused regression before modifying production code.
+2. Mutations to an input payload or returned nested metadata cannot affect later reads or files.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A public API test validates the returned data, warm cache, unrelated write and reopened persisted state.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

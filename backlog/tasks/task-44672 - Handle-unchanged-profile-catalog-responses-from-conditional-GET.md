@@ -1,9 +1,11 @@
 ---
 id: TASK-44672
 title: Handle unchanged profile catalog responses from conditional GET
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - api-client
@@ -38,3 +40,16 @@ Searched profile catalog ETag, conditional GET and HTTP 304 tasks. The current U
 - [ ] #2 A conditional 200 continues to return the catalog and ETag behavior remains compatible with existing callers.
 - [ ] #3 HTTP transport coverage verifies both statuses and preserves redirect credential handling.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/tldw_api/client.py and add or run the focused regression before modifying production code.
+2. A conditional 304 has an explicit documented unchanged outcome accessible to the caller.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: HTTP transport coverage verifies both statuses and preserves redirect credential handling.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

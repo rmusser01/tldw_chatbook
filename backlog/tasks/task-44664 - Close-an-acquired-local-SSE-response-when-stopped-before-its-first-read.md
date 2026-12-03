@@ -1,9 +1,11 @@
 ---
 id: TASK-44664
 title: Close an acquired local SSE response when stopped before its first read
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - providers
@@ -41,3 +43,16 @@ TASK-32805.1 fixed yield-in-finally during iteration. TASK-38609 covers gateway 
 - [ ] #2 Cancellation after the POST returns and before first read is covered through the gateway.
 - [ ] #3 Mid-stream cancellation, errors and normal exhaustion retain correct cleanup.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/LLM_Calls/LLM_API_Calls_Local.py and add or run the focused regression before modifying production code.
+2. Closing the returned stream before its first read releases the acquired response exactly once and keeps the shared session usable.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Mid-stream cancellation, errors and normal exhaustion retain correct cleanup.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

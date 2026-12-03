@@ -1,9 +1,11 @@
 ---
 id: TASK-44724
 title: Make Chatbook export privacy options truthful for each supported backend
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:44'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -46,3 +48,16 @@ Evidence locations
 - [ ] #2 Unsupported options cannot convey that protection is active, including on the server route. Local export still retains the documented portable character dependencies when appropriate.
 - [ ] #3 Tests exercise the wizard-to-archive path with synthetic identifiable content and the capability contract for each backend.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/057-portable-chatbook-prompt-records.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/UI/Wizards/ChatbookCreationWizard.py and add or run the focused regression before modifying production code.
+2. Advertise only transformations the selected exporter can enforce. Disable unsupported promises or implement the promised transformation end to end.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Tests exercise the wizard-to-archive path with synthetic identifiable content and the capability contract for each backend.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

@@ -1,9 +1,11 @@
 ---
 id: TASK-44657
 title: Use actual Media indexing state for Local Research FTS readiness
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - research
@@ -47,3 +49,16 @@ Scope rechecked on remote dev cc4b278db5f5. With real Media and Research stores,
 - [ ] #2 Unindexed and missing items do not claim readiness, and vector and hybrid labels are accurate.
 - [ ] #3 Integration coverage uses real Media and Workspace stores and verifies the status and durable receipt.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/322-research-workspace-authority-and-screen-boundaries.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/DB/Client_Media_DB_v2.py and add or run the focused regression before modifying production code.
+2. Cover the pending-chunk, actually FTS-searchable Media case left by PR #3771.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Integration coverage uses real Media and Workspace stores and verifies the status and durable receipt.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

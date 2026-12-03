@@ -1,9 +1,11 @@
 ---
 id: TASK-44666
 title: Drain event observer child tasks when its Textual worker is cancelled
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - notifications
@@ -43,3 +45,16 @@ Searched EventObserver task cancellation, async generator close and stream teard
 - [ ] #3 A regression test forces parent cancellation during a blocked read and asserts closure and no orphan tasks.
 - [ ] #4 A cancellation event that is already set leaves no unawaited stream-read coroutine.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Notifications/event_observer.py and add or run the focused regression before modifying production code.
+2. Cancelling an observer while a read, handler or backoff is blocked cancels and awaits its child tasks before closing the iterator.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A cancellation event that is already set leaves no unawaited stream-read coroutine.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

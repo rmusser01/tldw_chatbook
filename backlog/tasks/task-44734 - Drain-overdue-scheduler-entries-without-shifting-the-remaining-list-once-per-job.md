@@ -3,9 +3,11 @@ id: TASK-44734
 title: >-
   Drain overdue scheduler entries without shifting the remaining list once per
   job
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:49'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -45,3 +47,16 @@ Evidence locations
 - [ ] #1 Equal timestamps retain their order; due, malformed and future entries produce the same emitted jobs and retained queue contents.
 - [ ] #2 For 128, 512 and 2,048 overdue jobs the number of moved/visited references for a single drain is bounded by a constant times N. A future head does not traverse the rest of the queue.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/077-server-offloaded-scheduled-agent-tasks.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Scheduling/scheduler/queue.py and add or run the focused regression before modifying production code.
+2. Walk the due prefix and remove it once, or use a representation with equivalent stable order. Target O(N+D) worst-case for one drain and unchanged O(1) for an idle head.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: For 128, 512 and 2,048 overdue jobs the number of moved/visited references for a single drain is bounded by a constant times N. A future head does not traverse the rest of the queue.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

@@ -1,9 +1,11 @@
 ---
 id: TASK-44665
 title: Use a working Windows playback path for videos with audio
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - media
@@ -41,3 +43,16 @@ TASK-3401.10 implemented the player and tests POSIX descriptor use. Searched Win
 - [ ] #2 Unsupported in-app audio configurations fall back clearly and preserve silent-clip and POSIX behavior.
 - [ ] #3 Windows-specific routing is pinned with a platform-aware test and a native smoke check.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/044-ephemeral-generated-video-storage-playback-and-streaming.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Media_Playback/player_pipeline.py and add or run the focused regression before modifying production code.
+2. Supported Windows clips with sound open using a working internal or external player path.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Windows-specific routing is pinned with a platform-aware test and a native smoke check.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

@@ -1,18 +1,23 @@
 ---
 id: TASK-44662
 title: Require terminal success before Ollama Lab reports completion
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - ollama
 dependencies: []
 references:
   - 'tldw_chatbook/Local_Inference/ollama_model_mgmt.py:132-171'
-  - 'tldw_chatbook/Event_Handlers/LLM_Management_Events/llm_management_events_ollama.py:637-651'
-  - 'tldw_chatbook/Event_Handlers/LLM_Management_Events/llm_management_events_ollama.py:754-769'
-  - 'tldw_chatbook/Event_Handlers/LLM_Management_Events/llm_management_events_ollama.py:826-840'
+  - >-
+    tldw_chatbook/Event_Handlers/LLM_Management_Events/llm_management_events_ollama.py:637-651
+  - >-
+    tldw_chatbook/Event_Handlers/LLM_Management_Events/llm_management_events_ollama.py:754-769
+  - >-
+    tldw_chatbook/Event_Handlers/LLM_Management_Events/llm_management_events_ollama.py:826-840
 documentation:
   - Docs/Development/codebase-audit.md
 priority: medium
@@ -41,3 +46,16 @@ Searched Ollama false success, terminal record, incomplete responses and truncat
 - [ ] #2 Empty, truncated, malformed and explicit error responses produce stable user-visible failure and release the response.
 - [ ] #3 Streaming progress and non-streaming response contracts continue to work.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Local_Inference/ollama_model_mgmt.py and add or run the focused regression before modifying production code.
+2. Pull, Create and Push complete only on their defined terminal success record.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Streaming progress and non-streaming response contracts continue to work.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

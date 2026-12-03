@@ -1,9 +1,11 @@
 ---
 id: TASK-44656
 title: Remap imported Chatbook conversations to destination character IDs
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - chatbooks
@@ -43,3 +45,16 @@ Searched for Chatbook character link remapping, import collisions and wrong-char
 - [ ] #2 A conflicting numeric ID cannot associate an imported conversation with an unrelated character.
 - [ ] #3 Unresolved or omitted character dependencies have explicit, tested import behavior.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/057-portable-chatbook-prompt-records.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Chatbooks/chatbook_importer.py and add or run the focused regression before modifying production code.
+2. Import consistently maps archived identities to the actual destination IDs selected or created under supported conflict policies.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Unresolved or omitted character dependencies have explicit, tested import behavior.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

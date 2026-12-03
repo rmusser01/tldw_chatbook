@@ -3,9 +3,11 @@ id: TASK-44732
 title: >-
   Share the local speech request and model mapping used by Audio Services and
   Media Reader
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:48'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -50,3 +52,16 @@ Evidence locations
 - [ ] #2 Pin default and explicit speeds, supported and fallback MIME mappings, and the optional-import boundary.
 - [ ] #3 Audio history side effects and Media Reader filenames/metadata stay covered independently, including custom generator injection.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/023-tts-adapter-registry-and-audio-cpp-runtime-boundary.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py and add or run the focused regression before modifying production code.
+2. Put the byte-producing adapter and pure mappings under one lazy TTS owner. Both callers should still own their admission, history and response envelopes.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Audio history side effects and Media Reader filenames/metadata stay covered independently, including custom generator injection.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

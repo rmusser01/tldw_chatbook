@@ -1,9 +1,11 @@
 ---
 id: TASK-44674
 title: Find Local Research quick notes beyond the membership scan ceiling
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - research
@@ -39,3 +41,16 @@ TASK-21508 shipped Quick Notes. Searched workspace note search scan, offset and 
 - [ ] #2 The user-visible order and case-insensitive title, body and tag matching behavior are preserved.
 - [ ] #3 A high-cardinality test verifies a rare result, no-match termination and bounded backing work per page.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/322-research-workspace-authority-and-screen-boundaries.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Research_Workspace/local_adapter.py and add or run the focused regression before modifying production code.
+2. Rare matches beyond the former ceiling remain reachable and an exhausted search terminates accurately.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A high-cardinality test verifies a rare result, no-match termination and bounded backing work per page.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

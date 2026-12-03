@@ -1,9 +1,11 @@
 ---
 id: TASK-44726
 title: Select an actual conversation UUID as the source of a Speech Lab audiobook
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:45'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -41,3 +43,16 @@ Evidence locations
 - [ ] #1 Selecting a persisted UUID conversation by keyboard or pointer returns that exact identifier and enables generation.
 - [ ] #2 Cancellation clears the selection. Existing supported numeric fixtures/records continue to work without coercing UUIDs.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Widgets/conversation_selection_dialog.py and add or run the focused regression before modifying production code.
+2. Return the original conversation identity from the choice and pass it through the Speech Lab callback.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Cancellation clears the selection. Existing supported numeric fixtures/records continue to work without coercing UUIDs.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

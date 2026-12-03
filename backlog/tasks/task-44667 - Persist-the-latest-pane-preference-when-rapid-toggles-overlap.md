@@ -1,9 +1,11 @@
 ---
 id: TASK-44667
 title: Persist the latest pane preference when rapid toggles overlap
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - tui
@@ -44,3 +46,16 @@ Searched pane preference races and rail persistence order. Watchlists already co
 - [ ] #2 A shared writer or equivalent consistent ordering keeps unrelated preference values and flushes at the appropriate lifecycle boundary.
 - [ ] #3 Tests force out-of-order completions and exercise false-return failure handling.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/UI/Library_Modules/library_artifacts_controller.py and add or run the focused regression before modifying production code.
+2. Rapid inverse toggles leave the latest choice persisted across remount for Artifacts, Home and Library.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Tests force out-of-order completions and exercise false-return failure handling.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

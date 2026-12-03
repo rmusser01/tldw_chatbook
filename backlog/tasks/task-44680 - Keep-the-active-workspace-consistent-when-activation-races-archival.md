@@ -1,9 +1,11 @@
 ---
 id: TASK-44680
 title: Keep the active workspace consistent when activation races archival
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - workspaces
@@ -43,3 +45,16 @@ Searched activation/archival collisions and the exact error text in existing tas
 - [ ] #2 When archive wins, activation fails without clearing a valid previous active workspace.
 - [ ] #3 A real database race test covers operation order and verifies persisted state and visible active selection.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/166-agent-assisted-archive-recovery.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Workspaces/registry_service.py and add or run the focused regression before modifying production code.
+2. Activation checks archive state and changes active rows as one consistent database operation.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A real database race test covers operation order and verifies persisted state and visible active selection.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

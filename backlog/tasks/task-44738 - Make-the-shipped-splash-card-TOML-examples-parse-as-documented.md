@@ -1,9 +1,11 @@
 ---
 id: TASK-44738
 title: Make the shipped splash-card TOML examples parse as documented
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:51'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -43,3 +45,16 @@ Evidence locations
 - [ ] #1 Every advertised splash-card TOML example parses with the supported reader and preserves its intended ASCII art, including backslashes.
 - [ ] #2 The static card omits an unset effect and the two escaped-art templates decode to the intended literal text and line breaks.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through Helper_Scripts/Examples/custom_splash_cards/README.md and add or run the focused regression before modifying production code.
+2. Omit the unset effect and encode ASCII art with valid TOML strings. Verify these are consumable examples and keep the setup instructions aligned with the supported loader.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: The static card omits an unset effect and the two escaped-art templates decode to the intended literal text and line breaks.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

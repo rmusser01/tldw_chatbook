@@ -1,9 +1,11 @@
 ---
 id: TASK-44735
 title: Classify a configuration once before selecting its TOML encoder
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:50'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -49,3 +51,16 @@ Evidence locations
 - [ ] #1 Both public encoders round-trip ordinary and literal-backslash-x inputs with the same bytes/errors, including unsupported values, custom mappings and path strings.
 - [ ] #2 The ordinary config read/save still avoids importing the optional encoder; the special route visits at most one classification walk per serialization, measured at two document sizes.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/config.py and add or run the focused regression before modifying production code.
+2. Share the predicate/decision and let the special encoder accept an already-classified input. Preserve the tested lazy-import boundary, public helper behavior, exact-type handling and original encoder errors.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: The ordinary config read/save still avoids importing the optional encoder; the special route visits at most one classification walk per serialization, measured at two document sizes.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

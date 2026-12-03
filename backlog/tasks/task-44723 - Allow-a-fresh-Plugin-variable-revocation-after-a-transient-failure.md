@@ -1,9 +1,11 @@
 ---
 id: TASK-44723
 title: Allow a fresh Plugin variable revocation after a transient failure
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:43'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -45,3 +47,16 @@ Evidence locations
 - [ ] #1 Two confirmed attempts around a transient error reach storage twice and the successful second outcome is shown.
 - [ ] #2 Overlapping confirmations for the same operation still share one pending write; other references stay independent.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/UI/Plugins_Modules/operations.py and add or run the focused regression before modifying production code.
+2. Deduplicate concurrent operations for the same reference and release a failed operation so the user can retry.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Overlapping confirmations for the same operation still share one pending write; other references stay independent.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

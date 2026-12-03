@@ -1,9 +1,11 @@
 ---
 id: TASK-44675
 title: Reuse the enabled-backend parser for media generation overrides
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - media-generation
@@ -38,3 +40,16 @@ Searched the parser and enabled backend override in Backlog. ADR-176 applies.
 - [ ] #1 Media generation config and override callers share the existing parser for enabled_backends.
 - [ ] #2 A contract test preserves list, JSON array, comma list, empty and malformed-input behavior.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/176-one-media-generation-core.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Media_Generation/adapter_registry.py and add or run the focused regression before modifying production code.
+2. Media generation config and override callers share the existing parser for enabled_backends.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A contract test preserves list, JSON array, comma list, empty and malformed-input behavior.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

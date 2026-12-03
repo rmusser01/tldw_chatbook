@@ -1,9 +1,11 @@
 ---
 id: TASK-44737
 title: Restore pytest coverage hidden by duplicate test names in three active suites
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:51'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -47,3 +49,16 @@ Evidence locations
 - [ ] #1 Pytest collects and executes the shell presence/absence, grant display/revocation, focus preservation and nondefault Notes graph/link behaviors through the current owners.
 - [ ] #2 Keep the later parameterized cases and avoid duplicating identical scenarios. A collection or static check detects another same-scope definition replacing a distinct test.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through Tests/UI/test_console_internals_decomposition.py and add or run the focused regression before modifying production code.
+2. Give distinct scenarios distinct collected identities and restore their setup/expectations against today's APIs. A focused collection check should distinguish real name shadowing from conditional alternatives.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Keep the later parameterized cases and avoid duplicating identical scenarios. A collection or static check detects another same-scope definition replacing a distinct test.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

@@ -1,9 +1,11 @@
 ---
 id: TASK-44713
 title: Commit Research source selection against current workspace memberships
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:37'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -47,3 +49,16 @@ Evidence locations
 - [ ] #1 After both orderings of a concurrent remove/select finish, every explicit local source ID in persisted scope remains a member.
 - [ ] #2 A deterministic two-owner SQLite test verifies the result returned to the caller and the persisted scope, including a valid selection that commits unchanged.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/322-research-workspace-authority-and-screen-boundaries.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Research_Workspace/local_adapter.py and add or run the focused regression before modifying production code.
+2. Let the registry validate membership and commit the selected scope atomically, or reject a stale revision and refresh the selection.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A deterministic two-owner SQLite test verifies the result returned to the caller and the persisted scope, including a valid selection that commits unchanged.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

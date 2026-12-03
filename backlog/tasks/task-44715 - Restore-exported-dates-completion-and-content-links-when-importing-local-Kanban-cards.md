@@ -3,9 +3,11 @@ id: TASK-44715
 title: >-
   Restore exported dates, completion and content links when importing local
   Kanban cards
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:38'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -47,3 +49,16 @@ Evidence locations
 - [ ] #1 Public export/import preserves both card dates and due_complete, including null/false and populated/true cases.
 - [ ] #2 An exported note or media association to a valid destination item is attached to the newly allocated card and re-exported. The import does not invent a destination item.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/237-kanban-board-port-and-data-ownership.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Kanban_Interop/local_kanban_service.py and add or run the focused regression before modifying production code.
+2. Restore the exported fields and remap link ownership to the imported card. Use an already-valid external target for the link test.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: An exported note or media association to a valid destination item is attached to the newly allocated card and re-exported. The import does not invent a destination item.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

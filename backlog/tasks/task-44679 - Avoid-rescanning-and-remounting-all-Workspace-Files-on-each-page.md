@@ -1,9 +1,11 @@
 ---
 id: TASK-44679
 title: Avoid rescanning and remounting all Workspace Files on each page
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - performance
@@ -42,3 +44,16 @@ TASK-26042 shipped revision-checked paging. Searched directory scan limit, conti
 - [ ] #2 Loading more preserves existing rows or windows the display instead of remounting the full prefix.
 - [ ] #3 Counters over multiple pages verify the improvement while revision changes, raw path identity and one-shot continuation checks remain correct.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/326-workspace-file-inspector-direct-user-authority-and-save-publication.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Workspaces/file_inspector.py and add or run the focused regression before modifying production code.
+2. Stable continuations reuse safe directory snapshot work or otherwise avoid classifying each admitted entry on every page.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Counters over multiple pages verify the improvement while revision changes, raw path identity and one-shot continuation checks remain correct.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

@@ -1,9 +1,11 @@
 ---
 id: TASK-44670
 title: Keep a malformed model catalog timestamp from disabling refresh
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - model-catalog
@@ -41,3 +43,16 @@ Prior model catalog audit addressed fsync. Searched invalid timestamp, corrupt c
 - [ ] #2 A malformed cache record cannot disable opted-in refresh on future launches.
 - [ ] #3 Tests cover mixed valid and invalid entries and continued startup scheduling.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/020-automatic-model-catalog-refresh.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/LLM_Provider_Catalog/model_discovery_disk_cache.py and add or run the focused regression before modifying production code.
+2. A bad entry including a UTC boundary overflow is discarded while other valid entries load.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Tests cover mixed valid and invalid entries and continued startup scheduling.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

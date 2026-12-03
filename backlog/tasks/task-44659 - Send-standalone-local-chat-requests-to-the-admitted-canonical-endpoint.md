@@ -1,9 +1,11 @@
 ---
 id: TASK-44659
 title: Send standalone local chat requests to the admitted canonical endpoint
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - providers
@@ -12,7 +14,7 @@ references:
   - 'tldw_chatbook/LLM_Calls/LLM_API_Calls_Local.py:110-140'
   - 'tldw_chatbook/LLM_Calls/LLM_API_Calls_Local.py:182'
   - 'tldw_chatbook/LLM_Calls/LLM_API_Calls_Local.py:289-300'
-  - 'tldw_chatbook/Provider_Contract/provider_endpoint_contract.py'
+  - tldw_chatbook/Provider_Contract/provider_endpoint_contract.py
 documentation:
   - Docs/Development/codebase-audit.md
 priority: high
@@ -41,3 +43,16 @@ TASK-41131 covers refusal, TASK-367 covers discovery and TASK-39042 covers Conso
 - [ ] #2 Endpoint refusal continues to occur before any POST and route-owning providers keep their documented wire paths.
 - [ ] #3 Tests assert actual request URLs at the transport boundary through normal dispatch.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/343-console-custom-endpoint-registry.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/LLM_Calls/LLM_API_Calls_Local.py and add or run the focused regression before modifying production code.
+2. Shared local and Custom dispatch actually posts to the contract's canonical chat URL for accepted bare hosts, complete endpoints and mounted roots or model URLs.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Tests assert actual request URLs at the transport boundary through normal dispatch.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

@@ -1,9 +1,11 @@
 ---
 id: TASK-44725
 title: 'Align Chatbook export format choices, written file and completion receipt'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:45'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -45,3 +47,16 @@ Evidence locations
 - [ ] #1 Each selectable backend/format combination previews the extension it commits and reports the actual path on success.
 - [ ] #2 A real local export verifies ZIP bytes and the success receipt. Unsupported formats are unavailable or have working exporters; genuine write failures still display failure.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/057-portable-chatbook-prompt-records.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/UI/Wizards/ChatbookCreationWizard.py and add or run the focused regression before modifying production code.
+2. Select only formats the chosen backend actually writes and use the creator's committed output path for completion, inspection and Open Folder.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A real local export verifies ZIP bytes and the success receipt. Unsupported formats are unavailable or have working exporters; genuine write failures still display failure.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

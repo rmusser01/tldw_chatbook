@@ -1,9 +1,11 @@
 ---
 id: TASK-44673
 title: Batch metadata-only reads for Local Research Sources refresh
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - performance
@@ -45,3 +47,16 @@ Searched Research Sources metadata, batching, full-body reads and N+1 work. ADR-
 - [ ] #2 Readiness and selection remain accurate and explicit Preview still loads the body.
 - [ ] #3 Real database integration tests with 25 and 100 large records assert query and body-read budgets.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/322-research-workspace-authority-and-screen-boundaries.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/UI/Screens/research_workspace_screen.py and add or run the focused regression before modifying production code.
+2. One refresh uses a source-owned metadata projection with a bounded query count and no full-body, reading-progress or Read Later reads for rows that are only being listed.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Real database integration tests with 25 and 100 large records assert query and body-read budgets.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

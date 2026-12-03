@@ -1,9 +1,11 @@
 ---
 id: TASK-44711
 title: Export every Watchlists OPML folder without a membership query per folder
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:36'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -44,3 +46,16 @@ Evidence locations
 - [ ] #2 Unassigned feeds and feeds in multiple groups retain their expected placement and deterministic ordering.
 - [ ] #3 SQLite operation counts at two group sizes show a bounded number of reads per page of groups/members, including pages of empty groups.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/307-opml-watchlist-folder-mapping.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Subscriptions/local_watchlists_service.py and add or run the focused regression before modifying production code.
+2. Page the roster and memberships to exhaustion, grouping rows in the owner. For G groups, M memberships and page size B, target O(1+ceil(G/B)+ceil(M/B)) reads instead of O(min(G,10000)) per-group reads. Writing the output remains linear in its size.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: SQLite operation counts at two group sizes show a bounded number of reads per page of groups/members, including pages of empty groups.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

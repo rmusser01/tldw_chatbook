@@ -1,9 +1,11 @@
 ---
 id: TASK-44717
 title: Export all comments on a local Kanban card
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:39'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -43,3 +45,16 @@ Evidence locations
 - [ ] #1 Export with 0, 100 and more than 100 comments yields all comments in order exactly once, including the last comment.
 - [ ] #2 A round trip retains the comment contents and binds them to the imported card. Verify the export performs at most a bounded number of reads per comment page.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/237-kanban-board-port-and-data-ownership.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Kanban_Interop/local_kanban_service.py and add or run the focused regression before modifying production code.
+2. Consume the full comment set in stable order. For page size B the owner can visit O(ceil(C/B)) pages and serialize each comment once.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A round trip retains the comment contents and binds them to the imported card. Verify the export performs at most a bounded number of reads per comment page.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

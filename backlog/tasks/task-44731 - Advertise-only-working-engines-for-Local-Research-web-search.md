@@ -1,9 +1,11 @@
 ---
 id: TASK-44731
 title: Advertise only working engines for Local Research web search
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:48'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -45,3 +47,16 @@ Evidence locations
 - [ ] #1 A placeholder engine cannot be selected as a working local provider or return an ordinary empty-result response as if a search ran.
 - [ ] #2 A capability/dispatch contract test distinguishes unsupported engines, genuine zero results and operational provider failures. Server-provided capabilities retain their own owner.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/315-local-research-execution-engine.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Research_Interop/local_research_search_service.py and add or run the focused regression before modifying production code.
+2. Derive the selectable local list from implemented dispatch, or explicitly report this engine unavailable until an adapter exists.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A capability/dispatch contract test distinguishes unsupported engines, genuine zero results and operational provider failures. Server-provided capabilities retain their own owner.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

@@ -1,9 +1,11 @@
 ---
 id: TASK-44714
 title: Load the selected local Kanban board without counting every other board
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:37'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -44,3 +46,16 @@ Evidence locations
 - [ ] #2 For fixed selected-board content, increasing the unrelated board count from 1 to 100 adds no count queries or rows converted for the default snapshot.
 - [ ] #3 Ordinary paginated board listing still provides correct counts.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/237-kanban-board-port-and-data-ownership.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/UI/Kanban/kanban_board_screen.py and add or run the focused regression before modifying production code.
+2. Select the first board directly or use a lightweight one-row projection. Keep public board summaries accurate for callers displaying their counts.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Ordinary paginated board listing still provides correct counts.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

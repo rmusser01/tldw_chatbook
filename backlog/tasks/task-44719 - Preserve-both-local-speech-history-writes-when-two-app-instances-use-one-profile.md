@@ -3,9 +3,11 @@ id: TASK-44719
 title: >-
   Preserve both local speech history writes when two app instances use one
   profile
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:40'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -50,3 +52,16 @@ Evidence locations
 - [ ] #2 A favorite/delete interleaved with another owner's create preserves the independent mutation and unrelated entries.
 - [ ] #3 An interrupted write leaves readable previous history. A legacy single-owner history remains readable.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/023-tts-adapter-registry-and-audio-cpp-runtime-boundary.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py and add or run the focused regression before modifying production code.
+2. Allocate IDs and apply history changes against current durable state as one interprocess-safe operation. Preserve the existing history format or migrate it explicitly.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: An interrupted write leaves readable previous history. A legacy single-owner history remains readable.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

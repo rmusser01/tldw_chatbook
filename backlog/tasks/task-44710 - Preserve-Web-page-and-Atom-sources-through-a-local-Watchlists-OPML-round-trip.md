@@ -1,9 +1,11 @@
 ---
 id: TASK-44710
 title: Preserve Web page and Atom sources through a local Watchlists OPML round trip
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:35'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -45,3 +47,16 @@ Evidence locations
 - [ ] #1 A Web page, an Atom feed and an RSS feed exported together import as their original local types into an empty database.
 - [ ] #2 Checking the imported Web page uses the Web page route. Existing site/forum and unknown external type handling have explicit regression cases.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/307-opml-watchlist-folder-mapping.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Subscriptions/watchlist_opml_service.py and add or run the focused regression before modifying production code.
+2. Round-trip the supported local type vocabulary and preserve the documented fallback for unknown external types.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Checking the imported Web page uses the Web page route. Existing site/forum and unknown external type handling have explicit regression cases.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

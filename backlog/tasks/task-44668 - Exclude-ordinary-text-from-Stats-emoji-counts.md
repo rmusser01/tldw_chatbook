@@ -1,9 +1,11 @@
 ---
 id: TASK-44668
 title: Exclude ordinary text from Stats emoji counts
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - stats
@@ -39,3 +41,16 @@ Searched Stats emoji counts, CJK, false positives, and the UserStatistics symbol
 - [ ] #2 Common emoji and supported joined sequences are detected consistently.
 - [ ] #3 A SQLite-backed regression covers ordinary multilingual text, emoji and a mixed message.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Stats/user_statistics.py and add or run the focused regression before modifying production code.
+2. A plain multilingual message contributes zero emoji counts and never appears in the emoji list.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A SQLite-backed regression covers ordinary multilingual text, emoji and a mixed message.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

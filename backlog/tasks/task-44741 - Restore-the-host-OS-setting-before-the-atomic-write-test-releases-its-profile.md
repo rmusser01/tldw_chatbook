@@ -1,9 +1,11 @@
 ---
 id: TASK-44741
 title: Restore the host OS setting before the atomic-write test releases its profile
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:54'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -43,3 +45,16 @@ Evidence locations
 - [ ] #1 Running the atomic-file suite on a POSIX host with the real profile teardown returns success for the Windows directory-fsync case.
 - [ ] #2 The Windows simulation still verifies no directory open is attempted and restores both os.name and os.open before the profile cleanup runs.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through Tests/Utils/test_atomic_file_ops.py and add or run the focused regression before modifying production code.
+2. Scope the OS patch to the Windows behavior assertion so profile teardown sees the real host. Keep production directory durability checks intact.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: The Windows simulation still verifies no directory open is attempted and restores both os.name and os.open before the profile cleanup runs.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

@@ -1,9 +1,11 @@
 ---
 id: TASK-44716
 title: Roll back a failed local Kanban board import before retry
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:38'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -41,3 +43,16 @@ Evidence locations
 - [ ] #1 An invalid late card leaves no new board, lists, cards or links after reopening the database.
 - [ ] #2 A corrected retry imports the board exactly once. Existing boards survive both paths, verified against a real SQLite store.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/237-kanban-board-port-and-data-ownership.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Kanban_Interop/local_kanban_service.py and add or run the focused regression before modifying production code.
+2. Perform the local import as one owner transaction, with validation before mutation where practical.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A corrected retry imports the board exactly once. Existing boards survive both paths, verified against a real SQLite store.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

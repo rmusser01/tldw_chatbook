@@ -1,9 +1,11 @@
 ---
 id: TASK-44655
 title: Preserve complete character cards in local Chatbook exports
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:00'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - chatbooks
@@ -42,3 +44,16 @@ TASK-33926 covers portraits from server-produced archives and TASK-1744 covers p
 - [ ] #2 A real export and fresh import preserves the greeting, scenario, example dialogue, alternate greetings, tags, supported card metadata and portrait when present.
 - [ ] #3 Minimal character JSON from older archives still imports.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/057-portable-chatbook-prompt-records.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Chatbooks/chatbook_creator.py and add or run the focused regression before modifying production code.
+2. One portable serializer serves both selection paths under the existing archive contract.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Minimal character JSON from older archives still imports.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

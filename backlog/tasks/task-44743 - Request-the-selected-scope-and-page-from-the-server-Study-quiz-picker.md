@@ -1,9 +1,11 @@
 ---
 id: TASK-44743
 title: Request the selected scope and page from the server Study quiz picker
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 02:17'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -50,3 +52,16 @@ Evidence locations
 - [ ] #2 With at least 500 and 5,000 quizzes, requesting a 100-item first or later page performs one scoped list request at the requested offset and deserializes at most 100 items. Search, ordering and last-page behavior are preserved.
 - [ ] #3 Local Study behavior and the typed question, attempt and write results from TASK-44245 keep their existing contracts.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/033-application-session-state-ownership.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/UI/Study_Modules/quizzes_handler.py and add or run the focused regression before modifying production code.
+2. Pass workspace/global scope, search, limit and offset through the public Quiz adapter and typed HTTP client. Request the selected page directly and retain the scoped normalized list shape. The server deck adapter already follows this contract.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Local Study behavior and the typed question, attempt and write results from TASK-44245 keep their existing contracts.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

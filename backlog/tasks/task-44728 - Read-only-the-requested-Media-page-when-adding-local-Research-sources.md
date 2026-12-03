@@ -1,9 +1,11 @@
 ---
 id: TASK-44728
 title: Read only the requested Media page when adding local Research sources
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:46'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -45,3 +47,16 @@ Evidence locations
 - [ ] #1 Page 1 and a deep filtered page return the same ordered identities, totals and read-later state.
 - [ ] #2 Instrument database rows returned at offsets 0, 250 and a later offset with limit 25. At most 25 full projection rows cross the SQLite/Python boundary per page.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/322-research-workspace-authority-and-screen-boundaries.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Research_Workspace/local_adapter.py and add or run the focused regression before modifying production code.
+2. Pass the existing database offset and page size through the non-summary branch. Target BP rows materialized over P pages, O(B) per page; SQLite may still traverse offset entries internally.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Instrument database rows returned at offsets 0, 250 and a later offset with limit 25. At most 25 full projection rows cross the SQLite/Python boundary per page.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

@@ -1,9 +1,11 @@
 ---
 id: TASK-44671
 title: Apply the stdio MCP deadline to both request write and response
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 23:01'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
   - mcp
@@ -42,3 +44,16 @@ TASK-38582 covers response deadlines and TASK-38611 covers settlement. Searched 
 - [ ] #2 Recovery handles a definitely unsent request and an uncertain partial or completed send according to the transport's existing ownership rules.
 - [ ] #3 Deterministic direct transport tests cover stalled write phases and a healthy response.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/111-mcp-remote-transport-and-client-dependency.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/MCP/client.py and add or run the focused regression before modifying production code.
+2. One request deadline bounds both the outgoing write and response phases including a blocked write lock or drain.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Deterministic direct transport tests cover stalled write phases and a healthy response.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

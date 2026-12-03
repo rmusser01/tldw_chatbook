@@ -1,9 +1,11 @@
 ---
 id: TASK-44733
 title: Count selected audiobook Notes once per bulk action
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:49'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -43,3 +45,16 @@ Evidence locations
 - [ ] #1 Select All and Clear All produce the correct selected IDs, counter and enabled state after all queued events settle, including filtered and partially selected lists.
 - [ ] #2 Instrument mounted pickers at 10, 40 and 100 rows. Each bulk gesture does at most a fixed linear budget of checkbox visits; one manual toggle still updates the counter.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Widgets/Note_Widgets/note_selection_dialog.py and add or run the focused regression before modifying production code.
+2. Coalesce the bulk recount or track selection incrementally so changing and counting N visible rows takes O(N). Preserve filtering, individual toggles and a truthful button state.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Instrument mounted pickers at 10, 40 and 100 rows. Each bulk gesture does at most a fixed linear budget of checkbox visits; one manual toggle still updates the counter.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

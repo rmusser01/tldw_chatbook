@@ -1,9 +1,11 @@
 ---
 id: TASK-44720
 title: Make standalone mass ingestion write to the Media database the app opens
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:41'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -45,3 +47,16 @@ Evidence locations
 - [ ] #1 A no-override CLI import is visible through the application Media accessor after restart in both default and named-profile cases.
 - [ ] #2 An explicitly supplied --db-path still directs the import there. The legacy sentinel filename is not created by the default path.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/040-profile-owned-state-and-shared-asset-paths.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through Helper_Scripts/Mass-Ingestion/mass_ingest.py and add or run the focused regression before modifying production code.
+2. Use the app's get_media_db_path() for implicit destinations, preserving explicit --db-path. This shares profile resolution without coupling the CLI to the UI.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: An explicitly supplied --db-path still directs the import there. The legacy sentinel filename is not created by the default path.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

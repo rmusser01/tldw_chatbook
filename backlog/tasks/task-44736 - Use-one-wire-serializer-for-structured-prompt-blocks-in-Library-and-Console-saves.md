@@ -3,9 +3,11 @@ id: TASK-44736
 title: >-
   Use one wire serializer for structured prompt blocks in Library and Console
   saves
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:50'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -54,3 +56,16 @@ Evidence locations
 - [ ] #2 Null optionals stay omitted on the wire and present where required for existing improvement fingerprints; invalid input fails through the original public contracts.
 - [ ] #3 A fixture-based test covers each public save route calling the shared projection without importing Console UI from the domain.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: backlog/decisions/305-versioned-prompt-artifacts-and-safe-improvement-transactions.md
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/Library/library_prompts_state.py and add or run the focused regression before modifying production code.
+2. Own the sparse wire projection in Prompt_Management alongside the block type. Keep fingerprint projection explicit and preserve the validator's rejection behavior. UI imports should point into the domain.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A fixture-based test covers each public save route calling the shared projection without importing Console UI from the domain.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->

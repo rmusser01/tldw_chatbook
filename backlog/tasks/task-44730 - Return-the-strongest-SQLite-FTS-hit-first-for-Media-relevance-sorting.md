@@ -1,9 +1,11 @@
 ---
 id: TASK-44730
 title: Return the strongest SQLite FTS hit first for Media relevance sorting
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-03 01:47'
+updated_date: '2026-12-03 04:05'
 labels:
   - code-audit
 dependencies: []
@@ -41,3 +43,16 @@ Evidence locations
 - [ ] #1 A real FTS5 search for a discriminating term returns the strongest row at limit 1 and both rows in relevance order across pages.
 - [ ] #2 Equal-score tie order and date/title ordering stay stable, with explicit tests for both.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: Restore the existing public behavior and ownership contract identified in the audit.
+
+1. Reproduce the triggering behavior through tldw_chatbook/DB/Client_Media_DB_v2.py and add or run the focused regression before modifying production code.
+2. Order the lower-is-better FTS value appropriately and preserve stable tie/pagination behavior.
+3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Equal-score tie order and date/title ordering stay stable, with explicit tests for both.
+4. Review the patch and publish the fix against dev with verification evidence.
+<!-- SECTION:PLAN:END -->
