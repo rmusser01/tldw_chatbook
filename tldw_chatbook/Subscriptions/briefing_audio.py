@@ -197,6 +197,7 @@ from typing import Any, Callable, Collection, Iterator
 
 from loguru import logger
 
+from tldw_chatbook.Audio import wav_writer
 from tldw_chatbook.config import get_user_data_dir
 from tldw_chatbook.Subscriptions.briefing_cast import (
     STATUS_COMPLETE as _SCRIPT_STATUS_COMPLETE,
@@ -279,10 +280,6 @@ def _elevenlabs_pcm_sample_rate() -> int:
 def _wrap_pcm16_mono_as_wav(pcm_data: bytes, sample_rate: int) -> bytes:
     """Wrap headerless 16-bit mono PCM samples in a minimal WAV container.
 
-    No `pydub`/ffmpeg involved: byte-for-byte the same header shape as
-    `TTS/audio_service.py`'s `AudioService._pcm_to_wav`, reproduced here
-    rather than instantiating an `AudioService` for one private method.
-
     Args:
         pcm_data: Headerless 16-bit little-endian mono PCM samples.
         sample_rate: The sample rate the samples were generated at.
@@ -290,26 +287,7 @@ def _wrap_pcm16_mono_as_wav(pcm_data: bytes, sample_rate: int) -> bytes:
     Returns:
         `pcm_data` prefixed with a RIFF/WAVE header describing it.
     """
-    channels = 1
-    bits_per_sample = 16
-    byte_rate = sample_rate * channels * bits_per_sample // 8
-    block_align = channels * bits_per_sample // 8
-
-    header = bytearray()
-    header.extend(b"RIFF")
-    header.extend((36 + len(pcm_data)).to_bytes(4, "little"))
-    header.extend(b"WAVE")
-    header.extend(b"fmt ")
-    header.extend((16).to_bytes(4, "little"))
-    header.extend((1).to_bytes(2, "little"))
-    header.extend(channels.to_bytes(2, "little"))
-    header.extend(sample_rate.to_bytes(4, "little"))
-    header.extend(byte_rate.to_bytes(4, "little"))
-    header.extend(block_align.to_bytes(2, "little"))
-    header.extend(bits_per_sample.to_bytes(2, "little"))
-    header.extend(b"data")
-    header.extend(len(pcm_data).to_bytes(4, "little"))
-    return bytes(header) + pcm_data
+    return wav_writer.wav_header(len(pcm_data), sample_rate=sample_rate) + pcm_data
 
 
 class TurnSynthesisError(RuntimeError):
