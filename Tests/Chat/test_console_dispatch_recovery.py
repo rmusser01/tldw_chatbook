@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import tldw_chatbook.Chat.console_chat_models as recovery_models
+from Tests.Chat.console_controller_factory import bind_app
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.Canvas.models import CanvasScope
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
@@ -2442,7 +2443,7 @@ async def test_a_recovery_retry_builds_the_skill_trust_its_capture_reads(monkeyp
 
     _store, _session, controller, _bridge = rig()
     app = App()
-    controller.app = app
+    bind_app(controller, app)
     seen = []
 
     def capture(_session_id):
