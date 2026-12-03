@@ -1,0 +1,289 @@
+"""Tell Review restore which credentials a Replace safety copy cannot keep.
+
+TASK-34100.16.1.3. A Replace restore first writes an encrypted safety copy of
+the data it replaces, including the Chatbook-owned keychain values that data
+refers to. Before this module, the credential half of that copy ran only after
+the replacement's journal existed (``replacement.capture_verify_rollback``), so
+an omission the user had not acknowledged stopped the run in
+``recovery_required`` and the profile opened only in recovery mode. ADR-126
+decision 8 asks for the omissions to be disclosed *before* replacement.
+
+``review_rollback_credentials`` runs the same pass Review-time: it copies the
+credential-bearing originals the replacement will retire into a private stage,
+through the owners' own capture under a native maintenance session (as Create
+backup does), and runs ``credentials.process_credentials(mode="rollback")`` on
+the same staged names and metadata the safety copy uses. Its issue codes are
+therefore the codes the safety copy will report, and acknowledging them at
+Review lets the replacement run through. No journal, operation record or
+pending fence is written; the stage is removed before returning. The safety
+copy's own check is unchanged and still refuses any omission the user did not
+acknowledge.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+from dataclasses import dataclass, replace
+from pathlib import Path
+from threading import Event
+from uuid import uuid4
+
+from tldw_chatbook.Utils.platform_files import os
+
+# Owners whose staged bytes the rollback credential pass reads. Everything else
+# is passed through by path and never opened.
+_PLAIN_OWNERS = frozenset({"rag.definitions"})
+
+
+@dataclass(frozen=True)
+class CredentialReviewRow:
+    """One credential the safety copy cannot keep. Never carries a value."""
+
+    code: str
+    label: str
+    cause: str
+
+
+@dataclass(frozen=True)
+class CredentialReview:
+    rows: tuple[CredentialReviewRow, ...]
+
+    @property
+    def codes(self) -> tuple[str, ...]:
+        return tuple(row.code for row in self.rows)
+
+
+_PURPOSES = {
+    "api_key": "API key",
+    "bearer_token": "bearer token",
+    "access_token": "access token",
+    "refresh_token": "refresh token",
+}
+_GENERATION = {
+    "tldw_chatbook_imagegen": "Image generation",
+    "tldw_chatbook_videogen": "Video generation",
+}
+
+
+def _purpose(value: str) -> str:
+    if value in _PURPOSES:
+        return _PURPOSES[value]
+    base = value.rsplit("_", 2)[-2:] if value.startswith("recovery_") else [value]
+    return _PURPOSES.get("_".join(base), "credential")
+
+
+def _label(record: dict, owners: dict[str, str]) -> str:
+    """Name a credential by kind, purpose and server or service, never value."""
+    from .recovery_service import owner_label
+
+    source = owner_label(owners.get(record.get("file", ""), ""))
+    kind = record.get("kind")
+    if kind == "server":
+        return (
+            f"Server {_purpose(record.get('purpose', ''))} for "
+            f"{record.get('server_id', 'a server')} ({source})"
+        )
+    if kind == "generation":
+        group = _GENERATION.get(record.get("service", ""), "Generation")
+        return f"{group} key: {record.get('username', '')} ({source})"
+    if kind == "citation":
+        return f"Citation provenance key ({source})"
+    if kind == "personal_context":
+        return "Personal Context profile key"
+    if kind == "encrypted_config":
+        location = ".".join(str(part) for part in record.get("location", ()))
+        return f"Encrypted setting {location} ({source})"
+    return f"Credential ({source})"
+
+
+def _cause(code: str) -> str:
+    from .recovery_service import issue_message
+
+    return issue_message(code.split(":", 1)[0])
+
+
+def _affected(plan):
+    """The originals ``_checked_originals`` will hand the safety copy.
+
+    Publication records a ``previous`` original for every retired object and
+    for every restored file that already exists (an existing folder keeps its
+    place and only its files are replaced). The safety copy covers those
+    paths, anything beneath a retired folder, and the user's extra safety-copy
+    selections.
+    """
+    from .models import Inventory
+    from .projection_publication import normalized_originals
+    from .replacement import _rollback_original_items
+
+    replaced = [path for _, path in plan.retire]
+    replaced.extend(
+        path
+        for _, path in plan.restore
+        if os.path.lexists(path) and not os.path.isdir(path)
+    )
+    entries = [
+        item
+        for item in plan.target.items
+        if item.path is not None
+        and (
+            item.logical_id in plan.safety_scope
+            or any(item.path == path or path in item.path.parents for path in replaced)
+        )
+    ]
+    entries = normalized_originals(
+        Inventory(tuple(entries), True, plan.target_fingerprint, ())
+    ).items
+    return _rollback_original_items(entries)
+
+
+def review_rollback_credentials(
+    plan, *, staging_parent: Path, cancel: Event | None = None
+) -> CredentialReview:
+    """Run the safety copy's credential pass on private copies, before Replace.
+
+    Args:
+        plan: A reviewed Replace ``RestorePlan`` with its target inventory.
+        staging_parent: An existing private directory outside profile storage.
+        cancel: Optional cancellation event.
+
+    Returns:
+        One row per credential the safety copy cannot keep, in issue order.
+
+    Raises:
+        ValueError: The plan is not a Replace plan with a verified target.
+    """
+    from . import bootstrap
+    from .capture import _capture_options
+    from .capture_service import _capture_names
+    from .control_records import admission_authority
+    from .credential_policies import (
+        CONFIG_OWNERS,
+        JSON_CONNECTION_OWNERS,
+        SQLITE_CREDENTIAL_COLUMNS,
+    )
+    from .credentials import process_credentials, profile_credential_scopes
+    from .inventory import discover
+    from .models import Inventory
+    from .native_files import create_private_directory
+    from .owner_registry import install_adapters
+    from .restore_plan import RestorePlan
+    from .staging import _copy
+    from .storage_admission import (
+        _config_capture_bindings,
+        _preview_reads,
+        copy_capture_file,
+    )
+
+    if (
+        type(plan) is not RestorePlan
+        or plan.mode != "replace"
+        or type(plan.target) is not Inventory
+    ):
+        raise ValueError("rollback_plan_required")
+    cancel = cancel or Event()
+    owners = {adapter.owner_id: adapter for adapter in install_adapters()}
+    read = (
+        CONFIG_OWNERS
+        | JSON_CONNECTION_OWNERS
+        | _PLAIN_OWNERS
+        | {rule.owner for rule in SQLITE_CREDENTIAL_COLUMNS}
+    )
+    included = [item for item in _affected(plan) if item.status == "included"]
+    selectors = tuple(
+        item.path
+        for item in plan.target.items
+        if item.owner == "config" and item.path is not None
+    )
+    stage = Path(staging_parent) / ("credential-review-" + uuid4().hex)
+    staged_paths = {
+        item.logical_id: stage
+        / "payload"
+        / hashlib.sha256(item.logical_id.encode()).hexdigest()
+        for item in included
+    }
+    selected = [item for item in included if item.owner in read]
+    try:
+        create_private_directory(stage)
+        create_private_directory(stage / "payload")
+        if selected:
+            _, selections, limits, budget = _capture_options({})
+            with _preview_reads(limits=limits, byte_budget=budget):
+                inventory = discover(selectors, selections=selections)
+            authority = admission_authority(bootstrap.default_bootstrap_root())
+            bindings = _config_capture_bindings(
+                authority.control_root.parent, selectors
+            )
+            names = _capture_names(authority, inventory)
+            with authority.maintenance(names, 60, cancel=cancel) as session:
+                session._discover_capture_inventory(
+                    selectors, selections, inventory.scope_digest, config_bindings=bindings
+                )
+                sources = tuple(dict.fromkeys(item.path for item in selected))
+                physical = {}
+                with session.capture_scope(
+                    sources, stage, limits=limits, byte_budget=budget
+                ):
+                    for item in selected:
+                        if cancel.is_set():
+                            raise InterruptedError("cancelled")
+                        path = staged_paths[item.logical_id]
+                        info = os.stat(item.path)
+                        key = (info.st_dev, info.st_ino)
+                        if key in physical:
+                            _copy(physical[key], path, cancel)
+                        elif item.owner == "config":
+                            copy_capture_file(
+                                "config",
+                                item.path,
+                                path,
+                                cancel,
+                                max_bytes=16 * 1024**2,
+                            )
+                        else:
+                            owners[item.owner].capture(item, path, cancel)
+                        physical[key] = path
+        rebound = Inventory(
+            tuple(
+                replace(item, path=staged_paths[item.logical_id]) for item in included
+            ),
+            True,
+            plan.target_fingerprint,
+            (),
+        )
+        issues = process_credentials(
+            stage,
+            rebound,
+            mode="rollback",
+            encrypted=True,
+            profile_scopes=profile_credential_scopes(plan.target),
+        )
+        records = {}
+        material = stage / "credential-recovery.json"
+        if material.is_file():
+            for record in json.loads(material.read_text())["records"]:
+                record.pop("value", None)
+                records[record["id"]] = record
+        files = {
+            staged_paths[item.logical_id].relative_to(stage).as_posix(): item.owner
+            for item in included
+        }
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    rows = []
+    for code in dict.fromkeys(issues):
+        identity = code.split(":", 1)[1] if ":" in code else ""
+        record = records.get(identity)
+        if record is not None:
+            label = _label(record, files)
+        else:
+            item = next(
+                (row for row in plan.target.items if row.logical_id == identity),
+                None,
+            )
+            from .recovery_service import owner_label
+
+            label = owner_label(item.owner) if item is not None else "Saved settings"
+        rows.append(CredentialReviewRow(code, label, _cause(code)))
+    return CredentialReview(tuple(rows))
