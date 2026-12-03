@@ -307,11 +307,11 @@ class DreamsDB(SQLiteStoreKernel, BaseDB):
         lineage); task-3012: the held connection needs true autocommit.
         WAL goes through the retry helper (concurrent-opener tolerance).
 
-        Admission is rechecked before AND after setup (the repaired fleet
-        standard): a pause or retirement beginning between the kernel's
-        entry gate and PRAGMA setup must close the unadmitted handle
-        rather than cache it — the kernel's configure-failure wrapper
-        closes on the raised RecoveryRequired.
+        Admission is rechecked before AND after setup: a pause or retirement
+        beginning between the kernel's entry gate and PRAGMA setup must close
+        the unadmitted handle rather than cache it. The kernel makes both
+        checks around this call for every store (TASK-41035); these repeat
+        them, and its wrapper closes on the raised RecoveryRequired.
         """
 
         def execute(sql: str) -> None:
