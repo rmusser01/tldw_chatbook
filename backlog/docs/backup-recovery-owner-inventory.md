@@ -239,6 +239,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 
 | Module | Producer symbol | Call | Count | Classification | Resolver / adapter cohort |
 | --- | --- | --- | --- | --- | --- |
+| tldw_chatbook/Agents/agent_stream.py | StreamGate.feed | write | 1 | memory | in-process StringIO response buffer |
 | tldw_chatbook/Agents/project_instruction_resolver.py | _read_candidate | open | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Agents/run_log.py | RunLogWriter._write_bytes | open | 1 | qualified | agents.history |
 | tldw_chatbook/Agents/run_log.py | RunLogWriter._write_bytes | write | 1 | qualified | agents.history |
@@ -694,10 +695,13 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/TTS/audio_player.py | SimpleAudioPlayer.resume | connect | 1 | unsupported | tts |
 | tldw_chatbook/TTS/audio_player.py | SimpleAudioPlayer.resume | write | 1 | unsupported | tts |
 | tldw_chatbook/TTS/audio_service.py | AudioService._convert_with_soundfile | write | 1 | unsupported | tts |
-| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._combine_chapters | open | 2 | unsupported | tts |
-| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._combine_chapters | write | 2 | unsupported | tts |
+| tldw_chatbook/TTS/audio_stitch.py | write_wav_segments | open | 3 | generic_boundary | caller-owned WAV paths or in-memory PCM |
+| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._render_book | open | 1 | process_artifact | process |
+| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._render_book | write_text | 1 | process_artifact | process |
+| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._write_chapter | write_bytes | 1 | process_artifact | process |
+| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator.generate_audiobook | NamedTemporaryFile | 1 | unsupported | tts |
+| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator.generate_audiobook | TemporaryDirectory | 1 | process_artifact | process |
 | tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._generate_chapter_audio | open | 1 | unsupported | tts |
-| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._generate_chapter_audio | write | 1 | unsupported | tts |
 | tldw_chatbook/TTS/backends/chatterbox.py | ChatterboxTTSBackend.__init__ | mkdir | 1 | unsupported | tts |
 | tldw_chatbook/TTS/backends/chatterbox.py | ChatterboxTTSBackend._combine_audio_with_crossfade | open | 1 | unsupported | tts |
 | tldw_chatbook/TTS/backends/chatterbox.py | ChatterboxTTSBackend._send_command | write | 1 | unsupported | tts |
@@ -3125,8 +3129,6 @@ subprocess writer is the owner review's job, not the census's.
 | tldw_chatbook/TTS/audio_service.py | AudioService.create_m4b_with_chapters | NamedTemporaryFile | 1 | process_artifact | process |
 | tldw_chatbook/TTS/audio_service.py | AudioService.create_m4b_with_chapters | pydub.export | 2 | unsupported | tts |
 | tldw_chatbook/TTS/audio_service.py | write_ffmetadata_file | NamedTemporaryFile | 1 | unsupported | tts |
-| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._combine_chapters | NamedTemporaryFile | 1 | unsupported | tts |
-| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._generate_chapter_audio | NamedTemporaryFile | 1 | unsupported | tts |
 | tldw_chatbook/TTS/backends/chatterbox.py | ChatterboxTTSBackend._transcribe_audio | NamedTemporaryFile | 1 | unsupported | tts |
 | tldw_chatbook/TTS/backends/kokoro.py | KokoroTTSBackend._initialize_onnx | mkstemp | 2 | unsupported | tts |
 | tldw_chatbook/TTS/backends/kokoro.py | _kokoro_stream_download | NamedTemporaryFile | 1 | unsupported | tts |
@@ -3571,6 +3573,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Audio/meeting_session.py | write_meeting_json | write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/parakeet_voice_worker.py | _LocalSttRuntime.open | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/parakeet_voice_worker.py | _serve | open | 2 | unsupported | miscellaneous |
+| tldw_chatbook/Audio/system_audio_tap.py | ensure_helper | TemporaryDirectory | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/system_audio_tap.py | ensure_helper | mkdir | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/voice_process_entry.py | isolate_standard_streams | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/voiceprint.py | KeyringKeyProvider.get_or_create | set_password | 1 | unsupported | miscellaneous |

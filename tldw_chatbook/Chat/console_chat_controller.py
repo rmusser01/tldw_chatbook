@@ -869,7 +869,6 @@ CONSOLE_PRE_PROVIDER_SETUP_BUDGET_SECONDS = 10.0
 #: anything. Self-healing survives: the original worker clears the flag and
 #: caches the service if the OS ever answers.
 _PERSONAL_CONTEXT_BOOTSTRAP_IN_FLIGHT = threading.Event()
-_DISPATCH_IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}\Z", re.ASCII)
 
 
 
@@ -13890,6 +13889,7 @@ class ConsoleChatController:
         from .console_retry_capture import (
             RetryDispatchCheckpoint,
             freeze_retry_capture,
+            retry_checkpoint_cas_completed,
             stream_retry,
         )
 
@@ -14021,10 +14021,8 @@ class ConsoleChatController:
                 if record is not None:
                     await record.settle()
         except asyncio.CancelledError:
-            if self._retry_checkpoint_cas_completed(
-                session_id,
-                claimed,
-                expected_attempt_id=retry_attempt_id,
+            if retry_checkpoint_cas_completed(
+                self, session_id, claimed, expected_attempt_id=retry_attempt_id
             ):
                 self._restore_dispatch_recovery_after_settlement_failure(
                     session_id,
@@ -14050,10 +14048,8 @@ class ConsoleChatController:
                 claimed.assistant_message_id,
                 "Response recovery failed. Try again or discard.",
             )
-            if self._retry_checkpoint_cas_completed(
-                session_id,
-                claimed,
-                expected_attempt_id=retry_attempt_id,
+            if retry_checkpoint_cas_completed(
+                self, session_id, claimed, expected_attempt_id=retry_attempt_id
             ):
                 self._restore_dispatch_recovery_after_settlement_failure(
                     session_id,
@@ -14089,54 +14085,6 @@ class ConsoleChatController:
             preparation_id=claimed.preparation_id,
             provider_started=True,
         )
-
-    def _retry_checkpoint_cas_completed(
-        self,
-        session_id: str,
-        claimed: Any,
-        *,
-        expected_attempt_id: str | None,
-    ) -> bool:
-        """Detect an exact Retry CAS even if a local wrapper raises afterward."""
-
-        before = claimed.checkpoint
-        current = self.store.dispatch_recovery_for_session(session_id)
-        after = current.checkpoint if current is not None else None
-        if (
-            before is None
-            or after is None
-            or current.assistant_message_id != claimed.assistant_message_id
-            or before.state
-            not in {
-                ConsoleDispatchCheckpointState.ACCEPTED,
-                ConsoleDispatchCheckpointState.DISPATCH_STARTED,
-            }
-            or type(expected_attempt_id) is not str
-            or _DISPATCH_IDENTIFIER_RE.fullmatch(expected_attempt_id) is None
-            or expected_attempt_id == before.attempt_id
-        ):
-            return False
-
-        def step(checkpoint: Any, state: Any) -> Any:
-            return replace(
-                checkpoint,
-                state=state,
-                checkpoint_revision=checkpoint.checkpoint_revision + 1,
-                assistant_message_version=checkpoint.assistant_message_version + 1,
-            )
-
-        started = ConsoleDispatchCheckpointState.DISPATCH_STARTED
-        moved = replace(before, attempt_id=expected_attempt_id)
-        if before.state is started:
-            return after == step(moved, started)
-        # ADR-079 (2026-11-30): a Retry response's press rotates its attempt and
-        # its request going out starts it; its own mix-in save marks the row.
-        authority = replace(before.frozen_authority, attempt_id=expected_attempt_id)
-        rotated = step(replace(moved, frozen_authority=authority), before.state)
-        after = replace(
-            after, mixin_snapshot_schema_version=rotated.mixin_snapshot_schema_version
-        )
-        return after in (rotated, step(rotated, started))
 
     def _recovery_has_live_postcommit_continuation(
         self,

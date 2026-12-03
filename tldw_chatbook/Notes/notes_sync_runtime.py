@@ -363,25 +363,22 @@ def _fallback_root_display_name(
 class NotesSyncRootRuntimeSnapshot:
     """Path-free status projection for one lasting-sync root.
 
-    ``published_at`` is the wall clock (``time.time()``) at which the runtime
-    published this status -- TASK-32633 (N-03): the healthy row says when it
-    was last confirmed instead of an unqualified "Up to date", and that time
-    has to come from the publication, never from the paint. ``None`` only for
-    a snapshot built by hand.
+    ``published_at`` is the wall clock (``time.time()``) at which the runtime published
+    this status -- TASK-32633 (N-03): the healthy row says when it was last confirmed
+    instead of an unqualified "Up to date", and that time has to come from the
+    publication, never from the paint. ``None`` only for a snapshot built by hand.
 
-    ``watching`` (TASK-34000.50) is whether a watcher is running for this
-    root's lease RIGHT NOW: read live by :meth:`NotesSyncRuntimeOwner.snapshot`
-    and stamped onto every listener notification, never frozen into the
-    stored publication (startup publishes each root's ``up_to_date`` before
-    it starts the watcher, and a backup fence stops the watcher without
-    publishing anything). A healthy status with ``watching`` False is a row
-    nothing is carrying changes for; the projection says so.
+    ``watching`` (TASK-34000.50) is whether a watcher is running for this root's lease
+    RIGHT NOW: read live by :meth:`NotesSyncRuntimeOwner.snapshot` and stamped onto
+    every listener notification, never frozen into the stored publication (startup
+    publishes each root's ``up_to_date`` before it starts the watcher, and a backup
+    fence stops the watcher without publishing anything). A healthy status with
+    ``watching`` False is a row nothing is carrying changes for; the projection says so.
 
-    ``display_name`` (TASK-32451) is the root's managed folder's name -- the
-    label the user typed at setup, the same one the Notes tree shows -- or
-    one of the owner's honest fallbacks for a root that has no folder yet.
-    A bounded non-path label, never a path: ``""`` only for a snapshot
-    built by hand.
+    ``display_name`` (TASK-32451) is the root's managed folder's name -- the label the
+    user typed at setup, the same one the Notes tree shows -- or one of the owner's
+    honest fallbacks for a root that has no folder yet. A bounded non-path label, never
+    a path: ``""`` only for a snapshot built by hand.
     """
 
     root_id: str
@@ -1001,24 +998,21 @@ class _ProductionRuntimeAdapter:
     def _identity_claimed(self, device: int, inode: int) -> bool:
         """Whether an active binding records this file identity (TASK-34789).
 
-        The filesystem adapter asks before it adopts a new file's inode
-        number, so that a file sync writes avoids a number an active binding
-        still records. ext4 reuses the number a replaced file gave back at
-        once, that file's binding keeps recording it until its own commit,
-        and a second binding committed on it ends ``executor_failed`` on the
-        store's unique identity index. That takes two folders allocating from
-        the same group: reproduced on ext4 in CI by a test that forces the
-        order, and under a model of the numbering; not observed in the app.
+        The filesystem adapter asks before it adopts a new file's inode number, so that
+        a file sync writes avoids a number an active binding still records. ext4 reuses
+        the number a replaced file gave back at once, that file's binding keeps
+        recording it until its own commit, and a second binding committed on it ends
+        ``executor_failed`` on the store's unique identity index. That takes two folders
+        allocating from the same group: reproduced on ext4 in CI by a test that forces
+        the order, and under a model of the numbering; not observed in the app.
 
-        Advisory. That index stays the authority, so when the store cannot
-        answer, the write goes ahead exactly as it did before this check
-        existed and the binding commit decides. What else gets through: a
-        file sync did not create (an editor's rename, a file copied in), more
-        claimed numbers in a row than the adapter holds at once, and the
-        number of a binding migrated from the legacy engine and not committed
-        since, whose record uses another formula. Runs on the worker thread
-        the executor gave the filesystem call, on that thread's own
-        connection.
+        Advisory. That index stays the authority, so when the store cannot answer, the
+        write goes ahead exactly as it did before this check existed and the binding
+        commit decides. What else gets through: a file sync did not create (an editor's
+        rename, a file copied in), more claimed numbers in a row than the adapter holds
+        at once, and the number of a binding migrated from the legacy engine and not
+        committed since, whose record uses another formula. Runs on the worker thread
+        the executor gave the filesystem call, on that thread's own connection.
         """
 
         try:
@@ -2607,31 +2601,28 @@ class NotesSyncRuntimeOwner:
     def _watch_lease(self, root_id: str, *, persisted: bool) -> None:
         """Start the watcher for a lease taken after start (TASK-34000.50).
 
-        Startup starts the watcher once, after its loop (admission is still
-        closed while it runs, so this is a no-op there). A lease acquired
-        LATER -- Review on a folder held at startup, Recovery, the released
-        pass, Resume, a migration activation -- used to leave the root leased
-        and healthy with nothing polling it, because only Check changes
-        called :meth:`_start_watcher`. Enforced here, at the one place leases
-        are made, the invariant is "a persisted root leased under open
-        admission has a running watcher", whoever took the lease.
+        Startup starts the watcher once, after its loop (admission is still closed while
+        it runs, so this is a no-op there). A lease acquired LATER -- Review on a folder
+        held at startup, Recovery, the released pass, Resume, a migration activation --
+        used to leave the root leased and healthy with nothing polling it, because only
+        Check changes called :meth:`_start_watcher`. Enforced here, at the one place
+        leases are made, the invariant is "a persisted root leased under open admission
+        has a running watcher", whoever took the lease.
 
-        Only a NEW lease starts one. A root already leased is either watched
-        (startup starts the watcher for every lease it took) or the runtime
-        is ``failed`` because its watcher died -- and a dead watcher is
-        restarted only by a Check changes whose check succeeds
-        (:meth:`request_sync_now`, which also resets the runtime status;
-        pinned by ``test_failed_sync_now_check_does_not_restart_the_watcher``),
-        so this also declines unless the runtime is ``active``: under
-        ``failed`` no hint is admitted anyway (:meth:`schedule_hint`) and the
-        rows already read "⚠ Sync stopped · Next: Check changes".
+        Only a NEW lease starts one. A root already leased is either watched (startup
+        starts the watcher for every lease it took) or the runtime is ``failed`` because
+        its watcher died -- and a dead watcher is restarted only by a Check changes
+        whose check succeeds (:meth:`request_sync_now`, which also resets the runtime
+        status; pinned by ``test_failed_sync_now_check_does_not_restart_the_watcher``),
+        so this also declines unless the runtime is ``active``: under ``failed`` no hint
+        is admitted anyway (:meth:`schedule_hint`) and the rows already read "⚠ Sync
+        stopped · Next: Check changes".
 
-        Not for a provisional lease (``persisted`` False: a setup review's
-        folder, which the store has never seen and a hint could only fail
-        on -- activation starts the watcher itself once the root exists), and
-        never for a root Pause is closing: its late lease is about to be
-        released, and :meth:`_resume_root` re-leases it when it comes back.
-        :meth:`_start_watcher` keeps its own guards (closing, maintenance
+        Not for a provisional lease (``persisted`` False: a setup review's folder, which
+        the store has never seen and a hint could only fail on -- activation starts the
+        watcher itself once the root exists), and never for a root Pause is closing: its
+        late lease is about to be released, and :meth:`_resume_root` re-leases it when
+        it comes back. :meth:`_start_watcher` keeps its own guards (closing, maintenance
         fence, admission, idempotent while a watcher task runs).
         """
 
@@ -3962,14 +3953,13 @@ class NotesSyncRuntimeOwner:
     async def note_changed(self, note_id: str) -> tuple[str, ...]:
         """Hint every admitted root that binds this note (task-32604).
 
-        The note side had no change producer at all: ``changed_root_ids``
-        signs filesystem metadata only, so the polling watcher was the sole
-        source of hints and a note edited in Chatbook left its root looking
-        unchanged -- the planner's pending ``update_file`` was never run and
-        the file kept its old bytes until something touched the disk. This
-        is the note-side producer for the SAME mechanism the watcher drives
-        (:meth:`schedule_hint`), so both sides converge on one automatic
-        pass with one set of gates.
+        The note side had no change producer at all: ``changed_root_ids`` signs
+        filesystem metadata only, so the polling watcher was the sole source of hints
+        and a note edited in Chatbook left its root looking unchanged -- the planner's
+        pending ``update_file`` was never run and the file kept its old bytes until
+        something touched the disk. This is the note-side producer for the SAME
+        mechanism the watcher drives (:meth:`schedule_hint`), so both sides converge on
+        one automatic pass with one set of gates.
 
         TASK-32633 (N-03): a root held by the planner's own classification --
         "needs attention" from an automatic pass, no Recovery entry behind
@@ -4131,17 +4121,16 @@ class NotesSyncRuntimeOwner:
     async def _run_released_pass(self, root_id: str) -> bool:
         """Lease a released root if needed, re-plan it, and start the watcher.
 
-        Startup publishes a persisted hold without leasing the root, so no
-        hint can reach it (before TASK-34000.50 a Review or Check changes on
-        that row leased it without starting the watcher, which left it just
-        as unreachable; a lease now starts the watcher, and this pass remains
-        the path for a root that is still unleased, or leased while the
-        watcher could not start). Once
-        :meth:`_release_planner_hold` has cleared the hold, the root takes
-        exactly the pass Recovery's settle takes (:meth:`_run_settled_pass`,
-        which does not depend on the watcher) and the watcher is started for
-        the lease it now holds. Runs inside the producer fence: maintenance
-        that closed admission meanwhile refuses it and the hold is put back.
+        Startup publishes a persisted hold without leasing the root, so no hint can
+        reach it (before TASK-34000.50 a Review or Check changes on that row leased it
+        without starting the watcher, which left it just as unreachable; a lease now
+        starts the watcher, and this pass remains the path for a root that is still
+        unleased, or leased while the watcher could not start). Once
+        :meth:`_release_planner_hold` has cleared the hold, the root takes exactly the
+        pass Recovery's settle takes (:meth:`_run_settled_pass`, which does not depend
+        on the watcher) and the watcher is started for the lease it now holds. Runs
+        inside the producer fence: maintenance that closed admission meanwhile refuses
+        it and the hold is put back.
 
         Returns:
             Whether a pass ran. A lease refusal has already published its own

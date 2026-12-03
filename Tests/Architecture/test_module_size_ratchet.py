@@ -83,7 +83,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-14: re-measured after rebasing onto dev 14e13291aa (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 1165 -> 1164.
     # 2026-12-01, TASK-33621.209 (owner decision 14; growth only): 1164 ->
     # 1167 (+3), exact. A Retry response's dispatch write goes to the bridge.
-    "tldw_chatbook/Chat/console_agent_reply.py": 1167,
+    "tldw_chatbook/Chat/console_agent_reply.py": 1164,
     "tldw_chatbook/Chat/console_settings_persistence.py": 788,
     "tldw_chatbook/Chat/console_memory_banner.py": 207,
     "tldw_chatbook/Chat/console_trace_maintenance_runtime.py": 185,
@@ -209,9 +209,8 @@ _BUDGETS: dict[str, int] = {
     # PR3345: explicit owner source-count waiver; exact measurements, no runtime changes.
     "tldw_chatbook/app_served.py": 150,
     "tldw_chatbook/Backup_Recovery/storage_admission.py": 4201,
-    # TASK-37173 report readers crossed the inventory threshold. Pin exact sizes.
-    "tldw_chatbook/DB/AgentRuns_DB.py": 4053,
-    "tldw_chatbook/Chat/console_trace_repository.py": 4046,
+    # TASK-37173 first measured the report readers at 4053 and 4046 lines.
+    # The effective AgentRuns and trace repository pins are listed below.
     # TASK-33011: the Library ingest queue moved verbatim out of app.py. At
     # 4,999 lines it is larger than two rows below, so it is born governed.
     # 2026-10-03 (PR #2993): TASK-20973's provenance block added 16 lines;
@@ -515,7 +514,7 @@ _BUDGETS: dict[str, int] = {
     # 22,309 (+19), exact. A Retry response's start keeps its own press's
     # attempt, and a temporary chat's owner takes the repository's rotation
     # guards (review A-I1, A-m2).
-    "tldw_chatbook/Chat/console_chat_store.py": 22309,
+    "tldw_chatbook/Chat/console_chat_store.py": 22280,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1536,7 +1535,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-01, TASK-33621.209 (owner decision 14; growth only): 8,453 ->
     # 8,458 (+5), exact. The run signals carry a Retry response's dispatch
     # write to the agent bridge.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8458,
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8453,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,

@@ -1410,10 +1410,9 @@ class ConsoleTraceService:
     ) -> PostDispatchTraceImportResult:
         """Redeem one complete gateway manifest after its conversation pair commits.
 
-        A typed confirmed pre-commit failure releases the same manifest.  Every
-        other exception is uncertain, so the repository's deterministic importer
-        is invoked once more to reconcile before the capability is consumed or
-        abandoned.
+        A typed confirmed pre-commit failure releases the same manifest.  Every other
+        exception is uncertain, so the repository's deterministic importer is invoked
+        once more to reconcile before the capability is consumed or abandoned.
         """
         from tldw_chatbook.Chat.console_voice_trace_gateway import (
             _ClaimReleaseDisposition,
@@ -2541,23 +2540,20 @@ class ConsoleTraceService:
     ) -> tuple[SurfaceDeltaAdmission, object]:
         """Plan an append, no-op, or bounded one-item surface replacement.
 
-        A verified completed tool turn can replace its bounded suffix with
-        the saved assistant revision and append the next saved user. Resolve
-        prior references in the caller's transaction without copying a
-        transcript into the admission or call row.
+        A verified completed tool turn can replace its bounded suffix with the saved
+        assistant revision and append the next saved user. Resolve prior references in
+        the caller's transaction without copying a transcript into the admission or call
+        row.
 
         Provenance descriptors and provider values align across messages and
-        continuations. The prepared route/request identities bind the call.
-        Optional completed-tool and retry witnesses are revalidated. The
-        current saved user and disclosure policy bind the incoming call.
-        Transient credentials are used only for filtered comparison and
-        never stored in the admission or ledger.
-        Edit and resend, Regenerate, Continue and Retry recapture from the
-        user row. Retry removes only its own turn's rows in one link
-        (ADR-337 amendment 2026-11-29). A following send may replace those
-        rows only with its own checked AfterActionCall evidence.
-        A caller that may re-record a send can keep deferred_refusals
-        and emit one refusal record if no plan succeeds.
+        continuations. The prepared route/request identities bind the call. Optional
+        completed-tool and retry witnesses are revalidated. The current saved user and
+        disclosure policy bind the incoming call. Transient credentials are used only
+        for filtered comparison and never stored in the admission or ledger. Edit and
+        resend, Regenerate, Continue and Retry recapture from the user row. Retry
+        removes only its own turn's rows in one link (ADR-337 amendment 2026-11-29). A
+        following send may replace those rows only with its own checked AfterActionCall
+        evidence. When re-recording, defer refusals and record one if every plan fails.
 
         Returns:
             The admitted delta and verification boundary.
@@ -3035,11 +3031,10 @@ class ConsoleTraceService:
                         compound_start, origin_head.sequence
                     )
                 )
-            # A rewritten tail wider than one replacement is stored as a chain
-            # of links (ADR-337 amendment 2026-11-06). Dead sequences an earlier
-            # replacement left inside a link count toward its span.
-            # A slot put back after the tail stays where it is: the links
-            # skip it (ADR-337 amendment 2026-11-25).
+            # A rewritten tail wider than one replacement is stored as a chain of links
+            # (ADR-337 amendment 2026-11-06). Dead sequences an earlier replacement left
+            # inside a link count toward its span. A slot put back after the tail stays
+            # where it is: the links skip it (ADR-337 amendment 2026-11-25).
             retained_slot = (
                 active[0][1] if prefix and active[0][2][0] == "rendered_system" else None
             )
@@ -3659,15 +3654,13 @@ class ConsoleTraceService:
     ) -> tuple[str | None, tuple[tuple[str, str, str | None], ...]]:
         """Find a bounded unanswered owner through exact untraced saved turns.
 
-        In the caller's transaction, look back from the incoming saved user
-        over live saved revisions in the same conversation. Each skipped
-        response must be discarded or failed-empty. A complete response needs
-        its exact assistant descriptor. Intermediate turns cannot own captured
-        calls.
+        In the caller's transaction, look back from the incoming saved user over live
+        saved revisions in the same conversation. Each skipped response must be
+        discarded or failed-empty. A complete response needs its exact assistant
+        descriptor. Intermediate turns cannot own captured calls.
 
-        Return the original assistant owner and ordered follow-up triples, or
-        (None, ()) if any source, closure or parent is unproven. Query errors
-        propagate.
+        Return the original assistant owner and ordered follow-up triples, or (None, ())
+        if any source, closure or parent is unproven. Query errors propagate.
         """
         remaining = list(preceding_descriptors[-MAX_SURFACE_REPLACEMENT_SPAN:])
         next_turn_id = current_turn_id
@@ -4075,24 +4068,23 @@ class ConsoleTraceService:
         """Derive one full structural projection from an opaque parent and delta.
 
         Use the caller's transaction to verify durable references and an optional
-        replacement witness. Provenance describes the incoming delta for a warm
-        parent. Cold reconstruction also verifies the retained prefix. A missing
-        checkpoint starts a new or cold surface. Callers cannot bless a prefix.
+        replacement witness. Provenance describes the incoming delta for a warm parent.
+        Cold reconstruction also verifies the retained prefix. A missing checkpoint
+        starts a new or cold surface. Callers cannot bless a prefix.
 
-        Align original provider values with their descriptors. An existing
-        reservation belongs to an owned retry. Transient credentials compare
-        artifacts with their filtered durable projection and never persist.
+        Align original provider values with their descriptors. An existing reservation
+        belongs to an owned retry. Transient credentials compare artifacts with their
+        filtered durable projection and never persist.
 
-        Optional retained artifacts use active physical sequences as keys.
-        Verify each independently and never override saved revisions. These
-        values stay local to the immutable dispatch boundary. A rendered system
-        tuple pairs the provider-owned leading slot with the original row.
-        Verify the slot independently and persist the row in the call header.
+        Optional retained artifacts use active physical sequences as keys. Verify each
+        independently and never override saved revisions. These values stay local to the
+        immutable dispatch boundary. A rendered system tuple pairs the provider-owned
+        leading slot with the original row. Verify the slot independently and persist
+        the row in the call header.
 
-        Return an owned boundary with verified provenance and original dispatch
-        values to extend the admitted surface. A non-SurfaceDeltaAdmission raises
-        TypeError. Unverified parent, value, provenance or replacement evidence
-        raises ValueError.
+        Return an owned boundary with verified provenance and original dispatch values
+        to extend the admitted surface. A non-SurfaceDeltaAdmission raises TypeError.
+        Unverified parent, value, provenance or replacement evidence raises ValueError.
         """
 
         if type(admission) is not SurfaceDeltaAdmission:
@@ -5337,14 +5329,13 @@ class ConsoleTraceService:
     ) -> dict[SurfaceReferenceKey, object]:
         """Resolve canonical provider values in bounded SQL batches.
 
-        This is the provider-surface verification path, not a trace-disclosure
-        reader. It deliberately returns live canonical values without applying
-        trace-only PII masks, because masking must never alter bytes sent to a
-        provider. Historical viewer/export code must instead resolve each call
-        with its frozen policy through
-        ``project_semantic_revision_trace_message``. Retired canonical locators
-        remain unavailable here rather than substituting a masked trace artifact
-        into a future provider request.
+        This is the provider-surface verification path, not a trace-disclosure reader.
+        It deliberately returns live canonical values without applying trace-only PII
+        masks, because masking must never alter bytes sent to a provider. Historical
+        viewer/export code must instead resolve each call with its frozen policy through
+        ``project_semantic_revision_trace_message``. Retired canonical locators remain
+        unavailable here rather than substituting a masked trace artifact into a future
+        provider request.
         """
 
         unique = tuple(dict.fromkeys(keys))

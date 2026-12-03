@@ -10,11 +10,16 @@ from Tests.Chat.test_console_dispatch_recovery import (
     _insert,
     _NoReplayGateway,
     _restored_store,
+    _transition,
 )
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleDispatchRecoveryActionId,
     ConsoleDispatchRecoveryKind,
+)
+from tldw_chatbook.Chat.console_dispatch_checkpoint import (
+    ConsoleDispatchCheckpointState,
+    ConsoleDispatchResultStatus,
 )
 from tldw_chatbook.Chat.console_trace_read_budget import _TraceReadBudget
 from tldw_chatbook.DB.mobile_consolidation_receipts import (
@@ -132,6 +137,15 @@ async def test_imported_checkpoint_offers_only_actual_discard_then_fresh_accepta
         )
         assert not controller._hydrate_dispatch_recovery_queue(session, force=True)
         assert not (await controller.retry_dispatch_recovery(session)).accepted
+        rotation = replace(
+            _transition(recovery.checkpoint, "new-local-attempt"),
+            new_state=ConsoleDispatchCheckpointState.ACCEPTED,
+            expected_attempt_id=recovery.checkpoint.attempt_id,
+        )
+        rotated = repository.cas_state(rotation)
+        assert rotated.status is ConsoleDispatchResultStatus.CONFLICT
+        current = repository.reconcile_for_session(conversation)
+        assert current.checkpoint == recovery.checkpoint
         assert (await controller.discard_dispatch_recovery(session)).accepted
         assert gateway.resolve_calls == 0 and gateway.provider_states == []
         assert db.get_message_by_id("user-1")["content"] == "hello"

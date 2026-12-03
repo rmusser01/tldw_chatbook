@@ -7498,11 +7498,10 @@ class AgentService:
         try:
             self._settle_fleet(config, should_cancel, turn_started)
         except Exception:  # noqa: BLE001 — the answer is already produced
-            # Defence in depth for the class of bug the `thread.start()`
-            # guard above fixes one instance of: whatever goes wrong while
-            # settling children, it must not cost this turn its manifest or
-            # leak the run-log writer's file descriptor. The two calls
-            # below are the run tree's only cleanup.
+            # Defence in depth for the class of bug the `thread.start()` guard above
+            # fixes one instance of: whatever goes wrong while settling children, it
+            # must not cost this turn its manifest or leak the run-log writer's file
+            # descriptor. The two calls below are the run tree's only cleanup.
             logger.error(
                 "settling sub-agents at end of turn failed; finalizing the run anyway"
             )

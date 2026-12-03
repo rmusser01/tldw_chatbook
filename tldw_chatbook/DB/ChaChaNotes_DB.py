@@ -4191,17 +4191,15 @@ DELETE FROM keywords
             # statement, so an interrupted base-schema apply left its
             # already-executed DDL on disk.
             #
-            # Be precise about what that did and did not cost, because the
-            # answer is NOT the same as for the migration steps. This script
-            # is already fully re-enterable on its own terms -- measured, not
-            # assumed: 42 ``CREATE TRIGGER`` statements but 42 matching
-            # ``DROP TRIGGER IF EXISTS`` (zero creates without a preceding
-            # drop), all 12 ``CREATE TABLE`` / 6 ``CREATE VIRTUAL TABLE`` /
-            # 15 ``CREATE INDEX`` carrying ``IF NOT EXISTS``, and both
-            # top-level inserts written ``INSERT OR IGNORE``. Sweeping all
-            # 120 interruption points of this script on the pre-fix code, the
-            # retry reached version 42 in 120 of 120 cases. A half-applied v4
-            # base was never a brick.
+            # Be precise about what that did and did not cost, because the answer is NOT
+            # the same as for the migration steps. This script is already fully
+            # re-enterable on its own terms -- measured, not assumed: 42 ``CREATE
+            # TRIGGER`` statements but 42 matching ``DROP TRIGGER IF EXISTS`` (zero
+            # creates without a preceding drop), all 12 ``CREATE TABLE`` / 6 ``CREATE
+            # VIRTUAL TABLE`` / 15 ``CREATE INDEX`` carrying ``IF NOT EXISTS``, and both
+            # top-level inserts written ``INSERT OR IGNORE``. Sweeping all 120
+            # interruption points of this script on the pre-fix code, the retry reached
+            # version 42 in 120 of 120 cases. A half-applied v4 base was never a brick.
             #
             # What the port buys is the leftover state, not the recovery: at
             # the worst interruption point the pre-fix path left 111
@@ -22354,15 +22352,14 @@ class TransactionContextManager:
         self.transaction_observer_token: object | None = None
         self.connection_use_token: object | None = None
         self.cursor: sqlite3.Cursor | None = None
-        # RESERVED up front (``BEGIN IMMEDIATE``) for read-then-write
-        # transactions: a DEFERRED begin that reads (e.g. MAX(seq)) before
-        # writing can hit SQLite's non-retryable snapshot/upgrade deadlock
-        # when a concurrent writer commits in between -- the losing
-        # transaction rolls back with "database is locked" no matter how
-        # long the busy timeout is. IMMEDIATE takes the write lock before
-        # the first read, so concurrent writers queue on the busy timeout
-        # instead of deadlocking. Only affects the OUTERMOST
-        # manager-owned transaction; nested/borrowed paths are untouched.
+        # RESERVED up front (``BEGIN IMMEDIATE``) for read-then-write transactions: a
+        # DEFERRED begin that reads (e.g. MAX(seq)) before writing can hit SQLite's
+        # non-retryable snapshot/upgrade deadlock when a concurrent writer commits in
+        # between -- the losing transaction rolls back with "database is locked" no
+        # matter how long the busy timeout is. IMMEDIATE takes the write lock before the
+        # first read, so concurrent writers queue on the busy timeout instead of
+        # deadlocking. Only affects the OUTERMOST manager-owned transaction;
+        # nested/borrowed paths are untouched.
         self.immediate = bool(immediate)
 
     def __enter__(self):

@@ -1295,9 +1295,17 @@ class ConsoleDispatchRepository:
                     raise ConsoleDispatchCheckpointValidationError(
                         "Invalid dispatch transition."
                     )
-                # An accepted checkpoint names its frozen authority's attempt;
-                # only the attempt is new, as Retry's retrieval attempt is.
+                # Account for decoding and canonical verification before the codec.
+                budget.json(authority_json)
+                budget.json(authority_json)
                 authority = parse_console_turn_library_authority_json(authority_json)
+                if authority.attempt_id != row["attempt_id"]:
+                    raise ConsoleDispatchCheckpointValidationError(
+                        "Invalid dispatch transition."
+                    )
+                # Replacement uses the same shape and a different attempt identifier.
+                budget.json(authority_json)
+                budget.value(transition.new_attempt_id, text_copies=3)
                 authority_json = dump_console_turn_library_authority_json(
                     dataclasses.replace(authority, attempt_id=transition.new_attempt_id)
                 )

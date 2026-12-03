@@ -39,6 +39,7 @@ from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleProviderIntent,
     ConsoleResolvedDestination,
     ConsoleTurnLibraryAuthority,
+    dump_console_turn_library_authority_json,
 )
 from tldw_chatbook.Chat.console_dispatch_repository import (
     ConsoleDispatchCheckpointValidationError,
@@ -396,6 +397,44 @@ def test_an_accepted_checkpoint_changes_in_place_only_to_rotate_its_attempt(
     with pytest.raises(ConsoleDispatchCheckpointValidationError):
         write(started, "attempt-4")
     assert _reconcile(repository, conversation_id).checkpoint == started
+
+
+def test_retry_rotation_cannot_rebind_a_mismatched_frozen_authority(
+    tmp_path: Path,
+) -> None:
+    db, conversation_id, repository = _database(tmp_path / "mismatched-rotation.sqlite")
+    checkpoint = _insert(db, repository, _acceptance(conversation_id))
+    unrelated = dump_console_turn_library_authority_json(
+        replace(checkpoint.frozen_authority, attempt_id="unrelated-attempt")
+    )
+    with db.transaction(immediate=True) as cursor:
+        cursor.execute(
+            "UPDATE console_dispatch_checkpoints SET frozen_authority_json = ? "
+            "WHERE assistant_message_id = ?",
+            (unrelated, checkpoint.assistant_message_id),
+        )
+
+    rotation = replace(
+        _transition(checkpoint, "attempt-2"),
+        new_state=ConsoleDispatchCheckpointState.ACCEPTED,
+        expected_attempt_id=checkpoint.attempt_id,
+    )
+    with pytest.raises(ConsoleDispatchCheckpointValidationError):
+        repository.cas_state(rotation)
+
+    row = db.get_connection().execute(
+        "SELECT attempt_id, frozen_authority_json, checkpoint_revision "
+        "FROM console_dispatch_checkpoints WHERE assistant_message_id = ?",
+        (checkpoint.assistant_message_id,),
+    ).fetchone()
+    assert tuple(row) == (
+        checkpoint.attempt_id,
+        unrelated,
+        checkpoint.checkpoint_revision,
+    )
+    assert db.get_message_by_id(checkpoint.assistant_message_id)["version"] == (
+        checkpoint.assistant_message_version
+    )
 
 
 def _transition(checkpoint, attempt_id):

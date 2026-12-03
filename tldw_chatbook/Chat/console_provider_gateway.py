@@ -3134,18 +3134,16 @@ class ConsoleProviderGateway:
         # `http_client`/`_client_loop` directly before any loop has touched
         # the gateway.
         self._client_loop: asyncio.AbstractEventLoop | None = None
-        # Whether the client built above (or injected) has ever been
-        # resolved through `_active_http_client`/`aclose`'s "unclaimed
-        # client" escape hatches. `_client_loop is None` is NOT a safe proxy
-        # for "never claimed": `aclose()` resets it to `None` on every
-        # teardown, including after a real loop already claimed and
-        # released a client, so re-deriving "unclaimed" from it would let a
+        # Whether the client built above (or injected) has ever been resolved through
+        # `_active_http_client`/`aclose`'s "unclaimed client" escape hatches.
+        # `_client_loop is None` is NOT a safe proxy for "never claimed": `aclose()`
+        # resets it to `None` on every teardown, including after a real loop already
+        # claimed and released a client, so re-deriving "unclaimed" from it would let a
         # SECOND loop adopt a client a FIRST loop already bound internally
-        # (httpx/httpcore lazily bind connection-pool locks to whichever
-        # loop first touches them) -- silently reintroducing the very
-        # cross-loop binding failure this per-loop cache exists to
-        # eliminate. This flag is set exactly once, on the first-ever
-        # resolution, and `aclose()` never restores it.
+        # (httpx/httpcore lazily bind connection-pool locks to whichever loop first
+        # touches them) -- silently reintroducing the very cross-loop binding failure
+        # this per-loop cache exists to eliminate. This flag is set exactly once, on the
+        # first-ever resolution, and `aclose()` never restores it.
         self._client_ever_claimed = False
         # Guards every read-check-create of `_loop_clients` (and the mirror
         # fields above) as a single atomic critical section (PR #629 Fix
@@ -3157,22 +3155,19 @@ class ConsoleProviderGateway:
         # `_loop_clients`, or race two callers into each building their own
         # client for what should be the same cache slot.
         self._client_lock = threading.Lock()
-        # Per-loop client cache (TASK-1064 item 1, same shape as the fix
-        # applied to `GitHubAPIClient` under TASK-981 / PR #1009): every
-        # event loop that is *currently alive* and has touched
-        # `_active_http_client()` gets its own owned `httpx.AsyncClient`, so
-        # two loops alive at the same time -- the app's own event loop
-        # awaiting a readiness probe while an agent-runtime generation call
-        # is bridged in from a worker thread's fresh per-turn
-        # ``asyncio.run()`` -- never fight over, or close, each other's
-        # client. A single-slot cache (the previous design) discarded and
-        # scheduled `aclose()` of whatever the *other*, still-live loop was
-        # using on every cross-loop touch -- closing a client mid-flight.
-        # Keyed by the loop object itself via a `WeakKeyDictionary` so an
-        # entry can be reclaimed as soon as nothing else references that
-        # loop; pruned proactively in `_prune_closed_loops` so a long-running
-        # process that bridges many short-lived per-turn loops over time
-        # doesn't accumulate dead entries waiting on GC alone.
+        # Per-loop client cache (TASK-1064 item 1, same shape as the fix applied to
+        # `GitHubAPIClient` under TASK-981 / PR #1009): every event loop that is
+        # *currently alive* and has touched `_active_http_client()` gets its own owned
+        # `httpx.AsyncClient`, so two loops alive at the same time -- the app's own
+        # event loop awaiting a readiness probe while an agent-runtime generation call
+        # is bridged in from a worker thread's fresh per-turn ``asyncio.run()`` -- never
+        # fight over, or close, each other's client. A single-slot cache (the previous
+        # design) discarded and scheduled `aclose()` of whatever the *other*, still-live
+        # loop was using on every cross-loop touch -- closing a client mid-flight. Keyed
+        # by the loop object itself via a `WeakKeyDictionary` so an entry can be
+        # reclaimed as soon as nothing else references that loop; pruned proactively in
+        # `_prune_closed_loops` so a long-running process that bridges many short-lived
+        # per-turn loops over time doesn't accumulate dead entries waiting on GC alone.
         self._loop_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = weakref.WeakKeyDictionary()
         self._config_provider = config_provider or (lambda: {})
         self._context_windows: ContextWindowCache | None = None
