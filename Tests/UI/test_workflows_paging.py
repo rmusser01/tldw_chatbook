@@ -212,18 +212,21 @@ async def test_oversized_search_recovers_without_changing_open_draft(tmp_path, c
         await settled(pilot, lambda: "Unable to load" in painted_text(harness.screen))
         assert screen.controller.draft == draft
         search.value = "Workflow 22"
-        await settled(
-            pilot,
-            lambda: (
-                "Unable to load" not in painted_text(harness.screen)
-                and "Workflow 22" in painted_text(harness.screen)
-            ),
-        )
         listing = harness.screen.query_one(
             "#workflow-dialog-choices" if compact else "#workflow-library-list",
             OptionList,
         )
+        await settled(
+            pilot,
+            lambda: (
+                not listing.disabled
+                and listing.option_count == 1
+                and "Unable to load" not in painted_text(harness.screen)
+                and "Workflow 22" in painted_text(harness.screen)
+            ),
+        )
         assert not listing.disabled and listing.option_count == 1
+        assert "Workflow 22" in str(listing.get_option_at_index(0).prompt)
         assert screen.controller.draft == draft
         assert (
             harness.workflow_documents.get_head(revisions[-1].workflow_id)
