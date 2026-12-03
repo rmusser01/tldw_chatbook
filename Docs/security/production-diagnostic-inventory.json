@@ -1625,8 +1625,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 6,
-      "diagnostic_digest": "5392cc1716fe55dfd4a8",
+      "call_count": 4,
+      "diagnostic_digest": "49033a230a36113f4a55",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Image_Generation/adapters/modelstudio_image_adapter.py",
       "reason": "remaining Chatbook production diagnostic owner"

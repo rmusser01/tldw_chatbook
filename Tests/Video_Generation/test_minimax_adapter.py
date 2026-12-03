@@ -20,6 +20,7 @@ from tldw_chatbook.Video_Generation.adapters import minimax_video_adapter as mva
 from tldw_chatbook.Video_Generation.adapters.base import ResolvedReferenceAsset
 from tldw_chatbook.Video_Generation.exceptions import (
     VideoBackendUnavailableError,
+    VideoGenerationCancelled,
     VideoGenerationError,
 )
 from tldw_chatbook.Video_Generation.worker import build_request
@@ -322,7 +323,7 @@ def test_invalid_task_id_refused(adapter, http_recorder):
 # -- cancellation / timeout ---------------------------------------------------
 
 
-def test_cancel_event_stops_polling_and_calls_remote_cancel(adapter, http_recorder):
+def test_cancel_event_stops_polling_and_calls_remote_cancel(adapter, http_recorder, monkeypatch):
     import threading
 
     cancel_event = threading.Event()
@@ -333,7 +334,14 @@ def test_cancel_event_stops_polling_and_calls_remote_cancel(adapter, http_record
         "cancel_accepted_just_after_submit"
     ]["body"]
 
-    cancel_event.set()  # already cancelled before the first poll iteration
+    submit = adapter._submit
+
+    def stop_after_submit(*args):
+        task_id = submit(*args)
+        cancel_event.set()
+        return task_id
+
+    monkeypatch.setattr(adapter, "_submit", stop_after_submit)
     with pytest.raises(VideoGenerationError, match="cancelled by user"):
         adapter.generate(_request(), cancel_event=cancel_event)
 
@@ -385,10 +393,10 @@ def test_remote_cancel_failure_is_swallowed(adapter, http_recorder, monkeypatch)
     import threading
 
     cancel_event = threading.Event()
-    cancel_event.set()
 
     def submit_ok_delete_fails(method, url, **kwargs):
         if method == "POST":
+            cancel_event.set()
             return {"task_id": "t8"}
         if method == "DELETE":
             raise RuntimeError("cannot cancel a running task")
@@ -611,3 +619,24 @@ def test_stop_counts_only_minimaxs_current_status_refusal_as_refused(
         level == "WARNING" and "unconfirmed" in text and "http_status=400" in text
         for level, text in log_lines
     ), log_lines
+
+
+def test_pre_dispatch_stop_never_contacts_minimax(adapter, http_recorder, monkeypatch):
+    from tldw_chatbook.Chat.console_generate_video import video_stopped_text
+    from tldw_chatbook.Video_Generation.worker import run_generation
+
+    monkeypatch.setattr(
+        "tldw_chatbook.Video_Generation.worker.get_registry",
+        lambda: SimpleNamespace(
+            resolve_backend=lambda key: key, get_adapter=lambda key: adapter
+        ),
+    )
+    event = threading.Event()
+    event.set()
+    calls, _ = http_recorder
+    with pytest.raises(VideoGenerationCancelled) as stopped:
+        run_generation(_request(), cancel_event=event)
+    with pytest.raises(VideoGenerationCancelled):
+        adapter.generate(_request(), cancel_event=event)
+    assert not calls
+    assert "before" in video_stopped_text(stopped.value,backend="minimax").lower()

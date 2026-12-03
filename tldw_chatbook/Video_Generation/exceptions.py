@@ -1,11 +1,14 @@
 """Exceptions for video generation adapters."""
 
+from threading import Event
 from typing import Literal
 
-RemoteCancelOutcome = Literal["cancelled", "refused", "deleted", "unconfirmed"]
-"""What a paid remote backend did with a Stop (TASK-33621.50).
+RemoteCancelOutcome = Literal[
+    "not_submitted", "cancelled", "refused", "deleted", "unconfirmed"
+]
+"""What happened to the submitted work when the user pressed Stop (TASK-33621.50).
 
-``cancelled``: the vendor confirmed it cancelled the task, so it is not
+``not_submitted``: stopped before submission. ``cancelled``: the vendor confirmed it cancelled the task, so it is not
 billed. ``refused``: the vendor refused cancellation in the current status;
 remote state and billing remain uncertain. ``deleted``: a completed or failed
 task's record was deleted; this implies neither a successful clip nor a certain
@@ -34,9 +37,7 @@ class VideoGenerationCancelled(VideoGenerationError):
     A stop, not a failure (TASK-33621.45): callers report it as stopped.
 
     Attributes:
-        remote_cancel: For a paid remote backend, what the vendor did with
-            the cancel (see ``RemoteCancelOutcome``); ``None`` for a local
-            backend, where stopping costs nothing.
+        remote_cancel: The provider outcome, or ``not_submitted`` before dispatch.
     """
 
     def __init__(
@@ -47,3 +48,9 @@ class VideoGenerationCancelled(VideoGenerationError):
     ) -> None:
         super().__init__(message)
         self.remote_cancel = remote_cancel
+
+
+def raise_if_cancelled_before_submit(cancel_event: Event | None) -> None:
+    """Prevent a stopped request from creating a provider job."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise VideoGenerationCancelled("Video generation stopped before anything was sent", remote_cancel="not_submitted")
