@@ -12,7 +12,6 @@ from Tests.UI.test_console_terminal_integration import (
     _terminal_app,
     _wait_until,
 )
-from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
@@ -30,6 +29,23 @@ async def _settled_console(host, pilot):
 
     screen, _, _ = await _mounted(host, pilot, messages=False)
     return screen
+
+
+async def _wait_for_selector(screen, pilot, selector: str) -> None:
+    """Wait for the swapped Console center's ``selector`` (TASK-43753).
+
+    Open and Return swap the center in a later callback. The shared helper's
+    2 s wall-clock budget expired at load ~28 while the swap was still
+    mounting: the gate's timeout text already showed the Terminal workspace,
+    which landed during the last pause, never re-checked. Bounded by event
+    loop rounds instead, and checked once more after the last one.
+    """
+    for _ in range(400):
+        if screen.query(selector):
+            break
+        await pilot.pause(0.01)
+    assert screen.query(selector), f"{selector} never mounted"
+    await pilot.pause()
 
 
 async def _take_terminal_input(manager, session_id, pilot):
