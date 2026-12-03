@@ -1,0 +1,86 @@
+name: PR 3345 macOS native UAT evidence
+
+on:
+  push:
+    branches: [codex/pr-3345-native-uat-evidence]
+
+permissions:
+  contents: read
+
+jobs:
+  native-uat:
+    name: Detached child-trace import (macOS)
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      TESTED_SHA: 4af86653f5dd55f4b6a8d93c31852b46add31e34
+      TEST_NODE: "Tests/Backup_Recovery/test_mobile_child_trace_import.py::test_actual_child_link_import_preserves_native_ownership_and_receipts[True]"
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
+      PYTHONPATH: ".:packages/tldw_profile_core/src"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4af86653f5dd55f4b6a8d93c31852b46add31e34
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies on Python 3.12.11
+        run: |
+          set -euo pipefail
+          python -m pip install 'uv==0.11.7'
+          uv venv --managed-python --python 3.12.11 "$RUNNER_TEMP/pr3345-python"
+          uv pip install --python "$RUNNER_TEMP/pr3345-python/bin/python" \
+            -e '.[dev]' 'pytest==8.4.2' 'pytest-timeout==2.4.0'
+
+      - name: Run the original detached child-trace case
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+          test -z "$(git status --porcelain --untracked-files=no)"
+
+          result="$RUNNER_TEMP/pr3345-native-evidence"
+          mkdir "$result"
+          private_temp=$(mktemp -d "$RUNNER_TEMP/pr3345-native-profile.XXXXXX")
+          export TMPDIR="$(cd "$private_temp" && pwd -P)"
+          python="$RUNNER_TEMP/pr3345-python/bin/python"
+          printf 'tested_sha=%s\nnode=%s\ntimeout_seconds=300\n' "$TESTED_SHA" "$TEST_NODE" \
+            > "$result/inputs.txt"
+          "$python" -c 'import platform, sqlite3, sys; assert sys.version_info[:3] == (3, 12, 11); print(platform.platform(), platform.python_version(), sqlite3.sqlite_version)' \
+            | tee -a "$result/inputs.txt"
+
+          "$python" -m pytest -v "$TEST_NODE" --timeout=300 --timeout-method=signal \
+            --tb=short -o junit_family=xunit1 --basetemp="$TMPDIR/pytest" \
+            --junitxml="$result/junit.xml" 2>&1 | tee "$result/pytest.log"
+
+          "$python" - "$result/junit.xml" <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          case, = ElementTree.parse(sys.argv[1]).iter("testcase")
+          source, name = os.environ["TEST_NODE"].split("::", 1)
+          assert (case.get("classname"), case.get("name")) == (
+              ".".join(Path(source).with_suffix("").parts),
+              name,
+          )
+          assert all(case.find(tag) is None for tag in ("failure", "error", "skipped"))
+          PY
+          test -z "$(git status --porcelain --untracked-files=no)"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr3345-native-uat-evidence
+          path: ${{ runner.temp }}/pr3345-native-evidence
+          if-no-files-found: error
+          retention-days: 7
