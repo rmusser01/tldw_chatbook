@@ -17,21 +17,27 @@ checks (``test_shipped_google_catalog.py``,
 ``test_shipped_openai_anthropic_catalog.py``) have the same blind spot.
 
 A value the user set in their own config is never rewritten: only the
-shipped template and the code change.
+shipped template and the code change. The last test loads a config rendered
+with the old lists and shows it comes back unchanged, byte for byte.
 """
 
 from __future__ import annotations
 
 import ast
+import json
+import re
 from pathlib import Path
 
-from tldw_chatbook.config import DEFAULT_CONFIG_FROM_TOML
+from Tests.Backup_Recovery.config_test_support import install_config_source
+from tldw_chatbook.config import CONFIG_TOML_CONTENT, DEFAULT_CONFIG_FROM_TOML
 
 _PACKAGE = Path(__file__).resolve().parents[2] / "tldw_chatbook"
 
 #: Not listed by OpenRouter's public model list on 2026-12-03 (468 ids, exact
 #: match including case). The first nine were in the shipped catalog; then
-#: the shipped default in its shipped casing and the two handler fallbacks.
+#: the shipped default in its shipped casing and the two handler fallbacks;
+#: last, config.py's legacy ``openrouter_api`` default (review round r1, F1:
+#: re-fetched 2026-12-03T21:01Z, 468 ids, still not listed).
 MISSING_FROM_OPENROUTER_LIST = frozenset(
     {
         "anthropic/claude-3.7-sonnet",
@@ -46,6 +52,7 @@ MISSING_FROM_OPENROUTER_LIST = frozenset(
         "meta-llama/Llama-3.1-8B-Instruct",
         "mistralai/mistral-7b-instruct:free",
         "mistralai/mistral-7b-instruct",
+        "microsoft/wizardlm-2-8x22b",
     }
 )
 
@@ -115,6 +122,28 @@ def _summarizer_openrouter_fallback() -> str:
     return fallbacks[0]
 
 
+def _config_py_legacy_openrouter_default() -> str:
+    """``load_settings()['openrouter_api']['model']`` when ``[API] openrouter_model`` is unset.
+
+    config.py builds it as ``api_section_legacy.get("openrouter_model", <default>)``.
+    Nothing reads that legacy dict today (review round r1, F1), but the id
+    still ships in code, so it is held to the same rule.
+    """
+    defaults = [
+        node.args[1].value
+        for node in ast.walk(_tree("config.py"))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and len(node.args) == 2
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "openrouter_model"
+        and isinstance(node.args[1], ast.Constant)
+    ]
+    assert len(defaults) == 1, "expected one [API] openrouter_model default"
+    return defaults[0]
+
+
 def _template_ids() -> list[str]:
     return list(DEFAULT_CONFIG_FROM_TOML["providers"]["OpenRouter"])
 
@@ -139,12 +168,15 @@ def test_the_config_py_literal_equals_the_template_and_names_no_missing_id() -> 
 
 
 def test_no_handler_fallback_names_a_missing_id() -> None:
-    """A send with no model configured reaches these. Each must also be an id
-    the smoke script checks (the shipped default or a catalog id), so a
-    fallback cannot drift out of the live check's sight."""
+    """A send with no model configured reaches the two handler fallbacks;
+    config.py's legacy ``openrouter_api`` default has no reader today but
+    ships all the same. Each must also be an id the smoke script checks (the
+    shipped default or a catalog id), so a fallback cannot drift out of the
+    live check's sight."""
     fallbacks = {
         "openrouter.py": _openrouter_handler_fallback(),
         "Summarization_General_Lib.py": _summarizer_openrouter_fallback(),
+        "config.py [API] openrouter_model": _config_py_legacy_openrouter_default(),
     }
     checked_by_smoke = {_shipped_default(), *_template_ids()}
 
@@ -158,3 +190,78 @@ def test_no_handler_fallback_names_a_missing_id() -> None:
         for name, model in fallbacks.items()
         if model not in checked_by_smoke
     } == {}
+
+
+# --- AC#1: "a user's own config is not rewritten" (review round r1, tev-4) ---
+#
+# The refresh changes only the shipped template and code; there is no
+# migration. A config rendered from the template before the refresh keeps its
+# lists and default, and loading it writes nothing back.
+
+#: ``[providers] OpenRouter`` as shipped before TASK-34100.2.2.
+_OLD_OPENROUTER = [
+    "openai/gpt-4o-mini",
+    "anthropic/claude-3.7-sonnet",
+    "google/gemini-2.0-flash-001",
+    "google/gemini-2.5-pro-preview",
+    "google/gemini-2.5-flash-preview",
+    "deepseek/deepseek-chat-v3-0324:free",
+    "deepseek/deepseek-chat-v3-0324",
+    "openai/gpt-4.1",
+    "anthropic/claude-sonnet-4",
+    "deepseek/deepseek-r1:free",
+    "anthropic/claude-3.7-sonnet:thinking",
+    "google/gemini-flash-1.5-8b",
+    "mistralai/mistral-nemo",
+    "google/gemini-2.5-flash-preview-05-20",
+]
+#: ``[providers] Moonshot`` as shipped before TASK-34100.3.3.
+_OLD_MOONSHOT = [
+    "kimi-k3",
+    "kimi-latest",
+    "kimi-thinking-preview",
+    "moonshot-v1-auto",
+    "moonshot-v1-8k",
+    "moonshot-v1-32k",
+    "moonshot-v1-128k",
+    "moonshot-v1-8k-vision-preview",
+    "moonshot-v1-32k-vision-preview",
+    "moonshot-v1-128k-vision-preview",
+    "kimi-k2-0711-preview",
+]
+#: ``[api_settings.openrouter] model`` as shipped before TASK-34100.2.2.
+_OLD_OPENROUTER_DEFAULT = "meta-llama/Llama-3.1-8B-Instruct"
+
+
+def _config_rendered_with_the_old_lists() -> str:
+    """The rendered template with the three refreshed values put back."""
+    text = CONFIG_TOML_CONTENT
+    for pattern, replacement in (
+        (r"^OpenRouter = \[.*\]$", "OpenRouter = " + json.dumps(_OLD_OPENROUTER)),
+        (r"^Moonshot = \[.*\]$", "Moonshot = " + json.dumps(_OLD_MOONSHOT)),
+        (
+            r'^(\s*)model = "meta-llama/llama-3\.1-8b-instruct".*$',
+            rf'\g<1>model = "{_OLD_OPENROUTER_DEFAULT}"',
+        ),
+    ):
+        text, count = re.subn(pattern, replacement, text, flags=re.M)
+        assert count == 1, f"expected one template line for {pattern}"
+    return text
+
+
+def test_a_users_config_with_the_old_lists_loads_them_unchanged_and_is_not_rewritten(
+    tmp_path, monkeypatch
+) -> None:
+    config_path = tmp_path / "config.toml"
+    rendered = _config_rendered_with_the_old_lists().encode("utf-8")
+    config_path.write_bytes(rendered)
+    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    fresh = install_config_source(monkeypatch)
+
+    fresh.load_cli_config_and_ensure_existence(force_reload=True)
+    settings = fresh.load_settings(force_reload=True)
+
+    assert settings["providers"]["OpenRouter"] == _OLD_OPENROUTER
+    assert settings["providers"]["Moonshot"] == _OLD_MOONSHOT
+    assert settings["api_settings"]["openrouter"]["model"] == _OLD_OPENROUTER_DEFAULT
+    assert config_path.read_bytes() == rendered
