@@ -766,7 +766,6 @@ def test_inspector_public_operations_document_google_style_contracts() -> None:
     assert "Raises:" in (inspect.getdoc(WorkspaceFileInspector.capture_binding) or "")
 
 
-@pytest.mark.bootstrap_profile
 def test_directory_continuations_classify_each_entry_once(tmp_path, monkeypatch):
     inspector, _registry_service, root, scope = _scope(tmp_path)
     for index in range(450):

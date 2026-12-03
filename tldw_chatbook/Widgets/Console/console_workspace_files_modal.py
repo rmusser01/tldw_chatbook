@@ -846,7 +846,10 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
         if more_id is None or self._workspace_files_closing or not self.is_mounted:
             return False
         tree = self.query_one("#console-workspace-files-tree", VerticalScroll)
-        more = tree.query_one(f"#{more_id}", Button)
+        try:
+            more = tree.query_one(f"#{more_id}", Button)
+        except NoMatches:
+            return False
         additions = page.entries[len(previous.entries) :]
         if any(
             entry.raw_parts in self._state.expanded_directory_parts
@@ -863,8 +866,10 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                 ),
                 before=more,
             )
+            if self._workspace_files_closing or not self.is_mounted:
+                return True
         if page.continuation is None:
-            del self._tree_more[more_id]
+            self._tree_more.pop(more_id, None)
             await more.remove()
         else:
             self._tree_more[more_id] = (parts, page.continuation)
@@ -877,6 +882,8 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
         await tree.remove_children()
         if self._workspace_files_closing or not self.is_mounted:
             return
+        self._tree_entries = {}
+        self._tree_more = {}
         result = self._state.filter_result
         if result is not None:
             if not result.matches:
