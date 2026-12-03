@@ -147,29 +147,48 @@ class QuizScopeService:
         service: Any,
         q: Optional[str],
         limit: int,
+        offset: int,
         scope_type: str,
         workspace_id: Optional[str],
     ) -> list[dict[str, Any]]:
-        page_size = max(1, int(limit or 100))
-        fetched_records: list[dict[str, Any]] = []
-        page_offset = 0
+        if limit == 0:
+            return []
+        scoped_page = getattr(service, "list_scoped_quizzes", None)
+        read_page = scoped_page or service.list_quizzes
+        scope_args = (
+            {"workspace_id": workspace_id if scope_type == "workspace" else None}
+            if scoped_page
+            else {}
+        )
+        # The quiz endpoint accepts up to 200 records. Legacy adapters page a
+        # mixed collection, so apply their offset to matching records only.
+        page_size = min(limit, 200) if limit > 0 else 200
+        page_offset = max(offset, 0) if scoped_page else 0
+        skip = 0 if scoped_page else max(offset, 0)
+        records = []
         while True:
             response = await self._maybe_await(
-                service.list_quizzes(q=q, limit=page_size, offset=page_offset)
+                read_page(q=q, limit=page_size, offset=page_offset, **scope_args)
             )
             page_items = self._items_from_list_response(response)
-            fetched_records.extend(page_items)
+            for item in page_items:
+                if not self._filter_quiz_scope(
+                    item, scope_type=scope_type, workspace_id=workspace_id
+                ):
+                    continue
+                if skip:
+                    skip -= 1
+                    continue
+                records.append(normalize_quiz_record("server", item))
+                if offset >= 0 and len(records) == limit:
+                    return records
             if len(page_items) < page_size:
                 break
             page_offset += page_size
-
-        return [
-            normalize_quiz_record("server", record)
-            for record in fetched_records
-            if self._filter_quiz_scope(
-                record, scope_type=scope_type, workspace_id=workspace_id
-            )
-        ]
+        if offset < 0:
+            records = records[offset:]
+            return records[:limit] if limit >= 0 else records
+        return records
 
     async def list_quizzes(
         self,
@@ -198,18 +217,14 @@ class QuizScopeService:
             items = self._items_from_list_response(records)
             return [normalize_quiz_record(backend.value, record) for record in items]
 
-        records = await self._load_scoped_server_quizzes(
+        return await self._load_scoped_server_quizzes(
             service=service,
             q=normalized_q,
             limit=limit,
+            offset=offset,
             scope_type=normalized_scope_type,
             workspace_id=normalized_workspace_id,
         )
-        if offset:
-            records = records[offset:]
-        if limit >= 0:
-            records = records[:limit]
-        return records
 
     async def count_quizzes(
         self,

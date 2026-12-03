@@ -11437,6 +11437,8 @@ class TLDWAPIClient:
         self,
         *,
         q: Optional[str] = None,
+        workspace_id: Optional[str] = None,
+        include_workspace_items: Optional[bool] = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[QuizResponse]:
@@ -11447,6 +11449,8 @@ class TLDWAPIClient:
                 key: value
                 for key, value in {
                     "q": q,
+                    "workspace_id": workspace_id,
+                    "include_workspace_items": include_workspace_items,
                     "limit": limit,
                     "offset": offset,
                 }.items()
