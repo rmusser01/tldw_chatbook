@@ -2911,14 +2911,30 @@ class ImportApp(ConsolidatedCSSApp):
         yield MCPWorkbench(app_instance=self, id="mcp-workbench")
 
 
+async def _open_import_panel(app: ImportApp, pilot) -> None:
+    """Click Import, then wait until its panel is mounted and shown (TASK-43754).
+
+    One pause could return first: the click's Pressed handler posts the
+    import request on to the workbench, and Textual's idle wait reads a
+    CPU-starved process as idle, so a loaded run pressed Cancel before the
+    panel existed ("No nodes match '#mcp-import-cancel'"). Bounded by event
+    loop rounds, not wall time.
+    """
+    await pilot.click("#mcp-import-server")
+    for _ in range(200):
+        if app.query("#mcp-import-cancel") and app.query_one("#mcp-servers-form").display:
+            return
+        await pilot.pause()
+    pytest.fail("The import panel never opened")
+
+
 @pytest.mark.asyncio
 async def test_import_paste_preview_apply_calls_save_per_candidate_and_closes_panel():
     app = ImportApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         notifications = _capture_notifications(app)
-        await pilot.click("#mcp-import-server")
-        await pilot.pause()
+        await _open_import_panel(app, pilot)
         assert app.query_one("#mcp-servers-form").display
         assert not app.query_one("#mcp-servers-overview").display
 
@@ -2961,8 +2977,7 @@ async def test_import_apply_existing_id_warns_and_overwrites():
     app = ImportApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.click("#mcp-import-server")
-        await pilot.pause()
+        await _open_import_panel(app, pilot)
         text = json.dumps({"mcpServers": {"docs": {"command": "python3"}}})
         app.query_one("#mcp-import-text", TextArea).text = text
         await pilot.click("#mcp-import-preview")
@@ -2991,8 +3006,7 @@ async def test_import_apply_failure_produces_summary_notify_without_aborting_res
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         notifications = _capture_notifications(app)
-        await pilot.click("#mcp-import-server")
-        await pilot.pause()
+        await _open_import_panel(app, pilot)
         text = json.dumps(
             {
                 "mcpServers": {
@@ -3037,8 +3051,7 @@ async def test_import_double_apply_dispatches_exactly_one_batch():
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         notifications = _capture_notifications(app)
-        await pilot.click("#mcp-import-server")
-        await pilot.pause()
+        await _open_import_panel(app, pilot)
         text = json.dumps({"mcpServers": {"web": {"command": "npx"}}})
         app.query_one("#mcp-import-text", TextArea).text = text
         await pilot.click("#mcp-import-preview")
@@ -3067,8 +3080,7 @@ async def test_import_cancel_closes_panel_without_saving():
     app = ImportApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.click("#mcp-import-server")
-        await pilot.pause()
+        await _open_import_panel(app, pilot)
         await pilot.click("#mcp-import-cancel")
         await pilot.pause()
         assert not app.query_one("#mcp-servers-form").display
