@@ -1129,9 +1129,9 @@ unchanged: Retry is TASK-42555's; Impersonate never adds to the transcript.
    The run is recognised from the ledger: its first call (sequence 0, AGENT_FIRST
    or an action route) wrote its pinned user row as the first row of a
    replacement that started at a user row (or at a chain's placeholders),
-   which a normal send's own call does only with a one-item replacement
-   (2026-12-03; the rewritten tail then proves the next send as here); every
-   call after it belongs to
+   which a normal send's own call does only when its one-item replacement
+   removed a deleted message's user row (2026-12-03; the rewritten tail then
+   proves the next send as here); every call after it belongs to
    the run (or is a llama.cpp resend of one of its calls); the latest call is
    settled. Engineering clarification (2026-11-26, after review): a later
    call of the run the trace refused and marked not dispatched before it
@@ -1540,18 +1540,11 @@ in the trace history."
      Retry). The reply may be a partial one that was stopped.
 
    The existing proofs' refusal must be one of the surface shape's
-   (`_REFUSALS_A_RERECORD_MAY_LIFT`). `surface_replacement_checkpoint_unavailable`
-   is not. It refuses the message after a Continue stopped before any reply in
-   every chat except one with AGENTS.md on the agent path (no AGENTS.md, AGENTS.md
-   on the plain path, prompt mix-ins; agent and plain path), and in mix-in chats a
-   re-record was measured to capture that message and refuse the one after it.
-   So after a stopped Continue the next message stops at the trace card as
-   before; with AGENTS.md and mix-ins on the agent path it is captured and the
-   one after it stops (`unsupported_surface_change`). Send without capture does
-   not clear it. Right after the Stop, a Continue of the same reply clears it (that
-   Continue is sent without capture: the stopped reply now follows it); after a
-   Send without capture, a Continue of the last reply does (traced). A documented limit
-   (TASK-33621.221). An action's first call is never planned this way (the
+   (`_REFUSALS_A_RERECORD_MAY_LIFT`). After a Continue stopped before any reply
+   the next message needs no re-record outside AGENTS.md agent chats: it is a
+   one-item replacement of the Continue's instruction row, and the message
+   after it is captured too (clarification of 2026-12-03, TASK-33621.221; the
+   documented limit recorded here before is lifted). An action's first call is never planned this way (the
    runtime tries a re-record only for a send's first call): planned as a send,
    it would skip the action's own rules, such as a Retry's one-link bound and
    its run-set check. A refusal is recorded once: the first plan's record is
@@ -1771,13 +1764,40 @@ Within the rules above; no new kind of row, no schema change.
      now also takes the origin's own transformed row written as the origin's
      replacement row (same writer: the origin call, sequence 0, its route, the
      run's turn and policy).
+   - The send after an action's run (2026-11-26, point 5) is recognised by a
+     replacement that started at a user row. A Continue's instruction is no
+     user row (point 3: a provider-only artifact), so a send that replaced it
+     is planned as any send after a send, by the completed-turn transition. The
+     ledger names the instruction by its stored text, as the request side does
+     (`continued_turn_index`); a PII rule that masks that text makes the send
+     read as after an action's run, whose proof then refuses
+     (`unsupported_surface_change`). A send that replaced a deleted message's
+     user row still reads as after an action's run, and the rewritten tail
+     proves the next send.
 3. **Measured** (real controller, agent bridge, gateway, store and trace
    factory; only the hosted provider faked; two messages each). After a deleted
    message: bare, AGENTS.md, mix-ins and both chats, agent and plain path, with
    and without a generated image before it, and with the image itself deleted
-   (24 shapes, 15 refused on dev 6b4da075a2). Each is captured.
+   (24 shapes, 15 refused on dev 6b4da075a2). After a stopped Continue: the
+   eight shapes (seven refused on that dev). Each is captured. The same
+   corrections capture, in mix-in chats, the message after the next one
+   following a failed Continue (a provider outage; four shapes, refused on that
+   dev with `unsupported_surface_change` on the agent path and
+   `completed_tool_turn_lineage` on the plain path).
 4. **Still refused.** A one-item replacement whose recorded rows cannot be
-   resolved (the parent builder refuses).
+   resolved (the parent builder refuses), and every anchor the proofs above do
+   not name, both measured unchanged on that dev:
+   - in a mix-in chat, after a failed reply the request skips, an Edit &
+     resend or Regenerate of the next turn, then a message
+     (`unsupported_surface_change`, 12 shapes; TASK-33621.240): that
+     message's history starts at the run's user, which hangs off the skipped
+     reply while the run bore a response, an anchor point 5 does not give;
+   - a message sent with Capture Off right after a Stop before any reply,
+     then a captured message (`unsupported_surface_change`; after a stopped
+     Continue 8 of 8 shapes, after a stopped send 5 of 8): the uncaptured
+     message hangs off the stopped call's empty reply, which no ordinary
+     rewritten tail may skip (2026-11-26, point 8), and the re-record refuses
+     another turn's message (2026-11-30, point 5).
 
 ## Current-owner integration amendment (2026-10-13)
 

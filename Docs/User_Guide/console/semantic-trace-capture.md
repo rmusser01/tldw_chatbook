@@ -119,10 +119,7 @@ contacted". On this callout:
   the reply it got, and the failed call stays in the trace as it was. In a
   chat with a pinned response prefill your next message may stop at **Trace
   capture could not start** instead (TASK-42583); **Send without capture**
-  sends it. After a Continue you stopped before any of its reply arrived, your
-  next captured messages stop again (TASK-33621.221). To clear it, press
-  **Continue** on the last reply: that Continue and your messages after it are
-  captured.
+  sends it.
 - **Cancel send** ends the send, even when the trace reservation's state is
   unknown, and puts your message back in the composer if the composer is
   empty. Any reservation left behind is closed as not sent by Console's
@@ -368,16 +365,9 @@ transcript:
   several such Stops in a row: it records that turn again. The interrupted
   call stays in the trace; after a crash, Console's startup trace maintenance
   closes it as delivery unknown. Pressing **Retry** or **Resend** first works
-  too. After a Continue you stopped before any of its reply arrived, your next
-  message usually stops at **Trace capture could not start** (TASK-33621.221):
-  only in a chat with project instructions on the agent path is it captured,
-  and there, with prompt mix-ins on too, the message after it stops.
-  **Send without capture** sends the stopped message, but the next captured one
-  stops again. To clear it right after the Stop, press **Continue** on the reply
-  you continued: that Continue is sent without capture, and your messages after
-  it are captured. After a **Send without capture**, press **Continue** on the
-  last reply instead: that Continue and your messages after it are captured. In a
-  character chat a captured
+  too. The same holds after a Continue you stopped before any of its reply
+  arrived: the stopped Continue stays in the trace as delivery unknown, and
+  your next messages are captured. In a character chat a captured
   send, Regenerate or Retry carries the instruction that asks for an `Emote:`
   line, as with Capture off, and its trace records that instruction as part of
   the request.

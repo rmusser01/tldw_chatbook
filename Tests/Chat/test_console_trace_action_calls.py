@@ -5179,35 +5179,24 @@ async def test_the_message_after_stops_in_a_row_is_captured(
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
-@pytest.mark.parametrize(
-    ("shape", "plain_path", "captured"),
-    [
-        ("agents_md", False, 2),
-        ("agents_md+mixins", False, 1),
-        ("mixins", False, 1),
-        ("mixins", True, 2),
-        ("bare", False, 2),
-    ],
-    ids=[
-        "agents_md-agent",
-        "agents_md+mixins-agent",
-        "mixins-agent",
-        "mixins-plain_path",
-        "bare-agent",
-    ],
-)
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain_path"])
+@pytest.mark.parametrize("shape", ["bare", "agents_md", "mixins", "agents_md+mixins"])
 async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusal(
-    tmp_path, monkeypatch, shape, plain_path, captured
+    tmp_path, monkeypatch, shape, plain_path
 ):
-    """A Continue stopped before any reply: with AGENTS.md on the agent path
-    the next messages re-record its turn and are captured, and no refused
-    trace reservation is logged for them (TASK-33621.216). In the other chats
-    the next message replaces the Continue's instruction row, a one-item
-    replacement over a cold parent (TASK-33621.222). With prompt mix-ins on
-    the agent path only that one is captured: the one after it stops
-    (TASK-33621.221)."""
+    """A Continue stopped before any reply. The next message replaces the
+    Continue's instruction row with its own (a one-item replacement over a
+    cold parent), and the message after it is a send after a send, so both
+    are captured and no refused trace reservation is logged. The stopped
+    call keeps `dispatch_unknown` and bears no response (TASK-33621.221)."""
     from tldw_chatbook.Chat import console_send_diagnostics
 
+    stopped_call = (
+        "SELECT state, response_started_at, settled_at, outcome, ("
+        "SELECT COUNT(*) FROM console_trace_response_links l "
+        "WHERE l.call_id = c.call_id) FROM console_trace_calls c "
+        "ORDER BY rowid LIMIT 1 OFFSET 2"
+    )
     replies = []
     async with _console(
         tmp_path,
@@ -5219,6 +5208,8 @@ async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusa
         replies=replies,
     ) as app:
         await _stop_a_continue(app, replies)
+        with app.db.transaction() as cursor:
+            stopped = tuple(cursor.execute(stopped_call).fetchone())
         stages = []
         record = console_send_diagnostics.record_send_stage
 
@@ -5228,17 +5219,12 @@ async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusa
 
         monkeypatch.setattr(console_send_diagnostics, "record_send_stage", recorded)
 
-        for text in ("And then?", "Finally?")[:captured]:
-            await _send(app, text)
-            _assert_traced_as_sent(app, every_request=False)
+        await _two_captured(app)
+
         assert ("trace_reservation", "failed") not in stages
-        if captured < 2:
-            await app.controller.submit_draft("One more?", session_id=app.session.id)
-            assert app.reservation_errors == [
-                "unsupported_surface_change"
-                if captured
-                else "surface_replacement_checkpoint_unavailable"
-            ]
+        assert stopped[:2] == ("dispatch_unknown", None) and stopped[4] == 0
+        with app.db.transaction() as cursor:
+            assert tuple(cursor.execute(stopped_call).fetchone()) == stopped
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
