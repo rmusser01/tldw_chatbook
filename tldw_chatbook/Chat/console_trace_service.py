@@ -75,6 +75,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceOmissionReason,
     TraceProvenance,
     TraceProvenanceSource,
+    TURN_CONTEXT_COMPONENTS,
     TraceTransformKind,
     _project_verified_provider_request_provenance,
 )
@@ -3406,14 +3407,14 @@ class ConsoleTraceService:
             head is None
             or _surface_reference_domain(self._node_reference_key(head))
             == "messages_payload"
-            and head.component_kind != "project_instruction"
+            and head.component_kind not in TURN_CONTEXT_COMPONENTS
         ):
             return head
         projection = self._surface_projection(cursor, call.segment_id, head)
         for sequence, key in reversed(projection.entries):
             if (
                 _surface_reference_domain(key) != "messages_payload"
-                or key[0] == "project_instruction"
+                or key[0] in TURN_CONTEXT_COMPONENTS
             ):
                 continue
             nodes = self.repository.read_lineage_surface_nodes(
@@ -3460,12 +3461,12 @@ class ConsoleTraceService:
         )
         for _sequence, key in reversed(messages[-MAX_SURFACE_REPLACEMENT_SPAN:]):
             if key[1] != "artifact" or key[0] not in {
-                "project_instruction",
+                *TURN_CONTEXT_COMPONENTS,
                 "tool_call",
                 "tool_result",
             }:
                 break
-            if key[0] == "project_instruction":
+            if key[0] in TURN_CONTEXT_COMPONENTS:
                 return True
         return False
 
@@ -3808,9 +3809,15 @@ class ConsoleTraceService:
             or revision.live_message_id != revision.source_message_id
         ):
             return None
+        from tldw_chatbook.Chat.console_trace_rewritten_tail import history_parents
+
+        # Past a run hook's rows below the response (ADR-337 amendment 2026-11-30).
+        parents = history_parents(cursor, conversation_id, (current_user_id,))
+        if parents is None or parents[current_user_id] != revision.source_message_id:
+            return None
         row = cursor.execute(
             "SELECT response.metadata_json FROM messages response "
-            "JOIN messages current ON current.parent_message_id=response.id "
+            "JOIN messages current ON current.conversation_id=response.conversation_id "
             "JOIN messages source ON source.id=response.parent_message_id "
             "WHERE response.id=? AND response.conversation_id=? AND response.deleted=0 "
             "AND response.role='assistant' AND response.assistant_generation_state='complete' "

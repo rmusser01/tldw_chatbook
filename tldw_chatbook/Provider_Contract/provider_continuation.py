@@ -44,6 +44,10 @@ ContinuationCallState = Literal["pending", "executing", "completed", "failed"]
 # and this module is already loaded at boot (a new module would grow the boot census).
 # Chat.console_project_instructions re-exports it (TASK-36944.10).
 EPHEMERAL_ORIGIN_KEY = "_chatbook_ephemeral_origin"
+# EPHEMERAL_ORIGIN_KEY value on a UserPromptSubmit run hook's injected context row: its
+# own provider row after the user's turn, traced as a ``hook_context`` component
+# (TASK-33620.1.18.1.9). Stripped with the key before any provider sees the row.
+RUN_HOOK_CONTEXT_ORIGIN = "run_hook_context"
 
 _MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
 _MAX_ROUNDS = 128

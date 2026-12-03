@@ -25,6 +25,7 @@ from tldw_chatbook.Chat.console_history_budget import (
     count_provider_continuation_tokens,
 )
 from tldw_chatbook.Chat.console_project_instructions import EPHEMERAL_ORIGIN_KEY
+from tldw_chatbook.Provider_Contract.provider_continuation import RUN_HOOK_CONTEXT_ORIGIN
 from tldw_chatbook.Chat.console_prompt_mixins import MixinAttemptSnapshot
 # TASK-34100.2 review round 2 (R2-4): the capacity rule lives in the
 # dependency-light console_history_budget, which readiness can import;
@@ -1223,9 +1224,14 @@ def _project_runtime_guidance(
     origins: list[tuple[tuple[int, ...], bool]] = []
     for index, (original, value) in enumerate(zip(originals, source, strict=True)):
         row = dict(value)
+        # A run hook's context row is marked for the trace, but on the wire it
+        # stays the plain user row it always was (TASK-33620.1.18.1.9).
         control = original.get("role") == "user" and (
             original.get(EXCHANGE_CONTINUATION_KEY) is True
-            or EPHEMERAL_ORIGIN_KEY in original
+            or (
+                EPHEMERAL_ORIGIN_KEY in original
+                and original.get(EPHEMERAL_ORIGIN_KEY) != RUN_HOOK_CONTEXT_ORIGIN
+            )
         )
         if (
             family == "Gemma 4"

@@ -218,6 +218,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
 )
 from tldw_chatbook.Chat.console_trace_models import new_opaque_id  # noqa: F401 - lazy request helper compatibility seam
 from tldw_chatbook.Chat.console_project_instructions import EPHEMERAL_ORIGIN_KEY
+from tldw_chatbook.Provider_Contract.provider_continuation import RUN_HOOK_CONTEXT_ORIGIN
 from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderCallSignals,  # noqa: F401 - lazy request helper compatibility seam
     ConsoleProviderGateway,  # noqa: F401 - lazy request helper compatibility seam
@@ -2958,6 +2959,11 @@ def _agent_artifact_source(message: Mapping[str, Any]) -> TraceProvenanceSource:
 
     if message.get(EPHEMERAL_ORIGIN_KEY) == "project_instructions":
         return TraceProvenanceSource.PROJECT_INSTRUCTION
+    if (
+        message.get(EPHEMERAL_ORIGIN_KEY) == RUN_HOOK_CONTEXT_ORIGIN
+        and message.get("role") == "user"
+    ):
+        return TraceProvenanceSource.HOOK_CONTEXT
     role = message.get("role")
     content = str(message.get("content") or "")
     if role == "system":
@@ -3001,6 +3007,7 @@ def _agent_can_reuse_descriptor(
     return source in {
         TraceProvenanceSource.ACTIVE_REQUEST,
         TraceProvenanceSource.PROJECT_INSTRUCTION,
+        TraceProvenanceSource.HOOK_CONTEXT,
         TraceProvenanceSource.PREFILL,
         TraceProvenanceSource.TOOL_CALL,
         TraceProvenanceSource.TOOL_RESULT,

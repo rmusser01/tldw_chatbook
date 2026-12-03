@@ -27,12 +27,12 @@ from tldw_chatbook.Chat.console_action_capture import (
     _fail_unsent,
     _freeze_request,
     _holds_nothing,
+    _hook_context,
     _OnceSent,
     _settle_refused_call,
     _since,
     _stream_uncaptured,
     _turn_undo,
-    _withhold_hook_context,
     saved_rows,
     turn_user_id,
 )
@@ -126,7 +126,8 @@ def freeze_retry_capture(
         assistant_message_id: The retried reply.
         prefill: The chat's pinned response prefill, which the Retry sends.
         hook_rows: What the prompt hooks added to this Retry's request. A
-            UserPromptSubmit hook's context is withheld instead.
+            UserPromptSubmit hook's context row is sent and captured
+            (TASK-33620.1.18.1.9); any other row refuses the Retry.
 
     Returns:
         The frozen mode, which :func:`stream_retry` dispatches with, and
@@ -346,7 +347,7 @@ async def stream_retry(
                     turn_context=turn_context,
                 )
             )
-        context = _withhold_hook_context(stream)
+        context = _hook_context(stream)
         provider_messages, request = _freeze_request(
             controller,
             snapshot,
@@ -355,7 +356,7 @@ async def stream_retry(
             trace_source_messages=trace_source_messages,
         )
         once = _OnceSent(
-            controller, stream, snapshot, context=context, withheld=True, notes=notes
+            controller, stream, snapshot, context=context, notes=notes
         )
     except MixinSnapshotUnavailableError:
         # As the reply path refuses its own composition; nothing was sent.

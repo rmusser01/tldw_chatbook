@@ -364,10 +364,14 @@ async def _replay_message(
                     return refused(f"Blocked by hook: {outcome.reason}")
                 if outcome is not None and outcome.context:
                     from .console_action_capture import HookContextRow
+                    from .console_trace_row_sources import run_hook_context_row
 
+                    # The same marked row a new send carries, so a captured
+                    # replay records it as its turn's hook_context component
+                    # (TASK-33620.1.18.1.10).
                     hook_rows = [
                         *hook_rows,
-                        HookContextRow(role="user", content=outcome.context),
+                        HookContextRow(run_hook_context_row(outcome.context)),
                     ]
             reason = await controller.hook_admission_reason()
             if reason is not None:

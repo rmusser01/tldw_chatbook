@@ -890,6 +890,10 @@ def validate_completed_tool_turn(
     """Recheck bounded run evidence; a response link alone grants nothing."""
     from tldw_chatbook.Chat import console_trace_service as trace
     from tldw_chatbook.Chat.console_trace_action_calls import ACTION_ROUTE_IDENTITIES
+    from tldw_chatbook.Chat.console_trace_provenance import (
+        TURN_CONTEXT_COMPONENTS,
+        turn_context_source,
+    )
 
     # A plain-path action that appended its turn is that turn's first call
     # (ADR-337 amendment 2026-11-29, point 6).
@@ -1273,7 +1277,9 @@ def validate_completed_tool_turn(
     if any(
         not isinstance(value, trace.Mapping)
         or value.get("role") != "user"
-        or value.get("_chatbook_ephemeral_origin") != "project_instructions"
+        # A run hook's context row is admitted the same way, under its own
+        # marker and source (ADR-337 amendment 2026-11-30).
+        or turn_context_source(value) is not descriptor.source
         or not trace.trace_policies_agree(descriptor.policy, current_policy)
         for descriptor, value in zip(
             descriptors[
@@ -1403,14 +1409,14 @@ def validate_completed_tool_turn(
             not in (
                 {"active_request", "prompt_mixins"}
                 if restoring_source and sequence == origin_head.sequence
-                else {"project_instruction", "tool_call", "tool_result"}
+                else {*TURN_CONTEXT_COMPONENTS, "tool_call", "tool_result"}
                 if project_transition
                 else {"tool_call", "tool_result"}
             )
             or key[1] != "artifact"
             or (
                 sequence <= origin_surface_head.sequence
-                and key[0] != "project_instruction"
+                and key[0] not in TURN_CONTEXT_COMPONENTS
                 and not (restoring_source and sequence == origin_head.sequence)
             )
         )
