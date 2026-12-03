@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any, Literal, Mapping, Sequence, cast
 
+from tldw_chatbook.Prompt_Management import prompt_artifact_codec
 from tldw_chatbook.Prompt_Management.prompt_artifact_models import (
     ArtifactDefinitionState,
     ArtifactType,
@@ -1516,38 +1517,6 @@ class PromptArtifactDraft:
     request_bytes: bytes
 
 
-def _definition_mapping(definition: BlockArtifactDefinition) -> dict[str, Any]:
-    """Serialize one validated block definition without optional null fields."""
-    return {
-        "kind": definition.kind,
-        "schema_version": definition.schema_version,
-        "lanes": [
-            {
-                "id": lane.id,
-                "blocks": [
-                    {
-                        "id": block.id,
-                        "title": block.title,
-                        "syntax": block.syntax,
-                        "content": block.content,
-                        **(
-                            {"xml_tag": block.xml_tag}
-                            if block.xml_tag is not None
-                            else {}
-                        ),
-                        **(
-                            {"mapping_hint": block.mapping_hint}
-                            if block.mapping_hint is not None
-                            else {}
-                        ),
-                    }
-                    for block in lane.blocks
-                ],
-            }
-            for lane in definition.lanes
-        ],
-    }
-
 
 def prepare_mixin_artifact_save(
     definition: LiteralMixinDefinition, *, request_fields: Mapping[str, Any]
@@ -1616,7 +1585,7 @@ def prepare_prompt_artifact_save(
             dirty_block_ids=prepared.dirty_block_ids,
         )
 
-    definition_mapping = _definition_mapping(prepared.definition)
+    definition_mapping = prompt_artifact_codec.block_wire_payload(prepared.definition)
     payload = {key: value for key, value in request_fields.items() if value is not None}
     payload.update(
         {
