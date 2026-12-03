@@ -32,14 +32,14 @@ for _name in (
 import Tests.conftest  # noqa: E402,F401
 from tldw_chatbook.Backup_Recovery import profile_paths  # noqa: E402
 
-SANDBOX = Path(os.environ["TLDW_TEST_CONFIG_ROOT"]).resolve()
+_SANDBOX = Path(os.environ["TLDW_TEST_CONFIG_ROOT"]).resolve()
 # The test app's own mkdtemp folders go with the sandbox.
-tempfile.tempdir = str(SANDBOX)
+tempfile.tempdir = str(_SANDBOX)
 for _path in (
     Path.home(),
     profile_paths.effective_config_path(),
     profile_paths.default_config_path(),
     profile_paths.selected_default_base_data_dir(),
 ):
-    if not _path.resolve().is_relative_to(SANDBOX):
+    if not _path.resolve().is_relative_to(_SANDBOX):
         raise SystemExit(f"refusing to run: {_path} is outside the probe's sandbox")

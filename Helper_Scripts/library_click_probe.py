@@ -55,7 +55,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Isolation, before any app import (TASK-41761): the probe runs in the test
 # suite's sandbox profile and refuses a profile outside it.
-import library_probe_sandbox  # noqa: E402,F401
+from Helper_Scripts import library_probe_sandbox  # noqa: E402,F401
 
 from Tests.UI.app_factory import _build_test_app  # noqa: E402
 from Tests.UI.test_library_shell import (  # noqa: E402
