@@ -5184,9 +5184,9 @@ async def test_the_message_after_stops_in_a_row_is_captured(
     [
         ("agents_md", False, 2),
         ("agents_md+mixins", False, 1),
-        ("mixins", False, 0),
-        ("mixins", True, 0),
-        ("bare", False, 0),
+        ("mixins", False, 1),
+        ("mixins", True, 2),
+        ("bare", False, 2),
     ],
     ids=[
         "agents_md-agent",
@@ -5201,10 +5201,11 @@ async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusa
 ):
     """A Continue stopped before any reply: with AGENTS.md on the agent path
     the next messages re-record its turn and are captured, and no refused
-    trace reservation is logged for them (TASK-33621.216). With prompt mix-ins
-    too, only the next one is: the one after it stops. In the other chats the
-    next message stops at the trace card, as on dev: its refusal is not one a
-    re-record lifts (TASK-33621.221)."""
+    trace reservation is logged for them (TASK-33621.216). In the other chats
+    the next message replaces the Continue's instruction row, a one-item
+    replacement over a cold parent (TASK-33621.222). With prompt mix-ins on
+    the agent path only that one is captured: the one after it stops
+    (TASK-33621.221)."""
     from tldw_chatbook.Chat import console_send_diagnostics
 
     replies = []
@@ -5866,6 +5867,64 @@ async def test_a_rewritten_history_carries_a_generated_image(
             else:
                 _one_time_capture(app, False)
                 assert (await _act(app, "edit")).accepted
+        before = len(_calls(app))
+
+        await _two_captured(app)
+
+        assert len(_calls(app)) == before + 2
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    ("shape", "plain_path", "image", "deleted"),
+    [
+        ("bare", False, True, "message"),
+        ("mixins", False, False, "message"),
+        ("mixins", True, False, "message"),
+        ("mixins", True, True, "message"),
+        ("bare", False, True, "image"),
+        ("mixins", True, True, "image"),
+        ("agents_md+mixins", True, True, "image"),
+    ],
+    ids=[
+        "bare-agent-image",
+        "mixins-agent",
+        "mixins-plain_path",
+        "mixins-plain_path-image",
+        "bare-agent-image_deleted",
+        "mixins-plain_path-image_deleted",
+        "both-plain_path-image_deleted",
+    ],
+)
+async def test_the_message_after_a_deleted_message_is_captured(
+    tmp_path, monkeypatch, shape, plain_path, image, deleted
+):
+    """Two answered messages (and a generated image), a third message, then
+    that message or the image deleted: the next message replaces the deleted
+    row with its own, a one-item replacement over a cold parent built from
+    committed references, and the message after it is captured too
+    (TASK-33621.222)."""
+    from Tests.Chat.test_console_capture_send_triggers import _generate_image
+
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins="mixins" in shape,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        if image:
+            _generate_image(app.store, app.session.id)
+        await _send(app, "Later")
+        (gone,) = [
+            row
+            for row in app.store.messages_for_session(app.session.id)
+            if (row.generation_metadata if deleted == "image" else row.content == "Later")
+        ]
+        app.store.delete_message(gone.id)
         before = len(_calls(app))
 
         await _two_captured(app)

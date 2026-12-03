@@ -1129,7 +1129,9 @@ unchanged: Retry is TASK-42555's; Impersonate never adds to the transcript.
    The run is recognised from the ledger: its first call (sequence 0, AGENT_FIRST
    or an action route) wrote its pinned user row as the first row of a
    replacement that started at a user row (or at a chain's placeholders),
-   which a normal send's own call never does; every call after it belongs to
+   which a normal send's own call does only with a one-item replacement
+   (2026-12-03; the rewritten tail then proves the next send as here); every
+   call after it belongs to
    the run (or is a llama.cpp resend of one of its calls); the latest call is
    settled. Engineering clarification (2026-11-26, after review): a later
    call of the run the trace refused and marked not dispatched before it
@@ -1688,11 +1690,11 @@ trace records the image as part of the new call."
 - **Measured** (real controller, only the provider faked): the message after an
   image in AGENTS.md and mix-in chats, agent and plain path; after a Capture Off
   message or an Edit & resend (AGENTS.md agent path; mix-ins plain path); after a
-  deleted message (AGENTS.md agent path only: on the plain path with mix-ins the
-  message after a deleted message is refused with or without an image,
-  TASK-33621.222); after an Edit & resend, Regenerate or Continue. Each is
-  captured; dev refuses each of them. Deleting the image itself after the next
-  message is still refused outside AGENTS.md agent chats (TASK-33621.222).
+  deleted message (AGENTS.md agent path; the other chats since the
+  clarification of 2026-12-03, TASK-33621.222); after an Edit & resend,
+  Regenerate or Continue. Each is captured; dev refuses each of them.
+  Deleting the image itself after the next message is captured too since
+  2026-12-03 (TASK-33621.222).
 
 **Decision 11, TASK-33621.213, "Let it go ahead (Recommended)"**, verbatim: "Relax
 point 8 for this one case. A held Retry response, your explicit press resending the
@@ -1732,6 +1734,50 @@ never-sent skips (TASK-42560) and the lineage rule (TASK-33621.6) pass it over
 under that meaning; no proof reads it as the turn's answer, and the next messages
 are captured (bare, AGENTS.md, mix-ins and both, on the agent and plain paths,
 and after startup recovery).
+
+### Engineering clarification recorded 2026-12-03: a one-item replacement over a cold parent, and the message after it (TASK-33621.222, TASK-33621.221)
+
+Within the rules above; no new kind of row, no schema change.
+
+1. **A one-item replacement over a cold parent.** The planner admits an append
+   or a one-item replacement (Decision 10; 2026-10-27). A new turn's first call
+   never has a live surface checkpoint it may extend: each accepted turn has a
+   policy id of its own, and a checkpoint of another route or head is set aside.
+   Its parent is then built from committed references, as the completed-turn
+   transition and the rewritten tail already build theirs: every retained row
+   matches its committed reference, and every recorded row's reference must
+   resolve. The live checkpoint is only a cache (the database stays
+   authoritative). Before, a one-item replacement over such a parent was refused
+   `surface_replacement_checkpoint_unavailable`; that refusal is gone. The one
+   incoming row is the new user (or its transform); it removes the recorded
+   rows after the matched prefix, at most 256 stored sequences, and, like an
+   append, carries no history row to prove. It now plans:
+   - the message after a deleted message: the deleted user's row is replaced
+     (TASK-33621.222);
+   - the message after a deleted generated image, after the next message:
+     that message's row is replaced (TASK-33621.222);
+   - the message after a Continue stopped before any reply: the Continue's
+     instruction row is replaced (TASK-33621.221). With AGENTS.md on the
+     agent path the request also carries the turn's project rows, and the
+     re-record (2026-11-30) still plans it, as before.
+
+   The stopped Continue's call keeps `dispatch_unknown` and bears no response;
+   nothing reports it answered, failed or never sent.
+2. **The message after it.** That call wrote its own user row as its one
+   replacement row, not as an appended row.
+   - The completed-turn transition (2026-09-08) restores the row's saved source
+     when it is a transform: "the removed source artifact must belong to that
+     origin call". Its lineage check took only appended rows of the origin; it
+     now also takes the origin's own transformed row written as the origin's
+     replacement row (same writer: the origin call, sequence 0, its route, the
+     run's turn and policy).
+3. **Measured** (real controller, agent bridge, gateway, store and trace
+   factory; only the hosted provider faked; two messages each). After a deleted
+   message: bare, AGENTS.md, mix-ins and both chats, agent and plain path, with
+   and without a generated image before it, and with the image itself deleted
+   (24 shapes, 15 refused on dev 6b4da075a2). Each is captured.
+4. **Still refused.** A one-item replacement whose recorded rows cannot be
+   resolved (the parent builder refuses).
 
 ## Current-owner integration amendment (2026-10-13)
 

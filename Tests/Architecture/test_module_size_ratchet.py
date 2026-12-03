@@ -1776,7 +1776,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-01, TASK-33621.215 review round 1 (same rule, growth only):
     # 7181 -> 7190 (+9), exact measurement. Binding hands the kept image rows'
     # bound values to the rewritten-tail recheck.
-    "tldw_chatbook/Chat/console_trace_service.py": 7190,
+    # 2026-12-03, TASK-33621.222 (same rule): 7190 -> 7187 (-3), exact
+    # measurement. A one-item replacement over a cold parent builds its
+    # parent like the other replacements; its refusal is gone.
+    "tldw_chatbook/Chat/console_trace_service.py": 7187,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and

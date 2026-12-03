@@ -1492,6 +1492,9 @@ def validate_completed_tool_turn(
         or row[8] == "surface_replace"
         and not witness.replay_row_count
         and row[0] not in rewritten
+        # The turn's own transformed row may be its first call's one
+        # replacement row (TASK-33621.221, .222); that call wrote it.
+        and not (restoring_source and row[0] == origin_head.sequence)
         for row in rows
     ):
         raise ValueError("completed_tool_turn_lineage")

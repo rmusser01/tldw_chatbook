@@ -3231,11 +3231,10 @@ class ConsoleTraceService:
                 checkpoint = None
         bootstrap = checkpoint is None and predecessor is not None
         if (
-            (
-                compound
-                and (bootstrap or completed_tool_turn.project_context_count is not None)
-            )
-            or (rewritten is not None and bootstrap)
+            (compound and completed_tool_turn.project_context_count is not None)
+            # Any replacement over a cold parent, a one-item one too
+            # (TASK-33621.222): the live checkpoint is only a cache.
+            or (replacement_range is not None and bootstrap)
             # The live checkpoint has the surface's slot as it was.
             or slot_change is not None
         ):
@@ -3287,8 +3286,6 @@ class ConsoleTraceService:
             live_native_ordinal=live_native_ordinal,
             rewritten_tail=rewritten,
         )
-        if replacement_range is not None and bootstrap:
-            raise ValueError("surface_replacement_checkpoint_unavailable")
         if bootstrap:
             delta_provenance = provenance
             delta_values = values

@@ -89,7 +89,8 @@ composer as `Not sent: Last send is blocked; resolve it first` with
 prompt, a character, or a `/generate-image` result capture and send normally,
 including chats with project instructions (AGENTS.md) or prompt mix-ins: the
 image's text, as the provider receives it, is recorded as part of the next
-message's call.
+message's call. Deleting a message, or the image, does not stop capture: your
+next messages are captured.
 
 When the trace record fails *after* the message was saved, the callout stays
 until that send finishes. If **Send without capture** then finds the provider
