@@ -41,6 +41,11 @@ from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import (
 _WAIT = RESULTS_PULL_DEBOUNCE_SECONDS + 0.2
 
 
+# Mounting Schedules reads the application profile. Keep its admitted config
+# path for the lifetime of these screens and their shutdown workers.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 async def _wait_until(pilot, predicate, *, timeout: float = 2.0, step: float = 0.05) -> None:
     """Poll ``predicate`` via real Pilot pauses instead of `App.workers.
     wait_for_complete()` -- that call waits for EVERY active worker,
@@ -590,3 +595,55 @@ async def test_no_catch_up_pull_without_a_server_connection(notif_db):
         assert screen._results_pull_debounce_timer is None
         await pilot.pause(_WAIT)
         assert screen._results_pull_running is False
+
+
+@pytest.mark.asyncio
+async def test_workbench_unmount_drains_a_blocked_event_observer_read(notif_db):
+    from tldw_chatbook.Notifications.event_cursor_store import EventCursorStore
+    from tldw_chatbook.Notifications.event_observer import EventObserver
+
+    started = asyncio.Event()
+    closed = asyncio.Event()
+    readers = []
+
+    class BlockedTransport:
+        async def stream(self, cursor):
+            readers.append(asyncio.current_task())
+            started.set()
+            try:
+                await asyncio.Event().wait()
+                yield None
+            finally:
+                await asyncio.sleep(0)
+                closed.set()
+
+    class ScopeService:
+        async def observe_server_feed_events(self, *, handler, cancel_event, **kwargs):
+            observer = EventObserver(
+                store=EventCursorStore(), transport=BlockedTransport()
+            )
+            return await observer.run(
+                source_authority="server",
+                server_profile_id="server-a",
+                stream_name="notifications",
+                stream_instance_id="workspace-1",
+                handler=handler,
+                cancel_event=cancel_event,
+            )
+
+    app = NotificationWorkbenchTestApp(
+        notif_db, server_client=_ConnectedServerClient(), scope_service=ScopeService()
+    )
+    try:
+        async with app.run_test() as pilot:
+            await app.push_screen(SchedulesWorkbench(app_instance=app))
+            await asyncio.wait_for(started.wait(), timeout=3)
+            await app.pop_screen()
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            assert closed.is_set()
+            assert all(reader.done() for reader in readers)
+    finally:
+        for reader in readers:
+            reader.cancel()
+        await asyncio.gather(*readers, return_exceptions=True)
