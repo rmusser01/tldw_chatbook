@@ -49,5 +49,7 @@ Side effect, intended: callers that ask "is focus inside a Console pane" now say
 
 Test: `test_console_f6_from_session_tab_strip_advances_from_transcript_pane` (Tests/UI/test_console_workbench_contract.py) measures both keys' landings from `#console-native-transcript`, then presses each from every focusable widget inside the strip (the strip, the session tab, New tab). On dev 6d60c2b7b1 without the fix it failed: from a tab, F6 landed on `console-terminal-open` (context rail) instead of `console-inspector-rail-handle`, and Shift+F6 on the composer instead of the context rail. With the fix it passes.
 
+Regression check, base dev chat_screen.py vs the fix, `-n 4`: the 13 focus-related Console files (tab scope, pane focus, inspector keyboard route, arrival keys, context-rail keyboard, key ownership, focus help, compact inspector, edge rail geometry, composer collapse, MCP approval, run controls, and the TASK-43647 Tab walk) gave 54 failures on base and 56 with the fix in one pass under heavy machine load. The difference was two `test_console_arrival_focus_keys.py` nodes. Two interleaved base/fix pairs of that file plus `test_workbench_pane_focus.py` were identical: arrival keys 16/16 on both, and the same 6 pane-focus nodes failing on both with `RecoveryRequired: raw_source_selection_changed`. The other shared failures are that same environment error, from mounted tests without `bootstrap_profile`.
+
 Verified 2026-12-03 on branch claude/console-f6-tab-strip from dev 6d60c2b7b1, Windows, private test profile.
 <!-- SECTION:NOTES:END -->
