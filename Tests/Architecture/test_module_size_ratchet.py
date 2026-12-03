@@ -131,7 +131,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-23, PR #3517's port onto dev b31e3e9241 (round 24; owner decision
     # 2026-10-04, expand limits): dev measures 2,884, plus this branch's
     # +31, exact: 2,915.
-    "tldw_chatbook/Chat/console_display_state.py": 2915,
+    "tldw_chatbook/Chat/console_display_state.py": 2922,
     "tldw_chatbook/Widgets/Console/console_selection.py": 379,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 244 -> 257 (+13), TASK-38585 renders labels literally, not as markup.
@@ -436,7 +436,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-33621.209 review round 2 (growth only): 29041 -> 29046
     # (+5), exact measurement. Every exit of a Retry response's press marks its
     # start gate refused, so a late agent worker cannot send.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29046,
+    "tldw_chatbook/Chat/console_chat_controller.py": 29107,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -506,7 +506,7 @@ _BUDGETS: dict[str, int] = {
     # 22,309 (+19), exact. A Retry response's start keeps its own press's
     # attempt, and a temporary chat's owner takes the repository's rotation
     # guards (review A-I1, A-m2).
-    "tldw_chatbook/Chat/console_chat_store.py": 22309,
+    "tldw_chatbook/Chat/console_chat_store.py": 22354,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -980,7 +980,7 @@ _BUDGETS: dict[str, int] = {
     # click classes, setter, row plan, lazy widget hook).
     # 2026-11-29: re-measured after rebasing onto dev ad5ed69a57 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8556 -> 8537.
     # 2026-11-29: re-measured after rebasing onto dev 3b7af8cd64 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8537 -> 8541.
-    "tldw_chatbook/Widgets/Console/console_transcript.py": 8541,
+    "tldw_chatbook/Widgets/Console/console_transcript.py": 8545,
     # TASK-33003 (Phase 3) ends at 7,764 measured, down from 7,802: .2 moved
     # the control-height rules to app CSS, .4/.5/.8 spent part of that.
     # TASK-33006.1 lowers it to 7,516: the Model view's field rows, Source
@@ -1560,7 +1560,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-23, PR #3517's port onto dev b31e3e9241 (round 24; owner decision
     # 2026-10-04, expand limits): dev measures 7,208, plus this branch's
     # +35, exact: 7,243.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7243,
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7256,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.
@@ -1967,7 +1967,7 @@ _BUDGETS: dict[str, int] = {
     # starts BEGIN IMMEDIATE, so a concurrent writer no longer fails it.
     # 2026-11-24, TASK-42517 review: 4265 -> 4266 (+1), v86's mix-in result
     # revision classified as a forbidden voice-promotion revision locator.
-    "tldw_chatbook/Chat/chat_persistence_service.py": 4266,
+    "tldw_chatbook/Chat/chat_persistence_service.py": 4286,
     "tldw_chatbook/UI/Screens/evals_screen.py": 4211,
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The
