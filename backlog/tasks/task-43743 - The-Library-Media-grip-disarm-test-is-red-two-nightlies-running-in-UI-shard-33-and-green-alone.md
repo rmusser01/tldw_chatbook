@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-11-30 23:42'
-updated_date: '2026-12-03 21:12'
+updated_date: '2026-12-03 22:29'
 labels:
 - follow-up
 - ci
@@ -77,5 +77,5 @@ Files: `tldw_chatbook/UI/Screens/library_screen.py`, `Tests/UI/test_library_rail
   - with the slow-page test, 100/100 (50 each) at load 19-28;
   - the final code (without the dropped clause) 100/100 at load 23-29.
 - The stale `ponytail:` comment on `_retry_library_list_entry_focus_while_armed` now says Media and Notes land from the window's close, and only the other list canvases land nowhere past the window.
-- **Size row** (same owner rule, dev's row + growth): 33,568 + 52 = 33,620 lines; methods unchanged at 1,315.
+- **Size row** (same owner rule, dev's row + growth): 33,568 + 52 = 33,620 lines; methods unchanged at 1,315. After rebasing onto dev bacc7da38f (whose TASK-41049 row is 33,569 / 1,316): 33,569 + 52 = 33,621, methods 1,316.
 
