@@ -87,6 +87,26 @@ def _skip_label(draft: wizard_state.FirstRunProviderDraft, config: Mapping[str, 
     return SKIP_KEEP_ADDRESS_LABEL
 
 
+def _what_skip_saves(
+    draft: wizard_state.FirstRunProviderDraft, display: str, label: str
+) -> str:
+    """What Skip keeps, true to where the key came from (code review, item 4):
+    typed on Provider, already saved (a re-run), read from an environment
+    variable, or none at all (an address, typed, found or saved before)."""
+    credential = draft.credential
+    if label == SKIP_KEEP_SIGN_IN_LABEL:
+        return f"keeps your {display} sign-in"
+    if label == SKIP_KEEP_ADDRESS_LABEL:
+        return f"saves the {display} address without a key"
+    if credential.source == "stored":
+        return f"saves the {display} connection with the key already saved"
+    if credential.source == "environment":
+        # An environment source's value is the variable's name, never a key.
+        variable = wizard_state._credential_value_for_boundary(credential)
+        return f"saves the {display} connection that reads its key from {variable}"
+    return f"saves the {display} connection you entered"
+
+
 def _failed_check_sentence(step: Any, display: str, failure: str) -> str:
     """What the last check found, from its classified failure (review r2-04).
 
@@ -130,11 +150,7 @@ def skip_confirmation(step: Any) -> SkipConfirmation | None:
     display = _display(draft.provider)
     config = _saved_config(wizard)
     label = _skip_label(draft, config)
-    kept = (
-        f"keeps your {display} sign-in"
-        if label == SKIP_KEEP_SIGN_IN_LABEL
-        else f"saves the {display} connection you entered"
-    )
+    kept = _what_skip_saves(draft, display, label)
     default_provider, default_model = _current_default(config)
     # Review r1-05: name the default the skip leaves in place.
     current = (

@@ -395,6 +395,76 @@ async def test_a_change_made_elsewhere_after_the_listing_refuses_the_skip_once(
         )
 
 
+async def _to_model_with_the_key_as_it_is(pilot, wizard, provider_key: str) -> None:
+    """Provider ▸ ``provider_key`` with nothing typed, Next, field cleared."""
+    await wait_for_step(pilot, wizard, STEP_PROVIDER)
+    _container, provider = current_step(wizard)
+    await pick_provider(pilot, provider, provider_key)
+    await pilot.pause()
+    wizard.query_one("#wizard-next", Button).press()
+    await wait_for_step(pilot, wizard, STEP_MODEL)
+    await wait_until(pilot, lambda: len(_rows(wizard)) == 2)
+    wizard.query_one("#setup-model-custom", Input).value = ""
+    await pilot.pause()
+
+
+@pytest.mark.parametrize(
+    ("where", "source", "said"),
+    [
+        ("typed", "draft", "Skip saves the Anthropic connection you entered and"),
+        (
+            "saved",
+            "stored",
+            "Skip saves the Anthropic connection with the key already saved and",
+        ),
+        (
+            "environment",
+            "environment",
+            "Skip saves the Anthropic connection that reads its key from "
+            "ANTHROPIC_API_KEY and",
+        ),
+        ("no key", "none", "Skip saves the llama.cpp address without a key and"),
+    ],
+    ids=["typed", "saved", "environment", "no-key"],
+)
+@pytest.mark.asyncio
+async def test_the_skip_confirm_says_where_the_key_it_saves_came_from(
+    monkeypatch, where, source, said
+):
+    """Code review item 4: the confirm said 'saves the <provider> connection
+    you entered' when nothing was typed: a re-run keeping the saved key, a
+    key read from an environment variable, or a server address found or
+    saved before. Each case now says what Skip really keeps."""
+    from tldw_chatbook import config as config_module
+
+    provider = "llama_cpp" if where == "no key" else "anthropic"
+    if where == "saved":
+        assert config_module.apply_settings_mutation_to_cli_config(
+            {"api_settings.anthropic": {"api_key": _TYPED_KEY, "credential_source": "stored"}}
+        ).fully_applied
+    wizard = _wizard(monkeypatch, provider=provider)
+    if where == "environment":
+        monkeypatch.setenv("ANTHROPIC_API_KEY", _TYPED_KEY)
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        if where == "typed":
+            from Tests.Wizards.model_skip_harness import to_model_with_a_typed_key
+
+            await to_model_with_a_typed_key(pilot, wizard, provider)
+        elif where == "no key":
+            await _to_model_with_a_local_server(pilot, wizard)
+        else:
+            await _to_model_with_the_key_as_it_is(pilot, wizard, provider)
+        container, _step = current_step(wizard)
+        assert container.staged_provider_draft.credential.source == source
+
+        dialog = await _ask_and_wait(pilot, app, wizard)
+        message = str(dialog.message)
+        assert said in message, message
+        if where != "typed":
+            assert "you entered" not in message, message
+
+
 @pytest.mark.asyncio
 async def test_a_refused_skip_never_repeats_an_earlier_attempts_reason(monkeypatch):
     """Code review item 3: a skip refused before it could write (here
