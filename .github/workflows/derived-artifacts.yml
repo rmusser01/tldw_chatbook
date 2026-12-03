@@ -2385,7 +2385,7 @@ jobs:
             Tests/ChaChaNotesDB/test_portrait_regions_migration.py \
             Tests/DB/test_client_media_debug_logging.py \
             Tests/DB/test_console_trace_replacement_lineage_refusals.py \
-            Tests/DB/test_chachanotes_v90_replacement_lineage_trigger.py \
+            Tests/DB/test_chachanotes_v91_replacement_lineage_trigger.py \
             Tests/Architecture/test_persistent_terminal_privacy_boundary.py \
             --timeout=180 \
             --tb=short

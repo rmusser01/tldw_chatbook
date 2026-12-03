@@ -803,7 +803,7 @@ def test_populated_legacy_queue_paths_are_lossless(tmp_path, dictionary, route):
         _shipped76,
     )
     from tldw_chatbook.DB.recovery_core_schema import (
-        CHACHANOTES_V90_SCHEMAS,
+        CHACHANOTES_V91_SCHEMAS,
         CHACHANOTES_DICTIONARY_UPDATE_SCHEMA,
     )
 
@@ -893,7 +893,7 @@ def test_populated_legacy_queue_paths_are_lossless(tmp_path, dictionary, route):
             assert catalog == (
                 CHACHANOTES_DICTIONARY_UPDATE_SCHEMA
                 if dictionary
-                else CHACHANOTES_V90_SCHEMAS[0]
+                else CHACHANOTES_V91_SCHEMAS[0]
             )
             assert db._get_db_version(connection) == CURRENT
             assert not connection.execute("PRAGMA foreign_key_check").fetchall()

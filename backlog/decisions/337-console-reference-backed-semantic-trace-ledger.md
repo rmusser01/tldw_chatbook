@@ -2310,7 +2310,7 @@ captured request carries at most about 20,000 messages, so about 80 links.
 `Tests/Benchmarks/test_console_trace_chain_binding.py` reruns these shapes on
 request.
 
-Lineage trigger rewritten 2026-11-28 (TASK-42130, ChaChaNotes schema v90). The
+Lineage trigger rewritten 2026-11-28 (TASK-42130, ChaChaNotes schema v91). The
 replacement lineage trigger no longer walks the node chain. It makes the same nine
 checks, but decides whether a node is on another node's chain from that node's
 stored segment and sequence and the other node's segment lineage, one step per fork
@@ -2320,7 +2320,7 @@ inherited head, rows that never change, and foreign keys on every connection. So
 every state the schema admits, the two definitions name the same nodes; this is the
 lineage the repository's range reads already use. The owner guard is recreated
 unchanged after it, so a row both refuse keeps its message. Every refusal is pinned
-by condition, green on v89 and v90, and the two triggers' decisions are compared row
+by condition, green on v90 and v91, and the two triggers' decisions are compared row
 by row.
 
 The premise is write-time enforcement of those guards, and it has one known gap

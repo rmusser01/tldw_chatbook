@@ -2,7 +2,7 @@
 
 Shared by the TASK-42130 lineage trigger tests: the refusal pins
 (``test_console_trace_replacement_lineage_refusals.py``) and the v90
-migration tests (``test_chachanotes_v90_replacement_lineage_trigger.py``).
+migration tests (``test_chachanotes_v91_replacement_lineage_trigger.py``).
 
 Every node, segment, owner and event is written with SQL while the schema's
 triggers and foreign keys are in force, so every state built here is one the

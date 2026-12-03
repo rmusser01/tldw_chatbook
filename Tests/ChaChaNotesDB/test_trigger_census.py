@@ -334,7 +334,7 @@ EXPECTED_CHACHANOTES_TRIGGERS: dict[str, TriggerPin] = {
         "07a30ff85d502a607991e87457db7fc42aea404e0c19a77d0f5a9645515797df"),
     "console_trace_surface_nodes_owner_guard": TriggerPin("console_trace_surface_nodes", "BEFORE", "INSERT",
         "81405b10f725d788535258aee781eb732f56d429fa31660711c7e5be7fa08b91"),
-    # v90 (TASK-42130) rewrote the body: lineage from stored sequences.
+    # v91 (TASK-42130) rewrote the body: lineage from stored sequences.
     "console_trace_surface_replacements_lineage": TriggerPin("console_trace_surface_replacements", "BEFORE", "INSERT",
         "7da061b0d469a606f7e47280cb2b3106ce171e6a89211b03730e9e08baf96b49"),
     "console_trace_surface_replacements_no_delete": TriggerPin("console_trace_surface_replacements", "BEFORE", "DELETE",

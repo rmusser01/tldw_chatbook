@@ -1,9 +1,9 @@
-"""The restore sandbox's ChaChaNotes v89 -> v90 step (TASK-42130).
+"""The restore sandbox's ChaChaNotes v90 -> v91 step (TASK-42130).
 
 The step drops and recreates exactly two triggers on
 ``console_trace_surface_replacements``: the lineage trigger (rewritten) and
-the owner guard (unchanged, recreated so it still fires first). A real v89
-candidate holding a trace graph migrates to v90 inside the sandbox without
+the owner guard (unchanged, recreated so it still fires first). A real v90
+candidate holding a trace graph migrates to v91 inside the sandbox without
 touching its source.
 """
 
@@ -17,11 +17,11 @@ import pytest
 
 from tldw_chatbook.Backup_Recovery.sqlite_validation import _Restrictions
 from tldw_chatbook.DB.recovery_core_schema import (
-    CHACHANOTES_V89_LINEAGE_TRIGGER,
-    CHACHANOTES_V89_SCHEMAS,
     CHACHANOTES_V90_LINEAGE_TRIGGER,
-    CHACHANOTES_V90_RECREATED_TRIGGERS,
     CHACHANOTES_V90_SCHEMAS,
+    CHACHANOTES_V91_LINEAGE_TRIGGER,
+    CHACHANOTES_V91_RECREATED_TRIGGERS,
+    CHACHANOTES_V91_SCHEMAS,
 )
 
 OK, DENY = sqlite3.SQLITE_OK, sqlite3.SQLITE_DENY
@@ -39,19 +39,19 @@ def _sandbox(step=True):
     restrictions = _Restrictions(sqlite3.connect(":memory:"))
     restrictions.migrating = True
     restrictions.migration_owner = "db.chachanotes.primary"
-    restrictions.recreated_triggers = CHACHANOTES_V90_RECREATED_TRIGGERS if step else {}
+    restrictions.recreated_triggers = CHACHANOTES_V91_RECREATED_TRIGGERS if step else {}
     return restrictions
 
 
 def test_the_step_lists_only_the_two_replacement_triggers():
-    assert CHACHANOTES_V90_RECREATED_TRIGGERS == {LINEAGE: TABLE, OWNER_GUARD: TABLE}
+    assert CHACHANOTES_V91_RECREATED_TRIGGERS == {LINEAGE: TABLE, OWNER_GUARD: TABLE}
 
 
-def test_v90_catalogs_differ_from_v89_only_in_the_lineage_trigger():
-    assert len(CHACHANOTES_V90_SCHEMAS) == len(CHACHANOTES_V89_SCHEMAS)
-    for v89, v90 in zip(CHACHANOTES_V89_SCHEMAS, CHACHANOTES_V90_SCHEMAS, strict=True):
-        assert set(v89) - set(v90) == {CHACHANOTES_V89_LINEAGE_TRIGGER}
-        assert set(v90) - set(v89) == {CHACHANOTES_V90_LINEAGE_TRIGGER}
+def test_v91_catalogs_differ_from_v90_only_in_the_lineage_trigger():
+    assert len(CHACHANOTES_V91_SCHEMAS) == len(CHACHANOTES_V90_SCHEMAS)
+    for v90, v91 in zip(CHACHANOTES_V90_SCHEMAS, CHACHANOTES_V91_SCHEMAS, strict=True):
+        assert set(v90) - set(v91) == {CHACHANOTES_V90_LINEAGE_TRIGGER}
+        assert set(v91) - set(v90) == {CHACHANOTES_V91_LINEAGE_TRIGGER}
 
 
 @pytest.mark.parametrize("name", [LINEAGE, OWNER_GUARD])
@@ -128,7 +128,7 @@ def test_the_step_refuses_anything_else(action, first, second, database, source)
     assert _sandbox().authorize(action, first, second, database, source) == DENY
 
 
-def test_a_v89_candidate_with_a_trace_graph_migrates_without_touching_its_source(
+def test_a_v90_candidate_with_a_trace_graph_migrates_without_touching_its_source(
     tmp_path,
 ):
     from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
@@ -138,8 +138,8 @@ def test_a_v89_candidate_with_a_trace_graph_migrates_without_touching_its_source
     from tldw_chatbook.DB.private_sqlite import copy_private_sqlite
     from tldw_chatbook.DB.recovery_core import core_adapters
 
-    source = tmp_path / "v89.sqlite"
-    with chachanotes_db_at_version(source, 89, client_id="v89-restore") as db:
+    source = tmp_path / "v90.sqlite"
+    with chachanotes_db_at_version(source, 90, client_id="v90-restore") as db:
         graph = populate_forked_graph(TraceGraph(db))
         db.get_connection().execute(
             """INSERT INTO console_trace_surface_replacements(
@@ -162,11 +162,11 @@ def test_a_v89_candidate_with_a_trace_graph_migrates_without_touching_its_source
                 "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"
             ).fetchone()[0]
             == CharactersRAGDB._CURRENT_SCHEMA_VERSION
-            == 90
+            == 91
         )
         assert connection.execute(
             "SELECT sql FROM sqlite_master WHERE name = ?", (LINEAGE,)
-        ).fetchone() == (CHACHANOTES_V90_LINEAGE_TRIGGER,)
+        ).fetchone() == (CHACHANOTES_V91_LINEAGE_TRIGGER,)
         assert connection.execute(
             "SELECT replacement_id FROM console_trace_surface_replacements"
         ).fetchall() == [("kept",)]
@@ -174,16 +174,16 @@ def test_a_v89_candidate_with_a_trace_graph_migrates_without_touching_its_source
     assert source.read_bytes() == before
 
 
-def test_a_v89_candidate_with_an_altered_lineage_trigger_is_not_migrated(tmp_path):
-    """The step runs only over an exact v89 catalog."""
+def test_a_v90_candidate_with_an_altered_lineage_trigger_is_not_migrated(tmp_path):
+    """The step runs only over an exact v90 catalog."""
 
     from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
     from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
     from tldw_chatbook.DB.private_sqlite import copy_private_sqlite
     from tldw_chatbook.DB.recovery_core import core_adapters
 
-    source = tmp_path / "v89.sqlite"
-    with chachanotes_db_at_version(source, 89, client_id="v89-altered") as db:
+    source = tmp_path / "v90.sqlite"
+    with chachanotes_db_at_version(source, 90, client_id="v90-altered") as db:
         connection = db.get_connection()
         connection.execute(f"DROP TRIGGER {LINEAGE}")
         connection.execute(
