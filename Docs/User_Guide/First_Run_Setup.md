@@ -918,14 +918,17 @@ machine's own default profile.
 
 **Known problems:**
 
-- Restoring as an isolated profile stops at **Review restore** with
-  "Choose a folder beneath a separate private restore directory, outside
-  recovery control storage." (`isolated_destination_parent_overlaps_control`),
-  whichever folder you choose, when the backup carries custom tokenizers.
-  A backup carries them when the old profile has a
-  `~/.config/tldw_cli/tokenizers` folder: tokenizers you added, or an empty
-  folder that earlier versions created the first time Console opened. Carry
-  config.toml and the data folder as described above instead.
+- Custom tokenizers restore into the one folder every profile shares,
+  `~/.config/tldw_cli/tokenizers`, and an isolated restore does not create
+  it. When the backup carries tokenizers you added, **Review restore** stops
+  with "This backup includes custom tokenizers…"
+  (`isolated_tokenizer_folder_required`) until that folder exists, is empty
+  and only you can open it. Create it with
+  `mkdir -m 700 ~/.config/tldw_cli/tokenizers` (if it is there and empty,
+  `chmod 700` it; if it holds tokenizers, move them elsewhere first), then
+  choose **Review restore** again. An empty tokenizers folder, which earlier
+  versions created the first time Console opened, has nothing to restore and
+  is skipped.
 - Do not remove a folder that a backup has included, such as that tokenizers
   folder, or the private folder you restored an isolated profile into, such
   as `~/chatbook-restores`. Backups and restores register the folders they
@@ -935,11 +938,19 @@ machine's own default profile.
   and chatbook will not start ("Recovery required:
   storage_admission_unavailable", then the missing path). Create the folder
   again, empty, and they work again.
-- **Replace selected stored data** has stopped at `recovery_required`
-  (`credential_unreadable`) after a Review that listed no credential
-  problems, and the next launch opened only recovery mode. **Abort untouched
-  replacement** under **Recovery copies** leaves the profile as it was;
-  restore as an isolated profile instead.
+- **Replace selected stored data** first saves an encrypted safety copy of
+  what it replaces, with the keychain values that data uses. **Review
+  restore** lists each credential that copy cannot keep, by name, under its
+  cause; for example "No secure system keychain is available to Chatbook"
+  (`credential_store_unavailable`) when Chatbook runs without one, as with a
+  null or plaintext keyring backend. **Confirm reviewed restore** stays
+  disabled until you tick each one ("Replace without: …") and choose
+  **Review restore** again; or fix the cause and review again to keep them. If Review says
+  credentials could not be checked before replacement (a damaged
+  config.toml, for example), the safety copy checks them when you confirm and
+  can still stop at `recovery_required`: **Abort untouched replacement**
+  under **Recovery copies** leaves the profile as it was, and the credentials
+  it lists can then be ticked before you review again.
 
 In the Create backup form, the line just above the buttons says why
 **Create backup** is disabled: "Create backup unlocks after a successful
