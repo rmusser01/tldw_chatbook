@@ -20,6 +20,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
+      - name: Enable long Windows checkout paths
+        run: git config --global core.longpaths true
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
