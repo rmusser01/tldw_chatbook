@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 02:07'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:51'
 labels:
   - code-audit
 dependencies: []
@@ -77,3 +77,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: Selecting the actual plain-text renderer still produces its styled content. Unchanged polling does not trigger additional rows or formatter passes.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+37 Console renderer, metadata, variant and roleplay tests and two size ratchets passed. Across eight and sixteen store-to-widget paints the mounted Markdown appended only the new 32 characters each time. The plain-text fallback processed zero characters. An expanded-suite scripted-tool timeout also reproduced on unchanged Console code. [Implementation PR #3959](https://github.com/rmusser01/tldw_chatbook/pull/3959).
+<!-- SECTION:NOTES:END -->

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-03 04:51'
 labels:
   - code-audit
   - media
@@ -60,5 +60,5 @@ Reason: Restore the existing public behavior and ownership contract identified i
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-47 Console and media tests passed on macOS. A real ffmpeg-generated clip with sound played to completion in headless ffplay. The PR also runs this smoke check on Windows. [Implementation PR #3955](https://github.com/rmusser01/tldw_chatbook/pull/3955).
+47 Console and media checks passed on macOS. Seven checks also passed on native Windows Server 2022, including headless ffplay decoding a real generated clip with sound. [Windows playback run](https://github.com/rmusser01/tldw_chatbook/actions/runs/47037122904/job/144016005629). [Implementation PR #3955](https://github.com/rmusser01/tldw_chatbook/pull/3955).
 <!-- SECTION:NOTES:END -->

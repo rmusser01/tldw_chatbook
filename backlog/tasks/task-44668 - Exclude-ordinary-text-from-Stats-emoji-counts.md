@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 04:51'
 labels:
   - code-audit
   - stats
@@ -54,3 +54,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A SQLite-backed regression covers ordinary multilingual text, emoji and a mixed message.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Seven real-database and Stats screen tests passed. Dev reported 100% for Chinese and Korean text. With the fix the multilingual-only rate is zero, repeats count individually and the mounted card shows 50.0% with the exact joined favorite. [Implementation PR #3962](https://github.com/rmusser01/tldw_chatbook/pull/3962).
+<!-- SECTION:NOTES:END -->
