@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:46'
-updated_date: '2026-12-03 04:51'
+updated_date: '2026-12-03 06:32'
 labels:
   - code-audit
 dependencies: []
@@ -61,4 +61,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 15 mounted UI tests, nine Notes search tests and two source-to-Generate tests passed, including late source matches, stable UUIDs and bulk selection. Ten paging/dialog tests additionally verified that original Note title/body and Conversation title/model labels preserve literal bracketed text. [Implementation PR #3956](https://github.com/rmusser01/tldw_chatbook/pull/3956).
+
+The hosted markup gate found that a failed page load could reinterpret the loader error as Rich markup. The mounted Next-button regression now preserves the literal message and the canonical markup check passes with the existing 533 census pins. [CI fix](https://github.com/rmusser01/tldw_chatbook/commit/47618bab2924d73bcd3cfdc93168b8675899598c).
 <!-- SECTION:NOTES:END -->
