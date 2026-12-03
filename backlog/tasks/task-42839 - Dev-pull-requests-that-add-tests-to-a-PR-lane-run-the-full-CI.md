@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-28 16:40'
-updated_date: '2026-12-03 17:59'
+updated_date: '2026-12-03 18:09'
 labels:
   - ci
 dependencies:
@@ -43,7 +43,7 @@ The owner chose option 1 on 2026-11-28 and it was built (PR #3817). On 2026-11-2
 - [x] #7 The build of option 1 is withdrawn in favour of TASK-43230, and this task records what was dropped and why
 - [x] #8 An edit inside the UI lane's job runs the UI lane even when the workflow holds a line break that GitHub's YAML parser reads and git does not (a lone CR, NEL, U+2028 or U+2029), in either version or both
 - [x] #9 Edits to a workflow with CRLF line ends are placed in the same jobs as in one with LF line ends
-- [x] #10 An edit inside a UI lane job runs the UI lane when either version names that job as a key the locator does not read as its header, such as a quoted key or jobs indented by four spaces, or holds a column-0 line that is not a workflow top-level key; a version without the job at all does not fail safe for this
+- [x] #10 An edit inside a UI lane job runs the UI lane when either version names that job as a key the locator does not read as its header, such as a quoted key or jobs indented by four spaces, or holds a column-0 line that is not a workflow top-level key or comes after `jobs:`; a version without the job at all does not fail safe for this
 - [x] #11 ADR-366 and `scripts/ci/README.md` describe all three
 <!-- AC:END -->
 
@@ -94,6 +94,10 @@ Option 1 was built on 2026-11-28 ("Option 1, narrow") and reviewed in four passe
     - The line-break note now says which cases fail on dev with the gap and which fail only on the reason.
     - The key guard now skips comment lines, as the anchor check does.
     - A flow-mapping variant was added to the header test: 8 nodes, for 4 variants by 2 jobs.
+- Stand-in review pass 4 (on 5ccc553ed1): one Minor and one nit, both fixed.
+  - **Minor:** a column-0 continuation that starts like a top-level key still escaped. Examples: `name: b"`, `'on': b"`, a bare `env:`, `concurrency: x]`. Each passed `WORKFLOW_TOP_LEVEL`, and `_jobs_by_line` then left `jobs:`.
+  - **Fix:** no column-0 line may come after the top-level `jobs:` line. None of the 464 dev versions of the workflow has one. The column-0 test is parametrized over 5 tails. On 5ccc553ed1, the four key-shaped tails give `No UI source change`.
+  - **Nit:** the test's key list now includes `concurrency` and `permissions`, as its comment claims.
 
 Measurement record (2026-11-28; unchanged):
 

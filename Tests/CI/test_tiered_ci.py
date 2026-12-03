@@ -2970,15 +2970,20 @@ def test_a_lane_header_the_locator_cannot_read_runs_the_ui_lane(lane_repo, varia
     assert job in policy._jobs_by_line(real)
 
 
-def test_a_continuation_line_at_column_zero_runs_the_ui_lane(lane_repo):
+@pytest.mark.parametrize(
+    "tail",
+    ['Tests/UI/test_y.py"', 'name: b"', "'on': b\"", "env:", "concurrency: x]"],
+    ids=["plain", "name-key", "quoted-on-key", "bare-env", "flow-close"],
+)
+def test_a_continuation_line_at_column_zero_runs_the_ui_lane(lane_repo, tail):
     """TASK-42839 review: GitHub reads on inside a job after a quoted string
-    continued at column 0; `_jobs_by_line` reads that line as leaving `jobs:`
-    and gives the rest of the lane to no job. Only GitHub's top-level keys and
-    YAML's document markers may start at column 0."""
+    or flow collection continued at column 0; `_jobs_by_line` reads that line
+    as leaving `jobs:` and gives the rest of the lane to no job, even when it
+    starts like a top-level key. Before `jobs:` only GitHub's top-level keys
+    and YAML's document markers may start at column 0, and after it nothing."""
     step = "      - run: pytest Tests/UI/test_a.py\n"
-    continued = _LANES_YAML.replace(
-        step, '      - run: "pytest Tests/UI/test_x.py\nTests/UI/test_y.py"\n' + step
-    )
+    opener = "[Tests/UI/test_x.py," if tail.endswith("]") else '"pytest Tests/UI/test_x.py'
+    continued = _LANES_YAML.replace(step, f"      - run: {opener}\n{tail}\n" + step)
     owners = policy._jobs_by_line(continued.split("\n"))
     assert owners[continued.split("\n").index(step.rstrip("\n"))] == "", "the gap"
     edited = "pytest Tests/UI/test_a.py", "pytest Tests/UI/test_b.py"
@@ -2987,12 +2992,22 @@ def test_a_continuation_line_at_column_zero_runs_the_ui_lane(lane_repo):
     decided, reason = policy.ui_lane([("M", policy.LANE_WORKFLOW)], base, head)
     assert decided, reason
     assert reason == (
-        "UI change detection failed (ValueError: Not a workflow key at column 0:"
-        ' Tests/UI/test_y.py")'
+        "UI change detection failed (ValueError: Column-0 line the locator would"
+        f" misread: {tail})"
     )
-    # What may start there: every top-level key the real workflow uses, the
-    # quoted `on`, and the document markers.
-    for line in ("name: x", "run-name: y", "on:", "'on':", "jobs:", "---", "..."):
+    # What may start there before `jobs:`: every top-level key the real
+    # workflow uses, the quoted `on`, and the document markers.
+    for line in (
+        "name: x",
+        "run-name: y",
+        "on:",
+        "'on':",
+        "concurrency:",
+        "permissions:",
+        "jobs:",
+        "---",
+        "...",
+    ):
         assert policy.WORKFLOW_TOP_LEVEL.match(line), line
     for line in ("Tests/UI/test_y.py\"", "foo: bar", "jobsx:", "-", "]"):
         assert not policy.WORKFLOW_TOP_LEVEL.match(line), line

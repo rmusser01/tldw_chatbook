@@ -105,7 +105,7 @@ or anything the detection cannot read, runs the lane: YAML anchors in the
 workflow, a line break other than LF or CRLF (YAML counts it and git does
 not), a UI lane job named as a key the locator does not read as its
 header (a quoted key, other indentation, a flow mapping), or a column-0 line
-that is not a workflow top-level key. CRLF line ends are read as
+that is not a workflow top-level key or comes after `jobs:`. CRLF line ends are read as
 LF, so their edits are placed in their jobs. Superseded PR runs are cancelled by
 `merge-queue.yml`'s `cancel-superseded` job, not by `cancel-in-progress`, so
 the queue's approving tick is never cut off.

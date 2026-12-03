@@ -1096,7 +1096,8 @@ def edited_jobs(
     or rewrites: each side of every `-U0` hunk is read in its own version of the
     file. Raises when either version or the diff cannot be read, or when either
     version uses YAML anchors, aliases or merge keys, a line break other than
-    LF or CRLF, a column-0 line that is not a workflow top-level key, or names
+    LF or CRLF, a column-0 line that is not a workflow top-level key or comes
+    after the top-level `jobs:` line, or names
     a `watched` job as a key (outside a comment) that is not read as that
     job's header."""
     # A hook's GIT_DIR would point at another repository (see `tracked`).
@@ -1119,13 +1120,20 @@ def edited_jobs(
             raise ValueError(f"Line break git does not count: U+{ord(other):04X}")
         texts.append(text.split("\n"))
     for lines in texts:
+        after_jobs = False
         for line in lines:
             if not line.lstrip().startswith("#") and YAML_REFERENCE.search(line):
                 raise ValueError(f"YAML anchor, alias or merge key: {line.strip()}")
             # A continuation line at column 0 would end `jobs:` for
-            # _jobs_by_line while GitHub reads on inside the job (TASK-42839).
-            if line[:1] not in ("", " ", "\t", "#") and not WORKFLOW_TOP_LEVEL.match(line):
-                raise ValueError(f"Not a workflow key at column 0: {line.strip()[:60]}")
+            # _jobs_by_line while GitHub reads on inside the job, even one
+            # that starts like a key (`name: b"`). So before `jobs:` only a
+            # top-level key may start there, and after it nothing (TASK-42839).
+            if line[:1] not in ("", " ", "\t", "#"):
+                if after_jobs or not WORKFLOW_TOP_LEVEL.match(line):
+                    raise ValueError(
+                        f"Column-0 line the locator would misread: {line.strip()[:60]}"
+                    )
+                after_jobs = bool(re.match(r"""['"]?jobs['"]?[ \t]*:""", line))
     sides = [_jobs_by_line(lines) for lines in texts]
     # A header GitHub reads and _jobs_by_line does not (a quoted key, jobs
     # indented by four spaces, a flow mapping) hands the job's lines to another
