@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01 02:10'
-updated_date: '2026-12-03 22:22'
+updated_date: '2026-12-03 22:50'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -23,6 +23,7 @@ references:
   - Tests/UI/test_library_ingest_recent_journeys.py
   - Tests/UI/test_library_notes_reader.py
   - Tests/App/test_scheduler_startup_deferral.py
+  - Tests/UI/test_library_ingest_resize_focus.py
   - Tests/conftest.py
   - Tests/UI/app_factory.py
   - scripts/ci/run_light.py
@@ -52,6 +53,8 @@ The marker may suit the other three; each needs checking.
 On a developer Mac more files fail on their own with this error than in CI: `test_console_headless_approval.py`, `test_library_canvas_sync_defects.py` and `test_library_crit8_polish_media.py` refuse locally but pass alone in CI. So a local run on its own is not a reliable proxy for the light tier here.
 
 A seventh file fails the same way (added 2026-12-03). PR #3983's light-tier run 47194676923 (job 144576832283) failed `Tests/App/test_scheduler_startup_deferral.py`: its three `test_pre_ready_exit_does_not_start_the_scheduler` nodes (`[quit]`, `[shutdown]`, `[setup_failure]`) raised `RecoveryRequired: raw_source_selection_changed`. They also build the app with `_build_test_app()`. Like the other six, the file needs checking for config saves and `app_config` writes before a route is chosen.
+
+An eighth file comes with the fix itself (added 2026-12-03). `Tests/UI/test_library_ingest_resize_focus.py` imports helpers from the queue and recent journey files, so the light tier samples it for any PR that edits them, this task's PR included. It is red on its own at the base the same way (12 nodes, `raw_source_selection_changed`), so without its own route this task's PR would fail its own light-tier run.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -60,6 +63,7 @@ A seventh file fails the same way (added 2026-12-03). PR #3983's light-tier run 
 - [ ] #2 No test in these files writes the shared session profile's config or its cached `app_config` dict.
 - [ ] #3 The six files keep passing in their usual UI lane shards.
 - [ ] #4 `Tests/App/test_scheduler_startup_deferral.py` passes when run on its own, one pytest process per file as `scripts/ci/run_light.py` runs it, with no `RecoveryRequired` error.
+- [ ] #5 `Tests/UI/test_library_ingest_resize_focus.py` passes when run on its own, one pytest process per file as `scripts/ci/run_light.py` runs it, with no `RecoveryRequired` error.
 <!-- AC:END -->
 
 ## Implementation Plan
