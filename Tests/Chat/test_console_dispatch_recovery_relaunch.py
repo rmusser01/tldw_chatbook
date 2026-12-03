@@ -577,6 +577,20 @@ def _reopened_labels(path, conversation_id):
         return [row.label for row in card.actions]
 
 
+async def _hold(app, monkeypatch, text="Hello"):
+    """Send a message whose dispatch checkpoint cannot start: Chatbook holds
+    its accepted request, and its card offers Retry response."""
+    with monkeypatch.context() as patch:
+
+        def fails(*_args, **_kwargs):
+            raise RuntimeError("dispatch did not start")
+
+        patch.setattr(
+            app.store.persistence.console_dispatch_repository, "cas_state", fails
+        )
+        await app.controller.submit_draft(text, session_id=app.session.id)
+
+
 def _held_card(app):
     card = app.store.dispatch_recovery_for_presentation(app.session.id)
     assert card is not None, "no recovery card"
@@ -602,15 +616,7 @@ async def test_a_held_retry_response_the_trace_refuses_keeps_its_card(
     async with _traced_console(
         tmp_path, monkeypatch, hosted=True, plain_path=plain_path
     ) as app:
-        with monkeypatch.context() as patch:
-
-            def fails(*_args, **_kwargs):
-                raise RuntimeError("dispatch did not start")
-
-            patch.setattr(
-                app.store.persistence.console_dispatch_repository, "cas_state", fails
-            )
-            await app.controller.submit_draft("Hello", session_id=app.session.id)
+        await _hold(app, monkeypatch)
         held = _held_card(app)
         assert held == (
             "Response accepted; waiting for dispatch.",
@@ -781,3 +787,103 @@ async def test_a_cancelled_retry_anyways_worker_cannot_send_after_its_press_ende
         assert len(app.sent) == 1
         assert _last(app, "assistant").content == "Hosted reply 1"
         assert app.store.dispatch_recovery_for_session(app.session.id) is None
+
+
+MIXIN_UNSAVED = "Mix-in attempt could not be saved; response was not sent."
+
+
+async def _settled(action):
+    """The action's result; it must not raise."""
+    try:
+        return await action
+    except Exception as error:  # noqa: BLE001 -- it used to raise
+        raise AssertionError(f"the action raised {error!r}") from error
+
+
+def _unsaved_mixins(patch):
+    from tldw_chatbook.Chat.console_prompt_mixin_service import (
+        ConsolePromptMixinService,
+    )
+    from tldw_chatbook.Chat.console_prompt_mixins import (
+        MixinSnapshotUnavailableError,
+    )
+
+    async def unsaved(*_args, **_kwargs):
+        raise MixinSnapshotUnavailableError("mixin_attempt_save_failed")
+
+    patch.setattr(ConsolePromptMixinService, "accept_attempt", unsaved)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+async def test_a_retry_of_another_reply_refused_beside_a_card_fails_only_that_reply(
+    tmp_path, monkeypatch
+):
+    """Capture Off: reply 1 failed, and reply 2 holds a Retry response card.
+    A Retry of reply 1 whose mix-in save fails ends reply 1 with the refusal's
+    copy and leaves reply 2's card as it was. It used to raise out of
+    retry_message, because the refusal was taken for the card's own
+    (TASK-33621.224 review round 1)."""
+    replies = [RuntimeError("provider down") for _ in range(8)]
+    async with _traced_console(
+        tmp_path, monkeypatch, hosted=True, replies=replies
+    ) as app:
+        _chat_capture_off(app)
+        await app.controller.submit_draft("Hello", session_id=app.session.id)
+        replies.clear()
+        failed = _last(app, "assistant")
+        assert failed.status == "failed"
+        await _hold(app, monkeypatch, "And now?")
+        held = _held_card(app)
+        with monkeypatch.context() as patch:
+            _unsaved_mixins(patch)
+
+            result = await _settled(app.controller.retry_message(failed.id))
+
+        assert (result.accepted, result.visible_copy) == (True, MIXIN_UNSAVED)
+        assert app.store.get_message(failed.id).status == "failed"
+        assert _held_card(app) == held
+        assert app.sent == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+async def test_a_regenerate_refused_beside_another_devices_reply_restores_the_reply(
+    tmp_path, monkeypatch
+):
+    """Capture Off: the latest reply has no checkpoint here (another device's,
+    "Response was accepted but its delivery wasn't confirmed..."), which lets
+    actions through. A Regenerate of the earlier reply whose mix-in save fails
+    says why and keeps the earlier reply. It used to raise out of
+    regenerate_message and leave the new reply pending (TASK-33621.224
+    review round 1)."""
+    from tldw_chatbook.Chat.console_chat_models import ConsoleDispatchRecoveryKind
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "bare", kind="never_sent"
+    ) as app:
+        _chat_capture_off(app)
+        with app.db.transaction() as cursor:
+            cursor.execute("DELETE FROM console_dispatch_checkpoints")
+        owner = app.store._hydrate_dispatch_recovery(
+            app.session.id, app.session.persisted_conversation_id
+        )
+        assert owner.kind is ConsoleDispatchRecoveryKind.REMOTE_ACCEPTED
+        assert app.controller.send_refusal_copy(app.session.id) is None
+        earlier = next(
+            row
+            for row in app.store.messages_for_session(app.session.id)
+            if row.role.value == "assistant"
+        )
+        with monkeypatch.context() as patch:
+            _unsaved_mixins(patch)
+
+            result = await _settled(app.controller.regenerate_message(earlier.id))
+
+        assert (result.accepted, result.visible_copy) == (True, MIXIN_UNSAVED)
+        assert [
+            (row.status, row.content)
+            for row in app.store.messages_for_session(app.session.id)
+            if row.role.value == "assistant"
+        ] == [("complete", earlier.content)]
+        assert app.sent == []
