@@ -1610,6 +1610,10 @@ MINIMUM_FILES = 3145
 # plain-path nodes (about 33 s each at load 50), appended at the tail. The
 # floor is the measured entry count.
 MINIMUM_FILES = 3147
+# 2026-12-03, TASK-34100.3.1 re-review item 1: the relaunch file's unrecorded
+# reply-id node (about 18 s), appended at the tail. The floor is the measured
+# entry count.
+MINIMUM_FILES = 3148
 
 
 def read_census(path: Path) -> list[str]:

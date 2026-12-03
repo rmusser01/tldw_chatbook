@@ -1464,6 +1464,9 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits), 2026-12-03: TASK-34100.3.1
     # code review item 3 +5 (the docstring records why empty legacy runs
     # hold their ordinal slot), 10,480 -> 10,485, exact measurement.
+    # owner decision 2026-10-04 (expand limits), 2026-12-03: TASK-34100.3.1
+    # re-review item 1 +6 (AC#4: a finished NULL run is not an attempt),
+    # 10,485 -> 10,491, exact measurement.
     "tldw_chatbook/Chat/console_agent_bridge.py": 10196,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.

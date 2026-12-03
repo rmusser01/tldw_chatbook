@@ -1896,8 +1896,11 @@ def inject_resume_agent_markers(
       instead: Send without capture answering a blocked turn (review r2 F5).
       Before every id-anchored run this pairing needs the attempt's reply to
       carry a generation state, which legacy replies lack (code review item
-      2). A NULL attempt after another attempt is a new turn and keeps the
-      rule above.
+      2). With no attempt just before it, such a run is a turn of its own
+      whose reply id was not recorded (killed before the write, or the write
+      failed): it takes its reply by the rule above, finished or not, and no
+      later run pairs with it (re-review item 1). A NULL attempt after
+      another attempt is a new turn and keeps the rule above.
       Off-path id-anchored runs listed between it and those bounds tell
       where its turn can be (review r2 F2): one listed before it ran on a
       branch that left the path at some message, so the NULL run's turn
@@ -2095,10 +2098,13 @@ def inject_resume_agent_markers(
                 None,
             )
         in_window = seen_at[position]
+        # A run that finished is not an attempt: it answered a turn, its own
+        # or (just after an attempt) the attempt's (re-review item 1).
+        done = position in answering_null_runs
         # Before every id-anchored run, only a reply saved with a generation
         # state (any build that records reply ids) shows the pairing's shape;
         # legacy runs keep the ordinal fallback (code review item 2).
-        answers = position in answering_null_runs and (
+        answers = done and (
             in_window
             or (
                 attempt_reply is not None
@@ -2109,7 +2115,7 @@ def inject_resume_agent_markers(
         # no run claims was answered on the plain path (a one-shot /prefill,
         # or the agent_runtime kill-switch off), which records no run. Unless
         # the run listed next answered this attempt (code review item 1).
-        skips_finished = not answers and position + 1 not in answering_null_runs
+        skips_finished = not done and position + 1 not in answering_null_runs
         # Its turn cannot lie in the window: it left the path.
         hidden = in_window and (start is None or (upper is not None and upper <= start))
         target: int | None = None
@@ -2135,7 +2141,7 @@ def inject_resume_agent_markers(
             else:
                 target = assistant_indexes[probe] if free else upper
             hidden = in_window and _branch_left_in_window(position, start, target)
-        if not answers:
+        if not done:
             attempt_reply = None if hidden else target
         if hidden:
             continue

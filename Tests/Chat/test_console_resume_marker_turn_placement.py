@@ -1097,3 +1097,62 @@ def test_the_bridge_pairs_an_unanchored_answer_on_a_chats_first_turn(tmp_path) -
         error_row,
         tool_row,
     ]
+
+
+TURN_1_ROW = "⚙ calculator → 2"
+TURN_2_ROW = "⚙ calculator → 3"
+
+
+def test_a_finished_unanchored_run_on_the_first_turn_keeps_its_own_reply() -> None:
+    """Re-review item 1 (S1): turn 1's run finished (``done``) but its reply
+    id was never recorded (killed between the reply and the anchor write,
+    live ``g04v6-vk/14``, or a refused anchor write). It is not an attempt:
+    its own reply finished, so it must not pass over it. It was drawn under
+    reply 2."""
+    blocks = [(None, [_marker(TURN_1_ROW)]), ("a2", []), ("a3", [])]
+
+    result = inject_resume_agent_markers(
+        _generated(_on_path(*THREE_TURN_PATH)), blocks, answering_null_runs={0}
+    )
+
+    assert _owner_of(result, TURN_1_ROW) == "reply 1"
+
+
+def test_two_finished_unanchored_runs_keep_their_own_replies() -> None:
+    """Re-review item 1 (S1c): two first turns, each finished without its
+    reply id. The second is not Send without capture answering the first
+    (that pairs only with an attempt), so each keeps its own reply. Both
+    were drawn under reply 1."""
+    blocks = [(None, [_marker(TURN_1_ROW)]), (None, [_marker(TURN_2_ROW)]), ("a3", [])]
+
+    result = inject_resume_agent_markers(
+        _generated(_on_path(*THREE_TURN_PATH)), blocks, answering_null_runs={0, 1}
+    )
+
+    assert _owner_of(result, TURN_1_ROW) == "reply 1"
+    assert _owner_of(result, TURN_2_ROW) == "reply 2"
+
+
+def test_a_blocked_turn_after_a_finished_unanchored_turn_stays_on_its_turn() -> None:
+    """Re-review item 1 (S6), the AC#4 defect itself: turn 1 finished without
+    its reply id, turn 2 blocked and Send without capture answered it without
+    one either, then turn 3 was answered (a3). The blocked attempt's error
+    row was drawn under reply 1 and turn 1's rows under reply 3."""
+    blocks = [
+        (None, [_marker(TURN_1_ROW)]),
+        (None, [_marker(ERROR_ROW)]),
+        (None, [_marker(SEND_WITHOUT_CAPTURE_ROW)]),
+        ("a3", []),
+    ]
+
+    result = inject_resume_agent_markers(
+        _generated(_on_path(*THREE_TURN_PATH)), blocks, answering_null_runs={0, 2}
+    )
+
+    assert _owner_of(result, TURN_1_ROW) == "reply 1"
+    contents = [message.content for message in result]
+    assert contents[contents.index("reply 2") : contents.index("turn 3")] == [
+        "reply 2",
+        ERROR_ROW,
+        SEND_WITHOUT_CAPTURE_ROW,
+    ]

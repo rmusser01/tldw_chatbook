@@ -213,8 +213,12 @@ async def test_a_blocked_attempt_after_plain_path_turns_stays_on_its_turn_after_
     ) as h:
 
         def kill_switch(enabled: bool) -> None:
-            # ``[console] agent_runtime``: the screen re-reads it before a send.
+            # ``[console] agent_runtime``, applied to the controller now: left
+            # to the next periodic sync, a loaded run sent turn 3 while the
+            # controller still had the plain path's setting (re-review).
             h.console._console_config()["agent_runtime"] = enabled
+            h.console._sync_console_chat_core_state()
+            assert h.controller._agent_runtime_enabled is enabled
 
         session_id = h.store.ensure_session().id
         for turn, text in enumerate(("Say hello", "And again"), 1):
@@ -272,6 +276,86 @@ async def test_a_blocked_attempt_after_plain_path_turns_stays_on_its_turn_after_
     rows = _error_rows_by_reply(transcript)
     assert rows.get(replies[2]), f"the blocked attempt's error row is missing: {rows}"
     assert rows.get(replies[0]) == [] and rows.get(replies[1]) == [], rows
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_turn_after_unrecorded_reply_ids_stays_on_its_turn_after_relaunch(
+    tmp_path, monkeypatch
+) -> None:
+    """Re-review item 1 through the real stack: turn 1's run finished but
+    its reply id was not recorded (``_record_run_assistant_message`` logs
+    and swallows a failed write; a kill before it leaves the same row, live
+    ``g04v6-vk/14``), turn 2 paused on the trace card and Send without
+    capture answered it, again with its reply id unrecorded, then turn 3
+    was answered normally. Turn 1's finished run was read as an attempt, so
+    turn 2's error row was drawn under reply 1.
+    """
+    from Tests.Chat.test_console_trace_action_calls import _refuse_next_reservation
+    from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
+
+    record = ConsoleAgentBridge.record_run_assistant_message
+    writes: list[str] = []
+
+    def refuse_two(self, run_id, persisted_id):
+        writes.append(run_id)
+        if len(writes) <= 2:  # turn 1's run, then Send without capture's
+            raise RuntimeError("fixture: anchor write refused")
+        return record(self, run_id, persisted_id)
+
+    monkeypatch.setattr(ConsoleAgentBridge, "record_run_assistant_message", refuse_two)
+    async with _mounted_console(
+        tmp_path, monkeypatch, provider="openai", model="gpt-4.1"
+    ) as h:
+        session_id = h.store.ensure_session().id
+        await _send(h, "Say hello")
+        await _until(
+            h.pilot,
+            lambda: _replies(h, session_id) == _first_replies(1),
+            timeout=30.0,
+            what="turn 1 did not reply",
+        )
+        _refuse_next_reservation(monkeypatch)
+        await _send(h, "And again")
+        await _until(
+            h.pilot,
+            lambda: TRACE_BLOCKED in _screen(h),
+            timeout=30.0,
+            what="the refused surface did not stop at the trace pause",
+        )
+        await h.pilot.click("#console-trace-send-without")
+        await _until(
+            h.pilot,
+            lambda: _replies(h, session_id) == _first_replies(2),
+            timeout=30.0,
+            what="Send without capture did not answer the paused send",
+        )
+        await _wait_for_turns(h, session_id)
+        await _send(h, "Once more")
+        await _until(
+            h.pilot,
+            lambda: _replies(h, session_id) == _first_replies(3),
+            timeout=30.0,
+            what="turn 3 did not reply",
+        )
+        await _wait_for_turns(h, session_id)
+        conversation_id = _conversation_id(h, session_id)
+        runs_db = h.controller._agent_bridge._db
+        runs_db_path = runs_db.db_path_str
+        runs = [
+            (run["status"], run["assistant_message_id"])
+            for run in reversed(runs_db.list_runs(conversation_id, include_superseded=False))
+        ]
+        assert [status for status, _anchor in runs] == ["done", "error", "done", "done"], runs
+        assert [anchor is None for _status, anchor in runs] == [True, True, True, False], runs
+
+    transcript = _relaunch_transcript(
+        tmp_path / "chat.sqlite", runs_db_path, conversation_id
+    )
+
+    replies = _first_replies(3)
+    rows = _error_rows_by_reply(transcript)
+    assert rows.get(replies[1]), f"the blocked attempt's error row is missing: {rows}"
+    assert rows.get(replies[0]) == [] and rows.get(replies[2]) == [], rows
 
 
 class _StillUnknownDelivery(AssertionError):
