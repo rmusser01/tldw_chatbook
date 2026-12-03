@@ -61,15 +61,20 @@ def _hint(**fields) -> str | None:
         # Fix round 1 (I2): nothing new to import keeps the generic copy; the
         # line beside Start says what starting does (task-2223 keeps it open).
         (dict(source_is_folder=True, import_count=0), "start import"),
-        # Fix round 1 (M2): a scan stopped at its cap says so.
-        (dict(source_is_folder=True, import_count=1000, import_capped=True), "import 1000+ files"),
+        # Fix round 2 (N1): a scan stopped at its cap is exact -- the submit
+        # walks the folder with the same cap -- so the count carries no "+".
+        (dict(source_is_folder=True, import_count=1000), "import 1000 files"),
+        # Fix round 2 (N2): a capped duplicate probe makes the count a
+        # ceiling, hedged as the summary hedges it ("at most N will import").
+        (dict(source_is_folder=True, import_count=4, import_is_ceiling=True), "import up to 4 files"),
         (dict(rechecks=True, start_enabled=False), "check again, then import"),
         (dict(rechecks=True, start_enabled=False, source_is_folder=True), "check again"),
         (dict(start_enabled=False), None),
     ],
     ids=[
         "blank", "whitespace", "no-verdict-file", "no-verdict-folder", "file-open",
-        "folder-open", "folder-of-one", "folder-nothing-new", "folder-at-scan-cap", "path-problem", "folder-refused", "gate-shut-otherwise",
+        "folder-open", "folder-of-one", "folder-nothing-new", "folder-at-scan-cap",
+        "folder-ceiling", "path-problem", "folder-refused", "gate-shut-otherwise",
     ],
 )
 def test_the_enter_chip_names_what_this_press_does(fields, expected):
@@ -130,11 +135,25 @@ def test_a_folder_with_nothing_new_keeps_the_generic_start_label():
     assert state.start_label == "Start import"
 
 
-def test_a_folder_counted_at_the_scan_cap_reads_n_plus():
-    """Fix round 1 (M2): ``analyze_path`` stops at its cap; the submit imports
-    the whole folder, so the count is a floor."""
+def test_a_folder_counted_at_the_scan_cap_states_the_exact_count():
+    """Fix round 2 (N1): the submit walks the folder with the same
+    ``collect_directory_files`` and the same scan cap, so a truncated scan's
+    count is exactly what the press imports -- "1000+" promised files it
+    leaves behind."""
     state = build_library_ingest_state((), form=_form("/x", _folder(1000, truncated=True)))
-    assert state.start_label == "Import 1000+ files"
+    assert state.start_label == "Import 1000 files"
+
+
+def test_a_capped_duplicate_probe_makes_the_count_a_ceiling():
+    """Fix round 2 (N2): the probe stopped at its candidate cap with 20
+    matches, so "5 will import" is a ceiling; the label hedges it the way the
+    summary line does."""
+    from tldw_chatbook.Library.library_ingest_state import forecast_summary_line
+
+    verdict = _folder(25, already_in_library=20, already_in_library_capped=True)
+    state = build_library_ingest_state((), form=_form("/x", verdict))
+    assert forecast_summary_line(state.forecast).startswith("at most 5 will import")
+    assert state.start_label == "Import up to 5 files"
 
 
 def test_a_folder_press_may_import_only_on_the_count_it_was_made_on():

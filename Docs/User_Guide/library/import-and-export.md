@@ -79,11 +79,13 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
   click imports when the folder is unchanged, and shows the new count if
   files were added or removed since. A folder with nothing new to import
   (every file already in your Library, say) keeps "enter start import" and
-  "Start import": the line beside Start says what starting does. A folder
-  bigger than the pre-check's folder scan (1,000 files unless
-  `ingest_directory_scan_limit` says otherwise) shows its count as a
-  floor: "Import 1000+ files". When the check has refused what
-  is in the field — it could not find the path, or the folder is empty or
+  "Start import": the line beside Start says what starting does. When the
+  duplicate check hit its candidate cap, the count is a ceiling and reads
+  "Import up to N files", as the summary reads "at most N will import".
+  A folder bigger than the folder scan (1,000 files unless
+  `[library] ingest_directory_scan_limit` says otherwise) imports only the
+  files the scan reached, and the count says how many. When the check has
+  refused what is in the field — it could not find the path, or the folder is empty or
   holds nothing it can import — the hint reads "enter check again, then
   import" ("enter check again" for a folder): Enter re-runs the check, so
   a file you have just created or added to the folder is picked up.

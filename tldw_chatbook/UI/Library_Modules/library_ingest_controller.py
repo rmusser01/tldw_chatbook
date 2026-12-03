@@ -474,6 +474,7 @@ from ...Library.library_ingest_state import (
     build_ingest_forecast,
     folder_import_count,
     folder_verdict_unchanged,
+    forecast_import_is_ceiling,
     format_ingest_progress_line,
     group_ingest_queue_rows,
     ingest_enter_hint,
@@ -1004,7 +1005,7 @@ class LibraryIngestController:
             start_enabled=state.start_enabled,
             source_is_folder=bool(getattr(form.preflight, "source_is_folder", False)),
             import_count=folder_import_count(state.forecast, form.preflight),
-            import_capped=bool(getattr(form.preflight, "truncated", False)),
+            import_is_ceiling=forecast_import_is_ceiling(state.forecast),
         )
         if getattr(self, "_library_ingest_start_consent", None) is not None:
             shortcuts[1] = ("esc", "cancel")

@@ -118,7 +118,6 @@ async def test_the_import_footer_flips_when_the_gate_opens_without_a_recompose(
     from tldw_chatbook.Library.library_ingest_state import PreflightResult
     from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
     from Tests.UI.app_factory import _build_test_app
-    from Tests.UI.test_library_ingest_enter_chip import _enter_chip
     from Tests.UI.test_library_ingest_keyboard import _enter_ingest_mode
     from Tests.UI.test_library_shell import (
         LIBRARY_TEST_SIZE,
@@ -142,7 +141,12 @@ async def test_the_import_footer_flips_when_the_gate_opens_without_a_recompose(
         def footer_text() -> str:
             return screen.query_one(AppFooterStatus).shortcut_text
 
-        assert _enter_chip(screen) is None, footer_text()
+        def enter_chip() -> str | None:
+            """The footer's Enter description, or None with no Enter chip."""
+            parts = footer_text().split(" | ")
+            return next((p[len("enter "):] for p in parts if p.startswith("enter ")), None)
+
+        assert enter_chip() is None, footer_text()
 
         # The Start gate also wants a media DB seam, and this harness has
         # none; it is checked for presence only (library_screen.py:19406).
@@ -167,7 +171,7 @@ async def test_the_import_footer_flips_when_the_gate_opens_without_a_recompose(
         )
         await pilot.pause()
         assert screen._build_library_ingest_state().start_enabled is False
-        assert _enter_chip(screen) is None, footer_text()
+        assert enter_chip() is None, footer_text()
 
         # Now the gate opens with `type_groups` unchanged, so nothing
         # recomposes and only the explicit resync can move the label.
@@ -178,7 +182,7 @@ async def test_the_import_footer_flips_when_the_gate_opens_without_a_recompose(
         await pilot.pause()
 
         assert screen._build_library_ingest_state().start_enabled is True
-        assert _enter_chip(screen) == "start import", footer_text()
+        assert enter_chip() == "start import", footer_text()
 
 
 @pytest.mark.asyncio
