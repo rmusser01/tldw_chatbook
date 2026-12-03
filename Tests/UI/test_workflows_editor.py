@@ -139,6 +139,15 @@ async def test_effective_workflows_control_contrast(
         assert ratio >= floor, (label, foreground, background, ratio)
 
 
+async def wait_for_mounted_draft(harness, pilot):
+    """The mount worker restores the section before its refresh projects the draft."""
+    screen = harness.screen
+    editor = screen.query_one(WorkflowEditor)
+    async with asyncio.timeout(5):
+        while not screen._loaded or editor.draft is None:
+            await pilot.pause(0.01)
+
+
 async def select_step(harness, pilot, step="prepare"):
     editor = harness.screen.query_one(WorkflowEditor)
     editor.show_step(step)
@@ -352,10 +361,7 @@ async def test_deferred_view_restore_preserves_newer_field_focus_and_invalid_pai
     """An older layout callback cannot displace the user's newer repair field."""
     harness = WorkflowEditorHarness(tmp_path)
     async with harness.run_test(size=(110, 36)) as pilot:
-        # The mount worker restores the saved section after loading the draft.
-        async with asyncio.timeout(5):
-            while not harness.screen._loaded:
-                await pilot.pause(0.01)
+        await wait_for_mounted_draft(harness, pilot)
         editor = await select_step(harness, pilot, "summarize")
         await pilot.wait_for_scheduled_animations()
         earlier = field_for(editor, "/steps/2/config/prompt")
@@ -1394,7 +1400,7 @@ def test_only_visible_panes_participate_in_focus_cycle(width, expected):
 async def test_invalid_json_remains_after_navigation_and_reopen(tmp_path):
     harness = WorkflowEditorHarness(tmp_path)
     async with harness.run_test(size=(110, 36)) as pilot:
-        await pilot.pause()
+        await wait_for_mounted_draft(harness, pilot)
         editor = harness.screen.query_one("#workflow-raw-json", TextArea)
         editor.load_text('{"steps": [')
         await pilot.pause()
@@ -1403,7 +1409,7 @@ async def test_invalid_json_remains_after_navigation_and_reopen(tmp_path):
         assert harness.workflow_drafts.update('{"steps": [').error is not None
     reopened = WorkflowEditorHarness(tmp_path)
     async with reopened.run_test(size=(60, 20)) as pilot:
-        await pilot.pause()
+        await wait_for_mounted_draft(reopened, pilot)
         assert reopened.screen._loaded, reopened.screen._error
         assert reopened.screen._error == ""
         assert (
