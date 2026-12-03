@@ -459,7 +459,10 @@ def registered_app_is_running() -> bool:
     app, loop = _STATE.app_and_loop()
     if app is None or loop is None or loop.is_closed():
         return False
-    return bool(getattr(app, "is_running", False))
+    try:
+        return bool(app.is_running)  # Textual's MessagePump property
+    except AttributeError:  # a logging path must never raise
+        return False
 
 
 def _request_app_exit(app: Any) -> None:
