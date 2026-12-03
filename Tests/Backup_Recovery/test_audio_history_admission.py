@@ -29,7 +29,7 @@ async def main():
             try: await call()
             except RuntimeError as error: assert str(error)=='audio_history_paused_for_maintenance'
             else: raise AssertionError('new history call admitted')
-        try: owner._persist_history()
+        try: owner._persist_history([])
         except RuntimeError: pass
         else: raise AssertionError('direct history publication admitted')
         assert not entered.is_set() and not path.exists() and owner._history_records==[]
