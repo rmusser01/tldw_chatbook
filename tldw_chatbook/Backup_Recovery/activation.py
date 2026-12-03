@@ -47,6 +47,96 @@ def bind_activation(
     )
 
 
+_STOCK_STARTUP_PERMISSION = bootstrap.startup_permission
+_STOCK_STARTUP_FROM_RECORDS = bootstrap._startup_permission_from_records
+_STOCK_RECORDS = bootstrap._records
+_STOCK_CONTROL_RECORDS = bootstrap._control_records
+_STOCK_REGISTRY = bootstrap._registry
+
+
+def _control_readers_stock() -> bool:
+    """True when bootstrap control/registry readers are unmodified stock functions."""
+    return (
+        bootstrap.startup_permission is _STOCK_STARTUP_PERMISSION
+        and bootstrap._startup_permission_from_records is _STOCK_STARTUP_FROM_RECORDS
+        and bootstrap._records is _STOCK_RECORDS
+        and bootstrap._control_records is _STOCK_CONTROL_RECORDS
+        and bootstrap._registry is _STOCK_REGISTRY
+    )
+
+
+def _activation_permission_with_records(
+    owner: str,
+    selected: Path,
+    profiles: list[dict],
+    associations: list[dict],
+    registry: dict | None,
+    *,
+    namespaces: tuple[str, ...] | None = None,
+    ordinary_only: bool = False,
+) -> bool:
+    names = set()
+    if namespaces is not None:
+        names.update(Admission._names(namespaces))
+        if registry is None or not names <= registry.keys():
+            return False
+    selected_profile = next(
+        (p for p in profiles if p["selector"] == str(selected)), None
+    )
+    if selected_profile:
+        names.update(selected_profile["namespaces"])
+    candidates = {
+        record["selector"]
+        for record in profiles + associations
+        if record["selector"] == str(selected)
+        or names.intersection(record.get("activation", {}).get("namespaces", []))
+        or any(
+            bootstrap._overlap(selected, Path(p)) for p in record.get("roots", [])
+        )
+    }
+    seen = {}
+    for selector in candidates:
+        profile = next((p for p in profiles if p["selector"] == selector), None)
+        association = next(
+            (a for a in associations if a["selector"] == selector), None
+        )
+        witness = profile.get("activation") if profile else None
+        if witness is None and association is None:
+            continue
+        if ordinary_only:
+            return False
+        if association is None or witness != association["activation"]:
+            return False
+        if registry is None or any(
+            n not in registry for n in witness["namespaces"]
+        ):
+            return False
+        roots = sorted(
+            {p for n in witness["namespaces"] for p in registry[n]["roots"]}
+        )
+        if roots != profile["roots"]:
+            return False
+        for namespace in witness["namespaces"]:
+            if namespace in seen and not bootstrap._same_activation_generation(
+                seen[namespace], witness
+            ):
+                return False
+            seen[namespace] = witness
+        store = ActivationStore(Path(witness["store_root"]))
+        with (
+            _private(store.root),
+            _private(store._generation(witness["generation"])) as parent,
+        ):
+            if (
+                store._required(parent, witness["generation"]).owners
+                != witness["owners"]
+            ):
+                return False
+        if not store.allowed(witness["generation"], owner):
+            return False
+    return True
+
+
 def activation_permission(
     owner: str,
     *,
@@ -69,81 +159,41 @@ def activation_permission(
         _identifier(owner)
         selected = lexical_path(config_selector or bootstrap.effective_config_path())
         root = lexical_path(bootstrap_root or bootstrap.default_bootstrap_root())
-        if not bootstrap.startup_permission(selected, root)[0]:
-            return False
-        _, profiles, associations = bootstrap._control_records(root)
-        registry = bootstrap._registry(root)
-        names = set()
-        if namespaces is not None:
-            names.update(Admission._names(namespaces))
-            if registry is None or not names <= registry.keys():
+        if _control_readers_stock():
+            pending, profiles, associations = bootstrap._control_records(root)
+            registry = bootstrap._registry(root)
+            if not bootstrap._startup_permission_from_records(
+                selected, root, pending, profiles, registry
+            )[0]:
                 return False
-        selected_profile = next(
-            (p for p in profiles if p["selector"] == str(selected)), None
+        else:
+            if not bootstrap.startup_permission(selected, root)[0]:
+                return False
+            _, profiles, associations = bootstrap._control_records(root)
+            registry = bootstrap._registry(root)
+        return _activation_permission_with_records(
+            owner,
+            selected,
+            profiles,
+            associations,
+            registry,
+            namespaces=namespaces,
+            ordinary_only=ordinary_only,
         )
-        if selected_profile:
-            names.update(selected_profile["namespaces"])
-        candidates = {
-            record["selector"]
-            for record in profiles + associations
-            if record["selector"] == str(selected)
-            or names.intersection(record.get("activation", {}).get("namespaces", []))
-            or any(
-                bootstrap._overlap(selected, Path(p)) for p in record.get("roots", [])
-            )
-        }
-        seen = {}
-        for selector in candidates:
-            profile = next((p for p in profiles if p["selector"] == selector), None)
-            association = next(
-                (a for a in associations if a["selector"] == selector), None
-            )
-            witness = profile.get("activation") if profile else None
-            if witness is None and association is None:
-                continue
-            if ordinary_only:
-                return False
-            if association is None or witness != association["activation"]:
-                return False
-            if registry is None or any(
-                n not in registry for n in witness["namespaces"]
-            ):
-                return False
-            roots = sorted(
-                {p for n in witness["namespaces"] for p in registry[n]["roots"]}
-            )
-            if roots != profile["roots"]:
-                return False
-            for namespace in witness["namespaces"]:
-                if namespace in seen and not bootstrap._same_activation_generation(
-                    seen[namespace], witness
-                ):
-                    return False
-                seen[namespace] = witness
-            store = ActivationStore(Path(witness["store_root"]))
-            with (
-                _private(store.root),
-                _private(store._generation(witness["generation"])) as parent,
-            ):
-                if (
-                    store._required(parent, witness["generation"]).owners
-                    != witness["owners"]
-                ):
-                    return False
-            if not store.allowed(witness["generation"], owner):
-                return False
-        return True
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError):
         return False
 
 
-def _source_scope_admitted(root: Path, names: tuple[str, ...], path: Path) -> bool:
-    """Refuse restored shared sources outside the actual native admitted group.
-
-    Ordinary capture can register sources without enrolling a restored profile;
-    those historical source registrations alone never disable legacy execution.
-    """
-    _, profiles, associations = bootstrap._control_records(root)
+def _source_scope_admitted_with_records(
+    root: Path,
+    names: tuple[str, ...],
+    path: Path,
+    profiles: list[dict],
+    associations: list[dict],
+    registry: dict | None = None,
+    *,
+    has_registry: bool = False,
+) -> bool:
     restored = {
         name
         for record in profiles + associations
@@ -152,7 +202,8 @@ def _source_scope_admitted(root: Path, names: tuple[str, ...], path: Path) -> bo
     uncovered = restored - set(names)
     if not uncovered:
         return True
-    registry = bootstrap._registry(root)
+    if not has_registry:
+        registry = bootstrap._registry(root)
     if registry is None or not uncovered <= registry.keys():
         return False
     selected = lexical_path(path)
@@ -179,6 +230,92 @@ def _source_scope_admitted(root: Path, names: tuple[str, ...], path: Path) -> bo
     return True
 
 
+def _source_scope_admitted(root: Path, names: tuple[str, ...], path: Path) -> bool:
+    """Refuse restored shared sources outside the actual native admitted group.
+
+    Ordinary capture can register sources without enrolling a restored profile;
+    those historical source registrations alone never disable legacy execution.
+    """
+    _, profiles, associations = bootstrap._control_records(root)
+    return _source_scope_admitted_with_records(
+        root, names, path, profiles, associations
+    )
+
+
+def _check_execution_scopes(
+    checks: tuple[tuple[tuple[str, ...], Path | None, object], ...]
+    | list[tuple[tuple[str, ...], Path | None, object]],
+) -> bool:
+    """Validate one call's retained execution scopes with one fresh read per root.
+
+    Reads ``_control_records`` and ``_registry`` at most once per distinct
+    bootstrap root within this single call (no cross-call caching or window).
+    """
+    from .storage_admission import StorageLease
+
+    try:
+        selected = bootstrap.effective_config_path()
+        selected_lexical = lexical_path(selected)
+        snapshots: dict[Path, list] = {}
+        verified_owners: set[tuple[Path, tuple[str, ...] | None, str]] = set()
+        for owners, path, lease in checks:
+            if type(lease) is not StorageLease:
+                raise ValueError("execution_lease_invalid")
+            root, names = lease.execution_context(path)
+            if selected != bootstrap.effective_config_path():
+                return False
+            if path is None and not owners:
+                continue
+            root_key = lexical_path(root)
+            snap = snapshots.get(root_key)
+            if snap is None:
+                pending, profiles, associations = bootstrap._control_records(root_key)
+                # [pending, profiles, associations, has_registry, registry, startup_ok]
+                snap = [pending, profiles, associations, False, None, None]
+                snapshots[root_key] = snap
+            if path is not None:
+                if not _source_scope_admitted_with_records(
+                    root_key,
+                    names or (),
+                    path,
+                    snap[1],
+                    snap[2],
+                    snap[4],
+                    has_registry=snap[3],
+                ):
+                    return False
+            if owners:
+                for owner in owners:
+                    _identifier(owner)
+                if not snap[3]:
+                    snap[4] = bootstrap._registry(root_key)
+                    snap[3] = True
+                if snap[5] is None:
+                    snap[5] = bootstrap._startup_permission_from_records(
+                        selected_lexical, root_key, snap[0], snap[1], snap[4]
+                    )[0]
+                if not snap[5]:
+                    return False
+                for owner in owners:
+                    owner_key = (root_key, names, owner)
+                    if owner_key in verified_owners:
+                        continue
+                    if not _activation_permission_with_records(
+                        owner,
+                        selected_lexical,
+                        snap[1],
+                        snap[2],
+                        snap[4],
+                        namespaces=names,
+                        ordinary_only=names is None,
+                    ):
+                        return False
+                    verified_owners.add(owner_key)
+        return True
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError):
+        return False
+
+
 @contextmanager
 def execution_scope(
     owners: tuple[str, ...], path: Path | None = None, *, retained=None
@@ -197,21 +334,27 @@ def execution_scope(
         lease = acquire_storage(path) if retained is None else retained
         if type(lease) is not StorageLease:
             raise ValueError("execution_lease_invalid")
-        root, names = lease.execution_context(path)
-        allowed = (
-            selected == bootstrap.effective_config_path()
-            and (path is None or _source_scope_admitted(root, names or (), path))
-            and all(
-                activation_permission(
-                    owner,
-                    config_selector=selected,
-                    bootstrap_root=root,
-                    namespaces=names,
-                    ordinary_only=names is None,
-                )
-                for owner in owners
+        if _execution_scope_readers_stock():
+            allowed = (
+                selected == bootstrap.effective_config_path()
+                and _check_execution_scopes(((owners, path, lease),))
             )
-        )
+        else:
+            root, names = lease.execution_context(path)
+            allowed = (
+                selected == bootstrap.effective_config_path()
+                and (path is None or _source_scope_admitted(root, names or (), path))
+                and all(
+                    activation_permission(
+                        owner,
+                        config_selector=selected,
+                        bootstrap_root=root,
+                        namespaces=names,
+                        ordinary_only=names is None,
+                    )
+                    for owner in owners
+                )
+            )
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError):
         allowed = False
     try:
@@ -219,6 +362,20 @@ def execution_scope(
     finally:
         if lease is not None and retained is None:
             lease.close()
+
+
+_STOCK_SOURCE_SCOPE_ADMITTED = _source_scope_admitted
+_STOCK_ACTIVATION_PERMISSION = activation_permission
+_STOCK_EXECUTION_SCOPE = execution_scope
+
+
+def _execution_scope_readers_stock() -> bool:
+    """True when execution_scope's underlying readers are unmodified stock functions."""
+    return (
+        _control_readers_stock()
+        and _source_scope_admitted is _STOCK_SOURCE_SCOPE_ADMITTED
+        and activation_permission is _STOCK_ACTIVATION_PERMISSION
+    )
 
 
 def execution_allowed(owners: tuple[str, ...], path: Path | None = None) -> bool:
