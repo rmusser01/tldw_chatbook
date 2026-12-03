@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-03 05:04'
 labels:
   - code-audit
   - research
@@ -63,5 +63,5 @@ Reason: Restore the existing public behavior and ownership contract identified i
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-75 adapter and readiness tests passed. Pages of 25 and 100 large bodies each used two metadata reads and zero Reader detail reads. Explicit Preview still loaded the body. [Implementation PR #3954](https://github.com/rmusser01/tldw_chatbook/pull/3954).
+75 adapter and readiness tests passed. Pages of 25 and 100 each used two metadata reads and zero Reader detail reads. Five additional SQLite checks cover the actual FTS index for pending and completed chunk states and body presence under an 8 KiB SQLite value limit, with 384 KiB and 3 MiB UTF-8 bodies. Explicit Preview still loads the body. [Implementation PR #3954](https://github.com/rmusser01/tldw_chatbook/pull/3954).
 <!-- SECTION:NOTES:END -->

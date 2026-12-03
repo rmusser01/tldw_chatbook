@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:05'
+updated_date: '2026-12-03 05:04'
 labels:
   - code-audit
   - notifications
@@ -58,3 +58,9 @@ Reason: Restore the existing public behavior and ownership contract identified i
 3. Verify the affected public callers and edge cases with the focused tests, including this acceptance outcome: A cancellation event that is already set leaves no unawaited stream-read coroutine.
 4. Review the patch and publish the fix against dev with verification evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Ten observer lifecycle regressions failed on dev and passed after the fix. All 134 Notifications and mounted Schedules checks passed, including cooperative and parent cancellation, real screen unmount, eager task creation and cancellation during stream finalization. [Implementation PR #3963](https://github.com/rmusser01/tldw_chatbook/pull/3963).
+<!-- SECTION:NOTES:END -->

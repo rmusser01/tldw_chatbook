@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:51'
+updated_date: '2026-12-03 05:04'
 labels:
   - code-audit
   - tui
@@ -63,5 +63,5 @@ Reason: Restore the existing public behavior and ownership contract identified i
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-30 focused tests and 291 inventory architecture checks passed. Mounted Home, Library and Artifacts preserve successive pane preferences, a False save is reported, and application shutdown waits for outstanding preference writes. [Implementation PR #3961](https://github.com/rmusser01/tldw_chatbook/pull/3961).
+30 focused tests and 291 inventory architecture checks passed. The six final ordering/shutdown/error tests pass. Mounted Home, Library and Artifacts preserve successive pane preferences, False and raised saves issue a warning, private exception text stays out of the log, and shutdown waits for outstanding writes. [Implementation PR #3961](https://github.com/rmusser01/tldw_chatbook/pull/3961).
 <!-- SECTION:NOTES:END -->
