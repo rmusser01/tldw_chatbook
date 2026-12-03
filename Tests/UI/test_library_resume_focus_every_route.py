@@ -42,15 +42,13 @@ from Tests.UI.test_library_prompts_canvas import (
     _open_prompt_editor,
     _real_prompt_scope_service,
 )
+from tldw_chatbook import config
 from tldw_chatbook.Library.library_content_evidence import LibraryEvidenceStatus
 from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_ROW_BROWSE_PROMPTS,
     build_library_shell_state,
 )
 from tldw_chatbook.UI.Library_Modules import library_navigation_controller
-from tldw_chatbook.UI.Library_Modules.library_artifacts_controller import (
-    LibraryArtifactsController,
-)
 from tldw_chatbook.UI.Library_Modules.library_collections_controller import (
     LibraryCollectionsController,
 )
@@ -356,10 +354,10 @@ async def test_the_re_check_stays_on_the_route_it_was_armed_for(
     held here and fired once the user has moved on, as the timer fires.
     """
 
-    async def keep_in_memory(self, *args) -> None:
-        return None  # the pane choice stays in app_config; nothing on disk
+    def keep_in_memory(_section: str, _key: str, _value: object) -> bool:
+        return True  # the pane choice stays in app_config
 
-    monkeypatch.setattr(LibraryArtifactsController, "_persist", keep_in_memory)
+    monkeypatch.setattr(config, "save_setting_to_cli_config", keep_in_memory)
     profile = _Profile(tmp_path, monkeypatch)
     host = profile.host()
     try:
