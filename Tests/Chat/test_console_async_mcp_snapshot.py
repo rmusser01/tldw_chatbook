@@ -1475,6 +1475,47 @@ async def test_actual_wired_preparation_still_refuses_real_draft_drift(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["edit", "edit_away_and_back"])
+async def test_actual_wired_pressed_send_keeps_its_capture_and_the_edit(
+    wired_composer_case, change
+):
+    """A pressed send's capture is sent; an edit during preparation stays.
+
+    077e5bfa09 (owner decision 2026-11-03, TASK-38689): the press keeps its
+    captured text, and what the user typed meanwhile is the next draft, in
+    the composer and in the store. The drift tests above refuse only an
+    unpressed send (round 31 review, A1).
+    """
+    case = wired_composer_case
+    runtime = case.screen._console_runtime()
+    draft = "pressed input"
+    case.composer.load_draft(draft)
+    case.store.set_session_draft(case.session.id, draft)
+    stash = case.composer.capture_draft_for_send()
+    probe = _PermissionProbe(case.source, case.permissions)
+    with probe.installed():
+        task = asyncio.create_task(
+            case.screen._prompt_queue._launch_chain_async(
+                draft, case.session.id, stash, case.controller
+            )
+        )
+        try:
+            await catalog_controls._worker_entered(probe, task)
+            case.composer.insert_text("x")
+            if change == "edit_away_and_back":
+                case.composer.delete_left()
+            edited = case.composer.draft_text()
+            assert case.store.session_draft(case.session.id) == edited
+            probe.release.set()
+            turn_id = await task
+            assert runtime._turn_custody[turn_id].request.draft == draft
+            assert case.composer.draft_text() == edited
+            assert case.store.session_draft(case.session.id) == edited
+        finally:
+            await _retire_wired_preparation(case, task, probe)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["normal", "queued"])
 async def test_actual_wired_user_entry_issues_archive_proof_without_changing_captured_configuration(
     wired_case, route
@@ -1586,4 +1627,3 @@ def test_mcp_projected_names_match_original_provider_after_deny_and_collisions()
     assert {
         name: entry[0].tool_id for name, entry in provider._entry_by_llm_name.items()
     } == {row[3]: row[0] for row in selected.sources}
-
