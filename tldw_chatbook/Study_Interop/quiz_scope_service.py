@@ -160,17 +160,29 @@ class QuizScopeService:
             if scoped_page
             else {}
         )
-        # The quiz endpoint accepts up to 200 records. Legacy adapters page a
-        # mixed collection, so apply their offset to matching records only.
+        # The quiz endpoint accepts up to 200 records. Scope-aware endpoints can
+        # skip directly to the requested offset; if a server returns mixed rows,
+        # rewind and apply the offset to matching records only.
         page_size = min(limit, 200) if limit > 0 else 200
-        page_offset = max(offset, 0) if scoped_page else 0
-        skip = 0 if scoped_page else max(offset, 0)
+        direct_offset = bool(scoped_page and offset >= 0)
+        page_offset = offset if direct_offset else 0
+        skip = 0 if direct_offset else max(offset, 0)
         records = []
         while True:
             response = await self._maybe_await(
                 read_page(q=q, limit=page_size, offset=page_offset, **scope_args)
             )
             page_items = self._items_from_list_response(response)
+            if direct_offset and offset and any(
+                not self._filter_quiz_scope(
+                    item, scope_type=scope_type, workspace_id=workspace_id
+                )
+                for item in page_items
+            ):
+                direct_offset = False
+                page_offset, skip = 0, offset
+                records.clear()
+                continue
             for item in page_items:
                 if not self._filter_quiz_scope(
                     item, scope_type=scope_type, workspace_id=workspace_id
@@ -184,7 +196,7 @@ class QuizScopeService:
                     return records
             if len(page_items) < page_size:
                 break
-            page_offset += page_size
+            page_offset += len(page_items)
         if offset < 0:
             records = records[offset:]
             return records[:limit] if limit >= 0 else records
