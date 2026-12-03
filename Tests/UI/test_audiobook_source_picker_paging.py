@@ -244,3 +244,35 @@ async def test_pointer_selection_returns_uuid_and_cancel_discards_it():
             await pilot.pause()
     assert choices[0] is None
     assert choices[1]["conversation_id"] == identity
+
+
+async def test_stored_source_labels_render_literally_in_both_original_dialogs():
+    title = "[draft] Trip [/]"
+    preview = "[todo] Check stops [/]"
+    model = "[local] Voice [/]"
+    notes = NoteSelectionDialog([{"note_id": 1, "title": title, "content": preview}])
+    conversations = ConversationSelectionDialog(
+        [
+            {
+                "conversation_id": 1,
+                "title": title,
+                "model_name": model,
+                "message_count": 2,
+            }
+        ]
+    )
+    app = App()
+    async with app.run_test(size=(100, 48)) as pilot:
+        await app.push_screen(notes)
+        await pilot.pause()
+        assert notes.query_one(".note-title", Label).render().plain == title
+        assert notes.query_one(".note-preview", Static).render().plain == preview
+        await app.pop_screen()
+        await app.push_screen(conversations)
+        await pilot.pause()
+        assert (
+            conversations.query_one(".conversation-title", Label).render().plain
+            == title
+        )
+        detail = conversations.query_one(".conversation-info", Static).render().plain
+        assert detail == f"Model: {model} | Messages: 2"
