@@ -2007,6 +2007,14 @@ def test_production_factory_rejects_unsaved_active_message_instead_of_stale_turn
         "wrong_role",
         "assistant_owner",
         "context_only_active",
+        # A run hook's context rides the turn the same way, under its own
+        # marker and source; neither family may borrow the other's
+        # (TASK-33620.1.18.1.9).
+        "hook_valid",
+        "hook_marker_project_source",
+        "project_marker_hook_source",
+        # A malformed (unhashable) marker is refused, never a TypeError.
+        "unhashable_marker",
     ],
 )
 @pytest.mark.parametrize("wire_style", ["distinct_roles", "single_preamble"])
@@ -2024,15 +2032,23 @@ def test_project_context_cannot_supply_or_hide_a_missing_turn_owner(
     context = {
         "role": "user",
         "content": "project guidance",
-        "_chatbook_ephemeral_origin": "project_instructions",
+        "_chatbook_ephemeral_origin": (
+            "run_hook_context"
+            if scenario in {"hook_valid", "hook_marker_project_source"}
+            else "project_instructions"
+        ),
     }
     if scenario == "untagged_context":
         context.pop("_chatbook_ephemeral_origin")
+    if scenario == "unhashable_marker":
+        context["_chatbook_ephemeral_origin"] = {"origin": "project_instructions"}
     if scenario == "wrong_role":
         context["role"] = "assistant"
     context_source = (
         TraceProvenanceSource.ACTIVE_REQUEST
         if scenario == "wrong_source"
+        else TraceProvenanceSource.HOOK_CONTEXT
+        if scenario in {"hook_valid", "project_marker_hook_source"}
         else TraceProvenanceSource.PROJECT_INSTRUCTION
     )
     semantic = _semantic_request(
@@ -2087,7 +2103,7 @@ def test_project_context_cannot_supply_or_hide_a_missing_turn_owner(
             ),
         )
     factory = ConsoleTraceBoundaryFactory(database)
-    if scenario == "valid":
+    if scenario in {"valid", "hook_valid"}:
         boundary = factory(prepared, None, ConsoleRequestRoute.AGENT_FIRST)
         assert boundary.identity.turn_id == current_id
     else:

@@ -30,13 +30,10 @@ Console Behavior**, or press **c** in a live Trace to choose **Next send**,
 **This conversation**, or **Global default**. Capture Off affects future calls
 and does not delete existing trace history.
 
-While Capture is On, a new send does not send a `UserPromptSubmit` run hook's
-injected context. The hook still runs, and its row in the transcript says the
-context was not sent. That holds for the whole turn: **Send without capture**
-after a trace capture error does not send it either. A temporary chat's "Trace
-capture needs a saved chat" stop comes before the hook runs, so **Send without
-capture** there sends the context. Some message actions that always send with
-capture off include it too; see
+A `UserPromptSubmit` run hook's injected context is sent while Capture is On
+too, and the trace records it as a *hook context* part of the turn that sent
+it. A later message does not send that context again, so its trace does not
+show it; the earlier turn's trace keeps it. See
 [Run hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points).
 
 A temporary chat records no traces unless you turn Capture on for it. Until
@@ -403,7 +400,7 @@ transcript:
   it or a generated image) or with no message of yours before it, in a chat
   with a pinned response prefill (a **Retry response** that still holds its
   request is sent), when a plugin's hook adds its own input to the request (a
-  run hook's context is withheld instead; see [Run
+  run hook's context is sent and captured; see [Run
   hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points)),
   when the Retry would replace more than 256 recorded trace rows (those of
   history that Compact now or another branch changed count too), and in a chat
@@ -414,6 +411,18 @@ transcript:
   the chat or turn Capture off first. If the trace refuses a later call of the
   Retry's run, after a tool, the reply stops with "Trace capture could not be
   saved, so this reply stopped." and keeps its Retry.
+- If you stop a reply before any of it arrives, in a chat with project
+  instructions (AGENTS.md, on the agent path), prompt mix-ins or a run hook's
+  context, a new message stops at **Trace capture could not start**: the
+  stopped call may have been answered, so the trace cannot replace that turn's
+  rows (TASK-33621.216). **Resend** the stopped message instead, which is
+  captured, or choose **Send without capture**.
+- After a **Regenerate** of the latest reply sent with capture off (a one-time
+  **Next send** choice), in a chat with project instructions (AGENTS.md, on the
+  agent path) or a run hook's context, a new message stops at **Trace capture
+  could not start**: the trace never saw the new reply, and it cannot replace
+  that turn's context with it (TASK-33620.1.18.1.14). Choose **Send without
+  capture**, or Regenerate with Capture on, which is captured.
 - **Impersonate** sends with capture off, so the trace has no call for it. A
   citation repair ("Citations repaired") is sent with capture off too; the
   reply it repairs keeps its own trace call. Your next send in the chat is

@@ -57,8 +57,10 @@ MIXIN_UNAVAILABLE_COPY = "Mix-in attempt could not be saved; response was not se
 class HookContextRow(dict):
     """The request row of a UserPromptSubmit hook's context in a replayed turn.
 
-    A request dispatched with Capture On leaves it out, as a new send does
-    (TASK-33620.1.18.1.6; owner decision 2026-11-29).
+    It carries the run-hook marker a new send's row does
+    (``run_hook_context_row``), so a captured replay records it as its turn's
+    ``hook_context`` component and sends it with Capture On or Off
+    (TASK-33620.1.18.1.9, .10). Until then Capture On withheld it.
     """
 
 
@@ -67,16 +69,6 @@ def _hook_context(stream: Mapping[str, Any]) -> HookContextRow | None:
         (row for row in stream["provider_messages"] if isinstance(row, HookContextRow)),
         None,
     )
-
-
-def _withhold_hook_context(stream: dict[str, Any]) -> HookContextRow | None:
-    """Take the hook's context row out of a captured request, and return it."""
-    context = _hook_context(stream)
-    if context is not None:
-        stream["provider_messages"] = [
-            row for row in stream["provider_messages"] if row is not context
-        ]
-    return context
 
 
 class _OnceSent:
@@ -96,14 +88,13 @@ class _OnceSent:
         snapshot: Any,
         *,
         context: HookContextRow | None = None,
-        withheld: bool = False,
         notes: Sequence[str] = (),
     ) -> None:
         self._controller = controller
         self._session_id = stream["turn_context"].session_id
         self._assistant_id = stream["assistant_message_id"]
         self._snapshot = snapshot
-        self._context, self._withheld, self._notes = context, withheld, notes
+        self._context, self._notes = context, notes
         self._loop = asyncio.get_running_loop()
         self._acted = self._used_up = False
         signals = stream.get("stream_signals") or controller._new_run_stream_signals()
@@ -144,7 +135,6 @@ class _OnceSent:
         saved before its request goes out, so the row is saved at once.
         """
         from tldw_chatbook.Chat.console_chat_controller import (
-            HOOK_CONTEXT_WITHHELD_NOTICE,
             MESSAGE_ORIGIN_HOOK,
             MessageMetadata,
         )
@@ -157,7 +147,7 @@ class _OnceSent:
             )
         if self._context is None:
             return
-        text = HOOK_CONTEXT_WITHHELD_NOTICE if self._withheld else self._context["content"]
+        text = self._context["content"]
         rows = store.messages_for_session(self._session_id)
         reply = next(i for i, row in enumerate(rows) if row.id == self._assistant_id)
         turn = next(
@@ -485,7 +475,7 @@ async def stream_action(
         kept_copy=kept_copy,
     )
     try:
-        context = _withhold_hook_context(stream)
+        context = _hook_context(stream)
         provider_messages, request = _freeze_request(
             controller,
             snapshot,
@@ -495,7 +485,7 @@ async def stream_action(
         )
         if redispatch:
             request = mark_redispatch(request)
-        once = _OnceSent(controller, stream, snapshot, context=context, withheld=True)
+        once = _OnceSent(controller, stream, snapshot, context=context)
     except MixinSnapshotUnavailableError:
         # As the reply path refuses its own composition; nothing was sent, so
         # a one-time choice stays armed.

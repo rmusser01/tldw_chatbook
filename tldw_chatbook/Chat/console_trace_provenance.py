@@ -7,7 +7,7 @@ payload, authority, permission, or a durable copy/fingerprint of message text.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -16,6 +16,10 @@ from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
 from tldw_chatbook.Chat.console_trace_models import (
     FrozenTracePolicy,
     SemanticRevisionRef,
+)
+from tldw_chatbook.Provider_Contract.provider_continuation import (
+    EPHEMERAL_ORIGIN_KEY,
+    RUN_HOOK_CONTEXT_ORIGIN,
 )
 
 if TYPE_CHECKING:
@@ -49,6 +53,9 @@ class TraceProvenanceSource(str, Enum):
     COMPACTABLE_HISTORY = "compactable_history"
     ACTIVE_REQUEST = "active_request"
     PROJECT_INSTRUCTION = "project_instruction"
+    # A UserPromptSubmit run hook's injected context: its own row after the
+    # user's turn (TASK-33620.1.18.1.9, ADR-337 amendment 2026-11-30).
+    HOOK_CONTEXT = "hook_context"
     RAG_CONTEXT = "rag_context"
     TOOL_DEFINITION = "tool_definition"
     TOOL_CALL = "tool_call"
@@ -68,7 +75,48 @@ class TraceProvenanceSource(str, Enum):
 
 #: A turn's own context rows: provider-only rows after the user row of the
 #: turn that asked for them, renewed every turn, never replayed in history.
-TURN_CONTEXT_SOURCES = frozenset({TraceProvenanceSource.PROJECT_INSTRUCTION})
+#: Keyed by their ``_chatbook_ephemeral_origin`` marker: automatic project
+#: context (ADR-337 clarification 2026-09-07) and a UserPromptSubmit run
+#: hook's context (ADR-337 amendment 2026-11-30, TASK-33620.1.18.1.9).
+TURN_CONTEXT_SOURCE_BY_ORIGIN: dict[str, TraceProvenanceSource] = {
+    "project_instructions": TraceProvenanceSource.PROJECT_INSTRUCTION,
+    RUN_HOOK_CONTEXT_ORIGIN: TraceProvenanceSource.HOOK_CONTEXT,
+}
+TURN_CONTEXT_SOURCES = frozenset(TURN_CONTEXT_SOURCE_BY_ORIGIN.values())
+#: The surface component kinds those rows are recorded under.
+TURN_CONTEXT_COMPONENTS = frozenset(source.value for source in TURN_CONTEXT_SOURCES)
+
+
+def turn_context_source(row: object) -> TraceProvenanceSource | None:
+    """Return the turn-context source that a provider row's marker names.
+
+    Only a string marker names one. A malformed row (any other marker) names
+    none, so its caller refuses it with its own code instead of raising a
+    ``TypeError`` on an unhashable key.
+
+    Args:
+        row: One provider row value.
+
+    Returns:
+        The source, or None for no marker, another marker or a malformed one.
+    """
+    marker = row.get(EPHEMERAL_ORIGIN_KEY) if isinstance(row, Mapping) else None
+    return TURN_CONTEXT_SOURCE_BY_ORIGIN.get(marker) if isinstance(marker, str) else None
+
+
+def is_turn_context_descriptor(descriptor: object) -> bool:
+    """Whether ``descriptor`` is a turn-context artifact (project or hook).
+
+    Args:
+        descriptor: One provider-row trace descriptor.
+
+    Returns:
+        True for a provider artifact whose source is a turn-context source.
+    """
+    return (
+        type(descriptor) is ProviderArtifactTraceProvenance
+        and descriptor.source in TURN_CONTEXT_SOURCES
+    )
 
 
 class TraceOmissionReason(str, Enum):
@@ -1293,6 +1341,7 @@ class ConsoleRequestProvenance:
                     {
                         TraceProvenanceSource.ACTIVE_REQUEST,
                         TraceProvenanceSource.PROJECT_INSTRUCTION,
+                        TraceProvenanceSource.HOOK_CONTEXT,
                         TraceProvenanceSource.PREFILL,
                         TraceProvenanceSource.TOOL_CALL,
                         TraceProvenanceSource.TOOL_RESULT,
@@ -1330,6 +1379,7 @@ class ConsoleRequestProvenance:
                 {
                     TraceProvenanceSource.ACTIVE_REQUEST,
                     TraceProvenanceSource.PROJECT_INSTRUCTION,
+                    TraceProvenanceSource.HOOK_CONTEXT,
                     TraceProvenanceSource.PREFILL,
                     TraceProvenanceSource.TOOL_CALL,
                     TraceProvenanceSource.TOOL_RESULT,

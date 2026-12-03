@@ -357,9 +357,18 @@ def make_call_model(
             categories = ["system"]
             if config.workspace_context_note:
                 categories.append("workspace")
+            from tldw_chatbook.Provider_Contract.provider_continuation import (
+                RUN_HOOK_CONTEXT_ORIGIN,
+            )
+
+            # A run hook's context row is marked too; it is not project
+            # context (TASK-33620.1.18.1.9).
             if any(
                 row.get(runtime.PROJECT_INSTRUCTION_ROW_KEY)
-                or row.get(runtime.EPHEMERAL_ORIGIN_KEY)
+                or (
+                    row.get(runtime.EPHEMERAL_ORIGIN_KEY)
+                    and row.get(runtime.EPHEMERAL_ORIGIN_KEY) != RUN_HOOK_CONTEXT_ORIGIN
+                )
                 for row in payload
             ):
                 categories.insert(0, "project")

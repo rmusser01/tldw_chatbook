@@ -26,6 +26,46 @@ from tldw_chatbook.Chat.console_prepared_request import (
     MEMORY_OWNER_VALUE,
 )
 from tldw_chatbook.Chat.console_trace_provenance import TraceProvenanceSource
+from tldw_chatbook.Provider_Contract.provider_continuation import (
+    EPHEMERAL_ORIGIN_KEY,
+    RUN_HOOK_CONTEXT_ORIGIN,
+)
+
+
+def run_hook_context_row(context: str) -> dict[str, Any]:
+    """Return a UserPromptSubmit hook's context as its own provider row.
+
+    The row follows the user's turn and carries the run-hook origin marker,
+    so trace capture records it as that turn's ``hook_context`` component
+    (TASK-33620.1.18.1.9). The marker is stripped with every other
+    ephemeral origin before the provider sees the row.
+
+    Args:
+        context: The hook's captured stdout.
+
+    Returns:
+        A user-role row holding exactly ``context``.
+    """
+    return {
+        "role": ConsoleMessageRole.USER.value,
+        "content": context,
+        EPHEMERAL_ORIGIN_KEY: RUN_HOOK_CONTEXT_ORIGIN,
+    }
+
+
+def is_run_hook_context_row(row: Mapping[str, Any]) -> bool:
+    """Whether ``row`` is a run hook's context row (:func:`run_hook_context_row`).
+
+    Args:
+        row: A provider row, with its internal annotations.
+
+    Returns:
+        True for a user row carrying the run-hook origin marker.
+    """
+    return (
+        row.get(EPHEMERAL_ORIGIN_KEY) == RUN_HOOK_CONTEXT_ORIGIN
+        and row.get("role") == ConsoleMessageRole.USER.value
+    )
 
 
 def unsaved_trace_artifact_source(
@@ -45,6 +85,8 @@ def unsaved_trace_artifact_source(
         The artifact source its request category accepts.
     """
     role = row.get("role")
+    if is_run_hook_context_row(row):
+        return TraceProvenanceSource.HOOK_CONTEXT
     if is_last:
         return TraceProvenanceSource.ACTIVE_REQUEST
     if role == ConsoleMessageRole.SYSTEM.value:
@@ -123,6 +165,8 @@ def saved_message_id(message: object, row: Mapping[str, Any]) -> str | None:
 
 
 __all__ = [
+    "is_run_hook_context_row",
+    "run_hook_context_row",
     "saved_message_id",
     "unsaved_row_sources",
     "unsaved_trace_artifact_source",
