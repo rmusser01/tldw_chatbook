@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-03 05:23'
 labels:
   - code-audit
   - mcp
@@ -61,5 +61,5 @@ Reason: Restore the existing public behavior and ownership contract identified i
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-35 transport and control-plane tests passed. An unsent lock timeout leaves the session usable, interrupted drain settles the uncertain transport, and existing outer cancellation rules hold. [Implementation PR #3951](https://github.com/rmusser01/tldw_chatbook/pull/3951).
+35 targeted transport and control-plane deadline tests passed. A follow-up check corrected an old cleanup assertion: a failed kill leaves the child owned and a later observed exit permits completion. All 147 catalog pagination and stdio-settlement tests passed. [Implementation PR #3951](https://github.com/rmusser01/tldw_chatbook/pull/3951).
 <!-- SECTION:NOTES:END -->

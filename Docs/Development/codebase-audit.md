@@ -34,7 +34,7 @@ Read the repository instructions and the testing-evidence, live-verification, Te
 
 ## Findings and owners
 
-Implementation follow-up on December 2, 2026. **70 of 70 findings** have an implementation pull request targeting dev. The 45 new implementation PRs cover 56 of the 56 portable task records. The original disposition and audit evidence remain pinned to the reviewed revision. Each finding below links to its implementation.
+Implementation follow-up on December 2, 2026. **70 of 70 findings** have an implementation pull request targeting dev. The 46 new implementation PRs cover 56 of the 56 portable task records. The original disposition and audit evidence remain pinned to the reviewed revision. Each finding below links to its implementation.
 
 
 P1 denotes loss or misassociation of user data, a broken primary path, or a consequential privacy failure. P2 denotes a repeatable failure, resource or scaling problem, or a material test gap. P3 covers narrower reach and maintenance risks. A task ID linked to a PR identifies work in flight at this revision. Four inherited task IDs overlap stronger upstream fixes. Each stays visible for reconciliation.
@@ -96,7 +96,7 @@ P1 denotes loss or misassociation of user data, a broken primary path, or a cons
 | P2 | AUD-19 · Batch metadata-only reads for Local Research Sources refresh | [TASK-44673](../../backlog/tasks/task-44673%20-%20Batch-metadata-only-reads-for-Local-Research-Sources-refresh.md) | [#3954](https://github.com/rmusser01/tldw_chatbook/pull/3954) |
 | P2 | AUD-20 · Find Local Research quick notes beyond the membership scan ceiling | [TASK-44674](../../backlog/tasks/task-44674%20-%20Find-Local-Research-quick-notes-beyond-the-membership-scan-ceiling.md) | [#3958](https://github.com/rmusser01/tldw_chatbook/pull/3958) |
 | P3 | AUD-21 · Reuse the enabled-backend parser for media generation overrides | [TASK-44675](../../backlog/tasks/task-44675%20-%20Reuse-the-enabled-backend-parser-for-media-generation-overrides.md) | [#3933](https://github.com/rmusser01/tldw_chatbook/pull/3933) |
-| P2 | AUD-22 · Bound queued Mobile events for a stalled served subscriber | [TASK-36760](https://github.com/rmusser01/tldw_chatbook/blob/06f4dec310ff2d580f4f9ff163610d4b34383e2e/backlog/tasks/task-36760%20-%20Keep-served-control-and-projection-draining-independent-of-phone-clients.md), [TASK-36767](https://github.com/rmusser01/tldw_chatbook/blob/06f4dec310ff2d580f4f9ff163610d4b34383e2e/backlog/tasks/task-36767%20-%20Route-the-mobile-API-to-canonical-retained-Console-owners.md) · [#3345](https://github.com/rmusser01/tldw_chatbook/pull/3345) (overlaps historical TASK-44676) | [#3345](https://github.com/rmusser01/tldw_chatbook/pull/3345) |
+| P2 | AUD-22 · Bound queued Mobile events for a stalled served subscriber | [TASK-36760](https://github.com/rmusser01/tldw_chatbook/blob/06f4dec310ff2d580f4f9ff163610d4b34383e2e/backlog/tasks/task-36760%20-%20Keep-served-control-and-projection-draining-independent-of-phone-clients.md), [TASK-36767](https://github.com/rmusser01/tldw_chatbook/blob/06f4dec310ff2d580f4f9ff163610d4b34383e2e/backlog/tasks/task-36767%20-%20Route-the-mobile-API-to-canonical-retained-Console-owners.md) · [#3345](https://github.com/rmusser01/tldw_chatbook/pull/3345) (overlaps historical TASK-44676) | [#3967](https://github.com/rmusser01/tldw_chatbook/pull/3967) |
 | P1 | AUD-23 · Keep delayed served Mobile transcripts bound to the conversation that requested them | [TASK-44200](https://github.com/rmusser01/tldw_chatbook/blob/21d740391d93f1401d4058917ab0b6cb3c7d7dd8/backlog/tasks/task-44200%20-%20Keep-delayed-mobile-reads-from-replacing-the-currently-selected-chat-or-Library-item.md) · [#3869](https://github.com/rmusser01/tldw_chatbook/pull/3869) (overlaps historical TASK-44677) | [#3869](https://github.com/rmusser01/tldw_chatbook/pull/3869) |
 | P2 | AUD-24 · Use consistent offsets for Unicode Mobile stream updates | [TASK-44202](https://github.com/rmusser01/tldw_chatbook/blob/21d740391d93f1401d4058917ab0b6cb3c7d7dd8/backlog/tasks/task-44202%20-%20Use-one-Unicode-offset-convention-from-the-mobile-stream-producer-to-the-renderer.md) · [#3869](https://github.com/rmusser01/tldw_chatbook/pull/3869) (overlaps historical TASK-44678) | [#3869](https://github.com/rmusser01/tldw_chatbook/pull/3869) |
 | P2 | AUD-25 · Avoid rescanning and remounting all Workspace Files on each page | [TASK-44679](../../backlog/tasks/task-44679%20-%20Avoid-rescanning-and-remounting-all-Workspace-Files-on-each-page.md) | [#3948](https://github.com/rmusser01/tldw_chatbook/pull/3948) |
@@ -112,6 +112,89 @@ P1 denotes loss or misassociation of user data, a broken primary path, or a cons
 | P2 | Admit the fresh test profile in Workflows and Writing UI gates | [TASK-39402.138](https://github.com/rmusser01/tldw_chatbook/blob/0f6a8a76589ca8bbc3eb608dfa59808c4870fa14/backlog/tasks/task-39402.138%20-%20Verify-bounded-Workflows-and-Writing-profile-fixtures.md) · [#3475](https://github.com/rmusser01/tldw_chatbook/pull/3475) · existing | [#3965](https://github.com/rmusser01/tldw_chatbook/pull/3965) |
 | P2 | Give the two animation playback tests a correctly admitted profile | [TASK-31001](https://github.com/rmusser01/tldw_chatbook/blob/06f4dec310ff2d580f4f9ff163610d4b34383e2e/backlog/tasks/task-31001%20-%20Fix-five-splash-effect-cards-that-render-nothing-or-Textual-invalid-markup.md) · [#3895](https://github.com/rmusser01/tldw_chatbook/pull/3895) · existing | [#3895](https://github.com/rmusser01/tldw_chatbook/pull/3895) |
 
+
+### Implementation verification on December 2
+
+The implementation branches were checked against [dev at `ffd1daae0e6b`](https://github.com/rmusser01/tldw_chatbook/commit/ffd1daae0e6b2c075135518b195f27e93af21608). A local integration combined all 46 newly submitted heads and the 5 earlier PRs that still deliver part of a finding. None required a manual merge in that rehearsal. Each implementation remains independently reviewable against `dev`.
+
+**367 focused cases passed** on the final integration. The selection covered all 148 newly added or modified test functions identified in 57 test files, plus real Chromium mobile tests and both audio conversion paths. Ruff reported zero new diagnostics across the 139 changed Python files. The persistent diagnostic inventory matched its rebuild. An additional selection from the five earlier PRs passed 60 cases and failed two Console context-budget controls. Both controls also fail on the clean dev checkout.
+
+The full clean dev suite collected 145,007 tests. Its fail-fast run stopped after 262 passes and 15 skips at `Tests/Agents/test_agent_budget_cache_aware.py::test_cache_reads_cost_less_than_uncached_input`, which valued cached and fresh requests equally at 100,200 tokens. The integrated fail-fast run stopped at the same assertion after 263 passes and 15 skips. These runs establish a baseline failure and leave the rest of the full suite unverified.
+
+The real audio/video smoke passed on Windows Server 2022 and macOS. On Windows seven routing and playback cases passed, including ffplay decoding the audio track of the generated clip. Both Backlog validators also passed across 7,386 task files, including the 56 records in this PR. [Windows CI receipt](https://github.com/rmusser01/tldw_chatbook/actions/runs/47037122904/job/144016005629)
+
+The original Sharing and Workflows/Writing fixtures were traced to the release branch targeting main. The new fixture PRs carry the corrections onto dev. The Chatbook projection was extracted from the broader Library change. The directly reviewable Mobile compatibility fix covers the current served transport, and the focused Research PR now exercises both pending and completed chunk states against SQLite. [Original release #3475](https://github.com/rmusser01/tldw_chatbook/pull/3475) · [Sharing #3964](https://github.com/rmusser01/tldw_chatbook/pull/3964) · [Workflows/Writing #3965](https://github.com/rmusser01/tldw_chatbook/pull/3965) · [Original Library #3610](https://github.com/rmusser01/tldw_chatbook/pull/3610) · [Chatbook #3966](https://github.com/rmusser01/tldw_chatbook/pull/3966) · [Mobile #3967](https://github.com/rmusser01/tldw_chatbook/pull/3967) · [Research #3954](https://github.com/rmusser01/tldw_chatbook/pull/3954).
+
+At 2026-12-02 21:22 PST GitHub reported 9 of the 46 new code PRs with all reported checks green, 30 still pending, and 7 with a failed check. The table records the failing job for each affected head.
+
+| PR | Hosted check and investigation |
+| --- | --- |
+| [#3922](https://github.com/rmusser01/tldw_chatbook/pull/3922) | The queue service returned truncated GraphQL JSON during candidate enumeration. [Merge queue tick](https://github.com/rmusser01/tldw_chatbook/actions/runs/47032716383/job/144006812160) |
+| [#3927](https://github.com/rmusser01/tldw_chatbook/pull/3927) | The compact Console disposal failure also occurred on an earlier Linux dev run with the same AgentRuns retirement error. [UI latency guardrails](https://github.com/rmusser01/tldw_chatbook/actions/runs/47033387128/job/144003486993) |
+| [#3930](https://github.com/rmusser01/tldw_chatbook/pull/3930) | All three Console navigation/workflow failures reproduced on the PR parent under Python 3.12. [Dev smoke and affected contracts](https://github.com/rmusser01/tldw_chatbook/actions/runs/47033681310/job/144006369735) · [Derived artifacts reproduce from their sources](https://github.com/rmusser01/tldw_chatbook/actions/runs/47033681310/job/144012065198) |
+| [#3931](https://github.com/rmusser01/tldw_chatbook/pull/3931) | The Study fake rejected a workspace_id and timed out waiting for the deck list on the unchanged Kanban PR parent. [UI Fast Lane (8)](https://github.com/rmusser01/tldw_chatbook/actions/runs/47033733808/job/144006538919) |
+| [#3948](https://github.com/rmusser01/tldw_chatbook/pull/3948) | The two Project Index directory errors, Workspace Files Back navigation failure and fstat fault-injection failure all reproduced on the exact parent. [Dev smoke and affected contracts](https://github.com/rmusser01/tldw_chatbook/actions/runs/47034955093/job/144011302128) |
+| [#3949](https://github.com/rmusser01/tldw_chatbook/pull/3949) | The unrelated compact Console disposal test reported the same AgentRuns retirement error as the earlier Linux dev run. [Linux dev control](https://github.com/rmusser01/tldw_chatbook/actions/runs/47024040984/job/143972479318). [UI latency guardrails](https://github.com/rmusser01/tldw_chatbook/actions/runs/47036564219/job/144016079521) |
+| [#3959](https://github.com/rmusser01/tldw_chatbook/pull/3959) | The hosted Console selection reported a profile admission failure. Its changed renderer regressions and all 53 turn-activity cases passed in the isolated local qualification. [Dev smoke and affected contracts](https://github.com/rmusser01/tldw_chatbook/actions/runs/47036775625/job/144024531686) |
+
+<details>
+<summary>Exact implementation heads used for the integration check</summary>
+
+| PR | Tested commit |
+| --- | --- |
+| [#3869](https://github.com/rmusser01/tldw_chatbook/pull/3869) | [`21d740391d93`](https://github.com/rmusser01/tldw_chatbook/commit/21d740391d93f1401d4058917ab0b6cb3c7d7dd8) |
+| [#3870](https://github.com/rmusser01/tldw_chatbook/pull/3870) | [`4f19dfab2008`](https://github.com/rmusser01/tldw_chatbook/commit/4f19dfab20083bc6d720487a978d178a2b064b56) |
+| [#3873](https://github.com/rmusser01/tldw_chatbook/pull/3873) | [`9bba58f222d4`](https://github.com/rmusser01/tldw_chatbook/commit/9bba58f222d46887df856a349bf324e7aec4b3bf) |
+| [#3884](https://github.com/rmusser01/tldw_chatbook/pull/3884) | [`555738602eb1`](https://github.com/rmusser01/tldw_chatbook/commit/555738602eb11679f0bc36da83bb08cf354fdb40) |
+| [#3895](https://github.com/rmusser01/tldw_chatbook/pull/3895) | [`0b7b93f8a118`](https://github.com/rmusser01/tldw_chatbook/commit/0b7b93f8a118a845d55424dfb0bff336fb9b14fe) |
+| [#3922](https://github.com/rmusser01/tldw_chatbook/pull/3922) | [`8ad9529058f6`](https://github.com/rmusser01/tldw_chatbook/commit/8ad9529058f65b29b6e1933e412ca917d16035ff) |
+| [#3923](https://github.com/rmusser01/tldw_chatbook/pull/3923) | [`23265eb0a9bf`](https://github.com/rmusser01/tldw_chatbook/commit/23265eb0a9bf247dad92c44347195954f0dcdbe0) |
+| [#3924](https://github.com/rmusser01/tldw_chatbook/pull/3924) | [`1a1025b21618`](https://github.com/rmusser01/tldw_chatbook/commit/1a1025b216184a52c66a464f80b3b755f09d463f) |
+| [#3925](https://github.com/rmusser01/tldw_chatbook/pull/3925) | [`b86727d202be`](https://github.com/rmusser01/tldw_chatbook/commit/b86727d202be9c992adb56b6ccd31aee0674e701) |
+| [#3926](https://github.com/rmusser01/tldw_chatbook/pull/3926) | [`15f494c008ad`](https://github.com/rmusser01/tldw_chatbook/commit/15f494c008ad3c5521988ed49f48e007dcd2c20f) |
+| [#3927](https://github.com/rmusser01/tldw_chatbook/pull/3927) | [`73b9b6db9e74`](https://github.com/rmusser01/tldw_chatbook/commit/73b9b6db9e740f23d6a9461442fc61d8253cbe5f) |
+| [#3928](https://github.com/rmusser01/tldw_chatbook/pull/3928) | [`da03e956e395`](https://github.com/rmusser01/tldw_chatbook/commit/da03e956e3957fd7574fbffc8e81b39b66536870) |
+| [#3929](https://github.com/rmusser01/tldw_chatbook/pull/3929) | [`8e6ea60b9c4c`](https://github.com/rmusser01/tldw_chatbook/commit/8e6ea60b9c4c5fd244d8d9b425fd825b3cc2f055) |
+| [#3930](https://github.com/rmusser01/tldw_chatbook/pull/3930) | [`611543ef0760`](https://github.com/rmusser01/tldw_chatbook/commit/611543ef07607e354cbbed6d9aa47699500bcdc7) |
+| [#3931](https://github.com/rmusser01/tldw_chatbook/pull/3931) | [`dad18c11cef6`](https://github.com/rmusser01/tldw_chatbook/commit/dad18c11cef6cd27d7b3069a1b4dc35958e8e95c) |
+| [#3932](https://github.com/rmusser01/tldw_chatbook/pull/3932) | [`ebaa79aa4d74`](https://github.com/rmusser01/tldw_chatbook/commit/ebaa79aa4d7404ad7c5cdcfd8710f40e07058639) |
+| [#3933](https://github.com/rmusser01/tldw_chatbook/pull/3933) | [`3168bb029f7f`](https://github.com/rmusser01/tldw_chatbook/commit/3168bb029f7ff1a6f592a6c2474818a0d949e2ca) |
+| [#3934](https://github.com/rmusser01/tldw_chatbook/pull/3934) | [`c8f4876bd3ab`](https://github.com/rmusser01/tldw_chatbook/commit/c8f4876bd3ab6d6ce5f6c74f416fd886e2e90375) |
+| [#3935](https://github.com/rmusser01/tldw_chatbook/pull/3935) | [`d666d9f5e760`](https://github.com/rmusser01/tldw_chatbook/commit/d666d9f5e76088c5f84871cc5291b8f839885af8) |
+| [#3936](https://github.com/rmusser01/tldw_chatbook/pull/3936) | [`27309e77f1c8`](https://github.com/rmusser01/tldw_chatbook/commit/27309e77f1c8de9b4672ebebbd57e7ec352099ca) |
+| [#3937](https://github.com/rmusser01/tldw_chatbook/pull/3937) | [`d9fd1d00b346`](https://github.com/rmusser01/tldw_chatbook/commit/d9fd1d00b346c6b0f1c5a11d58a567c8662e568c) |
+| [#3938](https://github.com/rmusser01/tldw_chatbook/pull/3938) | [`1013879e5322`](https://github.com/rmusser01/tldw_chatbook/commit/1013879e53222bc917c5ec3926f04bb4bdc94495) |
+| [#3939](https://github.com/rmusser01/tldw_chatbook/pull/3939) | [`6382ed01303c`](https://github.com/rmusser01/tldw_chatbook/commit/6382ed01303ca39ae0a866fb242190aeb7e03ded) |
+| [#3940](https://github.com/rmusser01/tldw_chatbook/pull/3940) | [`39571ec8d1e0`](https://github.com/rmusser01/tldw_chatbook/commit/39571ec8d1e08a03fbe39ab23a4a909afefeea76) |
+| [#3941](https://github.com/rmusser01/tldw_chatbook/pull/3941) | [`b49d51d169a4`](https://github.com/rmusser01/tldw_chatbook/commit/b49d51d169a424f231fff78800bd58633bbb70a2) |
+| [#3942](https://github.com/rmusser01/tldw_chatbook/pull/3942) | [`807de2e006a7`](https://github.com/rmusser01/tldw_chatbook/commit/807de2e006a7ffa97a510e7ee519e18ba75e6a18) |
+| [#3943](https://github.com/rmusser01/tldw_chatbook/pull/3943) | [`0b650547c785`](https://github.com/rmusser01/tldw_chatbook/commit/0b650547c785dd5cee131a02a525a55dfff026ca) |
+| [#3944](https://github.com/rmusser01/tldw_chatbook/pull/3944) | [`4eedc52cdf75`](https://github.com/rmusser01/tldw_chatbook/commit/4eedc52cdf75f0e466a933b5155b57a57a1866dc) |
+| [#3945](https://github.com/rmusser01/tldw_chatbook/pull/3945) | [`0ab43f23064a`](https://github.com/rmusser01/tldw_chatbook/commit/0ab43f23064aa68aea0a56c455b8f1a7d56bc9cb) |
+| [#3946](https://github.com/rmusser01/tldw_chatbook/pull/3946) | [`351d734d5540`](https://github.com/rmusser01/tldw_chatbook/commit/351d734d5540c48145170a2877c0138c3e4c233b) |
+| [#3947](https://github.com/rmusser01/tldw_chatbook/pull/3947) | [`315b32f0fdd5`](https://github.com/rmusser01/tldw_chatbook/commit/315b32f0fdd5be56ee7cb57d0de4bfb78a723a35) |
+| [#3948](https://github.com/rmusser01/tldw_chatbook/pull/3948) | [`a1f7c4202531`](https://github.com/rmusser01/tldw_chatbook/commit/a1f7c4202531721cd9921d9d395b4cc5dc70c6e6) |
+| [#3949](https://github.com/rmusser01/tldw_chatbook/pull/3949) | [`746adf4f87f8`](https://github.com/rmusser01/tldw_chatbook/commit/746adf4f87f849e6590eb78ec67d0daa4025bd5b) |
+| [#3950](https://github.com/rmusser01/tldw_chatbook/pull/3950) | [`1bd9104c662b`](https://github.com/rmusser01/tldw_chatbook/commit/1bd9104c662b2e7dc89596ee256e41557514f513) |
+| [#3951](https://github.com/rmusser01/tldw_chatbook/pull/3951) | [`40af4dbde01e`](https://github.com/rmusser01/tldw_chatbook/commit/40af4dbde01eabdc5a78d901c557a5a0d70b76cd) |
+| [#3952](https://github.com/rmusser01/tldw_chatbook/pull/3952) | [`65b799bdd6ae`](https://github.com/rmusser01/tldw_chatbook/commit/65b799bdd6aed9cb14c03a5bdf4cea5ac0ea5fbd) |
+| [#3953](https://github.com/rmusser01/tldw_chatbook/pull/3953) | [`598c71b43044`](https://github.com/rmusser01/tldw_chatbook/commit/598c71b43044fa5ea5197c23c281cc80e7e17dbc) |
+| [#3954](https://github.com/rmusser01/tldw_chatbook/pull/3954) | [`f017919f6ce2`](https://github.com/rmusser01/tldw_chatbook/commit/f017919f6ce26aa73c5bebaec0ff13bdad4c3799) |
+| [#3955](https://github.com/rmusser01/tldw_chatbook/pull/3955) | [`3083048e5a4a`](https://github.com/rmusser01/tldw_chatbook/commit/3083048e5a4aca948c9848544825166a13a14eb2) |
+| [#3956](https://github.com/rmusser01/tldw_chatbook/pull/3956) | [`25b6304b5cb1`](https://github.com/rmusser01/tldw_chatbook/commit/25b6304b5cb10afb7e2a549d5cb4132ead31eaed) |
+| [#3957](https://github.com/rmusser01/tldw_chatbook/pull/3957) | [`de2da2461be5`](https://github.com/rmusser01/tldw_chatbook/commit/de2da2461be509a9fce27dc6185769365eba4a96) |
+| [#3958](https://github.com/rmusser01/tldw_chatbook/pull/3958) | [`7781daeabb1b`](https://github.com/rmusser01/tldw_chatbook/commit/7781daeabb1b23fb18742380f95316ca6c894620) |
+| [#3959](https://github.com/rmusser01/tldw_chatbook/pull/3959) | [`ca794b53a9ce`](https://github.com/rmusser01/tldw_chatbook/commit/ca794b53a9cee642cab4aa76d1342314cffb6334) |
+| [#3960](https://github.com/rmusser01/tldw_chatbook/pull/3960) | [`362a858e9335`](https://github.com/rmusser01/tldw_chatbook/commit/362a858e93351eeeb8413c2a5d9e1dca552c0383) |
+| [#3961](https://github.com/rmusser01/tldw_chatbook/pull/3961) | [`c3adb436df91`](https://github.com/rmusser01/tldw_chatbook/commit/c3adb436df9184cfd82a9d4cf556bf7681212b64) |
+| [#3962](https://github.com/rmusser01/tldw_chatbook/pull/3962) | [`24b0af4a7810`](https://github.com/rmusser01/tldw_chatbook/commit/24b0af4a78108296d94b417d58e1d71572f018ae) |
+| [#3963](https://github.com/rmusser01/tldw_chatbook/pull/3963) | [`9564ce6ab008`](https://github.com/rmusser01/tldw_chatbook/commit/9564ce6ab0089fdb7fb2ee5d9222d27260305f67) |
+| [#3964](https://github.com/rmusser01/tldw_chatbook/pull/3964) | [`c99ae1196edb`](https://github.com/rmusser01/tldw_chatbook/commit/c99ae1196edb863f112265297b6c37722c70b7e3) |
+| [#3965](https://github.com/rmusser01/tldw_chatbook/pull/3965) | [`895572b3c1e9`](https://github.com/rmusser01/tldw_chatbook/commit/895572b3c1e90c85a4374dc71f265d6c440a2545) |
+| [#3966](https://github.com/rmusser01/tldw_chatbook/pull/3966) | [`50119e303709`](https://github.com/rmusser01/tldw_chatbook/commit/50119e303709c03e9f929ddf357dbe0ef893c7cc) |
+| [#3967](https://github.com/rmusser01/tldw_chatbook/pull/3967) | [`4a5c3dd792d0`](https://github.com/rmusser01/tldw_chatbook/commit/4a5c3dd792d087c7ba4418317788d8e92aec91df) |
+
+</details>
 
 ### Evidence for newly filed tasks
 
