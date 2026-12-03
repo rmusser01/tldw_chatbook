@@ -126,8 +126,14 @@ async def test_review_lists_named_omissions_and_holds_start_until_ticked(
             assert texts[0].startswith("Before replacing anything, the safety copy")
             assert "nothing has been changed yet" in texts[0]
             assert "above the plan" in issue_message("rollback_credential_review_required")
-            # Each cause once, above the credentials it applies to; no value.
-            assert unavailable in texts and missing in texts
+            # Each cause once, with the code it is listed under, above the
+            # credentials it applies to; no value.
+            assert unavailable + " (credential_keychain_unavailable)" in texts
+            assert missing + " (credential_missing)" in texts
+            # Review r1: Replace reviews in recovery mode, where no listed
+            # cause can be fixed, so nothing offers to fix one.
+            for text in (texts[0], issue_message("rollback_credential_review_required")):
+                assert "fix its cause" not in text and "goes ahead only once" in text
             plan_view = screen.query_one("#backup-restore-preview", Static)
             assert area.virtual_region.y < plan_view.virtual_region.y
             boxes = list(area.query(Checkbox))
@@ -218,5 +224,222 @@ async def test_review_says_when_credentials_could_not_be_checked(tmp_path, monke
             ) in preview
             assert not screen.query_one("#backup-start-restore", Button).disabled
             assert not screen.query_one("#backup-restore-credential-review").display
+    finally:
+        await asyncio.to_thread(service.close)
+
+
+@pytest.mark.asyncio
+async def test_review_holds_start_when_the_listed_credentials_changed(
+    tmp_path, monkeypatch
+):
+    """Ticks kept from a Review whose list changed do not enable Start.
+
+    Review round r1 (F2). The safety copy accepts only an acknowledged set
+    equal to what it finds. When a second Review finds fewer credentials, the
+    plan still carries the earlier ticks while the list is rebuilt unticked;
+    Start was enabled, and Confirm stopped after its journal.
+    """
+    from textual.widgets import Button, Checkbox, Select, Static
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.Backup_Recovery.credential_review import (
+        CredentialReview,
+        CredentialReviewRow,
+    )
+    from tldw_chatbook.Backup_Recovery.recovery_service import (
+        RecoveryService,
+        issue_message,
+    )
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    unavailable = issue_message("credential_keychain_unavailable")
+    rows = (
+        CredentialReviewRow("credential_keychain_unavailable:" + "1" * 64, _SERVER, unavailable),
+        CredentialReviewRow("credential_keychain_unavailable:" + "2" * 64, _IMAGE, unavailable),
+    )
+    found = [rows]
+    service = RecoveryService(tmp_path / "control")
+    monkeypatch.setattr(
+        service,
+        "preview_restore",
+        lambda inspection, **choices: _plan(choices["acknowledged_credential_issues"]),
+    )
+    monkeypatch.setattr(service, "restore_group_requirements", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service, "replacement_capability", lambda plan: (True, "release_capability_available")
+    )
+    monkeypatch.setattr(
+        service,
+        "review_restore_credentials",
+        lambda inspection, plan, **choices: (plan, CredentialReview(found[-1])),
+    )
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    async def review(pilot, screen):
+        button = screen.query_one("#backup-review-restore", Button)
+        async with asyncio.timeout(5):
+            while button.has_class("-active"):
+                await asyncio.sleep(0.02)
+        screen._restore_plan = None
+        button.focus()
+        await pilot.press("enter")
+        async with asyncio.timeout(10):
+            while screen._restore_plan is None:
+                await asyncio.sleep(0.02)
+        await pilot.pause()
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 44)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = "replace"
+            await pilot.pause()
+
+            await review(pilot, screen)
+            area = screen.query_one("#backup-restore-credential-review")
+            for box in area.query(Checkbox):
+                box.value = True
+            await pilot.pause()
+            # The next Review finds one credential fewer.
+            found.append(rows[:1])
+            await review(pilot, screen)
+            assert set(screen._restore_plan.acknowledged_credential_issues) == {
+                row.code for row in rows
+            }
+            assert screen._restore_availability == (
+                False,
+                "rollback_credential_review_changed",
+            )
+            assert screen.query_one("#backup-start-restore", Button).disabled
+            preview = str(screen.query_one("#backup-restore-preview", Static).render())
+            assert "rollback_credential_review_changed" in preview
+            boxes = list(area.query(Checkbox))
+            assert [box.name for box in boxes] == [rows[0].code]
+            assert not boxes[0].value
+
+            # Ticking what is listed now settles it.
+            boxes[0].value = True
+            await pilot.pause()
+            await review(pilot, screen)
+            assert screen._restore_plan.acknowledged_credential_issues == (rows[0].code,)
+            assert not screen.query_one("#backup-start-restore", Button).disabled
+    finally:
+        await asyncio.to_thread(service.close)
+
+
+@pytest.mark.asyncio
+async def test_locked_personal_context_ticks_survive_reviews_credential_list(
+    tmp_path, monkeypatch
+):
+    """Start's locked-case list and Review's credential list both stick.
+
+    Review round r1. Start asks for Personal Context locked cases before
+    anything is written (TASK-40136), in the same acknowledge area Review's
+    credential list uses. Each list replaced the other's boxes, so ticking
+    one dropped the other's ticks: the next Review lacked the locked case and
+    Start asked again, then Review dropped those ticks, and so on.
+    """
+    from textual.widgets import Button, Checkbox, Select
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.Backup_Recovery.credential_review import (
+        CredentialReview,
+        CredentialReviewRow,
+    )
+    from tldw_chatbook.Backup_Recovery.recovery_service import (
+        RecoveryService,
+        issue_message,
+    )
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    locked = (
+        "credential_personal_context_restore_locked:"
+        "personal_context_keyring_unavailable:profile:p:personal_context"
+    )
+    unavailable = issue_message("credential_keychain_unavailable")
+    rows = (
+        CredentialReviewRow("credential_keychain_unavailable:" + "1" * 64, _SERVER, unavailable),
+    )
+    service = RecoveryService(tmp_path / "control")
+    monkeypatch.setattr(
+        service,
+        "preview_restore",
+        lambda inspection, **choices: _plan(choices["acknowledged_credential_issues"]),
+    )
+    monkeypatch.setattr(service, "restore_group_requirements", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service, "replacement_capability", lambda plan: (True, "release_capability_available")
+    )
+    monkeypatch.setattr(
+        service,
+        "review_restore_credentials",
+        lambda inspection, plan, **choices: (plan, CredentialReview(rows)),
+    )
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    async def review(pilot, screen):
+        button = screen.query_one("#backup-review-restore", Button)
+        async with asyncio.timeout(5):
+            while button.has_class("-active"):
+                await asyncio.sleep(0.02)
+        screen._restore_plan = None
+        button.focus()
+        await pilot.press("enter")
+        async with asyncio.timeout(10):
+            while screen._restore_plan is None:
+                await asyncio.sleep(0.02)
+        await pilot.pause()
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 44)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = "replace"
+            await pilot.pause()
+            area = screen.query_one("#backup-restore-credential-review")
+
+            await review(pilot, screen)
+            for box in area.query(Checkbox):
+                box.value = True
+            await pilot.pause()
+            await review(pilot, screen)
+            assert not screen.query_one("#backup-start-restore", Button).disabled
+
+            # Start asks for the locked case, as the operation poll delivers it.
+            screen._requested_restore_operation = "fixture-start"
+            screen._restore_review_codes_seen = (locked,)
+            await screen._show_restore_credential_review("fixture-start", (locked,))
+            await pilot.pause()
+            boxes = list(area.query(Checkbox))
+            assert [box.name for box in boxes] == [locked]
+            boxes[0].value = True
+            await pilot.pause()
+
+            # Review lists its credentials again; the locked tick is kept.
+            await review(pilot, screen)
+            assert locked in screen._restore_plan.acknowledged_credential_issues
+            for box in area.query(Checkbox):
+                box.value = True
+            await pilot.pause()
+            await review(pilot, screen)
+            assert set(screen._restore_plan.acknowledged_credential_issues) == {
+                locked,
+                rows[0].code,
+            }
+            assert not screen.query_one("#backup-start-restore", Button).disabled
     finally:
         await asyncio.to_thread(service.close)
