@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-28 16:40'
-updated_date: '2026-12-03 16:53'
+updated_date: '2026-12-03 17:59'
 labels:
   - ci
 dependencies:
@@ -43,7 +43,7 @@ The owner chose option 1 on 2026-11-28 and it was built (PR #3817). On 2026-11-2
 - [x] #7 The build of option 1 is withdrawn in favour of TASK-43230, and this task records what was dropped and why
 - [x] #8 An edit inside the UI lane's job runs the UI lane even when the workflow holds a line break that GitHub's YAML parser reads and git does not (a lone CR, NEL, U+2028 or U+2029), in either version or both
 - [x] #9 Edits to a workflow with CRLF line ends are placed in the same jobs as in one with LF line ends
-- [x] #10 An edit inside a UI lane job runs the UI lane when either version names that job as a key the locator does not read as its header, such as a quoted key or jobs indented by four spaces, and a version without the job at all does not fail safe for this
+- [x] #10 An edit inside a UI lane job runs the UI lane when either version names that job as a key the locator does not read as its header, such as a quoted key or jobs indented by four spaces, or holds a column-0 line that is not a workflow top-level key; a version without the job at all does not fail safe for this
 - [x] #11 ADR-366 and `scripts/ci/README.md` describe all three
 <!-- AC:END -->
 
@@ -72,19 +72,28 @@ Option 1 was built on 2026-11-28 ("Option 1, narrow") and reviewed in four passe
 - With such a break before the `ui-fast-lane:` header in both versions, `_jobs_by_line` gives the whole UI lane to the job above. A PR editing only inside the lane gets "No UI source change" (shown on dev d7bab8ee25 for all four breaks).
 - With CRLF line ends, no job header matches, because its `$` stops before the `\r`. Every edit lands outside any job, so an edit inside the UI lane does not run it (shown on dev).
 - Fix: `edited_jobs` turns CRLF into LF, which keeps git's line numbers, and raises on any other break in either version. `ui_lane` already catches the error and runs the lane. `YAML_ONLY_BREAKS` lists the four by code point.
-- Tests: `test_a_line_break_git_does_not_count_runs_the_ui_lane`, four breaks by three sides: in both versions, added by the PR, or removed by it. Also `test_crlf_line_ends_are_located_like_lf`. Both sides are committed byte for byte, with `core.autocrlf` off. The first draft only added or removed the break, and on dev those cases passed anyway: the commit that adds the break also puts the header line into the diff. Only the `both` cases and CRLF fail on dev, and they do with the exact gap.
+- Tests: `test_a_line_break_git_does_not_count_runs_the_ui_lane`, four breaks by three sides: in both versions, added by the PR, or removed by it. Also `test_crlf_line_ends_are_located_like_lf`. Both sides are committed byte for byte, with `core.autocrlf` off. The first draft only added or removed the break, and on dev those cases passed anyway: the commit that adds the break also puts the header line into the diff. Only the `both` cases and CRLF fail on dev with the gap itself. The `head` and `base` cases fail there only on the pinned reason, because dev already runs the lane for them.
 - ADR-366's UI lane fail-safe bullet and `scripts/ci/README.md` name the breaks.
 - Stand-in review for Qodo (pass 1 on c4d993b74a): nothing Important, two Minor, two nits, all fixed.
   - Minor: the CRLF test now asserts that it committed CRLF. Otherwise a global `* text=auto` attributes file could store LF, and the test would pass without testing CRLF.
-  - Minor: CRLF was one case of a wider class, a job header GitHub reads and `_jobs_by_line` does not. A quoted `'ui-fast-lane':` or `"ui-fast-lane":`, or jobs indented by four spaces, still let an edit inside the lane skip it (shown on c4d993b74a and on dev). `ui_lane` now has `edited_jobs` raise when a version lacks the lane's plain header, so the lane runs (narrowed at the rebase below). Every version of the workflow since the lane was added (2026-09-22: the newest 410 of the 429 in dev's history) has the header, so the real file never fails safe for this. Test: `test_a_lane_header_the_locator_cannot_read_runs_the_ui_lane`.
+  - Minor: CRLF was one case of a wider class, a job header GitHub reads and `_jobs_by_line` does not. A quoted `'ui-fast-lane':` or `"ui-fast-lane":`, or jobs indented by four spaces, still let an edit inside the lane skip it (shown on c4d993b74a and on dev). `ui_lane` now has `edited_jobs` raise when a version lacks the lane's plain header, so the lane runs (narrowed at the rebase below). Every version of the workflow since the lane was added (2026-09-22; on dev 6d60c2b7b1, the newest 445 of the 464 versions) has the header, so the real file never fails safe for this. Test: `test_a_lane_header_the_locator_cannot_read_runs_the_ui_lane`.
   - Nits: the fixture's base commit is named for what it is (`_byte_exact_base`), and the README says CRLF edits are placed in their jobs.
 - Stand-in review pass 2 (on d96afb1a79): clean, three nits, all fixed in the wording. The version count above is now exact. "Another job" now reads "another job or to none", because four-space jobs leave no header to read. ADR-366 records one known limit: a multi-line quoted string inside the lane whose continuation line is indented like a job key. The locator reads that as a header and GitHub does not. Nobody writes it by accident, and preflight's selector has no YAML parser to cross-check against.
 - Rebased onto dev 6d60c2b7b1 (2026-12-03) after the merge queue evicted the PR for conflicts. Dev had added the hybrid UI lane (TASK-43400: `UI_LANE_JOBS`, `ui-fast-lane-hybrid`), and `ui_lane` now checks each of those jobs. Resolution:
   - The header guard covers both jobs: `edited_jobs(..., watched=UI_LANE_JOBS)`.
-  - It is narrowed. It raises only when a version names a watched job as a key anywhere (`(?<![\w.-])['"]?<job>['"]?:`) but `_jobs_by_line` never reads that job's header. The earlier "every version must have the plain header" rule would have fired on a version that predates the hybrid job, for example a lagging base. That would mean a UI lane run for nothing.
+  - It is narrowed. It raises only when a version names a watched job as a key anywhere (`(?<![\w.-])['"]?<job>['"]?[ \t]*:`) but `_jobs_by_line` never reads that job's header. The earlier "every version must have the plain header" rule would have fired on a version that predates the hybrid job, for example a lagging base. That would mean a UI lane run for nothing.
   - A removed job still runs the lane, because the removal puts its header line into the diff.
   - The flow-mapping case stays covered, since a key in `{...}` still matches.
   - The header test now runs for both jobs, 6 nodes. On dev's code, those 6, the four `both` line-break cases and CRLF fail with the gap: 11 in all.
+- Stand-in review pass 3 (on 611dd840da, the rebased PR): one Important, one Minor, four nits, all fixed.
+  - **Important:** dev's `Tests/CI/test_ui_lane_hybrid.py::test_an_edit_inside_the_hybrid_job_runs_the_ui_lane` stubs `edited_jobs` with a two-argument lambda. Once `ui_lane` passed four arguments, the stub raised `TypeError`, `ui_lane` failed safe with the wrong reason, and the test failed on every OS. The rebase check had run only the four tier files, not this one. The stub now takes `*_`, and the whole hybrid file was run. Its three deadline/stream failures fail on dev too (Windows-local).
+  - **Minor:** a line at column 0 inside a UI lane job, such as the continuation of a quoted string or flow collection, ends `jobs:` for `_jobs_by_line`, so the rest of the lane belonged to no job. This gap was already on dev. Now a column-0 line that is not one of GitHub's top-level keys or a YAML document marker fails safe (`WORKFLOW_TOP_LEVEL`). None of the 464 dev versions of the workflow has such a line. Test: `test_a_continuation_line_at_column_zero_runs_the_ui_lane`.
+  - **Known limits** (deliberate spellings only): a job name spelled with YAML escapes in a double-quoted key, or an explicit `? <job>` key. ADR-366 lists them with the indented-continuation limit from pass 2.
+  - **Nits:**
+    - The quoted regex and the version count above now match the code and dev.
+    - The line-break note now says which cases fail on dev with the gap and which fail only on the reason.
+    - The key guard now skips comment lines, as the anchor check does.
+    - A flow-mapping variant was added to the header test: 8 nodes, for 4 variants by 2 jobs.
 
 Measurement record (2026-11-28; unchanged):
 

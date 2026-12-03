@@ -2933,8 +2933,15 @@ def test_crlf_line_ends_are_located_like_lf(lane_repo):
         ("  {job}:", '  "{job}":'),
         # Every job indented by four spaces, not two.
         ("\n  ", "\n    "),
+        # The job as a flow mapping on its header line.
+        (
+            "  {job}:\n    # census shards\n    strategy:\n      matrix:\n"
+            "        shard: [1, 2]\n    steps:\n      - run: pytest Tests/UI/test_a.py\n",
+            "  {job}: {{strategy: {{matrix: {{shard: [1, 2]}}}},"
+            " steps: [{{run: pytest Tests/UI/test_a.py}}]}}\n",
+        ),
     ],
-    ids=["single-quoted", "double-quoted", "four-space"],
+    ids=["single-quoted", "double-quoted", "four-space", "flow"],
 )
 def test_a_lane_header_the_locator_cannot_read_runs_the_ui_lane(lane_repo, variant, job):
     """TASK-42839 review: GitHub reads a quoted job key or jobs indented by
@@ -2961,6 +2968,34 @@ def test_a_lane_header_the_locator_cannot_read_runs_the_ui_lane(lane_repo, varia
     # The real workflow has the plain headers, so it never fails safe for this.
     real = (ROOT / policy.LANE_WORKFLOW).read_text().split("\n")
     assert job in policy._jobs_by_line(real)
+
+
+def test_a_continuation_line_at_column_zero_runs_the_ui_lane(lane_repo):
+    """TASK-42839 review: GitHub reads on inside a job after a quoted string
+    continued at column 0; `_jobs_by_line` reads that line as leaving `jobs:`
+    and gives the rest of the lane to no job. Only GitHub's top-level keys and
+    YAML's document markers may start at column 0."""
+    step = "      - run: pytest Tests/UI/test_a.py\n"
+    continued = _LANES_YAML.replace(
+        step, '      - run: "pytest Tests/UI/test_x.py\nTests/UI/test_y.py"\n' + step
+    )
+    owners = policy._jobs_by_line(continued.split("\n"))
+    assert owners[continued.split("\n").index(step.rstrip("\n"))] == "", "the gap"
+    edited = "pytest Tests/UI/test_a.py", "pytest Tests/UI/test_b.py"
+    base = _commit_lanes(continued, parent=_byte_exact_base(lane_repo))
+    head = _commit_lanes(continued.replace(*edited))
+    decided, reason = policy.ui_lane([("M", policy.LANE_WORKFLOW)], base, head)
+    assert decided, reason
+    assert reason == (
+        "UI change detection failed (ValueError: Not a workflow key at column 0:"
+        ' Tests/UI/test_y.py")'
+    )
+    # What may start there: every top-level key the real workflow uses, the
+    # quoted `on`, and the document markers.
+    for line in ("name: x", "run-name: y", "on:", "'on':", "jobs:", "---", "..."):
+        assert policy.WORKFLOW_TOP_LEVEL.match(line), line
+    for line in ("Tests/UI/test_y.py\"", "foo: bar", "jobsx:", "-", "]"):
+        assert not policy.WORKFLOW_TOP_LEVEL.match(line), line
 
 
 # TASK-43230 review I3: what the UI lane installs is UI input too.

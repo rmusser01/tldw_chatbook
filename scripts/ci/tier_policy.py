@@ -1062,6 +1062,13 @@ YAML_REFERENCE = re.compile(r"(?:^\s*(?:-\s+)?|:\s+|[\[,{]\s*)[&*][^\s,\[\]{}]+|
 # The line breaks YAML reads besides LF and CRLF: a lone CR, NEL, LINE
 # SEPARATOR and PARAGRAPH SEPARATOR (by code point, so none is invisible here).
 YAML_ONLY_BREAKS = tuple(map(chr, (0x0D, 0x85, 0x2028, 0x2029)))
+# What may start at column 0 of a workflow: GitHub's top-level keys and YAML's
+# document markers. Anything else there is a continuation line (of a quoted
+# string or a flow collection) that _jobs_by_line would read as leaving `jobs:`.
+WORKFLOW_TOP_LEVEL = re.compile(
+    r"""(?:['"]?(?:name|run-name|on|permissions|env|defaults|concurrency|jobs)['"]?"""
+    r"[ \t]*:(?:[ \t]|$)|(?:---|\.\.\.)[ \t]*$)"
+)
 
 
 def _jobs_by_line(lines: list[str]) -> list[str]:
@@ -1088,9 +1095,10 @@ def edited_jobs(
     """The jobs of the workflow at `path` whose lines the change adds, removes
     or rewrites: each side of every `-U0` hunk is read in its own version of the
     file. Raises when either version or the diff cannot be read, or when either
-    version uses YAML anchors, aliases or merge keys, or a line break other
-    than LF or CRLF, or names a `watched` job as a key that is not read as
-    that job's header."""
+    version uses YAML anchors, aliases or merge keys, a line break other than
+    LF or CRLF, a column-0 line that is not a workflow top-level key, or names
+    a `watched` job as a key (outside a comment) that is not read as that
+    job's header."""
     # A hook's GIT_DIR would point at another repository (see `tracked`).
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
@@ -1114,6 +1122,10 @@ def edited_jobs(
         for line in lines:
             if not line.lstrip().startswith("#") and YAML_REFERENCE.search(line):
                 raise ValueError(f"YAML anchor, alias or merge key: {line.strip()}")
+            # A continuation line at column 0 would end `jobs:` for
+            # _jobs_by_line while GitHub reads on inside the job (TASK-42839).
+            if line[:1] not in ("", " ", "\t", "#") and not WORKFLOW_TOP_LEVEL.match(line):
+                raise ValueError(f"Not a workflow key at column 0: {line.strip()[:60]}")
     sides = [_jobs_by_line(lines) for lines in texts]
     # A header GitHub reads and _jobs_by_line does not (a quoted key, jobs
     # indented by four spaces, a flow mapping) hands the job's lines to another
@@ -1123,7 +1135,9 @@ def edited_jobs(
     for lines, owners in zip(texts, sides, strict=True):
         for job in watched:
             key = re.compile(rf"(?<![\w.-])['\"]?{re.escape(job)}['\"]?[ \t]*:")
-            if job not in owners and any(key.search(line) for line in lines):
+            if job not in owners and any(
+                key.search(line) for line in lines if not line.lstrip().startswith("#")
+            ):
                 raise ValueError(f"{job} is a key not read as its job header")
     diff = git(
         "diff", "--no-ext-diff", "--no-color", "--no-renames", "-U0", base, head, "--", path
