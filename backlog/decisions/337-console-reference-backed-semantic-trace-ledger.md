@@ -1271,7 +1271,9 @@ unchanged: Retry is TASK-42555's; Impersonate never adds to the transcript.
    failed and holds none of those, and is still the user's parent. No other rewritten tail skips a reply: a
    wider rule (any tail) admitted a legacy wrong-owner ledger that
    `test_legacy_artifact_history_remains_frozen_and_has_explicit_recovery`
-   keeps frozen.
+   keeps frozen. (Lifted for a tail's oldest row by owner decision 15,
+   2026-12-03: any rewritten tail may hang off a reply the request skips;
+   that test still passes. A skip inside the history stays refused.)
 
 Still refused: an action call over provider continuations in the replaced
 range (as for any rewritten tail); a re-record whose matched prefix stops
@@ -1786,18 +1788,55 @@ Within the rules above; no new kind of row, no schema change.
    `completed_tool_turn_lineage` on the plain path).
 4. **Still refused.** A one-item replacement whose recorded rows cannot be
    resolved (the parent builder refuses), and every anchor the proofs above do
-   not name, both measured unchanged on that dev:
-   - in a mix-in chat, after a failed reply the request skips, an Edit &
-     resend or Regenerate of the next turn, then a message
-     (`unsupported_surface_change`, 12 shapes; TASK-33621.240): that
-     message's history starts at the run's user, which hangs off the skipped
-     reply while the run bore a response, an anchor point 5 does not give;
-   - a message sent with Capture Off right after a Stop before any reply,
-     then a captured message (`unsupported_surface_change`; after a stopped
-     Continue 8 of 8 shapes, after a stopped send 5 of 8): the uncaptured
-     message hangs off the stopped call's empty reply, which no ordinary
-     rewritten tail may skip (2026-11-26, point 8), and the re-record refuses
-     another turn's message (2026-11-30, point 5).
+   not name. Two anchor limits measured here (the 12 shapes of TASK-33621.240,
+   and a Capture Off message right after a Stop) are lifted, mostly, by the
+   owner-approved amendment below.
+
+### Amendment recorded 2026-12-03 (owner-approved, decision 15): any rewritten tail may hang off a reply the request skips (TASK-33621.240)
+
+The owner decided on 2026-12-03, "Admit the skipped reply (Recommended)",
+verbatim: "Amend ADR-337 as proposed and build it under TASK-33621.240 with a
+full covering run. The skipped reply stays in the trace history as it was;
+nothing is reported as answered. The stopped-send shape stays partly refused
+(4/8)." The proposal: a rewritten tail's oldest kept row may hang off a reply
+the request skips (failed, or empty after a Stop or crash) when that reply's
+parent is the last kept row, as an action's own call already may since
+2026-11-27; the skip is rechecked at dispatch binding.
+
+1. **Rule.** The oldest row of any rewritten tail (2026-10-27, and the send
+   after an action's run, 2026-11-26 point 5) may hang off a reply the
+   request skips: a failed reply, or one that holds nothing (2026-11-30,
+   point 4), with no image, attachment, continuation or thinking, whose
+   parent is the last kept row. Before, only an action's own call (point 4
+   and the 2026-11-27 clarification) and the send after a run that bore no
+   response could. Point 8's other skip, the run's own failed reply after a
+   transformed user (`skipped_reply_id`), is unchanged: only when the run
+   bore no response.
+2. **Binding.** The dispatch-binding transaction proves the skip again: the
+   reply must still be one the request skips, undeleted, and the oldest row
+   must still hang off it. Anything else refuses (`rewritten_tail_unavailable`)
+   before the provider is contacted, and the reservation stays for the trace
+   card (`test_a_skipped_reply_that_changes_before_binding_is_refused`: the
+   stopped reply gains text between planning and binding).
+3. **What the trace says.** The skipped reply's call keeps its row: state,
+   response start, settlement, outcome and response links. Nothing is
+   reported answered, failed or never sent; the new call records exactly its
+   request.
+4. **Measured** (real controller, only the hosted provider faked). A Continue
+   stopped before any reply, then one message sent with Capture Off, then
+   captured messages: 8 of 8 shapes captured (none before). TASK-33621.240's
+   journeys (in a mix-in chat, a failed reply the request skips, the next
+   turn, an Edit & resend, Regenerate or Continue of it, then a message):
+   18 of 18 (6 before). A send stopped before any reply, then one Capture Off
+   message, then a captured message: 4 of 8 (3 before; AGENTS.md on the
+   agent path is new).
+5. **Still refused.** That stopped send in mix-in chats (prompt mix-ins, with
+   or without AGENTS.md; agent and plain path): the next request restores
+   the stopped turn's saved user, and the Capture Off message hangs off the
+   stopped reply inside the history, not at its oldest row. A skip inside
+   the history is not admitted (`unsupported_surface_change`,
+   `count_or_span`), and the re-record refuses another turn's message there
+   (2026-11-30, point 5). **Send without capture** sends it.
 
 ## Current-owner integration amendment (2026-10-13)
 

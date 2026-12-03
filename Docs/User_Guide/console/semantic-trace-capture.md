@@ -297,7 +297,8 @@ transcript:
   requests and replies, so a regenerated turn lists both calls. Your next
   message is captured as usual, also when the action's own reply failed (even
   with the partial text of a reply that stopped mid-stream, which is not sent
-  again), and an action on the turn after a failed reply is captured too. If the
+  again), and an action on the turn after a failed reply is captured too, and
+  so is your message after that action. If the
   trace refuses the action before anything is sent, the action is undone: its
   empty reply (and, for Edit & resend, the edited message) is removed, the
   transcript is as it was, and Console says "Not sent: trace capture could not
@@ -367,7 +368,11 @@ transcript:
   closes it as delivery unknown. Pressing **Retry** or **Resend** first works
   too. The same holds after a Continue you stopped before any of its reply
   arrived: the stopped Continue stays in the trace as delivery unknown, and
-  your next messages are captured. In a character chat a captured
+  your next messages are captured. A message you send with Capture off right
+  after such a Stop does not change that, with one exception: after a
+  stopped message (not a Continue) in a chat with prompt mix-ins, your next
+  captured message stops at **Trace capture could not start**;
+  **Send without capture** sends it. In a character chat a captured
   send, Regenerate or Retry carries the instruction that asks for an `Emote:`
   line, as with Capture off, and its trace records that instruction as part of
   the request.

@@ -51,7 +51,13 @@ class _Branch:
             CREATE TABLE messages(
                 id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,
                 parent_message_id TEXT, deleted INTEGER NOT NULL DEFAULT 0,
-                role TEXT, metadata_json TEXT);
+                role TEXT, metadata_json TEXT,
+                -- What a reply the request skips is read by (TASK-33621.240):
+                -- every fake message holds text, so none is skipped.
+                content TEXT DEFAULT 'text', assistant_generation_state TEXT,
+                image_data BLOB, image_mime_type TEXT,
+                provider_continuation_json TEXT, thinking_blocks_json TEXT);
+            CREATE TABLE message_attachments(message_id TEXT);
             CREATE TABLE console_conversation_memories(
                 id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,
                 boundary_message_id TEXT, active INTEGER NOT NULL DEFAULT 1);
