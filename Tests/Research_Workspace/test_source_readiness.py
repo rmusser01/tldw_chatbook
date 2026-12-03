@@ -1030,6 +1030,32 @@ async def test_real_local_source_receipt_tracks_fts_trash_restore_and_missing(tm
     registry.db.close()
 
 
+@pytest.mark.parametrize("body_size", [131072, 1048576])
+def test_source_metadata_reads_presence_below_sqlites_body_byte_limit(body_size):
+    import sqlite3
+
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+
+    media = MediaDatabase(":memory:", client_id="owner")
+    try:
+        ids = []
+        for index, content in enumerate(("", " ", "字" * body_size)):
+            media_id, _, _ = media.add_media_with_keywords(
+                title=f"Item {index}", media_type="document", content=content
+            )
+            ids.append(str(media_id))
+        conn = media.get_connection()
+        # These bodies exceed the engine's limit for a materialized SQLite value.
+        old_limit = conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 8192)
+        try:
+            rows = media.research_source_metadata(ids)
+        finally:
+            conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, old_limit)
+        assert [bool(rows[key]["has_transcript"]) for key in ids] == [False, True, True]
+    finally:
+        media.close_connection()
+
+
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("size", [25, 100])
