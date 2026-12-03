@@ -344,6 +344,42 @@ def test_queue_push_maintains_order(db):
     assert titles == ["Early", "Mid", "Late"]
 
 
+@pytest.mark.parametrize("count", [128, 512, 2048])
+def test_catchup_drain_moves_only_linear_references(db, count):
+    class CountedItems(list):
+        visits = 0
+        shifts = 0
+
+        def __iter__(self):
+            for item in super().__iter__():
+                self.visits += 1
+                yield item
+
+        def pop(self, index=-1):
+            if index == 0:
+                self.shifts += len(self) - 1
+            return super().pop(index)
+
+        def __delitem__(self, key):
+            if isinstance(key, slice):
+                self.shifts += len(self) - key.indices(len(self))[1]
+            super().__delitem__(key)
+
+    queue = PriorityQueue(db)
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    items = CountedItems(
+        {"id": i, "next_run_at": now.isoformat()} for i in range(count)
+    )
+    items.extend({"id": i, "next_run_at": "2027-01-01"} for i in range(4))
+    queue._items = items
+    assert [row["id"] for row in queue.pop_due(now)] == list(range(count))
+    assert items.visits + items.shifts <= 2 * (count + 4)
+    assert len(queue) == 4
+    before = items.visits
+    assert queue.pop_due(now) == []
+    assert items.visits - before <= 1
+
+
 def test_queue_peek_returns_none_when_empty(db):
     queue = PriorityQueue(db)
     queue.load()
