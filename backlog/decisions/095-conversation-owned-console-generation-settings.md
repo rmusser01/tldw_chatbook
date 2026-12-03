@@ -330,6 +330,31 @@ What stays:
   stays excluded from both default actions, and only full Settings `Make
   default for new chats` may carry an endpoint.
 
+## Note 2026-12-03: on the phone, refused drafts count as untouched
+
+This records a coordinator ruling of 2026-11-28 (option (a), phone only), made
+in the code review of TASK-34100.5.3.2.2 (finding I1). It extends D1 for the
+served phone companion only.
+
+- **The phone applies D1 before each send,** through the desktop's own
+  predicate, `follows_saved_defaults` (`Chat/console_chat_store.py`), called
+  from `Web_Server/mobile_service.py`.
+- **On the phone, refused drafts do not count as work.** A phone chat whose only
+  rows are refused drafts and their refusal system rows still follows the saved
+  provider and model at its next send, if its settings still equal its creation
+  defaults (`refused_drafts_count_as_untouched=True`). A refused draft is a
+  failed user row; the store fails a user row only when a send is refused
+  (`mark_message_send_blocked`).
+- **Why:** a refused draft never reached a provider, so there is no work to
+  keep. And the phone has no `Use saved defaults` or provider control. Without
+  this, a chat refused before first-run setup could never leave the refusing
+  provider.
+- **What stays:** an accepted user row, an assistant row or a tool row keeps
+  the provider on the phone too. The phone passes explicit-default generation
+  0, because it has no `Make default for new chats`.
+- **The desktop is unchanged.** A desktop chat with a refused draft has work,
+  keeps its settings and offers `Use saved defaults`, as D1 says.
+
 ## Links
 
 - [Design spec](../../Docs/superpowers/specs/2026-08-27-console-provider-apply-persistence-design.md)
