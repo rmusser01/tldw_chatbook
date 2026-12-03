@@ -43,8 +43,10 @@ _PACKAGE = Path(__file__).resolve().parents[2] / "tldw_chatbook"
 #: the shipped default in its shipped casing and the two handler fallbacks;
 #: then config.py's legacy ``openrouter_api`` default (review round r1, F1:
 #: re-fetched 2026-12-03T21:01Z, 468 ids, still not listed); last, task-620's
-#: retired image-generation default (review round r2, N1: re-fetched
-#: 2026-12-03T21:50Z, 468 ids, still not listed).
+#: retired image-generation default (review round r2, N1). The plain list
+#: leaves out image-only models, so it could not show that one either way;
+#: it is absent from ``GET /api/v1/models?output_modalities=all`` too (739
+#: ids at 2026-12-03T22:39Z, image-only models included; code review item 1).
 MISSING_FROM_OPENROUTER_LIST = frozenset(
     {
         "anthropic/claude-3.7-sonnet",
