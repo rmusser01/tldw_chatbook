@@ -66,7 +66,7 @@ Leaving Settings now asks before it drops the five edits the owner named (below)
 
 **Red evidence.** At base, 22 of the 36 new nodes were red on assertions: every leave case "left without asking", the quit prompt named "Console Behavior" alone, and the Dreams save-in-flight quit ended at once. The 14 green ones were 13 never-ask nodes and the filter node. The 22nd red, `[agents-saved]`, was red on its precondition under `-n 4` load (the agent Save took over the 10 s bound) and passes at base serially; its precondition now has a named 30 s bound. Negative controls on the fix: showing Save for a refused colour turned the three theme nodes red, and not waiting for the Dreams model write opened a prompt. The settle wait and the Workspaces resume fix each came from a red node on the first green run.
 
-**Tests.** `Tests/UI/test_settings_leave_asks.py` (new, no lane yet):
+**Tests.** `Tests/UI/test_settings_leave_asks.py` (new, laned by node in `scripts/ui_pr_gate_census.txt`):
 - each edit x quit, category switch and screen switch, Stay by Escape keeping the edit and Discard by click leaving;
 - each edit untouched, typed back and saved (but the colour, which has no save) never asked;
 - a filter or search box never asked;
@@ -106,7 +106,7 @@ Category leaves press the real rail button, so the screen's handler and its queu
 - **M-3.** Census-safe ids:
   - `typed-back` replaces `typed back`.
   - The never-asked cases are a literal list, kept covering every edit by a pure test; the census's static resolver refuses a comprehension.
-  - All 45 node ids of the file (49 with the four capture-journey nodes; 46 and 50 after review r2's node) resolve with the census checker's `resolve_node`. They are listed for the lane in the batch report.
+  - All 45 node ids of the file (49 with the four capture-journey nodes; 46 and 50 after review r2's node) resolve with the census checker's `resolve_node`. All 50 are appended to the UI lane census, and its floor rises from 3107 to 3157.
 - **M-4.** The red evidence above is corrected. The saved-case precondition has a named 30 s bound.
 - **M-5.** The guide names which dropped edits ask, and that others still do not. The first line of these notes is narrowed.
 - **M-6.** Two refused colours are named in the plural, in the theme prompt and the quit prompt (`refused_colours_text`). Red on the reviewer's wording.
