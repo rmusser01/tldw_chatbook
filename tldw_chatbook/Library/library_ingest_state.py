@@ -1678,6 +1678,12 @@ def group_ingest_queue_rows(
     return tuple(groups)
 
 
+#: TASK-34000.33 (L-30a): the Start button's label until a folder's verdict
+#: says how many files (``LibraryIngestCanvasState.start_label``'s default,
+#: so it is defined before the class).
+START_IMPORT_LABEL = "Start import"
+
+
 @dataclass(frozen=True)
 class LibraryIngestCanvasState:
     """Full display state for the Library ingest canvas.
@@ -1888,6 +1894,10 @@ class LibraryIngestCanvasState:
     #: run (this one or Select mode's) is already in flight. Meaningless
     #: when ``show_analyze_skipped`` is False.
     analyze_skipped_running: bool = False
+    #: TASK-34000.33 (owner ruling 2026-12-03, ruling Q4): the Start
+    #: button's label -- "Import N files" once a folder's verdict for the
+    #: field's text is in and the gate is open, else "Start import".
+    start_label: str = START_IMPORT_LABEL
 
 
 def _basename(source_path: str) -> str:
@@ -2880,6 +2890,125 @@ def _transcription_summary_line(
     return f"Transcription: transcribe.cpp · {label}"
 
 
+#: TASK-34000.33 (L-30a) -- what Enter does on the Import field, as the
+#: footer's Enter chip says it (owner ruling 2026-12-03, folders two-step,
+#: amending TASK-34000.20's AC#3 for folders). No verdict yet for the text in
+#: the field: a file or URL is checked and then imported by the same press;
+#: a folder's press only checks (the owner's copy covers both).
+ENTER_CHECK_THEN_IMPORT = "check, then import"
+#: The check refused the path or found nothing importable: Enter re-checks,
+#: and a file that now passes imports.
+ENTER_CHECK_AGAIN_THEN_IMPORT = "check again, then import"
+#: The same for a folder, whose re-check only shows the new count.
+ENTER_CHECK_FOLDER_AGAIN = "check again"
+ENTER_START_IMPORT = "start import"
+
+
+def _files_phrase(count: int) -> str:
+    return f"{count} file" + ("" if count == 1 else "s")
+
+
+def enter_import_files_label(count: int) -> str:
+    """The folder Enter chip: ``"import 1 file"`` / ``"import N files"``."""
+    return f"import {_files_phrase(count)}"
+
+
+def start_import_files_label(count: int) -> str:
+    """The folder Start label: ``"Import 1 file"`` / ``"Import N files"``."""
+    return f"Import {_files_phrase(count)}"
+
+
+def folder_import_count(
+    forecast: IngestForecast | None, preflight: PreflightResult | None
+) -> int:
+    """How many files a folder import brings in: the forecast's, else the scan's."""
+    return int(getattr(forecast, "will_import", 0) or 0) or int(
+        getattr(preflight, "total_files", 0) or 0
+    )
+
+
+def ingest_precheck_is_current(form: LibraryIngestFormState) -> bool:
+    """True when the stored pre-check describes the text in the field right now.
+
+    (TASK-34000.20 AC#3) The one test a submit, the footer's Enter chip and
+    the Start label all use: the controller's
+    ``_library_ingest_preflight_is_current`` delegates here (TASK-34000.33).
+    """
+    return (
+        not form.preflight_checking
+        and form.preflight is not None
+        and form.preflight_path == form.path.strip()
+    )
+
+
+def ingest_verdict_is_path_problem(form: LibraryIngestFormState) -> bool:
+    """True when the stored verdict says the PATH itself is wrong.
+
+    (TASK-34000.20 fix round 1, I3) Enter on such a verdict re-checks the
+    path; the submit and the footer's Enter chip read this same test.
+    """
+    return form.preflight is not None and bool(
+        getattr(form.preflight, "path_invalid", False)
+    )
+
+
+def ingest_gate_shut_by_the_precheck(state: LibraryIngestCanvasState) -> bool:
+    """True when Start is shut on what the pre-check FOUND in the selection.
+
+    (TASK-34000.20, P1-C final fix round I-B) The controller's
+    ``_library_ingest_gate_is_shut_by_the_precheck`` delegates here; its
+    docstring says why exactly these refusals are the ones a fresh check
+    can lift.
+    """
+    return (
+        state.selection_has_nothing_importable is True
+        and not state.start_enabled
+        and not state.unavailable_line
+    )
+
+
+def ingest_enter_hint(
+    *,
+    path: str,
+    precheck_current: bool,
+    rechecks: bool,
+    start_enabled: bool,
+    source_is_folder: bool,
+    import_count: int,
+) -> str | None:
+    """Return the Enter chip's description, or ``None`` for no Enter chip.
+
+    Args:
+        path: The field's text.
+        precheck_current: ``ingest_precheck_is_current`` for the form.
+        rechecks: Whether Enter re-checks a stored refusal
+            (``ingest_verdict_is_path_problem`` or
+            ``ingest_gate_shut_by_the_precheck``).
+        start_enabled: The Start gate.
+        source_is_folder: The verdict is for a folder.
+        import_count: ``folder_import_count`` for the verdict.
+
+    Returns:
+        What this press does for the field's current text; ``None`` when it
+        does nothing an import chip could name (blank field, or a gate shut
+        by something a check cannot change -- Enter then repeats the gate
+        line's reason). With tooling warnings outstanding the first press
+        arms the inline "Press Start again" consent, which is part of
+        starting the import, so the chip still reads "start import".
+    """
+    if not path.strip():
+        return None
+    if not precheck_current:
+        return ENTER_CHECK_THEN_IMPORT
+    if rechecks:
+        return ENTER_CHECK_FOLDER_AGAIN if source_is_folder else ENTER_CHECK_AGAIN_THEN_IMPORT
+    if not start_enabled:
+        return None
+    if source_is_folder:
+        return enter_import_files_label(import_count)
+    return ENTER_START_IMPORT
+
+
 def build_library_ingest_state(
     jobs: Sequence[LibraryIngestJob],
     *,
@@ -3269,6 +3398,15 @@ def build_library_ingest_state(
         and missing_transcription_runtime is None
         and not errors_are_path_problem
     )
+    # TASK-34000.33 (folders two-step): Start names the folder's count once
+    # the verdict for the field's text is in; a press before that only checks.
+    start_label = (
+        start_import_files_label(folder_import_count(forecast, active_preflight))
+        if start_enabled
+        and ingest_precheck_is_current(form)
+        and getattr(active_preflight, "source_is_folder", False)
+        else START_IMPORT_LABEL
+    )
     # (L3b AB wave, A4) At most one gate line ever renders at once: the
     # unavailable line wins, then the guaranteed-failure explanation, then
     # the blank-path nudge.
@@ -3561,6 +3699,7 @@ def build_library_ingest_state(
         analyze_skipped_media_ids=analyze_skipped_media_ids,
         show_analyze_skipped=show_analyze_skipped,
         analyze_skipped_running=bool(analyze_running),
+        start_label=start_label,
     )
 
 
