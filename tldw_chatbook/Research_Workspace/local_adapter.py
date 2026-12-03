@@ -52,6 +52,9 @@ from .source_operations import (
 )
 from .source_operation_store import SourceOperationConflictError
 from .source_readiness import normalize_local_readiness
+from ..Backup_Recovery.runtime_producer_lifetime import (
+    call_research_local as call_local,
+)
 
 
 _LOCAL_AVAILABLE = ResearchCapability(
@@ -141,7 +144,7 @@ class LocalResearchWorkspaceAdapter:
         self, *, include_archived: bool = False
     ) -> tuple[ResearchWorkspaceSummary, ...]:
         require_capability(_LOCAL_CAPABILITIES, "list")
-        records = await asyncio.to_thread(
+        records = await call_local(
             self._service.list_workspaces, include_archived=include_archived
         )
         return tuple(
@@ -155,7 +158,7 @@ class LocalResearchWorkspaceAdapter:
     ) -> ResearchWorkspaceSummary | None:
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "get")
-        record = await asyncio.to_thread(self._service.get_workspace, ref.workspace_id)
+        record = await call_local(self._service.get_workspace, ref.workspace_id)
         return self._matching_summary(ref, record) if record is not None else None
 
     async def create_workspace(
@@ -172,7 +175,7 @@ class LocalResearchWorkspaceAdapter:
                     recovery_action="Create a blank workspace.",
                 )
             )
-        record = await asyncio.to_thread(
+        record = await call_local(
             self._service.create_workspace,
             workspace_id=await self._next_workspace_id(),
             name=name,
@@ -194,7 +197,7 @@ class LocalResearchWorkspaceAdapter:
             if current is None:
                 raise ValueError(f"Workspace not found: {ref.workspace_id}")
             return current
-        record = await asyncio.to_thread(
+        record = await call_local(
             self._service.rename_workspace, ref.workspace_id, name
         )
         return self._matching_summary(ref, record)
@@ -204,10 +207,10 @@ class LocalResearchWorkspaceAdapter:
     ) -> ResearchWorkspaceSummary:
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "duplicate")
-        source = await asyncio.to_thread(self._service.get_workspace, ref.workspace_id)
+        source = await call_local(self._service.get_workspace, ref.workspace_id)
         if source is None:
             raise ValueError(f"Workspace not found: {ref.workspace_id}")
-        record = await asyncio.to_thread(
+        record = await call_local(
             self._service.create_workspace,
             workspace_id=await self._next_workspace_id(),
             name=name,
@@ -223,7 +226,7 @@ class LocalResearchWorkspaceAdapter:
     ) -> ResearchWorkspaceSummary:
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "archive")
-        record = await asyncio.to_thread(
+        record = await call_local(
             self._service.archive_workspace, ref.workspace_id
         )
         return self._matching_summary(ref, record)
@@ -236,7 +239,7 @@ class LocalResearchWorkspaceAdapter:
     ) -> ResearchWorkspaceSummary:
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "restore")
-        record = await asyncio.to_thread(
+        record = await call_local(
             self._service.unarchive_workspace, ref.workspace_id
         )
         return self._matching_summary(ref, record)
@@ -294,7 +297,7 @@ class LocalResearchWorkspaceAdapter:
                 notes, workspace_id=ref.workspace_id
             )
         if not page.query:
-            memberships, total = await asyncio.to_thread(
+            memberships, total = await call_local(
                 self._service.list_workspace_note_memberships,
                 ref.workspace_id,
                 limit=page.limit,
@@ -326,7 +329,7 @@ class LocalResearchWorkspaceAdapter:
         owner_total = 0
         reached_end = False
         while len(matches) < wanted and membership_offset <= 10_000:
-            memberships, owner_total = await asyncio.to_thread(
+            memberships, owner_total = await call_local(
                 self._service.list_workspace_note_memberships,
                 ref.workspace_id,
                 limit=100,
@@ -404,7 +407,7 @@ class LocalResearchWorkspaceAdapter:
                 raise ValueError("Local Notes returned a mismatched canonical note id")
             return note
 
-        receipt = await asyncio.to_thread(
+        receipt = await call_local(
             self._service.claim_quick_note_create,
             ref.workspace_id,
             local_user_id=self._notes_user_id,
@@ -445,7 +448,7 @@ class LocalResearchWorkspaceAdapter:
         )
         if is_workspace_note and receipt.state == "pending" and not has_proof:
             if not self._note_matches_request(note, request):
-                await asyncio.to_thread(
+                await call_local(
                     self._service.record_quick_note_failure,
                     receipt.receipt_id,
                     self._notes_user_id,
@@ -455,7 +458,7 @@ class LocalResearchWorkspaceAdapter:
                     permanent=True,
                 )
                 raise ResearchNoteConflictError(ref, note_id)
-            await asyncio.to_thread(
+            await call_local(
                 self._service.discard_quick_note_receipt,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -466,7 +469,7 @@ class LocalResearchWorkspaceAdapter:
         if (
             receipt.state != "projection_committed" and not has_proof
         ) or not self._note_matches_request(note, request):
-            await asyncio.to_thread(
+            await call_local(
                 self._service.record_quick_note_failure,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -477,7 +480,7 @@ class LocalResearchWorkspaceAdapter:
             )
             raise ResearchNoteConflictError(ref, note_id)
         if receipt.state == "pending":
-            receipt = await asyncio.to_thread(
+            receipt = await call_local(
                 self._service.mark_quick_note_owner_committed,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -485,7 +488,7 @@ class LocalResearchWorkspaceAdapter:
                 expected_lease_token=receipt.lease_token,
             )
         if receipt.state == "owner_committed":
-            receipt = await asyncio.to_thread(
+            receipt = await call_local(
                 self._service.project_quick_note_create,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -509,7 +512,7 @@ class LocalResearchWorkspaceAdapter:
         )
         if cleaned is None or proof_remains:
             raise CharactersRAGDBError("Local Notes proof cleanup did not settle")
-        completed = await asyncio.to_thread(
+        completed = await call_local(
             self._service.complete_quick_note_create,
             receipt.receipt_id,
             self._notes_user_id,
@@ -534,7 +537,7 @@ class LocalResearchWorkspaceAdapter:
 
         first_conflict: ResearchNoteConflictError | None = None
         for operation_kind in ("delete", "create"):
-            receipts, _ = await asyncio.to_thread(
+            receipts, _ = await call_local(
                 list_receipts_in_worker,
                 self._notes_user_id,
                 workspace_id=workspace_id,
@@ -544,7 +547,7 @@ class LocalResearchWorkspaceAdapter:
             )
             for receipt in receipts:
                 try:
-                    receipt = await asyncio.to_thread(
+                    receipt = await call_local(
                         self._service.claim_quick_note_recovery,
                         receipt.receipt_id,
                         self._notes_user_id,
@@ -571,7 +574,7 @@ class LocalResearchWorkspaceAdapter:
                 except ResearchNoteConflictError as exc:
                     first_conflict = first_conflict or exc
                 except CharactersRAGDBError:
-                    await asyncio.to_thread(
+                    await call_local(
                         self._service.record_quick_note_failure,
                         receipt.receipt_id,
                         self._notes_user_id,
@@ -581,7 +584,7 @@ class LocalResearchWorkspaceAdapter:
                     )
                 except WorkspaceRegistryServiceError:
                     try:
-                        await asyncio.to_thread(
+                        await call_local(
                             self._service.record_quick_note_failure,
                             receipt.receipt_id,
                             self._notes_user_id,
@@ -593,7 +596,7 @@ class LocalResearchWorkspaceAdapter:
                         # A concurrent reconciler may already have advanced it.
                         continue
         if first_conflict is None:
-            receipts, _ = await asyncio.to_thread(
+            receipts, _ = await call_local(
                 list_receipts_in_worker,
                 self._notes_user_id,
                 workspace_id=workspace_id,
@@ -629,7 +632,7 @@ class LocalResearchWorkspaceAdapter:
     ) -> None:
         notes = self._require_notes_scope("save_note")
         if row is None:
-            discarded = await asyncio.to_thread(
+            discarded = await call_local(
                 self._service.discard_abandoned_quick_note_receipt,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -637,7 +640,7 @@ class LocalResearchWorkspaceAdapter:
                 expected_lease_token=receipt.lease_token,
             )
             if not discarded:
-                await asyncio.to_thread(
+                await call_local(
                     self._service.record_quick_note_failure,
                     receipt.receipt_id,
                     self._notes_user_id,
@@ -655,7 +658,7 @@ class LocalResearchWorkspaceAdapter:
         if str(row.get("id") or "") != receipt.canonical_note_id or (
             receipt.state != "projection_committed" and not has_proof
         ):
-            await asyncio.to_thread(
+            await call_local(
                 self._service.record_quick_note_failure,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -666,7 +669,7 @@ class LocalResearchWorkspaceAdapter:
             )
             raise ResearchNoteConflictError(ref, receipt.canonical_note_id)
         if receipt.state == "pending":
-            receipt = await asyncio.to_thread(
+            receipt = await call_local(
                 self._service.mark_quick_note_owner_committed,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -675,7 +678,7 @@ class LocalResearchWorkspaceAdapter:
             )
         note = self._note_from_row(ref, row)
         if receipt.state == "owner_committed":
-            receipt = await asyncio.to_thread(
+            receipt = await call_local(
                 self._service.project_quick_note_create,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -699,7 +702,7 @@ class LocalResearchWorkspaceAdapter:
             )
             if cleaned is None or proof_remains:
                 raise CharactersRAGDBError("Local Notes proof cleanup did not settle")
-        await asyncio.to_thread(
+        await call_local(
             self._service.complete_quick_note_create,
             receipt.receipt_id,
             self._notes_user_id,
@@ -717,7 +720,7 @@ class LocalResearchWorkspaceAdapter:
         if row is not None:
             owner_version = int(row.get("version") or 0)
             if owner_version != receipt.expected_version:
-                await asyncio.to_thread(
+                await call_local(
                     self._service.record_quick_note_failure,
                     receipt.receipt_id,
                     self._notes_user_id,
@@ -736,7 +739,7 @@ class LocalResearchWorkspaceAdapter:
                     user_id=self._notes_user_id,
                 )
             except ConflictError as exc:
-                await asyncio.to_thread(
+                await call_local(
                     self._service.record_quick_note_failure,
                     receipt.receipt_id,
                     self._notes_user_id,
@@ -754,14 +757,14 @@ class LocalResearchWorkspaceAdapter:
             if row is not None:
                 raise CharactersRAGDBError("Local Notes delete did not settle")
         if receipt.state == "pending":
-            receipt = await asyncio.to_thread(
+            receipt = await call_local(
                 self._service.mark_quick_note_owner_committed,
                 receipt.receipt_id,
                 self._notes_user_id,
                 expected_revision=receipt.revision,
                 expected_lease_token=receipt.lease_token,
             )
-        await asyncio.to_thread(
+        await call_local(
             self._service.complete_quick_note_delete,
             receipt.receipt_id,
             self._notes_user_id,
@@ -780,7 +783,7 @@ class LocalResearchWorkspaceAdapter:
             safe_note_id = str(note_id)
             if not await self._is_workspace_note(ref, safe_note_id):
                 raise ValueError("Local note is not associated with this workspace")
-            receipt = await asyncio.to_thread(
+            receipt = await call_local(
                 self._service.claim_quick_note_delete,
                 ref.workspace_id,
                 local_user_id=self._notes_user_id,
@@ -797,7 +800,7 @@ class LocalResearchWorkspaceAdapter:
             except ConflictError as exc:
                 remaining = await self._load_local_note(notes, ref, safe_note_id)
                 if remaining is not None:
-                    await asyncio.to_thread(
+                    await call_local(
                         self._service.discard_quick_note_receipt,
                         receipt.receipt_id,
                         self._notes_user_id,
@@ -813,14 +816,14 @@ class LocalResearchWorkspaceAdapter:
                 if remaining is not None:
                     return False
                 deleted = True
-            receipt = await asyncio.to_thread(
+            receipt = await call_local(
                 self._service.mark_quick_note_owner_committed,
                 receipt.receipt_id,
                 self._notes_user_id,
                 expected_revision=receipt.revision,
                 expected_lease_token=receipt.lease_token,
             )
-            await asyncio.to_thread(
+            await call_local(
                 self._service.complete_quick_note_delete,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -840,17 +843,17 @@ class LocalResearchWorkspaceAdapter:
         require_capability(_LOCAL_CAPABILITIES, "list_sources")
         page_limit, page_offset = _page_bounds(limit, offset)
         media_scope = self._require_media_scope()
-        memberships, total = await asyncio.to_thread(
+        memberships, total = await call_local(
             self._service.list_workspace_source_memberships,
             ref.workspace_id,
             limit=page_limit,
             offset=page_offset,
         )
-        desired_scope = await asyncio.to_thread(
+        desired_scope = await call_local(
             self._service.get_workspace_scope, ref.workspace_id
         )
         if desired_scope is None:
-            owner_memberships = await asyncio.to_thread(
+            owner_memberships = await call_local(
                 self._service.list_workspace_memberships, ref.workspace_id
             )
             exact_desired_ids = tuple(
@@ -986,9 +989,9 @@ class LocalResearchWorkspaceAdapter:
             updated_at=now,
         )
         try:
-            operation = await asyncio.to_thread(self._operation_store.create, operation)
+            operation = await call_local(self._operation_store.create, operation)
         except SourceOperationConflictError:
-            existing = await asyncio.to_thread(
+            existing = await call_local(
                 self._operation_store.get_by_idempotency_key, idempotency_key
             )
             if not self._matching_attach_intent(
@@ -1000,7 +1003,7 @@ class LocalResearchWorkspaceAdapter:
                 raise
             operation = existing
         if operation.catalog_status is SourceOperationStatus.PENDING:
-            operation = await asyncio.to_thread(
+            operation = await call_local(
                 self._operation_store.advance_stage,
                 operation.operation_id,
                 stage=SourceOperationStage.CATALOG,
@@ -1035,7 +1038,7 @@ class LocalResearchWorkspaceAdapter:
             )
         require_capability(_LOCAL_CAPABILITIES, "remove_source")
         membership = await self._membership_for_source(ref, source_id)
-        return await asyncio.to_thread(
+        return await call_local(
             self._service.unlink_membership,
             ref.workspace_id,
             item_type="media",
@@ -1108,7 +1111,7 @@ class LocalResearchWorkspaceAdapter:
         if normalized_ids:
             memberships = await asyncio.gather(
                 *(
-                    asyncio.to_thread(
+                    call_local(
                         self._service.get_workspace_source_membership,
                         ref.workspace_id,
                         source_id,
@@ -1158,7 +1161,7 @@ class LocalResearchWorkspaceAdapter:
             raise ValueError("source_ids must be a unique bounded list")
         membership_groups = await asyncio.gather(
             *(
-                asyncio.to_thread(self._service.get_item_memberships, "media", item_id)
+                call_local(self._service.get_item_memberships, "media", item_id)
                 for item_id in desired
             )
         )
@@ -1171,7 +1174,7 @@ class LocalResearchWorkspaceAdapter:
             for memberships in membership_groups
         ):
             raise ValueError("source_ids must use attached canonical Media ids")
-        await asyncio.to_thread(
+        await call_local(
             self._service.set_workspace_scope,
             ref.workspace_id,
             RagScope(
@@ -1180,7 +1183,7 @@ class LocalResearchWorkspaceAdapter:
                 empty_is_scoped=True,
             ),
         )
-        stored_scope = await asyncio.to_thread(
+        stored_scope = await call_local(
             self._service.get_workspace_scope, ref.workspace_id
         )
         stored_ids = (
@@ -1276,7 +1279,7 @@ class LocalResearchWorkspaceAdapter:
     async def _is_workspace_note(
         self, ref: QualifiedWorkspaceRef, note_id: str
     ) -> bool:
-        memberships = await asyncio.to_thread(
+        memberships = await call_local(
             self._service.get_item_memberships, "note", note_id
         )
         return any(
@@ -1339,7 +1342,7 @@ class LocalResearchWorkspaceAdapter:
         )
 
     async def _membership_for_source(self, ref, source_id):
-        membership = await asyncio.to_thread(
+        membership = await call_local(
             self._service.get_workspace_source_membership,
             ref.workspace_id,
             self._membership_id(source_id),
@@ -1409,7 +1412,7 @@ class LocalResearchWorkspaceAdapter:
     async def _next_workspace_id(self) -> str:
         if self._id_factory is not None:
             return self._id_factory()
-        workspace_id, _ = await asyncio.to_thread(
+        workspace_id, _ = await call_local(
             next_local_workspace_identity, self._service
         )
         return workspace_id

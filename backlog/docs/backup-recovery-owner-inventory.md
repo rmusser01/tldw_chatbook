@@ -573,16 +573,21 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Notes/file_notes_git_service.py | _PrivatePushProofDirectory.create_file | open | 1 | generic_boundary | external-git-source-or-disposable-private-proof |
 | tldw_chatbook/Notes/file_notes_git_service.py | _PrivatePushProofDirectory.create_file | write | 1 | generic_boundary | external-git-source-or-disposable-private-proof |
 | tldw_chatbook/Notes/file_notes_replica.py | FileNotesReplica._get_connection | connect_private_sqlite | 1 | qualified | notes.file_notes |
+| tldw_chatbook/Notes/file_notes_replica.py | FileNotesReplica.upsert_file_stream | write | 1 | qualified | notes.file_notes |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.create_file | open | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.create_file | write | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.export_exact_file | open | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.export_exact_file | write | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | FileNotesService.restore_file | open | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | FileNotesService.restore_file | write | 1 | external_input | external-notes-workspace-or-export |
+| tldw_chatbook/Notes/file_notes_service.py | FileNotesService._restore_bytes | TemporaryDirectory | 1 | disposable | File Notes restore staging: .tldw-restore-*/content.tmp under the selected destination parent |
+| tldw_chatbook/Notes/file_notes_service.py | FileNotesService._restore_bytes | open | 1 | disposable | File Notes restore staging: .tldw-restore-*/content.tmp under the selected destination parent |
+| tldw_chatbook/Notes/file_notes_service.py | FileNotesService._restore_bytes | write | 1 | disposable | File Notes restore staging: .tldw-restore-*/content.tmp under the selected destination parent |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.save_copy | open | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.save_copy | write | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.save_file | write | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | _read_regular_file | open | 1 | external_input | external-notes-workspace-or-export |
+| tldw_chatbook/Notes/file_notes_service.py | _open_regular_file | open | 1 | external_input | external-notes-workspace-or-export |
+| tldw_chatbook/Notes/file_notes_service.py | _publish_restored_note | open | 1 | external_input | external-notes-workspace-or-export |
+| tldw_chatbook/Notes/file_notes_service.py | _publish_restored_note | os.link | 1 | external_input | external-notes-workspace-or-export |
+| tldw_chatbook/Notes/file_notes_service.py | _publish_restored_note | os.rename | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/git_process_containment.py | _WindowsAsyncChildProcess.communicate.write_input | write | 1 | process_artifact | process-transport |
 | tldw_chatbook/Notes/note_import_discovery.py | _inspect_selected_path | open | 2 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/note_import_discovery.py | _open_verified_directory | open | 2 | external_input | external-notes-workspace-or-export |
@@ -1031,7 +1036,6 @@ The control owner now exclusively creates bounded version-1 before/after write i
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.create_file | os.unlink | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.move_file | os.unlink | 2 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.delete_file | os.unlink | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | FileNotesService.restore_file | os.unlink | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/sync_paths.py | PinnedSyncRoot._create_temporary | os.unlink | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/sync_paths.py | PinnedSyncRoot.replace_bytes | os.unlink | 2 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/TTS/audio_cpp_guided_launch.py | AudioCppGeneratedLaunchArtifact.cleanup | os.unlink | 1 | unsupported | tts |
@@ -3473,9 +3477,6 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.export_revision_file | os.unlink | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.export_revision_file | write | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.move_file | os.link | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | FileNotesService.restore_revision | open | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | FileNotesService.restore_revision | os.unlink | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | FileNotesService.restore_revision | write | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/sync_paths.py | PinnedSyncRoot._create_temporary.discard | os.unlink | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/sync_paths.py | PinnedSyncRoot.cleanup_private_file | os.unlink | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Chunking/engine/templates.py | TemplateManager.__init__ | mkdir | 1 | unsupported | files |

@@ -3376,12 +3376,12 @@ class TldwCli(
         # `_post_mount_setup` (TASK-22504: its `console_voice_input`
         # import must stay off the first-paint leg).
 
-        # Restore persisted Library ingest job history (self.library_ingest_jobs
-        # already exists -- constructed store-less in __init__). Never raises:
-        # a corrupt/unreadable store falls back to starting empty.
+        # Restore job history into the registry built in __init__. If the store
+        # is unreadable, start with an empty registry.
         self._restore_ingest_jobs_and_schedule_research_sources()
         self.run_worker(
-            self._reconcile_research_quick_notes_startup(),
+            self._run_research_startup(self._reconcile_research_quick_notes_startup),
+            name="_reconcile_research_quick_notes_startup",
             group="research-quick-notes-startup-reconciliation",
             exclusive=True,
             exit_on_error=False,

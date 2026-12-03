@@ -687,6 +687,8 @@ class LifecycleMixin:
     async def _shutdown_app_owned_lifecycles(self) -> None:
         """Drain durable app-owned work before Textual closes screen state."""
         from .Workspaces.project_index.runtime import close_project_index_service
+        from .Backup_Recovery import runtime_producer_lifetime
+        research_cancellation = await runtime_producer_lifetime.drain_research_startup(self)
         await close_project_index_service(self)
         actor_recovery_cancellation = await self._shutdown_actor_pack_recovery()
         await self._shutdown_workflow_session()
@@ -705,7 +707,8 @@ class LifecycleMixin:
         recovery_cancellation = await TldwCli._shutdown_recovery_service(self)
         monitor_cancellation = await TldwCli._stop_backup_maintenance_monitor(self)
         recovery_cancellation = (
-            actor_recovery_cancellation or recovery_cancellation or monitor_cancellation
+            actor_recovery_cancellation or recovery_cancellation
+            or monitor_cancellation or research_cancellation
         )
         workflow_error = None
         workflow_authoring = getattr(self, "_workflow_authoring", None)

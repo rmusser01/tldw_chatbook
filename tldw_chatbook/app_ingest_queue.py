@@ -717,6 +717,11 @@ class LibraryIngestQueueMixin:
         self._research_source_startup_pending = True
         self._restore_ingest_jobs()
 
+    def _run_research_startup(self, work):
+        from .Backup_Recovery.runtime_producer_lifetime import run_research_startup
+
+        return run_research_startup(self, work)
+
     def _schedule_research_source_startup(self) -> None:
         """Queue the startup source-operation work, once. UI thread only.
 
@@ -726,35 +731,44 @@ class LibraryIngestQueueMixin:
         if not self._research_source_startup_pending:
             return
         self._research_source_startup_pending = False
+        if getattr(self, "_exit", False) or getattr(self, "_shutting_down", False):
+            return
         ingest_store = getattr(self, "_library_ingest_jobs_store", None)
         operation_store = getattr(self, "research_source_operation_store", None)
         if ingest_store is not None and operation_store is not None:
             self.run_worker(
-                self._reconcile_research_source_held_jobs(),
+                self._run_research_startup(self._reconcile_research_source_held_jobs),
+                name="_reconcile_research_source_held_jobs",
                 group="research_source_held_startup",
             )
         scheduler = getattr(self, "research_source_association_scheduler", None)
         if scheduler is not None:
             self.run_worker(
-                scheduler.resume_startup(),
+                self._run_research_startup(scheduler.resume_startup),
+                name="resume_startup",
                 group="research_source_association_startup",
             )
         staging_store = getattr(self, "research_paste_staging_store", None)
         if staging_store is not None and operation_store is not None:
             self.run_worker(
-                self._sweep_research_paste_staging(),
+                self._run_research_startup(self._sweep_research_paste_staging),
+                name="_sweep_research_paste_staging",
                 group="research_paste_staging_startup",
             )
 
     async def _sweep_research_paste_staging(self) -> None:
         """Run one bounded fail-safe startup sweep away from the UI loop."""
 
+        from .Backup_Recovery.runtime_producer_lifetime import (
+            call_research_local as call_local,
+        )
+
         staging_store = getattr(self, "research_paste_staging_store", None)
         operation_store = getattr(self, "research_source_operation_store", None)
         if staging_store is None or operation_store is None:
             return
         try:
-            await asyncio.to_thread(
+            await call_local(
                 staging_store.sweep,
                 operation_store,
                 job_registry=self.library_ingest_jobs,
@@ -767,6 +781,10 @@ class LibraryIngestQueueMixin:
 
     async def _reconcile_research_source_held_jobs(self, *, limit: int = 50) -> None:
         """Boundedly reconcile held Research jobs on the ingest store’s UI thread."""
+
+        from .Backup_Recovery.runtime_producer_lifetime import (
+            call_research_local as call_local,
+        )
 
         ingest_store = getattr(self, "_library_ingest_jobs_store", None)
         operation_store = getattr(self, "research_source_operation_store", None)
@@ -791,7 +809,7 @@ class LibraryIngestQueueMixin:
             ):
                 continue
             try:
-                operation = await asyncio.to_thread(operation_store.get, operation_id)
+                operation = await call_local(operation_store.get, operation_id)
             except Exception:
                 logger.opt(exception=True).warning(
                     "Research source held-job receipt read failed "
@@ -811,7 +829,7 @@ class LibraryIngestQueueMixin:
                 and not operation.ingest_job_id
             ):
                 try:
-                    operation = await asyncio.to_thread(
+                    operation = await call_local(
                         operation_store.advance_stage,
                         operation_id,
                         stage=SourceOperationStage.CATALOG,
@@ -821,7 +839,7 @@ class LibraryIngestQueueMixin:
                     )
                 except Exception:
                     try:
-                        operation = await asyncio.to_thread(
+                        operation = await call_local(
                             operation_store.get, operation_id
                         )
                     except Exception:
@@ -895,7 +913,7 @@ class LibraryIngestQueueMixin:
             staging_store = getattr(self, "research_paste_staging_store", None)
             if staging_store is not None:
                 try:
-                    await asyncio.to_thread(staging_store.delete, operation_id)
+                    await call_local(staging_store.delete, operation_id)
                 except Exception:
                     logger.opt(exception=True).warning(
                         "Research source terminal held-job staging cleanup failed "
