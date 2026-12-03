@@ -599,17 +599,21 @@ class TestSemanticLegAllowlists:
 
 
 class TestSemanticLegSingleEmbed:
-    """task-34390: a scoped semantic search embeds the query ONCE for the
-    whole per-source-type fan-out and passes the vector through the
-    service's ``query_embedding`` seam, instead of re-embedding the
-    identical query text once per allowlist."""
+    """task-34390's goal -- embed the query ONCE per scoped search, not once
+    per source-type allowlist -- is met inside the engine since review-B B2
+    (a932118913): the leg sends ONE ``search()`` carrying the whole union
+    allowlist, and ``RAGService._semantic_search_scoped`` embeds the query
+    once for all its per-entry store queries (counted on the real engine by
+    ``Tests/RAG_Search/test_scoped_search_single_embed.py``). So the leg
+    itself never embeds and never forwards a vector. TASK-41054: the first
+    and third tests here were added (859c76f104) expecting the per-allowlist
+    fan-out B2 had already removed, and were red from that commit."""
 
     @pytest.mark.asyncio
     async def test_scoped_semantic_embeds_query_once_across_allowlists(self):
         spy = _EmbeddingSpyRagService(
             results_by_call=[
-                [_RagResult("m1", score=0.4)],
-                [_RagResult("n1", score=0.9)],
+                [_RagResult("n1", score=0.9), _RagResult("m1", score=0.4)],
             ]
         )
         app = _App(rag_service=spy)
@@ -619,15 +623,15 @@ class TestSemanticLegSingleEmbed:
             app, "query", {"media": True}, limit=10, scope=eff
         )
 
-        # Exactly ONE query embedding for TWO store queries.
-        assert len(spy.embeddings.calls) == 1
-        assert spy.embeddings.calls[0] == ["query"]
-        # Both store queries received that same precomputed vector...
-        assert len(spy.search_calls) == 2
-        passed_vector = spy.search_calls[0]["query_embedding"]
-        assert passed_vector == [1.0, 2.0]
-        assert spy.search_calls[1]["query_embedding"] is passed_vector
-        # ...and the merge-by-score behavior is unchanged.
+        # ONE store search carries both allowlists, so the service embeds
+        # the query once; the leg neither embeds nor forwards a vector.
+        assert len(spy.search_calls) == 1
+        assert spy.search_calls[0]["metadata_allowlist"] == [
+            {"source_type": {SOURCE_TYPE_MEDIA}, "source_id": {"m1"}},
+            {"source_type": {SOURCE_TYPE_NOTE}, "source_id": {"n1"}},
+        ]
+        assert spy.embeddings.calls == []
+        assert spy.search_calls[0]["query_embedding"] is _QUERY_EMBEDDING_UNPASSED
         assert [r.id for r in results] == ["n1", "m1"]
 
     @pytest.mark.asyncio
@@ -646,13 +650,13 @@ class TestSemanticLegSingleEmbed:
     @pytest.mark.asyncio
     async def test_service_without_embeddings_wrapper_keeps_old_contract(self):
         """A service advertising no embeddings wrapper (this file's plain
-        ``_SpyRagService`` -- its ``search`` does not even accept the kwarg)
-        must keep the old embed-per-call contract: no ``query_embedding``
-        kwarg is sent, so nothing TypeErrors."""
+        ``_SpyRagService`` -- its ``search`` does not even accept the
+        ``query_embedding`` kwarg) still gets one union search with no
+        ``query_embedding`` kwarg, so nothing TypeErrors and its results
+        come back."""
         spy = _SpyRagService(
             results_by_call=[
-                [_RagResult("m1", score=0.4)],
-                [_RagResult("n1", score=0.9)],
+                [_RagResult("n1", score=0.9), _RagResult("m1", score=0.4)],
             ]
         )
         app = _App(rag_service=spy)
@@ -663,7 +667,7 @@ class TestSemanticLegSingleEmbed:
         )
 
         assert [r.id for r in results] == ["n1", "m1"]
-        assert len(spy.search_calls) == 2
+        assert len(spy.search_calls) == 1
 
 
 # === Custom-pipeline inheritance (self-enforcement proof) ===
