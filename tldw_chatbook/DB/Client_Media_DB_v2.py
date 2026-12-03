@@ -7098,27 +7098,6 @@ class MediaDatabase:
         predicate, params = self._active_media_export_filter(media_type)
         cursor = self.execute_query(f"SELECT COUNT(*) FROM Media WHERE {predicate}", params)
         return int(cursor.fetchone()[0])
-
-    def research_source_metadata(self, media_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
-        """Read metadata and actual FTS index admission for one Research page."""
-        if len(media_ids) > 100:
-            raise ValueError("Research source pages contain at most 100 items")
-        if not media_ids:
-            return {}
-        # An unqualified external-content FTS read can return the Media row
-        # even when the index has no entry. FTS5's docsize table records the
-        # token counts for this schema's two indexed columns (title, content).
-        rows = self.execute_query(
-            """SELECT m.id, m.title, m.type, m.last_modified, m.version, m.is_trash,
-                      m.chunking_status, m.vector_processing,
-                      length(CAST(m.content AS BLOB)) > 0 AS has_transcript,
-                      ds.id IS NOT NULL AND ds.sz != X'0000' AS fts_ready
-               FROM Media m LEFT JOIN media_fts_docsize ds ON ds.id = m.id
-               WHERE m.deleted = 0 AND m.id IN (SELECT value FROM json_each(?))""",
-            (json.dumps(list(media_ids)),),
-        )
-        return {str(row["id"]): dict(row) for row in rows}
-
     def get_all_active_media_ids(self, media_type: Optional[str] = None) -> List[int]:
         """
         Fetches every active media item id (no page cap), optionally filtered by type.
@@ -8035,6 +8014,26 @@ class MediaDatabase:
     # ============================= End of Embedding-related Functions ===================================================
 
     # ============================= Chat UI Functions for Search ===================================================
+    def research_source_metadata(self, media_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Read metadata and actual FTS index admission for one Research page."""
+        if len(media_ids) > 100:
+            raise ValueError("Research source pages contain at most 100 items")
+        if not media_ids:
+            return {}
+        # An unqualified external-content FTS read can return the Media row
+        # even when the index has no entry. FTS5's docsize table records the
+        # token counts for this schema's two indexed columns (title, content).
+        rows = self.execute_query(
+            """SELECT m.id, m.title, m.type, m.last_modified, m.version, m.is_trash,
+                      m.chunking_status, m.vector_processing,
+                      length(CAST(m.content AS BLOB)) > 0 AS has_transcript,
+                      ds.id IS NOT NULL AND ds.sz != X'0000' AS fts_ready
+               FROM Media m LEFT JOIN media_fts_docsize ds ON ds.id = m.id
+               WHERE m.deleted = 0 AND m.id IN (SELECT value FROM json_each(?))""",
+            (json.dumps(list(media_ids)),),
+        )
+        return {str(row["id"]): dict(row) for row in rows}
+
     def fetch_content_prefixes_for_media_batch(
         self, media_ids: List[int], prefix_chars: int = 500
     ) -> Dict[int, str]:
