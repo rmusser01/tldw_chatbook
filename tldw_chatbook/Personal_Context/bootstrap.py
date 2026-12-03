@@ -47,10 +47,11 @@ def bootstrap_personal_context_service(
             recovery_integrity_key=recovery_integrity_key,
             expected_recovery_profile_id=expected_recovery_profile_id,
         )
-        if not repository.is_destroyed():
-            compatibility = repository.read_compatibility()
-            if compatibility is not None and compatibility.state != "legacy_v1":
-                raise ProfileCompatibilityError()
+        with repository.operation():
+            if not repository.is_destroyed():
+                compatibility = repository.read_compatibility()
+                if compatibility is not None and compatibility.state != "legacy_v1":
+                    raise ProfileCompatibilityError()
     except ProfileCompatibilityError:
         return PersonalContextService.locked(
             ProfileCompatibilityError.reason_code,
