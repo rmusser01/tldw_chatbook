@@ -21,14 +21,16 @@ A provider without a key is skipped and says so. Keys are never printed.
 
 * OpenRouter: no key. TASK-34100.2.2 AC#2: OpenRouter's public model list
   (``GET https://openrouter.ai/api/v1/models``) needs none, so this script
-  makes one keyless GET of it and checks ``[api_settings.openrouter] model``,
-  every ``[providers] OpenRouter`` id and the image-generation default
-  ``[image_generation.openrouter] default_model`` against it by exact match,
-  including case. It never sends a key or an ``Authorization`` header, even
-  when ``OPENROUTER_API_KEY`` is set. An id the list lacks is ``missing`` and
-  fails the run; one listed only in other casing is ``missing`` too, and the
-  listed form is named. On 2026-12-03, 9 of the 14 shipped ids and the
-  shipped default's casing were missing.
+  makes one keyless GET of it and checks ``[api_settings.openrouter] model``
+  and every ``[providers] OpenRouter`` id against it by exact match,
+  including case. The plain list leaves out image-only models, so the
+  image-generation default ``[image_generation.openrouter] default_model``
+  is checked the same way against a second keyless GET,
+  ``?output_modalities=all``. It never sends a key or an ``Authorization``
+  header, even when ``OPENROUTER_API_KEY`` is set. An id the list lacks is
+  ``missing`` and fails the run; one listed only in other casing is
+  ``missing`` too, and the listed form is named. On 2026-12-03, 9 of the 14
+  shipped ids and the shipped default's casing were missing.
 
 Outcomes per id: ``ok`` (answered), ``retired`` (404: the provider no longer
 serves it -- this fails the run), ``quota`` (429: the id exists, this key may
@@ -101,12 +103,22 @@ _PROVIDERS = {
 _LISTED_PROVIDERS = {
     "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1/models"),
 }
-#: Further shipped ids a public-list provider is held to, as template key
-#: paths. Review round r2 (N1): every OpenRouter image generation that names
-#: no model sends ``[image_generation.openrouter] default_model``, and that
-#: field went stale once already (task-620: ``openai/gpt-image-1`` 404'd).
+#: Further shipped ids a public-list provider is held to: (label, template
+#: key path, the list it is checked against). Review round r2 (N1): every
+#: OpenRouter image generation that names no model sends
+#: ``[image_generation.openrouter] default_model``, and that field went stale
+#: once already (task-620: ``openai/gpt-image-1`` 404'd). Code review item 1:
+#: the plain list leaves out image-only models (on 2026-12-03, 58 ids were
+#: listed only with ``?output_modalities=image`` or ``=all``, which listed
+#: 739), so the image default is checked against the ``=all`` list.
 _LISTED_EXTRA_IDS = {
-    "openrouter": (("image_generation", "openrouter", "default_model"),),
+    "openrouter": (
+        (
+            "image-generation default",
+            ("image_generation", "openrouter", "default_model"),
+            "https://openrouter.ai/api/v1/models?output_modalities=all",
+        ),
+    ),
 }
 _ALL_PROVIDERS = (*_PROVIDERS, *_LISTED_PROVIDERS)
 
@@ -130,19 +142,28 @@ def shipped_template() -> dict:
 
 
 def shipped_ids(template: dict, section: str) -> list[str]:
-    """The provider's default model first, then its curated catalog ids, then
-    any further shipped id the template names for it (``_LISTED_EXTRA_IDS``)."""
+    """The provider's default model first, then its curated catalog ids."""
     list_key = (_PROVIDERS.get(section) or _LISTED_PROVIDERS[section])[0]
     default = template.get("api_settings", {}).get(section, {}).get("model")
     ids = [default] if isinstance(default, str) and default else []
     ids += [str(model) for model in template.get("providers", {}).get(list_key, [])]
-    for path in _LISTED_EXTRA_IDS.get(section, ()):
+    return list(dict.fromkeys(model for model in ids if model.strip()))
+
+
+def shipped_extra_ids(template: dict, section: str) -> list[tuple[str, str, str]]:
+    """Further shipped ids the template names for a public-list provider.
+
+    Returns ``(label, id, list URL)`` for each ``_LISTED_EXTRA_IDS`` path the
+    template sets: the id is checked against that list, not the plain one.
+    """
+    extras = []
+    for label, path, url in _LISTED_EXTRA_IDS.get(section, ()):
         value: object = template
         for key in path:
             value = value.get(key) if isinstance(value, dict) else None
-        if isinstance(value, str):
-            ids.append(value)
-    return list(dict.fromkeys(model for model in ids if model.strip()))
+        if isinstance(value, str) and value.strip():
+            extras.append((label, value, url))
+    return extras
 
 
 def _request(section: str, model: str, key: str) -> urllib.request.Request:
@@ -291,20 +312,37 @@ def _check_listed_provider(
 ) -> None:
     """Check one public-list provider's shipped ids; record what is wrong."""
     _list_key, url = _LISTED_PROVIDERS[section]
-    ids = shipped_ids(template, section)
+    _check_against_list(
+        section, section, shipped_ids(template, section), url, missing, unchecked
+    )
+    for label, model, extra_url in shipped_extra_ids(template, section):
+        _check_against_list(
+            section, f"{section} {label}", [model], extra_url, missing, unchecked
+        )
+
+
+def _check_against_list(
+    section: str,
+    name: str,
+    ids: list[str],
+    url: str,
+    missing: list[str],
+    unchecked: list[str],
+) -> None:
+    """Check ``ids`` against one public list, named ``name`` in the output."""
     for _attempt in range(DEFAULT_ATTEMPTS):
         listed = fetch_listed_ids(url)
         if not isinstance(listed, Outcome):
             break
     if isinstance(listed, Outcome):
         print(
-            f"{section}: no usable public model list on all "
+            f"{name}: no usable public model list on all "
             f"{DEFAULT_ATTEMPTS} tries ({listed.verdict} {listed.detail}".rstrip()
             + f"); {len(ids)} shipped ids unchecked"
         )
-        unchecked.append(f"{section} ({listed.verdict})")
+        unchecked.append(f"{name} ({listed.verdict})")
         return
-    print(f"{section}: {len(ids)} shipped ids against {len(listed)} listed (no key sent)")
+    print(f"{name}: {len(ids)} shipped ids against {len(listed)} listed (no key sent)")
     for outcome in check_listed(ids, listed):
         print(f"  {outcome.verdict:<11} {outcome.model}  {outcome.detail}".rstrip())
         if outcome.verdict == "missing":

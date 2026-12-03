@@ -335,15 +335,23 @@ def test_the_template_parse_lists_the_openrouter_image_generation_default(smoke)
     """Review round r2 (N1): ``[image_generation.openrouter] default_model``
     is a shipped OpenRouter id too -- every image generation that names no
     model sends it -- and it has gone stale before (task-620:
-    ``openai/gpt-image-1`` 404'd). The smoke checks it against the same list."""
+    ``openai/gpt-image-1`` 404'd). The smoke checks it against the
+    ``?output_modalities=all`` list (code review item 1), not the plain one."""
     from tldw_chatbook.config import DEFAULT_CONFIG_FROM_TOML
 
-    ids = smoke.shipped_ids(smoke.shipped_template(), "openrouter")
+    extras = smoke.shipped_extra_ids(smoke.shipped_template(), "openrouter")
 
     image_default = DEFAULT_CONFIG_FROM_TOML["image_generation"]["openrouter"][
         "default_model"
     ]
-    assert image_default in ids
+    assert extras == [
+        (
+            "image-generation default",
+            image_default,
+            "https://openrouter.ai/api/v1/models?output_modalities=all",
+        )
+    ]
+    assert image_default not in smoke.shipped_ids(smoke.shipped_template(), "openrouter")
 
 
 @pytest.mark.parametrize(
@@ -389,6 +397,133 @@ def test_the_openrouter_image_generation_default_is_checked_against_the_list(
 
     assert smoke.main(["--providers", "openrouter"]) == status
     assert line in capsys.readouterr().out
+
+
+# Code review item 1: the plain ``GET /api/v1/models`` leaves out image-only
+# models (on 2026-12-03, 58 ids appeared only with ``?output_modalities=image``
+# or ``=all``, which listed 739). The image default is checked against the
+# ``=all`` listing, still with no key; the chat ids stay on the plain list.
+
+_OPENROUTER_PLAIN_URL = "https://openrouter.ai/api/v1/models"
+_OPENROUTER_ALL_URL = "https://openrouter.ai/api/v1/models?output_modalities=all"
+_CHAT_IDS = ["meta-llama/llama-3.1-8b-instruct", "openai/gpt-4.1", "mistralai/mistral-nemo"]
+
+
+def _serve_by_url(monkeypatch, smoke, answers: dict[str, list[object]]) -> list[object]:
+    """``urlopen`` answers by URL, each URL's answers in turn (the last repeats)."""
+    asked: list[object] = []
+
+    def urlopen(request, timeout):
+        asked.append(request)
+        queue = answers[request.full_url]
+        tries = sum(1 for seen in asked if seen.full_url == request.full_url)
+        answer = queue[min(tries, len(queue)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(smoke.urllib.request, "urlopen", urlopen)
+    return asked
+
+
+def _template_with_image_default(model: str) -> dict:
+    return {
+        **_OPENROUTER_TEMPLATE,
+        "image_generation": {"openrouter": {"default_model": model}},
+    }
+
+
+def test_an_image_only_image_default_is_checked_against_the_all_modalities_listing(
+    smoke, monkeypatch, capsys
+) -> None:
+    """An image-only model is absent from the plain list, so checking the
+    image default there would call a served id MISSING for the wrong reason.
+    No key is sent to either listing, even with ``OPENROUTER_API_KEY`` set."""
+    monkeypatch.setattr(
+        smoke, "shipped_template", lambda: _template_with_image_default("example/image-only")
+    )
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-smoke-secret")
+    asked = _serve_by_url(
+        monkeypatch,
+        smoke,
+        {
+            _OPENROUTER_PLAIN_URL: [_Listing(_CHAT_IDS)],
+            _OPENROUTER_ALL_URL: [_Listing([*_CHAT_IDS, "example/image-only"])],
+        },
+    )
+
+    status = smoke.main(["--providers", "openrouter"])
+
+    out = capsys.readouterr().out
+    assert status == 0
+    assert "  ok          example/image-only" in out
+    assert "MISSING" not in out
+    assert sorted(request.full_url for request in asked) == sorted(
+        [_OPENROUTER_PLAIN_URL, _OPENROUTER_ALL_URL]
+    )
+    for request in asked:
+        headers = {name.lower(): value for name, value in request.header_items()}
+        assert "authorization" not in headers
+        assert not any("sk-or-test-smoke-secret" in value for value in headers.values())
+    assert "sk-or-test-smoke-secret" not in out
+
+
+def test_a_catalog_id_listed_only_with_all_modalities_is_still_missing(
+    smoke, monkeypatch, capsys
+) -> None:
+    """The chat catalog stays on the plain list: an id served only as an
+    image (or other non-text) model is no chat model to ship."""
+    monkeypatch.setattr(
+        smoke,
+        "shipped_template",
+        lambda: _template_with_image_default("google/gemini-2.5-flash-image"),
+    )
+    _serve_by_url(
+        monkeypatch,
+        smoke,
+        {
+            _OPENROUTER_PLAIN_URL: [_Listing(_CHAT_IDS[:2])],
+            _OPENROUTER_ALL_URL: [
+                _Listing([*_CHAT_IDS, "google/gemini-2.5-flash-image"])
+            ],
+        },
+    )
+
+    assert smoke.main(["--providers", "openrouter"]) == 1
+    assert "MISSING shipped ids: openrouter/mistralai/mistral-nemo" in capsys.readouterr().out
+
+
+def test_an_unusable_all_modalities_listing_fails_the_run_and_names_no_missing_id(
+    smoke, monkeypatch, capsys
+) -> None:
+    """The ``=all`` listing is held to the same rule as the plain one: tried
+    ``DEFAULT_ATTEMPTS`` times, then the run fails and names it, and the
+    image default is never reported as missing."""
+    monkeypatch.setattr(
+        smoke,
+        "shipped_template",
+        lambda: _template_with_image_default("google/gemini-2.5-flash-image"),
+    )
+    asked = _serve_by_url(
+        monkeypatch,
+        smoke,
+        {
+            _OPENROUTER_PLAIN_URL: [_Listing(_CHAT_IDS)],
+            _OPENROUTER_ALL_URL: [_http_error(503, "overloaded")],
+        },
+    )
+
+    status = smoke.main(["--providers", "openrouter"])
+
+    out = capsys.readouterr().out
+    assert status == 1
+    assert [request.full_url for request in asked].count(_OPENROUTER_ALL_URL) == 3
+    assert "MISSING" not in out
+    assert (
+        "No usable public model list on all 3 tries (shipped default unchecked): "
+        "openrouter image-generation default (unavailable)"
+    ) in out
+    assert "No checked id is retired or missing." not in out
 
 
 def test_openrouter_ids_all_listed_pass(smoke, monkeypatch, capsys) -> None:
