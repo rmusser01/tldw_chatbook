@@ -188,6 +188,35 @@ async def test_quiz_picker_requests_the_selected_page(monkeypatch, size, workspa
         await client.close()
 
 
+async def test_quiz_picker_rewinds_when_server_ignores_scope_filters(monkeypatch):
+    client = TLDWAPIClient("http://127.0.0.1:9")
+    rows = [
+        {"id": 1, "name": "WS A", "workspace_id": "w"},
+        {"id": 2, "name": "WS B", "workspace_id": "w"},
+        {"id": 3, "name": "Global 0", "workspace_id": None},
+        {"id": 4, "name": "Global 1", "workspace_id": None},
+    ]
+
+    async def request(method, path, *, params):
+        assert (method, path) == ("GET", "/api/v1/quizzes")
+        # Older server ignores workspace_id / include_workspace_items and slices mixed rows.
+        items = rows[params["offset"] : params["offset"] + params["limit"]]
+        return {"items": items, "count": len(rows)}
+
+    monkeypatch.setattr(client, "_request", request)
+    scope = QuizScopeService(server_service=ServerQuizService(client))
+    try:
+        result = await scope.list_quizzes(
+            mode="server",
+            scope_type="global",
+            limit=2,
+            offset=1,
+        )
+        assert [row["backing_id"] for row in result] == ["4"]
+    finally:
+        await client.close()
+
+
 @pytest.mark.parametrize("size", [500, 1000, 5000])
 @pytest.mark.parametrize(("scope_type", "ws"), [("global", None), ("workspace", "w")])
 async def test_deck_picker_reads_one_scoped_page_from_typed_client(
