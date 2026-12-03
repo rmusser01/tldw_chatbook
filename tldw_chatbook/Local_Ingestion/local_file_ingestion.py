@@ -1687,34 +1687,29 @@ def parse_local_file_for_ingest(
                 "processing",
                 "Processing HTML file",
             )
-            # For HTML files, we'll extract text content
-            from bs4 import BeautifulSoup
-
             # (task-3301) Decoded per the form's Encoding selection -- the
             # old strict-utf-8 open failed the whole job on latin-1 bytes.
             html_content, decode_warnings = _decode_ingest_text(
                 read_ingest_file_bytes(file_path), encoding
             )
+            # TASK-34000.33 (L-21): the page's article text -- no site
+            # navigation, page header/footer or sidebar, the heading once,
+            # each table row on one line -- through the extraction a URL
+            # import uses, so the same page reads the same either way and
+            # search evidence carries no chrome.
+            from .html_article_text import extract_html_article
 
-            # Parse HTML and extract text
-            soup = BeautifulSoup(html_content, "html.parser")
-
-            # Extract title if present
-            title_tag = soup.find("title")
-            if title_tag and not title:
-                title = title_tag.text.strip()
-
-            # Extract text content
-            content = soup.get_text(separator="\n", strip=True)
+            article = extract_html_article(html_content)
 
             result = {
-                "content": content,
+                "content": article.content,
                 "title": title or file_path.stem,
                 "author": author or "Unknown",
                 "keywords": keywords,
                 "chunks": [],  # produced by the shared text-type tail below
                 "analysis": "",
                 "warnings": decode_warnings,
+                "metadata": {"html_extractor": article.extractor},
             }
 
         elif file_type == "article":
