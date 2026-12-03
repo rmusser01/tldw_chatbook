@@ -11,6 +11,7 @@ import sys
 import time
 from pathlib import Path
 
+import psutil
 import pytest
 
 from Tests.Backup_Recovery.native_package import (
@@ -366,11 +367,31 @@ stop_capture_review()
 _WINDOWS_CONSOLE = r"""
 import ctypes
 import json
+import os
 import runpy
 import sys
+import threading
 import traceback
 from pathlib import Path
 
+import psutil
+
+
+def end_with_owner(pid, created):
+    # TASK-43103: Windows does not end a child with its parent, and a killed
+    # pytest runs no finally; this console child ends at once when it does.
+    try:
+        owner = psutil.Process(pid)
+        if owner.create_time() == created:
+            owner.wait()
+    except psutil.Error:
+        pass
+    os._exit(1)
+
+
+threading.Thread(
+    target=end_with_owner, args=(int(sys.argv[3]), float(sys.argv[4])), daemon=True
+).start()
 receipt = Path(sys.argv[2])
 state = {"status": "starting", "handles": {}}
 def record():
@@ -430,8 +451,16 @@ def _run_windows_console(
             output.write(contents)
     # CREATE_NEW_CONSOLE supplies new standard handles; redirecting any of them
     # would prevent the production WindowsDriver from using its real console.
+    owner = psutil.Process()
     process = subprocess.Popen(  # nosec B603
-        [sys.executable, str(wrapper), str(child_script), str(receipt)],
+        [
+            sys.executable,
+            str(wrapper),
+            str(child_script),
+            str(receipt),
+            str(owner.pid),
+            repr(owner.create_time()),
+        ],
         cwd=tmp_path,
         env=environment,
         close_fds=True,

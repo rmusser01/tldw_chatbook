@@ -6,6 +6,7 @@ import logging
 import os
 import signal
 import socket
+import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import replace
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import psutil
 import pytest
 from loguru import logger
 
@@ -2861,3 +2863,59 @@ async def test_repeated_real_spawn_stop_has_one_reaper_and_no_retained_generatio
     finally:
         await supervisor.close()
         await supervisor.wait_closed()
+
+
+_FAKE_SERVER_OWNER = r"""
+import json, socket, subprocess, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+from Tests.TTS.fixtures.fake_audiocpp_server import write_executable_wrapper
+base = Path(sys.argv[1])
+with socket.socket() as probe:
+    probe.bind(('127.0.0.1', 0))
+    port = probe.getsockname()[1]
+(base / 'server.json').write_text(json.dumps({'host': '127.0.0.1', 'port': port}))
+wrapper = write_executable_wrapper(base / 'fake_audiocpp_server')
+server = subprocess.Popen(
+    [str(wrapper), '--config', str(base / 'server.json')], stdin=subprocess.DEVNULL
+)
+for _ in range(500):
+    try:
+        socket.create_connection(('127.0.0.1', port), .1).close()
+        break
+    except OSError:
+        time.sleep(.01)
+print(server.pid, flush=True)
+sys.stdin.read()
+"""
+
+
+def test_fake_server_ends_when_the_process_that_started_it_is_killed(
+    tmp_path: Path,
+) -> None:
+    """TASK-43103: nothing stops the server once a killed pytest is gone."""
+    _require_real_child_support()
+    owner = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            _FAKE_SERVER_OWNER,
+            str(tmp_path),
+            str(Path(__file__).resolve().parents[2]),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        server = psutil.Process(int(owner.stdout.readline()))
+    finally:
+        owner.kill()
+        owner.wait(10)
+        owner.stdin.close()
+        owner.stdout.close()
+    try:
+        server.wait(5)
+    except psutil.TimeoutExpired:
+        server.kill()  # psutil refuses a PID that now names another process.
+        pytest.fail("the fake server outlived the process that started it")

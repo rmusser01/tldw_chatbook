@@ -15,13 +15,18 @@ from urllib.parse import urlsplit
 
 
 def write_executable_wrapper(path: Path) -> Path:
-    """Write a direct-exec Python wrapper that preserves the exact child argv."""
+    """Write a direct-exec Python wrapper that preserves the exact child argv.
+
+    The server it starts ends once its parent is no longer the process that
+    wrote the wrapper, so a killed pytest cannot leave it serving (TASK-43103).
+    """
     fixture_path = Path(__file__).resolve()
     source = (
         f"#!{sys.executable}\n"
         "from pathlib import Path\n"
         f"fixture = Path({str(fixture_path)!r})\n"
-        "namespace = {'__name__': '__main__', '__file__': str(fixture)}\n"
+        "namespace = {'__name__': '__main__', '__file__': str(fixture), "
+        f"'_OWNER_PID': {os.getpid()}}}\n"
         "exec(compile(fixture.read_bytes(), str(fixture), 'exec'), namespace)\n"
     )
     path.write_text(source, encoding="utf-8")
@@ -245,8 +250,12 @@ def main() -> int:
     backend = config.get("backend", "cpu")
     server.backend = backend if isinstance(backend, str) else "cpu"  # type: ignore[attr-defined]
     server.exit_requested = False  # type: ignore[attr-defined]
+    # Set by write_executable_wrapper: the process that spawns this server.
+    owner = globals().get("_OWNER_PID")
     try:
         while not stopping and not server.exit_requested:  # type: ignore[attr-defined]
+            if owner is not None and os.getppid() != owner:
+                break  # The test that started it is gone (TASK-43103).
             server.handle_request()
     finally:
         server.server_close()

@@ -18,6 +18,7 @@ grandchild surviving, which is the entire defect.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import pathlib
 import subprocess
@@ -25,6 +26,7 @@ import sys
 import tempfile
 import time
 
+import psutil
 import pytest
 
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import (
@@ -90,13 +92,14 @@ def server_with_worker():
     marker = pathlib.Path(tempfile.mkdtemp()) / "worker.pid"
     process = _spawn_server_with_a_worker(marker)
     worker_pid = _wait_for_worker(marker)
+    # Identified while it runs; the handle refuses the PID once it names
+    # another process, and the tests have usually killed the worker by
+    # teardown (TASK-43103).
+    worker = psutil.Process(worker_pid)
+    assert str(marker) in " ".join(worker.cmdline()), worker.cmdline()
     yield process, worker_pid
-    for pid in (worker_pid,):
-        if _pid_alive(pid):
-            try:
-                os.kill(pid, 9)
-            except OSError:
-                pass
+    with contextlib.suppress(psutil.NoSuchProcess):
+        worker.kill()
     if process_is_running(process):
         process.kill()
 
