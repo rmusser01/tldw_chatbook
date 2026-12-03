@@ -187,6 +187,19 @@ def _request(section: str, model: str, key: str) -> urllib.request.Request:
     )
 
 
+def _error_body(error: urllib.error.HTTPError) -> bytes:
+    """An error answer's body, or ``b""`` if reading it fails.
+
+    Review round r2 (N2): the status has already arrived and decides the
+    verdict. A body that breaks off while it is read (``IncompleteRead``,
+    ``ConnectionResetError``) must not escape the ``HTTPError`` handler.
+    """
+    try:
+        return error.read()
+    except (OSError, http.client.HTTPException):
+        return b""
+
+
 def _provider_message(body: bytes) -> str:
     """The provider's own error message, bounded to one short line."""
     try:
@@ -206,7 +219,7 @@ def probe(section: str, model: str, key: str) -> Outcome:
         ):
             return Outcome(model, "ok")
     except urllib.error.HTTPError as error:
-        detail = _provider_message(error.read())
+        detail = _provider_message(_error_body(error))
         verdict = {404: "retired", 429: "quota", 401: "key", 403: "key"}.get(
             error.code, "unavailable" if error.code >= 500 else "rejected"
         )
@@ -231,7 +244,7 @@ def fetch_listed_ids(url: str) -> frozenset[str] | Outcome:
             body = response.read()
     except urllib.error.HTTPError as error:
         verdict = "unavailable" if error.code >= 500 else "rejected"
-        detail = _provider_message(error.read())
+        detail = _provider_message(_error_body(error))
         return Outcome(url, verdict, f"HTTP {error.code} {detail}".strip())
     except (OSError, http.client.HTTPException) as error:
         # URLError and TimeoutError are OSErrors; a cut-off body is an
