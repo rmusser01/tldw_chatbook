@@ -1326,12 +1326,15 @@ class LocalWorkspaceRegistryService:
         """
 
         safe_workspace_id = _normalize_required_text(workspace_id, "workspace_id")
-        target_workspace = self.get_workspace(safe_workspace_id)
-        if target_workspace is None or target_workspace.archived:
-            raise WorkspaceNotFound(safe_workspace_id)
         now = self._now_factory()
         try:
-            with self.db.transaction() as conn:
+            with self.db.transaction(immediate=True) as conn:
+                target = conn.execute(
+                    "SELECT archived FROM workspace_records WHERE workspace_id = ?",
+                    (safe_workspace_id,),
+                ).fetchone()
+                if target is None or target["archived"]:
+                    raise WorkspaceNotFound(safe_workspace_id)
                 conn.execute("UPDATE workspace_records SET active = 0")
                 conn.execute(
                     """
