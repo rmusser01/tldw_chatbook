@@ -19,6 +19,7 @@ from textual.timer import Timer
 from textual.widgets import Button, Checkbox, Input, Select, Static, TextArea
 from textual.worker import Worker, WorkerState
 
+from tldw_chatbook.Prompt_Management import prompt_artifact_codec
 from tldw_chatbook.Prompt_Management.prompt_artifact_codec import (
     decode_prompt_artifact,
     deserialize_definition,
@@ -121,37 +122,6 @@ class ConsolePromptsApplyOutcome:
     kind: Literal["applied", "persistence_failed", "stale"]
     user_message: str = ""
 
-
-def _definition_mapping(definition: BlockArtifactDefinition) -> dict[str, Any]:
-    return {
-        "kind": definition.kind,
-        "schema_version": definition.schema_version,
-        "lanes": [
-            {
-                "id": lane.id,
-                "blocks": [
-                    {
-                        "id": block.id,
-                        "title": block.title,
-                        "syntax": block.syntax,
-                        "content": block.content,
-                        **(
-                            {"xml_tag": block.xml_tag}
-                            if block.xml_tag is not None
-                            else {}
-                        ),
-                        **(
-                            {"mapping_hint": block.mapping_hint}
-                            if block.mapping_hint is not None
-                            else {}
-                        ),
-                    }
-                    for block in lane.blocks
-                ],
-            }
-            for lane in definition.lanes
-        ],
-    }
 
 
 async def _maybe_await(value: Any) -> Any:
@@ -2579,7 +2549,7 @@ class ConsolePromptsModal(
             "user_prompt": editor_state.compiled_user,
             "prompt_format": "structured",
             "prompt_schema_version": 2,
-            "prompt_definition": _definition_mapping(definition),
+            "prompt_definition": prompt_artifact_codec.block_wire_payload(definition),
             "artifact_type": artifact_type,
         }
         try:
