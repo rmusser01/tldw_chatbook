@@ -430,7 +430,10 @@ _BUDGETS: dict[str, int] = {
     # Retry response rotates its attempt at the press; its move to
     # dispatch_started, then its Library record, run as its request goes
     # out; the Retry CAS check knows both writes.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29031,
+    # 2026-12-03, TASK-33621.209 review round 1 (growth only): 28985 -> 28995
+    # (+10), exact measurement. The Retry lines are hand-formatted to the
+    # formatter's shape (review B-m2).
+    "tldw_chatbook/Chat/console_chat_controller.py": 29041,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -496,7 +499,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-01, TASK-33621.209 (owner decision 14; growth only): 22,280 ->
     # 22,290 (+10), exact. The Retry transition takes the press's accepted
     # rotation, also for a temporary chat's in-memory owner.
-    "tldw_chatbook/Chat/console_chat_store.py": 22290,
+    # 2026-12-03, TASK-33621.209 review round 1 (growth only): 22,290 ->
+    # 22,309 (+19), exact. A Retry response's start keeps its own press's
+    # attempt, and a temporary chat's owner takes the repository's rotation
+    # guards (review A-I1, A-m2).
+    "tldw_chatbook/Chat/console_chat_store.py": 22309,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
