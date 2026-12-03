@@ -55,6 +55,7 @@ def preparation_contribution(
     *,
     result_count: int = 0,
     bypass_reason: str | None = None,
+    search_kind: str | None = None,
 ) -> LibraryPreparationContribution:
     """Build the bounded record the send's durable acceptance writes.
 
@@ -64,6 +65,8 @@ def preparation_contribution(
         preparation: The send's READY preparation.
         result_count: Evidence references the send carries (evidence only).
         bypass_reason: Why a bypassed send's search paused, when known.
+        search_kind: ``"keyword"`` when the search fell back to keyword
+            search without the RAG extras (TASK-34100.35).
 
     Returns:
         The contribution, owned by the send's USER message.
@@ -76,6 +79,7 @@ def preparation_contribution(
             preparation.execution_context
         ),
         bypass_reason=bypass_reason,
+        search_kind=search_kind,
     )
     assert event is not None
     return LibraryPreparationContribution(event=event)
@@ -212,6 +216,7 @@ class RetryLibraryRecord:
         attempt_id: str,
         turn_context: ConsoleTurnExecutionContext,
         sent: int | None,
+        search_kind: str | None = None,
     ) -> RetryLibraryRecord | None:
         """Build the record a Retry's search leaves, if it leaves one.
 
@@ -223,6 +228,9 @@ class RetryLibraryRecord:
             turn_context: The Retry's frozen execution context.
             sent: Evidence references the Retry carries, or None when it did
                 not search.
+            search_kind: ``"keyword"`` when the Retry's search fell back to
+                keyword search without the RAG extras (TASK-34100.35), so the
+                replaced record keeps the mark.
 
         Returns:
             The record, or None when nothing is recorded (no search, or a
@@ -243,6 +251,7 @@ class RetryLibraryRecord:
             attempt_id=attempt_id,
             result_count=sent,
             source_types=controller._frozen_rag_source_types(turn_context),
+            search_kind=search_kind,
         )
         assert event is not None
         return cls(
@@ -367,7 +376,7 @@ async def prepare_library_for_turn(
         scope=controller._automatic_scope_for_authority(authority),
     )
     # TASK-33621.20: bounded, shown ("Searching Library…") and stoppable.
-    from .console_library_search import automatic_search_outcome
+    from .console_library_search import automatic_search_outcome, outcome_search_kind
 
     result, error_code = await automatic_search_outcome(
         controller, preparation.session_id, request
@@ -448,6 +457,8 @@ async def prepare_library_for_turn(
             "evidence_sent" if sent else "zero_matches",
             current,
             result_count=sent,
+            # TASK-34100.35: the turn says a keyword fallback ran.
+            search_kind=outcome_search_kind(result),
         )
         if ready is not None
         else None

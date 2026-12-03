@@ -33,6 +33,17 @@ _DISCLOSURE_OUTCOMES = frozenset({"zero_matches", "bypassed", "evidence_sent"})
 #: has for an unknown row.
 LIBRARY_PREPARATION_BYPASS_REASONS = ("timed_out", "stopped", "failed")
 _BYPASS_REASON_KEY = "bypass_reason"
+#: TASK-34100.35: which search a send ran, when it was not the profile's own.
+#: The one kind is "keyword": without the RAG extras the Console's automatic
+#: search falls back to keyword search. Same rule as ``bypass_reason``: the
+#: key is written only for a search that fell back (``evidence_sent`` or
+#: ``zero_matches``), so every other row keeps its exact v1 bytes, and an app
+#: from before the key reads a marked row as unknown and leaves the turn
+#: inert. ADR-079 forbids only query and source identity in this event.
+LIBRARY_PREPARATION_SEARCH_KINDS = ("keyword",)
+_SEARCH_KIND_KEY = "search_kind"
+_SEARCH_KIND_OUTCOMES = frozenset({"zero_matches", "evidence_sent"})
+_OPTIONAL_KEYS = frozenset({_BYPASS_REASON_KEY, _SEARCH_KIND_KEY})
 _NO_EVENT_OUTCOMES = frozenset(
     {
         "cancelled",
@@ -54,7 +65,9 @@ class LibraryPreparationEvent:
 
     ``result_count`` is the number of evidence references a send carried
     (``evidence_sent`` only, and then at least one); ``bypass_reason`` says
-    why a ``bypassed`` send skipped its search, when that is known.
+    why a ``bypassed`` send skipped its search, when that is known;
+    ``search_kind`` is ``"keyword"`` when the search fell back to keyword
+    search without the RAG extras.
     """
 
     version: Literal[1]
@@ -63,6 +76,7 @@ class LibraryPreparationEvent:
     result_count: int
     source_types: tuple[Literal["notes", "media", "conversations"], ...]
     bypass_reason: Literal["timed_out", "stopped", "failed"] | None = None
+    search_kind: Literal["keyword"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +88,7 @@ class LibraryPreparationView:
     result_count: int
     source_types: tuple[str, ...]
     bypass_reason: str | None = None
+    search_kind: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +143,7 @@ def library_preparation_event_for_outcome(
     result_count: int,
     source_types: tuple[str, ...],
     bypass_reason: str | None = None,
+    search_kind: str | None = None,
 ) -> LibraryPreparationEvent | None:
     """Create a disclosure event, or no event for cancelled/failure outcomes."""
     if outcome is None or outcome in _NO_EVENT_OUTCOMES:
@@ -146,6 +162,7 @@ def library_preparation_event_for_outcome(
             source_types,
         ),
         bypass_reason=cast(Literal["timed_out", "stopped", "failed"], bypass_reason),
+        search_kind=cast(Literal["keyword"], search_kind),
     )
     _validate_event(event)
     return event
@@ -163,6 +180,8 @@ def encode_library_preparation_event(event: LibraryPreparationEvent) -> str:
     }
     if event.bypass_reason is not None:
         payload[_BYPASS_REASON_KEY] = event.bypass_reason
+    if event.search_kind is not None:
+        payload[_SEARCH_KIND_KEY] = event.search_kind
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     if len(encoded.encode("utf-8")) > LIBRARY_PREPARATION_MAX_BYTES:
         raise LibraryPreparationValidationError(
@@ -174,8 +193,9 @@ def encode_library_preparation_event(event: LibraryPreparationEvent) -> str:
 def decode_library_preparation_event(value: object) -> LibraryPreparationEvent:
     """Decode an exact bounded v1 payload, rejecting every additive field.
 
-    The one optional key is ``bypass_reason`` (TASK-33621.51), present only
-    on a ``bypassed`` record whose reason is known.
+    The optional keys are ``bypass_reason`` (TASK-33621.51), present only
+    on a ``bypassed`` record whose reason is known, and ``search_kind``
+    (TASK-34100.35), present only on a search that fell back to keyword.
     """
     if type(value) is not str:
         raise LibraryPreparationValidationError("Invalid Library preparation payload.")
@@ -211,10 +231,10 @@ def decode_library_preparation_event(value: object) -> LibraryPreparationEvent:
         raise LibraryPreparationValidationError(
             "Invalid Library preparation payload."
         ) from exc
-    if type(data) is not dict or set(data) - {_BYPASS_REASON_KEY} != set(_EVENT_KEYS):
+    if type(data) is not dict or set(data) - _OPTIONAL_KEYS != set(_EVENT_KEYS):
         raise LibraryPreparationValidationError("Invalid Library preparation payload.")
-    # A present key must hold a reason; null is not the canonical "no reason".
-    if _BYPASS_REASON_KEY in data and type(data[_BYPASS_REASON_KEY]) is not str:
+    # A present key must hold a value; null is not the canonical "none".
+    if any(key in data and type(data[key]) is not str for key in _OPTIONAL_KEYS):
         raise LibraryPreparationValidationError("Invalid Library preparation payload.")
 
     source_types = data["source_types"]
@@ -235,6 +255,7 @@ def decode_library_preparation_event(value: object) -> LibraryPreparationEvent:
             Literal["timed_out", "stopped", "failed"] | None,
             data.get(_BYPASS_REASON_KEY),
         ),
+        search_kind=cast(Literal["keyword"] | None, data.get(_SEARCH_KIND_KEY)),
     )
     _validate_event(event)
     return event
@@ -291,6 +312,7 @@ def project_library_preparation(
                 result_count=event.result_count,
                 source_types=tuple(event.source_types),
                 bypass_reason=event.bypass_reason,
+                search_kind=event.search_kind,
             )
         )
     return tuple(views)
@@ -319,6 +341,12 @@ def _validate_event(event: LibraryPreparationEvent) -> None:
         event.outcome != "bypassed"
         or type(event.bypass_reason) is not str
         or event.bypass_reason not in LIBRARY_PREPARATION_BYPASS_REASONS
+    ):
+        raise LibraryPreparationValidationError("Invalid Library preparation event.")
+    if event.search_kind is not None and (
+        event.outcome not in _SEARCH_KIND_OUTCOMES
+        or type(event.search_kind) is not str
+        or event.search_kind not in LIBRARY_PREPARATION_SEARCH_KINDS
     ):
         raise LibraryPreparationValidationError("Invalid Library preparation event.")
     if type(event.source_types) is not tuple:

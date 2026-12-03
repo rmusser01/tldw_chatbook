@@ -29,6 +29,7 @@ from tldw_chatbook.Library.library_fts_query import (
 from tldw_chatbook.Library.library_rag_service import LibraryRagSearchOutcome
 from tldw_chatbook.Library.library_rag_state import (
     LIBRARY_RAG_EMPTY_STATE_SELECTOR,
+    LIBRARY_RAG_KEYWORD_FALLBACK_KEY,
     LIBRARY_RAG_QUERY_MAX_LENGTH,
     LIBRARY_RAG_ROUTE_NOTES_KEY,
     LIBRARY_RAG_SERVICE_ERROR_SELECTOR,
@@ -129,6 +130,11 @@ _KNOWN_KEYWORD_SOURCE_TYPES = ("notes", "media", "conversations", "prompts")
 # `_route_note_sentence` renders them as sentences on the Evidence
 # region's one quiet coverage line.
 ROUTE_NOTE_PLAIN_PROFILE_TEMPLATE = "{profile}: keyword search (no vectors)"
+# TASK-34100.35: an embedding profile searched by keyword because the RAG
+# extras are not installed (the Console's opt-in fallback, see `_search_rag`).
+ROUTE_NOTE_KEYWORD_FALLBACK_TEMPLATE = (
+    "{profile}: keyword search (RAG extras not installed)"
+)
 # (TASK-15020/B1) `ROUTE_NOTE_HYBRID_SCOPED` ("scope active — semantic only
 # until scope-aware hybrid lands") lived here. That landing is done: scope
 # allowlists now reach BOTH engine legs, so a scoped query under a hybrid
@@ -266,6 +272,11 @@ class LibraryLocalRagSearchService:
     the ACTIVE profile's decision, not a constant -- see `_search_rag`.
     """
 
+    #: TASK-34100.35: `prewarm` and `search` take ``keyword_fallback``. The
+    #: Console's automatic search reads this before passing it, so a backend
+    #: or test double that never declared the option keeps its call shape.
+    accepts_keyword_fallback = True
+
     def __init__(
         self,
         *,
@@ -326,7 +337,7 @@ class LibraryLocalRagSearchService:
             rag_cache_setter=partial(cache_app_rag_service, app),
         )
 
-    async def prewarm(self) -> bool:
+    async def prewarm(self, *, keyword_fallback: bool = False) -> bool:
         """Build the shared RAG runtime now, ahead of a time-boxed search.
 
         TASK-33621.20 / TASK-35992: `rag` mode builds the runtime inside its
@@ -342,16 +353,24 @@ class LibraryLocalRagSearchService:
         mostly importing sentence-transformers, torch, transformers and
         chromadb, only so `_search_rag` could read the profile's mode.
 
+        Args:
+            keyword_fallback: TASK-34100.35, the Console's automatic search
+                only. Without the RAG extras the search falls back to keyword
+                search (see `_search_rag`), so the Library can search.
+
         Returns:
-            True when the active profile can search: it is keyword-only, or a
-            usable runtime is available. False when it needs a runtime that
-            is not available (missing deps or a failed build), which the next
-            `search` reports through its usual recovery state.
+            True when the active profile can search: it is keyword-only, a
+            usable runtime is available, or the caller opted into the keyword
+            fallback and the extras are missing. False when it needs a runtime
+            that is not available (missing deps or a failed build), which the
+            next `search` reports through its usual recovery state.
         """
         route = await self._runtime_free_route()
         if route is not None and route[0] == "plain":
             return True
-        return await self._resolve_rag_runtime() is not None
+        if await self._resolve_rag_runtime() is not None:
+            return True
+        return _keyword_fallback_applies(keyword_fallback)
 
     async def _runtime_free_route(self) -> tuple[str, str] | None:
         """Read the active profile's route without building a RAG runtime.
@@ -449,6 +468,7 @@ class LibraryLocalRagSearchService:
         mode: str,
         *,
         scope: Optional[EffectiveScope] = None,
+        keyword_fallback: bool = False,
         **kwargs: Any,
     ) -> Any:
         """Run a Library-native keyword or RAG retrieval request.
@@ -474,6 +494,11 @@ class LibraryLocalRagSearchService:
                 restricts semantic search via ONE engine search carrying the
                 union of per-source-type allowlists, merged by score inside
                 the engine (review-B B2).
+            keyword_fallback: TASK-34100.35, passed only by the Console's
+                automatic search. In `rag` mode, when no runtime resolves
+                because the RAG extras are missing, search by keyword (with a
+                disclosure) instead of returning the blocked outcome. Every
+                other caller keeps that outcome.
             **kwargs: Backend options. `top_k` caps the result count per
                 source (default 5). `include_citations` is used in `rag`
                 mode only.
@@ -502,7 +527,12 @@ class LibraryLocalRagSearchService:
             )
         if mode == "rag":
             return await self._search_rag(
-                query, source_types, top_k, kwargs, scope=scope
+                query,
+                source_types,
+                top_k,
+                kwargs,
+                scope=scope,
+                keyword_fallback=keyword_fallback,
             )
         return await self._search_keyword(query, source_types, top_k, scope=scope)
 
@@ -514,6 +544,7 @@ class LibraryLocalRagSearchService:
         kwargs: Mapping[str, Any],
         *,
         scope: Optional[EffectiveScope] = None,
+        keyword_fallback: bool = False,
     ) -> Any:
         """Route a `rag`-mode request per the ACTIVE profile's search mode.
 
@@ -543,6 +574,11 @@ class LibraryLocalRagSearchService:
           post-filter, so running the leg would spend a query to produce
           nothing. Any scope still travels with the diverted search.
         - `semantic` (and any unknown mode) -> today's exact behavior.
+        - TASK-34100.35: no runtime resolved, the RAG extras are missing and
+          the caller opted in (the Console's automatic search) -> the same
+          four-seam keyword path, disclosed, and marked with
+          `LIBRARY_RAG_KEYWORD_FALLBACK_KEY`. A failed build with the extras
+          installed still returns the blocked outcome: a retry may fix it.
 
         Args:
             query: Already-validated user query.
@@ -552,6 +588,8 @@ class LibraryLocalRagSearchService:
             scope: Optional resolved retrieval scope. It no longer decides
                 the route (TASK-15020/B1) -- it is threaded into whichever
                 path runs, as the allowlists both engine legs now honor.
+            keyword_fallback: Whether the caller opted into the keyword
+                fallback without the RAG extras.
 
         Returns:
             The chosen path's own return shape (mapping or
@@ -569,6 +607,16 @@ class LibraryLocalRagSearchService:
 
         rag_service = await self._resolve_rag_runtime()
         if rag_service is None:
+            if _keyword_fallback_applies(keyword_fallback):
+                result = await self._search_keyword(
+                    query, source_types, top_k, scope=scope
+                )
+                label = route[1] if route is not None else _profile_label(None)
+                result = _with_route_notes(
+                    result,
+                    (ROUTE_NOTE_KEYWORD_FALLBACK_TEMPLATE.format(profile=label),),
+                )
+                return _with_diagnostic(result, LIBRARY_RAG_KEYWORD_FALLBACK_KEY, True)
             return LibraryRagSearchOutcome(
                 status="blocked",
                 recovery_state=_rag_mode_unavailable_recovery_state(),
@@ -1541,6 +1589,35 @@ def _active_profile_route() -> _ProfileRoute:
     generation = shared_rag_service_generation()
     mode, name = resolve_active_rag_route()
     return _ProfileRoute(generation, mode, _profile_label(name))
+
+
+def _keyword_fallback_applies(opted_in: bool) -> bool:
+    """Whether a `rag` search with no runtime falls back to keyword search.
+
+    TASK-34100.35. Asked only after the runtime resolved to None, so a cached
+    or injected runtime always wins and the extras are never probed for it.
+    Only missing extras qualify: with them installed, no runtime means its
+    build failed, and that keeps the blocked outcome.
+
+    Args:
+        opted_in: The caller's ``keyword_fallback`` (the Console's automatic
+            search passes True; every other caller leaves it off).
+
+    Returns:
+        True when the caller opted in and the RAG extras are not installed.
+    """
+    return bool(opted_in) and not embeddings_rag_deps_installed()
+
+
+def _with_diagnostic(result: Any, key: str, value: Any) -> Any:
+    """Return `result` with one diagnostics entry set, on either result shape."""
+    if isinstance(result, LibraryRagSearchOutcome):
+        return replace(result, diagnostics={**(result.diagnostics or {}), key: value})
+    if isinstance(result, Mapping):
+        existing = result.get("diagnostics")
+        diagnostics = dict(existing) if isinstance(existing, Mapping) else {}
+        return {**result, "diagnostics": {**diagnostics, key: value}}
+    return result
 
 
 def _with_route_notes(result: Any, notes: Sequence[str]) -> Any:

@@ -387,6 +387,9 @@ _BYPASS_REASON_COPY = {
     "failed": "search failed",
 }
 
+#: TASK-34100.35: which search ran, when it was not the profile's own.
+_SEARCH_KIND_COPY = {"keyword": "keyword search"}
+
 
 def library_outcome_copy(view: LibraryPreparationView) -> str:
     """Return the one-line outcome for a projected preparation record.
@@ -395,13 +398,17 @@ def library_outcome_copy(view: LibraryPreparationView) -> str:
         view: One active turn's projected ``library_preparation`` record.
 
     Returns:
-        Plain text naming what the turn's Automatic Library search did.
+        Plain text naming what the turn's Automatic Library search did, and
+        "keyword search" when it fell back to keyword without the RAG extras.
     """
+    kind = _SEARCH_KIND_COPY.get(view.search_kind or "")
     if view.outcome == "evidence_sent":
         noun = "source" if view.result_count == 1 else "sources"
-        return f"Library: {view.result_count} {noun} sent"
+        line = f"Library: {view.result_count} {noun} sent"
+        return f"{line} · {kind}" if kind else line
     if view.outcome == "zero_matches":
-        return "Library: 0 matches · sent without Library evidence"
+        line = "Library: 0 matches · sent without Library evidence"
+        return f"{line} · {kind}" if kind else line
     reason = _BYPASS_REASON_COPY.get(view.bypass_reason or "")
     line = "Library: sent once without Library"
     return f"{line} · {reason}" if reason else line

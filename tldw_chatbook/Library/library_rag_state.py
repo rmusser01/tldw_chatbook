@@ -1977,6 +1977,11 @@ LIBRARY_RAG_ALL_WEAK_COVERAGE_PREFIX = (
 # Evidence heading by `library_rag_coverage_note` -- one note channel on
 # screen, never two competing ones.
 LIBRARY_RAG_ROUTE_NOTES_KEY = "retrieval_route_notes"
+# TASK-34100.35: True on a `rag`-mode result that ran the Library's keyword
+# search because the RAG extras are missing (the Console's opt-in fallback).
+# Structured, beside the prose route note, so the Console can record "keyword
+# search" on the turn without matching disclosure text.
+LIBRARY_RAG_KEYWORD_FALLBACK_KEY = "keyword_fallback"
 
 
 def _route_note_sentence(note: str) -> str:
