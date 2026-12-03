@@ -452,7 +452,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Event_Handlers/STTS_Events/stts_events.py | STTSEventHandler._deliver_generation_success.deliver | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Event_Handlers/STTS_Events/stts_events.py | STTSEventHandler._record_successful_sample_evidence | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Event_Handlers/STTS_Events/stts_events.py | STTSEventHandler._update_generation_progress.update | write | 3 | unsupported | miscellaneous |
-| tldw_chatbook/Event_Handlers/STTS_Events/stts_events.py | STTSEventHandler.handle_audiobook_generate | write | 5 | unsupported | miscellaneous |
+| tldw_chatbook/Event_Handlers/STTS_Events/stts_events.py | STTSEventHandler.handle_audiobook_generate | write | 4 | memory | mounted audiobook generation RichLog |
 | tldw_chatbook/Event_Handlers/STTS_Events/stts_events.py | STTSEventHandler.handle_audiobook_generate.progress_callback | write | 4 | unsupported | miscellaneous |
 | tldw_chatbook/Event_Handlers/TTS_Events/tts_events.py | TTSEventHandler._append_tts_artifact_chunk | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Event_Handlers/TTS_Events/tts_events.py | TTSEventHandler._append_tts_artifact_chunk | write | 1 | unsupported | miscellaneous |
