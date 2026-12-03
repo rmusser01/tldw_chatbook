@@ -9,7 +9,7 @@ labels:
 - splash-screen
 - bug
 dependencies: []
-updated_date: 2026-12-02 19:40
+updated_date: 2026-12-03 00:07
 ---
 
 ## Description
@@ -42,4 +42,5 @@ minted a colliding TASK-28026 and merged it first.
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 World Map and Typewriter News return live frames. Cyberpunk Glitch, Hypno Swirl and Phone Booths now render styles accepted by Textual. Removed the five-card exception from the mounted registry test. The new controlled frame contract checks both sizes over seven seconds and the mounted gallery passes.
+Linux qualification on PR #3895 mounted Cyberpunk Glitch, Phonebooths, Hypno Swirl and World Map through the normal startup widget. All four constructed an effect handler and started the animation timer. An unrelated UI shard exposed a retiring approval choice whose Mount event raced replacement by the finishing card. The existing guarded selector protects that path. A real mounted regression reproduces the original SelectOverlay failure before the fix. The same Linux run passed the regression, the original Buddy finishing case and all four animations.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

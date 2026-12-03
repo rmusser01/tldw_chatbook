@@ -1071,6 +1071,35 @@ async def test_set_batch_remount_does_not_duplicate_rows():
 
 
 @pytest.mark.asyncio
+async def test_finishing_round_retires_a_choice_during_its_own_mount(monkeypatch):
+    app = _CardHarnessApp()
+    async with app.run_test() as pilot:
+        card = app.query_one(ChatApprovalCard)
+        calls = _single_call()
+        mount_children = ApprovalChoice.mount_composed_widgets
+
+        async def finish_before_children_mount(choice, children):
+            if choice is first_choice:
+                card.set_batch(
+                    calls, timeout_seconds=45.0, round_id="round", phase="finishing"
+                )
+                assert choice._pruning
+            await mount_children(choice, children)
+
+        monkeypatch.setattr(
+            ApprovalChoice, "mount_composed_widgets", finish_before_children_mount
+        )
+        card.set_batch(calls, timeout_seconds=45.0, round_id="round")
+        first_choice = card._batch_selects[0]
+        await pilot.pause()
+
+        finishing_choice = card.query_one(".approval-row-decision", ApprovalChoice)
+        assert finishing_choice is not first_choice
+        assert finishing_choice.is_mounted and finishing_choice.disabled
+        assert app.decided == []
+
+
+@pytest.mark.asyncio
 async def test_identical_approval_round_sync_preserves_mounted_controls():
     """Resume-state sync is idempotent without suppressing real updates."""
     app = _CardHarnessApp()

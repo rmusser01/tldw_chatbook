@@ -60,6 +60,7 @@ from tldw_chatbook.Utils.input_validation import (
     MAX_APPROVAL_DENIAL_REASON_CHARS,
     escape_markup as escape,
 )
+from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
 
 # Re-export of the shared cap so existing importers keep working; the
 # canonical home (importable without any widget/textual deps) is
@@ -440,7 +441,7 @@ class ApprovalSummary(Static):
             event.prevent_default()
 
 
-class ApprovalChoice(Select):
+class ApprovalChoice(PruneSafeSelect):
     """Distinguish actual overlay selection from programmatic defaults."""
 
     class Deliberate(Message):
