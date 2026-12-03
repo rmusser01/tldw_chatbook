@@ -132,6 +132,32 @@ async def test_false_save_warns_and_next_preference_still_commits(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_write_error_warns_without_copying_private_details_into_logs():
+    from unittest.mock import Mock
+
+    from loguru import logger
+
+    from tldw_chatbook.UI.pane_preferences import PanePreferenceWriter
+
+    def save(*_args):
+        raise OSError("private-config-file-marker")
+
+    app = Mock()
+    writer = PanePreferenceWriter(app)
+    records = []
+    sink = logger.add(records.append)
+    try:
+        writer.submit("library", "details_open", True, save)
+        await writer.flush()
+    finally:
+        logger.remove(sink)
+    app.notify.assert_called_once_with(
+        "Pane preference could not be saved.", severity="warning"
+    )
+    assert "private-config-file-marker" not in "".join(records)
+
+
+@pytest.mark.asyncio
 async def test_app_shutdown_waits_for_an_in_flight_pane_preference(monkeypatch):
     from tldw_chatbook.UI.pane_preferences import pane_preference_writer
 
