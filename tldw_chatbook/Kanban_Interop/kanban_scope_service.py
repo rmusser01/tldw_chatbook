@@ -38,7 +38,7 @@ _SERVER_UNSUPPORTED_CAPABILITIES = [
 
 
 class KanbanScopeService:
-    """Route Kanban operations across local and active-server backends."""
+    """Route Kanban operations and qualify generated board, list and card IDs by source."""
 
     operations = KANBAN_OPERATION_SPECS
 
@@ -100,18 +100,6 @@ class KanbanScopeService:
             return await value
         return value
 
-    @staticmethod
-    def _dump(payload: Any) -> Any:
-        if hasattr(payload, "model_dump"):
-            return payload.model_dump(mode="python", by_alias=True)
-        if isinstance(payload, dict):
-            return {
-                key: KanbanScopeService._dump(value) for key, value in payload.items()
-            }
-        if isinstance(payload, list):
-            return [KanbanScopeService._dump(item) for item in payload]
-        return payload
-
     def list_unsupported_capabilities(
         self,
         *,
@@ -141,23 +129,9 @@ class KanbanScopeService:
         result = await self._maybe_await(
             getattr(service, operation_name)(*args, **kwargs)
         )
-        normalized = ServerKanbanService._normalize_response(
-            self._dump(result),
+        return ServerKanbanService._normalize_response(
+            result,
             kind=spec.kind,
             identifier=ServerKanbanService._identifier_from_args(args, spec),
+            backend=normalized_mode.value,
         )
-        return self._rewrite_backend(normalized, normalized_mode.value)
-
-    @classmethod
-    def _rewrite_backend(cls, payload: Any, backend: str) -> Any:
-        if isinstance(payload, list):
-            return [cls._rewrite_backend(item, backend) for item in payload]
-        if isinstance(payload, dict):
-            record = {
-                key: cls._rewrite_backend(value, backend)
-                for key, value in payload.items()
-            }
-            if record.get("backend") == "server":
-                record["backend"] = backend
-            return record
-        return payload
