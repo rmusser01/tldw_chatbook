@@ -479,7 +479,9 @@ class LocalChatbookService:
             }
             if extra:
                 record["metadata"].update(
-                    {key: value for key, value in extra.items() if value is not None}
+                    self._coerce_metadata(
+                        {key: value for key, value in extra.items() if value is not None}
+                    )
                 )
             coordinator = self._citation_ownership_coordinator
             if (
