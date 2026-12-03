@@ -53,10 +53,12 @@ class ConversationItem(Container):
                 yield Static(
                     f"Model: {self.model_name} | Messages: {self.message_count}",
                     classes="conversation-info",
+                    markup=False,
                 )
                 yield Static(
                     f"Created: {self.created_at} | Updated: {self.updated_at}",
                     classes="conversation-date",
+                    markup=False,
                 )
 
 
