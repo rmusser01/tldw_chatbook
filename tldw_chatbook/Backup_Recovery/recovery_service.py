@@ -336,9 +336,10 @@ _ISSUE_MESSAGES = {
     # TASK-34100.16.1.3: what Replace's safety copy cannot keep, told at
     # Review restore before anything is written, one cause per code.
     "rollback_credential_review_required": (
-        "The safety copy cannot keep the credentials listed below, and nothing has "
-        "been changed yet. Check each one to replace without it, then choose Review "
-        "restore again; or fix its cause and review again to keep it."
+        "The safety copy cannot keep some credentials, and nothing has been "
+        "changed yet. Each one is listed with its cause above the plan: check each "
+        "to replace without it, then choose Review restore again; or fix its cause "
+        "and review again to keep it."
     ),
     "credential_store_unavailable": (
         "No secure system keychain is available to Chatbook (its keyring backend "

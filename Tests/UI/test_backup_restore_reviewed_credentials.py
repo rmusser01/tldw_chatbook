@@ -112,16 +112,24 @@ async def test_review_lists_named_omissions_and_holds_start_until_ticked(
             await review(pilot, screen)
 
             preview = str(screen.query_one("#backup-restore-preview", Static).render())
-            assert "Credentials the safety copy cannot keep: 3 (listed below)" in preview
+            # The list renders above the safety-copy files and the plan.
+            assert (
+                "Credentials the safety copy cannot keep: 3 (listed above the plan)"
+                in preview
+            )
             assert "rollback_credential_review_required" in preview
             start = screen.query_one("#backup-start-restore", Button)
             assert start.disabled
             area = screen.query_one("#backup-restore-credential-review")
             assert area.display
             texts = [str(widget.render()) for widget in area.query(Static)]
-            assert texts[0] == issue_message("rollback_credential_review_required")
+            assert texts[0].startswith("Before replacing anything, the safety copy")
+            assert "nothing has been changed yet" in texts[0]
+            assert "above the plan" in issue_message("rollback_credential_review_required")
             # Each cause once, above the credentials it applies to; no value.
             assert unavailable in texts and missing in texts
+            plan_view = screen.query_one("#backup-restore-preview", Static)
+            assert area.virtual_region.y < plan_view.virtual_region.y
             boxes = list(area.query(Checkbox))
             assert [box.name for box in boxes] == list(codes)
             assert [str(box.label) for box in boxes] == [

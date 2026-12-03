@@ -2155,7 +2155,10 @@ class BackupRestoreScreen(Screen):
         area.display = True
         widgets = [
             Static(
-                self.service.issue_message("rollback_credential_review_required"),
+                "Before replacing anything, the safety copy was checked: it cannot "
+                "keep these credentials, and nothing has been changed yet. Check "
+                "each one to replace without it, then choose Review restore again; "
+                "or fix its cause and review again to keep it.",
                 markup=False,
             )
         ]
@@ -2876,7 +2879,7 @@ class BackupRestoreScreen(Screen):
         if credentials is not None and credentials.rows:
             rows.append(
                 f"Credentials the safety copy cannot keep: {len(credentials.rows)}"
-                " (listed below)"
+                " (listed above the plan)"
             )
         if credentials is not None and credentials.unavailable is not None:
             rows.append(
