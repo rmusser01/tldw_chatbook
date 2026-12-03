@@ -11,6 +11,12 @@ bring the incident.
 
 ---
 
+## In a mounted test, set `[console] agent_runtime` in config: the controller toggle is overwritten before the send (TASK-34100.3.1 code review, 2026-12-03)
+
+**Incident.** A mounted relaunch test needed turns on the plain path. Calling `controller.update_agent_runtime(enabled=False, bridge=...)`, with the screen instance's `_console_agent_runtime_enabled` patched to return False as well, still ran the agent path ("console agent reply start" in the log; three wasted runs of about a minute each). The screen's provider-selection refresh re-applies the kill-switch to the controller (`chat_screen.py`, `update_agent_runtime(enabled=self._console_agent_runtime_enabled(), ...)`); why the instance patch did not hold was not chased. Writing the kill-switch where the screen reads it worked at once: `h.console._console_config()["agent_runtime"] = False` before the send, `True` to return to the agent path (the plain-path reply was saved with generation state `complete`).
+
+**What to do.** To pick the plain or agent path per send in a mounted Console, write `_console_config()["agent_runtime"]` (or `save_settings_to_cli_config` plus a reload, as `test_console_compaction_forecast.py` does), not the controller attribute. Check the log for "console agent reply start" to confirm which path ran.
+
 ## OpenAI's stream is not a generator: a dispatcher wrapper keyed on `GeneratorType` never sees it (TASK-42529, 2026-11-24)
 
 **Incident.** A streamed OpenAI 429 read "unexpected provider error" because the handler's generator checks the status on its first read, after `chat_api_call` has returned. The first fix wrapped every generator `chat_api_call` returns, to classify an `HTTPError` raised while it is read. Every OpenAI test stayed red: `@_provider_recovery.openai_call` hands back `recovery_review._OpenAIStream`, an `Iterator` class that re-enters the recovery operation on each `next()`. Wrapping it in a generator would also have broken Console Stop: `_OpenAIStream.close()` from another thread only sets a flag while a `next()` is in flight, but `close()` on a running generator raises `ValueError: generator already executing`.

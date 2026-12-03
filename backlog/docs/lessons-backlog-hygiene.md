@@ -1667,3 +1667,9 @@ A root investigation used Get-Content -TotalCount4 on its single-line52MB task-c
 ## Preserve the file after a resolved conflict (TASK-41564, 2026-11-18)
 
 A local rebase resolver used a multiline regular expression whose trailing `.*` consumed the CI census checker's remainder after the conflict marker. Diff-stat review caught the unexpected deletion before publication. The rebase was restarted from its clean backup and only the bad cached resolution was forgotten. Reconstructing from the immutable incoming file preserved all20 checker definitions byte-for-byte, with only the intended count append. Resolve marker lines with bounded indices, verify the unchanged suffix, and inspect the complete resulting diff before continuing; absence of conflict markers alone is insufficient.
+
+## A clean textual rebase can still be a behavioural conflict: run dev's tests on what the branch changed (TASK-34100.3.1, 2026-12-03)
+
+**Incident.** Rebasing TASK-34100.3.1 over ~850 dev commits, `console_chat_models.py` merged without a conflict marker. But dev's TASK-33621.70 had meanwhile rewritten the very constant this branch remapped on the recovery panel, and pinned it as the button's tooltip and the refusal copy. On the rebased tree all 8 nodes of dev's `test_retry_anyway_is_disabled_when_the_send_changed_its_rows` failed, and 2 of the branch's own tests too. Only the code review caught it, after the branch had been called rebased and green on its own files.
+
+**What to do.** After a rebase, grep the tests for every constant and function the branch changed (`git grep -l <NAME> -- Tests`) and run dev's files among them, not only the branch's touched tests. A conflict-free file the branch edited is the one to check, because nothing in the rebase stopped on it.
