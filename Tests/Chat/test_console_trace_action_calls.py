@@ -4122,7 +4122,9 @@ def _cancel_while_preparing(monkeypatch):
 
 def _checkpoint_state(app):
     with app.db.transaction() as cursor:
-        return cursor.execute("SELECT state FROM console_dispatch_checkpoints").fetchone()[0]
+        return cursor.execute(
+            "SELECT state FROM console_dispatch_checkpoints"
+        ).fetchone()[0]
 
 
 async def test_a_retry_responses_dispatch_write_runs_once_on_the_chats_loop():
@@ -4225,7 +4227,9 @@ async def test_a_retry_response_that_is_not_sent_still_offers_retry_response(
         assert after.checkpoint == replace(
             card.checkpoint,
             attempt_id=rotated,
-            frozen_authority=replace(card.checkpoint.frozen_authority, attempt_id=rotated),
+            frozen_authority=replace(
+                card.checkpoint.frozen_authority, attempt_id=rotated
+            ),
             checkpoint_revision=card.checkpoint.checkpoint_revision + 1,
             assistant_message_version=card.checkpoint.assistant_message_version + 1,
         )
@@ -4430,7 +4434,9 @@ async def test_a_cancelled_retry_responses_worker_cannot_start_the_next_press(
             return result
 
         monkeypatch.setattr(bridge._StreamingModelAdapter, "chat_call", held)
-        monkeypatch.setattr(app.store, "transition_dispatch_recovery_for_retry", recorded)
+        monkeypatch.setattr(
+            app.store, "transition_dispatch_recovery_for_retry", recorded
+        )
         try:
             first = asyncio.create_task(_retry_anyway(app))
             assert await asyncio.to_thread(entered[0].wait, 60)
@@ -4489,7 +4495,9 @@ async def test_a_retry_response_of_an_automatic_turn_starts_then_records_once(
             writes.append("record")
             replace_record(self)
 
-        monkeypatch.setattr(app.store, "transition_dispatch_recovery_for_retry", checkpoint)
+        monkeypatch.setattr(
+            app.store, "transition_dispatch_recovery_for_retry", checkpoint
+        )
         monkeypatch.setattr(RetryLibraryRecord, "_replace", record)
         with monkeypatch.context() as patch:
             if refused:

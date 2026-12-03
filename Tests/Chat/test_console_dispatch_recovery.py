@@ -374,12 +374,15 @@ def test_an_accepted_checkpoint_changes_in_place_only_to_rotate_its_attempt(
         "Retry response"
     )
     # The start keeps the rotated attempt (review A-I1).
-    assert repository.cas_state(
-        replace(
-            _transition(rotated.checkpoint, "attempt-1"),
-            expected_attempt_id="attempt-1",
-        )
-    ).status is ConsoleDispatchResultStatus.CONFLICT
+    assert (
+        repository.cas_state(
+            replace(
+                _transition(rotated.checkpoint, "attempt-1"),
+                expected_attempt_id="attempt-1",
+            )
+        ).status
+        is ConsoleDispatchResultStatus.CONFLICT
+    )
     started = repository.cas_state(
         replace(
             _transition(rotated.checkpoint, "attempt-2"),

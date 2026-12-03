@@ -13811,7 +13811,11 @@ class ConsoleChatController:
             claim_offered_action,
             rebuild_refusal,
         )
-        from .console_retry_capture import RetryDispatchCheckpoint, freeze_retry_capture, stream_retry
+        from .console_retry_capture import (
+            RetryDispatchCheckpoint,
+            freeze_retry_capture,
+            stream_retry,
+        )
 
         # TASK-34100.5 review (F13): claim only what the presented card offers.
         claimed, refusal = claim_offered_action(self.store, session_id, recovery, action_id)
@@ -13913,8 +13917,11 @@ class ConsoleChatController:
             if started.checkpoint.state is ConsoleDispatchCheckpointState.ACCEPTED:
                 # Started as its request goes out, then its record (ADR-079).
                 dispatch["before_provider_dispatch"] = RetryDispatchCheckpoint(
-                    self.store, session_id, claimed.assistant_message_id,
-                    retry_attempt_id, then=dispatch.get("before_provider_dispatch"),
+                    self.store,
+                    session_id,
+                    claimed.assistant_message_id,
+                    retry_attempt_id,
+                    then=dispatch.get("before_provider_dispatch"),
                 )
             try:
                 with manual_work_scope():
@@ -14028,6 +14035,7 @@ class ConsoleChatController:
             or expected_attempt_id == before.attempt_id
         ):
             return False
+
         def step(checkpoint: Any, state: Any) -> Any:
             return replace(
                 checkpoint,
@@ -14044,7 +14052,9 @@ class ConsoleChatController:
         # its request going out starts it; its own mix-in save marks the row.
         authority = replace(before.frozen_authority, attempt_id=expected_attempt_id)
         rotated = step(replace(moved, frozen_authority=authority), before.state)
-        after = replace(after, mixin_snapshot_schema_version=rotated.mixin_snapshot_schema_version)
+        after = replace(
+            after, mixin_snapshot_schema_version=rotated.mixin_snapshot_schema_version
+        )
         return after in (rotated, step(rotated, started))
 
     def _recovery_has_live_postcommit_continuation(

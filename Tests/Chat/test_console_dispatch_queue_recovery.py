@@ -369,9 +369,7 @@ def test_a_temporary_retry_response_rotates_its_attempt_before_it_starts(
     going out moves it to dispatch_started (TASK-33621.209)."""
     action_id, kind, _state = _symbols()
     _db, store, session_id = _ephemeral_store(tmp_path)
-    claimed = store.claim_dispatch_recovery_action(
-        session_id, action_id.RETRY_RESPONSE
-    )
+    claimed = store.claim_dispatch_recovery_action(session_id, action_id.RETRY_RESPONSE)
 
     def transition(attempt="attempt-2", **state):
         return store.transition_dispatch_recovery_for_retry(
@@ -399,7 +397,9 @@ def test_a_temporary_retry_response_rotates_its_attempt_before_it_starts(
     assert started.kind is kind.EPHEMERAL_DISPATCH_STARTED
     # Nothing goes back to accepted (review A-m2).
     assert transition("attempt-3", state=accepted) is None
-    assert store.dispatch_recovery_for_session(session_id).checkpoint == started.checkpoint
+    assert (
+        store.dispatch_recovery_for_session(session_id).checkpoint == started.checkpoint
+    )
 
 
 @pytest.mark.bootstrap_profile
