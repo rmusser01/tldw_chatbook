@@ -706,7 +706,7 @@ ARCHITECTURE_GUARD_TARGETS = (
     # bootstrap profile, so after the sandboxed block; ~1 s serially).
     "Tests/DB/test_client_media_debug_logging.py",
     "Tests/DB/test_console_trace_replacement_lineage_refusals.py",
-    "Tests/DB/test_chachanotes_v90_replacement_lineage_trigger.py",
+    "Tests/DB/test_chachanotes_v91_replacement_lineage_trigger.py",
     # TASK-39153: last, after every sandboxed suite (one bootstrap_profile node).
     "Tests/Architecture/test_persistent_terminal_privacy_boundary.py",
 )

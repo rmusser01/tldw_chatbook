@@ -53,8 +53,8 @@ V56_SCRIPT = (
 V87_SCRIPT = (
     MIGRATIONS / "chachanotes_v86_to_v87_console_trace_child_segments.sql"
 ).read_text(encoding="utf-8")
-V90_SCRIPT = (
-    MIGRATIONS / "chachanotes_v89_to_v90_replacement_lineage_by_sequence.sql"
+V91_SCRIPT = (
+    MIGRATIONS / "chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql"
 ).read_text(encoding="utf-8")
 V56_PREDICATE = trigger_predicate(trigger_statement(V56_SCRIPT, LINEAGE_TRIGGER))
 
@@ -68,26 +68,26 @@ def _live_trigger(connection: sqlite3.Connection, name: str) -> str:
 
 @pytest.fixture(scope="module")
 def forked(tmp_path_factory):
-    db, graph = build_forked_graph(tmp_path_factory.mktemp("v90-lineage"))
+    db, graph = build_forked_graph(tmp_path_factory.mktemp("v91-lineage"))
     yield graph
     db.close_connection()
 
 
-def test_v90_installs_the_scripted_trigger_and_keeps_the_owner_guard_first(forked):
+def test_v91_installs_the_scripted_trigger_and_keeps_the_owner_guard_first(forked):
     connection = forked.connection
-    assert CharactersRAGDB._CURRENT_SCHEMA_VERSION == 90
+    assert CharactersRAGDB._CURRENT_SCHEMA_VERSION == 91
     assert _live_trigger(connection, LINEAGE_TRIGGER) == trigger_statement(
-        V90_SCRIPT, LINEAGE_TRIGGER
+        V91_SCRIPT, LINEAGE_TRIGGER
     )
     # Recreated byte for byte, after the lineage trigger, so it fires first.
     assert (
         _live_trigger(connection, OWNER_GUARD)
         == trigger_statement(V87_SCRIPT, OWNER_GUARD)
-        == trigger_statement(V90_SCRIPT, OWNER_GUARD)
+        == trigger_statement(V91_SCRIPT, OWNER_GUARD)
     )
-    assert "WITH RECURSIVE" in trigger_statement(V90_SCRIPT, LINEAGE_TRIGGER)
-    assert "predecessor_node_id" not in trigger_statement(V90_SCRIPT, LINEAGE_TRIGGER)
-    # A row both triggers refuse reports the owner guard, as on v89.
+    assert "WITH RECURSIVE" in trigger_statement(V91_SCRIPT, LINEAGE_TRIGGER)
+    assert "predecessor_node_id" not in trigger_statement(V91_SCRIPT, LINEAGE_TRIGGER)
+    # A row both triggers refuse reports the owner guard, as on v90.
     assert forked.insert(
         Row("missing-segment", "r3", "r1", "r2", "r4"), lineage_only=False
     ) == (OWNER_REFUSAL)
@@ -520,10 +520,10 @@ def _trace_rows(connection: sqlite3.Connection) -> dict[str, list[tuple]]:
     }
 
 
-def test_a_v89_database_upgrades_with_its_trace_intact_and_chains_still_bind(
+def test_a_v90_database_upgrades_with_its_trace_intact_and_chains_still_bind(
     tmp_path: Path, monkeypatch
 ):
-    """AC#4: a real v89 file holding a chained replacement and a forked graph."""
+    """AC#4: a real v90 file holding a chained replacement and a forked graph."""
 
     from Tests.Chat import test_console_trace_chained_replacement as chained
     from Tests.Chat import test_console_trace_rewritten_tail_planner as planner
@@ -533,14 +533,14 @@ def test_a_v89_database_upgrades_with_its_trace_intact_and_chains_still_bind(
     monkeypatch.setattr(
         console_send_diagnostics, "record_send_stage", lambda *_args, **_kwargs: None
     )
-    path = tmp_path / "v89.sqlite"
-    with chachanotes_db_at_version(path, 89, client_id="v89-lineage") as db89:
-        connection = db89.get_connection()
+    path = tmp_path / "v90.sqlite"
+    with chachanotes_db_at_version(path, 90, client_id="v90-lineage") as db90:
+        connection = db90.get_connection()
         assert _live_trigger(connection, LINEAGE_TRIGGER) == trigger_statement(
             V56_SCRIPT, LINEAGE_TRIGGER
         )
-        named = populate_forked_graph(TraceGraph(db89))
-        chat = planner._Chat(db89, [])
+        named = populate_forked_graph(TraceGraph(db90))
+        chat = planner._Chat(db90, [])
         rows = chat.chain(600)
         first = chat.record(rows[:599])
         chat.remember(rows[-3])
@@ -555,18 +555,18 @@ def test_a_v89_database_upgrades_with_its_trace_intact_and_chains_still_bind(
             "SELECT version FROM db_schema_version WHERE schema_name = ?",
             (CharactersRAGDB._SCHEMA_NAME,),
         ).fetchone()
-        assert version == 89
+        assert version == 90
 
-    upgraded = CharactersRAGDB(str(path), "v89-lineage")
+    upgraded = CharactersRAGDB(str(path), "v90-lineage")
     try:
         connection = upgraded.get_connection()
         (version,) = connection.execute(
             "SELECT version FROM db_schema_version WHERE schema_name = ?",
             (CharactersRAGDB._SCHEMA_NAME,),
         ).fetchone()
-        assert version == 90
+        assert version == 91
         assert _live_trigger(connection, LINEAGE_TRIGGER) == trigger_statement(
-            V90_SCRIPT, LINEAGE_TRIGGER
+            V91_SCRIPT, LINEAGE_TRIGGER
         )
         assert _live_trigger(connection, OWNER_GUARD) == trigger_statement(
             V87_SCRIPT, OWNER_GUARD

@@ -32,7 +32,7 @@
 -- schema admits does, so the recursion ends even on a damaged file.
 -- Tests/DB/test_console_trace_replacement_lineage_refusals.py pins every
 -- refusal on both versions, and
--- Tests/DB/test_chachanotes_v90_replacement_lineage_trigger.py compares the
+-- Tests/DB/test_chachanotes_v91_replacement_lineage_trigger.py compares the
 -- two triggers' decisions on every candidate row of a forked graph.
 --
 -- The owner guard is recreated unchanged afterwards, so it still fires
