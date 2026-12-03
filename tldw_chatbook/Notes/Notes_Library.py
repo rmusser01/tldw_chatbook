@@ -342,6 +342,10 @@ class NotesInteropService:
 
         return result
 
+    def research_note_rows(self, user_id: str, note_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Fetch one batch from the active user's canonical Notes database."""
+        return self._get_db(user_id).research_note_rows(note_ids)
+
     def get_note_version_states(
         self, user_id: str, note_ids: Sequence[str]
     ) -> Dict[str, Dict[str, Any]]:

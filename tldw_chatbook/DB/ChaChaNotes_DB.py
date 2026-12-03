@@ -18681,6 +18681,23 @@ DELETE FROM keywords
         row = cursor.fetchone()
         return dict(row) if row else None
 
+    def research_note_rows(self, note_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Read active note content and owner keywords for one bounded membership batch."""
+        if len(note_ids) > 100:
+            raise ValueError("Research note batches contain at most 100 IDs")
+        if not note_ids:
+            return {}
+        with self.transaction() as cursor:
+            rows = cursor.execute(
+                """SELECT id, title, content, version, last_modified FROM notes
+                   WHERE deleted = 0 AND id IN (SELECT value FROM json_each(?))""",
+                (json.dumps(list(note_ids)),),
+            ).fetchall()
+            keywords = self._library_keywords_for_notes(
+                cursor, [row["id"] for row in rows]
+            )
+        return {row["id"]: {**dict(row), "keywords": keywords.get(row["id"], [])} for row in rows}
+
     def get_note_version_states(
         self, note_ids: Sequence[str]
     ) -> Dict[str, Dict[str, Any]]:

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 import base64
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -1691,6 +1691,26 @@ class LocalWorkspaceRegistryService:
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         return tuple(_membership_from_row(row) for row in rows), total
+
+    def iter_workspace_note_ids(self, workspace_id: str) -> Iterator[tuple[str, ...]]:
+        """Stream ordered Quick Note membership IDs from one SQLite read cursor."""
+        workspace_id = _normalize_required_text(workspace_id, "workspace_id")
+        try:
+            with (
+                self.db.connection() as conn,
+                closing(
+                    conn.execute(
+                        """SELECT item_id FROM workspace_memberships
+                   WHERE workspace_id = ? AND item_type = 'note' AND role = 'note'
+                   ORDER BY created_at DESC, item_id ASC, membership_id ASC""",
+                        (workspace_id,),
+                    )
+                ) as cursor,
+            ):
+                while rows := cursor.fetchmany(100):
+                    yield tuple(row["item_id"] for row in rows)
+        except sqlite3.Error as exc:
+            raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
 
     def list_workspace_note_memberships(
         self,
