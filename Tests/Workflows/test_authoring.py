@@ -701,6 +701,7 @@ async def settle_authoring(app, pilot):
     await pilot.pause()
 
 
+@pytest.mark.bootstrap_profile
 async def test_real_app_creation_recovers_after_oversized_name(real_authoring_app):
     from textual.widgets import Input
 
@@ -731,6 +732,7 @@ async def test_real_app_creation_recovers_after_oversized_name(real_authoring_ap
         assert len(app.workflow_documents.list_workflows()) == 1
 
 
+@pytest.mark.bootstrap_profile
 async def test_real_app_create_edit_navigate_quit_and_restart(real_authoring_app):
     from textual.widgets import Input
 
@@ -786,6 +788,7 @@ async def test_real_app_create_edit_navigate_quit_and_restart(real_authoring_app
         reopened.close()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("action", ["navigate", "quit"])
 async def test_real_app_write_refusal_keeps_screen_buffer_and_allows_retry(
     real_authoring_app, monkeypatch, action
@@ -845,6 +848,7 @@ async def test_real_app_write_refusal_keeps_screen_buffer_and_allows_retry(
         db.close()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("approve_replace", [False, True])
 async def test_real_app_import_edit_save_export_with_actual_file_pickers(
     real_authoring_app, tmp_path, approve_replace
