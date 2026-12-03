@@ -368,6 +368,22 @@ class PersonalContextSettingsPanel(Vertical):
             raise RuntimeError("Personal Context service is unavailable")
         return self._service
 
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether a scope shows an authority the profile does not hold
+        (TASK-41049): its save failed, or it was not handled yet.
+
+        Raises:
+            TypeError: A record editor is open; its fields have no baseline.
+        """
+        if self.editor_mode:
+            raise TypeError("a profile record editor is open")
+        for select in self.query(Select):
+            name, _, index = (select.id or "").rpartition("-")
+            if name == "personal-context-authority":
+                if select.value != self.snapshot.scopes[int(index)].authority.value:
+                    return True
+        return False
+
     def load_records(self, *, retry_locked: bool = False) -> None:
         """Fetch one content snapshot without blocking Textual's event loop."""
 

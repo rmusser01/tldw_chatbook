@@ -3100,10 +3100,19 @@ class SettingsRegion(Vertical):
         #: TASK-39169: the focused control the last rebuild removed, and where
         #: Textual's focus reset then put focus (None when it reset nothing).
         self.focus_reset: tuple[Widget, Widget | None] | None = None
+        #: TASK-41049: what each control showed when this region was built or
+        #: last saved, by id; a form that nothing stages is unsaved beyond it.
+        self.saved_values: dict[str, object] = {}
 
     def compose(self) -> ComposeResult:
         """Yield this region's children from the screen's builder."""
         yield from self._builder()
+
+    def on_mount(self) -> None:
+        """Keep what the forms opened with."""
+        from ..Settings_Modules.unsaved_state import form_values
+
+        self.saved_values = form_values(self)
 
     async def recompose(self) -> None:
         """Rebuild the children, noting the focus reset their removal makes.
@@ -3123,6 +3132,7 @@ class SettingsRegion(Vertical):
             self.focus_reset = (focused, screen.focused) if screen.focused is not focused else None
             await removal
             await super().recompose()
+        self.on_mount()
 
     def on_resize(self, event: Resize) -> None:
         """Stack the action rows while one cannot fit (a Horizontal never wraps).
@@ -4463,6 +4473,24 @@ class SettingsScreen(BaseAppScreen):
         titles = quit_guard.unsaved_settings_titles(self)
         state[quit_guard.KEPT_UNSAVED_TITLES] = titles
         return state
+
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether any Settings category holds work no save has kept.
+
+        The backup probe asks this on the screen's thread (TASK-41049). It
+        only reads: no await, database or message, and no disk but one look
+        for the CA file of a staged Network edit.
+
+        Returns:
+            True for unsaved work, False when every category is proved clean.
+
+        Raises:
+            TypeError: Neither can be proved; the message names the reason.
+            Exception: Any other error means the same.
+        """
+        from ..Settings_Modules.unsaved_state import has_unsaved_editor_state
+
+        return has_unsaved_editor_state(self)
 
     def restore_state(self, state: dict[str, object]) -> None:
         """Restore validated process-local Settings state on a fresh screen.
@@ -15711,6 +15739,7 @@ class SettingsScreen(BaseAppScreen):
 
     def _sync_provider_manual_widget(self, provider: str) -> None:
         from ...Widgets.select_values import assign_select_value
+        from ..Settings_Modules.unsaved_state import note_saved
 
         try:
             provider_select = self.query_one("#settings-provider-value", Select)
@@ -15744,6 +15773,7 @@ class SettingsScreen(BaseAppScreen):
             manual_input.disabled = not uses_manual_entry
             with manual_input.prevent(Input.Changed):
                 manual_input.value = provider if uses_manual_entry else ""
+            note_saved(self, manual_input.id, manual_input.value)  # nobody typed it
             manual_row.set_class(
                 not uses_manual_entry, "settings-provider-manual-hidden"
             )
@@ -17098,6 +17128,8 @@ class SettingsScreen(BaseAppScreen):
 
     def _show_session_summary(self, shown: Mapping, sent: int | None = None) -> None:
         """Put saved values in the controls (99 reads 30) and the title."""
+        from ..Settings_Modules.unsaved_state import note_saved
+
         controls = self._session_summary_controls()
         if controls is None:
             return
@@ -17109,6 +17141,7 @@ class SettingsScreen(BaseAppScreen):
         # "" included, was typed since and stays.
         if not controls[1].has_focus or sent is None or controls[1].value == str(sent):
             controls[1].value = str(values["duration_seconds"])
+        note_saved(self, controls[1].id, str(values["duration_seconds"]))
         self._refresh_advanced()  # the Advanced title says its state
 
     def _session_summary_save_finished(self, sent: dict, saved: bool) -> None:
@@ -31886,9 +31919,9 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         enabled = not self._dreams_enabled()
         event.button.disabled = True
-        # Its own group (review of #2921, item 3c): the provider, model
-        # and region handlers run exclusive in "settings-dreams", and
-        # sharing it let any of them cancel a switch that was mid-way.
+        # Its own group (review of #2921, item 3c), as the provider, model
+        # and region saves have (TASK-41049): sharing one let any of them
+        # cancel a save that was mid-way, though not its write.
         # And owned by the APP, not by this screen (round 3, T6): Textual
         # cancels a screen's workers when it is unmounted, so leaving
         # Settings while the config save was still on its thread hop left
@@ -32006,7 +32039,7 @@ class SettingsScreen(BaseAppScreen):
             return
         self.run_worker(
             self._persist_dreams_provider(value),
-            group="settings-dreams",
+            group="settings-dreams-provider",
             exclusive=True,
         )
 
@@ -32032,6 +32065,10 @@ class SettingsScreen(BaseAppScreen):
             saved_copy = f"Provider saved: {value}."
         if not self.is_attached:
             return
+        if mutation.fully_applied:
+            from ..Settings_Modules.unsaved_state import note_saved
+
+            note_saved(self, "settings-dreams-provider", value)
         self._settings_dreams_result = (
             saved_copy
             if mutation.fully_applied
@@ -32047,7 +32084,7 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         self.run_worker(
             self._persist_dreams_field("model", event.value.strip()),
-            group="settings-dreams",
+            group="settings-dreams-model",
             exclusive=True,
         )
 
@@ -32056,12 +32093,13 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         self.run_worker(
             self._persist_dreams_field("region", event.value.strip()),
-            group="settings-dreams",
+            group="settings-dreams-region",
             exclusive=True,
         )
 
     async def _persist_dreams_field(self, key: str, value: str) -> None:
         """Save or clear one free-text [dreams] key (model/region)."""
+        typed = value
         if key == "region" and value:
             try:
                 # Review of #2921, item 8: the region is embedded in the
@@ -32085,6 +32123,7 @@ class SettingsScreen(BaseAppScreen):
         # string it can use (review of #2921, round 4, C5).
         stored = dreams_setting(key)
         if isinstance(stored, str) and value == stored.strip():
+            self._show_stored_dreams_text(key, typed, value)
             return
         if stored is None and not value:
             return
@@ -32106,6 +32145,7 @@ class SettingsScreen(BaseAppScreen):
             return
         label = key.capitalize()
         if mutation.fully_applied:
+            self._show_stored_dreams_text(key, typed, value)
             self._settings_dreams_result = (
                 f"{label} saved." if value else f"{label} cleared."
             )
@@ -32122,6 +32162,15 @@ class SettingsScreen(BaseAppScreen):
         self._set_static_text(
             "#settings-dreams-result", self._settings_dreams_result
         )
+
+    def _show_stored_dreams_text(self, key: str, typed: str, stored: str) -> None:
+        """Put the stored text in its field, unless more was typed since."""
+        from ..Settings_Modules.unsaved_state import note_saved
+
+        for control in self.query(f"#settings-dreams-{key}").results(Input):
+            if control.value.strip() == typed:
+                control.value = stored
+        note_saved(self, f"settings-dreams-{key}", stored)
 
     @on(Button.Pressed, "#settings-dreams-topic-add")
     def handle_dreams_topic_add(self, event: Button.Pressed) -> None:
