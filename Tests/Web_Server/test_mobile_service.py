@@ -4198,6 +4198,95 @@ def test_a_failed_config_load_is_not_retried_until_the_file_changes(
     assert mobile_service.profile_config_snapshot() is fresh
 
 
+def test_a_failed_load_does_not_replace_a_concurrent_good_load_of_the_same_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Re-review item 1 (2026-12-03): two loads of the same file run at
+    once, one fails and one succeeds, and the failure finishes last. The
+    good load must stand: the next read is the warm hit on it, not ``{}``
+    until the file changes.
+
+    The interleaving is driven by events, not timing: the failing load (on
+    its own thread) waits inside ``load_settings`` until this thread's good
+    load of the same file has returned, then raises.
+
+    RED on 0e15f048bb: the failure was recorded last and pinned ``{}``.
+    """
+    from tldw_chatbook import config
+
+    _keep_the_snapshot_record(monkeypatch)
+    _set_profile({"chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL}})
+    real_load = config.load_settings
+    failing_load_entered = threading.Event()
+    good_load_returned = threading.Event()
+
+    def load(*args: Any, **kwargs: Any) -> Any:
+        if threading.current_thread().name != "failing-load":
+            return real_load(*args, **kwargs)
+        failing_load_entered.set()
+        if not good_load_returned.wait(timeout=10):
+            raise AssertionError("the good load never returned")
+        raise RuntimeError("config load refused")
+
+    monkeypatch.setattr(config, "load_settings", load)
+    failing_result: list[Mapping[str, object]] = []
+    failing = threading.Thread(
+        target=lambda: failing_result.append(mobile_service.profile_config_snapshot()),
+        name="failing-load",
+    )
+    failing.start()
+    try:
+        assert failing_load_entered.wait(timeout=10)
+        good = mobile_service.profile_config_snapshot()
+        assert good["chat_defaults"]["model"] == _PROFILE_MODEL
+    finally:
+        good_load_returned.set()
+        failing.join(timeout=10)
+    assert not failing.is_alive()
+    assert failing_result == [{}]
+
+    assert mobile_service.profile_config_snapshot() is good, (
+        "a failed load replaced a good load of the same file"
+    )
+
+
+def test_a_failed_warm_read_does_not_mark_a_file_that_loaded_fine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Re-review item 1 (2026-12-03): the file loaded fine and has not
+    changed, so the snapshot takes ``load_settings``' warm path. If that
+    read raises once (config.py's own edit check can rebuild there), the
+    call answers ``{}``, but the file is not remembered as failed: the next
+    read loads again and serves the good config.
+
+    RED on 0e15f048bb: the warm failure was recorded for the file, so every
+    later read answered ``{}`` without loading until the file changed.
+    """
+    from tldw_chatbook import config
+
+    _keep_the_snapshot_record(monkeypatch)
+    _set_profile({"chat_defaults": {"provider": "Anthropic", "model": _PROFILE_MODEL}})
+    good = mobile_service.profile_config_snapshot()
+    assert good["chat_defaults"]["model"] == _PROFILE_MODEL
+    real_load = config.load_settings
+    attempts: list[bool] = []
+
+    def fails_once(*args: Any, force_reload: bool = False, **kwargs: Any) -> Any:
+        attempts.append(force_reload)
+        if len(attempts) == 1:
+            raise RuntimeError("config load refused")
+        return real_load(*args, force_reload=force_reload, **kwargs)
+
+    monkeypatch.setattr(config, "load_settings", fails_once)
+    assert mobile_service.profile_config_snapshot() == {}
+    assert attempts == [False], "the unchanged file was not read warm"
+
+    assert mobile_service.profile_config_snapshot() is good, (
+        "a failed warm read marked a file that loaded fine as failed"
+    )
+    assert attempts == [False, False]
+
+
 @pytest.mark.parametrize("how", ["in_place", "atomic_replace"])
 def test_profile_config_snapshot_reloads_only_when_the_file_changed(
     monkeypatch: pytest.MonkeyPatch, how: str
