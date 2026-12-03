@@ -290,6 +290,52 @@ async def test_the_skip_confirm_says_the_provider_rejected_the_key(
         assert "Its last check failed, so it may not work yet." not in str(shown.message)
 
 
+@pytest.mark.parametrize(
+    ("provider", "key_verified", "row"),
+    [
+        ("nvidia", False, "– Provider — NVIDIA NIM (connection saved) (key not checked)"),
+        ("openrouter", False, "– Provider — OpenRouter (connection saved) (key not checked)"),
+        ("openrouter", True, "✓ Provider — OpenRouter (connection saved)"),
+    ],
+    ids=["nvidia-no-key-check", "openrouter-unverified", "openrouter-verified"],
+)
+@pytest.mark.asyncio
+async def test_a_skip_never_ticks_a_key_nothing_checked(
+    monkeypatch, provider, key_verified, row
+):
+    """Code review item 1 (TASK-34100.2 AC#3 contract): a key nothing could
+    check (NVIDIA NIM, Novita) reads '– Provider — … (key not checked)', and
+    OpenRouter reads ✓ only when its key check really passed. After a skip
+    the row read '✓ Provider — NVIDIA NIM (connection saved)': the mark took
+    the row's detail for a provider key, and 'NVIDIA NIM (connection saved)'
+    is not one. The primary action is read before the mark, as for any
+    provider, so it still offers Review provider setup into Model."""
+    from dataclasses import replace
+
+    from Tests.Wizards.model_skip_harness import listed
+
+    for name in ("NVIDIA_API_KEY", "OPENROUTER_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    result = replace(listed(provider, "model-a", "model-b"), key_verified=key_verified)
+    wizard = skip_wizard(monkeypatch, provider=provider, result=result)
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await to_model_with_a_typed_key(pilot, wizard, provider)
+        shown = await ask_and_wait(pilot, app, wizard)
+        shown.query_one("#confirm-button", Button).press()
+        await wait_for_step(pilot, wizard, STEP_VOICE)
+
+        rows = await _to_summary(pilot, wizard)
+        assert row in rows.splitlines(), rows
+        review = wizard.query_one("#setup-exit-chat", Button)
+        assert str(review.label) == "Review provider setup"
+        assert review.tooltip == "Return to Model and choose a default model."
+        review.press()
+        await wait_for_step(pilot, wizard, STEP_MODEL)
+
+    assert provider_table(provider).get("api_key") == TYPED_KEY
+
+
 @pytest.mark.asyncio
 async def test_a_resumed_summary_after_a_skip_still_names_the_saved_connection(
     monkeypatch,

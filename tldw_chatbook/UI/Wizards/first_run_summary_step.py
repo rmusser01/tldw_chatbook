@@ -414,11 +414,12 @@ class SummaryStep(SetupStep):
         rows = apply_probe_failure_to_summary_rows(rows, probe_failure)
         staged = getattr(self.wizard, "staged_provider_draft", None)
         skipped = model_skip.skipped_provider(self.wizard)
+        provider_named: str | None = None
         if skipped:
             # TASK-34100.7 AC#1: the skip saved the connection; name the model
             # (also after a resume, review r1-02, and after a failed check),
             # unless the unchanged default can already chat (review r2-01).
-            rows = model_skip.rows_after_skip(
+            rows, provider_named = model_skip.rows_after_skip(
                 rows, skipped, row_states, config, probe_failure
             )
             # Review r1 F1: the action follows the rows as painted, so an
@@ -449,12 +450,14 @@ class SummaryStep(SetupStep):
         )
         # TASK-34100.2 AC#3: a key nothing could check (NVIDIA NIM, Novita)
         # reads '– Provider — nvidia (key not checked)', never ✓; OpenRouter
-        # and Hugging Face only when their key check really passed.
+        # and Hugging Face only when their key check really passed. After a
+        # Model skip the row's detail is copy, so the skip names its provider.
         rows = mark_unchecked_listing_keys(
             rows,
             key_verified_for=lambda provider: listing_key_verified(
                 self.wizard, provider
             ),
+            provider=provider_named,
         )
 
         primary, _, _ = build_first_run_summary_actions(

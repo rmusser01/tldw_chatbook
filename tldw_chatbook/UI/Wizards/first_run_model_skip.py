@@ -274,7 +274,7 @@ def rows_after_skip(
     row_states: dict[str, str],
     config: object,
     probe_failure: str = "",
-) -> tuple[Any, ...]:
+) -> tuple[tuple[Any, ...], str | None]:
     """The Summary after a Model skip names the missing model, not Provider.
 
     The rows are read from the saved config, whose ``[chat_defaults]`` the
@@ -301,7 +301,11 @@ def rows_after_skip(
         probe_failure: The wizard's classified check failure, or "".
 
     Returns:
-        The rows to paint.
+        The rows to paint, and the provider their Provider row names when
+        the overlay rewrote it (None when the config's row stands, whose
+        detail is the default's provider key). The Summary's key-check mark
+        reads it, so a skipped NVIDIA NIM or unverified OpenRouter key is
+        never ✓ (code review, item 1).
     """
     saved = config if isinstance(config, Mapping) else {}
     default_provider, default_model = _current_default(saved)
@@ -319,7 +323,7 @@ def rows_after_skip(
             if row.label == "Default model"
             else row
             for row in rows
-        )
+        ), None
     display = _display(provider_key)
     failed = wizard_state.probe_failure_summary_detail(probe_failure)
 
@@ -348,7 +352,7 @@ def rows_after_skip(
             )
         return row
 
-    return tuple(overlay(row) for row in rows)
+    return tuple(overlay(row) for row in rows), (None if default_chats else provider_key)
 
 
 def review_lands_on_model(

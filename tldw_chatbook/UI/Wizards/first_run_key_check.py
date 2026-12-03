@@ -253,6 +253,7 @@ def mark_unchecked_listing_keys(
     rows: tuple[Any, ...],
     *,
     key_verified_for: Callable[[str], bool] | None = None,
+    provider: str | None = None,
 ) -> tuple[Any, ...]:
     """The Summary's Provider row never reads ✓ for a key nothing checked.
 
@@ -266,6 +267,11 @@ def mark_unchecked_listing_keys(
         rows: The Summary rows.
         key_verified_for: The recorded verdict for a provider
             (``listing_key_verified``); None means nothing was recorded.
+        provider: The provider the Provider row names. None reads it from
+            the row's detail, where ``build_summary_rows`` writes the bare
+            ``[chat_defaults]`` provider. A row whose detail is copy (a Model
+            skip's 'NVIDIA NIM (connection saved)') must name it here, or
+            the mark never fires (TASK-34100.7 code review, item 1).
 
     Returns:
         The rows, with an unchecked Provider row marked.
@@ -276,16 +282,16 @@ def mark_unchecked_listing_keys(
     )
 
     def unchecked(row: Any) -> bool:
-        provider = getattr(row, "detail", "")
+        named = getattr(row, "detail", "") if provider is None else provider
         if not (
             getattr(row, "label", "") == "Provider"
             and getattr(row, "state", "") == ROW_CONFIGURED
-            and _public_listing(provider)
+            and _public_listing(named)
         ):
             return False
-        if not key_can_be_checked(provider):
+        if not key_can_be_checked(named):
             return True
-        return not (key_verified_for is not None and key_verified_for(provider))
+        return not (key_verified_for is not None and key_verified_for(named))
 
     return tuple(
         replace(row, state=ROW_DEFAULT, detail=f"{row.detail} {_UNCHECKED_SUFFIX}")

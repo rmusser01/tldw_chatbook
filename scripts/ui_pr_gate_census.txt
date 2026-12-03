@@ -4460,3 +4460,6 @@ Tests/UI/test_first_run_model_skip_summary.py::test_a_resumed_summary_after_a_sk
 Tests/UI/test_first_run_model_repick_after_summary.py::test_a_model_picked_after_back_from_the_summary_is_the_one_saved
 Tests/UI/test_first_run_model_repick_after_summary.py::test_an_outside_change_after_the_wizards_save_still_refuses_the_repick
 Tests/UI/test_first_run_model_repick_after_summary.py::test_the_baseline_stands_in_only_for_an_older_view_of_the_same_connection
+# 2026-12-03, TASK-34100.7 code review (g01): the fixes' new mounted pins, one
+# node per test function, appended so they gate the PR like the r2 entries above.
+Tests/UI/test_first_run_model_skip_summary.py::test_a_skip_never_ticks_a_key_nothing_checked
