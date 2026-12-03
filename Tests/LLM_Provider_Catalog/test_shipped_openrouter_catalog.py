@@ -9,6 +9,11 @@ picked one got 'model not found' on the first send. The replacements are ids
 that list returned that day; ``Helper_Scripts/smoke_shipped_model_ids.py
 --providers openrouter`` is the live half and re-checks them.
 
+The image-generation default (``[image_generation.openrouter] default_model``
+and ``DEFAULT_OPENROUTER_IMAGE_MODEL``) is a shipped OpenRouter id too, held
+to the same rule since review round r2 (N1): it went stale once already
+(task-620: ``openai/gpt-image-1`` 404'd).
+
 The config.py literal ``API_MODELS_BY_PROVIDER["OpenRouter"]`` is read from
 source with ``ast``. Importing ``API_MODELS_BY_PROVIDER`` would compare the
 template with itself: config.py rebinds that name from the parsed template
@@ -36,8 +41,10 @@ _PACKAGE = Path(__file__).resolve().parents[2] / "tldw_chatbook"
 #: Not listed by OpenRouter's public model list on 2026-12-03 (468 ids, exact
 #: match including case). The first nine were in the shipped catalog; then
 #: the shipped default in its shipped casing and the two handler fallbacks;
-#: last, config.py's legacy ``openrouter_api`` default (review round r1, F1:
-#: re-fetched 2026-12-03T21:01Z, 468 ids, still not listed).
+#: then config.py's legacy ``openrouter_api`` default (review round r1, F1:
+#: re-fetched 2026-12-03T21:01Z, 468 ids, still not listed); last, task-620's
+#: retired image-generation default (review round r2, N1: re-fetched
+#: 2026-12-03T21:50Z, 468 ids, still not listed).
 MISSING_FROM_OPENROUTER_LIST = frozenset(
     {
         "anthropic/claude-3.7-sonnet",
@@ -53,6 +60,7 @@ MISSING_FROM_OPENROUTER_LIST = frozenset(
         "mistralai/mistral-7b-instruct:free",
         "mistralai/mistral-7b-instruct",
         "microsoft/wizardlm-2-8x22b",
+        "openai/gpt-image-1",
     }
 )
 
@@ -144,6 +152,31 @@ def _config_py_legacy_openrouter_default() -> str:
     return defaults[0]
 
 
+def _image_generation_code_default() -> str:
+    """``Image_Generation/config.py``'s ``DEFAULT_OPENROUTER_IMAGE_MODEL``.
+
+    The OpenRouter image adapter sends it when neither the request, the
+    ``OPENROUTER_IMAGE_MODEL`` env var nor the config names a model.
+    """
+    defaults = [
+        node.value.value
+        for node in ast.walk(_tree("Image_Generation/config.py"))
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "DEFAULT_OPENROUTER_IMAGE_MODEL"
+            for target in node.targets
+        )
+        and isinstance(node.value, ast.Constant)
+    ]
+    assert len(defaults) == 1, "expected one DEFAULT_OPENROUTER_IMAGE_MODEL"
+    return defaults[0]
+
+
+def _template_image_default() -> str:
+    return DEFAULT_CONFIG_FROM_TOML["image_generation"]["openrouter"]["default_model"]
+
+
 def _template_ids() -> list[str]:
     return list(DEFAULT_CONFIG_FROM_TOML["providers"]["OpenRouter"])
 
@@ -160,6 +193,11 @@ def test_the_shipped_default_is_not_a_missing_id() -> None:
     assert _shipped_default() not in MISSING_FROM_OPENROUTER_LIST
 
 
+def test_the_shipped_image_generation_default_is_not_a_missing_id() -> None:
+    """Review round r2 (N1): ``[image_generation.openrouter] default_model``."""
+    assert _template_image_default() not in MISSING_FROM_OPENROUTER_LIST
+
+
 def test_the_config_py_literal_equals_the_template_and_names_no_missing_id() -> None:
     literal = _config_py_openrouter_literal()
 
@@ -170,15 +208,24 @@ def test_the_config_py_literal_equals_the_template_and_names_no_missing_id() -> 
 def test_no_handler_fallback_names_a_missing_id() -> None:
     """A send with no model configured reaches the two handler fallbacks;
     config.py's legacy ``openrouter_api`` default has no reader today but
-    ships all the same. Each must also be an id the smoke script checks (the
-    shipped default or a catalog id), so a fallback cannot drift out of the
-    live check's sight."""
+    ships all the same; an image generation with no model reaches
+    ``DEFAULT_OPENROUTER_IMAGE_MODEL`` (review round r2, N1). Each must also
+    be an id the smoke script checks (the shipped default, a catalog id or
+    the template's image-generation default), so a fallback cannot drift out
+    of the live check's sight."""
     fallbacks = {
         "openrouter.py": _openrouter_handler_fallback(),
         "Summarization_General_Lib.py": _summarizer_openrouter_fallback(),
         "config.py [API] openrouter_model": _config_py_legacy_openrouter_default(),
+        "Image_Generation/config.py DEFAULT_OPENROUTER_IMAGE_MODEL": (
+            _image_generation_code_default()
+        ),
     }
-    checked_by_smoke = {_shipped_default(), *_template_ids()}
+    checked_by_smoke = {
+        _shipped_default(),
+        *_template_ids(),
+        _template_image_default(),
+    }
 
     assert {
         name: model
