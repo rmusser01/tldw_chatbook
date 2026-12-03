@@ -1894,8 +1894,10 @@ def inject_resume_agent_markers(
       ``answering_null_runs`` (it finished, so it answered a turn without
       recording its reply) goes with the NULL attempt listed just before it
       instead: Send without capture answering a blocked turn (review r2 F5).
-      A NULL attempt after another attempt is a new turn and keeps the rule
-      above.
+      Before every id-anchored run this pairing needs the attempt's reply to
+      carry a generation state, which legacy replies lack (code review item
+      2). A NULL attempt after another attempt is a new turn and keeps the
+      rule above.
       Off-path id-anchored runs listed between it and those bounds tell
       where its turn can be (review r2 F2): one listed before it ran on a
       branch that left the path at some message, so the NULL run's turn
@@ -2088,7 +2090,16 @@ def inject_resume_agent_markers(
                 None,
             )
         in_window = seen_at[position]
-        answers = in_window and position in answering_null_runs
+        # Before every id-anchored run, only a reply saved with a generation
+        # state (any build that records reply ids) shows the pairing's shape;
+        # legacy runs keep the ordinal fallback (code review item 2).
+        answers = position in answering_null_runs and (
+            in_window
+            or (
+                attempt_reply is not None
+                and messages[attempt_reply].assistant_generation_state is not None
+            )
+        )
         # A NULL attempt never finished a reply of its own: a finished reply
         # no run claims was answered on the plain path (a one-shot /prefill,
         # or the agent_runtime kill-switch off), which records no run. Unless

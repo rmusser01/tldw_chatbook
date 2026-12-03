@@ -977,3 +977,102 @@ def test_a_finished_reply_the_next_unanchored_run_answered_is_still_taken() -> N
         ERROR_ROW,
         SEND_WITHOUT_CAPTURE_ROW,
     ]
+
+
+def test_an_unanchored_answer_on_a_chats_first_turn_stays_with_its_attempt() -> None:
+    """Code review item 2: the chat's first send blocked and Send without
+    capture answered it without recording its reply. Both runs are listed
+    before every anchored run, where the pairing did not apply, so the
+    answering run's rows were drawn under reply 2."""
+    blocks = [
+        (None, [_marker(ERROR_ROW)]),
+        (None, [_marker(SEND_WITHOUT_CAPTURE_ROW)]),
+        ("a2", []),
+    ]
+
+    result = inject_resume_agent_markers(
+        _generated(_on_path(*THREE_TURN_PATH[:4])), blocks, answering_null_runs={1}
+    )
+
+    contents = [message.content for message in result]
+    assert contents[contents.index("reply 1") : contents.index("turn 2")] == [
+        "reply 1",
+        ERROR_ROW,
+        SEND_WITHOUT_CAPTURE_ROW,
+    ]
+
+
+def test_legacy_finished_runs_before_generation_states_keep_ordinal_placement() -> None:
+    """Control for item 2: runs from before replies had a generation state
+    (legacy data) keep the ordinal fallback even when one of them finished
+    right after one that failed: each run had a reply of its own then."""
+    blocks = [
+        (None, [_marker("⚙ first")]),
+        (None, [_marker("⚙ second")]),
+        ("a3", []),
+    ]
+
+    result = inject_resume_agent_markers(
+        _three_turns(), blocks, answering_null_runs={1}
+    )
+
+    assert _owner_of(result, "⚙ first") == "reply 1"
+    assert _owner_of(result, "⚙ second") == "reply 2"
+
+
+def test_the_bridge_pairs_an_unanchored_answer_on_a_chats_first_turn(tmp_path) -> None:
+    """Code review item 2 through the real AgentRunsDB, bridge and the
+    Console's resume seam: the chat's first send blocked (``error``), Send
+    without capture answered it but recorded no reply id (``done``), then
+    turn 2 was answered (``a2``). Both runs' rows land on reply 1."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Agents.agent_models import STEP_TOOL_RESULT
+    from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
+
+    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    conversation = "first-turn-answering-null"
+    blocked = db.create_run(conversation_id=conversation, agent_kind="primary")
+    db.append_steps(
+        blocked,
+        [
+            {
+                "index": 0,
+                "kind": "error",
+                "summary": "trace capture could not be saved, so this request was not sent",
+            }
+        ],
+    )
+    db.set_status(blocked, "error")
+    answered = db.create_run(conversation_id=conversation, agent_kind="primary")
+    db.append_steps(
+        answered,
+        [{"index": 0, "kind": STEP_TOOL_RESULT, "tool_name": "calculator", "result": "4"}],
+    )
+    db.set_status(answered, "done")
+    run_id = db.create_run(
+        conversation_id=conversation, agent_kind="primary", assistant_message_id="a2"
+    )
+    db.set_status(run_id, "done")
+    bridge = ConsoleAgentBridge(agent_runs_db=db, store=None, provider_gateway=None)
+    groups = bridge.resume_marker_block_groups(conversation)
+    error_row, tool_row = (
+        next(marker.content for marker in groups.primary[0][1] if "trace" in marker.content),
+        next(marker.content for marker in groups.primary[1][1] if marker.content.startswith("⚙")),
+    )
+
+    result = ConsoleAgentController._inject_resume_agent_markers(
+        SimpleNamespace(_ensure_console_agent_bridge=lambda: bridge),
+        _generated(_on_path(*THREE_TURN_PATH[:4])),
+        conversation,
+    )
+
+    assert groups.answering_null_runs == {1}
+    contents = [message.content for message in result]
+    assert contents[contents.index("reply 1") : contents.index("turn 2")] == [
+        "reply 1",
+        error_row,
+        tool_row,
+    ]
