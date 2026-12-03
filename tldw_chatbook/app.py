@@ -189,6 +189,7 @@ from tldw_chatbook.TTS.profile_types import ProfileRepositoryState
 from tldw_chatbook.Utils.app_shutdown import register_running_app
 from tldw_chatbook.Utils.boot_worker_policy import (
     BOOT_WORKER_KEY_BY_IDENTITY,
+    FULL_AGENT_TOOLS_UPGRADE_KEY,
     MAX_CONCURRENT_STAGGERED_BOOT_WORKERS,
     STAGGERED_BOOT_WORKER_KEYS,
     StaggeredBootWorkerGate,
@@ -1228,7 +1229,9 @@ class TldwCli(
         # (`leave_console_runtime`); the runtime itself is destroyed once,
         # here, at exit (`_shutdown_console_runtime`).
         self.console_needs_attention = False
-        self.console_runtime: ConsoleRuntime | None = ConsoleRuntime(self)
+        self.console_runtime: ConsoleRuntime | None = ConsoleRuntime(
+            self, tools_check_pending=self._full_agent_tools_check_pending
+        )
         # The disposed runtime after quit, so late access cannot rebuild it.
         self.retired_console_runtime: ConsoleRuntime | None = None
         self._console_runtime_shutdown_task: asyncio.Task[None] | None = None
@@ -4777,6 +4780,11 @@ class TldwCli(
             )
             return None
         return starter()
+
+    def _full_agent_tools_check_pending(self) -> bool:
+        """Whether the one-time Full agent tools check can still write (TASK-43755)."""
+        gate = self._boot_worker_gate
+        return gate is not None and gate.holds(FULL_AGENT_TOOLS_UPGRADE_KEY)
 
     def _start_staggered_boot_workers(self) -> None:
         """Open the admission gate for the post-readiness boot fleet.

@@ -208,7 +208,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-43106 (owner rule: raise by the change's own lines): 5,729
     # -> 5,740 (+11), search_themes opens the stable palette, beside
     # action_command_palette.
-    "tldw_chatbook/app.py": 5740,
+    # 2026-12-03, TASK-43755 (owner rule: raise by the change's own lines):
+    # +8 on dev's 5,739, the app hands the Console runtime the one-time tools
+    # check's pending predicate (5,739 -> 5,747).
+    "tldw_chatbook/app.py": 5747,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
@@ -1699,8 +1702,9 @@ _BUDGETS: dict[str, int] = {
     # stash: +26; re-measured on dev 68984c789c (7,122 -> 7,148).
     # Review r1, same day: the stash's name moved here from its two writers: +16.
     # 2026-12-03, TASK-43755 (owner rule: raise by the change's own lines):
-    # +3, a Console send waits for the one-time tools check (7,164 -> 7167).
-    "tldw_chatbook/Chat/console_runtime.py": 7167,
+    # +5, a Console send waits for the one-time tools check, on a predicate
+    # the app passes in (7,164 -> 7,169).
+    "tldw_chatbook/Chat/console_runtime.py": 7169,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

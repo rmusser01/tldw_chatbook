@@ -170,9 +170,6 @@ _SERVED_CLIENT_ID = "full-agent-tools-upgrade"
 #: boot tier's one slot (``Utils/boot_worker_policy.py``) -- never the UI.
 DETECTION_BUDGET_SECONDS = 5.0
 
-#: This check's staggered boot worker key (``Utils/boot_worker_policy.py``).
-_BOOT_WORKER_KEY = "full_agent_tools_upgrade"
-
 #: How long a Console send waits for this launch's check (TASK-43755): the
 #: detection budget, the one write, and Actor Pack recovery ahead of it in
 #: the boot tier's one slot.
@@ -188,16 +185,7 @@ class FullAgentToolsCheckPending(RuntimeError):
     """A Console send's hold ran out before the one-time check landed."""
 
 
-def _check_pending(app: Any) -> bool:
-    gate = getattr(app, "_boot_worker_gate", None)
-    return (
-        gate is not None
-        and not gate.is_closed
-        and _BOOT_WORKER_KEY in (*gate.pending, *gate.in_flight)
-    )
-
-
-async def hold_send_until_checked(app: Any) -> None:
+async def hold_send_until_checked(pending: Callable[[], bool] | None) -> None:
     """Hold a Console send until this launch's check has landed (TASK-43755).
 
     Owner decision 2026-12-03, "Hold until the check lands": the check's one
@@ -209,7 +197,8 @@ async def hold_send_until_checked(app: Any) -> None:
     the gate closed for shutdown.
 
     Args:
-        app: The application whose boot gate runs the check.
+        pending: Whether the check can still write config (the app's
+            ``_full_agent_tools_check_pending``); ``None`` never holds.
 
     Raises:
         FullAgentToolsCheckPending: ``CHECK_PENDING_COPY``, when the check has
@@ -220,7 +209,7 @@ async def hold_send_until_checked(app: Any) -> None:
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + SEND_HOLD_SECONDS
-    while _check_pending(app):
+    while pending is not None and pending():
         if loop.time() >= deadline:
             raise FullAgentToolsCheckPending(CHECK_PENDING_COPY)
         # ponytail: polls the loop-owned gate; await its completion if 50 ms matters.
