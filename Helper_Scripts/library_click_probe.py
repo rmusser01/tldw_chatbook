@@ -39,10 +39,8 @@ import collections
 import os
 import statistics
 import sys
-import tempfile
 import threading
 import time
-from pathlib import Path
 
 from textual._compositor import Compositor
 from textual.widget import Widget
@@ -55,35 +53,9 @@ from textual.widgets import Button
 # because the ordering was overlooked.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# Isolation, before any app import (TASK-41761). The app resolves its profile
-# from HOME (USERPROFILE on Windows) and TLDW_CONFIG_PATH, and ignores
-# XDG_DATA_HOME (Backup_Recovery/profile_paths.py). The suite's bootstrap points
-# all of them, and XDG_CONFIG_HOME/XDG_DATA_HOME, at a fresh sandbox it removes
-# at exit, refuses writes to the real profile, and denies network egress. Drop
-# what would hand it a root that is not fresh, and the XDG names it leaves.
-for _name in (
-    "TLDW_TEST_CONFIG_ROOT",
-    "TLDW_TEST_CONFIG_ROOT_OWNER",
-    "PYTEST_XDIST_WORKER",
-    "TLDW_TEST_REAL_KEYRING",
-    "XDG_CACHE_HOME",
-    "XDG_STATE_HOME",
-):
-    os.environ.pop(_name, None)
-import Tests.conftest  # noqa: E402,F401
-from tldw_chatbook.Backup_Recovery import profile_paths  # noqa: E402
-
-_SANDBOX = Path(os.environ["TLDW_TEST_CONFIG_ROOT"]).resolve()
-# The test app's own mkdtemp folders go with the sandbox.
-tempfile.tempdir = str(_SANDBOX)
-for _path in (
-    Path.home(),
-    profile_paths.effective_config_path(),
-    profile_paths.default_config_path(),
-    profile_paths.selected_default_base_data_dir(),
-):
-    if not _path.resolve().is_relative_to(_SANDBOX):
-        raise SystemExit(f"refusing to run: {_path} is outside the probe's sandbox")
+# Isolation, before any app import (TASK-41761): the probe runs in the test
+# suite's sandbox profile and refuses a profile outside it.
+import library_probe_sandbox  # noqa: E402,F401
 
 from Tests.UI.app_factory import _build_test_app  # noqa: E402
 from Tests.UI.test_library_shell import (  # noqa: E402

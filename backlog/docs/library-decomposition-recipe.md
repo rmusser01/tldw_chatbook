@@ -2023,7 +2023,9 @@ a row open paints by partial update.
 
 The probe runs in the test suite's sandbox profile, set up before any app
 import, and refuses to start if a profile path resolves outside it. The
-command above therefore never opens the caller's own profile.
+command above therefore never opens the caller's own profile. §26's teardown
+probe and the restyle-attribution probe import the same setup
+(`Helper_Scripts/library_probe_sandbox.py`).
 
 **Run it as a PAIR on the same machine, and run the pair TWICE with the tree
 order swapped** (added at the wave-6 close, §21, which was the first close to

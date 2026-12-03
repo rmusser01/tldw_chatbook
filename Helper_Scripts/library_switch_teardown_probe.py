@@ -66,6 +66,8 @@ Run it from a SCRATCH worktree, per recipe §9's same-checkout-location rule
 (``backlog/docs/library-decomposition-recipe.md``).
 
 Usage: .venv/bin/python Helper_Scripts/library_switch_teardown_probe.py
+The probe runs in the test suite's own sandbox profile, never in the
+caller's (see the imports).
 """
 from __future__ import annotations
 
@@ -84,6 +86,10 @@ from textual.widget import Widget
 from textual.widgets import Button
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# Isolation, before any app import (TASK-43104): the probe runs in the test
+# suite's sandbox profile and refuses a profile outside it.
+import library_probe_sandbox  # noqa: E402,F401
 
 from Tests.UI.app_factory import _build_test_app  # noqa: E402
 from Tests.UI.test_library_shell import (  # noqa: E402
