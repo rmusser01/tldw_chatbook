@@ -58,6 +58,9 @@ def _maintenance_resume() -> None:
 class LocalAudioServicesService:
     """Expose local audio availability and immediate TTS generation."""
 
+    _tts_content_type = staticmethod(speech_content_type)
+    _tts_provider_for_model = staticmethod(speech_provider_for_model)
+
     def __init__(
         self,
         *,
@@ -325,11 +328,11 @@ class LocalAudioServicesService:
                     payload.get("filename")
                     or f"local_speech_{history_id}.{response_format}"
                 )
-                content_type = speech_content_type(response_format)
+                content_type = self._tts_content_type(response_format)
                 record = {
                     "id": history_id,
                     "created_at": datetime.now(timezone.utc).isoformat(),
-                    "provider": speech_provider_for_model(model),
+                    "provider": self._tts_provider_for_model(model),
                     "model": model,
                     "voice": voice,
                     "response_format": response_format,
