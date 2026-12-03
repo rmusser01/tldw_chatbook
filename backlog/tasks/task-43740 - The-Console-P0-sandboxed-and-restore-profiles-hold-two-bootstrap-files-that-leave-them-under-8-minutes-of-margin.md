@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - '@claude'
 created_date: '2026-11-30 21:56'
-updated_date: '2026-11-30 23:42'
+updated_date: '2026-12-03 16:48'
 labels:
 - follow-up
 - ci
@@ -104,3 +104,12 @@ The split pin now allows the named whole files in `TRACED_EXTRA_FILES` in the tr
 - **ADR-103:** both change its counts; combined 34 eligible test jobs, 34 runners, 35 with perf-guard.
 - **Time:** #3804 also puts the native workflow planning file (328-600 s on the 11-30 PR runs) into that tail, so with both the tail replays at 22.1-38.3. The traced profile cannot take that file either (about 24.8 now), so whoever lands second re-places it.
 
+**AC#2 record (round 31, 2026-12-03).** Nightly regression runs since #3852 merged (2026-12-01 03:17Z); each head contains it. Console P0 job wall time (job start to end, setup included) from the run's job records, cap 35 min, so 27 is the 8-minute line:
+
+| Nightly run (date, head) | sandboxed | restore | traced | admission-sensitive | admission-sensitive 2 |
+|---|---|---|---|---|---|
+| 46617169240 (12-01, a427772225; run cancelled, the P0 jobs completed) | 16.2 | 23.3 | 21.4 | 20.8 | 16.2 |
+| 46851863567 (12-02, dd853d98f3) | 18.2 | 18.8 | 23.2 | 17.2 | 19.5 |
+| 47078066782 (12-03, 8915d6bede) | 18.2 | 23.5 | 19.0 | 21.3 | 15.1 |
+
+Every profile ended at least 11.5 minutes under the cap (slowest: restore 23.5). 3 of the 10 nightlies have run, so the task stays In Progress.
