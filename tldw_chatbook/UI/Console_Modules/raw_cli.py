@@ -32,6 +32,7 @@ from ...Chat.console_raw_cli import (
     LOCAL_COMMAND_TASK,
     LOCAL_COMMAND_TOOL_NAME,
     RAW_CLI_ARM_DISCLOSURE_LINES,
+    create_local_command_log_container,
     format_raw_cli_content,
     local_command_run_status,
     raw_cli_activity_presentation,
@@ -667,6 +668,10 @@ class ConsoleRawCliController:
                 root = custody.log_root if custody is not None else self._run_log_access()
                 if root is None:
                     raise RuntimeError("local command run-log root unavailable")
+                # The writer's bind refuses a not-yet-existing direct child of
+                # the user data directory, so the owner creates its own
+                # container first (TASK-44900).
+                create_local_command_log_container(Path(root))
                 candidate_writer = RunLogWriter(
                     root=Path(root),
                     dir_name=LOCAL_COMMAND_RUN_LOG_DIR,

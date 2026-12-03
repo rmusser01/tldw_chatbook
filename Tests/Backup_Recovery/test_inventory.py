@@ -726,3 +726,54 @@ def test_source_discovery_rejects_unqualified_adapter_deletion_evidence(
     result = discover((config_file(tmp_path),))
     assert "config_discovery_failure" in result.issues
     assert not any(item.deletion_validated for item in result.items)
+
+
+def test_raw_cli_run_logs_are_owned_by_agent_history(tmp_path):
+    """TASK-44900: the Raw CLI's own run-log directory is declared, not unknown.
+
+    ``<user data>/.local-command-runs`` is the app-private home ADR-094 gives
+    Raw CLI run logs. Before it was declared, its mere existence made every
+    backup of the profile incomplete (``unsupported_owner``).
+    """
+    from tldw_chatbook.Backup_Recovery import owner_registry
+    from tldw_chatbook.Backup_Recovery.profile_paths import (
+        LOCAL_COMMAND_RUN_LOG_CONTAINER,
+    )
+
+    owner_registry.install_adapters()
+    config = config_file(tmp_path)
+    root = tmp_path / "data" / "Ada"
+    root.mkdir(parents=True)
+    container = root / LOCAL_COMMAND_RUN_LOG_CONTAINER
+    fresh = discover((config,))
+    absent = [item for item in fresh.items if item.path == container]
+    assert [(item.owner, item.status) for item in absent] == [
+        ("agents.history", "unused")
+    ]
+
+    run = container / "local-run-1"
+    run.mkdir(parents=True)
+    (container / ".gitignore").write_text("*\n")
+    (run / "logs.0001.txt").write_bytes(b"retained local command record")
+    (run / "MANIFEST").write_bytes(b"{}")
+    (root / ".other-runs").mkdir()
+    result = discover((config,))
+
+    unknown = {item.path for item in result.items if item.owner == "unknown"}
+    assert unknown == {root / ".other-runs"}, unknown
+    history = {
+        item.path: item.status
+        for item in result.items
+        if item.owner == "agents.history" and item.path is not None
+    }
+    assert history[container] == "included_directory"
+    assert history[run] == "included_directory"
+    assert history[run / "logs.0001.txt"] == "included"
+    assert history[run / "MANIFEST"] == "included"
+    assert history[container / ".gitignore"] == "included"
+    # Retained local-command logs are evidence of prior use, exactly like the
+    # agents' own: their run database cannot then be reported unused.
+    assert any(
+        item.owner == "agents.history" and item.status == "missing_required"
+        for item in result.items
+    )

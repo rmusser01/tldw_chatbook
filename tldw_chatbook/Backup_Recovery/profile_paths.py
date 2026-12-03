@@ -41,6 +41,11 @@ DEFAULT_DATA_FALLBACK_DIRECTORY = ".tldw_cli-data"
 #: root's home-level parent. One name for the selector, the admission check and
 #: the PERF-07 memo stamp.
 DATA_ROOT_LOCK_NAME = ".tldw_cli-data-root.lock"
+#: The Raw CLI's app-private run-log directory, directly in the profile's user
+#: data directory (ADR-094). One name for the Raw CLI owner that creates it,
+#: the ``RunLogWriter`` that fills it (its ``local-command-runs`` dir name,
+#: dotted) and the ``agents.history`` backup owner that declares it (TASK-44900).
+LOCAL_COMMAND_RUN_LOG_CONTAINER = ".local-command-runs"
 
 
 #: Advanced by ``forget_windows``. A look that began before it is not kept

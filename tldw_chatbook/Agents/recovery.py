@@ -1,4 +1,5 @@
-"""Retained run-log bytes from exact sandbox and registered workspace roots."""
+"""Retained run-log bytes from exact sandbox and registered workspace roots,
+plus the profile's own Raw CLI run-log directory."""
 
 import sqlite3
 from contextlib import closing
@@ -12,6 +13,7 @@ from tldw_chatbook.Backup_Recovery.models import (
     storage_logical_id,
 )
 from tldw_chatbook.Backup_Recovery.profile_paths import (
+    LOCAL_COMMAND_RUN_LOG_CONTAINER,
     lexical_path,
     setting,
     user_data_dir,
@@ -197,6 +199,20 @@ class _RunLogs(_RawDeclaration):
                             for item in group
                         )
                     result.extend(group)
+        # The Raw CLI's app-private run logs (ADR-094): exactly this one dotted
+        # directory of the profile data directory, which the Raw CLI owner
+        # creates before its first log (TASK-44900). Its rows are agent-run
+        # bytes keyed by AgentRuns local_command rows; nothing else in the data
+        # directory belongs to this owner.
+        local_commands = self._tree(
+            config, user_data_dir(config) / LOCAL_COMMAND_RUN_LOG_CONTAINER
+        )
+        if any(
+            item.status in {"included", "included_directory"}
+            for item in local_commands
+        ):
+            retained_logs = True
+        result.extend(local_commands)
         if unused_runs is not None and (bound_root or retained_logs):
             # Retained installed run logs are observable evidence of prior use.
             result.append(

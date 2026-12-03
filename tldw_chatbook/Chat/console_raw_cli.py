@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 import asyncio
 import math
+from pathlib import Path
 import threading
 import time
 from types import ModuleType
@@ -216,6 +217,54 @@ def local_command_run_status(result: RawCliResult) -> str:
     if result.terminal_state == "cancelled":
         return "cancelled"
     return "error"
+
+
+def create_local_command_log_container(root: Path) -> Path:
+    """Create the Raw CLI's own run-log directory under ``root`` before binding.
+
+    In production ``root`` is the profile's user data directory, and the
+    directory is ADR-094's app-private home for Raw CLI run logs. The
+    agent-facing sensitive-path rule refuses every not-yet-existing direct
+    child of the user data directory: a brand-new name there may be a future
+    app state file, and an agent planting a directory at one is a denial of
+    service (``Utils/sensitive_paths.refuses_new_directory_chain``). The same
+    rule leaves the app's own EXISTING containers reachable (``tool_sandbox``
+    and the rest), because the app creates each of them itself.
+    ``RunLogWriter.bind`` checks its base directory with that agent-facing rule
+    before creating it, so on a profile where this directory did not exist
+    yet, the bind was refused and every command's private log was lost
+    (TASK-44900). The owner therefore creates its container first, as the app
+    does for its other containers. The rule is unchanged, and the writer's own
+    link and containment checks still decide whether to use the result.
+
+    Only this one directory is created, owner-only, and never through a link:
+    ``mkdir`` does not follow a link at its final component, and an entry of
+    any kind already at this name is left as it is for the writer's checks to
+    accept or refuse. Missing parents are created, as the writer would.
+
+    Args:
+        root: The run-log root the writer will be bound to.
+
+    Returns:
+        The container path, ``root / LOCAL_COMMAND_RUN_LOG_CONTAINER``.
+
+    Raises:
+        RecoveryRequired: Storage admission is unavailable (for example during
+            a backup or restore).
+        OSError: The directory could not be created.
+    """
+    from tldw_chatbook.Backup_Recovery.profile_paths import (
+        LOCAL_COMMAND_RUN_LOG_CONTAINER,
+    )
+    from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
+
+    container = Path(root) / LOCAL_COMMAND_RUN_LOG_CONTAINER
+    with acquire_storage(Path(root)):
+        try:
+            container.mkdir(mode=0o700, parents=True)
+        except FileExistsError:
+            pass
+    return container
 
 
 def _resume_utf8_text(
@@ -1010,6 +1059,7 @@ __all__ = [
     "RawCliRuntime",
     "RawCliStartedSink",
     "RawCliShutdownResult",
+    "create_local_command_log_container",
     "format_raw_cli_content",
     "local_command_resume_marker",
     "local_command_run_status",
