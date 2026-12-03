@@ -4510,3 +4510,10 @@ Tests/UI/test_library_notes_w3_layout.py
 # retained Database pane (the origin return used to focus Info's Export
 # Markdown there).
 Tests/UI/test_library_note_export_responsiveness.py::test_an_export_finishing_under_folder_files_never_focuses_the_hidden_database_pane
+# TASK-34000.30 follow-up (b) (2026-12-03): a tree reload owed while Folder
+# files owns the canvas is kept and paid once on the return to Library notes;
+# it shows the note added meanwhile and focuses the user's note row again.
+# A return in the middle of an export still shows Info's "Export…" with the
+# sibling transfers disabled (Task 2 review, Minor 2).
+Tests/UI/test_library_notes_folder_files_owed_reload.py
+Tests/UI/test_library_note_export_responsiveness.py::test_returning_to_database_mid_export_still_shows_the_export_running

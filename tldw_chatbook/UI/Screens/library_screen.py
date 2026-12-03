@@ -21603,6 +21603,12 @@ class LibraryScreen(BaseAppScreen):
                 schedule(
                     self._restore_library_notes_browse_return_receipt, receipt, guard
                 )
+            # TASK-34000.30 (follow-up b): re-apply a running transfer's state
+            # and pay a tree reload owed while Folder files had the canvas,
+            # queued behind the receipt's restore above.
+            self._notes_controller._settle_library_database_notes_return(
+                self.call_later if retained_switch else self.call_after_refresh
+            )
         finally:
             if callable(release_source):
                 release_source()

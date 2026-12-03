@@ -1791,18 +1791,51 @@ class LibraryNotesController:
         LibraryNotesController._run_owed_library_notes_trash_reload(self)
         LibraryNotesController._clear_library_notes_trash_busy(self)
     def _run_owed_library_notes_tree_reload(self) -> None:
-        """Run the full tree reload a held-back visit refresh still owes."""
+        """Run the full tree reload a held-back visit refresh still owes.
+
+        TASK-34000.30 (follow-up b): the debt is kept, never dropped, while
+        the reload cannot run here -- Folder files owns the canvas, another
+        rail row is selected or the screen is not mounted. Returning to
+        Library notes pays it (``LibraryScreen._return_to_library_database_
+        notes``); any full reload clears it.
+        """
         if not getattr(self, "_tree_reload_owed", False):
             return
         if self._library_notes_mutation_fenced():
             return
-        self._tree_reload_owed = False
-        if (
+        if not (
             self.is_mounted
             and self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
             and self._notes_state.source == LIBRARY_NOTES_SOURCE_DATABASE
         ):
-            self._request_library_notes_tree_initial_load()
+            return
+        self._tree_reload_owed = False
+        self._request_library_notes_tree_initial_load()
+    def _settle_library_database_notes_return(
+        self, schedule: Callable[..., Any]
+    ) -> None:
+        """Bring the Database pane current on the way back from Folder files.
+
+        Task 2's review (Minor 2): while Folder files is shown no Notes status
+        region is active, so an editor re-sync there paints the hidden pane
+        without a running transfer's "Export…" and with its sibling buttons
+        enabled -- the operation state is applied again now that its region
+        is back. TASK-34000.30 (follow-up b): a tree reload owed while Folder
+        files had the canvas is paid too, queued with ``schedule`` -- the one
+        the caller restores its browse receipt with -- so it runs after that
+        restore. Run first, its canvas sync captured focus while it was still
+        on nothing, replayed the navigator's fallback (the filter), and that
+        landing voided the receipt's restore guard: the user's note row was
+        lost (measured, 160x45).
+
+        Args:
+            schedule: ``call_later`` after a retained switch, else
+                ``call_after_refresh`` -- the receipt's own scheduler.
+        """
+        if self._library_notes_operation is not None:
+            self._apply_library_notes_operation_state()
+        if getattr(self, "_tree_reload_owed", False):
+            schedule(self._run_owed_library_notes_tree_reload)
     def _run_owed_library_notes_trash_reload(self) -> None:
         """Run the Trash page read a press made under the interlock (T8-d)."""
         role = getattr(self, "_trash_reload_owed", "")

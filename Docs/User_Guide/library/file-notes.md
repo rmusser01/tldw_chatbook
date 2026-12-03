@@ -37,7 +37,10 @@ its controls remain on-screen; **Escape** or **Library notes** returns to the
 Library notes view. Escape climbs one step at a time: from inside the file
 editor it first returns to the **Files** tree (the footer reads `esc files`),
 and the next press leaves Folder files for Library notes (`esc notes`). Either
-switch first saves any unsaved edits on the side you're leaving.
+switch first saves any unsaved edits on the side you're leaving. Back in
+Library notes, the list shows any change a Notes action finished while you
+were in Folder files, and focus returns to the note row you left. An export
+that is still writing keeps showing "Export…" in Info until it finishes.
 
 The first editable file opened during a wide Notes work session closes Library
 navigation automatically once to make room. That temporary close does not

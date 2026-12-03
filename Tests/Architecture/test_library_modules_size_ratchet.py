@@ -959,7 +959,12 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-34000.30 follow-up (a) (owner decision: expand limits,
     # don't contort code): no Notes status region while Folder files owns the
     # canvas: 9316 -> 9321 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9321,
+    # 2026-12-03, TASK-34000.30 follow-up (b) (owner decision: expand limits,
+    # don't contort code): an owed tree reload is kept across a Folder files
+    # visit and paid on the return, which also re-applies a running
+    # transfer's state (``_settle_library_database_notes_return``):
+    # 9321 -> 9354 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9354,
     # See the dev-side-controller note above the character-repair row. Dev
     # landed this file at 195 lines; the +3 is this merge's own port -- the
     # `apply_navigation_context` gate read the flat `_library_prompts_

@@ -2277,3 +2277,39 @@ async def test_a_read_with_no_landing_drops_the_marker_of_a_landing_it_replaced(
 
     assert thens[-1] is None
     assert fake._trash_landing_settling == ""
+
+
+def test_an_owed_reload_released_under_folder_files_is_kept_until_library_notes_returns() -> (
+    None
+):
+    """TASK-34000.30 follow-up (b): Folder files never erases the debt.
+
+    A visit reload held back by a running Notes mutation is owed to the
+    interlock's release; a release that lands while Folder files owns the
+    canvas used to clear it without reloading, so the tree kept its
+    pre-visit rows. RED on dev: the debt reads False after the first call.
+    """
+    from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_NOTES
+    from tldw_chatbook.UI.Library_Modules.screen_constants import (
+        LIBRARY_NOTES_SOURCE_DATABASE,
+        LIBRARY_NOTES_SOURCE_FILES,
+    )
+
+    loads: list[int] = []
+    fake = SimpleNamespace(
+        _tree_reload_owed=True,
+        _library_notes_mutation_fenced=lambda: False,
+        is_mounted=True,
+        _library_selected_row_id=LIBRARY_ROW_BROWSE_NOTES,
+        _notes_state=SimpleNamespace(source=LIBRARY_NOTES_SOURCE_FILES),
+        _request_library_notes_tree_initial_load=lambda: loads.append(1),
+    )
+
+    LibraryNotesController._run_owed_library_notes_tree_reload(fake)
+    assert fake._tree_reload_owed is True
+    assert loads == []
+
+    fake._notes_state.source = LIBRARY_NOTES_SOURCE_DATABASE
+    LibraryNotesController._run_owed_library_notes_tree_reload(fake)
+    assert fake._tree_reload_owed is False
+    assert loads == [1]

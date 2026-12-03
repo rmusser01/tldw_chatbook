@@ -549,6 +549,148 @@ async def test_an_export_finishing_under_folder_files_never_focuses_the_hidden_d
 
 
 @private_profile_test
+async def test_returning_to_database_mid_export_still_shows_the_export_running(
+    tmp_path, monkeypatch, request
+):
+    """TASK-34000.30 follow-up (b), Task 2 review Minor 2: Info > Export
+    Markdown, switch to Folder files, come back before the write finishes --
+    Info still says "Export…" and keeps the sibling transfers disabled.
+
+    While Folder files owns the canvas no Notes status region is active
+    (follow-up a), so an editor re-sync that lands there -- a background one
+    such as the note's sync location or a held folder's attention
+    (``library_notes_sync_attention.py``) -- paints the hidden pane with no
+    running transfer. The real arrival is a race, so this test runs that
+    re-sync on purpose (``_apply_library_note_presentation_state``) and
+    checks the precondition. RED on dev: the retained return re-applied no
+    operation state, so Info read "" with Copy, Export .txt and Use in
+    Console enabled until the write finished.
+    """
+    from textual.widgets import Static
+
+    from tldw_chatbook.Notes.file_notes_replica import FileNotesReplica
+    from tldw_chatbook.Third_Party.textual_fspicker import FileSave
+    from tldw_chatbook.Third_Party.textual_fspicker.file_dialog import FileNameInput
+    from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
+        LibraryFileNotesWorkspace,
+    )
+
+    origin_id = "library-note-context-export-md"
+    siblings = (
+        "library-note-context-export-txt",
+        "library-note-context-copy",
+        "library-note-context-use-in-console",
+    )
+
+    def info_transfer(screen) -> tuple[str, dict[str, bool]]:
+        status = screen.query_one("#library-note-context-transfer-status", Static)
+        return str(status.renderable), {
+            sibling: screen.query_one(f"#{sibling}", Button).disabled
+            for sibling in siblings
+        }
+
+    running = ("Export…", dict.fromkeys(siblings, True))
+    app, host = _note_host(monkeypatch)
+    destination = tmp_path / "round-trip.md"
+    entered, release, finished = (
+        threading.Event(),
+        threading.Event(),
+        threading.Event(),
+    )
+    real_write = library_file_export.write_export_text
+
+    def held_write(*args, **kwargs):
+        entered.set()
+        try:
+            release.wait()
+            return real_write(*args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(library_file_export, "write_export_text", held_write)
+    replica = FileNotesReplica(":memory:")
+    workspace = LibraryFileNotesWorkspace(root=None, replica=replica)
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            try:
+                screen = await _ready_note(host, pilot)
+                screen._notes_state.file_notes_workspace_factory = lambda: workspace
+                screen.query_one("#library-note-context", Button).press()
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._notes_controller._library_notes_active_region()
+                    == "context"
+                    and screen.query_one(f"#{origin_id}", Button).region.area > 0,
+                    message="Info never painted its Export Markdown",
+                )
+                await pilot.pause()
+                await pilot.click(f"#{origin_id}")
+                await _wait_for_condition(
+                    pilot,
+                    lambda: isinstance(host.screen, FileSave)
+                    and isinstance(host.screen.focused, FileNameInput),
+                    message="Info's Export Markdown did not open the picker",
+                )
+                dialog = host.screen
+                filename = dialog.query_one(FileNameInput)
+                await _save_to(host, dialog, filename, pilot, destination)
+                await _wait_for_condition(
+                    pilot, entered.is_set, message="accepted writer never started"
+                )
+                await _wait_for_condition(
+                    pilot,
+                    lambda: info_transfer(screen) == running,
+                    message=lambda: f"Info never showed the export: {info_transfer(screen)!r}",
+                )
+
+                screen.query_one("#library-notes-source-files", Button).press()
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._file_notes_active() and workspace.is_mounted,
+                    message="Folder files never took the canvas",
+                )
+                await pilot.pause()
+                # An editor re-sync landing while Folder files owns the canvas.
+                screen._notes_controller._apply_library_note_presentation_state()
+                assert info_transfer(screen) == ("", dict.fromkeys(siblings, False)), (
+                    "precondition: the re-sync under Folder files paints no transfer"
+                )
+
+                screen.query_one("#library-notes-source-database", Button).press()
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._notes_state.source == "database"
+                    and screen.query_one(".library-notes-route").display,
+                    message="Library notes never took the canvas back",
+                )
+                await pilot.pause()
+                assert not finished.is_set(), "the write finished before the check"
+                assert info_transfer(screen) == running, (
+                    "back on Library notes mid-export, Info lost the running "
+                    f"export: {info_transfer(screen)!r}"
+                )
+
+                release.set()
+                await asyncio.to_thread(finished.wait)
+                await _wait_for_note_exports(host)
+                await _wait_for_condition(
+                    pilot,
+                    lambda: info_transfer(screen)
+                    == ("Export complete.", dict.fromkeys(siblings, False)),
+                    message=lambda: f"the finish never painted: {info_transfer(screen)!r}",
+                )
+                assert destination.read_bytes() == EXPECTED_MARKDOWN
+            finally:
+                release.set()
+                if entered.is_set():
+                    await asyncio.to_thread(finished.wait)
+                await _wait_for_note_exports(host)
+    finally:
+        await workspace.shutdown()
+        replica.close()
+
+
+@private_profile_test
 async def test_note_export_failed_replace_keeps_file_and_allows_text_retry(
     tmp_path, monkeypatch, request
 ):

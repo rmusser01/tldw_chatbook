@@ -1778,7 +1778,12 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: request (+5 lines), and the media host gains
     #: ``library_focus_is_held`` (+16 lines, +1 method): 33621 -> 33642
     #: lines, 1316 -> 1317 methods (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33642, 1317),
+    #: 2026-12-03, TASK-34000.30 follow-up (b) (owner decision: expand limits,
+    #: don't contort code; rebased onto dev 9fc2b5ae5b, whose file measures
+    #: 33629 lines / 1317 methods under the row above): the return to Library
+    #: notes settles a running transfer's state and an owed tree reload:
+    #: 33629 -> 33635 lines, methods unchanged (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33635, 1317),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard
