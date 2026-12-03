@@ -192,6 +192,21 @@ async def test_real_omnivoice_package_import_refreshes_the_mounted_list(tmp_path
         )
         stored = target.get_profile("narrator")
         assert stored["reference_text"] == "the reference transcript"
+        assert stored["description"] is None
         assert (
             tmp_path / "target" / "narrator" / stored["reference_audio"]
         ).read_bytes() == clip.read_bytes()
+        # Editing a real OmniVoice profile whose persisted description is None
+        # must mount VoiceProfileDialog without crashing TextArea(None).
+        widget.selected_profile = "narrator"
+        widget._update_button_states()
+        widget.query_one("#edit-profile-btn", Button).press()
+        edit_dialog = await mounted_dialog(pilot, VoiceProfileDialog)
+        edit_dialog.query_one("#display-name-input", Input).value = "Edited narrator"
+        edit_dialog.query_one("#save-btn", Button).press()
+        await wait_until(
+            lambda: (target.get_profile("narrator") or {}).get("display_name")
+            == "Edited narrator",
+            pilot,
+        )
+        await app.workers.wait_for_complete()
