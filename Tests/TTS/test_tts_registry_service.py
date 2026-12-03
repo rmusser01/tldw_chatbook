@@ -20,6 +20,8 @@ from typing import Any, cast
 import pytest
 import httpx
 
+pytestmark = pytest.mark.bootstrap_profile
+
 from Tests.TTS.adapter_fakes import FakeAdapter, FakeAdapterFactory
 from tldw_chatbook.TTS.adapter_bootstrap import (
     _legacy_config_snapshot,
