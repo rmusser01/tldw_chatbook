@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 05:04'
+updated_date: '2026-12-03 16:18'
 labels:
   - code-audit
   - tui
@@ -64,4 +64,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 30 focused tests and 291 inventory architecture checks passed. The six final ordering/shutdown/error tests pass. Mounted Home, Library and Artifacts preserve successive pane preferences, False and raised saves issue a warning, private exception text stays out of the log, and shutdown waits for outstanding writes. [Implementation PR #3961](https://github.com/rmusser01/tldw_chatbook/pull/3961).
+
+CI verification on December 3. The Library route-focus regression now isolates the shared config write, which both the previous controller and the app-owned writer use. The mounted F1, Artifacts and F6 journey passed on current dev and the corrected PR. Disabling the bound-route check made the focus assertion fail. Both affected suites passed all 20 tests. https://github.com/rmusser01/tldw_chatbook/commit/480e3975a1c7f94c9555f6fe5292593609182be0
 <!-- SECTION:NOTES:END -->
