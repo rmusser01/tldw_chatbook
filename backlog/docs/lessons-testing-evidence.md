@@ -23,6 +23,7 @@
 - **Guard against vacuous loops over import-populated registries (TASK-36948.1).** In a fresh process, a table populated only when modules import starts empty — assert the table is non-empty before looping.
 - **Beware a wrapper that fails silently and makes the file look untouched (TASK-36385).** Positive assertions ("new value persisted") must accompany negative assertions ("file unchanged on refusal").
 - **Exercise production surfaces, not just internal helpers.** A harness `Ctrl+Q` proves the pump, not app quit (TASK-33621.28); a preset unit test never touches the user setup screen; a fake adapter can swallow kwargs production rejects.
+- **A read between Review and Confirm must not open live SQLite (TASK-34100.16.1.3).** It touches `-shm`/`-wal` files, and the reviewed restore plan then fails as `target_changed`. Pass `private_sqlite=True`, and compare `restore_plan._observed` before and after the new step.
 
 ## UI, Layout & State Evidence
 
