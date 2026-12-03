@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 #
 # 3rd-Party Imports
 from loguru import logger as loguru_logger
+from textual._context import active_app  # loaded already by textual.logging
 from textual.app import App
 from textual.css.query import QueryError
 from textual.logging import TextualHandler
@@ -835,6 +836,44 @@ def enable_crash_forensics():
         return None
 
 
+class WorkerQuietTextualHandler(TextualHandler):
+    """The root console handler, minus the worker-thread terminal echo.
+
+    TASK-34100.44. Textual's ``TextualHandler.emit`` hands a record to the
+    active app's devtools log, and when the emitting context has no active
+    app it *prints* the record to ``sys.stderr``. A Textual thread worker
+    (its executor does not copy the context) and any raw thread never have
+    an active app, so their records always took the print branch. While the
+    TUI runs, two windows point ``sys.stderr`` at the terminal:
+    ``protect_file_descriptors()`` rebinds it to fd 2 around the
+    embedding-model load, and the ingest parse pool is built under
+    ``redirect_stderr(sys.__stderr__)``. A huggingface_hub WARNING raised in
+    the first window was drawn over the tab bar during a first Library
+    import.
+
+    Such a record is dropped here, and only here: the private log file and
+    the Logs screen buffer are separate root handlers and still receive it.
+    Main-thread records keep Textual's behaviour. With an active app they go
+    to ``app.log``; before the TUI starts and after it exits they still
+    print (capped at WARNING under quiet startup, TASK-21147). Worker-thread
+    records before and after the TUI reach the log only, the direction
+    TASK-34100.13 took for pre-TUI notices.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Echo ``record`` unless it comes from a thread with no active app.
+
+        Args:
+            record: The record the root logger dispatched.
+        """
+        if (
+            threading.current_thread() is not threading.main_thread()
+            and active_app.get(None) is None
+        ):
+            return
+        super().emit(record)
+
+
 def configure_application_logging(app_instance):
     """Sets up all logging handlers, including Loguru integration."""
     global _loguru_forward_sink
@@ -948,7 +987,8 @@ def configure_application_logging(app_instance):
         isinstance(h, TextualHandler) for h in root_logger.handlers
     )
     if not has_textual_handler:
-        textual_console_handler = TextualHandler()
+        # TASK-34100.44: never echoes a worker thread's record to the terminal.
+        textual_console_handler = WorkerQuietTextualHandler()
         # TASK-21147 (UAT G-7): pre-mount, TextualHandler falls back to
         # printing on stderr — the cold-start "wall of INFO" (DB migrations
         # etc.) a first-time user sees before the TUI takes over. Under the
