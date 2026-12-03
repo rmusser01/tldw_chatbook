@@ -18,6 +18,8 @@ from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase as Database
 from tldw_chatbook.Media.media_reading_scope_service import MediaReadingScopeService
 from tldw_chatbook.Utils.egress import UrlProvenance
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 _MODULE_PATH = (
     Path(__file__).resolve().parents[2]
