@@ -2259,6 +2259,8 @@ async def perform_plain_rag_search_v2(
 
 ### TOML Integration
 
+> **Status (TASK-41048):** nothing executes a functional pipeline's `steps` any more. `RAG_Search/pipeline_loader.py` maps `plain_v2`, `semantic_v2` and `hybrid_v2` onto the built-in pipelines in `pipeline_builder_simple.BUILTIN_PIPELINES` and sends any other functional pipeline to its `base_pipeline`; the step translator that read these tables, and the `parallel_search`, `filter_by_score` and `weighted_merge` steps only it produced, were removed.
+
 #### Functional Pipeline Schema
 ```toml
 [pipelines.example_v2]

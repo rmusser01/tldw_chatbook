@@ -1025,6 +1025,80 @@ class TestWorkspaceScopeIntersectionE2E:
         }
         assert effective.cause is None
 
+    @pytest.mark.asyncio
+    async def test_workspace_only_scope_narrows_an_unscoped_conversation(
+        self, media_db, cha_db, tmp_path, monkeypatch
+    ):
+        """A conversation with no scope of its own, inside a scoped
+        workspace, still has retrieval bounded by the workspace alone
+        (single-level resolution -- spec section 2)."""
+        media_ids = _seed_media(media_db, n=2)
+        conv_id = cha_db.add_conversation({"title": "Unscoped conversation"})
+
+        registry = LocalWorkspaceRegistryService(
+            WorkspaceDB(tmp_path / "workspaces.sqlite", client_id="task13-test")
+        )
+        registry.create_workspace(workspace_id="ws-hunt", name="hunt X")
+        registry.set_workspace_scope(
+            "ws-hunt",
+            RagScope(
+                items=(ScopeItem(SOURCE_TYPE_MEDIA, media_ids[0]),), updated_at="t1"
+            ),
+        )
+
+        session = SimpleNamespace(
+            persisted_conversation_id=conv_id, workspace_id="ws-hunt"
+        )
+        monkeypatch.setattr(cre, "_active_console_session", lambda app: session)
+
+        app = _App(media_db=media_db, chachanotes_db=cha_db)
+        app.workspace_registry_service = registry
+
+        effective = await cre.resolve_effective_scope_for_chat(app)
+
+        assert effective.state == "scoped"
+        assert effective.allowlist == {SOURCE_TYPE_MEDIA: frozenset({media_ids[0]})}
+
+    @pytest.mark.asyncio
+    async def test_no_workspace_overlap_resolves_empty(
+        self, media_db, cha_db, tmp_path, monkeypatch
+    ):
+        """Disjoint conversation and workspace scopes resolve EMPTY with the
+        dedicated cause, so retrieval searches nothing."""
+        media_ids = _seed_media(media_db, n=2)
+        conv_id = cha_db.add_conversation({"title": "Disjoint"})
+        write_conversation_scope(
+            cha_db,
+            conv_id,
+            RagScope(
+                items=(ScopeItem(SOURCE_TYPE_MEDIA, media_ids[0]),), updated_at="t1"
+            ),
+        )
+
+        registry = LocalWorkspaceRegistryService(
+            WorkspaceDB(tmp_path / "workspaces.sqlite", client_id="task13-test")
+        )
+        registry.create_workspace(workspace_id="ws-other", name="Other project")
+        registry.set_workspace_scope(
+            "ws-other",
+            RagScope(
+                items=(ScopeItem(SOURCE_TYPE_MEDIA, media_ids[1]),), updated_at="t2"
+            ),
+        )
+
+        session = SimpleNamespace(
+            persisted_conversation_id=conv_id, workspace_id="ws-other"
+        )
+        monkeypatch.setattr(cre, "_active_console_session", lambda app: session)
+
+        app = _App(media_db=media_db, chachanotes_db=cha_db)
+        app.workspace_registry_service = registry
+
+        effective = await cre.resolve_effective_scope_for_chat(app)
+
+        assert effective.state == "empty"
+        assert effective.cause == "no-workspace-overlap"
+
 
 class _RaisingWorkspaceRegistry:
     """Workspace registry double whose scope read always raises -- proves
@@ -1723,20 +1797,29 @@ class TestResolveEffectiveScopeMemoryDbGuard:
 async def _authorize_for_prompt(app, normalized_results):
     """Authorize ``normalized_results`` against the active Console session.
 
-    The body of the retired ``chat_rag_events`` wrapper (TASK-41048): the
-    live authority is ``scope_evidence``'s, given the app's services.
+    Calls the authority the Console's live capture runs
+    (``scope_evidence._capture_console_evidence_bundle`` calls
+    ``_authorize_local_results_for_prompt``) with the app's services; the
+    app-taking ``chat_rag_events`` wrapper these tests used was retired by
+    TASK-41048.
     """
     services = app.services
-    return await se.authorize_local_results_for_prompt(
+    authorization = await se._authorize_local_results_for_prompt(
         services.storage,
         services.workspace,
         normalized_results,
-        active_session=lambda: cre._active_console_session(app),
+        session_source=lambda: cre._active_console_session(app),
     )
+    return authorization.candidates
 
 
 async def _assemble_for_prompt(app, results, *, max_length=90):
-    """Normalize, authorize and format ``results`` (see above)."""
+    """Normalize, authorize and format ``results``.
+
+    ``scope_evidence.assemble_local_evidence_for_prompt`` has no production
+    caller since TASK-41048 (the Console composes its own normalizer and
+    formatter around the same authority); this pins it until it is removed.
+    """
     services = app.services
     return await se.assemble_local_evidence_for_prompt(
         services.storage,

@@ -955,18 +955,6 @@ def test_flashrank_execution_failure_log_omits_exception_and_content(monkeypatch
     assert "reason=execution_failure" in rendered
 
 
-def test_weighted_score_overwrite_removes_prior_semantic_classification():
-    semantic = _result(
-        score=0.8,
-        metadata={SEMANTIC_SCORE_KIND_KEY: SEMANTIC_SCORE_KIND_VECTOR_SIMILARITY},
-    )
-
-    merged = pfs.weighted_merge([[semantic]], [0.5])
-
-    assert SEMANTIC_SCORE_KIND_KEY not in merged[0].metadata
-    assert normalize_local_result(merged[0]).score_kind is RetrievalScoreKind.LEGACY
-
-
 class _Rows:
     def __init__(self, rows):
         self._rows = rows
@@ -1723,6 +1711,52 @@ async def test_fresh_persisted_scope_read_does_not_log_conversation_identity(
             app,
             session,
             use_cache=False,
+        )
+    finally:
+        loguru_logger.remove(sink_id)
+        chacha_db.close_connection()
+
+    assert resolution.effective.state == "unscoped"
+    rendered_logs = "".join(str(message) for message in captured_logs)
+    assert conversation_sentinel not in rendered_logs
+
+
+@pytest.mark.asyncio
+async def test_request_start_cached_scope_read_does_not_log_conversation_identity(
+    tmp_path,
+):
+    """The cached conversation-scope read (``use_cache=True``, the default of
+    ``resolve_effective_scope_for_chat`` and the Console's display reads)
+    never logs the conversation id. It reached this path through the
+    retired chat-sidebar capture until TASK-41048."""
+    conversation_sentinel = "PRIVATE-CACHED-CONVERSATION-IDENTITY-SENTINEL"
+    chacha_db = CharactersRAGDB(
+        tmp_path / "cached-scope-chacha.sqlite",
+        client_id="cached-scope-chacha",
+    )
+    chacha_db.add_conversation(
+        {
+            "id": conversation_sentinel,
+            "title": "Cached request-start identity regression",
+        }
+    )
+    app = with_alias_services(SimpleNamespace(chachanotes_db=chacha_db, media_db=None))
+    session = SimpleNamespace(
+        id="cached-request-session",
+        persisted_conversation_id=conversation_sentinel,
+        workspace_id=None,
+    )
+    captured_logs = []
+    sink_id = loguru_logger.add(
+        captured_logs.append,
+        level="DEBUG",
+        format="{message}",
+    )
+    try:
+        resolution = await cre.resolve_scope_for_session(
+            app,
+            session,
+            use_cache=True,
         )
     finally:
         loguru_logger.remove(sink_id)

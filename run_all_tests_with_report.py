@@ -222,7 +222,6 @@ TEST_MODULES = {
     "RAG_Legacy": ["RAG_Search/"],
     "RAG_Other": [
         "RAG/test_rag_dependencies.py",
-        "RAG/test_rag_ui_integration.py",
         "test_enhanced_rag.py",
     ],
     "Notes": ["Notes/"],

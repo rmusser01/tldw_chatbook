@@ -293,7 +293,7 @@ def scope_empty_recovery_state(cause: str | None) -> DestinationRecoveryState:
     resolution (a configured scope with nothing left to search, e.g. its
     items were deleted) means there is nothing to retrieve, so the search
     never runs and this recovery state is rendered directly instead
-    (mirrors ``get_rag_context_for_chat``'s task-5 EMPTY short-circuit).
+    (the same caller-side EMPTY short-circuit task-5 introduced).
 
     Args:
         cause: ``EffectiveScope.cause`` explaining why resolution landed on
