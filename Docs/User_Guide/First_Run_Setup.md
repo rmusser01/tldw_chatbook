@@ -104,7 +104,9 @@ chat, the Summary keeps them and offers **Start chatting**: "✓ Default model �
 provider is the one you just set up (OpenAI, on a fresh install), or, for
 example, "✓ Default model — OpenAI · gpt-5.6-terra (unchanged; Anthropic saved
 with no model)" when you set up another provider beside a working
-default. After a failed connection check
+default; if that provider's key has since been removed, it reads
+"(unchanged)" alone.
+After a failed connection check
 the Provider row names the saved connection and what failed (for example "✗
 Provider — llama.cpp — saved, but the server couldn't be reached when models
 were checked"), and **Review provider setup** opens Provider. A Summary you
