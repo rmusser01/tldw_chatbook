@@ -883,18 +883,19 @@ class WorkerQuietTextualHandler(TextualHandler):
 def _drop_terminal_echo() -> bool:
     """Whether to drop the print of a record that has no active app.
 
-    Dropped wherever the print could land on a running TUI: on the main
-    thread while it runs the loop a Textual app registered
-    (``Utils/app_shutdown.register_running_app``, called from
-    ``TldwCli.on_mount``), where a coroutine or callback a worker hands to
-    that loop runs with no active app; and on any worker or raw thread while
-    such an app is registered. A worker-thread record is also dropped outside
-    a TUI when the private file sink is installed, so it reaches the log
-    only. With no file sink and no TUI the terminal is its only sink, so it
-    prints (nothing is silently dropped). Elsewhere on the main thread --
-    before ``app.run()`` starts its loop, after it returns, or inside a loop
-    no app owns, such as ``tldw-cli --serve``'s aiohttp server loop --
-    Textual prints, as it always did.
+    Dropped wherever the print could land on a TUI that is drawing, that is,
+    while the registered app's message loop runs
+    (``Utils/app_shutdown.registered_app_is_running``; ``TldwCli.on_mount``
+    registers): on the main thread inside that app's loop, where a coroutine
+    or callback a worker hands over runs with no active app, and on any
+    worker or raw thread. Textual leaves application mode before it runs
+    ``on_unmount``, so the app's own unmount is not a TUI that is drawing.
+    With no TUI, a worker-thread record goes to the log only when the
+    private file sink is installed; with no file sink the terminal is its
+    only sink, so it prints (nothing is silently dropped). Elsewhere on the
+    main thread -- before ``app.run()``, after the TUI has left the screen,
+    or inside a loop no app owns, such as ``tldw-cli --serve``'s aiohttp
+    server loop -- Textual prints, as it always did.
 
     Returns:
         Whether to drop the record's terminal echo.
@@ -906,15 +907,16 @@ def _drop_terminal_echo() -> bool:
         except RuntimeError:
             return False
     # Lazy: no new boot import (ADR-097). app_entry has already loaded it.
-    from tldw_chatbook.Utils.app_shutdown import running_app_loop
+    from tldw_chatbook.Utils.app_shutdown import (
+        registered_app_is_running,
+        running_app_loop,
+    )
 
-    app_loop = running_app_loop()
+    tui_drawing = registered_app_is_running()
     if on_main_thread:
-        return loop is app_loop
-    if app_loop is not None and not app_loop.is_closed():
+        return tui_drawing and loop is running_app_loop()
+    if tui_drawing:
         return True
-    # No TUI. A registration whose loop has closed is one an app left behind
-    # when its unmount raised before unregistering.
     return _private_file_sink_installed()
 
 

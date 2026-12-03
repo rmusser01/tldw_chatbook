@@ -239,6 +239,94 @@ APP_OWNED_LOOP_RECORDS = tuple(
     record.replace("server-loop", "app-owned-loop") for record in SERVE_LOOP_RECORDS
 )
 
+#: A profile whose private file sink cannot install: an invalid configured log
+#: filename takes ``_configure_private_file_logging``'s real "File logging
+#: disabled: persistent sink setup failed" branch, the one an unsafe target or
+#: ``RecoveryRequired`` also takes.
+NO_FILE_SINK_CONFIG = '[logging]\nlog_filename = "not/a/basename"\n'
+
+#: Records an app's ``on_unmount`` logs with no active app. Textual dispatches
+#: Unmount only after it has left application mode (``App.run_async`` awaits
+#: ``_shutdown`` once ``_process_messages`` has returned), while the app is
+#: still registered: ``TldwCli`` unregisters last in its unmount.
+UNMOUNT_RECORDS = (
+    "unmount-probe unmounting worker-thread error",
+    "unmount-probe unmounting main-thread error",
+)
+
+_UNMOUNT_PROBE = r"""
+import asyncio
+import contextvars
+import json
+import logging
+import sys
+import threading
+
+from textual.app import App
+from textual.css.query import QueryError
+
+from tldw_chatbook.config import get_cli_log_file_path
+from tldw_chatbook.Logging_Config import configure_application_logging
+from tldw_chatbook.Utils.app_shutdown import (
+    register_running_app,
+    unregister_running_app,
+)
+
+
+class EarlyApp:
+    # The shape app_entry.initialize_early_logging configures logging with.
+    app_config = {"general": {"log_level": "INFO"}}
+    _rich_log_handler = None
+
+    def query_one(self, *args, **kwargs):
+        raise QueryError("no UI before the app runs")
+
+
+configure_application_logging(EarlyApp())
+lib = logging.getLogger("third_party.lib")
+
+
+def on_worker_thread(message):
+    thread = threading.Thread(target=lambda: lib.error(message))
+    thread.start()
+    thread.join()
+
+
+class Probe(App):
+    # TldwCli's order: register in on_mount, unregister last in on_unmount.
+    def on_mount(self):
+        register_running_app(self)
+        on_worker_thread("unmount-probe mounted worker-thread error")
+        self.set_timer(0.05, self.exit)
+
+    def on_unmount(self):
+        # Pool shutdowns and thread stops log from here in TldwCli.
+        on_worker_thread("unmount-probe unmounting worker-thread error")
+        # A callback on the UI loop that carries no active app.
+        contextvars.Context().run(
+            lib.error, "unmount-probe unmounting main-thread error"
+        )
+        unregister_running_app(self)
+
+
+asyncio.run(Probe().run_async(headless=True))
+
+for handler in logging.getLogger().handlers:
+    handler.flush()
+try:
+    log_file = str(get_cli_log_file_path())
+except Exception:
+    log_file = None  # the file-sink-disabled run's configured name is invalid
+sys.stdout.write(
+    json.dumps(
+        {
+            "log_file": log_file,
+            "handlers": [type(h).__name__ for h in logging.getLogger().handlers],
+        }
+    )
+)
+"""
+
 _SERVE_PROBE = r"""
 import asyncio
 import json
@@ -307,8 +395,9 @@ async def server_loop():
 
 
 class StandInApp:
-    # register_running_app only records the app and the running loop.
-    pass
+    # register_running_app records the app and the running loop; the handler
+    # reads the app's Textual `is_running`, True while its message loop runs.
+    is_running = True
 
 
 async def app_owned_loop():
@@ -444,7 +533,18 @@ def _run_serve_probe(home: Path, *, config_text: str | None = None) -> ServeProb
     Returns:
         Where the child's records went.
     """
-    stderr, report = _run_child(_SERVE_PROBE, home, config_text=config_text)
+    return _run_report_probe(_SERVE_PROBE, home, config_text=config_text)
+
+
+def _run_report_probe(
+    script: str, home: Path, *, config_text: str | None = None
+) -> ServeProbeResult:
+    """Run a probe that reports its log file and root handlers.
+
+    Returns:
+        Where the child's records went.
+    """
+    stderr, report = _run_child(script, home, config_text=config_text)
     log_text = None
     if report["log_file"] is not None:
         log_file = Path(report["log_file"])
@@ -566,8 +666,7 @@ def serve_probe_without_file_sink(tmp_path_factory) -> ServeProbeResult:
     the one an unsafe target or ``RecoveryRequired`` also takes.
     """
     return _run_serve_probe(
-        tmp_path_factory.mktemp("serve-no-sink-home"),
-        config_text='[logging]\nlog_filename = "not/a/basename"\n',
+        tmp_path_factory.mktemp("serve-no-sink-home"), config_text=NO_FILE_SINK_CONFIG
     )
 
 
@@ -664,3 +763,66 @@ def test_serve_loop_record_reaches_the_terminal_without_a_file_sink(
     without a trace (AC #2). RED on the round-r1 rule."""
     stderr = serve_probe_without_file_sink.stderr
     assert stderr.count(record) == 1, stderr[-2000:]
+
+
+@pytest.fixture(scope="module")
+def unmount_probe(tmp_path_factory) -> ServeProbeResult:
+    """A Textual app that logs from its ``on_unmount``, file sink installed."""
+    return _run_report_probe(_UNMOUNT_PROBE, tmp_path_factory.mktemp("unmount-home"))
+
+
+@pytest.fixture(scope="module")
+def unmount_probe_without_file_sink(tmp_path_factory) -> ServeProbeResult:
+    """The same app with the private file sink disabled."""
+    return _run_report_probe(
+        _UNMOUNT_PROBE,
+        tmp_path_factory.mktemp("unmount-no-sink-home"),
+        config_text=NO_FILE_SINK_CONFIG,
+    )
+
+
+@pytest.mark.parametrize("record", UNMOUNT_RECORDS)
+def test_unmount_record_prints_once_without_a_file_sink(
+    unmount_probe_without_file_sink, record
+) -> None:
+    """Code review item 1: ``on_unmount`` runs after Textual has left
+    application mode, while the app is still registered. No TUI is drawing,
+    so with no file sink the terminal is the record's only sink. RED on
+    ae886a8959, which treated loop registration as "a TUI is drawing" and
+    dropped both."""
+    probe = unmount_probe_without_file_sink
+    assert "PrivateRotatingFileHandler" not in probe.handlers
+    assert probe.stderr.count(record) == 1, probe.stderr[-2000:]
+
+
+def test_unmount_main_thread_record_prints_once_with_a_file_sink(
+    unmount_probe,
+) -> None:
+    """A main-thread record with no active app after the TUI has gone prints,
+    like any main-thread record outside a TUI, and still reaches the log."""
+    record = "unmount-probe unmounting main-thread error"
+    assert unmount_probe.stderr.count(record) == 1, unmount_probe.stderr[-2000:]
+    assert unmount_probe.log_text is not None
+    assert record in unmount_probe.log_text
+
+
+def test_unmount_worker_record_goes_to_the_log_only_with_a_file_sink(
+    unmount_probe,
+) -> None:
+    """With the file sink installed, a worker-thread record outside a TUI goes
+    to the log only (TASK-34100.13's direction)."""
+    record = "unmount-probe unmounting worker-thread error"
+    assert record not in unmount_probe.stderr
+    assert unmount_probe.log_text is not None
+    assert record in unmount_probe.log_text
+
+
+@pytest.mark.parametrize("sink", ("with", "without"))
+def test_mounted_worker_record_never_prints(
+    unmount_probe, unmount_probe_without_file_sink, sink
+) -> None:
+    """Guard: while the app runs, a worker-thread record stays off the
+    terminal, file sink or not (headless Textual would forward a captured
+    print to fd 2, so a print would show here)."""
+    probe = unmount_probe if sink == "with" else unmount_probe_without_file_sink
+    assert "unmount-probe mounted worker-thread error" not in probe.stderr
