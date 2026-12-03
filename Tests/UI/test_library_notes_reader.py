@@ -629,13 +629,16 @@ async def test_database_note_status_header_paints_actionable_detail(request) -> 
         snapshot = screen._library_note_session.snapshot
         assert snapshot is not None
         cases = (
+            # TASK-34000.10 (M-4): a standing veto names its fix on the status
+            # line and drops the meta row's "Next: Retry Save.", so the header
+            # gives one instruction (test_library_note_autosave_veto_in_place).
             (
                 "validation",
                 False,
                 False,
                 "",
                 "Title is required before saving.",
-                "Next: Retry Save.",
+                "",
             ),
             (
                 "error",
