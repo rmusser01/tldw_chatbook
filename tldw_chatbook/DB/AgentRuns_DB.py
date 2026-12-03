@@ -307,26 +307,26 @@ def _canonical_step_payload(index: int, payload: dict) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
+# finite_worker=False, per ADR-199: "Fleet run teardown already owns AgentRuns and
+# workspace handles" (Agents/activation.worker_guard). The run-log probe, a finite
+# read, owns its connection; the Console runtime closes its idle handles at quit.
 @declare_store("db.agent_runs", closer="close", policy="db.base", finite_worker=False)
 class AgentRunsDB(SQLiteStoreKernel, BaseDB):
     """Run records for the agent runtime (vertical-slice spec data model).
 
-    SCHEMA VERSIONING (task-15669 resolution, folded into the v11
-    migration per the fleet PR3b coordinator ruling #3): this DB has no
-    migration framework -- ``_initialize_schema`` runs CREATE TABLE IF NOT
-    EXISTS plus guarded idempotent ALTERs, and appends one
-    ``INSERT OR IGNORE INTO schema_version`` row per version. For years
-    ``_CURRENT_SCHEMA_VERSION`` sat at 3 while the version table grew
-    (4..10), because each migration followed the append pattern without
-    touching the constant. From v11 on the CONTRACT is: the constant
-    equals the HIGHEST version row a freshly created database records,
-    and every new migration bumps BOTH (the constant here, and a new
-    ``INSERT OR IGNORE`` row at the end of ``_initialize_schema``) --
+    SCHEMA VERSIONING (task-15669 resolution, folded into the v11 migration per the
+    fleet PR3b coordinator ruling #3): this DB has no migration framework --
+    ``_initialize_schema`` runs CREATE TABLE IF NOT EXISTS plus guarded idempotent
+    ALTERs, and appends one ``INSERT OR IGNORE INTO schema_version`` row per version.
+    For years ``_CURRENT_SCHEMA_VERSION`` sat at 3 while the version table grew (4..10),
+    because each migration followed the append pattern without touching the constant.
+    From v11 on the CONTRACT is: the constant equals the HIGHEST version row a freshly
+    created database records, and every new migration bumps BOTH (the constant here, and
+    a new ``INSERT OR IGNORE`` row at the end of ``_initialize_schema``) --
     ``Tests/DB/test_agent_runs_db.py::test_schema_version_constant_
-    agrees_with_the_version_table`` fails if they ever diverge again.
-    An existing older file still opens unchanged: the guarded ALTERs are
-    the effective migration, and the version table is a write-only audit
-    trail (nothing branches on it at runtime).
+    agrees_with_the_version_table`` fails if they ever diverge again. An existing older
+    file still opens unchanged: the guarded ALTERs are the effective migration, and the
+    version table is a write-only audit trail (nothing branches on it at runtime).
     """
 
     # Numbering note (v21): the routing snapshot was planned as v16 when this

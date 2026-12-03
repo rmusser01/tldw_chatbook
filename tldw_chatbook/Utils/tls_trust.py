@@ -58,15 +58,17 @@ def tls_verify_setting() -> bool | str:
         elif lowered in _FALSE_STRINGS:
             result = False
         else:
-            path = Path(value.strip()).expanduser()
             try:
+                # An unknown ~user raises RuntimeError here, a NUL in it
+                # ValueError (TASK-43100).
+                path = Path(value.strip()).expanduser()
                 # Route user/config-supplied paths through the shared path
                 # validator (traversal/security checks) rather than raw
                 # filesystem probes (qodo PR #2223, finding 3). Existence
                 # stays our check so a missing file keeps its specific,
                 # actionable error message.
                 path = validate_path_simple(path, require_exists=False)
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, RuntimeError) as exc:
                 logger.error(
                     f"[network] ssl_verify path rejected ({exc}); falling"
                     " back to default certificate verification."

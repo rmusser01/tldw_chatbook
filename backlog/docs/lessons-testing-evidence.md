@@ -3855,6 +3855,15 @@ which keeps the table), and the new test feeds the step the in-memory shape the
 real app has: decrypted key, no `[encryption]`. If a section is deliberately not
 copied, a reader of it must not use `app_config` at all.
 
+**TASK-41050, 2026-11-29: a third time, and it would have shipped a security regression.**
+`[network]` was dropped too, so after a restart Settings ▸ Network showed "Verify" with
+verification saved off. Making **s** a no-op on an unedited category, as the task asked,
+removed the only one-step way back to verification. All 13 Network tests passed, five of
+them new, because they wrote `{"network": ...}` into `app_config` in place. The live
+check with a hand-edited scratch config showed it. The register of known drops
+(`PRE_EXISTING_DROPS` in `Tests/test_config_load_settings_table_guard.py`) already
+listed the table: read it before you change a screen that reads `app_config`.
+
 **TASK-34100.4 review round 1, 2026-10-06: the file read-back has its own trap.**
 Round 1 made Protect walk that read-back for every secret encryption would
 encrypt (`is_sensitive_config_key`: any `*_key`, `*_token`, ...), and tested it
