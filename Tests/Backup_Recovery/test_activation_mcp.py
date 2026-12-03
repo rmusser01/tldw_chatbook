@@ -622,18 +622,28 @@ async def run():
     entered=base/'entered'; release=base/'release'; finished=base/'finished'
     assert await client.connect_to_server('real',sys.executable,['-u','-c',server,'ok',str(entered),str(release),str(finished)])
     session=client.sessions['real']; process=session.process
-    # TASK-43105: no short deadline; it would end the call (TASK-38582)
-    # before asyncio.run cancels it.
     client_module._TERMINATE_TIMEOUT_SECONDS=.02
-    def refused(): raise PermissionError('disposable signal refusal')
+    refusals=[]
+    def refused():
+        refusals.append(time.monotonic()); raise PermissionError('disposable signal refusal')
     process.terminate=refused; process.kill=refused
     waiter=asyncio.create_task(client.call_tool('real','sentinel',{}))
-    await asyncio.sleep(.3)
+    for _ in range(200):
+        if entered.exists(): break
+        await asyncio.sleep(.01)
+    # TASK-43105: a wire deadline no longer stops the server (TASK-38582), so
+    # cancel the call. Once its stop attempts stop coming, its settlement is
+    # waiting for the child's natural exit, and run() returns into that.
+    waiter.cancel()
+    for _ in range(100):
+        if refusals and time.monotonic()-refusals[-1]>=.2: break
+        await asyncio.sleep(.05)
+    assert refusals, 'the cancelled call never tried to stop the server'
     assert entered.exists() and not finished.exists()
     assert process.returncode is None and not waiter.done()
     assert_held()
     shutdown.set()
-    # Returning normally makes asyncio.run cancel the settlement task itself.
+    # Returning makes asyncio.run cancel that running settlement task itself.
 observer=threading.Thread(target=during_shutdown)
 observer.start()
 try:

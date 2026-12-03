@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-29 12:35'
-updated_date: '2026-12-03 21:33'
+updated_date: '2026-12-03 22:05'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -65,10 +65,10 @@ The six red nodes of `Tests/Chat/test_workflow_phase_wave_native.py` seen in the
 **Fixes (tests only).**
 - The stub declares `{'tools': {}}`. The lifecycle route imports `RAG_Search` first and closes the startup lease that import makes, as the setup closed the first.
 - `failed_termination` cancels the call, since an interrupted call still stops the server. Its wait for the stop attempt is bounded at 5 s. The cancelled waiter must stay pending, with admission held, until the stub exits naturally.
-- `asyncio_run_shutdown` drops the 0.05 s deadline, so `asyncio.run`'s own cancellation starts the settlement it observes.
+- `asyncio_run_shutdown` cancels the call too, then waits (bounded, 5 s) until its stop attempts end, so that its settlement is waiting for the child's natural exit when `run()` returns. `asyncio.run` then cancels that running settlement, the case `MCP/client.py`'s "Normal loop shutdown can cancel settlement itself" branch handles. Fix round 1 (review I1): the first retarget only dropped the 0.05 s deadline. That left the shutdown's single cancel starting the settlement after `asyncio.run` had listed its tasks to cancel, so the branch was never reached. It still passed with the branch broken.
 - The terminal test runs under `@private_profile_test`. It builds its app with `_build_console_send_test_app()` (agent runtime off, file-backed stores) and sends through the composer and the Send button. Its text checks ignore whitespace.
 
-**Red/green.** All five were red at the base with the command above. Head: the six `real_stdio` / `failed_termination` / `asyncio_run_shutdown` nodes pass (6 passed in 14.7 s; `failed_termination` 4.5 s, down from 180.7 s), and the terminal test passes (1 passed in 30 s). Negative control: with `_settle_failed_request` temporarily returning at once (product edit, reverted), both retargeted nodes are red. `failed_termination` fails at its 5 s bound and does not hang, and `asyncio_run_shutdown` fails with `['maintenance entered with active child']`.
+**Red/green.** All five were red at the base with the command above. Head: the six `real_stdio` / `failed_termination` / `asyncio_run_shutdown` nodes pass (6 passed in 14.7 s; `failed_termination` 4.5 s, down from 180.7 s), and the terminal test passes (1 passed in 30 s). Negative control: with `_settle_failed_request` temporarily returning at once (product edit, reverted), both retargeted nodes are red. `failed_termination` fails at its 5 s bound and does not hang, and `asyncio_run_shutdown` fails with `['maintenance entered with active child']`. Fix round 1, branch-only negative control: with only that branch broken (a temporary `break` at `if settlement.done():`, reverted), `asyncio_run_shutdown` fails with `['maintenance entered with active child']`; reverted, it passes, and passed 3 of 3 runs. The first retarget passed with that same break.
 
 **Covering runs** (`-n 4`, failing ids compared): `test_activation_mcp.py`, `test_console_terminal_lifetime.py`, plus `test_runtime_producer_settlement.py` (it reuses `_TRANSPORT`) and `test_mcp_recovery_review.py` (it imports this module). Head: 5 failed, 89 passed in 122 s. Base: 9 failed, 85 passed in 235 s. No id fails on head only. The four fixed here fail on base only. The other five fail on both:
 - `[timeout]` (open, below);
@@ -86,9 +86,9 @@ No node waited for its bound at head; the slowest call in these files was 31 s.
 - `Tests/integration/test_console_terminal_lifetime.py`: POSIX PTY, private profile, about 30 s.
 - Optional, from TASK-43103: `Tests/TTS/test_audio_cpp_supervisor.py::test_fake_server_ends_when_the_process_that_started_it_is_killed`.
 
-**Proposed follow-ups** (found here, not fixed):
-- `Tests/Packaging/test_mcp_unified_distribution.py::test_mcp_extra_installs_and_runs_from_each_isolated_artifact[wheel]` is red on dev. Its tool inventory has 32 tools against 31 expected, and it also reports `artifact cleanup failed`. It is on no lane.
-- `Tests/TTS/test_audio_cpp_supervisor.py`'s `_terminate_fixture_pid` SIGKILLs a bare recorded PID (the descriptor holder). It is the same shape as TASK-43103's AC#2.
+**Proposed follow-ups** (found here, not fixed; the `[wheel]` and `_terminate_fixture_pid` ones are in TASK-43103's notes):
 - The shell in `test_console_terminal_lifetime.py` showed the developer's oh-my-zsh prompt under the private-profile HOME. Some zsh setting (likely `ZDOTDIR`) reaches it from the developer's environment, so the PTY tests are not fully isolated.
+- `Tests/UI/test_console_archive_cancellation.py:50` calls `ChatScreen._submit_console_native_draft_observed`, which no longer exists (`grep -rn` finds it in no module under `tldw_chatbook/`). It is the same drift that `test_console_terminal_lifetime.py` had.
+- Four `Tests/Backup_Recovery/test_mcp_recovery_review.py` nodes are red on dev, with identical ids at the base and head of this batch (covering runs above): `test_actual_rebackup_retains_fresh_and_historical_mcp_files`, `test_actual_unbound_fresh_root_never_selects_foreign_context`, `test_actual_next_restore_reviews_edited_fresh_definitions_and_retains_history` and `test_actual_captured_retained_mcp_destination_rejects_foreign_mapping`. Each fails on its child script's nonzero exit (`_run`'s `assert returncode == 0`).
 
 **Files.** `Tests/Backup_Recovery/test_activation_mcp.py`, `Tests/integration/test_console_terminal_lifetime.py`, `backlog/docs/lessons-testing-evidence.md` (the startup-lease trap).
