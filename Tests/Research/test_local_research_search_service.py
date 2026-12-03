@@ -129,3 +129,62 @@ async def test_local_research_search_service_lists_and_launches_local_paper_sear
         "research.search.providers.launch.local",
         "research.search.providers.launch.local",
     ]
+
+
+@pytest.mark.asyncio
+async def test_research_catalog_excludes_local_baidu_and_preserves_server_engines():
+    from tldw_chatbook.Research_Interop import (
+        ResearchSearchScopeService,
+        ServerResearchSearchService,
+    )
+    from tldw_chatbook.tldw_api import SUPPORTED_WEBSEARCH_ENGINES
+
+    scope = ResearchSearchScopeService(
+        local_service=LocalResearchSearchService(),
+        server_service=ServerResearchSearchService(None),
+    )
+    local_engines = await scope.list_supported_websearch_engines(mode="local")
+    local_catalog = await scope.list_provider_catalog(mode="local")
+    assert "baidu" not in local_engines
+    assert {
+        item["provider_id"]
+        for item in local_catalog
+        if item["provider_type"] == "websearch"
+    } == set(local_engines)
+    assert await scope.list_supported_websearch_engines(mode="server") == sorted(
+        SUPPORTED_WEBSEARCH_ENGINES
+    )
+
+
+@pytest.mark.asyncio
+async def test_scoped_local_search_distinguishes_unavailable_empty_and_failed_engines(
+    monkeypatch,
+):
+    from tldw_chatbook.Research_Interop import ResearchSearchScopeService
+    from tldw_chatbook.Web_Scraping import WebSearch_APIs as web
+
+    brave = Mock(side_effect=[{"web": {"results": []}}, TimeoutError()])
+    monkeypatch.setattr(web, "search_web_brave", brave)
+    dispatch = Mock(wraps=web.generate_and_search)
+    scope = ResearchSearchScopeService(
+        local_service=LocalResearchSearchService(websearch_runner=dispatch)
+    )
+
+    with pytest.raises(ValueError, match="Unsupported local websearch engine: Baidu"):
+        await scope.websearch(mode="local", query="no matches", engine="Baidu")
+    dispatch.assert_not_called()
+
+    empty = (await scope.websearch(mode="local", query="no matches", engine="brave"))[
+        "web_search_results_dict"
+    ]
+    assert empty["results"] == []
+    assert not empty.get("error")
+    assert not empty["warnings"]
+
+    failure = (await scope.websearch(mode="local", query="no matches", engine="brave"))[
+        "web_search_results_dict"
+    ]
+    assert failure["results"] == []
+    assert "timed out" in failure["error"]
+    assert failure["error"] in failure["warnings"]
+    assert dispatch.call_count == brave.call_count == 2
