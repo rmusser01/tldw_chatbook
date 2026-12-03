@@ -1,6 +1,9 @@
 import pytest
 from tldw_chatbook.Subscriptions.watchlist_opml_service import WatchlistOpmlService
 
+# The real SubscriptionsDB uses the collection-time config participant.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def test_parse_opml():
     xml = """<?xml version="1.0"?><opml version="2.0"><body><outline text="Tech" title="Tech"><outline text="AI" title="AI" type="rss" xmlUrl="http://example.com/ai"/></outline></body></opml>"""

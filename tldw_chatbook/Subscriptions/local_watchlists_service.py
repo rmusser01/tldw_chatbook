@@ -24,6 +24,7 @@ from ..Utils.egress import (
     source_trusted_origins,
     provenance_of_stored_source,
 )
+from .watchlist_normalizers import EXECUTABLE_SOURCE_TYPES, FEED_SOURCE_TYPES
 from .db_offload import run_db_off_loop
 from .item_persist import (
     CONTENT_FORMAT_TEXT,
@@ -61,23 +62,6 @@ _ALERT_CONDITION_TYPES = frozenset(
         "items_above",
         "run_failed",
     }
-)
-
-#: The source types `_default_run_executor`'s feed arm handles.
-_FEED_SOURCE_TYPES = frozenset({"rss", "atom", "json_feed", "podcast"})
-
-#: Every source type a local run can execute, i.e. exactly the arms of
-#: `_default_run_executor` below.
-#:
-#: TASK-1383. Exported because the scheduled-check handler
-#: (`Scheduling/scheduler/handlers/watchlist_check_handler.py`) has to decide
-#: whether a subscription is executable *before* it launches a run, and it
-#: used to answer that question from its own private tuples. Those tuples had
-#: drifted: they omitted `sitemap` entirely, so every scheduled sitemap source
-#: took an "unknown subscription type" branch and was never checked. One
-#: definition, read by both callers, is what stops that recurring.
-EXECUTABLE_SOURCE_TYPES = _FEED_SOURCE_TYPES | frozenset(
-    {"url", "url_list", "sitemap", "api"}
 )
 
 #: Every counter `_disposition_counts` can return, in the order the Runs pane
@@ -1196,6 +1180,11 @@ class LocalWatchlistsService:
         """
         WatchlistBundleService(self._db()).add_source(int(watchlist_id), int(source_id))
 
+    async def export_opml(self) -> str:
+        """Export all local folders and subscriptions from one consistent read."""
+        db = self._db()
+        return await run_db_off_loop(db, WatchlistBundleService(db).export_opml)
+
     async def list_watchlists(self) -> list[dict[str, Any]]:
         """Every watchlist, via the bundle service (TASK-3604 export)."""
         return WatchlistBundleService(self._db()).list_watchlists(limit=10000)
@@ -2075,16 +2064,7 @@ class LocalWatchlistsService:
         normalized = str(source_type or "rss").strip()
         if normalized == "site":
             return "url"
-        if normalized in {
-            "rss",
-            "atom",
-            "json_feed",
-            "url",
-            "url_list",
-            "podcast",
-            "sitemap",
-            "api",
-        }:
+        if normalized in EXECUTABLE_SOURCE_TYPES:
             return normalized
         raise ValueError(f"Unsupported local watchlist source type: {normalized}")
 
@@ -2170,7 +2150,7 @@ class LocalWatchlistsService:
         # to a one-element skip list when the in-flight guard turns them
         # away, so a skipped check is not mistaken for a clean zero-item run.
         dispositions: list[dict[str, Any]] | None = None
-        if source_type in _FEED_SOURCE_TYPES:
+        if source_type in FEED_SOURCE_TYPES:
             items, dispositions = await self._run_guarded_source_check(
                 db,
                 subscription_config,

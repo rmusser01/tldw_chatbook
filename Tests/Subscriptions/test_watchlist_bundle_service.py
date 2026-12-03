@@ -5,6 +5,9 @@ import pytest
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Subscriptions.watchlist_bundle_service import WatchlistBundleService
 
+# The real SubscriptionsDB uses the collection-time config participant.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 @pytest.fixture
 def db(tmp_path):
