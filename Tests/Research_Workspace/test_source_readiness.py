@@ -930,9 +930,13 @@ async def test_real_local_source_receipt_tracks_fts_trash_restore_and_missing(tm
     registry.create_workspace(workspace_id=REF.workspace_id, name="Research")
     store = ResearchSourceOperationStore(registry.db)
     items = {}
-    for term in ("quartz", "opal", "granite"):
+    for term in ("quartz", "opal", "granite", "slate"):
+        content = term + " transcript"
         media_id, _, _ = media.add_media_with_keywords(
-            title=term, media_type="document", content=term + " transcript"
+            title=term,
+            media_type="document",
+            content=content,
+            chunks=[{"text": content, "metadata": {}}] if term == "slate" else None,
         )
         items[term] = registry.link_membership(
             REF.workspace_id, item_type="media", item_id=str(media_id), title=term
@@ -942,6 +946,11 @@ async def test_real_local_source_receipt_tracks_fts_trash_restore_and_missing(tm
     assert conn.execute(
         "SELECT rowid FROM media_fts WHERE media_fts MATCH 'quartz'"
     ).fetchone()[0] == int(quartz.item_id)
+    assert conn.execute(
+        "SELECT m.chunking_status FROM media_fts JOIN Media m ON m.id = media_fts.rowid "
+        "WHERE media_fts MATCH 'slate' AND EXISTS "
+        "(SELECT 1 FROM UnvectorizedMediaChunks c WHERE c.media_id = m.id)"
+    ).fetchone()[0] == "completed"
     conn.execute(
         "INSERT INTO media_fts(media_fts, rowid, title, content) VALUES ('delete', ?, ?, ?)",
         (int(items["opal"].item_id), "opal", "opal transcript"),
@@ -957,9 +966,10 @@ async def test_real_local_source_receipt_tracks_fts_trash_restore_and_missing(tm
     scope = MediaReadingScopeService(LocalMediaReadingService(media), None)
     adapter = LocalResearchWorkspaceAdapter(registry, media_scope_service=scope)
     page = await adapter.list_sources(REF)
-    assert {row.title for row in page.items if row.ready} == {"quartz", "granite"}
+    assert {row.title for row in page.items if row.ready} == {"quartz", "granite", "slate"}
     states = {row.catalog_item_id: row for row in await adapter.get_readiness(REF)}
     assert states[quartz.item_id].state is SourceReadinessState.FTS_READY
+    assert states[items["slate"].item_id].state is SourceReadinessState.FTS_READY
     assert not states[items["opal"].item_id].fts_ready
     assert states["999"].state is SourceReadinessState.UNAVAILABLE
     assert states[items["granite"].item_id].state is SourceReadinessState.VECTOR_READY
