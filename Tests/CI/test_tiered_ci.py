@@ -80,6 +80,7 @@ def test_ci_build_schema_and_shared_test_inputs_are_noted_never_broad(path):
         "tldw_chatbook/Backup_Recovery/new.py",
         "tldw_chatbook/Utils/path_validation.py",
         "tldw_chatbook/MCP/permissions.py",
+        "tldw_chatbook/Config_Files/default_config.toml",
         "Docs/QA/fixture.json",
         "Docs/User_Guide/console/agent-runs-and-tools.md",
         "backlog/docs/input.md",
@@ -92,11 +93,22 @@ def test_other_changes_run_sanity_checks_only(path):
     plan = policy.select_changes([("M", path)], ROOT)
     assert not plan["full"]
     expected = set(policy.BASE_TESTS)
-    if path.startswith("tldw_chatbook/"):
+    if path.startswith("tldw_chatbook/") and Path(path).suffix in {".py", ".tcss"}:
         # TASK-34000.40.1 (owner 2026-12-03): every product module also runs
-        # the Ctrl+S binding contract (the catch-all SUBSYSTEM_TESTS key).
+        # the Ctrl+S binding contract (the catch-all SUBSYSTEM_TESTS key);
+        # a non-Python product file still runs the sanity set only.
         expected.add(policy.CTRL_S_BINDING_CONTRACT)
     assert plan["targets"] == sorted(expected)
+
+
+def test_every_product_key_lists_the_ctrl_s_contract_and_the_catch_all_is_last():
+    """TASK-34000.40.1: the contract's own self-check runs only when a product
+    module changes, so a PR that edits only tier_policy is pinned here."""
+    keys = list(policy.SUBSYSTEM_TESTS)
+    assert keys[-1] == "tldw_chatbook/", keys
+    for key in keys:
+        assert key.startswith("tldw_chatbook/"), key
+        assert policy.CTRL_S_BINDING_CONTRACT in policy.SUBSYSTEM_TESTS[key], key
 
 
 def _tree(tmp_path, files):

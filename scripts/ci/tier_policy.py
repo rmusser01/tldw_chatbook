@@ -46,9 +46,10 @@ import warnings
 CONSOLE_MESSAGE_DOM_ID_GUARD = "Tests/Architecture/test_console_message_dom_id_derivations.py"
 #: TASK-34000.40.1 (owner 2026-12-03): Ctrl+S is bound once in Library, as the
 #: editor Save, and every other ctrl+s binding is on TASK-34000.43's allowlist.
-#: The contract scans every module under tldw_chatbook/ (AST only, ~1 s), so
-#: every key holding Python lists it and the last key catches the rest; the
-#: contract checks that each module lands on a key that lists it.
+#: The contract scans every module under tldw_chatbook/ (AST only; a few
+#: seconds as its own light-job process), so every key holding Python lists
+#: it and the last key catches the rest. The contract checks that each module
+#: lands on a key listing it; Tests/CI/test_tiered_ci.py checks the key order.
 CTRL_S_BINDING_CONTRACT = "Tests/Architecture/test_ctrl_s_binding_contract.py"
 SUBSYSTEM_TESTS = {
     "tldw_chatbook/Chat/": [
