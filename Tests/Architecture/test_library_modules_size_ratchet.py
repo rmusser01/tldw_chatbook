@@ -306,7 +306,13 @@ _BUDGETS: dict[str, int] = {
     # (empty folder, nothing importable, nothing the server takes) re-checks
     # like the path problem does (`_library_ingest_gate_is_shut_by_the_
     # precheck`, I-B): 3247 -> 3281 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3281,
+    # 2026-12-03, TASK-34000.33 L-30a (owner decision: expand limits, don't
+    # contort code; owner ruling that day: folders two-step): the Enter chip
+    # follows each path keystroke and names what this press does from the
+    # submit's own predicates (now delegating to `library_ingest_state`),
+    # and a folder's armed press never fires: 3281 -> 3285 (measured; the
+    # file was 3276 before this change, so +9).
+    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3285,
     # Re-pinned to the measured value 2026-09-19 by the core-review ratchet
     # re-baseline (TASK-32809.1), which SUPERSEDES the prior Library-wave
     # stance of holding this row at 371. That stance was correct FOR A
