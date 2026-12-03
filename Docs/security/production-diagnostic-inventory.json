@@ -1954,6 +1954,13 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 1,
+      "diagnostic_digest": "1e48d2c10e82d5b62698",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Local_Ingestion/html_article_text.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 11,
       "diagnostic_digest": "1ffadfa65c98ed3e4c21",
       "owner": "TASK-494",
