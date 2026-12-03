@@ -602,6 +602,45 @@ def test_registry_rejects_archived_active_workspace_without_clearing_current(
     assert active.workspace_id == "ws-a"
 
 
+@pytest.mark.bootstrap_profile
+def test_console_handoff_revalidates_only_committed_unlink(
+    build_test_registry, tmp_path, monkeypatch
+):
+    from tldw_chatbook.UI.Console_Modules.workspace import _ConsoleRegistryDisplayReads
+    from tldw_chatbook.Workspaces.display_state import build_console_workspace_state
+
+    registry = build_test_registry(tmp_path)
+    registry.create_workspace(workspace_id="w", name="Work")
+    registry.set_active_workspace("w")
+    registry.link_membership("w", item_type="conversation", item_id="c1")
+    display = _ConsoleRegistryDisplayReads(registry)
+
+    def handoff():
+        state = build_console_workspace_state(
+            registry_service=display, current_conversation=None, conversations=()
+        )
+        return [row.item_id for row in state.handoff_rows]
+
+    assert handoff() == ["c1"]
+    generation = registry.mutation_generation
+    transaction = registry.db.transaction
+
+    @contextmanager
+    def interrupted(*args, **kwargs):
+        with transaction(*args, **kwargs) as conn:
+            yield conn
+            raise sqlite3.OperationalError("commit interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(registry.db, "transaction", interrupted)
+        with pytest.raises(WorkspaceRegistryServiceError):
+            registry.unlink_membership("w", item_type="conversation", item_id="c1")
+    assert registry.mutation_generation == generation
+    assert handoff() == ["c1"]
+    assert registry.unlink_membership("w", item_type="conversation", item_id="c1")
+    assert handoff() == []
+
+
 def test_link_membership_uses_unique_membership_lookup() -> None:
     source = inspect.getsource(LocalWorkspaceRegistryService.link_membership)
 
@@ -1512,42 +1551,3 @@ def test_activation_losing_to_archive_preserves_valid_selection(
     assert writer.get_active_workspace().workspace_id == "current"
     target = writer.get_workspace("target")
     assert target.archived and not target.active
-
-
-@pytest.mark.bootstrap_profile
-def test_console_handoff_revalidates_only_committed_unlink(
-    build_test_registry, tmp_path, monkeypatch
-):
-    from tldw_chatbook.UI.Console_Modules.workspace import _ConsoleRegistryDisplayReads
-    from tldw_chatbook.Workspaces.display_state import build_console_workspace_state
-
-    registry = build_test_registry(tmp_path)
-    registry.create_workspace(workspace_id="w", name="Work")
-    registry.set_active_workspace("w")
-    registry.link_membership("w", item_type="conversation", item_id="c1")
-    display = _ConsoleRegistryDisplayReads(registry)
-
-    def handoff():
-        state = build_console_workspace_state(
-            registry_service=display, current_conversation=None, conversations=()
-        )
-        return [row.item_id for row in state.handoff_rows]
-
-    assert handoff() == ["c1"]
-    generation = registry.mutation_generation
-    transaction = registry.db.transaction
-
-    @contextmanager
-    def interrupted(*args, **kwargs):
-        with transaction(*args, **kwargs) as conn:
-            yield conn
-            raise sqlite3.OperationalError("commit interrupted")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(registry.db, "transaction", interrupted)
-        with pytest.raises(WorkspaceRegistryServiceError):
-            registry.unlink_membership("w", item_type="conversation", item_id="c1")
-    assert registry.mutation_generation == generation
-    assert handoff() == ["c1"]
-    assert registry.unlink_membership("w", item_type="conversation", item_id="c1")
-    assert handoff() == []
