@@ -433,7 +433,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-33621.209 review round 1 (growth only): 28985 -> 28995
     # (+10), exact measurement. The Retry lines are hand-formatted to the
     # formatter's shape (review B-m2).
-    "tldw_chatbook/Chat/console_chat_controller.py": 29041,
+    # 2026-12-03, TASK-33621.209 review round 2 (growth only): 28995 -> 29000
+    # (+5), exact measurement. Every exit of a Retry response's press marks its
+    # start gate refused, so a late agent worker cannot send.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29046,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +

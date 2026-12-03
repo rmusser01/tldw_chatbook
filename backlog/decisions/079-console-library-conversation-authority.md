@@ -234,6 +234,23 @@ records one more sync-log update. Measured, it adds no trace semantic
 revision (state and content are unchanged), although the option text expected
 one. Retry anyway and a held Retry response are unchanged.
 
+The start names its own press's attempt, and the store and the repository
+refuse it unless the checkpoint is still `accepted` with that attempt. Every
+exit of the press also marks its start refused before the card comes back,
+and the start checks that mark first on the controller's loop. So an agent
+worker that outlives a cancelled press can never start the checkpoint or send
+(review rounds 1 and 2). A refused start is handed back as a trace refusal
+before dispatch, and the card keeps Retry response. The trace has already
+committed that call's dispatch start, so the call stays `dispatch_unknown`.
+This is a conservative record of a request that was not sent, and it is
+deliberate. The start must follow the trace's dispatch commit, because the
+trace's binding refusal happens inside that commit. If the start came first,
+a binding refusal would again leave the checkpoint `dispatch_started` with
+nothing sent. The trace lifecycle has no edge from a committed dispatch back
+to `not_dispatched`. A crash between the two writes leaves the same pair: the
+call recovers as delivery unknown, and the card offers Retry response, which
+is true.
+
 Terminal completion and Discard use one expected-revision transaction to write
 the assistant terminal state/content, guard the frozen USER/assistant
 `messages.version` values and both `deleted = 0`, record sync intent, and delete
