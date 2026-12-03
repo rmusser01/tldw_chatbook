@@ -1828,11 +1828,17 @@ class LibraryNotesController:
         landing voided the receipt's restore guard: the user's note row was
         lost (measured, 160x45).
 
+        Task 3 review Minor 1: only a token whose region is back on screen is
+        re-applied. A running export's token keeps its claim after the user
+        leaves the note for the list, and there the apply is a Notes canvas
+        sync that captured focus while it was on nothing and replayed the
+        filter ahead of the receipt, voiding it (measured).
+
         Args:
             schedule: ``call_later`` after a retained switch, else
                 ``call_after_refresh`` -- the receipt's own scheduler.
         """
-        if self._library_notes_operation is not None:
+        if self._library_notes_operation_for_active_region() is not None:
             self._apply_library_notes_operation_state()
         if getattr(self, "_tree_reload_owed", False):
             schedule(self._run_owed_library_notes_tree_reload)

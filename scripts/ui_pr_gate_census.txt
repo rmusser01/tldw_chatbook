@@ -4517,3 +4517,8 @@ Tests/UI/test_library_note_export_responsiveness.py::test_an_export_finishing_un
 # sibling transfers disabled (Task 2 review, Minor 2).
 Tests/UI/test_library_notes_folder_files_owed_reload.py
 Tests/UI/test_library_note_export_responsiveness.py::test_returning_to_database_mid_export_still_shows_the_export_running
+# TASK-34000.30 follow-up (b) review Minor 1 (2026-12-03): leaving the note
+# for the list while an export still writes, then visiting Folder files and
+# coming back, puts focus back on the user's note row (the running token's
+# state is not re-applied in the list, where its apply replayed the filter).
+Tests/UI/test_library_note_export_responsiveness.py::test_returning_to_the_list_mid_export_keeps_the_users_note_row

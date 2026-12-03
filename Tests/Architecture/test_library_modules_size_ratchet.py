@@ -964,7 +964,10 @@ _BUDGETS: dict[str, int] = {
     # visit and paid on the return, which also re-applies a running
     # transfer's state (``_settle_library_database_notes_return``):
     # 9321 -> 9354 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9354,
+    # 2026-12-03, TASK-34000.30 follow-up (b) review Minor 1 (same owner
+    # decision): the return re-applies only a transfer whose region is back
+    # on screen: 9354 -> 9360 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9360,
     # See the dev-side-controller note above the character-repair row. Dev
     # landed this file at 195 lines; the +3 is this merge's own port -- the
     # `apply_navigation_context` gate read the flat `_library_prompts_
