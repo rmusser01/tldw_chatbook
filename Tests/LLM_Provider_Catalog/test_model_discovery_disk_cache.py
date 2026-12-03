@@ -150,6 +150,23 @@ def _disk_entry(provider: str, endpoint: str, models: list[object]) -> dict:
     }
 
 
+@pytest.mark.parametrize("stamp", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"])
+def test_unrepresentable_utc_entry_leaves_its_siblings_available(tmp_path, stamp):
+    malformed = _disk_entry("Invalid", "broken", ["bad"])
+    malformed["fetched_at"] = stamp
+    valid = _disk_entry("Working", "valid", ["use-me"])
+    path = tmp_path / "model_catalog_cache.json"
+    path.write_text(json.dumps({"version": 1, "entries": {"a": malformed, "b": valid}}))
+    cache = ModelDiscoveryCache()
+    store = _store(tmp_path)
+
+    store.load_into(cache)
+
+    assert [model.model_id for model in cache.list("Working", "valid")] == ["use-me"]
+    assert store.fetched_at("Invalid", "broken") is None
+    assert store.is_stale("Invalid", "broken", stale_after_hours=24)
+
+
 def test_oversized_file_is_rejected_before_json_parsing(tmp_path, monkeypatch):
     path = tmp_path / "model_catalog_cache.json"
     path.write_bytes(b"{" + b"x" * _EXPECTED_MAX_BYTES)
