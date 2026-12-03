@@ -98,6 +98,36 @@ def test_synchronous_action_failure_releases_the_exact_click():
     assert len(calls) == 2
 
 
+async def _workers_settled(host) -> None:
+    """Wait for the app's workers to finish (TASK-43749).
+
+    A Console sync is an exclusive worker: a newer one cancels the one still
+    running, and ``wait_for_complete`` reports that as WorkerCancelled. Wait
+    again for the rest; a finished worker leaves the manager.
+    """
+    from textual.worker import WorkerCancelled
+
+    for _ in range(50):
+        try:
+            await host.workers.wait_for_complete()
+            return
+        except WorkerCancelled:
+            continue
+    raise AssertionError("the app's workers kept being replaced")
+
+
+async def _repainted(pilot, painted) -> None:
+    """Wait (10 s at most) for an action's repaint (TASK-43749).
+
+    The action's repaint joins a sync already running, which re-arms one
+    more that a wait for the workers it saw does not include.
+    """
+    for _ in range(200):
+        if painted():
+            return
+        await pilot.pause(0.05)
+
+
 class _UnavailableGateway(_NoReplayGateway):
     def cached_context_window(self, _selection):
         return 4096
@@ -167,7 +197,7 @@ async def test_restored_recovery_can_discard_after_refusal(
                 f"#console-dispatch-recovery-{first_action}", Button
             ).press()
             await pilot.pause()
-            await host.workers.wait_for_complete()
+            await _workers_settled(host)
             await pilot.pause()
             assert store.dispatch_recovery_for_session(session_id) == before
             assert gateway.provider_states == []
@@ -179,11 +209,14 @@ async def test_restored_recovery_can_discard_after_refusal(
 
             # The controller has returned the same actionable state. Its next
             # mounted action must still settle the original durable owner.
-            discard = region.query_one("#console-dispatch-recovery-discard", Button)
-            assert discard.disabled is False
-            discard.press()
+            def discard() -> Button:  # a repaint recomposes the card's buttons
+                return region.query_one("#console-dispatch-recovery-discard", Button)
+
+            await _repainted(pilot, lambda: not discard().disabled)
+            assert discard().disabled is False
+            discard().press()
             await pilot.pause()
-            await host.workers.wait_for_complete()
+            await _workers_settled(host)
             await pilot.pause()
             assert store.dispatch_recovery_for_session(session_id) is None
             assert db.get_message_by_id("user-1")["content"] == "hello"
@@ -201,12 +234,7 @@ async def test_restored_recovery_can_discard_after_refusal(
                     == 0
                 )
             assert gateway.provider_states == []
-            # Discard's repaint joins a sync already running, which re-arms
-            # one more that wait_for_complete does not wait for (TASK-43749).
-            for _ in range(200):
-                if not region.display:
-                    break
-                await pilot.pause(0.05)
+            await _repainted(pilot, lambda: not region.display)
             assert region.display is False
             send = composer.query_one("#console-send-message", Button)
             assert not send.disabled, (send.tooltip, composer.draft_text())

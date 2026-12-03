@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-11-30 23:53'
-updated_date: '2026-12-03 16:29'
+updated_date: '2026-12-03 23:23'
 labels:
 - follow-up
 - console
@@ -47,7 +47,11 @@ A lead not yet confirmed: TASK-43742 found a dispatch-recovery Retry refused bef
 
 **A second race in the same node (test synchronisation).** After the fix one run of five failed later, at `region.display is False` after Discard, with the store already settled. Discard's repaint (`_sync_native_console_chat_ui`) joins a sync already in progress: it only sets `_console_sync_requested`, and the running sync re-arms one more worker when it ends (chat_screen.py), which `host.workers.wait_for_complete()` (a snapshot of the workers it was called with) does not wait for. Forced reproduction: marking a sync in progress before Discard left `settled=True display=True requested=True` after the test's waits, and the card went once the re-armed sync ran. The test now waits (bounded, 10 s) for the card to go; its assertions are unchanged.
 
-The xfail is gone. Load average about 30: the node passed 5 of 5 alone (`-n 2`) and the file 3 of 3 (5 passed each).
+**Review round 1: two more test races in the same node, both test synchronisation.** Measured at load about 20 after the rebase onto dev bacc7da38f: the node failed 2 of 7 alone, at the first `host.workers.wait_for_complete()` with `WorkerCancelled`, and once more at `discard.disabled is False`.
+- A Console sync is an exclusive worker group: a newer sync cancels the running one, and `wait_for_complete` reports that as `WorkerCancelled`. Forced: making every sync slow (`_refresh_active_dictionaries_summary_if_scope_changed` delayed 0.4 s) failed the old wait in 3 of 4 runs and passed the new one 4 of 4. The test waits again until its workers settle (`_workers_settled`); a finished worker leaves the manager.
+- A sync that paints the card while the press is in flight drops the click's pending mark, so the press's own release does not re-enable the buttons; the next sync recomposes them, and when that sync is coalesced it runs after the test's waits, with new Button widgets. Forced: a sync during the press plus a coalesced post-press sync re-armed 0.5 s later failed the old assertion and passed the new one. The test waits (bounded) for the repaint and re-queries the recomposed button.
+
+The xfail is gone. With these waits, at load 11-18: the node passed 5 of 5 alone (`-n 2`) and the file 5 of 5 (5 passed each).
 
 Files: `tldw_chatbook/Chat/console_chat_controller.py`, `Tests/Chat/test_console_dispatch_recovery.py`, `Tests/UI/test_console_restored_dispatch_recovery.py`.
 
