@@ -201,7 +201,8 @@ _NEVER_LOADED: Any = object()
 _SNAPSHOT_LOCK = threading.Lock()
 _snapshot_loaded_from: Any = _NEVER_LOADED
 #: Whether the load recorded in ``_snapshot_loaded_from`` raised (code review
-#: M7): that file is then not loaded again until it changes.
+#: M7): that file is then not loaded again until it changes. Never set over a
+#: good load of the same file (re-review, 2026-12-03).
 _snapshot_load_failed = False
 
 
@@ -259,7 +260,10 @@ def profile_config_snapshot() -> Mapping[str, object]:
     is remembered for the file (code review M7): the same file is not
     loaded again until it changes, instead of a forced rebuild per call. So
     a fence that clears while the file stays the same is seen at the file's
-    next change or a restart.
+    next change or a restart. A failure is never remembered over a good load
+    of the same file (re-review, 2026-12-03): not over one that finished
+    while the failing load ran, and not over the one a warm read that then
+    failed was served from; that call alone answers ``{}``.
     """
     return _profile_config_read()[0]
 
@@ -297,8 +301,14 @@ def _profile_config_read() -> tuple[Mapping[str, object], bool]:
         fresh = load_settings(force_reload=changed)
     except Exception:  # noqa: BLE001 - fence mirror of _provider_config_for_app
         with _SNAPSHOT_LOCK:
-            _snapshot_loaded_from = identity
-            _snapshot_load_failed = True
+            # Re-review item 1 (2026-12-03): a failure never replaces a good
+            # load of the same file, whether that load finished while this
+            # one ran or is the one a warm read was served from. (A record of
+            # this file is such a load or, from a concurrent load, this same
+            # failure: a recorded failure returns above without loading.)
+            if _snapshot_loaded_from != identity:
+                _snapshot_loaded_from = identity
+                _snapshot_load_failed = True
         return {}, False
     held = _config_file_identity(path) == identity
     if changed and held:
