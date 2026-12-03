@@ -518,8 +518,8 @@ class _CoreAdapter:
                 MIGRATION,
             )
 
-            versions = (7, 8)
-            schemas += ((8, (CREATE_INGEST_JOBS_V8, sql[1])),)
+            versions = (8, 7)
+            schemas = ((8, (CREATE_INGEST_JOBS_V8, sql[1])), (7, sql))
             migrations = ((7, 8, MIGRATION),)
         if self.owner_id == "db.chachanotes.primary":
             schemas += (
