@@ -102,7 +102,7 @@ def _make_handler(
     recorder = _DispatchRecorder()
     handler = AutomationDefinitionHandler(
         db=db,
-        app_getter=lambda: None,
+        rag_search_service_getter=None,
         dispatch_service=recorder,
         on_queue_changed=lambda: None,
         handler_timeout_seconds=1,
@@ -440,7 +440,7 @@ def _make_real_executor_handler(
     recorder = _DispatchRecorder()
     handler = AutomationDefinitionHandler(
         db=db,
-        app_getter=lambda: None,
+        rag_search_service_getter=None,
         dispatch_service=recorder,
         on_queue_changed=lambda: None,
         handler_timeout_seconds=5,

@@ -467,18 +467,16 @@ def build_continuity_block(db: ScheduledTasksDB, definition_id: str) -> str | No
         return None
 
 
-async def _prior_context_for(app: Any, definition_id: Any) -> str | None:
+async def _prior_context_for(db: Any, definition_id: Any) -> str | None:
     """The run's continuity block, or ``None`` (first run / no reachable DB).
 
     The DB read runs through ``asyncio.to_thread`` -- the scheduler loop's
-    convention for DB access from async contexts. The DB is reached off the
-    app instance the way every other service is (``run_library_rag_search``
-    reads ``library_rag_search_service``; the handler is wired with
-    ``scheduling_service.db``, ``app_feature_glue.py``). No app-carried DB
-    or no definition id means no history to inject: ``None``, byte-identical
-    to before this task.
+    convention for DB access from async contexts. The DB arrives as the
+    executor's ``run_state_db`` (the handler owns ``scheduling_service.db``
+    and binds it into the default executor registration,
+    ``automation_handler.py``). No DB or no definition id means no history
+    to inject: ``None``, byte-identical to before this task.
     """
-    db = getattr(getattr(app, "scheduling_service", None), "db", None)
     if db is None or not definition_id:
         return None
     return await asyncio.to_thread(build_continuity_block, db, definition_id)
@@ -517,7 +515,7 @@ def _monitor_skip_outcome(result_count: int, retrieval_status: str) -> Execution
     )
 
 
-async def _monitor_skip(app: Any, definition_id: Any, results: tuple) -> bool:
+async def _monitor_skip(db: Any, definition_id: Any, results: tuple) -> bool:
     """Monitor gate (TASK-38578, ADR-238 B3): should this run skip?
 
     Sits between the retrieval and the generation call, digesting the SAME
@@ -537,9 +535,10 @@ async def _monitor_skip(app: Any, definition_id: Any, results: tuple) -> bool:
     state) logs and returns ``False`` so the run proceeds normally. All
     DB access runs through ``asyncio.to_thread`` (the scheduler loop's
     convention); run state is keyed by definition id without owner
-    scoping (ADR-238 decision 1 -- local execution state).
+    scoping (ADR-238 decision 1 -- local execution state). The DB arrives
+    as the executor's ``run_state_db`` (bound by the handler off
+    ``scheduling_service.db``).
     """
-    db = getattr(getattr(app, "scheduling_service", None), "db", None)
     if db is None or not definition_id:
         return False
 
@@ -563,7 +562,7 @@ async def _monitor_skip(app: Any, definition_id: Any, results: tuple) -> bool:
 
 
 async def execute_recurring_question(
-    search_service: Any, definition_row: dict
+    search_service: Any, definition_row: dict, run_state_db: Any = None
 ) -> ExecutionOutcome:
     """Run one `recurring_question` definition: scope -> retrieval -> (maybe)
     generation -> classification.
@@ -586,6 +585,9 @@ async def execute_recurring_question(
             when it is unavailable (retrieval then degrades).
         definition_row: The `recurring_question` automation-definition row
             (as a dict) to execute.
+        run_state_db: The `ScheduledTasksDB` the run-state store lives in,
+            bound in by the handler's default executor registration (the
+            continuity read and the monitor gate are no-ops without it).
 
     Returns:
         The classified `ExecutionOutcome` for this run.
@@ -672,7 +674,7 @@ async def execute_recurring_question(
         # branch, before the continuity build: a skip pays neither the
         # block's thread hop nor the generation call, and reuses exactly
         # the retrieval results above (single retrieval). Fail-open inside.
-        if await _monitor_skip(app, row.get("id"), results):
+        if await _monitor_skip(run_state_db, row.get("id"), results):
             return _monitor_skip_outcome(len(results), retrieval_outcome.status)
         target = resolve_execution_target(row)
         # target["max_tokens"] is resolved for future executors (agent_task)
@@ -682,7 +684,7 @@ async def execute_recurring_question(
             query=question,
             results=results,
             coverage_note="",
-            prior_context=await _prior_context_for(app, row.get("id")),
+            prior_context=await _prior_context_for(run_state_db, row.get("id")),
             provider=target["provider"],
             model=target["model"],
             chat=None,

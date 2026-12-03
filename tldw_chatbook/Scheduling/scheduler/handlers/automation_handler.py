@@ -164,7 +164,7 @@ def _failure_signature(failure_reason: Any) -> str:
 
 
 async def _execute_recurring_question(
-    search_service: Any, definition_row: dict
+    search_service: Any, definition_row: dict, run_state_db: Any = None
 ) -> "ExecutionOutcome":
     """Default `recurring_question` executor: a lazy-import wrapper.
 
@@ -174,11 +174,16 @@ async def _execute_recurring_question(
     coroutine the scheduler loop never awaits directly (it is only ever
     reached from inside `AutomationDefinitionHandler._run`, itself only
     reached from a spawned `asyncio.Task`), so it costs nothing until a
-    `recurring_question` definition actually fires.
+    `recurring_question` definition actually fires. `run_state_db` (the
+    handler's own `ScheduledTasksDB`, ADR-238 continuity/monitor state)
+    is bound by the default registry in `__init__` -- tests inject
+    executors directly and pass their own.
     """
     from tldw_chatbook.Scheduling.automation_execution import execute_recurring_question
 
-    return await execute_recurring_question(search_service, definition_row)
+    return await execute_recurring_question(
+        search_service, definition_row, run_state_db=run_state_db
+    )
 
 
 class AutomationDefinitionHandler:
@@ -277,11 +282,23 @@ class AutomationDefinitionHandler:
             HANDLER_TIMEOUT_SECONDS,
             allow_zero=True,
         )
-        self.executors: dict[str, Executor] = (
-            dict(executors)
-            if executors is not None
-            else {"recurring_question": _execute_recurring_question}
-        )
+        if executors is not None:
+            self.executors: dict[str, Executor] = dict(executors)
+        else:
+            # The default executor needs the run-state DB (ADR-238
+            # continuity + monitor state live in ScheduledTasksDB), so it
+            # is a closure over `self.db` rather than a bare reference to
+            # the module-level wrapper.
+            run_state_db = self.db
+
+            async def _default_recurring_question(
+                search_service: Any, task: dict[str, Any]
+            ) -> Any:
+                return await _execute_recurring_question(
+                    search_service, task, run_state_db=run_state_db
+                )
+
+            self.executors = {"recurring_question": _default_recurring_question}
         #: Definition ids with a run currently claimed -- see class
         #: docstring for the exact window this covers.
         self._claimed: set[str] = set()

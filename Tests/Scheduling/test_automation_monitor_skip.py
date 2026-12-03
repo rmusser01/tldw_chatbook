@@ -56,12 +56,9 @@ def _db(tmp_path) -> ScheduledTasksDB:
 # --- executor side -----------------------------------------------------------
 
 
-class _FakeApp:
-    """Stand-in app carrying the scheduler DB the way the live wiring does
-    (`_prior_context_for` and the monitor gate read `app.scheduling_service.db`)."""
-
-    def __init__(self, db):
-        self.scheduling_service = SimpleNamespace(db=db)
+class _FakeSearch:
+    """Stand-in Library RAG search service -- retrieval is monkeypatched, so
+    nothing calls it."""
 
 
 def _row(source_id, chunk_id, snippet, modified=None):
@@ -131,11 +128,11 @@ async def test_unchanged_digest_skips_generation(tmp_path, monkeypatch):
     _stub_retrieval(monkeypatch, [_row("s1", "c1", "alpha")])
     gen = _stub_generation(monkeypatch)
     first = await automation_execution.execute_recurring_question(
-        _FakeApp(db), _definition()
+        _FakeSearch(), _definition(), run_state_db=db
     )
     assert first.skip_reason is None
     second = await automation_execution.execute_recurring_question(
-        _FakeApp(db), _definition()
+        _FakeSearch(), _definition(), run_state_db=db
     )
     assert second.skip_reason == "no_change"
     assert gen["n"] == 1  # only the first fire paid for generation
@@ -148,12 +145,12 @@ async def test_changed_digest_runs_and_stores(tmp_path, monkeypatch):
     _pin_target_resolution(monkeypatch)
     calls = _stub_retrieval(monkeypatch, [_row("s1", "c1", "alpha")])
     _stub_generation(monkeypatch)
-    await automation_execution.execute_recurring_question(_FakeApp(db), _definition())
+    await automation_execution.execute_recurring_question(_FakeSearch(), _definition(), run_state_db=db)
     assert calls["n"] == 1  # one retrieval per fire -- the gate never re-retrieves
     # same source id, new content -> digest differs -> runs again, one retrieval per fire
     _stub_retrieval(monkeypatch, [_row("s1", "c1", "beta")])
     _stub_generation(monkeypatch)
-    third = await automation_execution.execute_recurring_question(_FakeApp(db), _definition())
+    third = await automation_execution.execute_recurring_question(_FakeSearch(), _definition(), run_state_db=db)
     assert third.skip_reason is None
     assert RunStateService(db).get("d1", "monitor.digest") is not None
 
@@ -164,13 +161,13 @@ async def test_monitor_disabled_and_fail_open(tmp_path, monkeypatch):
     _pin_target_resolution(monkeypatch)
     _stub_retrieval(monkeypatch, [_row("s1", "c1", "alpha")])
     gen = _stub_generation(monkeypatch)
-    result = await automation_execution.execute_recurring_question(_FakeApp(db), _definition())
+    result = await automation_execution.execute_recurring_question(_FakeSearch(), _definition(), run_state_db=db)
     assert result.skip_reason is None and gen["n"] == 1
 
     RunStateService(db).set_reserved("d1", "monitor.enabled", True)
     _stub_retrieval(monkeypatch, [], raises=True)  # digest path dies -> fail open
     _stub_generation(monkeypatch)
-    result2 = await automation_execution.execute_recurring_question(_FakeApp(db), _definition())
+    result2 = await automation_execution.execute_recurring_question(_FakeSearch(), _definition(), run_state_db=db)
     assert result2.skip_reason is None  # degraded outcome path, NOT a skip
 
 

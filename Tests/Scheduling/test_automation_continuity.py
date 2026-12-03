@@ -18,7 +18,7 @@ executor pass-through tests, per `test_automation_execution.py`'s style.
 
 from __future__ import annotations
 
-from types import MappingProxyType, SimpleNamespace
+from types import MappingProxyType
 
 import pytest
 
@@ -153,12 +153,9 @@ def _retrieval_row() -> LibraryRagResultRow:
     )
 
 
-class _App:
-    """Stand-in app carrying the scheduler DB the way the live wiring does
-    (`AutomationDefinitionHandler` is built on `scheduling_service.db`)."""
-
-    def __init__(self, db):
-        self.scheduling_service = SimpleNamespace(db=db)
+class _Search:
+    """Stand-in Library RAG search service -- retrieval is monkeypatched, so
+    nothing calls it."""
 
 
 def _definition_row(definition_id: str = "d1") -> dict:
@@ -190,7 +187,7 @@ async def test_executor_threads_the_block_into_generation(monkeypatch, tmp_path)
         automation_execution, "resolve_library_rag_answer_provider", lambda: (None, None)
     )
 
-    outcome = await execute_recurring_question(_App(db), _definition_row())
+    outcome = await execute_recurring_question(_Search(), _definition_row(), run_state_db=db)
 
     assert outcome.outcome == "finding"
     assert "- previously reported" in captured["prior_context"]
@@ -215,7 +212,7 @@ async def test_executor_first_run_passes_none_prior_context(monkeypatch, tmp_pat
         automation_execution, "resolve_library_rag_answer_provider", lambda: (None, None)
     )
 
-    outcome = await execute_recurring_question(_App(db), _definition_row())
+    outcome = await execute_recurring_question(_Search(), _definition_row(), run_state_db=db)
 
     assert outcome.outcome == "finding"
     assert captured["prior_context"] is None
