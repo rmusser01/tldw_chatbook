@@ -284,6 +284,31 @@ def _can_chat(provider: str, config: Mapping[str, Any]) -> bool:
     return readiness.ready is True
 
 
+def _connection_saved(provider: str, config: Mapping[str, Any]) -> bool:
+    """Whether the saved config holds ``provider``'s connection (re-review
+    item 2): a key it resolves (``provider_credential_source``, Settings'
+    'saved'), a Claude sign-in it is set to use, or none needed (a
+    self-hosted server). Not readiness: that reads a sign-in's status from a
+    background snapshot, "pending" in a freshly started app until its first
+    read, and the Summary does not repaint when it lands."""
+    if not provider:
+        return False
+    from tldw_chatbook.Chat.provider_readiness import (
+        is_self_hosted_provider,
+        provider_credential_source,
+        uses_claude_subscription,
+    )
+
+    try:
+        return bool(
+            provider_credential_source(provider, config) is not None
+            or uses_claude_subscription(provider, config)
+            or is_self_hosted_provider(provider)
+        )
+    except Exception:
+        return False
+
+
 def rows_after_skip(
     rows: tuple[Any, ...],
     provider_key: str,
@@ -308,7 +333,7 @@ def rows_after_skip(
     says what is missing. After a failed check Provider says that too, as a
     saved provider's failed check does (live, the row read '✗ Provider — no
     credentials or saved endpoint' over a saved address). "Saved" is read
-    from config by the same readiness check, never from the wizard's memory:
+    from config (``_connection_saved``), never from the wizard's memory:
     with the key removed since the skip (another window, or between quit and
     resume), the config's own Provider row stands (code review, item 2), and
     a kept default reads '(unchanged)' without naming it (re-review item 1).
@@ -346,11 +371,11 @@ def rows_after_skip(
         ), None
     display = _display(provider_key)
     failed = wizard_state.probe_failure_summary_detail(probe_failure)
-    saved_ready = _can_chat(provider_key, saved)
-    named = provider_key if saved_ready and not default_chats else None
+    connection_saved = _connection_saved(provider_key, saved)
+    named = provider_key if connection_saved and not default_chats else None
 
     def overlay(row: Any) -> Any:
-        if row.label == "Provider" and not saved_ready:
+        if row.label == "Provider" and not connection_saved:
             return row
         if row.label == "Provider" and failed:
             return replace(
@@ -362,7 +387,7 @@ def rows_after_skip(
             )
         if row.label == "Default model" and default_chats:
             # Re-review item 1: "saved" only when config still holds it.
-            kept = f"; {display} saved with no model" if saved_ready else ""
+            kept = f"; {display} saved with no model" if connection_saved else ""
             return replace(
                 row,
                 detail=f"{_display(default_provider)} · {default_model} (unchanged{kept})",

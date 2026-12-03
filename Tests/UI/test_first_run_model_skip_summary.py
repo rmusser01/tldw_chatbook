@@ -397,6 +397,98 @@ async def test_a_key_removed_after_the_skip_is_not_ticked_as_saved(
 
 
 @pytest.mark.asyncio
+async def test_a_resumed_sign_in_skip_reads_saved_while_its_status_is_pending(
+    monkeypatch,
+):
+    """Re-review item 2: code review item 2 decided "saved" by readiness,
+    which reads a Claude sign-in's status from a background snapshot. In a
+    freshly started app that snapshot is "pending" until its first read
+    finishes, and the Summary never repaints when it does, so a resumed
+    sign-in skip painted '✗ Provider — no credentials or saved endpoint',
+    the wording AC#1 removed. "Saved" now asks whether config holds the
+    credential (a key, its environment variable, or the sign-in), which needs
+    no read of the token. The sign-in's store is an in-process stand-in: a
+    cold snapshot over a read that has not finished."""
+    import threading
+    from types import SimpleNamespace
+
+    from tldw_chatbook import config as config_module
+    from tldw_chatbook.Chat import local_server_discovery
+    from tldw_chatbook.LLM_Calls import anthropic_subscription as subscription
+    from tldw_chatbook.UI.Wizards.first_run_setup_state import (
+        SETUP_DRAFT_VERSION,
+        STEP_WELCOME,
+        TRACK_QUICK,
+        SetupDraft,
+    )
+    from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import FirstRunSetupWizard
+    from Tests.Wizards.model_skip_harness import listed
+    from Tests.Wizards.provider_step_harness import app_instance
+
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    release = threading.Event()
+    readers: list[str] = []
+
+    def slow_read(*_args, **_kwargs):
+        readers.append(threading.current_thread().name)
+        release.wait(30)
+        return None
+
+    monkeypatch.setattr(
+        subscription,
+        "_SUBSCRIPTION_READINESS_CACHE",
+        subscription._SubscriptionReadinessCache(),
+    )
+    monkeypatch.setattr(subscription, "read_claude_code_credential", slow_read)
+
+    async def no_scan(_config, **_kwargs):
+        return ()
+
+    async def discover_models(**_kwargs):
+        return listed("anthropic", "claude-a", "claude-b")
+
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", no_scan)
+    before = defaults()
+    assert config_module.apply_settings_mutation_to_cli_config(
+        {"api_settings.anthropic": {"auth_source": "claude_subscription"}}
+    ).fully_applied
+    draft = SetupDraft(
+        version=SETUP_DRAFT_VERSION,
+        track=TRACK_QUICK,
+        active_step_id=STEP_VOICE,
+        values={
+            STEP_WELCOME: {"track": TRACK_QUICK},
+            "provider": {"provider_key": "anthropic", "provider_value": "anthropic"},
+            "model": {"model_id": ""},
+        },
+    )
+    wizard = FirstRunSetupWizard(app_instance(), resume_draft=draft)
+    wizard.app_instance.llm_provider_catalog_scope_service = SimpleNamespace(
+        discover_models=discover_models
+    )
+    app = WizardHost(wizard)
+    try:
+        async with app.run_test(size=SIZE) as pilot:
+            await wait_for_step(pilot, wizard, STEP_VOICE)
+            rows = await _to_summary(pilot, wizard)
+            assert subscription.subscription_credential_status(background=True) == (
+                "pending"
+            )
+            assert "✓ Provider — Anthropic (connection saved)" in rows.splitlines(), rows
+            assert "no credentials or saved endpoint" not in rows, rows
+            assert (
+                "✗ Default model — not chosen — pick a model from Anthropic to start "
+                "chatting" in rows.splitlines()
+            ), rows
+    finally:
+        release.set()
+    # Only the background snapshot read it; nothing on the loop waited on it.
+    assert set(readers) <= {"claude-credential-readiness"}, readers
+    assert defaults() == before
+
+
+@pytest.mark.asyncio
 async def test_a_resumed_summary_after_a_skip_still_names_the_saved_connection(
     monkeypatch,
 ):
