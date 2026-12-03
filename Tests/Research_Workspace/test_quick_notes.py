@@ -97,6 +97,10 @@ class RecordingRegistry:
         self.calls: list[tuple[object, ...]] = []
         self.receipts: dict[str, SimpleNamespace] = {}
 
+    def iter_workspace_note_ids(self, workspace_id):
+        self.calls.append(("scan", workspace_id))
+        yield tuple(item.item_id for item in self.memberships)
+
     def list_workspace_note_memberships(self, workspace_id, *, limit, offset):
         self.calls.append(("list", workspace_id, limit, offset))
         page = self.memberships[offset : offset + limit]
@@ -454,6 +458,10 @@ class RecordingNotesScope:
         }
         self.conflict = False
 
+    def research_note_rows(self, *, user_id, note_ids):
+        self.calls.append(("batch", {"user_id": user_id, "scope": "local_note"}))
+        return {key: self.rows[key] for key in note_ids if key in self.rows}
+
     async def get_note_detail(self, **kwargs):
         self.calls.append(("get", kwargs))
         return self.rows.get(str(kwargs["note_id"]))
@@ -593,7 +601,7 @@ async def test_local_notes_are_paged_by_workspace_membership_and_keep_qualified_
             source_ids=("source-1",),
         ),
     )
-    assert registry.calls == [("list", "workspace-local", 100, 0)]
+    assert registry.calls == [("scan", "workspace-local")]
     assert all(kwargs["scope"] == "local_note" for _, kwargs in notes.calls)
     assert all(kwargs["user_id"] == "chatbook-user" for _, kwargs in notes.calls)
 
@@ -2966,3 +2974,74 @@ def test_keyword_operations_never_log_raw_tag_or_provenance(tmp_path) -> None:
         db.close_connection()
         logger.remove(sink)
     assert sentinel not in "\n".join(messages)
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_filtered_quick_notes_scan_complete_membership_in_bounded_batches(
+    tmp_path, monkeypatch
+):
+    count = 10103
+    stamp = "2026-01-01T00:00:00Z"
+    registry_db = WorkspaceDB(tmp_path / "workspace.sqlite")
+    registry = LocalWorkspaceRegistryService(registry_db)
+    registry.create_workspace(workspace_id=LOCAL_REF.workspace_id, name="Research")
+    ids = [f"note-{i:05}" for i in range(count)]
+    with registry_db.transaction() as conn:
+        conn.executemany(
+            """INSERT INTO workspace_memberships
+               (membership_id, workspace_id, item_type, item_id, role, transfer_policy, created_at)
+               VALUES (?, ?, 'note', ?, 'note', 'reference', ?)""",
+            [(item, LOCAL_REF.workspace_id, item, stamp) for item in ids],
+        )
+    notes_db = CharactersRAGDB(str(tmp_path / "notes.sqlite"), client_id="notes")
+    with notes_db.transaction() as cur:
+        cur.executemany(
+            """INSERT INTO notes (id,title,content,last_modified,client_id,version,deleted,created_at)
+               VALUES (?,?,?,?,'notes',1,0,?)""",
+            [
+                (
+                    item,
+                    "Straße" if i == count - 3 else "Ordinary",
+                    "STRASSE" if i == count - 2 else "Body",
+                    stamp,
+                    stamp,
+                )
+                for i, item in enumerate(ids)
+            ],
+        )
+    keyword = notes_db.add_keyword("strasse")
+    notes_db.link_note_to_keyword(ids[-1], keyword)
+    interop = NotesInteropService(tmp_path, "notes", global_db_to_use=notes_db)
+    scope = NotesScopeService(interop, None)
+    adapter = LocalResearchWorkspaceAdapter(
+        registry, notes_scope_service=scope, notes_user_id="notes"
+    )
+    batches = []
+    batched_read = getattr(scope, "research_note_rows", None)
+
+    def observe(*, user_id, note_ids):
+        batches.append(len(note_ids))
+        return batched_read(user_id=user_id, note_ids=note_ids)
+
+    monkeypatch.setattr(scope, "research_note_rows", observe, raising=False)
+    monkeypatch.setattr(
+        scope, "get_note_detail", lambda **kwargs: pytest.fail("read individual note")
+    )
+    for query, expected in (("sTrAsSe", ids[-3:]), ("absent", [])):
+        batches.clear()
+        page = await adapter.list_notes(
+            LOCAL_REF, ResearchNotePageRequest(query=query, limit=5)
+        )
+        assert [note.note_id for note in page.items] == expected
+        assert page.total == len(expected)
+        assert page.has_more is False
+        assert sum(batches) == count and max(batches) <= 100 and len(batches) == 102
+    page = await adapter.list_notes(
+        LOCAL_REF, ResearchNotePageRequest(query="strasse", limit=1, offset=1)
+    )
+    assert [item.note_id for item in page.items] == [ids[-2]]
+    assert page.has_more and page.total is None
+    notes_db.close_connection()
+    interop.close_all_user_connections()
+    registry_db.close()
