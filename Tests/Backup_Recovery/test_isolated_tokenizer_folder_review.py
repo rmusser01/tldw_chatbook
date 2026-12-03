@@ -177,3 +177,103 @@ def test_review_names_a_shared_folder_it_cannot_use(tmp_path, tokenizer_archive,
         service.close()
     if folder == "holds_files":
         assert [path.name for path in shared.iterdir()] == ["own-tokenizer.json"]
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [("retrieval",), ("settings", "retrieval")],
+    ids=["retrieval", "settings_retrieval"],
+)
+def test_group_scoped_archive_with_an_empty_legacy_root_restores(
+    tmp_path, monkeypatch, groups
+):
+    """AC#2 with data groups: the empty root leaves the group scope too.
+
+    Review round r1 (F8, TE-1). An archive scoped to data groups, or a restore
+    that picks them, plans against the group's archive ids. The empty
+    tokenizers root is dropped from the destinations, and its ids must leave
+    those group ids as well, or Review refuses with
+    ``data_group_destination_missing`` for a folder it chose not to publish.
+    """
+    from tldw_chatbook.Backup_Recovery import capture_service
+    from tldw_chatbook.Backup_Recovery.archive_writer import write_archive
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+
+    home = tmp_path / "old"
+    source = home / ".config" / "tldw_cli" / "config.toml"
+    source.parent.mkdir(parents=True, mode=0o700)
+    data = home / ".local" / "share" / "tldw_cli"
+    source.write_text(
+        f'[general]\nusers_name="default_user"\n[paths]\ndata_dir="{data}"\n'
+    )
+    source.chmod(0o600)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(
+        bootstrap, "default_bootstrap_root", lambda: source.parent / "recovery-bootstrap"
+    )
+    monkeypatch.setattr(owner_registry, "_adapters", {})
+    monkeypatch.setattr(capture_service, "effective_config_path", lambda: source)
+    monkeypatch.setattr(capture_service, "default_config_path", lambda: source)
+    # The empty 0755 folder earlier builds made when Console opened.
+    (source.parent / "tokenizers").mkdir(mode=0o755)
+    os.chmod(source.parent / "tokenizers", 0o755)
+    options = {
+        "allow_partial": True,
+        "staging_parent": tmp_path,
+        "data_groups": ("settings", "retrieval"),
+    }
+    preview = preview_capture((source,), options=options, include_known_profiles=True)
+    _populate_required_dependencies(preview)
+    preview = preview_capture((source,), options=options, include_known_profiles=True)
+    assert any(
+        item.owner == "tokenizers.custom" and item.status == "included_directory"
+        for item in preview.items
+    )
+    archive = tmp_path / "grouped.tldw-backup.zip"
+    captured = capture(
+        (source,),
+        preview.scope_digest,
+        archive,
+        options=options,
+        cancel=Event(),
+        include_known_profiles=True,
+    )
+    sealed = write_archive(captured, archive, password=None, cancel=Event())
+
+    config = tmp_path / "new" / ".config" / "tldw_cli"
+    config.mkdir(parents=True, mode=0o700)
+    monkeypatch.setenv("HOME", str(tmp_path / "new"))
+    monkeypatch.setattr(
+        bootstrap, "default_bootstrap_root", lambda: config / "recovery-bootstrap"
+    )
+    restores = tmp_path / "new" / "restores"
+    restores.mkdir(mode=0o700)
+    shared = config / "tokenizers"
+    service = RecoveryService(config / "recovery" / "control")
+    try:
+        inspection = service.start_inspection(sealed.path, password=None)
+        assert service.wait(inspection, timeout=120)["state"] == "succeeded"
+        slots = [
+            slot["logical_id"]
+            for slot in service.summary(inspection)["destination_slots"]
+            if slot["kind"] == "profile_base"
+        ]
+        plan = service.preview_restore(
+            inspection,
+            mode="isolated",
+            profile_bases={slots[0]: restores / "old"},
+            external_destinations={},
+            target=None,
+            profile_names={slots[0]: "Restored"},
+            data_groups=groups,
+        )
+        assert all(
+            path != shared and shared not in path.parents
+            for _, path in (*plan.destinations, *plan.restore)
+        )
+        status = service.wait(service.start_restore(inspection, plan), timeout=180)
+        assert status["state"] == "succeeded", dict(status)
+        assert status["result"]["restoration_validated"] is True
+        assert not shared.exists()
+    finally:
+        service.close()
