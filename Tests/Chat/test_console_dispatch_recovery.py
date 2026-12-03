@@ -2441,11 +2441,12 @@ async def test_a_recovery_retry_builds_the_skill_trust_its_capture_reads(monkeyp
         pass
 
     _store, _session, controller, _bridge = rig()
-    controller.app = App()
+    app = App()
+    controller.app = app
     seen = []
 
     def capture(_session_id):
-        seen.append(controller.app._local_skills_service._trust_service)
+        seen.append(app._local_skills_service._trust_service)
         raise Captured
 
     monkeypatch.setattr(controller, "resolve_turn_configuration_snapshot", capture)
