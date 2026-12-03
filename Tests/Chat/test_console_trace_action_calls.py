@@ -4344,16 +4344,27 @@ def _checkpoint_row(app):
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
-@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
+@pytest.mark.parametrize(
+    ("plain_path", "captured"),
+    [(False, True), (True, True), (False, False)],
+    ids=["agent", "plain", "capture_off-agent"],
+)
 async def test_a_retry_response_whose_start_is_refused_keeps_its_card(
-    tmp_path, monkeypatch, plain_path
+    tmp_path, monkeypatch, plain_path, captured
 ):
     """The start write at provider entry is refused (the checkpoint changed
     under it): nothing goes out and the card comes back as it was, with Retry
     response, as a refused write at the press did. It used to end the reply as
-    failed with provider-error copy (TASK-33621.209 review A-m1)."""
+    failed with provider-error copy (TASK-33621.209 review A-m1), and with
+    Capture Off on the agent path it still did (review round 2). The trace
+    already committed the call's dispatch start, so it stays dispatch_unknown,
+    the conservative record (ADR-079 amendment 2026-11-30)."""
     async with _reopened_after_a_kill(
-        tmp_path, monkeypatch, "agents_md", kind="never_sent", plain_path=plain_path
+        tmp_path,
+        monkeypatch,
+        "agents_md" if captured else "bare",
+        kind="never_sent",
+        plain_path=plain_path,
     ) as app:
         transition = app.store.transition_dispatch_recovery_for_retry
         refused = []
@@ -4364,7 +4375,11 @@ async def test_a_retry_response_whose_start_is_refused_keeps_its_card(
                 return None
             return transition(*args, **kwargs)
 
-        _one_time_capture(app, True)
+        if captured:
+            _one_time_capture(app, True)
+        else:
+            _chat_capture_off(app)
+        before = _calls(app)
         with monkeypatch.context() as patch:
             patch.setattr(
                 app.store, "transition_dispatch_recovery_for_retry", refuse_the_start
@@ -4373,7 +4388,8 @@ async def test_a_retry_response_whose_start_is_refused_keeps_its_card(
             result = await _retry_anyway(app)
 
         assert refused and app.sent == []
-        assert _next_capture(app) is True  # nothing went out: the choice stays
+        if captured:
+            assert _next_capture(app) is True  # nothing went out: the choice stays
         assert (result.accepted, result.visible_copy) == (
             False,
             "Response recovery failed. Try again or discard.",
@@ -4389,7 +4405,12 @@ async def test_a_retry_response_whose_start_is_refused_keeps_its_card(
         assert (await _retry_anyway(app)).accepted
 
         assert len(app.sent) == 1
-        _assert_traced_as_sent(app, every_request=False)
+        route = "retry" if plain_path else "agent_first"
+        assert [call[:2] for call in _calls(app)[len(before) :]] == (
+            [(route, "dispatch_unknown"), (route, "complete")] if captured else []
+        )
+        if captured:
+            _assert_traced_as_sent(app, every_request=False)
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
@@ -4416,13 +4437,19 @@ async def test_a_cancelled_retry_responses_worker_cannot_start_the_next_press(
         release = [threading.Event(), threading.Event()]
         calls = []
 
+        first_done = threading.Event()
+
         def held(self, **kwargs):
             index = len(calls)
             calls.append(index)
             if index < 2:
                 entered[index].set()
                 release[index].wait(60)
-            return original(self, **kwargs)
+            try:
+                return original(self, **kwargs)
+            finally:
+                if index == 0:
+                    first_done.set()
 
         transition = app.store.transition_dispatch_recovery_for_retry
         starts = []
@@ -4449,13 +4476,11 @@ async def test_a_cancelled_retry_responses_worker_cannot_start_the_next_press(
             assert rotated[0] == "accepted"
 
             release[0].set()
-            for _ in range(200):
-                if starts:
-                    break
-                await asyncio.sleep(0.05)
-            await asyncio.sleep(0.5)
+            assert await asyncio.to_thread(first_done.wait, 60)
+            await asyncio.sleep(0.2)
 
-            assert (starts, app.sent, _checkpoint_row(app)) == ([False], [], rotated)
+            # Its press ended, so its start never reaches the store.
+            assert (starts, app.sent, _checkpoint_row(app)) == ([], [], rotated)
             release[1].set()
             result = await asyncio.wait_for(second, 60)
         finally:
@@ -4463,8 +4488,100 @@ async def test_a_cancelled_retry_responses_worker_cannot_start_the_next_press(
                 event.set()
 
         assert result.accepted, result.visible_copy
-        assert (len(app.sent), starts) == (1, [False, True])
+        assert (len(app.sent), starts) == (1, [True])
         assert _last(app, "assistant").content == "Hosted reply 1"
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_cancelled_retry_responses_worker_cannot_start_after_its_press_ended(
+    tmp_path, monkeypatch
+):
+    """Press 1's task is cancelled while its agent worker is about to call the
+    provider. Press 2 claims the card and is held before it rotates the
+    attempt, so the checkpoint still names press 1's attempt when press 1's
+    worker reaches its start write. The press ended, so the write is refused:
+    press 1 sends nothing, press 2 sends once, and no run is left marked live.
+    It used to send press 1's request and fail press 2 (TASK-33621.209 review
+    round 2, P7)."""
+    import asyncio
+    import threading
+
+    from tldw_chatbook.Chat import console_agent_bridge as bridge
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "bare", kind="never_sent"
+    ) as app:
+        _chat_capture_off(app)
+        original = bridge._StreamingModelAdapter.chat_call
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+
+        first_done = threading.Event()
+
+        def held(self, **kwargs):
+            calls.append(None)
+            first = len(calls) == 1
+            if first:
+                entered.set()
+                release.wait(60)
+            try:
+                return original(self, **kwargs)
+            finally:
+                if first:
+                    first_done.set()
+
+        resolve = app.controller._resolve_dispatch_retry_context
+        resolving, go_on = asyncio.Event(), asyncio.Event()
+        presses = []
+
+        async def held_resolve(*args, **kwargs):
+            presses.append(None)
+            if len(presses) == 2:
+                resolving.set()
+                await go_on.wait()
+            return await resolve(*args, **kwargs)
+
+        transition = app.store.transition_dispatch_recovery_for_retry
+        starts = []
+
+        def recorded(*args, **kwargs):
+            result = transition(*args, **kwargs)
+            if "state" not in kwargs:
+                starts.append(result is not None)
+            return result
+
+        monkeypatch.setattr(bridge._StreamingModelAdapter, "chat_call", held)
+        monkeypatch.setattr(
+            app.controller, "_resolve_dispatch_retry_context", held_resolve
+        )
+        monkeypatch.setattr(
+            app.store, "transition_dispatch_recovery_for_retry", recorded
+        )
+        try:
+            first = asyncio.create_task(_retry_anyway(app))
+            assert await asyncio.to_thread(entered.wait, 60)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            pressed = _checkpoint_row(app)
+            second = asyncio.create_task(_retry_anyway(app))
+            await asyncio.wait_for(resolving.wait(), 60)
+
+            release.set()
+            assert await asyncio.to_thread(first_done.wait, 60)
+            await asyncio.sleep(0.2)
+
+            assert (starts, app.sent, _checkpoint_row(app)) == ([], [], pressed)
+            go_on.set()
+            result = await asyncio.wait_for(second, 60)
+        finally:
+            release.set()
+            go_on.set()
+
+        assert result.accepted, result.visible_copy
+        assert (len(app.sent), starts) == (1, [True])
+        assert _last(app, "assistant").content == "Hosted reply 1"
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")

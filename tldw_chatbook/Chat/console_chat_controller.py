@@ -13937,6 +13937,11 @@ class ConsoleChatController:
                         **dispatch,
                     )
             finally:  # every exit, before its card comes back
+                if isinstance(
+                    gate := dispatch.get("before_provider_dispatch"),
+                    RetryDispatchCheckpoint,
+                ):
+                    gate.refused = True  # its press ended: a late worker cannot start
                 if record is not None:
                     await record.settle()
         except asyncio.CancelledError:

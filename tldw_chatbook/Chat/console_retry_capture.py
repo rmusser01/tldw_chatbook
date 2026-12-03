@@ -88,13 +88,17 @@ class RetryDispatchCheckpoint:
         self._written = self.refused = False
 
     async def __call__(self) -> None:
-        if self._written:
-            return
         if asyncio.get_running_loop() is not self._loop:  # the agent bridge's
             if not self._loop.is_running():
                 raise RuntimeError("The Console stopped before provider entry.")
             future = asyncio.run_coroutine_threadsafe(self(), self._loop)
             return await asyncio.wrap_future(future)
+        # Its press ended (review round 2), or its write was refused. The press
+        # marks it on this loop, so the mark and the write never interleave.
+        if self.refused:
+            raise TraceCallPersistenceError(reservation_status="not_established")
+        if self._written:
+            return
         if self._write() is None:
             # The checkpoint changed under it (a later press rotated it, or
             # another writer): nothing went out. Both reply paths hand a trace
@@ -291,6 +295,9 @@ async def stream_retry(
 
         return _keep_failed_reply(controller, session_id, before, TURN_CHANGED_COPY)
     if mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
+        if getattr(stream.get("before_provider_dispatch"), "at_provider_entry", False):
+            # A refused start comes back on the agent path too (review round 2).
+            stream = stream | {"propagate_trace_call_persistence_errors": True}
         return await _stream_uncaptured(controller, stream, snapshot, notes)
     user_id = turn_user_id(controller, session_id, assistant_id)
     undo = _turn_undo(
