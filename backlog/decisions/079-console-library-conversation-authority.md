@@ -247,8 +247,13 @@ started the checkpoint, the run's later calls (a fleet child that outlives the
 turn among them) go out as before (review round 3). An unwritten start checks
 the mark on the controller's loop before it writes. So an agent worker that
 outlives a cancelled press can never start the checkpoint or send (review
-rounds 1 and 2). A refused start is handed back as a trace refusal
-before dispatch, and the card keeps Retry response. The trace has already
+rounds 1 and 2). Retry anyway has the same fence since 2026-12-03
+(TASK-33621.225): its request goes out through a start that writes nothing,
+and its press's exit marks it refused the same way, so a worker that outlives
+a cancelled Retry anyway sends nothing and a second press never joins two
+replies. A refused start is handed back as a trace refusal
+before dispatch, and the card keeps its action (Retry response, or Retry
+anyway). The trace has already
 committed that call's dispatch start, so the call stays `dispatch_unknown`.
 This is a conservative record of a request that was not sent, and it is
 deliberate. The start must follow the trace's dispatch commit, because the

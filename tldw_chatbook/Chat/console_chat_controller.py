@@ -13826,6 +13826,7 @@ class ConsoleChatController:
             rebuild_refusal,
         )
         from .console_retry_capture import (
+            ProviderEntryGate,
             RetryDispatchCheckpoint,
             freeze_retry_capture,
             stream_retry,
@@ -13928,15 +13929,20 @@ class ConsoleChatController:
             if record is not None:  # recorded as its request goes out
                 signals = self._new_run_stream_signals()
                 dispatch = {"stream_signals": signals, "before_provider_dispatch": record.arm(signals)}
-            if started.checkpoint.state is ConsoleDispatchCheckpointState.ACCEPTED:
-                # Started as its request goes out, then its record (ADR-079).
-                dispatch["before_provider_dispatch"] = RetryDispatchCheckpoint(
+            # Every Retry goes out through its press's gate; a Retry response's
+            # also starts its checkpoint, then its record (ADR-079; TASK-33621.225).
+            then = dispatch.get("before_provider_dispatch")
+            dispatch["before_provider_dispatch"] = (
+                RetryDispatchCheckpoint(
                     self.store,
                     session_id,
                     claimed.assistant_message_id,
                     retry_attempt_id,
-                    then=dispatch.get("before_provider_dispatch"),
+                    then=then,
                 )
+                if started.checkpoint.state is ConsoleDispatchCheckpointState.ACCEPTED
+                else ProviderEntryGate(then=then)
+            )
             try:
                 with manual_work_scope():
                     result = await stream_retry(
@@ -13953,7 +13959,7 @@ class ConsoleChatController:
             finally:  # every exit, before its card comes back
                 if isinstance(
                     gate := dispatch.get("before_provider_dispatch"),
-                    RetryDispatchCheckpoint,
+                    ProviderEntryGate,
                 ):
                     gate.refused = True  # its press ended: an unstarted gate cannot start
                 if record is not None:

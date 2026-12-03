@@ -714,3 +714,66 @@ async def test_a_retry_whose_mixin_save_fails_keeps_its_card(
 
         assert len(app.sent) == 1
         assert app.store.dispatch_recovery_for_session(app.session.id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+async def test_a_cancelled_retry_anyways_worker_cannot_send_after_its_press_ended(
+    tmp_path, monkeypatch
+):
+    """Retry anyway, agent path: press 1's task is cancelled while its agent
+    worker is about to call the provider, and press 2 follows. Press 1's
+    worker then reaches provider entry: its press ended, so it sends nothing,
+    and press 2 sends once. Both used to go out and the reply joined their
+    text, "Hosted reply 1Hosted reply 2" (TASK-33621.225)."""
+    import asyncio
+    import threading
+
+    from tldw_chatbook.Chat import console_agent_bridge as bridge
+
+    async with _reopened_after_a_kill(tmp_path, monkeypatch, "bare") as app:
+        _chat_capture_off(app)
+        assert [row[0] for row in _held_card(app)[1]] == ["Retry anyway", "Discard"]
+        original = bridge._StreamingModelAdapter.chat_call
+        entered = [threading.Event(), threading.Event()]
+        release = [threading.Event(), threading.Event()]
+        first_done = threading.Event()
+        calls = []
+
+        def held(self, **kwargs):
+            index = len(calls)
+            calls.append(index)
+            if index < 2:
+                entered[index].set()
+                release[index].wait(60)
+            try:
+                return original(self, **kwargs)
+            finally:
+                if index == 0:
+                    first_done.set()
+
+        monkeypatch.setattr(bridge._StreamingModelAdapter, "chat_call", held)
+        try:
+            first = asyncio.create_task(_retry_anyway(app))
+            assert await asyncio.to_thread(entered[0].wait, 60)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            second = asyncio.create_task(_retry_anyway(app))
+            assert await asyncio.to_thread(entered[1].wait, 60)
+
+            release[0].set()
+            assert await asyncio.to_thread(first_done.wait, 60)
+            await asyncio.sleep(0.2)
+
+            assert app.sent == []  # its press ended: it never went out
+            release[1].set()
+            result = await asyncio.wait_for(second, 60)
+        finally:
+            for event in release:
+                event.set()
+
+        assert result.accepted, result.visible_copy
+        assert len(app.sent) == 1
+        assert _last(app, "assistant").content == "Hosted reply 1"
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None
