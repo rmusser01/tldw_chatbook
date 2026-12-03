@@ -116,7 +116,7 @@ if credentials:
    assert material['version']==1 and material['mode']=='include'
    assert len(records)==17 and len({row['id'] for row in records})==17
    # TASK-34100.16.1.3: the null keyring has no secure store, so each record is
-   # 'unavailable' (credential_store_unavailable), not 'unreadable'.
+   # 'unavailable' (credential_keychain_unavailable), not 'unreadable'.
    assert all(row['status']=='unavailable' and row['remappable'] is False and 'value' not in row for row in records)
    assert Counter(row['kind'] for row in records)=={'citation':5,'generation':8,'server':4}
    owners={item.path.relative_to(stage).as_posix():item.owner for item in inventory.items if item.path is not None}
@@ -130,7 +130,7 @@ if credentials:
    assert {row['server_id'] for row in servers}=={'http://127.0.0.1:8000'} and all('binding' not in row for row in servers)
    assert all(owners[row['file']]=='config' for row in generation)
    assert all(owners[row['file']]=='mcp.targets' for row in servers)
-   assert set(issues)=={'credential_store_unavailable:'+row['id'] for row in records} and len(issues)==17
+   assert set(issues)=={'credential_keychain_unavailable:'+row['id'] for row in records} and len(issues)==17
    credential_observations.append({'issues':list(issues),'records':records})
   return issues
  credential_owner.process_credentials=observed_credentials

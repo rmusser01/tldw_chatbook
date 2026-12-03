@@ -68,7 +68,7 @@ def test_null_keyring_reports_store_unavailable_not_unreadable(tmp_path, null_ke
 
     assert not [code for code in issues if code.startswith("credential_unreadable:")]
     unavailable = [
-        code for code in issues if code.startswith("credential_store_unavailable:")
+        code for code in issues if code.startswith("credential_keychain_unavailable:")
     ]
     records = {row["id"]: row for row in _material(staging)}
     server = [row for row in records.values() if row["kind"] == "server"]
@@ -76,7 +76,7 @@ def test_null_keyring_reports_store_unavailable_not_unreadable(tmp_path, null_ke
     assert {row["status"] for row in records.values()} == {"unavailable"}
     # Each record is still reported: an unavailable keychain may hold values.
     assert sorted(unavailable) == sorted(
-        "credential_store_unavailable:" + key for key in records
+        "credential_keychain_unavailable:" + key for key in records
     )
     assert all("value" not in row for row in records.values())
 
@@ -96,12 +96,17 @@ def test_optional_generation_slots_stay_reported_when_the_store_is_unavailable(
     ]
     assert generation and {row["status"] for row in generation} == {"unavailable"}
     assert {
-        "credential_store_unavailable:" + row["id"] for row in generation
+        "credential_keychain_unavailable:" + row["id"] for row in generation
     } <= set(issues)
 
 
 def test_other_store_construction_errors_stay_unreadable(tmp_path, monkeypatch):
-    """Only the documented no-secure-store refusal is called unavailable."""
+    """Only the documented no-secure-store refusal is called unavailable.
+
+    A negative control, not RED-before evidence: it passes on base
+    f566302143 too. It pins that the fix reclassifies nothing but
+    ``CredentialStoreUnavailable``.
+    """
 
     def broken():
         raise RuntimeError("synthetic-backend-secret")
@@ -124,6 +129,10 @@ def test_secure_keychain_without_server_values_reports_missing(tmp_path, monkeyp
     ``missing``. That too differs from an empty acknowledgement, so before this
     task a Replace of any profile with the shipped ``[tldw_api]`` binding also
     stopped after its journal on a machine with a working keychain.
+
+    It describes base behaviour (it passes on base f566302143 too), so it is
+    not RED-before evidence; the regression guard for this case is
+    ``test_review_restore_credentials.py[secure]``.
     """
     from Tests.RuntimePolicy.test_server_credentials import FakeKeyring
     from tldw_chatbook.runtime_policy.server_credentials import (
@@ -140,3 +149,47 @@ def test_secure_keychain_without_server_values_reports_missing(tmp_path, monkeyp
 
     assert len(issues) == 4
     assert all(code.startswith("credential_missing:") for code in issues)
+
+
+def test_installing_a_credential_keeps_its_own_failure_code():
+    """Review's per-row code is one nothing else raises (review r1, F3).
+
+    ``plan_credential_scopes`` already raised a bare
+    ``credential_store_unavailable`` when a restore installs the archive's
+    captured server credentials and the store cannot be built. That failure
+    mapped to the generic ``backup_operation_failed`` on base f566302143; it
+    must not pick up the Review row's copy ("…only a later rollback could not
+    bring this value back"), which is false for a restore that stopped
+    because the incoming credential could not be installed.
+    """
+    from tldw_chatbook.Backup_Recovery.recovery_service import (
+        issue_code,
+        issue_message,
+    )
+
+    installing = issue_code(ValueError("credential_store_unavailable"))
+    assert installing == "backup_operation_failed"
+    row = issue_message("credential_keychain_unavailable")
+    assert "No secure system keychain" in row
+    assert issue_message(installing) != row
+
+
+def test_restore_reports_an_unavailable_record_by_the_same_code(
+    tmp_path, null_keyring
+):
+    """``restore_credential_values`` names a status as capture does (r1, F5).
+
+    It built ``"credential_" + status``, so an ``unavailable`` record came
+    back as ``credential_unavailable:<id>``: a code with no copy that differs
+    from the one capture reported for the same record.
+    """
+    from tldw_chatbook.Backup_Recovery.credentials import (
+        plan_credential_scopes,
+        restore_credential_values,
+    )
+
+    staging, inventory = _staged_config(tmp_path, _SHIPPED)
+    captured = process_credentials(staging, inventory, mode="include", encrypted=True)
+    restored = restore_credential_values(staging, plan_credential_scopes(staging))
+    assert captured and set(restored) == set(captured)
+    assert all(code.startswith("credential_keychain_unavailable:") for code in restored)

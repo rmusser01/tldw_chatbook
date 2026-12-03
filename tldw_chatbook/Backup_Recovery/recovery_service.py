@@ -341,7 +341,7 @@ _ISSUE_MESSAGES = {
         "to replace without it, then choose Review restore again; or fix its cause "
         "and review again to keep it."
     ),
-    "credential_store_unavailable": (
+    "credential_keychain_unavailable": (
         "No secure system keychain is available here: recovery mode runs without "
         "one, as does a null or plaintext keyring backend. So the safety copy "
         "cannot read or keep this value. The restore does not change the keychain "

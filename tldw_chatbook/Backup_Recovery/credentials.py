@@ -53,11 +53,13 @@ _MATERIAL = "credential-recovery.json"
 # Omission issue code per uncaptured record status. A store that cannot be
 # built has its own code, as plan_rollback_credential's refusal does
 # (TASK-34100.16.1.3): "no secure keychain" is not "the keychain refused".
+# Its code is one nothing else raises: plan_credential_scopes's bare
+# ``credential_store_unavailable`` is an install failure, not an omission.
 _STATUS_ISSUES = MappingProxyType(
     {
         "missing": "credential_missing",
         "unreadable": "credential_unreadable",
-        "unavailable": "credential_store_unavailable",
+        "unavailable": "credential_keychain_unavailable",
     }
 )
 
@@ -569,7 +571,11 @@ def restore_credential_values(
         for key, record in captured.items():
             check(record, plans[key])
         issues = [
-            "credential_" + record["status"] + ":" + record["id"]
+            # The same code capture reported for this status; ``locked`` keeps
+            # its historical ``credential_locked`` here.
+            _STATUS_ISSUES.get(record["status"], "credential_" + record["status"])
+            + ":"
+            + record["id"]
             for record in records
             if record["status"] != "captured"
         ]
