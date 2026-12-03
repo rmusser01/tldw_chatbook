@@ -954,6 +954,9 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
     ) -> bool:
         """Own one secret-free lease from validation through atomic persistence."""
 
+        # Code review item 3: a refusal before the write never reports the
+        # previous attempt's result ('changed in another window').
+        self._provider_last_config_result = None
         await asyncio.sleep(0)
         current_task = asyncio.current_task()
         write_started = False

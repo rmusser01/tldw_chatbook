@@ -396,6 +396,49 @@ async def test_a_change_made_elsewhere_after_the_listing_refuses_the_skip_once(
 
 
 @pytest.mark.asyncio
+async def test_a_refused_skip_never_repeats_an_earlier_attempts_reason(monkeypatch):
+    """Code review item 3: a skip refused before it could write (here
+    config.toml no longer parses, left half-edited in another window) showed
+    the reason left over from the attempt before it, 'Your settings changed
+    in another window while saving.', because the last save's result was
+    reset only once a write began. Each attempt now starts with none, so the
+    refusal says what happened this time."""
+    from tldw_chatbook import config as config_module
+
+    wizard = _wizard(monkeypatch)
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await _to_model_with_a_local_server(pilot, wizard)
+        assert config_module.apply_settings_mutation_to_cli_config(
+            {"api_settings.llama_cpp": {"model": "changed-elsewhere"}}
+        ).fully_applied
+        dialog = await _ask_and_wait(pilot, app, wizard)
+        dialog.query_one("#confirm-button", Button).press()
+        await wait_until(pilot, lambda: bool(pinned_error(wizard)))
+        assert "changed in another window" in pinned_error(wizard), pinned_error(wizard)
+
+        path = config_module.get_cli_config_path()
+        saved = path.read_bytes()
+        path.write_bytes(saved + b"\n[api_settings.llama_cpp\n")
+        container, _step = current_step(wizard)
+        lease = container._provider_commit_generation
+        dialog = await _ask_and_wait(pilot, app, wizard)
+        dialog.query_one("#confirm-button", Button).press()
+        # The second attempt has run (its lease was taken) and settled.
+        await wait_until(
+            pilot,
+            lambda: container._provider_commit_generation > lease
+            and container._provider_commit_task is None
+            and not container._advancing,
+        )
+        refusal = pinned_error(wizard)
+        path.write_bytes(saved)
+        assert "changed in another window" not in refusal, refusal
+        assert "Couldn't save the llama.cpp connection." in refusal, refusal
+        assert current_step(wizard)[1].config.id == STEP_MODEL
+
+
+@pytest.mark.asyncio
 async def test_a_refused_skip_then_a_pick_from_the_list_is_saved(monkeypatch):
     """Review r2-03: a skip refused because another window changed the
     provider dropped the listing's precondition, so a list pick after it had

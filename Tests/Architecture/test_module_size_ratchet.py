@@ -1178,7 +1178,10 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.7 review r2 +22 --
     # a refused skip re-reads its listing precondition so a list pick can
     # save (r2-03); 3,246 -> 3,268, exact.
-    "tldw_chatbook/UI/Wizards/FirstRunSetupWizard.py": 3268,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.7 code review +3 --
+    # each provider save starts with no last result, so a refusal before the
+    # write never repeats the attempt before it (item 3); 3,268 -> 3,271, exact.
+    "tldw_chatbook/UI/Wizards/FirstRunSetupWizard.py": 3271,
     # TASK-34100.1: the step modules the split left at 1,000 lines or more
     # are pinned at their exact size, so the split cannot regrow a god module
     # a step at a time: Provider, Speech, Voice (moved out by TASK-33921) and
