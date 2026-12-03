@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import sys
 import urllib.error
 from pathlib import Path
@@ -226,3 +227,210 @@ def test_a_shipped_default_that_answers_on_a_retry_passes(smoke, monkeypatch) ->
 
     assert smoke.main(["--providers", "google"]) == 0
     assert len(asked) == 2
+
+
+# --- TASK-34100.2.2 AC#2: OpenRouter is checked against its public list ---
+#
+# OpenRouter's ``GET /api/v1/models`` needs no key, so the smoke checks the
+# shipped OpenRouter ids by exact match against it (the repo's OpenRouter key
+# answers 401; a key is never sent). A network failure is never a missing id.
+
+_OPENROUTER_TEMPLATE = {
+    "api_settings": {"openrouter": {"model": "meta-llama/llama-3.1-8b-instruct"}},
+    "providers": {"OpenRouter": ["openai/gpt-4.1", "mistralai/mistral-nemo"]},
+}
+
+
+class _Listing:
+    """A public ``/models`` answer listing ``ids``."""
+
+    def __init__(self, ids: list[str]) -> None:
+        self._body = json.dumps({"data": [{"id": model} for model in ids]}).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def read(self) -> bytes:
+        return self._body
+
+
+def _serve_listing(monkeypatch, smoke, answers: list[object]) -> list[object]:
+    """``urlopen`` answers each of ``answers`` in turn (the last repeats)."""
+    asked: list[object] = []
+
+    def urlopen(request, timeout):
+        asked.append(request)
+        answer = answers[min(len(asked), len(answers)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(smoke.urllib.request, "urlopen", urlopen)
+    return asked
+
+
+def test_the_template_parse_lists_the_openrouter_default_and_catalog(smoke) -> None:
+    from tldw_chatbook.config import DEFAULT_CONFIG_FROM_TOML
+
+    ids = smoke.shipped_ids(smoke.shipped_template(), "openrouter")
+
+    assert ids[0] == DEFAULT_CONFIG_FROM_TOML["api_settings"]["openrouter"]["model"]
+    assert set(DEFAULT_CONFIG_FROM_TOML["providers"]["OpenRouter"]) <= set(ids)
+
+
+def test_openrouter_ids_all_listed_pass(smoke, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(smoke, "shipped_template", lambda: _OPENROUTER_TEMPLATE)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    asked = _serve_listing(
+        monkeypatch,
+        smoke,
+        [
+            _Listing(
+                [
+                    "meta-llama/llama-3.1-8b-instruct",
+                    "openai/gpt-4.1",
+                    "mistralai/mistral-nemo",
+                    "some/other-model",
+                ]
+            )
+        ],
+    )
+
+    status = smoke.main(["--providers", "openrouter"])
+
+    out = capsys.readouterr().out
+    assert status == 0
+    assert len(asked) == 1  # one GET of the public list, not one call per id
+    assert asked[0].full_url == "https://openrouter.ai/api/v1/models"
+    assert asked[0].get_method() == "GET"
+    assert "MISSING" not in out
+
+
+def test_an_openrouter_id_the_list_lacks_fails_the_run_and_is_named(
+    smoke, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(smoke, "shipped_template", lambda: _OPENROUTER_TEMPLATE)
+    _serve_listing(
+        monkeypatch,
+        smoke,
+        [_Listing(["meta-llama/llama-3.1-8b-instruct", "openai/gpt-4.1"])],
+    )
+
+    status = smoke.main(["--providers", "openrouter"])
+
+    out = capsys.readouterr().out
+    assert status == 1
+    assert "MISSING shipped ids: openrouter/mistralai/mistral-nemo" in out
+    assert "openrouter/openai/gpt-4.1" not in out
+
+
+def test_an_openrouter_id_listed_only_in_other_casing_is_missing(
+    smoke, monkeypatch, capsys
+) -> None:
+    """The shipped default was ``meta-llama/Llama-3.1-8B-Instruct``; the
+    public list has only ``meta-llama/llama-3.1-8b-instruct``. Ids match
+    exactly, so it is missing, and the report names the listed form."""
+    template = {
+        "api_settings": {"openrouter": {"model": "meta-llama/Llama-3.1-8B-Instruct"}},
+        "providers": {"OpenRouter": ["openai/gpt-4.1"]},
+    }
+    monkeypatch.setattr(smoke, "shipped_template", lambda: template)
+    _serve_listing(
+        monkeypatch,
+        smoke,
+        [_Listing(["meta-llama/llama-3.1-8b-instruct", "openai/gpt-4.1"])],
+    )
+
+    status = smoke.main(["--providers", "openrouter"])
+
+    out = capsys.readouterr().out
+    assert status == 1
+    assert (
+        "MISSING shipped ids: openrouter/meta-llama/Llama-3.1-8B-Instruct "
+        "(listed only as meta-llama/llama-3.1-8b-instruct)"
+    ) in out
+
+
+def test_the_openrouter_check_never_sends_a_key(smoke, monkeypatch, capsys) -> None:
+    """The repo's OpenRouter key answers 401: a key on the public list could
+    turn a working check into a refusal, and it would leave the machine for
+    no reason. Nothing is sent even when ``OPENROUTER_API_KEY`` is set."""
+    monkeypatch.setattr(smoke, "shipped_template", lambda: _OPENROUTER_TEMPLATE)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-smoke-secret")
+    asked = _serve_listing(
+        monkeypatch,
+        smoke,
+        [
+            _Listing(
+                [
+                    "meta-llama/llama-3.1-8b-instruct",
+                    "openai/gpt-4.1",
+                    "mistralai/mistral-nemo",
+                ]
+            )
+        ],
+    )
+
+    assert smoke.main(["--providers", "openrouter"]) == 0
+
+    (request,) = asked
+    headers = {name.lower(): value for name, value in request.header_items()}
+    assert "authorization" not in headers
+    assert not any("sk-or-test-smoke-secret" in value for value in headers.values())
+    assert "sk-or-test-smoke-secret" not in request.full_url
+    assert request.data is None
+    assert "sk-or-test-smoke-secret" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "outage",
+    [
+        TimeoutError("timed out"),
+        urllib.error.URLError("no route"),
+        _http_error(503, "overloaded"),
+    ],
+    ids=("timeout", "no-route", "503"),
+)
+def test_an_unreachable_openrouter_list_fails_the_run_and_names_no_missing_id(
+    smoke, monkeypatch, capsys, outage
+) -> None:
+    """Like a shipped default that never answers: the list is tried
+    ``DEFAULT_ATTEMPTS`` times; if it never answers, the run fails, because
+    the default went unchecked. A network failure is never a missing id."""
+    monkeypatch.setattr(smoke, "shipped_template", lambda: _OPENROUTER_TEMPLATE)
+    asked = _serve_listing(monkeypatch, smoke, [outage])
+
+    status = smoke.main(["--providers", "openrouter"])
+
+    out = capsys.readouterr().out
+    assert status == 1
+    assert len(asked) == smoke.DEFAULT_ATTEMPTS == 3
+    assert "MISSING" not in out
+    assert (
+        "Public model list did not answer on all 3 tries "
+        "(shipped default unchecked): openrouter"
+    ) in out
+
+
+def test_an_openrouter_list_that_answers_on_a_retry_is_checked(
+    smoke, monkeypatch
+) -> None:
+    monkeypatch.setattr(smoke, "shipped_template", lambda: _OPENROUTER_TEMPLATE)
+    asked = _serve_listing(
+        monkeypatch,
+        smoke,
+        [
+            TimeoutError("timed out"),
+            _Listing(["meta-llama/llama-3.1-8b-instruct", "openai/gpt-4.1"]),
+        ],
+    )
+
+    assert smoke.main(["--providers", "openrouter"]) == 1  # mistral-nemo missing
+    assert len(asked) == 2
+
+
+def test_the_docstring_says_openrouter_needs_no_key(smoke) -> None:
+    assert "OpenRouter: no key" in smoke.__doc__
