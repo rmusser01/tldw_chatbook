@@ -324,6 +324,52 @@ _ISSUE_MESSAGES = {
         "Personal Context's link keys are left out: the device wrapping key, staged "
         "integrity keys and dataset staging keys stay in this device's keyring."
     ),
+    # TASK-34100.16.1.3: what Replace's safety copy cannot keep, told at
+    # Review restore before anything is written, one cause per code.
+    "rollback_credential_review_required": (
+        "The safety copy cannot keep the credentials listed below, and nothing has "
+        "been changed yet. Check each one to replace without it, then choose Review "
+        "restore again; or fix its cause and review again to keep it."
+    ),
+    "credential_store_unavailable": (
+        "No secure system keychain is available to Chatbook (its keyring backend "
+        "is a null or plaintext one), so it cannot be read or kept. To keep it, "
+        "start Chatbook with your system keychain and review again."
+    ),
+    "credential_missing": (
+        "Nothing is stored for it in the keychain, so there is nothing to keep."
+    ),
+    "credential_unreadable": (
+        "The keychain did not return it; it may be locked. Unlock the keychain "
+        "and review again to keep it."
+    ),
+    "credential_unlock_required": (
+        "It is encrypted with your settings password, which is locked. Unlock "
+        "settings encryption and review again to keep it."
+    ),
+    "credential_manual_recovery_required": (
+        "The safety copy keeps it encrypted, but after a rollback you enter it "
+        "again yourself."
+    ),
+    "credential_format_unreadable": (
+        "A settings file could not be read for credentials. Its contents are "
+        "kept; keychain values it refers to are not."
+    ),
+    "credential_skill_trust_manual_unlock_required": (
+        "Skill trust keys live only in the keychain cache; after a rollback the "
+        "trust store asks you to unlock it again."
+    ),
+    "credential_rag_definition_format_unsupported": (
+        "A retrieval definition has a format the safety copy cannot check for "
+        "credentials, so any it holds are not kept."
+    ),
+    "credential_connection_format_unsupported": (
+        "A connection file has a format the safety copy cannot check, so "
+        "credentials it names are not kept."
+    ),
+    "credential_processing_unavailable": (
+        "The safety copy could not check credentials, so none are kept."
+    ),
 }
 
 
@@ -519,6 +565,8 @@ class RecoveryService:
         self._archives = {}
         self._workspaces = {}
         self._retained_workspaces = set()
+        # Review-time credential findings by plan digest (TASK-34100.16.1.3).
+        self._credential_reviews = {}
 
     def _update(self, operation, **changes):
         with self._lock:
@@ -872,6 +920,37 @@ class RecoveryService:
             return None
         return resolve_archive_groups(doc, data_groups, target=target)
 
+    def review_restore_credentials(self, inspection_id, plan, *, cancel=None, **choices):
+        """List what a Replace safety copy cannot keep, before any journal.
+
+        TASK-34100.16.1.3: runs the safety copy's own credential pass on
+        private copies in this inspection's workspace, writing no journal,
+        operation or pending record. Its maintained discovery reads the live
+        databases, which can touch their shared-memory files, so the plan is
+        reviewed again with the same ``choices`` and returned refreshed; a
+        plan that changed in any other way is refused as ``target_changed``.
+        The findings are kept for that refreshed plan, and ``start_restore``
+        refuses it until every one is acknowledged. The safety copy still
+        refuses any omission the plan does not acknowledge.
+
+        Returns:
+            The refreshed plan and the ``CredentialReview``.
+        """
+        from dataclasses import replace
+
+        from .credential_review import review_rollback_credentials
+        from .publication import _plan_digest
+
+        with self._lock:
+            work, _ = self._workspaces[inspection_id]
+        review = review_rollback_credentials(plan, staging_parent=work, cancel=cancel)
+        refreshed = self.preview_restore(inspection_id, **choices)
+        if replace(refreshed, target_fingerprint=plan.target_fingerprint) != plan:
+            raise ValueError("target_changed")
+        with self._lock:
+            self._credential_reviews[_plan_digest(refreshed)] = review.codes
+        return refreshed, review
+
     def preview_restore(self, inspection_id, **choices):
         from .destinations import (
             check_config_destinations,
@@ -976,12 +1055,22 @@ class RecoveryService:
 
         require_supported_sqlite()
         if plan.mode == "replace":
+            from .publication import _plan_digest
             from .replacement import require_rollback_password
 
             available, reason = self.replacement_capability(plan)
             if not available:
                 raise ValueError(reason)
             require_rollback_password(rollback_password)
+            with self._lock:
+                reviewed = self._credential_reviews.get(_plan_digest(plan))
+            # TASK-34100.16.1.3: an omission Review named and the user did not
+            # acknowledge is refused here, before any journal exists, instead
+            # of after it as the safety copy would.
+            if reviewed is not None and set(reviewed) - set(
+                plan.acknowledged_credential_issues
+            ):
+                raise ValueError("rollback_credential_review_required")
         elif plan.mode != "isolated":
             raise ValueError("invalid_restore_mode")
 

@@ -24,7 +24,10 @@ from uuid import uuid4
 
 import toml
 
-from tldw_chatbook.runtime_policy.server_credentials import RECOVERY_SETUP_REQUIRED
+from tldw_chatbook.runtime_policy.server_credentials import (
+    RECOVERY_SETUP_REQUIRED,
+    CredentialStoreUnavailable,
+)
 from tldw_chatbook.Utils.platform_files import os
 from tldw_chatbook.Utils.sensitive_config_keys import is_sensitive_config_key
 
@@ -47,6 +50,16 @@ from .models import Inventory
 
 _MAX_BYTES = 16 * 1024**2
 _MATERIAL = "credential-recovery.json"
+# Omission issue code per uncaptured record status. A store that cannot be
+# built has its own code, as plan_rollback_credential's refusal does
+# (TASK-34100.16.1.3): "no secure keychain" is not "the keychain refused".
+_STATUS_ISSUES = MappingProxyType(
+    {
+        "missing": "credential_missing",
+        "unreadable": "credential_unreadable",
+        "unavailable": "credential_store_unavailable",
+    }
+)
 
 
 def _credential_store():
@@ -113,28 +126,39 @@ def _capture_record(record, material, issues, *, optional=False, check=None):
         raise ValueError("credential_resource_limit")
     record["id"] = _fingerprint(record)
     try:
-        value = _read_scope(record, _credential_store())
-        if value is None:
-            if optional:
-                return
-            record["status"] = "missing"
-        elif not isinstance(value, str):
-            record["status"] = "unreadable"
-        else:
-            if (
-                record["kind"] == "citation"
-                and len(base64.b64decode(value, validate=True)) != 32
-            ):
-                raise ValueError("invalid_citation_key")
-            if check is not None and not check(value):
-                raise ValueError("credential_reference_changed")
-            record.update(status="captured", value=value)
+        store = _credential_store()
+    except CredentialStoreUnavailable:
+        # TASK-34100.16.1.3: no secure keychain backend (a null or plaintext
+        # keyring), so nothing can be read and the value cannot be kept. A
+        # keychain this process cannot use may still hold one, so the record
+        # is reported under its own cause, never dropped as absent.
+        record["status"] = "unavailable"
     except Exception:  # noqa: BLE001 - backend errors can contain secret values
-        # Backends can include secret values in exception text. Only an opaque
-        # coverage code leaves this boundary; no exception/log interpolation.
         record["status"] = "unreadable"
+    else:
+        try:
+            value = _read_scope(record, store)
+            if value is None:
+                if optional:
+                    return
+                record["status"] = "missing"
+            elif not isinstance(value, str):
+                record["status"] = "unreadable"
+            else:
+                if (
+                    record["kind"] == "citation"
+                    and len(base64.b64decode(value, validate=True)) != 32
+                ):
+                    raise ValueError("invalid_citation_key")
+                if check is not None and not check(value):
+                    raise ValueError("credential_reference_changed")
+                record.update(status="captured", value=value)
+        except Exception:  # noqa: BLE001 - backend errors can contain secret values
+            # Backends can include secret values in exception text. Only an
+            # opaque coverage code leaves this boundary; no interpolation.
+            record["status"] = "unreadable"
     if record["status"] != "captured":
-        issues.append("credential_" + record["status"] + ":" + record["id"])
+        issues.append(_STATUS_ISSUES[record["status"]] + ":" + record["id"])
     elif not record["remappable"]:
         issues.append("credential_manual_recovery_required:" + record["id"])
     material.append(record)
@@ -296,7 +320,7 @@ def _material(staging):
             not isinstance(record.get("file"), str)
             or type(record.get("remappable")) is not bool
             or record.get("status")
-            not in {"captured", "missing", "unreadable", "locked"}
+            not in {"captured", "missing", "unreadable", "unavailable", "locked"}
         ):
             raise ValueError("unsupported_credential_material")
         if record.get("kind") not in {

@@ -1,0 +1,142 @@
+"""Why a keyring-off Replace stopped after its journal (TASK-34100.16.1.3 AC#1).
+
+These run the real rollback credential pass. ``credentials._credential_store``
+is NOT patched in the keyring-off case: the shipped default store builder runs
+against the null keyring, exactly as a ``PYTHON_KEYRING_BACKEND`` null profile
+does. A null keyring has no secure backend, so the builder raises
+``CredentialStoreUnavailable`` before any value is read. Before this task that
+raise landed in ``_capture_record``'s broad ``except`` and every record read as
+``unreadable``, which the user could neither fix nor tell apart from a locked
+keychain.
+"""
+
+import pytest
+import toml
+
+from tldw_chatbook.Backup_Recovery import credentials
+from tldw_chatbook.Backup_Recovery.credentials import _material, process_credentials
+from tldw_chatbook.Backup_Recovery.models import Inventory, StorageItem
+
+# The shipped default: every fresh profile carries this [tldw_api] binding.
+_SHIPPED = {"tldw_api": {"base_url": "http://127.0.0.1:8000"}}
+_SERVER_PURPOSES = {"api_key", "bearer_token", "access_token", "refresh_token"}
+
+
+@pytest.fixture
+def null_keyring():
+    import keyring
+    from keyring.backends.null import Keyring
+
+    previous = keyring.get_keyring()
+    keyring.set_keyring(Keyring())
+    try:
+        yield
+    finally:
+        keyring.set_keyring(previous)
+
+
+def _staged_config(tmp_path, content):
+    staging = tmp_path / "stage"
+    (staging / "payload").mkdir(mode=0o700, parents=True)
+    staging.chmod(0o700)
+    path = staging / "payload" / "config"
+    path.write_bytes(toml.dumps(content).encode())
+    path.chmod(0o600)
+    inventory = Inventory(
+        (StorageItem("config", "profile:p:config", path, "included", ()),),
+        True,
+        "scope",
+        (),
+    )
+    return staging, inventory
+
+
+def test_null_keyring_reports_store_unavailable_not_unreadable(tmp_path, null_keyring):
+    from tldw_chatbook.runtime_policy.server_credentials import (
+        CredentialStoreUnavailable,
+        build_default_server_credential_store,
+    )
+
+    # The cause, first: the shipped builder refuses a null keyring outright.
+    with pytest.raises(CredentialStoreUnavailable):
+        build_default_server_credential_store()
+    staging, inventory = _staged_config(tmp_path, _SHIPPED)
+
+    issues = process_credentials(
+        staging, inventory, mode="rollback", encrypted=True
+    )
+
+    assert not [code for code in issues if code.startswith("credential_unreadable:")]
+    unavailable = [
+        code for code in issues if code.startswith("credential_store_unavailable:")
+    ]
+    records = {row["id"]: row for row in _material(staging)}
+    server = [row for row in records.values() if row["kind"] == "server"]
+    assert {row["purpose"] for row in server} == _SERVER_PURPOSES
+    assert {row["status"] for row in records.values()} == {"unavailable"}
+    # Each record is still reported: an unavailable keychain may hold values.
+    assert sorted(unavailable) == sorted(
+        "credential_store_unavailable:" + key for key in records
+    )
+    assert all("value" not in row for row in records.values())
+
+
+def test_optional_generation_slots_stay_reported_when_the_store_is_unavailable(
+    tmp_path, null_keyring
+):
+    """A slot the config does not name may still hold a key in the keychain."""
+    staging, inventory = _staged_config(tmp_path, {"image_generation": {}})
+
+    issues = process_credentials(
+        staging, inventory, mode="rollback", encrypted=True
+    )
+
+    generation = [
+        row for row in _material(staging) if row["kind"] == "generation"
+    ]
+    assert generation and {row["status"] for row in generation} == {"unavailable"}
+    assert {
+        "credential_store_unavailable:" + row["id"] for row in generation
+    } <= set(issues)
+
+
+def test_other_store_construction_errors_stay_unreadable(tmp_path, monkeypatch):
+    """Only the documented no-secure-store refusal is called unavailable."""
+
+    def broken():
+        raise RuntimeError("synthetic-backend-secret")
+
+    monkeypatch.setattr(credentials, "_credential_store", broken)
+    staging, inventory = _staged_config(tmp_path, _SHIPPED)
+
+    issues = process_credentials(
+        staging, inventory, mode="rollback", encrypted=True
+    )
+
+    assert issues and all(code.startswith("credential_unreadable:") for code in issues)
+    assert "synthetic-backend-secret" not in repr(issues)
+
+
+def test_secure_keychain_without_server_values_reports_missing(tmp_path, monkeypatch):
+    """The secure-keychain case (an in-memory backend, never the real keychain).
+
+    The four shipped server records read ``None`` there, so they are
+    ``missing``. That too differs from an empty acknowledgement, so before this
+    task a Replace of any profile with the shipped ``[tldw_api]`` binding also
+    stopped after its journal on a machine with a working keychain.
+    """
+    from Tests.RuntimePolicy.test_server_credentials import FakeKeyring
+    from tldw_chatbook.runtime_policy.server_credentials import (
+        KeyringServerCredentialStore,
+    )
+
+    store = KeyringServerCredentialStore(keyring_backend=FakeKeyring())
+    monkeypatch.setattr(credentials, "_credential_store", lambda: store)
+    staging, inventory = _staged_config(tmp_path, _SHIPPED)
+
+    issues = process_credentials(
+        staging, inventory, mode="rollback", encrypted=True
+    )
+
+    assert len(issues) == 4
+    assert all(code.startswith("credential_missing:") for code in issues)

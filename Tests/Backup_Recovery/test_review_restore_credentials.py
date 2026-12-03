@@ -1,0 +1,172 @@
+"""Review restore names what Replace's safety copy cannot keep (TASK-34100.16.1.3).
+
+Live (g161v5-rt/19-25), replacing a fresh keyring-off profile passed Review
+with nothing to acknowledge, then stopped after its journal in
+``recovery_required`` with ``credential_unreadable`` codes, and the profile
+opened only in recovery mode. The child below is that user's condition: the
+null keyring set the way ``PYTHON_KEYRING_BACKEND`` sets it, the shipped
+``[tldw_api]`` binding in the config, and ``credentials._credential_store``
+NOT patched (dev's replacement tests swap it for a store wrapping the null
+keyring directly, which is why none of them met this path).
+"""
+
+import pytest
+
+from Tests.Backup_Recovery.test_home_citation_retirement import _run
+
+_SCENARIO = r'''
+import json
+import os
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+from Tests import network_guard
+network_guard.install()
+os.environ['PYTHON_KEYRING_BACKEND'] = 'keyring.backends.null.Keyring'
+import keyring
+from keyring.backends.null import Keyring
+keyring.set_keyring(Keyring())
+from tldw_chatbook.Backup_Recovery import bootstrap, credentials
+from tldw_chatbook.Backup_Recovery.control_records import admission_authority
+from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService, issue_message
+
+KEYCHAIN = sys.argv[3] if len(sys.argv) > 3 else 'null'
+if KEYCHAIN == 'secure':
+    # A working keychain with nothing stored: an in-memory secure-shaped
+    # backend, never the real one.
+    from Tests.RuntimePolicy.test_server_credentials import FakeKeyring
+    from tldw_chatbook.runtime_policy.server_credentials import KeyringServerCredentialStore
+    store = KeyringServerCredentialStore(keyring_backend=FakeKeyring())
+    credentials._credential_store = lambda: store
+else:
+    # The production store builder runs; nothing stands in for it.
+    assert credentials._credential_store.__module__ == credentials.__name__
+
+source = Path(os.environ['TLDW_CONFIG_PATH'])
+data = Path(os.environ['XDG_DATA_HOME']) / 'fixture'
+data.mkdir(mode=0o700)
+
+def set_config(theme):
+    source.write_text(
+        '[general]\nusers_name="default_user"\ndefault_theme=' + json.dumps(theme)
+        + '\n[paths]\ndata_dir=' + json.dumps(str(data))
+        # The shipped default binding every fresh profile carries.
+        + '\n[tldw_api]\nbase_url = "http://127.0.0.1:8000"\n')
+    source.chmod(0o600)
+
+set_config('textual-dark')
+admission_authority(bootstrap.default_bootstrap_root())
+prepare = """
+import os
+from pathlib import Path
+from Tests import network_guard
+network_guard.install()
+from Tests.Backup_Recovery.test_capture_service import _populate_required_dependencies
+from tldw_chatbook.Backup_Recovery.capture_service import preview_capture
+selector = Path(os.environ['TLDW_CONFIG_PATH'])
+_populate_required_dependencies(preview_capture((selector,), options={'allow_partial': True}))
+assert not network_guard.blocked_attempts()
+"""
+prepared = subprocess.run([sys.executable, '-c', prepare], capture_output=True,
+                          text=True, timeout=60)
+assert prepared.returncode == 0, prepared.stderr[-4000:]
+
+def succeeded(service, operation):
+    result = service.wait(operation)
+    assert result['state'] == 'succeeded', dict(result)
+    return result
+
+service = RecoveryService(Path.home() / 'recovery-control')
+
+def journals():
+    control = service.control_root
+    return sorted(path.name for path in control.glob('operation-*')) if control.exists() else []
+
+options = {'data_groups': ('settings',)}
+destination = Path.home() / 'settings.tldw-backup.zip'
+try:
+    preview = service.preview_backup((source,), options=options)
+    assert preview.complete, preview.issues
+    succeeded(service, service.start_backup((source,), preview.scope_digest, destination,
+                                            options=options, password=None))
+    set_config('textual-light')
+    inspection = service.start_inspection(destination, password=None)
+    succeeded(service, inspection)
+    profile = service.summary(inspection)['profile_ids'][0]
+
+    def review(acknowledged=()):
+        choices = dict(
+            mode='replace', profile_bases={}, target_configs={profile: source},
+            external_destinations={}, profile_names={},
+            target=service.preview_backup((source,), options={}),
+            data_groups=('settings',), acknowledged_credential_issues=acknowledged)
+        plan = service.preview_restore(inspection, **choices)
+        assert service.replacement_capability(plan)[0], service.replacement_capability(plan)
+        return service.review_restore_credentials(inspection, plan, **choices)
+
+    plan, found = review()
+    codes = found.codes
+    labels = {row.label for row in found.rows}
+    # Every credential the safety copy cannot keep is named before Confirm.
+    for purpose in ('API key', 'bearer token', 'access token', 'refresh token'):
+        assert 'Server ' + purpose + ' for http://127.0.0.1:8000 (Profile settings)' in labels, labels
+    generation = sum(label.startswith(('Image generation key: ', 'Video generation key: '))
+                     for label in labels)
+    if KEYCHAIN == 'secure':
+        # Nothing stored: the four records of the shipped binding read as
+        # missing. This config names no generation slot, so each optional one
+        # reads None and is not a credential at all.
+        prefix = 'credential_missing'
+        assert generation == 0 and len(codes) == 4, labels
+    else:
+        # Unavailable: an optional slot may still hold a key the keychain this
+        # process cannot use would show, so every one is reported.
+        prefix = 'credential_store_unavailable'
+        assert generation == 8 and len(codes) == 12, labels
+        assert 'No secure system keychain' in issue_message(prefix)
+    assert all(code.startswith(prefix + ':') for code in codes), codes
+    assert all(row.cause == issue_message(prefix) for row in found.rows)
+    # Review wrote nothing: no operation journal and no pending fence.
+    assert journals() == [], journals()
+    assert not bootstrap._records(bootstrap.default_bootstrap_root())[0]
+    # Confirming the unacknowledged plan is refused before any journal exists.
+    try:
+        service.start_restore(inspection, plan, rollback_password=b'review-safety')
+    except ValueError as refused:
+        assert refused.args == ('rollback_credential_review_required',), refused.args
+    else:
+        raise AssertionError('an unacknowledged reviewed omission started a replacement')
+    assert journals() == [], journals()
+
+    plan, again = review(codes)
+    assert set(again.codes) == set(codes)
+    result = succeeded(service, service.start_restore(inspection, plan,
+                                                       rollback_password=b'review-safety'))
+    assert result['result']['restoration_validated'] is True
+    assert tomllib.loads(source.read_text())['general']['default_theme'] == 'textual-dark'
+    assert not bootstrap._records(bootstrap.default_bootstrap_root())[0]
+finally:
+    service.close()
+print('retired and reopened')
+'''
+
+
+@pytest.mark.parametrize("keychain", ["null", "secure"])
+def test_review_names_safety_copy_omissions_and_acknowledged_replace_completes(
+    tmp_path, keychain
+):
+    """Review lists the omissions with no journal; acknowledged Replace finishes.
+
+    Before (base f566302143): no Review-time credential pass existed, and the
+    same unacknowledged plan's Confirm stopped after its journal in
+    ``recovery_required``: with ``credential_unreadable`` codes keyring-off,
+    and with ``credential_missing`` codes on a working keychain holding none.
+    """
+    _run(
+        tmp_path,
+        "review-credentials",
+        "success",
+        script=_SCENARIO.replace("sys.argv[3] if len(sys.argv) > 3 else 'null'", repr(keychain)),
+        timeout=240,
+    )
