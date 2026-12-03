@@ -86,11 +86,13 @@ Everything else runs light:
 Docs and backlog changes run preflight and smoke only. The nightly and release
 runs are the broad gates.
 
-The plan does not depend on the machine that computes it. The selector keys the
-tree by git's forward-slash paths and reads it as UTF-8, so
-`select_changes(changed_paths(<base sha>, <head sha>), Path.cwd())` on a Windows
-checkout returns the `targets`, `reason` and `broad` list that CI's Linux job
-prints for a light dev PR (TASK-42689).
+Windows and Linux compute the same plan from the same files: the selector keys
+the tree by git's forward-slash paths and reads it as UTF-8 (TASK-42689). It
+reads the files on disk, untracked ones included. So to get the `targets`,
+`reason` and `broad` list that CI's Linux job prints for a light dev PR, check
+out the PR merged into its base commit (a branch head that already contains that
+commit is the same tree) with nothing uncommitted or untracked, and run
+`select_changes(changed_paths(<base sha>, <checked-out sha>), Path.cwd())`.
 
 The UI Fast Lane runs on a dev PR when preflight's `ui` output is `true`: the
 PR changes a file under `UI_SOURCE_PREFIXES` in `tier_policy.py`, or a line
