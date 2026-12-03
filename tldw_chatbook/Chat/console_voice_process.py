@@ -1127,13 +1127,12 @@ class ConsoleVoiceProcess:
         lease = self._speech_model_lease_held
         if lease is None or not child_gone:
             return
-        self._speech_model_lease_held = None
         lease.close()
+        self._speech_model_lease_held = None
 
     async def _close(self):
         deadline = time.monotonic() + GRACE_SECONDS
         if self.process is None:
-            self._settle_speech_model_lease(child_gone=True)
             evidence = CloseEvidence(
                 True,
                 True,
@@ -1143,7 +1142,10 @@ class ConsoleVoiceProcess:
                 AttemptCleanupOutcome.CLEAN,
                 self.transport_failure_code,
             )
-            self.device_lease.finish(self, evidence)
+            try:
+                self._settle_speech_model_lease(child_gone=True)
+            finally:
+                self.device_lease.finish(self, evidence)
             if self._effects is None:
                 retired = getattr(self, "_on_retired", None)
                 if retired is not None:
@@ -1211,6 +1213,8 @@ class ConsoleVoiceProcess:
             self.resources_outcome,
             self.transport_failure_code,
         )
-        self._settle_speech_model_lease(child_gone=child_exited and tree_absent)
-        self.device_lease.finish(self, evidence)
+        try:
+            self._settle_speech_model_lease(child_gone=child_exited and tree_absent)
+        finally:
+            self.device_lease.finish(self, evidence)
         return evidence
