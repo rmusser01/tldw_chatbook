@@ -3505,20 +3505,24 @@ class ConsoleAgentController:
         agent activity survives a restart without being written into the
         conversation itself).
 
-        Task 3: ``resume_marker_messages`` now pairs each run's block with
-        the ``assistant_message_id`` of the reply it produced, and
-        ``inject_resume_agent_markers`` anchors placement to that id
+        Task 3: ``resume_marker_block_groups`` pairs each primary run's
+        block with the ``assistant_message_id`` of the reply it produced,
+        and ``inject_resume_agent_markers`` anchors placement to that id
         against ``messages``'s own ``persisted_message_id``s -- a run
         whose reply isn't on the active path (edited/regenerated onto
         another branch) has its block hidden rather than misattributed to
-        a different reply; a legacy/null-id run keeps the prior ordinal
-        placement. ``messages`` is the caller's already-active-path
-        transcript (``_console_messages_from_conversation_tree`` walks the
-        active thread only), so this composes correctly with branching
-        without any extra filtering here. See ``inject_resume_agent_
-        markers`` for the full placement/idempotency contract, and
-        ``resume_marker_messages`` for how each run's marker block and
-        anchor id are derived.
+        a different reply. A run with no recorded id (a blocked attempt, a
+        crash) is placed in its own turn, between the replies of the
+        id-anchored runs listed around it (TASK-34100.3.1 AC#4); only NULL
+        runs listed before every id-anchored one keep the ordinal fallback.
+        Local-command blocks go apart, placed by their anchor alone.
+        ``messages`` is the caller's already-active-path transcript
+        (``_console_messages_from_conversation_tree`` walks the active
+        thread only); the whole tree's parents are read only when an anchor
+        is off the path (``_resume_persisted_parents``). See ``inject_
+        resume_agent_markers`` for the full placement/idempotency contract,
+        and ``resume_marker_block_groups`` for how each run's marker block
+        and anchor id are derived.
 
         Returns ``messages`` unchanged when there is no durable agent
         bridge available (e.g. an in-memory test harness, matching
