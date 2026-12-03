@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-28 16:40'
-updated_date: '2026-12-03 18:09'
+updated_date: '2026-12-03 18:20'
 labels:
   - ci
 dependencies:
@@ -98,6 +98,9 @@ Option 1 was built on 2026-11-28 ("Option 1, narrow") and reviewed in four passe
   - **Minor:** a column-0 continuation that starts like a top-level key still escaped. Examples: `name: b"`, `'on': b"`, a bare `env:`, `concurrency: x]`. Each passed `WORKFLOW_TOP_LEVEL`, and `_jobs_by_line` then left `jobs:`.
   - **Fix:** no column-0 line may come after the top-level `jobs:` line. None of the 464 dev versions of the workflow has one. The column-0 test is parametrized over 5 tails. On 5ccc553ed1, the four key-shaped tails give `No UI source change`.
   - **Nit:** the test's key list now includes `concurrency` and `permissions`, as its comment claims.
+- Stand-in review pass 5 (on 909719d31b): no Important or Minor findings; three nits, all fixed.
+  - The column-0 test's fixtures are now workflows GitHub would accept: each continues a quoted `run:` string or the matrix's flow sequence at column 0, and PyYAML reads every one with the lane's steps or matrix intact. The test also asserts the gap (`_jobs_by_line` gives the lane's next step to no job) before checking that `ui_lane` fails safe.
+  - The `edited_jobs` docstring and the `scripts/ci/README.md` paragraph were reflowed.
 
 Measurement record (2026-11-28; unchanged):
 

@@ -2970,22 +2970,33 @@ def test_a_lane_header_the_locator_cannot_read_runs_the_ui_lane(lane_repo, varia
     assert job in policy._jobs_by_line(real)
 
 
+_STEP_A = "      - run: pytest Tests/UI/test_a.py\n"
+_SHARDS = "        shard: [1, 2]\n"
+
+
 @pytest.mark.parametrize(
-    "tail",
-    ['Tests/UI/test_y.py"', 'name: b"', "'on': b\"", "env:", "concurrency: x]"],
+    "old,new,first",
+    [
+        (_STEP_A, '      - run: "pytest Tests/UI/test_x.py\nTests/UI/test_y.py"\n' + _STEP_A,
+         'Tests/UI/test_y.py"'),
+        (_STEP_A, '      - run: "pytest Tests/UI/test_x.py\nname: b"\n' + _STEP_A, 'name: b"'),
+        (_STEP_A, "      - run: \"pytest Tests/UI/test_x.py\n'on': b\"\n" + _STEP_A, "'on': b\""),
+        (_STEP_A, '      - run: "pytest Tests/UI/test_x.py\nenv:\n  b"\n' + _STEP_A, "env:"),
+        (_SHARDS, "        shard: [1,\nconcurrency: x]\n", "concurrency: x]"),
+    ],
     ids=["plain", "name-key", "quoted-on-key", "bare-env", "flow-close"],
 )
-def test_a_continuation_line_at_column_zero_runs_the_ui_lane(lane_repo, tail):
+def test_a_continuation_line_at_column_zero_runs_the_ui_lane(lane_repo, old, new, first):
     """TASK-42839 review: GitHub reads on inside a job after a quoted string
-    or flow collection continued at column 0; `_jobs_by_line` reads that line
-    as leaving `jobs:` and gives the rest of the lane to no job, even when it
+    or flow collection continued at column 0 (each workflow here parses, with
+    the lane's steps or matrix intact); `_jobs_by_line` reads that line as
+    leaving `jobs:` and gives the rest of the lane to no job, even when it
     starts like a top-level key. Before `jobs:` only GitHub's top-level keys
     and YAML's document markers may start at column 0, and after it nothing."""
-    step = "      - run: pytest Tests/UI/test_a.py\n"
-    opener = "[Tests/UI/test_x.py," if tail.endswith("]") else '"pytest Tests/UI/test_x.py'
-    continued = _LANES_YAML.replace(step, f"      - run: {opener}\n{tail}\n" + step)
+    continued = _LANES_YAML.replace(old, new)
+    assert continued != _LANES_YAML
     owners = policy._jobs_by_line(continued.split("\n"))
-    assert owners[continued.split("\n").index(step.rstrip("\n"))] == "", "the gap"
+    assert owners[continued.split("\n").index(_STEP_A.rstrip("\n"))] == "", "the gap"
     edited = "pytest Tests/UI/test_a.py", "pytest Tests/UI/test_b.py"
     base = _commit_lanes(continued, parent=_byte_exact_base(lane_repo))
     head = _commit_lanes(continued.replace(*edited))
@@ -2993,7 +3004,7 @@ def test_a_continuation_line_at_column_zero_runs_the_ui_lane(lane_repo, tail):
     assert decided, reason
     assert reason == (
         "UI change detection failed (ValueError: Column-0 line the locator would"
-        f" misread: {tail})"
+        f" misread: {first})"
     )
     # What may start there before `jobs:`: every top-level key the real
     # workflow uses, the quoted `on`, and the document markers.

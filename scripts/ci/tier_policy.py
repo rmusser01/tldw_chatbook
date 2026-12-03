@@ -1097,9 +1097,8 @@ def edited_jobs(
     file. Raises when either version or the diff cannot be read, or when either
     version uses YAML anchors, aliases or merge keys, a line break other than
     LF or CRLF, a column-0 line that is not a workflow top-level key or comes
-    after the top-level `jobs:` line, or names
-    a `watched` job as a key (outside a comment) that is not read as that
-    job's header."""
+    after the top-level `jobs:` line, or names a `watched` job as a key
+    (outside a comment) that is not read as that job's header."""
     # A hook's GIT_DIR would point at another repository (see `tracked`).
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
