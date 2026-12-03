@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-12-01 01:57'
-updated_date: '2026-12-03 16:07'
+updated_date: '2026-12-03 19:02'
 labels:
 - follow-up
 - ci
@@ -52,3 +52,6 @@ Round 31 (ci stream).
 - Checks (load 26-36): `test_console_p0_regression_gate.py` + `test_response_rules_critical_gate.py` 395 passed; `test_derived_artifacts_workflow.py`, `test_ci_queue_pressure_contract.py`, `test_tiered_ci.py`, `test_self_hosted_runner_routing.py` 861 passed. No runtime change: the same targets run in the same profile, only their order moved.
 
 Files: `.github/workflows/derived-artifacts.yml`, `Tests/CI/test_console_p0_regression_gate.py`, `Tests/CI/test_response_rules_critical_gate.py`.
+
+**Review round 1 (2026-12-03).** `_uses_bootstrap_profile` read the 2,550-line conftest twice per call once the directory rule joined it. `_conftest_bootstrap_filenames` is now `@lru_cache`d per (file, expression): loading the module through its spec, as `test_ci_queue_pressure_contract.py` does, went from 2.69 s to 0.67 s (measured through the scratch wrapper at load ~18).
+

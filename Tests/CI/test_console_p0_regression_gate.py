@@ -329,6 +329,7 @@ def _overlaps(target: str, lane_targets: tuple[str, ...]) -> bool:
     )
 
 
+@lru_cache(maxsize=None)  # TASK-43750 review: parsed once per (file, expression)
 def _conftest_bootstrap_filenames(
     conftest: Path = CONFTEST, left: str = "request.node.path.name"
 ) -> frozenset[str]:
