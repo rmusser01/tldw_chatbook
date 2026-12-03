@@ -523,3 +523,4 @@ async def test_a_retry_of_a_keyword_turn_searches_by_keyword_and_keeps_the_mark(
     assert [(e.outcome, e.result_count, e.search_kind) for e in replaced] == [
         ("evidence_sent", 2, "keyword")
     ]
+    assert replaced[0].attempt_id != first[0].attempt_id  # the Retry's own record

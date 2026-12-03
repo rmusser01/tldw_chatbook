@@ -1325,6 +1325,19 @@ app by its own pid and confirm it is gone before relaunching. Then read the
 log's last `console_send_stage` phase: it says which recovery state the
 relaunch will show, before you go looking for it.
 
+**Without a proxy (TASK-34100.35, 2026-12-03).** Pausing your own
+llama-server with `kill -STOP` before the send does not work: the provider
+readiness probe runs first and the turn ends "Not sent: Provider blocked:
+llama.cpp server is not reachable", before any Library search or acceptance.
+What worked: restart your server CPU-only on one thread (`-t 1 -tb 1 -ngl 0
+-b 16 -ub 16`) so prompt processing takes seconds, poll the pane every 0.1 s
+for the turn's `Library: N sources sent` line (written at acceptance), then
+`kill -STOP` the server and SIGKILL the app. `pgrep -f "<venv>/python -m
+tldw_chatbook.app"` also matched the tmux server and its zsh, and the
+multi-line pid list made `kill -9 "$APP"` fail; kill each pid. The relaunch
+showed "Response delivery status is unknown." with **Retry anyway**
+(evidence `setup-wizard-ux-qa/evidence/g13v6-retry/02`-`05`).
+
 ## A live race control needs proof the race happened, not a fixed sleep (TASK-33622.15, 2026-10-04)
 
 **Incident.** The fix under test: a fork that finishes while Ctrl+Q's "Quit while still working?"
