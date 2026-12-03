@@ -342,9 +342,10 @@ _ISSUE_MESSAGES = {
         "and review again to keep it."
     ),
     "credential_store_unavailable": (
-        "No secure system keychain is available to Chatbook (its keyring backend "
-        "is a null or plaintext one), so it cannot be read or kept. To keep it, "
-        "start Chatbook with your system keychain and review again."
+        "No secure system keychain is available here: recovery mode runs without "
+        "one, as does a null or plaintext keyring backend. So the safety copy "
+        "cannot read or keep this value. The restore does not change the keychain "
+        "entry itself; only a later rollback could not bring this value back."
     ),
     "credential_missing": (
         "Nothing is stored for it in the keychain, so there is nothing to keep."
