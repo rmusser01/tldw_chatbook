@@ -140,6 +140,8 @@ def test_schema_policy_matches_installed_store(core_store):
         if name == "chachanotes"
         else (5, 4)
         if name == "library_collections"
+        else (8, 7)
+        if name == "library_ingest_jobs"
         else (owner._CURRENT_SCHEMA_VERSION,)
     )
     assert policy.schema_sql[0] == (owner._CURRENT_SCHEMA_VERSION, actual)
@@ -150,6 +152,8 @@ def test_schema_policy_matches_installed_store(core_store):
         if name == "prompts"
         else 3
         if name == "library_collections"
+        else 2
+        if name == "library_ingest_jobs"
         else 1
     )
     if name == "chachanotes":
@@ -199,6 +203,10 @@ def test_schema_policy_matches_installed_store(core_store):
         from tldw_chatbook.DB.recovery_core_schema import COLLECTIONS_V4_TO_V5_SQL
 
         assert policy.migration_steps == ((4, 5, COLLECTIONS_V4_TO_V5_SQL),)
+    elif name == "library_ingest_jobs":
+        from tldw_chatbook.DB.migrations.library_ingest_jobs_v7_to_v8 import MIGRATION
+
+        assert policy.migration_steps == ((7, 8, MIGRATION),)
     elif name != "prompts":
         assert policy.migration_steps == ()
 
