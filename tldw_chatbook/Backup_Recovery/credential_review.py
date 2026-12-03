@@ -221,7 +221,11 @@ def review_rollback_credentials(
             names = _capture_names(authority, inventory)
             with authority.maintenance(names, 60, cancel=cancel) as session:
                 session._discover_capture_inventory(
-                    selectors, selections, inventory.scope_digest, config_bindings=bindings
+                    selectors,
+                    selections,
+                    inventory.scope_digest,
+                    config_bindings=bindings,
+                    private_sqlite=True,
                 )
                 sources = tuple(dict.fromkeys(item.path for item in selected))
                 physical = {}

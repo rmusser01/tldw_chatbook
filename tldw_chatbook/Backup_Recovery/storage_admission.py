@@ -3005,13 +3005,23 @@ class MaintenanceSession:
         self._roots, self._all_roots = roots, all_roots
 
     def _discover_capture_inventory(
-        self, config_paths, selections, approved_scope, *, config_bindings=None
+        self,
+        config_paths,
+        selections,
+        approved_scope,
+        *,
+        config_bindings=None,
+        private_sqlite=False,
     ):
         """Qualify first-use sources from installed discovery under native locks.
 
         Ordinary backup need not rewrite the live client's profile enrollment.
         Only files rediscovered here, within the held namespace roots, gain this
         session-local authority. A caller-supplied Inventory grants nothing.
+        ``private_sqlite`` reads databases through bounded private copies, so
+        discovery leaves live SQLite sidecars untouched (Review restore's
+        credential pass, TASK-34100.16.1.3, runs before a reviewed plan's
+        fingerprint is rechecked).
         """
         from .inventory import discover
         from .models import DiscoverySelections
@@ -3038,7 +3048,7 @@ class MaintenanceSession:
             for path in selectors
         ):
             raise bootstrap.RecoveryRequired("capture_source_outside_scope")
-        with self._discovery_reads():
+        with self._discovery_reads(private_sqlite=private_sqlite):
             current = discover(selectors, selections=selections)
         if current.scope_digest != approved_scope:
             raise ValueError("scope_changed")
