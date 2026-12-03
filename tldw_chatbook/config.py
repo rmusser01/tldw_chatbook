@@ -2799,8 +2799,9 @@ def _load_settings_uncached(
         },
         "openrouter_api": {
             "api_key": openrouter_api_key,
+            # TASK-34100.2.2 review r1: the shipped default, in the casing OpenRouter lists.
             "model": api_section_legacy.get(
-                "openrouter_model", "microsoft/wizardlm-2-8x22b"
+                "openrouter_model", "meta-llama/llama-3.1-8b-instruct"
             ),
             "streaming": api_section_legacy.get("openrouter_streaming", False),
             "temperature": api_section_legacy.get("openrouter_temperature", 0.7),
