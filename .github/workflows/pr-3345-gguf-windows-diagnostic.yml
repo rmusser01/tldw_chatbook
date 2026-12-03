@@ -1,0 +1,333 @@
+name: PR 3345 Windows GGUF overlay diagnostic
+
+on:
+  push:
+    branches: [codex/pr-3345-gguf-windows-diagnostic]
+    paths: [.github/workflows/pr-3345-gguf-windows-diagnostic.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  trace:
+    name: Trace the original llamafile keyboard case (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      TESTED_SHA: 4af86653f5dd55f4b6a8d93c31852b46add31e34
+      TLDW_TEST_PRIVATE_PROFILE_NODE: "Tests/UI/test_llm_gguf_source_modes.py::test_supported_width_keyboard_reaches_each_provider_source_and_actions[llamafile-llamafile]"
+      PYTHONDONTWRITEBYTECODE: "1"
+
+    steps:
+      - name: Enable long checkout paths
+        shell: pwsh
+        run: git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+        with:
+          ref: 4af86653f5dd55f4b6a8d93c31852b46add31e34
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+
+      - name: Install the original test environment
+        run: python -m pip install -e . pytest==9.2.0 pytest-asyncio==1.5.0 pytest-timeout==2.4.0
+
+      - name: Stage the exact source under the original private Windows boundary
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+          python -B - <<'PY'
+          import importlib.metadata
+          import json
+          import os
+          import platform
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          from Tests.Backup_Recovery.run_platform_product import (
+              _copy_tracked_source,
+              _create_private_root,
+          )
+
+          assert sys.platform == "win32"
+          scratch = Path(os.environ["RUNNER_TEMP"])
+          result = scratch / "pr3345-gguf-overlay"
+          result.mkdir()
+          source, digest = _copy_tracked_source(Path.cwd(), _create_private_root(scratch))
+          subprocess.run(
+              [sys.executable, "-m", "pip", "install", "--no-deps", "-e", str(source)],
+              cwd=source,
+              check=True,
+          )
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"GGUF_EVIDENCE_SOURCE={source.as_posix()}\n")
+              env.write(f"GGUF_DIAGNOSTIC_OUTPUT={result.as_posix()}\n")
+          with (result / "inputs.json").open("x") as stream:
+              json.dump({
+                  "source_head": os.environ["TESTED_SHA"],
+                  "track_archive_sha256": digest,
+                  "node": os.environ["TLDW_TEST_PRIVATE_PROFILE_NODE"],
+                  "python": platform.python_version(),
+                  "platform": platform.platform(),
+                  "textual": importlib.metadata.version("textual"),
+                  "case_timeout_s": 180,
+                  "settle_budget_s": 120,
+                  "diagnostic_only": True,
+              }, stream, indent=2)
+          PY
+
+      - name: Observe the single original test
+        working-directory: ${{ env.GGUF_EVIDENCE_SOURCE }}
+        run: |
+          set -euo pipefail
+          python -B - <<'PY'
+          import inspect
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          from time import monotonic
+          from xml.etree import ElementTree as ET
+
+          import pytest
+
+
+          def widget_id(widget):
+              if widget is None:
+                  return None
+              parent = getattr(widget, "_parent", None)
+              return (type(widget).__name__, widget.id, getattr(parent, "id", None))
+
+
+          def paint_state(screen, widget, original):
+              compositor = screen._compositor
+              full = compositor._full_map.get(widget)
+              viewport = compositor._visible_map
+              painted = compositor._visible_widgets
+              viewport_entry = viewport.get(widget) if viewport is not None else None
+              return {
+                  "widget": widget_id(widget),
+                  "original_select": widget is original.get("managed"),
+                  "original_overlay": widget is original.get("managed_overlay"),
+                  "attached": widget.is_attached,
+                  "mounted": widget.is_mounted,
+                  "display": widget.styles.display,
+                  "focus_message": getattr(widget, "_reactive_has_focus", False),
+                  "expanded": getattr(widget, "_reactive_expanded", None),
+                  "layout": screen._layout_required,
+                  "scroll": screen._scroll_required,
+                  "layout_map_invalidated": compositor._full_map_invalidated,
+                  "full_region": list(full.region) if full is not None else None,
+                  "visible_map_member": widget in viewport if viewport is not None else None,
+                  "visible_region": list(viewport_entry.region) if viewport_entry is not None else None,
+                  "clip": list(viewport_entry.clip) if viewport_entry is not None else None,
+                  "full_clip": list(full.clip) if full is not None else None,
+                  "painted_member": widget in painted if painted is not None else None,
+              }
+
+
+          @pytest.hookimpl(wrapper=True)
+          def pytest_runtest_call(item):
+              from textual.app import App
+              from textual.css.stylesheet import Stylesheet
+              from textual.events import Key
+              from textual.screen import Screen
+              from textual.widget import Widget
+              from textual.widgets import Select
+              from textual.widgets._select import SelectOverlay
+
+              from tldw_chatbook.UI.LLM_Management_Window import LLMManagementWindow
+              from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
+              from tldw_chatbook.UI.Screens.llm_screen import LLMScreen
+
+              assert item.nodeid == os.environ["TLDW_TEST_PRIVATE_PROFILE_NODE"]
+              test = inspect.unwrap(item.function)
+              settle = test.__globals__["_settle_pilot_until"]
+              assert test.__globals__["_WINDOWS_TEST_SETTLE_SECONDS"] == 120.0
+              trace, errors = [], []
+              start = monotonic()
+              last_style = None
+              original = {}
+              saved = set()
+              registry = sys.monitoring
+              events = registry.events
+              slot = next(i for i in (3, 4) if registry.get_tool(i) is None)
+              selector = "llamafile-gguf-managed-select"
+
+              def target(widget):
+                  return isinstance(widget, Widget) and (
+                      widget.id == selector or getattr(getattr(widget, "_parent", None), "id", None) == selector
+                  )
+
+              def record(event, **values):
+                  if len(trace) < 256 or event == "settle_failed":
+                      trace.append({"seconds": round(monotonic() - start, 6), "event": event, **values})
+
+              def save(filename):
+                  with Path(os.environ["GGUF_DIAGNOSTIC_OUTPUT"], filename).open("x", encoding="utf-8") as stream:
+                      json.dump({"node": item.nodeid, "trace": trace, "observer_errors": errors}, stream, indent=2)
+
+              test_src, test_start = inspect.getsourcelines(test)
+              managed_enter, = (
+                  index + test_start for index, text in enumerate(test_src)
+                  if index and text.strip() == 'await pilot.press("enter")'
+                  and test_src[index - 1].strip() == "_assert_painted_inside(app, managed, view)"
+              )
+              managed_settle, = (
+                  index for index, text in enumerate(test_src, test_start)
+                  if "managed selector overlay did not paint" in text
+              )
+              milestones = {
+                  managed_enter: "overlay-before-enter.json",
+                  managed_settle: "overlay-settle-entry.json",
+              }
+              test_lines = {
+                  i for i, line in enumerate(test_src, test_start)
+                  if 'await pilot.press("enter")' in line
+                  or 'await pilot.press("tab")' in line
+                  or "assert managed." in line
+              } | milestones.keys()
+              wait_src, wait_start = inspect.getsourcelines(settle)
+              fail_line, = (i for i, line in enumerate(wait_src, wait_start)
+                            if "raise AssertionError(message)" in line)
+              labels = {
+                  App.on_event.__code__: "key",
+                  BaseAppScreen.set_focus.__code__: "focus_request",
+                  Screen.set_focus.__code__: "focus_apply",
+                  Select.action_show_overlay.__code__: "open",
+                  Select._watch_expanded.__code__: "expand",
+                  Select._select_overlay_dismiss.__code__: "dismiss",
+                  Select._update_selection.__code__: "choose",
+                  SelectOverlay._on_blur.__code__: "blur",
+                  Widget._on_hide.__code__: "hide",
+                  LLMManagementWindow._apply_managed_gguf_inventory.__code__: "inventory",
+              }
+              styled = Stylesheet.apply.__code__
+
+              def enter(code, _offset):
+                  try:
+                      local = sys._getframe(1).f_locals
+                      owner = local["self"]
+                      event = local.get("event")
+                      label = labels[code]
+                      if label == "key":
+                          if isinstance(event, Key) and event.key in {"enter", "tab", "shift+tab"}:
+                              if isinstance(owner.screen, LLMScreen):
+                                  record(label, key=event.key, focused=widget_id(owner.focused))
+                      elif label.startswith("focus"):
+                          if isinstance(owner, LLMScreen):
+                              widget = local["widget"]
+                              if target(widget) or target(owner.focused):
+                                  record(label, before=widget_id(owner.focused), wanted=widget_id(widget),
+                                         attached=widget.is_attached if widget is not None else None)
+                      elif label == "inventory":
+                          record(label, generation=local["generation"], view=owner.active_view)
+                      elif target(owner):
+                          record(label, widget=widget_id(owner), expanded=local.get("expanded"),
+                                 lost_focus=getattr(event, "lost_focus", None))
+                  except Exception as error:
+                      errors.append(type(error).__name__)
+
+              def style_done(_code, _offset, _result):
+                  nonlocal last_style
+                  try:
+                      widget = sys._getframe(1).f_locals["node"]
+                      if isinstance(widget, SelectOverlay) and target(widget):
+                          state = (widget.styles.display, getattr(widget._parent, "_reactive_expanded", None))
+                          if state != last_style:
+                              record("overlay_style", display=state[0], expanded=state[1])
+                              last_style = state
+                  except Exception as error:
+                      errors.append(type(error).__name__)
+
+              def line_hit(code, lineno):
+                  checkpoint = code is test.__code__ and lineno in test_lines
+                  expired = code is settle.__code__ and lineno == fail_line
+                  if not (checkpoint or expired):
+                      return
+                  try:
+                      local = sys._getframe(1).f_locals
+                      if checkpoint:
+                          app = local["app"]
+                          widgets = [local[name] for name in ("managed", "managed_overlay") if name in local]
+                          if lineno in milestones:
+                              for name in ("managed", "managed_overlay"):
+                                  if name in local:
+                                      original.setdefault(name, local[name])
+                          record("test_action", line=lineno, focused=widget_id(app.focused),
+                                 widgets=[paint_state(app.screen, w, original) for w in widgets])
+                          if lineno in milestones and lineno not in saved:
+                              saved.add(lineno)
+                              save(milestones[lineno])
+                      else:
+                          app = local["pilot"].app
+                          predicate = inspect.getclosurevars(local["predicate"]).nonlocals
+                          if "managed selector overlay did not paint" in local["message"]:
+                              widgets = list(original.values())
+                          else:
+                              widgets = [w for w in predicate.values() if target(w)]
+                          record("settle_failed", message=local["message"], focused=widget_id(app.focused),
+                                 seconds_at_entry=local["seconds"],
+                                 widgets=[paint_state(app.screen, w, original) for w in widgets])
+                  except Exception as error:
+                      errors.append(type(error).__name__)
+
+              registry.use_tool_id(slot, "gguf-overlay-diagnostic")
+              try:
+                  registry.register_callback(slot, events.PY_START, enter)
+                  registry.register_callback(slot, events.PY_RETURN, style_done)
+                  registry.register_callback(slot, events.LINE, line_hit)
+                  for code in labels:
+                      registry.set_local_events(slot, code, events.PY_START)
+                  registry.set_local_events(slot, styled, events.PY_RETURN)
+                  for code in (test.__code__, settle.__code__):
+                      registry.set_local_events(slot, code, events.LINE)
+                  return (yield)
+              finally:
+                  for code in (*labels, styled, test.__code__, settle.__code__):
+                      registry.set_local_events(slot, code, 0)
+                  for event in (events.PY_START, events.PY_RETURN, events.LINE):
+                      registry.register_callback(slot, event, None)
+                  registry.free_tool_id(slot)
+                  save("overlay.json")
+
+
+          result = Path(os.environ["GGUF_DIAGNOSTIC_OUTPUT"])
+          node = os.environ["TLDW_TEST_PRIVATE_PROFILE_NODE"]
+          assert sys.platform == "win32" and sys.version_info[:3] == (3, 12, 10)
+          status = pytest.main(
+              [node, "--timeout=180", "-v", "-o", "junit_family=xunit1",
+               f"--junitxml={result / 'gguf.xml'}"],
+              plugins=[sys.modules[__name__]],
+          )
+          if status == 0:
+              source, test_name = node.split("::", 1)
+              case, = ET.parse(result / "gguf.xml").iter("testcase")
+              assert case.get("name") == test_name
+              assert case.get("classname") == ".".join(Path(source).with_suffix("").parts)
+              assert all(case.find(tag) is None for tag in ("error", "failure", "skipped"))
+              with (result / "overlay.json").open(encoding="utf-8") as stream:
+                  trajectory = json.load(stream)
+              assert trajectory["node"] == node and trajectory["observer_errors"] == []
+              assert any(row["event"] == "key" for row in trajectory["trace"])
+              assert any(row["event"] == "open" for row in trajectory["trace"])
+              assert any(row["event"] == "overlay_style" and row["display"] == "block"
+                         for row in trajectory["trace"])
+          raise SystemExit(status)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr3345-windows-gguf-overlay
+          path: ${{ runner.temp }}/pr3345-gguf-overlay
+          if-no-files-found: error
+          retention-days: 7
