@@ -105,6 +105,25 @@ async def exercise():
     creators.finish_construction(app)
     app._cli_no_splash = True
     runtime = app.console_runtime
+    held, write_release = threading.Event(), threading.Event()
+    if MODE == "held_check":
+        # TASK-43755: a workspace binding is the one-time Full agent tools
+        # check's signal, so its boot worker writes the key; hold that write.
+        from tldw_chatbook.Agents import full_agent_tools_upgrade as upgrade
+
+        original_write = upgrade._write_full_agent_tools_on
+
+        def held_write():
+            held.set()
+            assert write_release.wait(60), "the check's write was never released"
+            return original_write()
+
+        patch.setattr(upgrade, "_write_full_agent_tools_on", held_write)
+        registry = app.workspace_registry_service
+        registry.create_workspace(workspace_id="signal", name="Signal")
+        project = Path(os.environ["XDG_DATA_HOME"]).parent / "project"
+        project.mkdir()
+        registry.add_folder_binding("signal", project)
     try:
         async with app.run_test(size=(140, 42)):
             assert await _until(lambda: getattr(app, "_initial_screen_pushed", False), 30)
@@ -151,7 +170,16 @@ async def exercise():
                 composer.load_draft("first default chat")
                 composer.screen.set_focus(composer)
                 assert await _until(lambda: app.focused is composer, 5)
+                if MODE == "held_check":
+                    assert await _until(held.is_set, 30), facts
+                    notices = []
+                    app.notify = lambda message, **_kwargs: notices.append(str(message))
                 _key(app, "enter", "\r")
+                if MODE == "held_check":
+                    await asyncio.sleep(1.5)
+                    facts["calls_while_held"] = list(facts["calls"])
+                    facts["notices_while_held"] = list(notices)
+                    write_release.set()
             assert await _until(entered.is_set, 60), facts
             if MODE != "writable":
                 # Only now: a new chat would otherwise take the composer's Send.
@@ -176,6 +204,7 @@ async def exercise():
             ).fetchone()[0]
     finally:
         release.set()
+        write_release.set()
         print("FACTS " + json.dumps(facts, sort_keys=True, default=str), flush=True)
         await runtime.dispose()
         creators.retire()
@@ -190,10 +219,12 @@ with user_fixture_default_owner():
         '[chat_defaults]\nprovider="openai"\nmodel="gpt-4o-mini"\n'
         + ("[tools]\nfull_agent_tools_enabled=true\n" if MODE == "full_tools" else "")
         # TASK-43748: workspace bindings are the one-time Full agent tools
-        # check's signal (TASK-34100.5.3.2). Its config write turned Full agent
-        # tools on, and a first send in flight when it landed failed
-        # (TASK-43755). This case measures the light set with writable
-        # bindings, so it keeps the light set explicitly, as a user can.
+        # check's signal (TASK-34100.5.3.2). When the check reads them, its
+        # config write turns Full agent tools on (the first send waits for
+        # it, TASK-43755; ``held_check`` pins that); when it ran before they
+        # existed it does not. This case measures the light set with
+        # writable bindings, so it keeps the light set explicitly, as a user
+        # can.
         + ("[tools]\nfull_agent_tools_enabled=false\n" if MODE == "writable" else ""),
         encoding="utf-8",
     )
@@ -208,6 +239,7 @@ with user_fixture_default_owner():
         "default",
         "writable",
         "full_tools",
+        "held_check",
     ],
 )
 def test_default_config_second_chat_reaches_provider_while_first_reply_runs(
@@ -238,7 +270,15 @@ def test_default_config_second_chat_reaches_provider_while_first_reply_runs(
         assert first["local_writes"] == [], why
         assert len(facts["binding_roots"]) == 2, why
         assert not set(first["writes"]) & set(facts["binding_roots"]), why
-    elif surface == "full_tools":
+    if surface == "held_check":
+        # TASK-43755 (owner decision 2026-12-03, "Hold until the check lands"):
+        # the Send pressed while the check's config write was held waited for
+        # it, without a refusal, then went out once with the set the check
+        # chose, Full agent tools, which the second chat's BUSY confirms.
+        assert facts["calls_while_held"] == [], why
+        assert facts["notices_while_held"] == [], why
+        assert facts["calls"] == ["first default chat"], why
+    if surface in ("full_tools", "held_check"):
         # Full agent tools still count Canvas and chatbook's MCP tools up front.
         assert first["opaque"], why
         assert "canvas" in first["other_providers"], why

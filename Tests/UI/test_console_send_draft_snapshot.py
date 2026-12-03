@@ -1709,3 +1709,45 @@ async def test_console_queued_send_made_before_attach_finishes_is_not_refused(
         release_attach.set()
         gateway.release.set()
         await until(lambda: console._console_attach_reconciled)
+
+
+@pytest.mark.asyncio
+async def test_console_send_the_tools_check_outlasts_is_refused_by_name(monkeypatch):
+    """TASK-43755: past the hold's bound the send says why and keeps its draft.
+
+    Owner decision 2026-12-03, "Hold until the check lands": a send waits for
+    the one-time Full agent tools check (its boot worker can write config).
+    One that outlasts ``SEND_HOLD_SECONDS`` is refused before it captures
+    anything, never sent to fail as "Response recovery failed".
+    """
+    from tldw_chatbook.Agents import full_agent_tools_upgrade as upgrade
+    from tldw_chatbook.Utils.boot_worker_policy import StaggeredBootWorkerGate
+
+    app = _ready_openai_app(monkeypatch, "never sent")
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        stuck = StaggeredBootWorkerGate(("full_agent_tools_upgrade",), 1)
+        stuck.admit()  # the check is running and does not land
+        monkeypatch.setattr(console.app_instance, "_boot_worker_gate", stuck)
+        monkeypatch.setattr(upgrade, "SEND_HOLD_SECONDS", 0.3, raising=False)
+        notices: list[tuple[str, str]] = []
+        console.app_instance.notify = lambda message, **kwargs: notices.append(
+            (str(message), kwargs.get("severity", ""))
+        )
+        composer.load_draft("held draft")
+        stash = composer.capture_draft_for_send()
+
+        assert await console._dispatch_console_draft_send(stash.text, stash=stash) is False
+        assert notices == [
+            (
+                "Agent tools are still being set up. Your draft was kept; "
+                "send again in a moment.",
+                "warning",
+            )
+        ]
+        assert composer.draft_text() == "held draft"
+        assert not console._console_runtime().has_custodied_turns()

@@ -43,16 +43,18 @@ a worker thread after the UI is ready, so it never blocks startup or the UI
 loop; and in ``tldw-serve`` (``run_for_served_profile``), at every start,
 before the server accepts a connection, so it finishes or fails closed before
 the mobile companion can plan a phone send (review v5r2, G532-R2-1). In the
-app a Console send planned before the worker lands gets the light set, the
-safe default (``Utils/boot_worker_policy.py``). The window is recorded, not
-closed. The check's reads start when recovery frees the boot tier's one slot.
+app a Console send planned while the worker waits for its slot or runs is
+held until it lands (``hold_send_until_checked``, TASK-43755; owner decision
+2026-12-03, "Hold until the check lands"), then plans with the tool set the
+check chose. Its one config write changes the config identity a send is
+planned under, and a send in flight when it landed failed ("original agent
+storage source changed", or "Response recovery failed" with no provider
+call). The check's reads start when recovery frees the boot tier's one slot.
 Measured live at load ~20, that was 0.7-1.3 s after the staggered gate opened
-on a relaunched profile, and 2.8 s on a fresh profile's first launch. A send
-in that window could feed the check only by finishing a model round trip and
-committing a dispatched call to a tool outside the light set first. On the
-light surface that can only be a tool the user turned on themselves: a
-built-in with its own gate on, Library access, an MCP server they added or an
-armed shell (``Agents/plain_chat_tool_surface.py``).
+on a relaunched profile, and 2.8 s on a fresh profile's first launch. The
+hold is bounded (``SEND_HOLD_SECONDS``): a check that has not landed by then
+refuses the send with ``CHECK_PENDING_COPY`` before it captures anything, so
+its draft stays. A send made before the gate opens is not held.
 Both run the same steps, in order:
 
 1. A recorded marker means the upgrade already ran for this profile: done.
@@ -128,7 +130,9 @@ from tldw_chatbook.Agents.plain_chat_tool_surface import (
 )
 
 __all__ = [
+    "CHECK_PENDING_COPY",
     "FULL_AGENT_TOOLS_UPGRADE_MARKER",
+    "FullAgentToolsCheckPending",
     "RUNTIME_SCAFFOLDING_TOOL_NAMES",
     "SIGNAL_AGENT_DEFINITION",
     "SIGNAL_SUBAGENT_RUN",
@@ -139,6 +143,7 @@ __all__ = [
     "UpgradeOutcome",
     "UpgradeResult",
     "detect_agent_feature_use",
+    "hold_send_until_checked",
     "run_for_profile",
     "run_for_served_profile",
     "run_full_agent_tools_upgrade",
@@ -164,6 +169,62 @@ _SERVED_CLIENT_ID = "full-agent-tools-upgrade"
 #: at most this on a worker thread at each launch, holding the staggered
 #: boot tier's one slot (``Utils/boot_worker_policy.py``) -- never the UI.
 DETECTION_BUDGET_SECONDS = 5.0
+
+#: This check's staggered boot worker key (``Utils/boot_worker_policy.py``).
+_BOOT_WORKER_KEY = "full_agent_tools_upgrade"
+
+#: How long a Console send waits for this launch's check (TASK-43755): the
+#: detection budget, the one write, and Actor Pack recovery ahead of it in
+#: the boot tier's one slot.
+SEND_HOLD_SECONDS = 20.0
+
+#: What a send says when the check has not landed within the hold.
+CHECK_PENDING_COPY = (
+    "Agent tools are still being set up. Your draft was kept; send again in a moment."
+)
+
+
+class FullAgentToolsCheckPending(RuntimeError):
+    """A Console send's hold ran out before the one-time check landed."""
+
+
+def _check_pending(app: Any) -> bool:
+    gate = getattr(app, "_boot_worker_gate", None)
+    return (
+        gate is not None
+        and not gate.is_closed
+        and _BOOT_WORKER_KEY in (*gate.pending, *gate.in_flight)
+    )
+
+
+async def hold_send_until_checked(app: Any) -> None:
+    """Hold a Console send until this launch's check has landed (TASK-43755).
+
+    Owner decision 2026-12-03, "Hold until the check lands": the check's one
+    config write changes the config identity a send in flight was planned
+    under, which failed that send. A send planned while the check waits for
+    its slot or runs waits for it (usually well under a second), then plans
+    with the tool set the check chose. Returns at once when no check is
+    pending: no boot gate yet, the check done (written, light or failed), or
+    the gate closed for shutdown.
+
+    Args:
+        app: The application whose boot gate runs the check.
+
+    Raises:
+        FullAgentToolsCheckPending: ``CHECK_PENDING_COPY``, when the check has
+            not landed within ``SEND_HOLD_SECONDS``. The send is refused
+            before it captures anything, so its draft stays.
+    """
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + SEND_HOLD_SECONDS
+    while _check_pending(app):
+        if loop.time() >= deadline:
+            raise FullAgentToolsCheckPending(CHECK_PENDING_COPY)
+        # ponytail: polls the loop-owned gate; await its completion if 50 ms matters.
+        await asyncio.sleep(0.05)
 
 #: SQLite VM steps between budget checks: often enough to stop a long scan
 #: promptly, rare enough to cost nothing on the short reads.

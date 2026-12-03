@@ -1,10 +1,11 @@
 ---
 id: TASK-43755
 title: "A send in flight when the one-time Full agent tools check writes config fails instead of getting the light set"
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+- '@claude'
 created_date: '2026-12-03 16:48'
-updated_date: '2026-12-03 16:48'
+updated_date: '2026-12-03 19:17'
 labels:
 - follow-up
 - console
@@ -29,12 +30,20 @@ Measured: a send in flight when that write lands does not get the light set; it 
 - One run: the first send raised `OriginalSourceChanged: original agent storage source changed` from `native_source_storage._check_original_sources` (the config-identity clause), reached through `admit_ordinary_turn < tree.check_local_sources`.
 - Other runs: the turn was accepted, its native commit ended caller-cancelled, and `submit_draft` returned `blocker=SETTLEMENT_FAILED`, `provider_started=False`, run state "Response recovery failed. Try again or discard." No provider call was made.
 
-The test now waits for the boot check to finish before its first send (it pins two chats' concurrency, not this window). Whether a send in the window should get the light set (as documented), be refused with a clear notice, or be held until the check lands is a product decision.
+The writable case now keeps the light set explicitly (it pins two chats' concurrency on the light set, not this window). Owner decision 2026-12-03 (decision 16 of round 31): "Hold until the check lands (Recommended)": "The send waits (usually well under a second) for the one-time check to finish, then goes out with the tool set the check chose. No error, and nothing to retry."
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A send in flight when the one-time check writes config ends the way the owner chooses (light set, a clear refusal, or held), never as "Response recovery failed" with no provider call
-- [ ] #2 A test sends while the check's config write is held and pins that outcome
-- [ ] #3 The upgrade module's docstring describes what the window actually does
+- [ ] #1 A Console send planned while the one-time check waits for its slot or runs waits for it, then plans with the tool set the check chose (owner decision 2026-12-03, "Hold until the check lands"); a send with no pending check does not wait
+- [ ] #2 The wait is bounded; a check that outlasts it refuses the send by name with its draft kept, never "Response recovery failed" with no provider call
+- [ ] #3 A test sends while the check's config write is held, then released, and pins one provider call with the set the check chose; tests pin the no-wait and the bound
+- [ ] #4 The upgrade module's docstring describes the hold, and the User Guide says what a user sees
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Test first, red at 5252218e0b on an assertion: a `held_check` case of the default-send capture test (a real app, a workspace binding as the check's signal, its config write held, a composer Send, then the write released); runtime-scope tests in the upgrade module's suite (waits while pending or running, no wait when no check is pending, the bound); a mounted Console test that the bound's refusal is shown by name with the draft kept.
+2. `hold_send_until_checked(app)` in the upgrade module: waits while the app's boot gate has the check pending or in flight (a closed gate or none: no wait), bounded by `SEND_HOLD_SECONDS`, then raises `FullAgentToolsCheckPending` with a named copy. Called at the top of `ConsoleRuntime._first_send_source_scope_async`, which every Console send route enters before it captures the turn's configuration.
+3. The visible send shows that copy instead of the generic "Draft or chat changed".
+4. Docstrings (upgrade module, boot worker policy) and the User Guide describe the hold. A mutation per new clause.

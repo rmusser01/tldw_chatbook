@@ -105,7 +105,9 @@ _BUDGETS: dict[str, int] = {
     # size ratchet raises the row): /stop takes only its captured draft. 1567 -> 1571.
     # 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 1571 -> 1564.
     # 2026-11-20: re-measured after rebasing onto dev d85e90bc9e (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 1564 -> 1568.
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1568,
+    # 2026-12-03, TASK-43755 (owner rule: raise by the change's own lines):
+    # 1568 -> 1571 (+3), a send the tools check outlasts says so by name.
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1571,
     # 2026-11-05, rebased onto dev 29592ecc9b: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
@@ -1696,7 +1698,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-41049: ConsoleRuntime answers for the app's attachment
     # stash: +26; re-measured on dev 68984c789c (7,122 -> 7,148).
     # Review r1, same day: the stash's name moved here from its two writers: +16.
-    "tldw_chatbook/Chat/console_runtime.py": 7164,
+    # 2026-12-03, TASK-43755 (owner rule: raise by the change's own lines):
+    # +3, a Console send waits for the one-time tools check (7,164 -> 7167).
+    "tldw_chatbook/Chat/console_runtime.py": 7167,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

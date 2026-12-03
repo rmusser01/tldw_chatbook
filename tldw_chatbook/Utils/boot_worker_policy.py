@@ -33,10 +33,9 @@ Two tiers:
     ``unblocks``.
 
     The exception is ``full_agent_tools_upgrade`` (TASK-34100.5.3.2), which
-    has a soft waiter: until it lands, plain chat on an upgraded profile that
-    uses agent features is offered the light tool set. Delaying it is still
-    safe, because the light set is the safe default (a send made meanwhile
-    gets fewer tools, never a broken answer), and it fails closed. It is
+    has a waiter: a Console send planned before it lands waits for it
+    (TASK-43755, bounded by its ``SEND_HOLD_SECONDS``), so delaying it delays
+    those sends, and it fails closed to the light tool set. It is
     second: ``actor_pack_recovery`` stays first (see the priority reasoning
     below), and nothing else goes ahead of the check. So the check starts
     when recovery frees the slot. Measured live with this order, at load
@@ -201,8 +200,8 @@ BOOT_WORKER_POLICY: tuple[BootWorkerSpec, ...] = (
         tier=BootWorkerTier.STAGGERED,
         unblocks=(
             "Plain Console chat's tool surface on a profile upgraded from "
-            "before the light surface (TASK-34100.5.3.2): until it lands, a "
-            "profile that uses agent features still gets the light set. A "
+            "before the light surface (TASK-34100.5.3.2): a Console send "
+            "planned before it lands waits for it (TASK-43755). A "
             "one-time check, recorded once done: a few reads under a time "
             "budget and at most one config write. Second, right behind "
             "recovery (which stays first), and ahead of everything else."
