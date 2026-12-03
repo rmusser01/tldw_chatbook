@@ -76,17 +76,29 @@ were listed; Skip saves it anyway." (with the provider's own reason when it
 gave one), since Skip saves the connection without asking "Continue anyway?"
 as well. **Choose a model** (focused)
 returns to the list, or to the model ID field when nothing is listed. **Skip —
-keep the key, no default model** saves the connection you entered, its key and
-server address, in that provider's settings and moves on; it reads **Skip —
-keep the address, no default model** for a provider set up without a key, and
-**Skip — keep the sign-in, no default model** for Anthropic signed in with a
-Claude subscription (the sign-in is already saved, so nothing is written). The
+keep the key, no default model** saves the connection, its key and server
+address, in that provider's settings and moves on. The dialog says where that
+key comes from: "Skip saves the *Provider* connection you entered" for a key
+typed on the Provider step, "… with the key already saved" when you run setup
+again and keep the saved key, and "… that reads its key from
+ANTHROPIC_API_KEY" (the variable's name, never the key) for a key in an
+environment variable. The button reads **Skip — keep the address, no default
+model** for a provider set up without a key (the dialog then says "Skip saves
+the *Provider* address without a key"), and **Skip — keep the sign-in, no
+default model** for Anthropic signed in with a Claude subscription (the
+sign-in is already saved, so nothing is written). The
 default chat provider and model stay as they were, so skipping Model never
 discards a key, and quitting afterwards resumes past Provider. The progress
 tracker then marks Model with !, and the **Summary** reads "✓ Provider —
 *Provider* (connection saved)" and "✗ Default model — not chosen — pick a
 model from *Provider* to start chatting"; its **Review provider setup** then
-opens the Model step. When the default chat provider and model can already
+opens the Model step. A key setup could not check is never ticked there
+either (see [How setup checks your key](#how-setup-checks-your-key)): "–
+Provider — NVIDIA NIM (connection saved) (key not checked)". The row is read
+from the saved config, not from what the wizard remembers: if the key is
+removed after the skip (in another window, say), the Provider row is the one
+config gives, such as "✗ Provider — no credentials or saved endpoint", and
+**Review provider setup** opens Provider. When the default chat provider and model can already
 chat, the Summary keeps them and offers **Start chatting**: "✓ Default model —
 *model* (already the default; you skipped choosing one)" when that default's
 provider is the one you just set up (OpenAI, on a fresh install), or, for
@@ -358,7 +370,9 @@ valid key. Some providers need more than that:
 - **NVIDIA NIM** and **Novita AI**: the model list answers without a valid
   key and there is no key endpoint, so the key is not checked until your
   first message. Setup says the list "can't confirm this one here" and never
-  shows ✓; the summary reads "– Provider — nvidia (key not checked)".
+  shows ✓; the summary reads "– Provider — nvidia (key not checked)", or
+  "– Provider — NVIDIA NIM (connection saved) (key not checked)" after a
+  skipped Model step.
 
 The summary's Provider row shows ✓ for OpenRouter and Hugging Face only when
 their key check passed in this run of setup. If it didn't run (for example,
