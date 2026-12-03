@@ -649,3 +649,68 @@ async def test_a_held_retry_response_the_trace_refuses_keeps_its_card(
         assert (await app.controller.send_without_capture(result.preparation_id)).accepted
         assert len(app.sent) == 1
         assert app.store.dispatch_recovery_for_session(app.session.id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+@pytest.mark.parametrize(
+    ("kind", "plain_path", "captured"),
+    [
+        ("never_sent", False, False),
+        ("never_sent", True, False),
+        ("first", False, False),
+        ("never_sent", False, True),
+    ],
+    ids=[
+        "retry_response-agent",
+        "retry_response-plain",
+        "retry_anyway-agent",
+        "retry_response-agent-captured",
+    ],
+)
+async def test_a_retry_whose_mixin_save_fails_keeps_its_card(
+    tmp_path, monkeypatch, kind, plain_path, captured
+):
+    """After a reopen (Capture Off, and once captured in an AGENTS.md chat):
+    the Retry's mix-in attempt cannot be saved, so nothing is sent. The card comes back as it was, with the save's
+    copy, and its checkpoint stays: only a settled turn deletes it. It used to
+    fail the reply and delete the checkpoint, leaving no card before or after
+    a reopen (TASK-33621.224). Pressed again, it is sent once."""
+    from tldw_chatbook.Chat.console_prompt_mixin_service import (
+        ConsolePromptMixinService,
+    )
+    from tldw_chatbook.Chat.console_prompt_mixins import (
+        MixinSnapshotUnavailableError,
+    )
+
+    async with _reopened_after_a_kill(
+        tmp_path,
+        monkeypatch,
+        "agents_md" if captured else "bare",
+        kind=kind,
+        plain_path=plain_path,
+    ) as app:
+        if not captured:
+            _chat_capture_off(app)
+        before = _held_card(app)
+        state = _checkpoint_row(app)[0]
+        with monkeypatch.context() as patch:
+
+            async def unsaved(*_args, **_kwargs):
+                raise MixinSnapshotUnavailableError("mixin_attempt_save_failed")
+
+            patch.setattr(ConsolePromptMixinService, "accept_attempt", unsaved)
+            result = await _retry_anyway(app)
+
+        assert app.sent == []
+        assert (result.accepted, result.visible_copy) == (
+            False,
+            "Mix-in attempt could not be saved; response was not sent.",
+        )
+        assert _held_card(app) == before
+        assert _checkpoint_row(app)[0] == state
+
+        assert (await _retry_anyway(app)).accepted
+
+        assert len(app.sent) == 1
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None

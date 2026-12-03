@@ -125,6 +125,12 @@ chat. So does a **Retry response** that sends the request Chatbook still holds
 Send without capture, or Cancel." and the card keeps **Retry response**. See
 [what is captured](semantic-trace-capture.md).
 
+A retry refused before anything is sent because its prompt mix-ins cannot be
+saved or used, or because its character changed while it prepared, also keeps
+its card, with Capture on or off, and says why, for example "Mix-in attempt
+could not be saved; response was not sent."
+Press it again once the cause is fixed, or **Discard**.
+
 While Chatbook still holds a request that was accepted but never sent (until you
 close the chat or restart), **Retry response** stays enabled whatever the message
 carried and sends exactly that request, without a new search. If Chatbook cannot check how the message was sent, the retry says so and sends nothing; try it

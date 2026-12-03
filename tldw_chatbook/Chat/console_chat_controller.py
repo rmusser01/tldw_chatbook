@@ -24407,6 +24407,11 @@ class ConsoleChatController:
             ConsoleRunState.blocked(visible_copy), session_id=session_id
         )
         self._preflight_block_copies[assistant_message_id] = visible_copy
+        recovery = self.store.dispatch_recovery_for_session(session_id)
+        if recovery is not None and recovery.recovery_needed:
+            # A recovery card's turn refused before dispatch: nothing went out,
+            # so the card comes back with this copy (TASK-33621.224).
+            raise ConsoleDispatchSettlementError(visible_copy)
         try:
             self.store.mark_message_failed(assistant_message_id)
         except (KeyError, ValueError):
