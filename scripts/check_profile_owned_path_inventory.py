@@ -526,6 +526,15 @@ APPROVED_EXCEPTIONS: tuple[ExceptionRule, ...] = (
         "resolver seed for the default config path",
     ),
     ExceptionRule(
+        "tldw_chatbook/Backup_Recovery/recovery_service.py",
+        "module:_ISSUE_MESSAGES",
+        "literal:~/.config/tldw_cli/tokenizers",
+        2,
+        Disposition.SHARED_ARTIFACT,
+        "refusal copy naming the shared custom tokenizer folder and the mkdir "
+        "that creates it (TASK-34100.16.1.2); text only, never opened",
+    ),
+    ExceptionRule(
         "tldw_chatbook/DB/recovery_operations.py",
         "function:_sqlite_inventory_status",
         "literal:~/.local/share/tldw_cli/",
