@@ -3,6 +3,8 @@
 # Supports static and animated splash screens with Call of Duty-style "calling cards"
 
 import random
+import re
+import tomllib
 import time
 from typing import Optional, Dict, Any, Tuple
 
@@ -17,7 +19,7 @@ from textual.message import Message
 from loguru import logger
 
 from ..Constants import DEFAULT_SPLASH_DURATION_SECONDS
-from ..config import get_cli_setting
+from ..config import get_cli_config_path, get_cli_setting
 
 # Import the registration system and load all effects
 from ..UI.Splash_Screens import load_all_effects, get_effect_class
@@ -190,6 +192,15 @@ class SplashScreen(Container):
         self._last_frame_content: Optional[str] = None
 
         # Select splash card
+        self._cards = self._get_predefined_cards()
+        selection = card_name or self.config.get("card_selection", "random")
+        names = self.config.get("active_cards", ()) if selection in {"random", "sequential"} else [selection]
+        if isinstance(names, (list, tuple)):
+            for name in dict.fromkeys(item for item in names if isinstance(item, str)):
+                if name not in self._cards:
+                    custom = self._read_profile_card(name)
+                    if custom is not None:
+                        self._cards[name] = custom
         self.card_name = card_name or self._select_card()
         self.card_data = self._load_card(self.card_name)
 
@@ -323,7 +334,7 @@ class SplashScreen(Container):
             # URMOM high-score table) only play when chosen by name.
             selectable_cards = random_pool(
                 self.config.get("active_cards", ["default"]),
-                self._get_predefined_cards(),
+                self._cards,
             )
             selected_card = random.choice(selectable_cards)
             logger.info(f"Randomly selected splash card: {selected_card}")
@@ -335,13 +346,7 @@ class SplashScreen(Container):
 
     def _load_card(self, card_name: str) -> Dict[str, Any]:
         """Load card data from configuration."""
-        # Start with predefined cards
-        cards = self._get_predefined_cards()
-
-        # Note: get_splash_card_config() requires a name parameter,
-        # so we can't bulk load custom cards this way anymore
-
-        # Return the requested card or default
+        cards = self._cards
         if card_name in cards:
             return cards[card_name]
         else:
@@ -354,6 +359,27 @@ class SplashScreen(Container):
                     "style": "bold white on black",
                 },
             )
+
+    @staticmethod
+    def _read_profile_card(name: str) -> dict[str, Any] | None:
+        """Read one named TOML card beside the active profile configuration."""
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", name) is None:
+            return None
+        path = get_cli_config_path().parent / "splash_cards" / f"{name}.toml"
+        try:
+            if path.is_symlink() or not path.is_file():
+                return None
+            with path.open("rb") as source:
+                raw = source.read(256 * 1024 + 1)
+            if len(raw) > 256 * 1024:
+                return None
+            document = tomllib.loads(raw.decode("utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return None
+        card = document.get("card", document)
+        if isinstance(card, dict) and card.get("type") in ("static", "animated"):
+            return card
+        return None
 
     def _get_predefined_cards(self) -> Dict[str, Dict[str, Any]]:
         """Get all predefined splash cards."""
