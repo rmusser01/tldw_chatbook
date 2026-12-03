@@ -1071,6 +1071,8 @@ class LifecycleMixin:
         from .Backup_Recovery.storage_admission import unpin_profile_roots
 
         try:
+            if writer := vars(self).get("_pane_preference_writer"):
+                await writer.flush()
             # Settle boot-owned native work before any other owner can advance.
             actor_recovery_cancellation = await self._shutdown_actor_pack_recovery()
             # Do not close Notes or arm forced-exit cleanup while its worker is live.

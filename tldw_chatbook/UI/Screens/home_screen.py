@@ -1003,8 +1003,10 @@ class HomeScreen(BaseAppScreen):
             if not isinstance(rail_state, dict):
                 rail_state = {}
                 home_config["rail_state"] = rail_state
-            rail_state["sections"] = serialized
-        self._save_home_rail_preferences(serialized)
+            if not isinstance(rail_state.get("sections"), dict):
+                rail_state["sections"] = {}
+            rail_state["sections"].update(serialized)
+        self._save_home_rail_preferences(f"{section_id}_open", open_state)
         try:
             body = self.query_one(f"#home-rail-section-body-{section_id}")
             header = self.query_one(
@@ -1015,13 +1017,12 @@ class HomeScreen(BaseAppScreen):
         body.styles.display = "block" if open_state else "none"
         header.sync_open(open_state)
 
-    @work(thread=True)
-    def _save_home_rail_preferences(self, serialized: dict[str, bool]) -> None:
-        """Persist Home rail preferences without blocking the UI thread."""
-        try:
-            save_setting_to_cli_config("home.rail_state", "sections", serialized)
-        except Exception:
-            pass
+    def _save_home_rail_preferences(self, key: str, value: bool) -> None:
+        from ..pane_preferences import pane_preference_writer
+
+        pane_preference_writer(self.app).submit(
+            "home.rail_state.sections", key, value, save_setting_to_cli_config
+        )
 
     def _sync_home_triage(self) -> None:
         """Rebuild triage state and refresh rail + canvas in place."""
