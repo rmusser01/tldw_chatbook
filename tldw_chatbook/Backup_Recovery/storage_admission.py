@@ -3302,6 +3302,10 @@ class MaintenanceSession:
         Ordinary backup need not rewrite the live client's profile enrollment.
         Only files rediscovered here, within the held namespace roots, gain this
         session-local authority. A caller-supplied Inventory grants nothing.
+        ``private_sqlite`` reads databases through bounded private copies, so
+        discovery leaves live SQLite sidecars untouched (Review restore's
+        credential pass, TASK-34100.16.1.3, runs before a reviewed plan's
+        fingerprint is rechecked).
         """
         from .inventory import discover
         from .mobile_preview_budget import path_cost

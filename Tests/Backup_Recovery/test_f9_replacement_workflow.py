@@ -332,46 +332,29 @@ def headless(app,*args,**kwargs):
    assert {box.name for box in boxes if box.value}==safety_keys
    if safety_keys:assert screen.query_one('#backup-start-restore',Button).disabled
    print('EXPLICIT_PERSONA_SAFETY_SELECTION',len(safety_keys),flush=True)
+   # TASK-34100.16.1.3: Review runs the safety copy's credential pass. The
+   # keyring-off profile's omissions are listed here, before Confirm, instead
+   # of stopping the first replacement after its journal (recovery_required,
+   # then Abort untouched replacement, as this test drove before).
    screen.query_one('#backup-review-restore',Button).focus();await pilot.press('enter')
-   await until(lambda:not screen.query_one('#backup-start-restore',Button).disabled or 'refused' in str(screen.query_one('#backup-restore-preview',Static).render()),'safety review')
-   if screen.query_one('#backup-start-restore',Button).disabled:
-    text=str(screen.query_one('#backup-restore-preview',Static).render())
+   await until(lambda:(screen._restore_plan is not None and (not screen.query_one('#backup-start-restore',Button).disabled or list(screen.query('.backup-acknowledge-restore-credential')))) or 'refused' in str(screen.query_one('#backup-restore-preview',Static).render()),'safety review')
+   text=str(screen.query_one('#backup-restore-preview',Static).render())
+   if 'refused' in text:
     print('CONCRETE_SAFETY_REVIEW_BLOCKER',text,flush=True)
     (Path.home()/'probe-result.json').write_text(json.dumps({'checkpoint':'safety_review','refusal':text}))
     return
    assert set(screen._restore_plan.safety_scope)==safety_keys
    print('FRESH_REPLACEMENT_REVIEWED',flush=True)
-   previous_operation=app.recovery_service.current()['operation_id']
-   screen.query_one('#backup-start-restore',Button).focus();await pilot.press('enter')
-   await awaited(pilot.pause(),'start pause')
-   await awaited(asyncio.gather(*(worker.wait() for worker in list(app.workers) if worker.group=='backup-restore-start')),'restore start worker')
-   current=app.recovery_service.current()
-   if current['kind']!='restore' or current['operation_id']==previous_operation:
-    text=str(screen.query_one('#backup-message',Static).render())
-    print('CONCRETE_UI_START_BLOCKER',text,flush=True)
-    (Path.home()/'probe-result.json').write_text(json.dumps({'checkpoint':'start','refusal':text}))
-    return
-   state=await settled(app.recovery_service,current['operation_id'],'first replacement')
-   print('FRESH_REPLACEMENT_TERMINAL',dict(state),flush=True)
-   assert state['state']=='recovery_required',dict(state)
-   expected=tuple(state['review_issues'])
-   assert expected and all(code.startswith('credential_') for code in expected)
-   await until(lambda:len(list(screen.query('.backup-acknowledge-restore-credential')))==len(expected),'omission boxes')
    boxes=list(screen.query('.backup-acknowledge-restore-credential'))
-   assert {box.name for box in boxes}==set(expected) and not any(box.value for box in boxes)
-   print('OMISSIONS_VISIBLE_UNCHECKED',len(boxes),flush=True)
-   screen.query_one('#backup-open-copies',Button).focus();await pilot.press('enter')
-   await until(lambda:list(screen.query('.backup-recover-abort')),'abort button')
-   screen.query_one('.backup-recover-abort',Button).focus();await pilot.press('enter')
-   aborted=await settled(app.recovery_service,app.recovery_service.current()['operation_id'],'abort')
-   assert aborted['result']['aborted'],dict(aborted)
-   print('ACTUAL_ABORTED_UNTOUCHED',flush=True)
-   from Tests.Backup_Recovery.test_f9_replacement_workflow import assert_ordinary_profile_reopens
-   await asyncio.to_thread(assert_ordinary_profile_reopens,Path.home(),Path(saved['package']),Path(screen.query_one('#backup-target-config',Input).value),'abort')
-   screen.query_one('#backup-open-inspect',Button).focus();await pilot.press('enter')
+   expected=tuple(box.name for box in boxes)
+   assert expected and all(code.startswith('credential_') for code in expected),expected
+   assert not any(box.value for box in boxes)
+   assert screen._restore_availability==(False,'rollback_credential_review_required')
+   assert screen.query_one('#backup-start-restore',Button).disabled
+   control=app.recovery_service.control_root
+   assert not (control.exists() and list(control.glob('operation-*'))),'Review wrote a journal'
+   print('REVIEW_OMISSIONS_VISIBLE_UNCHECKED',len(boxes),flush=True)
    for box in boxes:box.value=True
-   screen.query_one('#backup-rollback-password',Input).value='test-only-new-safety-password'
-   screen.query_one('#backup-rollback-confirm',Input).value='test-only-new-safety-password'
    await pilot.pause()
    screen.query_one('#backup-review-restore',Button).focus();await pilot.press('enter')
    await until(lambda:not screen.query_one('#backup-start-restore',Button).disabled or 'refused' in str(screen.query_one('#backup-restore-preview',Static).render()),'second review')
