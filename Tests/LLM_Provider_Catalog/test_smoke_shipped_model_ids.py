@@ -36,6 +36,16 @@ def smoke():
         sys.modules.pop(name, None)
 
 
+@pytest.fixture(autouse=True)
+def pauses(smoke, monkeypatch) -> list[float]:
+    """Code review item 5: a public-list retry pauses first. Every test
+    records the pauses instead of sleeping (``raising=False`` so the hook
+    can be absent)."""
+    recorded: list[float] = []
+    monkeypatch.setattr(smoke, "_sleep", recorded.append, raising=False)
+    return recorded
+
+
 def _http_error(code: int, message: str = "") -> urllib.error.HTTPError:
     body = f'{{"error": {{"message": "{message}"}}}}'.encode()
     return urllib.error.HTTPError("https://example.test", code, "x", {}, io.BytesIO(body))
@@ -755,6 +765,46 @@ def test_an_openrouter_list_that_answers_on_a_retry_is_checked(
 
     assert smoke.main(["--providers", "openrouter"]) == 1  # mistral-nemo missing
     assert len(asked) == 2
+
+
+def test_a_public_list_retry_waits_longer_each_time(smoke, monkeypatch, pauses) -> None:
+    """Code review item 5: three back-to-back GETs would likely all meet the
+    same 429, so each retry waits first, longer each time, and the last try
+    is not followed by a pause."""
+    monkeypatch.setattr(smoke, "shipped_template", lambda: _OPENROUTER_TEMPLATE)
+    events: list[object] = []
+
+    def pause(seconds: float) -> None:
+        events.append(("pause", seconds))
+        pauses.append(seconds)
+
+    monkeypatch.setattr(smoke, "_sleep", pause, raising=False)
+
+    def urlopen(request, timeout):
+        events.append("GET")
+        raise _http_error(429, "rate limited")
+
+    monkeypatch.setattr(smoke.urllib.request, "urlopen", urlopen)
+
+    assert smoke.main(["--providers", "openrouter"]) == 1
+    assert events == ["GET", ("pause", 2.0), "GET", ("pause", 5.0), "GET"]
+    assert len(pauses) == smoke.DEFAULT_ATTEMPTS - 1
+    assert all(0 < earlier < later for earlier, later in zip(pauses, pauses[1:]))
+
+
+def test_a_public_list_that_answers_at_once_or_on_a_retry_pauses_only_before_retries(
+    smoke, monkeypatch, pauses
+) -> None:
+    monkeypatch.setattr(smoke, "shipped_template", lambda: _OPENROUTER_TEMPLATE)
+    listing = _Listing(_CHAT_IDS)
+
+    _serve_listing(monkeypatch, smoke, [listing])
+    assert smoke.main(["--providers", "openrouter"]) == 0
+    assert pauses == []
+
+    _serve_listing(monkeypatch, smoke, [_http_error(503, "overloaded"), listing])
+    assert smoke.main(["--providers", "openrouter"]) == 0
+    assert pauses == [2.0]
 
 
 def test_the_docstring_says_openrouter_needs_no_key(smoke) -> None:

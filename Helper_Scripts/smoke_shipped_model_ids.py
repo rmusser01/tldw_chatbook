@@ -50,10 +50,11 @@ recorded a 503 "high demand" or a timeout for Google's then default
 unavailable or unreachable is named in the summary, with its verdict, and
 does not fail the run. A public model list that gives no usable answer (no
 HTTP answer, an error status, a cut-off body, or a body with no model ids) is
-held to the same rule: it is tried ``DEFAULT_ATTEMPTS`` times and, if no try
-returns a usable list, the run fails and names it, because the default went
-unchecked, and the all-clear line is not printed. None of these is ever
-reported as a missing id.
+held to the same rule: it is tried ``DEFAULT_ATTEMPTS`` times, with a short
+pause before each retry that grows each time (``_LIST_RETRY_DELAYS_SECONDS``),
+and if no try returns a usable list, the run fails and names it, because the
+default went unchecked, and the all-clear line is not printed. None of these
+is ever reported as a missing id.
 
 Usage::
 
@@ -72,6 +73,7 @@ import http.client
 import json
 import os
 import sys
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -89,6 +91,12 @@ _TEMPLATE_TOML = (
 _TIMEOUT_SECONDS = 30
 #: Tries for a provider's shipped default before an outage fails the run.
 DEFAULT_ATTEMPTS = 3
+#: Pause before each retry of a public model list, longer each time: one
+#: entry per retry (``DEFAULT_ATTEMPTS - 1``). Code review item 5: three
+#: back-to-back GETs would likely all meet the same 429.
+_LIST_RETRY_DELAYS_SECONDS = (2.0, 5.0)
+#: How a pause is taken; tests replace it to record pauses instead of sleeping.
+_sleep = time.sleep
 #: Verdicts that say nothing about the id itself: a 5xx, or no HTTP answer
 #: (the id may still be served; retry later).
 _RETRY_LATER = frozenset({"unavailable", "unreachable"})
@@ -330,7 +338,9 @@ def _check_against_list(
     unchecked: list[str],
 ) -> None:
     """Check ``ids`` against one public list, named ``name`` in the output."""
-    for _attempt in range(DEFAULT_ATTEMPTS):
+    for attempt in range(DEFAULT_ATTEMPTS):
+        if attempt:
+            _sleep(_LIST_RETRY_DELAYS_SECONDS[attempt - 1])
         listed = fetch_listed_ids(url)
         if not isinstance(listed, Outcome):
             break
