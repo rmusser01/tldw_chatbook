@@ -10728,8 +10728,33 @@ class LibraryScreen(BaseAppScreen):
         control -- the empty-list target takes it, so focus is never left
         unset. Review of TASK-42422: a target a repaint is replacing waits
         for it, one retry tick at a time; after ``retries`` it lands anyway.
+
+        TASK-43743: a Media entry waits while its first page loads, so the
+        window can close before the page does. Then the entry stays armed,
+        one retry tick at a time, until the page settles, and lands as an
+        in-window entry would (first row, or the empty page's fallback).
         """
         focused = self.focused
+        if (
+            self._library_pending_list_entry_focus
+            and (
+                focused is None
+                or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            )
+            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
+        ):
+            if self._library_media_browse_controller.loading:
+                # The handle a disarm stops (a key or click still wins).
+                if self._library_list_entry_focus_timer is not None:
+                    self._library_list_entry_focus_timer.stop()
+                self._library_list_entry_focus_timer = self.set_timer(
+                    LIBRARY_LIST_ENTRY_FOCUS_RETRY_SECONDS,
+                    partial(self._expire_library_list_entry_focus, retries),
+                )
+                return
+            # Land now: the page's own repaint may re-request after this tick
+            # has already disarmed the entry.
+            self._focus_library_list_entry()
         if (
             self._library_pending_list_entry_focus
             and (
