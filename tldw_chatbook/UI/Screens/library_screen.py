@@ -11130,6 +11130,15 @@ class LibraryScreen(BaseAppScreen):
                 self._retry_library_list_entry_focus_while_armed()
                 return
             if (
+                row_class == "library-media-row"
+                and self._library_media_browse_controller.loading
+            ):
+                # TASK-43743: likewise a Media first page still loading. The
+                # empty page's fallback below is the toolbar's type filter,
+                # always present, so landing there ended the entry for good.
+                self._retry_library_list_entry_focus_while_armed()
+                return
+            if (
                 row_class == "library-skill-row"
                 and self._library_skills_browse_controller.visible_result.items
             ):

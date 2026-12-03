@@ -1330,6 +1330,41 @@ async def test_a_users_own_move_to_a_grip_disarms_the_list_entry(
 
 
 @pytest.mark.asyncio
+async def test_a_media_entry_waits_for_a_slow_first_page(monkeypatch):
+    """TASK-43743: a Media list whose first page is still loading is not an
+    empty one. The entry used to land on the empty page's ``type:`` filter
+    (the toolbar keeps it) when the page arrived after the first attempt, and
+    stayed there: the nightly UI shard 33 red ("media entry never settled").
+    """
+    search = LibraryMediaBrowseController._search
+
+    async def slow_search(self, scope):
+        await asyncio.sleep(1.0)  # a first page later than the entry's attempt
+        return await search(self, scope)
+
+    monkeypatch.setattr(LibraryMediaBrowseController, "_search", slow_search)
+    # A loaded host must not close the window before the page arrives.
+    monkeypatch.setattr(
+        library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 10.0
+    )
+    app = _build_test_app()
+    _seed_conversations(
+        app, _two_conversations(), notes=_two_notes(), media=_two_media_items()
+    )
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-media").press()
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == _FIRST_ROW["media"]
+            and not screen._library_pending_list_entry_focus,
+            message=lambda: f"media entry never settled: {screen.focused!r}",
+        )
+
+
+@pytest.mark.asyncio
 async def test_a_no_op_focus_reset_records_no_landing():
     """TASK-42473 review: Textual's reset does nothing for a widget that
     does not hold focus (a blur of an unfocused control), so it must not
