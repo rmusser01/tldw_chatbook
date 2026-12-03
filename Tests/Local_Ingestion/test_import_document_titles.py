@@ -16,6 +16,7 @@ PR-CI pins for AC#1 / AC#8 "metadata titles".
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -272,10 +273,17 @@ def test_a_document_without_a_title_keeps_the_stem_not_its_file_name(tmp_path, n
         ("---\n# Real title\nSome text\n---\nMore\n", ("Real title", None)),
         # Front matter holding only a YAML comment is still front matter.
         ("---\n# just a yaml comment\n---\n# Real heading\n", ("Real heading", None)),
+        # A backtick run whose "info string" holds a backtick is inline code,
+        # not a fence (CommonMark); a single backtick never opens one, and a
+        # tilde fence's info string may hold backticks.
+        ("```js``` is inline code\n\n# Title after\n", ("Title after", None)),
+        ("`x` starts this line\n\n# Title after\n", ("Title after", None)),
+        ("~~~ `quoted` info\n# code comment\n~~~\n\n# Title after\n", ("Title after", None)),
     ],
     ids=[
         "front-matter", "atx", "fenced-hash", "setext", "bom-authors", "bad-yaml", "no-h1", "none",
         "nested-fence", "info-string-in-fence", "thematic-break-first", "comment-only-front-matter",
+        "inline-code-at-line-start", "single-backtick-inline-code", "tilde-fence-backtick-info",
     ],
 )
 def test_markdown_title_prefers_front_matter_then_first_h1(text, expected):
@@ -308,3 +316,205 @@ def test_meaningful_keeps_real_titles_and_collapses_whitespace():
     assert meaningful("Converting .md to .html") == "Converting .md to .html"
     assert meaningful("Retrieval practice", reject=("report.docx",)) == "Retrieval practice"
     assert meaningful("report.docx", reject=("report.docx",)) is None
+
+
+# -- Fix round 1 (TASK-34000.33 Task 4 review) ------------------------------
+
+
+class _RegexSpy:
+    """A compiled pattern that records every string it is handed."""
+
+    def __init__(self, pattern: re.Pattern, seen: list[str]) -> None:
+        self._pattern = pattern
+        self._seen = seen
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self._pattern, name)
+        if not callable(attribute):
+            return attribute
+
+        def recorded(*args: Any, **kwargs: Any) -> Any:
+            self._seen.extend(arg for arg in args if isinstance(arg, str))
+            return attribute(*args, **kwargs)
+
+        return recorded
+
+
+class _ReModuleSpy:
+    """The ``re`` module as ``document_titles`` sees it, recording the strings
+    any call is handed (so an inline ``re.match(...)`` is seen too)."""
+
+    def __init__(self, seen: list[str]) -> None:
+        self._seen = seen
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(re, name)
+        if name == "compile":
+            return lambda *args, **kwargs: _RegexSpy(re.compile(*args, **kwargs), self._seen)
+        if not callable(attribute) or isinstance(attribute, type):
+            return attribute
+
+        def recorded(*args: Any, **kwargs: Any) -> Any:
+            self._seen.extend(arg for arg in args if isinstance(arg, str))
+            return attribute(*args, **kwargs)
+
+        return recorded
+
+
+_LONG_RUN = 20_000
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("# a" + " " * _LONG_RUN + "x\n", "a x"),
+        ("Long" + " " * _LONG_RUN + "title\n" + "=" * _LONG_RUN + "\n", "Long title"),
+        ("~~~" + "~" * _LONG_RUN + "\n# code\n" + "~" * (_LONG_RUN + 3) + "\n# After\n", "After"),
+        ("# Closing run " + "#" * _LONG_RUN + "\n", "Closing run"),
+    ],
+    ids=["atx-whitespace-run", "setext-runs", "fence-runs", "atx-closing-run"],
+)
+def test_no_regular_expression_is_handed_a_document_line(monkeypatch, text, expected):
+    """Review Minor 1 (fix round 1): the heading scan is linear in the line.
+
+    The ATX pattern ``#[ \\t]+(.+?)(?:[ \\t]+#+)?[ \\t]*$`` backtracked
+    quadratically on a long whitespace run inside a heading (20,000 spaces:
+    2.27 s; 100,000 about a minute, on a parse thread nothing interrupts).
+    Lines are now read with ``str`` methods only. Pinned structurally, not by
+    the clock: every string handed to a regex in ``document_titles`` is
+    recorded, and none is a document line -- a regex sees only the
+    whitespace-collapsed candidate title.
+    """
+    from tldw_chatbook.Local_Ingestion import document_titles
+
+    seen: list[str] = []
+    for name, value in list(vars(document_titles).items()):
+        if isinstance(value, re.Pattern):
+            monkeypatch.setattr(document_titles, name, _RegexSpy(value, seen))
+    monkeypatch.setattr(document_titles, "re", _ReModuleSpy(seen))
+
+    assert document_titles.markdown_title_author(text) == (expected, None)
+    longest = max(seen, key=len, default="")
+    assert len(longest) < 1_000, (len(longest), longest[:40])
+    # The control: the spy is live, and what it saw was the candidate title.
+    assert expected in seen, seen
+
+
+_LONG_TITLE = "Notes " + " ".join(f"section{index}" for index in range(150))
+
+
+def _form_cap(text: str) -> str:
+    """The Import form's own Title truncation: ``sanitize_string`` cuts at
+    ``max_length=300`` and ``safe_text`` strips."""
+    return text[:300].strip()
+
+
+@pytest.mark.parametrize("kind", ["markdown", "html", "pdf"])
+def test_a_document_title_is_cut_at_the_forms_300_characters(kind, tmp_path):
+    """Review Minor 5 (fix round 1): a typed Title is capped at 300
+    characters by the form; a <title>, an H1 line or a PDF title reached
+    ``Media.title`` at any length."""
+    assert len(_LONG_TITLE) > 1_000
+    if kind == "pdf":
+        with patch(
+            "tldw_chatbook.Local_Ingestion.local_file_ingestion.process_pdf",
+            _fake_process_pdf([], metadata_title=_LONG_TITLE),
+        ):
+            payload = parse_local_file_for_ingest(str(_pdf_stub(tmp_path)), {})
+    else:
+        source = tmp_path / ("long.md" if kind == "markdown" else "long.html")
+        source.write_text(
+            f"# {_LONG_TITLE}\n\nBody.\n"
+            if kind == "markdown"
+            else f"<html><head><title>{_LONG_TITLE}</title></head>"
+            "<body><main><p>Body text of the page.</p></main></body></html>",
+            encoding="utf-8",
+        )
+        payload = parse_local_file_for_ingest(str(source), {})
+    assert payload["title"] == _form_cap(_LONG_TITLE)
+    assert len(payload["title"]) <= 300
+
+
+@pytest.mark.parametrize("kind", ["markdown", "html"])
+def test_whitespace_only_title_and_author_count_as_blank(kind, tmp_path):
+    """Review Minor 6 (fix round 1): a Title or Author of only whitespace is
+    left blank, so the document's own values are used (dev stored the
+    whitespace as the title)."""
+    options = {"title": "   ", "author": " \t "}
+    if kind == "markdown":
+        source = tmp_path / "notes.md"
+        source.write_text(
+            "---\ntitle: Front matter title\nauthor: F. Author\n---\n# A heading\n\nBody.\n",
+            encoding="utf-8",
+        )
+        expected = ("Front matter title", "F. Author")
+    else:
+        source = HTML
+        expected = ("Spaced repetition, explained", "N. Ahmed")
+    payload = parse_local_file_for_ingest(str(source), options)
+    assert (payload["title"], payload["author"]) == expected
+
+
+def test_an_ebook_takes_its_metadata_title_and_author(tmp_path):
+    """Review Minor 6 (fix round 1): ``process_epub`` reports title and
+    author ONLY under ``metadata`` (title_override -> the book's DC:title ->
+    the stem); this fake mirrors that shape. Dev passed the stem as the
+    override, so the book's own title never won."""
+    source = tmp_path / "field-guide.epub"
+    source.write_bytes(b"PK stub (process_ebook is faked)")
+    calls: list = []
+
+    def fake_process_ebook(**kwargs: Any) -> dict:
+        calls.append(kwargs)
+        return {
+            "status": "Success",
+            "input_ref": kwargs["file_path"],
+            "media_type": "ebook",
+            "content": "Chapter one.",
+            "metadata": {
+                "title": kwargs["title_override"] or "A Field Guide to Memory",
+                "author": kwargs["author_override"] or "E. Author",
+                "raw": {},
+                "source_filename": source.name,
+            },
+            "chunks": None,
+            "analysis": None,
+            "keywords": [],
+            "error": None,
+            "warnings": [],
+        }
+
+    with patch(
+        "tldw_chatbook.Local_Ingestion.local_file_ingestion.process_ebook",
+        fake_process_ebook,
+    ):
+        payload = parse_local_file_for_ingest(str(source), {})
+    assert (calls[0]["title_override"], calls[0]["author_override"]) == (None, None)
+    assert (payload["title"], payload["author"]) == ("A Field Guide to Memory", "E. Author")
+
+
+def test_a_word_document_takes_its_core_properties_title_and_author(tmp_path):
+    """Review Minor 6 (fix round 1): ``process_document`` reports a .docx's
+    core-properties title and author at the top level."""
+    source = tmp_path / "team-handbook.docx"
+    source.write_bytes(b"PK stub (process_document is faked)")
+    calls: list = []
+
+    def fake_process_document(**kwargs: Any) -> dict:
+        calls.append(kwargs)
+        return {
+            "content": "Handbook body.",
+            "title": kwargs["title_override"] or "Team Handbook 2026",
+            "author": kwargs["author_override"] or "H. Writer",
+            "keywords": [],
+            "chunks": [],
+            "extraction_successful": True,
+        }
+
+    with patch(
+        "tldw_chatbook.Local_Ingestion.local_file_ingestion.process_document",
+        fake_process_document,
+    ):
+        payload = parse_local_file_for_ingest(str(source), {})
+    assert (calls[0]["title_override"], calls[0]["author_override"]) == (None, None)
+    assert (payload["title"], payload["author"]) == ("Team Handbook 2026", "H. Writer")
