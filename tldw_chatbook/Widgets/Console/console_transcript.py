@@ -8049,6 +8049,9 @@ class ConsoleTranscript(VerticalScroll):
         return (
             message.role,
             message.status,
+            message.assistant_generation_state,
+            message.sibling_index,
+            message.sibling_count,
             selected,
             content,
             variants_token,
@@ -8063,6 +8066,7 @@ class ConsoleTranscript(VerticalScroll):
             # token without it would hit this cache and the elapsed figure
             # would freeze at the first value it ever rendered.
             message.live_activity,
+            message.live_activity_action,
             message.raw_cli_presentation,
             presentation.revision_token,
             self._console_speech_state(message.id),
@@ -8071,20 +8075,22 @@ class ConsoleTranscript(VerticalScroll):
     def _cached_message_row_signature(
         self, message: ConsoleChatMessage, *, selected: bool
     ) -> tuple:
-        """Return the row signature, deriving it only when the message changed.
-
-        Args:
-            message: Transcript message for the row.
-            selected: Whether the message row renders as selected.
-
-        Returns:
-            The (possibly cached) expensive row signature tuple.
-        """
-        token = self._message_signature_token(message, selected=selected)
+        """Identify a row by its active renderer and render-affecting inputs."""
+        markdown = (
+            message.role is ConsoleMessageRole.ASSISTANT
+            and self._assistant_markdown_enabled()
+        )
+        token = (markdown, self._message_signature_token(message, selected=selected))
         cached = self._message_signature_cache.get(message.id)
         if cached is not None and cached[0] == token:
             return cached[1]
-        signature = self._message_row_signature(message, selected=selected)
+        # Markdown paints its own body and header. Their complete revision token
+        # also identifies the row without formatting the plain-text alternative.
+        signature = (
+            token
+            if markdown
+            else self._message_row_signature(message, selected=selected)
+        )
         self._message_signature_cache[message.id] = (token, signature)
         self._signature_compute_counts[message.id] = (
             self._signature_compute_counts.get(message.id, 0) + 1
@@ -8317,15 +8323,7 @@ class ConsoleTranscript(VerticalScroll):
             message.status,
             selected,
             variants_signature,
-            # Found by mutation: a MARKDOWN row (the default assistant
-            # renderer) carries the activity line in its HEADER, which this
-            # signature never renders -- it renders the PLAIN row. So with
-            # this field absent the elapsed still ticked, but only as a side
-            # effect of `_message_render_text` happening to embed the same
-            # text; disabling the plain renderer's activity branch froze the
-            # markdown row's elapsed at the first value it painted, with
-            # every display test still green. Named explicitly here so the
-            # two renderers cannot silently depend on each other again.
+            # In-flight headers can change while the message body stays still.
             message.live_activity,
             # Raw command lifecycle also lives only in the header. Include
             # it explicitly so same-id updates reconcile that header.
