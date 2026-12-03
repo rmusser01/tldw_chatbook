@@ -8017,14 +8017,16 @@ class MediaDatabase:
         # An unqualified external-content FTS read can return the Media row
         # even when the index has no entry. FTS5's docsize table records the
         # token counts for this schema's two indexed columns (title, content).
+        # Media writes store the UTF-8 content digest with the body. Comparing
+        # that metadata avoids materializing the transcript inside SQLite.
         rows = self.execute_query(
             """SELECT m.id, m.title, m.type, m.last_modified, m.version, m.is_trash,
                       m.chunking_status, m.vector_processing,
-                      length(CAST(m.content AS BLOB)) > 0 AS has_transcript,
+                      typeof(m.content) != 'null' AND m.content_hash != ? AS has_transcript,
                       ds.id IS NOT NULL AND ds.sz != X'0000' AS fts_ready
                FROM Media m LEFT JOIN media_fts_docsize ds ON ds.id = m.id
                WHERE m.deleted = 0 AND m.id IN (SELECT value FROM json_each(?))""",
-            (json.dumps(list(media_ids)),),
+            (hashlib.sha256(b"").hexdigest(), json.dumps(list(media_ids))),
         )
         return {str(row["id"]): dict(row) for row in rows}
 
