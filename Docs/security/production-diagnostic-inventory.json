@@ -2878,8 +2878,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 12,
-      "diagnostic_digest": "1204230383fd6a4b994d",
+      "call_count": 5,
+      "diagnostic_digest": "a2ef117127824ee42ee0",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/audiobook_generator.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -10120,20 +10120,6 @@
         }
       ],
       "path": "tldw_chatbook/TTS/audio_service.py"
-    },
-    {
-      "candidates": [
-        {
-          "call_digest": "533929cbe69e5964",
-          "method": "info",
-          "path_expressions": [
-            "output_path"
-          ],
-          "scope": "AudioBookGenerator.generate_audiobook",
-          "status": "legacy_unreviewed"
-        }
-      ],
-      "path": "tldw_chatbook/TTS/audiobook_generator.py"
     },
     {
       "candidates": [
