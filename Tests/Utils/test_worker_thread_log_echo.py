@@ -231,8 +231,9 @@ def test_main_thread_record_with_an_active_app_stays_off_the_terminal(
     quiet_probe,
 ) -> None:
     """Unchanged: a main-thread record during the TUI goes to ``app.log``."""
-    stderr, log_text, _ = quiet_probe
+    stderr, log_text, captured = quiet_probe
     assert "echo-probe app-main-thread warning" not in stderr
+    assert "echo-probe app-main-thread warning" not in captured
     assert "echo-probe app-main-thread warning" in log_text
 
 
