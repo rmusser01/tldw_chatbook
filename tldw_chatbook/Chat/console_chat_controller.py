@@ -13321,10 +13321,14 @@ class ConsoleChatController:
                 commit=commit,
                 continuation=continuation,
             )
-        except ConsoleDispatchSettlementError:
+        except ConsoleDispatchSettlementError as exc:
             before_dispatch = stop_authority.accepted_before_dispatch(
                 continuation, commit.assistant_message_id
             )
+            # A recovery card's turn refused before dispatch says why (TASK-33621.224).
+            blocked = self._preflight_block_copies.get(commit.assistant_message_id)
+            if blocked != str(exc):
+                blocked = "Accepted turn is retained for recovery."
             current = stop_authority.is_current(self)
             if current:
                 self._restore_dispatch_recovery_after_settlement_failure(
@@ -13336,7 +13340,7 @@ class ConsoleChatController:
             return ConsoleSubmitResult(
                 True,
                 current,
-                "Accepted turn is retained for recovery.",
+                blocked,
                 session_id=session_id,
                 user_message_id=commit.user_message_id,
                 assistant_message_id=commit.assistant_message_id,

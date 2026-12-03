@@ -723,6 +723,8 @@ async def test_live_compact_now_beside_an_unsent_turn_keeps_its_retry_paused(
     retried = await controller.retry_dispatch_recovery("session-1")
     assert gateway.auxiliary_calls == 2
     assert "automatic compaction is paused" in retried.visible_copy
+    # Nothing was sent, so its card stays (TASK-33621.224).
+    assert store.dispatch_recovery_for_session("session-1") is not None
 
 
 @pytest.mark.asyncio

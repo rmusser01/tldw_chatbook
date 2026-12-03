@@ -439,7 +439,14 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-33621.209 review round 2 (growth only): 29041 -> 29046
     # (+5), exact measurement. Every exit of a Retry response's press marks its
     # start gate refused, so a late agent worker cannot send.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29046,
+    # 2026-12-03, round 31 (growth only): 29046 -> 29075 (+29), exact
+    # measurement. TASK-43742 +3: a failed queued acknowledgement keeps its
+    # committed claim. TASK-43749 +4: a recovery Retry builds the skill trust
+    # its capture reads. TASK-33621.223 +7: a held Retry response starts at
+    # provider entry. TASK-33621.224 +9: a recovery card's turn refused before
+    # dispatch fails closed, and its held press says why. TASK-33621.225 +6:
+    # Retry anyway goes out through its press's gate.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29075,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
