@@ -2928,12 +2928,13 @@ async def test_a_cancel_beats_the_openings_late_on_complete(frozen_reveal_clock)
     """`on_complete` can arrive after the user acted: it must not re-arm."""
     async with make_console_pilot(size=(150, 40)) as pilot:
         screen = pilot.app.screen
-        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6)
         section = screen.query_one("#console-agent-section-subagents")
         late: list = []
         section.scroll_visible = lambda *args, **kwargs: late.append(
             kwargs["on_complete"]
         )
+        # Starting the fleet can open the rail while the pilot yields.
+        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6)
         screen._sync_console_rail_visibility_if_changed(
             screen._current_console_rail_state()
         )
