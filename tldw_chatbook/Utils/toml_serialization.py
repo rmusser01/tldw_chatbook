@@ -7,6 +7,8 @@ from typing import Any
 
 import toml
 
+from .toml_values import _contains_literal_backslash_x
+
 _BASIC_ESCAPES = {
     '"': '\\"',
     "\\": "\\\\",
@@ -16,24 +18,6 @@ _BASIC_ESCAPES = {
     "\f": "\\f",
     "\r": "\\r",
 }
-
-
-def _contains_literal_backslash_x(value: Any) -> bool:
-    pending = [value]
-    seen: set[int] = set()
-    while pending:
-        current = pending.pop()
-        if type(current) is str:  # Inspect builtin values without custom coercion.
-            if "\\x" in current:
-                return True
-        elif type(current) in (dict, list, tuple):
-            identity = id(current)
-            if identity in seen:
-                continue
-            seen.add(identity)
-            # Only builtin containers enter this branch; custom mappings keep the legacy route.
-            pending.extend(current.values() if type(current) is dict else current)
-    return False
 
 
 def _dump_basic_string(value: str) -> str:
@@ -69,6 +53,11 @@ def dumps_cli_config(config_data: Mapping[str, Any]) -> str:
         # Keep the one-argument route, including existing serialization fault
         # controls. No custom encoder is created for ordinary configuration.
         return toml.dumps(config_data)
+    return dumps_literal_config(config_data)
+
+
+def dumps_literal_config(config_data: Mapping[str, Any]) -> str:
+    """Encode a document already classified as containing literal backslash-x."""
     encoder = toml.TomlEncoder()
     original_dump_string = encoder.dump_funcs[str]
 
