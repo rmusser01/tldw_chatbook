@@ -6,6 +6,8 @@ bindings are read live through host, including after awaits and in callbacks.
 
 from __future__ import annotations
 
+from tldw_chatbook.DB.base_db import run_owned_db_call
+
 from . import console_chat_store as host
 
 
@@ -361,7 +363,8 @@ async def _persist_console_settings_components_locked(
                 )
                 try:
                     result = (
-                        await host.asyncio.to_thread(
+                        await run_owned_db_call(
+                            getattr(self.persistence, "db", None),
                             writer,
                             conversation_id=drain.persisted_conversation_id,
                             snapshot=snapshot,
@@ -471,7 +474,8 @@ async def _persist_console_settings_components_locked(
                 )
                 try:
                     result = (
-                        await host.asyncio.to_thread(
+                        await run_owned_db_call(
+                            getattr(self.persistence, "db", None),
                             writer,
                             conversation_id=drain.persisted_conversation_id,
                             overrides=overrides,

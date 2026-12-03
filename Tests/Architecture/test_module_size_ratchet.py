@@ -84,7 +84,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-01, TASK-33621.209 (owner decision 14; growth only): 1164 ->
     # 1167 (+3), exact. A Retry response's dispatch write goes to the bridge.
     "tldw_chatbook/Chat/console_agent_reply.py": 1167,
-    "tldw_chatbook/Chat/console_settings_persistence.py": 788,
+    # 2026-12-03, TASK-43744 review (owner rule: raise by the change's own
+    # lines; dev 6b4da075a2 measures exactly its row): the generation and
+    # context writes run through run_owned_db_call, 788 + 4 = 792.
+    "tldw_chatbook/Chat/console_settings_persistence.py": 792,
     "tldw_chatbook/Chat/console_memory_banner.py": 207,
     "tldw_chatbook/Chat/console_trace_maintenance_runtime.py": 185,
     "tldw_chatbook/DB/prompt_export.py": 241,

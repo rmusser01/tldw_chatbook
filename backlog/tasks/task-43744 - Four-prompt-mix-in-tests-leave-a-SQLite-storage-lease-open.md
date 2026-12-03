@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-11-30 23:42'
-updated_date: '2026-12-03 21:15'
+updated_date: '2026-12-03 22:21'
 labels:
 - follow-up
 - tests
@@ -63,8 +63,8 @@ Files: `Tests/Chat/test_console_prompt_mixin_admission.py`, `Tests/Chat/test_con
 - **The leak.** `count_full` in `UI/Console_Modules/capture_policy_bindings.py` (the capture dialog's Full-capture count) ran `asyncio.to_thread(controller.store.stage_full_capture_purge, session_id)` bare. It now uses `run_owned_db_call`, as the Save path does.
 - **New test** `Tests/UI/test_console_session_controller.py::test_capture_purge_count_leaves_no_worker_handle_open`, on a saved chat whose count reads the database. Red with the old call (`[('chachanotes.sqlite', 'asyncio_0')]` still live), green with the fix.
 - **Remaining `to_thread` offloads** into store or persistence methods under `UI/Console_Modules/` and `Chat/`:
-  - `Chat/console_settings_persistence.py:364` / `:474`: `update_conversation_generation_settings` / `update_conversation_context_policy`. These writers take no owned connection; a leak is likely but not measured. Listed, not fixed.
-  - `Chat/console_chat_store.py:6019`: `retry_pending_workspace_projection`, which takes no owned connection; not measured. Listed, not fixed.
+  - `Chat/console_settings_persistence.py:364` / `:474`: `update_conversation_generation_settings` / `update_conversation_context_policy`. Fixed in review round 3, below.
+  - `Chat/console_chat_store.py:6019`: `retry_pending_workspace_projection`. Not a leak (corrected in review round 3): it reaches `project_workspace_membership`, which owns its handles (`chat_persistence_service.py`, about lines 2802-2806 and 2829), and Lens A's probe left no lease.
   - Owned inside the called method (`operation_owned_connection`):
     - `Chat/console_settings_persistence.py:557`, `save_conversation_mixin_preferences`;
     - `Chat/console_chat_store.py:9822`, `update_agent_handoff_draft`;
@@ -75,4 +75,12 @@ Files: `Tests/Chat/test_console_prompt_mixin_admission.py`, `Tests/Chat/test_con
     - the run-receipt database construction;
     - the agent inbox `finish_close_inbox`;
     - the visual-identity option reads.
+
+**Review round 3 (2026-12-03): the two settings writes.**
+- **The fix.** The Console settings drain (`Chat/console_settings_persistence.py`) wrote the generation settings and the context policy through bare `host.asyncio.to_thread` calls; Lens A measured a live `chachanotes.sqlite` lease 5 s after the context write. Both writes now run through `run_owned_db_call(self.persistence.db, ...)`.
+- **New test** `Tests/Chat/test_console_settings_apply_store.py::test_settings_writes_leave_no_worker_handle_open`: a real database, one apply that changes both components.
+  - Red before (`[('settings-owned-handles.db', 'asyncio_0')]`) and green after.
+  - With either fix reverted alone it is red again, so each write leaked on its own.
+- **Size row:** `console_settings_persistence.py` 788 -> 792 (+4).
+- **Checks.** The settings and policy files plus first-send atomicity, `-n 2`: 124 passed, 1 failed. The failure is `test_provider_entry_failure_atomically_settles_durable_owner`, which is red on dev 6b4da075a2 too.
 
