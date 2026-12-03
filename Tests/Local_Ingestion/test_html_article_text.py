@@ -205,6 +205,14 @@ IMAGE_ONLY_FIRST_ARTICLE_PAGE = (
     "<article><a href='/p'><img src='x.png' alt=''></a></article>"
     f"<article><h2>Post</h2><p>{STORY_TEXT}</p></article>{_SITE_FOOTER}</body></html>"
 )
+# Task 3 review Minor 1 (taken in Task 4's fix round 1): no <main>, two
+# <article> siblings, site chrome around them.
+TWO_ARTICLES_WITH_CHROME_PAGE = (
+    f"<!doctype html><html><head><title>Journal</title></head><body>{_SITE_HEADER}"
+    f"<article><h2>First entry</h2><p>{POST_ONE}</p></article>"
+    f"<article><h2>Second entry</h2><p>{POST_TWO}</p></article>"
+    f"<aside><p>AsideRelatedPosts</p></aside>{_SITE_FOOTER}</body></html>"
+)
 
 # Round-2 re-review Minor 2: no <title>, and the h1 sits outside the pruned
 # root (an image-only <main>; a Pandoc-style page-level title block).
@@ -542,6 +550,24 @@ def test_an_empty_first_root_falls_back_to_the_pruned_page(extractor, tmp_path, 
     assert content.count(STORY_TEXT) == 1, content
     for chrome in SITE_CHROME:
         assert chrome not in content, (chrome, content)
+
+
+def test_a_page_of_several_articles_keeps_every_article(extractor, tmp_path):
+    """Task 3 review Minor 1 (Task 4 fix round 1): with no <main>, the
+    built-in reader kept only the FIRST <article>, so the second post was
+    gone while trafilatura kept both. A page of several top-level articles
+    now reads from the pruned page: every article, no site chrome."""
+    source = tmp_path / "journal.html"
+    source.write_text(TWO_ARTICLES_WITH_CHROME_PAGE, encoding="utf-8")
+
+    payload = parse_local_file_for_ingest(str(source), {})
+
+    content = payload["content"]
+    for post in (POST_ONE, POST_TWO):
+        assert content.count(post) == 1, (post, content)
+    for chrome in (*SITE_CHROME, "AsideRelatedPosts"):
+        assert chrome not in content, (chrome, content)
+    assert payload["metadata"]["html_extractor"] == extractor
 
 
 def test_accordion_questions_in_buttons_are_kept(monkeypatch, tmp_path):

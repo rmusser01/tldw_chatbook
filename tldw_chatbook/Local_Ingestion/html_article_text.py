@@ -220,7 +220,7 @@ def extract_html_article(
     document_h1 = _first_h1_text(soup)
     _drop_page_chrome(soup)
     body = soup.body or soup
-    root = soup.find("main") or soup.find("article") or body
+    root = _article_root(soup) or body
     title = head_title or _first_h1_text(root) or document_h1
 
     if trafilatura is not None:
@@ -246,8 +246,8 @@ def extract_html_article(
                 extractor="trafilatura",
                 metadata=metadata,
             )
-    # An empty first <main>/<article> (an image-only hero or listing card)
-    # falls back to the pruned page; only when pruning truly left nothing
+    # An empty <main> or lone <article> (an image-only hero) falls back to
+    # the pruned page; only when pruning truly left nothing
     # does the page's whole visible text come back (chrome included).
     content = _fallback_markdown(root)
     if not content and root is not body:
@@ -299,6 +299,25 @@ def _head_title(soup: Any) -> str | None:
     return _clean(tag.get_text(" ") if tag is not None else None) or _meta_content(
         soup, "property", "og:title"
     )
+
+
+def _article_root(soup: Any) -> Any:
+    """The one element holding the article in a chrome-pruned page.
+
+    The first ``<main>``; else the page's only top-level ``<article>`` (one
+    with no ``<article>`` around it -- comments nested in a post do not
+    count). ``None`` for a page of several articles, so the reader takes the
+    pruned page and keeps every one: it used to keep only the first.
+    """
+    main = soup.find("main")
+    if main is not None:
+        return main
+    articles = [
+        article
+        for article in soup.find_all("article")
+        if article.find_parent("article") is None
+    ]
+    return articles[0] if len(articles) == 1 else None
 
 
 def _drop_page_chrome(soup: Any) -> None:
