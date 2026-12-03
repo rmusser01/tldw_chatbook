@@ -259,13 +259,11 @@ class KanbanBoardScreen(BaseAppScreen):
             return BoardSnapshot(
                 board_id=None, board_name="Kanban", statuses=(), columns={}
             )
-        boards_payload = await service.list_boards()
-        boards = boards_payload.get("boards") or []
-        if not boards:
+        board = await service.first_active_board()
+        if board is None:
             return BoardSnapshot(
                 board_id=None, board_name="Kanban", statuses=(), columns={}
             )
-        board = boards[0]
         board_id = int(board["id"])
         lists_payload = await service.list_lists(board_id)
         board_lists = sorted(
