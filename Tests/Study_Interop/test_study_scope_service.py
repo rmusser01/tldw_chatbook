@@ -1886,7 +1886,6 @@ async def test_scope_service_filters_global_and_workspace_decks_without_mixing()
     assert server.calls == [
         ("list_decks", 2, 0),
         ("list_decks", 2, 2),
-        ("list_decks", 2, 4),
         ("list_decks", 2, 0),
         ("list_decks", 2, 2),
         ("list_decks", 2, 4),
