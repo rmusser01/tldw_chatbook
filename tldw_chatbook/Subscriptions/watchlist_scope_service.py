@@ -1229,12 +1229,4 @@ class WatchlistScopeService:
             )
             return WatchlistOpmlService().export([], sources)
         service = self._service_for_backend(backend)
-        watchlists = await self._maybe_await(service.list_watchlists())
-        structured: list[dict[str, Any]] = []
-        for watchlist in watchlists:
-            rows = await self._maybe_await(
-                service.list_watchlist_source_rows(watchlist_id=watchlist["id"])
-            )
-            structured.append({"name": watchlist.get("name"), "sources": rows})
-        unassigned = await self._maybe_await(service.list_unassigned_source_rows())
-        return WatchlistOpmlService().export(structured, unassigned)
+        return await self._maybe_await(service.export_opml())
