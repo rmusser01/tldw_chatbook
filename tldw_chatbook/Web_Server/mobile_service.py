@@ -126,6 +126,9 @@ _TERMINAL_MESSAGE_STATUSES = frozenset(
 #: (active run, turn slot, or pending stream track; see ``_poll_once``).
 _POLL_INTERVAL_SECONDS = 0.5
 
+#: Per-phone live backlog. A full queue switches that phone to reconnect/resync.
+_MAX_SUBSCRIBER_EVENTS = 64
+
 #: Preview length for mobile notes listings (Phase 2b wire contract).
 _NOTES_PREVIEW_CHARS = 200
 
@@ -440,7 +443,7 @@ class MobileChatService:
         # and refuses duplicates, so two racing first touches of the same
         # unknown id must not both restore.
         self._restore_lock = asyncio.Lock()
-        self._subscribers: set[asyncio.Queue[MobileEvent]] = set()
+        self._subscribers: set[asyncio.Queue[MobileEvent | None]] = set()
         self._seq = 0
         self._loop: asyncio.AbstractEventLoop | None = None
         self._pump_task: asyncio.Task[None] | None = None
@@ -1654,11 +1657,14 @@ class MobileChatService:
     async def events(self) -> AsyncIterator[MobileEvent]:
         """Subscribe to the service's event fan-out (one queue per caller)."""
         await self._ensure_started()
-        queue: asyncio.Queue[MobileEvent] = asyncio.Queue()
+        queue: asyncio.Queue[MobileEvent | None] = asyncio.Queue(_MAX_SUBSCRIBER_EVENTS)
         self._subscribers.add(queue)
         try:
             while True:
-                yield await queue.get()
+                event = await queue.get()
+                if event is None:
+                    raise RuntimeError("Mobile event subscriber fell behind")
+                yield event
         finally:
             self._subscribers.discard(queue)
 
@@ -1669,7 +1675,15 @@ class MobileChatService:
             type=type_, session_id=session_id, payload=payload, seq=self._seq
         )
         for queue in list(self._subscribers):
-            queue.put_nowait(event)
+            if queue.full():
+                # Retire only this phone. Its next read triggers the existing
+                # WebSocket reconnect and authoritative HTTP resync.
+                self._subscribers.discard(queue)
+                while not queue.empty():
+                    queue.get_nowait()
+                queue.put_nowait(None)
+            else:
+                queue.put_nowait(event)
         logger.debug(
             "mobile event type=%s session_id=%s seq=%d",
             type_,
