@@ -190,3 +190,35 @@ async def test_current_user_capabilities_expose_effective_audio_diagnostic_permi
     assert result.can_run_audio_diagnostics is True
     mocked.assert_awaited_once_with("GET", "/api/v1/users/me/capabilities")
     await client.close()
+
+
+@pytest.mark.asyncio
+async def test_conditional_catalog_with_real_transport():
+    import httpx
+    from tldw_chatbook.tldw_api.exceptions import APIResponseError
+
+    seen = []
+    statuses = iter([200, 304, 304, 304])
+    def respond(request):
+        seen.append(request.headers.get("If-None-Match"))
+        assert request.url.path == "/api/v1/users/profile/catalog"
+        status = next(statuses)
+        if status == 304:
+            return httpx.Response(304, headers={"ETag": '"v1"'})
+        return httpx.Response(200, json={"version": "v1", "updated_at": "today", "entries": []},
+                              headers={"ETag": '"v1"'})
+
+    client = TLDWAPIClient("https://fixture.invalid")
+    async with httpx.AsyncClient(base_url=client.base_url, transport=httpx.MockTransport(respond)) as http:
+        client._client = http
+        catalog = await client.get_user_profile_catalog(if_none_match='"old"')
+        assert catalog.version == "v1"
+        assert await client.get_user_profile_catalog(if_none_match='"v1"') is None
+        with pytest.raises(APIResponseError):
+            await client.get_user_profile_catalog()
+        from tldw_chatbook.Auth_Account_Interop.auth_account_scope_service import AuthAccountScopeService
+        from tldw_chatbook.Auth_Account_Interop.server_auth_account_service import ServerAuthAccountService
+        scope = AuthAccountScopeService(server_service=ServerAuthAccountService(client))
+        scoped = await scope.get_user_profile_catalog(if_none_match='"v1"')
+        assert scoped["not_modified"] is True and scoped["backend"] == "server"
+    assert seen == ['"old"', '"v1"', None, '"v1"']
