@@ -190,6 +190,90 @@ async def test_blocked_attempt_error_row_stays_on_its_turn_after_relaunch(
     assert rows.get(replies[0]) == [] and rows.get(replies[1]) == [], rows
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "plain_turns", [(2,), (1, 2)], ids=["turn-2-plain", "turns-1-and-2-plain"]
+)
+async def test_a_blocked_attempt_after_plain_path_turns_stays_on_its_turn_after_relaunch(
+    tmp_path, monkeypatch, plain_turns
+) -> None:
+    """Code review item 1: turns sent with the ``[console] agent_runtime``
+    kill-switch off take the plain path, which records no agent run, so their
+    replies are unclaimed after a relaunch. The blocked attempt took the
+    oldest of them: reply 2 when only turn 2 was plain, reply 1 when turns 1
+    and 2 were. Their replies are saved as finished (``complete``); the
+    attempt's own reply never finished on its own. The trace service really
+    refuses turn 3's surface, as it does in production (an OpenAI chat, so
+    the refusal does not depend on Kimi's replay).
+    """
+    from Tests.Chat.test_console_trace_action_calls import _refuse_next_reservation
+
+    async with _mounted_console(
+        tmp_path, monkeypatch, provider="openai", model="gpt-4.1"
+    ) as h:
+
+        def kill_switch(enabled: bool) -> None:
+            # ``[console] agent_runtime``: the screen re-reads it before a send.
+            h.console._console_config()["agent_runtime"] = enabled
+
+        session_id = h.store.ensure_session().id
+        for turn, text in enumerate(("Say hello", "And again"), 1):
+            kill_switch(turn not in plain_turns)
+            await _send(h, text)
+            await _until(
+                h.pilot,
+                lambda turn=turn: _replies(h, session_id) == _first_replies(turn),
+                timeout=30.0,
+                what=f"turn {turn} did not reply",
+            )
+        kill_switch(True)
+        _refuse_next_reservation(monkeypatch)
+        await _send(h, "Once more")
+        await _until(
+            h.pilot,
+            lambda: TRACE_BLOCKED in _screen(h),
+            timeout=30.0,
+            what="the refused surface did not stop at the trace pause",
+        )
+        assert len(h.calls) == 2, "the refused send must not reach the provider"
+        await h.pilot.click("#console-trace-send-without")
+        await _until(
+            h.pilot,
+            lambda: _replies(h, session_id) == _first_replies(3),
+            timeout=30.0,
+            what="Send without capture did not answer the paused send",
+        )
+        await _wait_for_turns(h, session_id)
+        conversation_id = _conversation_id(h, session_id)
+        runs_db = h.controller._agent_bridge._db
+        runs_db_path = runs_db.db_path_str
+        anchors = [
+            run["assistant_message_id"]
+            for run in reversed(runs_db.list_runs(conversation_id, include_superseded=False))
+        ]
+        # The plain turns recorded no run; the attempt's anchor is NULL.
+        agent_turns = 2 - len(plain_turns)
+        assert len(anchors) == agent_turns + 2, anchors
+        assert anchors[agent_turns] is None and None not in (
+            *anchors[:agent_turns],
+            anchors[-1],
+        ), anchors
+
+    transcript = _relaunch_transcript(
+        tmp_path / "chat.sqlite", runs_db_path, conversation_id
+    )
+
+    replies = _first_replies(3)
+    assert [
+        message.assistant_generation_state
+        for message in transcript
+        if message.role is ConsoleMessageRole.ASSISTANT
+    ] == ["complete"] * 3
+    rows = _error_rows_by_reply(transcript)
+    assert rows.get(replies[2]), f"the blocked attempt's error row is missing: {rows}"
+    assert rows.get(replies[0]) == [] and rows.get(replies[1]) == [], rows
+
+
 class _StillUnknownDelivery(AssertionError):
     """The TASK-34100.3.1.3 defect (ex AC#6), exactly as observed on dev 2df861ec7d."""
 

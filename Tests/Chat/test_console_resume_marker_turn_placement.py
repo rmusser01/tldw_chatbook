@@ -868,3 +868,112 @@ def test_out_of_order_anchors_bound_the_window_by_the_next_later_reply() -> None
     result = inject_resume_agent_markers(_on_path(*FOUR_TURN_PATH), blocks)
 
     assert _owner_of(result, ERROR_ROW) == "reply 4"
+
+
+def _generated(
+    messages: list[ConsoleChatMessage], **states: str
+) -> list[ConsoleChatMessage]:
+    """Give every reply the generation state a current build saves with it.
+
+    A reply that finished is saved as ``complete``; ``states`` overrides it
+    per persisted id (a blocked turn's unanswered reply row stays
+    ``dispatch_started``, live ``g04v6-k3/14``). Rows saved before the
+    generation-state column existed have none (the helpers above).
+    """
+    from dataclasses import replace
+
+    return [
+        replace(
+            message,
+            assistant_generation_state=states.get(
+                message.persisted_message_id or "", "complete"
+            ),
+        )
+        if message.role is ConsoleMessageRole.ASSISTANT
+        else message
+        for message in messages
+    ]
+
+
+def test_a_plain_path_reply_before_the_blocked_turn_is_not_taken() -> None:
+    """Code review item 1: turn 2 went on the plain path (a one-shot
+    ``/prefill``, or the ``[console] agent_runtime`` kill-switch off), which
+    records no agent run, so reply 2 is unclaimed in the blocked attempt's
+    window. It finished, so it is not the attempt's: the attempt's turn was
+    answered by turn 3's run."""
+    messages = _generated(
+        _on_path(
+            ("u1", "turn 1"), ("a1", "reply 1"), ("u2", "turn 2"), ("p2", "reply 2"),
+            ("u3", "turn 3"), ("a3", "reply 3"),
+        )
+    )
+    blocks = [("a1", []), (None, [_marker(ERROR_ROW)]), ("a3", [])]
+
+    result = inject_resume_agent_markers(messages, blocks)
+
+    assert _owner_of(result, ERROR_ROW) == "reply 3"
+
+
+def test_a_blocked_attempt_after_two_plain_turns_stays_on_its_turn() -> None:
+    """Code review item 1: turns 1 and 2 went on the plain path, so the
+    blocked attempt is the chat's first run, listed before every anchored
+    one. It took reply 1 (the ordinal fallback) although reply 1 finished
+    with no run of its own."""
+    messages = _generated(
+        _on_path(
+            ("u1", "turn 1"), ("p1", "reply 1"), ("u2", "turn 2"), ("p2", "reply 2"),
+            ("u3", "turn 3"), ("a3", "reply 3"),
+        )
+    )
+    blocks = [(None, [_marker(ERROR_ROW)]), ("a3", [])]
+
+    result = inject_resume_agent_markers(messages, blocks)
+
+    assert _owner_of(result, ERROR_ROW) == "reply 3"
+
+
+def test_a_cancelled_blocked_turn_keeps_its_own_reply_beside_plain_replies() -> None:
+    """The cancelled-turn shape the oldest-unclaimed rule exists for, with a
+    plain-path turn before and after it: the attempt's own reply row never
+    finished (``dispatch_started``), so it is the one the attempt takes,
+    not the finished plain reply 2 before it."""
+    messages = _generated(
+        _on_path(
+            ("u1", "turn 1"), ("a1", "reply 1"), ("u2", "turn 2"), ("p2", "reply 2"),
+            ("u3", "turn 3"), ("a3", ""), ("u4", "turn 4"), ("p4", "reply 4"),
+            ("u5", "turn 5"), ("a5", "reply 5"),
+        ),
+        a3="dispatch_started",
+    )
+    blocks = [("a1", []), (None, [_marker(ERROR_ROW)]), ("a5", [])]
+
+    result = inject_resume_agent_markers(messages, blocks)
+
+    assert _owner_of(result, ERROR_ROW) == ""
+    contents = [message.content for message in result]
+    assert contents.index(ERROR_ROW) == contents.index("turn 4") - 1
+
+
+def test_a_finished_reply_the_next_unanchored_run_answered_is_still_taken() -> None:
+    """Control for item 1: when Send without capture answered the attempt
+    without recording its reply (review r2 F5), the attempt's own reply
+    finished. The run listed next answered it, so the attempt still takes
+    it and the answering run goes with it."""
+    blocks = [
+        ("a1", []),
+        ("a2", []),
+        (None, [_marker(ERROR_ROW)]),
+        (None, [_marker(SEND_WITHOUT_CAPTURE_ROW)]),
+        ("a4", []),
+    ]
+
+    result = inject_resume_agent_markers(
+        _generated(_on_path(*FOUR_TURN_PATH)), blocks, answering_null_runs={3}
+    )
+
+    contents = [message.content for message in result]
+    assert contents[contents.index("reply 3") : contents.index("turn 4")] == [
+        "reply 3",
+        ERROR_ROW,
+        SEND_WITHOUT_CAPTURE_ROW,
+    ]

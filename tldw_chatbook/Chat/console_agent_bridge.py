@@ -1884,11 +1884,18 @@ def inject_resume_agent_markers(
       on-path id-anchored run listed before it, up to the reply of the next
       one listed after it. It takes the oldest assistant message in the
       window not yet claimed, else that next run's reply (the run that
-      answered the same turn). A NULL run in ``answering_null_runs`` (it
-      finished, so it answered a turn without recording its reply) goes
-      with the NULL attempt listed just before it instead: Send without
-      capture answering a blocked turn (review r2 F5). A NULL attempt after
-      another attempt is a new turn and keeps the rule above.
+      answered the same turn). It passes over a reply saved as a finished
+      generation (``assistant_generation_state`` ``complete``): an attempt
+      that never reached a finalizer finished no reply of its own, so a
+      finished reply no run claims was answered on the plain path (a
+      one-shot ``/prefill``, or the ``[console] agent_runtime`` kill-switch
+      off), which records no run (code review item 1). It does take one when
+      the run listed next answered it (below). A NULL run in
+      ``answering_null_runs`` (it finished, so it answered a turn without
+      recording its reply) goes with the NULL attempt listed just before it
+      instead: Send without capture answering a blocked turn (review r2 F5).
+      A NULL attempt after another attempt is a new turn and keeps the rule
+      above.
       Off-path id-anchored runs listed between it and those bounds tell
       where its turn can be (review r2 F2): one listed before it ran on a
       branch that left the path at some message, so the NULL run's turn
@@ -1900,11 +1907,12 @@ def inject_resume_agent_markers(
       ``persisted_parents`` entry), it is **dropped** like an off-path run:
       hiding is the documented choice over drawing it on another turn's
       reply. NULL runs listed before every id-anchored run keep the prior
-      ordinal placement: the Nth null-anchored run is matched to the Nth
-      unclaimed ASSISTANT message, oldest first, and a null block left over
-      with no assistant message to pair with is appended at the end of the
-      transcript, preserving the pre-Task-3 leftover behavior for this
-      fallback path. After an id-anchored run, a leftover is appended only
+      ordinal placement (passing over finished replies as above; legacy
+      replies have no generation state): the Nth null-anchored run is
+      matched to the Nth unclaimed ASSISTANT message, oldest first, and a
+      null block left over with no assistant message to pair with is
+      appended at the end of the transcript, preserving the pre-Task-3
+      leftover behavior for this fallback path. After an id-anchored run, a leftover is appended only
       when the transcript continues past the window's start (a turn with no
       reply row yet); otherwise it is dropped.
 
@@ -2060,6 +2068,10 @@ def inject_resume_agent_markers(
     # (``answering_null_runs``) right after it goes with it. Any id-anchored
     # run in between ends that pairing.
     attempt_reply: int | None = None
+
+    def _finished(index: int) -> bool:
+        """Whether the reply at ``index`` was saved as a finished generation."""
+        return messages[index].assistant_generation_state == "complete"
     for position, (anchor_id, _block) in enumerate(anchored_blocks):
         if anchor_id is not None:
             if run_anchor[position]:
@@ -2077,6 +2089,11 @@ def inject_resume_agent_markers(
             )
         in_window = seen_at[position]
         answers = in_window and position in answering_null_runs
+        # A NULL attempt never finished a reply of its own: a finished reply
+        # no run claims was answered on the plain path (a one-shot /prefill,
+        # or the agent_runtime kill-switch off), which records no run. Unless
+        # the run listed next answered this attempt (code review item 1).
+        skips_finished = not answers and position + 1 not in answering_null_runs
         # Its turn cannot lie in the window: it left the path.
         hidden = in_window and (start is None or (upper is not None and upper <= start))
         target: int | None = None
@@ -2088,7 +2105,9 @@ def inject_resume_agent_markers(
                 cursor += 1
             probe = cursor
             while probe < len(assistant_indexes) and (
-                assistant_indexes[probe] <= start or assistant_indexes[probe] in claimed
+                assistant_indexes[probe] <= start
+                or assistant_indexes[probe] in claimed
+                or (skips_finished and _finished(assistant_indexes[probe]))
             ):
                 probe += 1
             follows = answers and attempt_reply is not None

@@ -1606,6 +1606,10 @@ MINIMUM_FILES = 3142
 # repeats green), replacing its two, plus one bare-App node (warning-line
 # restore). The floor is the measured entry count.
 MINIMUM_FILES = 3145
+# 2026-12-03, TASK-34100.3.1 code review item 1: the relaunch file's two
+# plain-path nodes (about 33 s each at load 50), appended at the tail. The
+# floor is the measured entry count.
+MINIMUM_FILES = 3147
 
 
 def read_census(path: Path) -> list[str]:

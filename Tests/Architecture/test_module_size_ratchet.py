@@ -1450,6 +1450,10 @@ _BUDGETS: dict[str, int] = {
     # unanchored finished run stays with the attempt it answered, and the
     # block groups carry those runs' positions), 10,297 -> 10,450, exact
     # measurement.
+    # owner decision 2026-10-04 (expand limits), 2026-12-03: TASK-34100.3.1
+    # code review item 1 +19 (AC#4: a NULL attempt passes over a finished
+    # reply no run claims, a plain-path reply), 10,450 -> 10,469, exact
+    # measurement.
     "tldw_chatbook/Chat/console_agent_bridge.py": 10196,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
