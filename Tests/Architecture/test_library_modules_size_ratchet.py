@@ -312,7 +312,12 @@ _BUDGETS: dict[str, int] = {
     # submit's own predicates (now delegating to `library_ingest_state`),
     # and a folder's armed press never fires: 3281 -> 3285 (measured; the
     # file was 3276 before this change, so +9).
-    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3285,
+    # 2026-12-03, TASK-34000.33 L-30a fix round 1 (same owner decision): a
+    # click from the path field re-checks on blur, and its press imports when
+    # that re-check finds the same folder whose count was on the button
+    # (`_apply_library_ingest_preflight_result`, I1); the chip states a
+    # capped scan's count as a floor (M2): 3285 -> 3296 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3296,
     # Re-pinned to the measured value 2026-09-19 by the core-review ratchet
     # re-baseline (TASK-32809.1), which SUPERSEDES the prior Library-wave
     # stance of holding this row at 371. That stance was correct FOR A

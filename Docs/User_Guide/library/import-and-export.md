@@ -71,9 +71,18 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
   (or Start import) waits for the check and imports when it lands —
   never when the check says the path is wrong. For a folder that press
   only checks: the summary shows how many files the folder holds, the
-  hint becomes "enter import N files", the button reads "Import N
-  files", and the next press imports them (with the folder's summary
-  already on screen, one press imports). When the check has refused what
+  hint becomes "enter import N files", the button reads
+  "Import N files" (N is the "will import" count in the summary), and the
+  next press imports them (with the folder's summary already on screen,
+  one press imports). Clicking "Import N files" while
+  the caret is still in the path field checks the folder once more: the
+  click imports when the folder is unchanged, and shows the new count if
+  files were added or removed since. A folder with nothing new to import
+  (every file already in your Library, say) keeps "enter start import" and
+  "Start import": the line beside Start says what starting does. A folder
+  bigger than the pre-check's folder scan (1,000 files unless
+  `ingest_directory_scan_limit` says otherwise) shows its count as a
+  floor: "Import 1000+ files". When the check has refused what
   is in the field — it could not find the path, or the folder is empty or
   holds nothing it can import — the hint reads "enter check again, then
   import" ("enter check again" for a folder): Enter re-runs the check, so
