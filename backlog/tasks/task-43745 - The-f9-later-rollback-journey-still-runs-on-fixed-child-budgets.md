@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - '@claude'
 created_date: '2026-11-30 23:42'
-updated_date: '2026-12-03 19:57'
+updated_date: '2026-12-03 21:24'
 labels:
 - follow-up
 - backup
@@ -61,7 +61,17 @@ File: `Tests/Backup_Recovery/test_later_rollback_credential_ui.py`.
 - **Self-check of `awaited`** (exec'd from the child script, idle=3): a hung `to_thread(time.sleep, 6)` raised "blocked read: no progress for 3s" after 3.0 s; a thread burning CPU for 5 s returned normally.
 - **Runs** with the job's flags:
   - the node passed in 375.5 s at load 22-26;
-  - two earlier attempts, a normal run and a forced 90 s hang in the catalog read, at load 27-41, failed before the later child ran. They failed in `_earn_replacement`'s fresh driver (`Tests/Backup_Recovery/test_f9_replacement_workflow.py`), at its fixed 55 s `asyncio.timeout` after `FRESH_REPLACEMENT_REVIEWED`. That shared replacement workflow keeps its own fixed budgets; this task names this file's child and parent only, so they are a proposed follow-up.
+  - two earlier attempts, a normal run and a forced 90 s hang in the catalog read, at load 27-41, failed before the later child ran. They failed in `_earn_replacement`'s fresh driver (`Tests/Backup_Recovery/test_f9_replacement_workflow.py`), at its fixed 55 s `asyncio.timeout` after `FRESH_REPLACEMENT_REVIEWED`. That shared replacement workflow keeps its own fixed budgets; this task names this file's child and parent only, so they are filed as TASK-43760 (review round 2).
 - **Forced hang, real node** (load 12-16, the replacement stage passing this time): a 90 s blocked catalog read (temporary edit, restored) failed the child with "recovery copy catalog: no progress for 60s" (call 467 s, under the parent's bound).
+- AC#2 stays open.
+
+**Review round 2 (2026-12-03).**
+- **The parent's bound fired after pytest-timeout.** The 600 s mark also timed fixture setup, and the module-scoped `native_package` fixture pip-installs the wheel in this test's setup (49.7 s at load ~22, Lens B), while `started` is taken in the body. The mark is now `@pytest.mark.timeout(_LIMIT, func_only=True)`, so it times the body that `started` measures; the comment says so.
+- **A thread that never returns.** CPython's `asyncio.run` waits up to 300 s for the default executor before an `until()` error surfaces, and interpreter exit then joins the thread. So `until()` now writes `later-child-failure.json.log` and calls `os._exit(1)` on a hang. The parent turns a `TimeoutExpired` into a failure that carries the log tail.
+- **Probe** (one child, run first under `ulimit -u`), the child's own helpers awaiting `to_thread(threading.Event().wait)` with idle=3:
+  - exited 1 after 3.2 s, record written;
+  - with `os._exit` mutated back to `raise`, still running at 60 s (killed).
+- **Run** with the job's flags: the node passed in 387.3 s at load 14-24.
+- **Follow-up filed:** TASK-43760, the replacement workflow's children (id checked free on origin/dev, every remote branch and the open PRs).
 - AC#2 stays open.
 

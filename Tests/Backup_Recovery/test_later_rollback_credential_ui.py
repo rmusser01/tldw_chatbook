@@ -89,7 +89,14 @@ async def until(done, what, idle=60.0):
                 still = now
             window, used = now, spent
         if now - still > idle:
-            raise AssertionError(f"{what}: no progress for {idle:.0f}s")
+            error = AssertionError(f"{what}: no progress for {idle:.0f}s")
+            # TASK-43745 review: a thread stuck under to_thread would hold
+            # asyncio.run's shutdown (up to 300s) and then interpreter exit,
+            # so record the failure and leave now.
+            from Tests.Backup_Recovery.later_failure_diagnostics import record_failure
+            record_failure(home / "later-child-failure.json.log", error=error)
+            print(f"later child stopped: {error}", flush=True)
+            os._exit(1)
 
 # Any awaitable, bounded the same way (TASK-43745 review).
 async def awaited(awaitable, what):
@@ -285,14 +292,15 @@ assert not blocked_attempts(), blocked_attempts()
 """
 
 
-# Bounds the serial seed (110s) and replacement (150s), which keep their own
-# budgets, and the later child, which has none of its own (TASK-43745): it
-# fails a hang itself, and the parent stops it 30s before this limit.
-# Windows retains the native runner's existing 2400s bound.
+# Bounds the test body only (``func_only``: the module-scoped ``native_package``
+# fixture's wheel install is not charged to it): the serial seed (110s) and
+# replacement (150s), which keep their own budgets, and the later child, which
+# has none of its own (TASK-43745): it fails a hang itself, and the parent
+# stops it 30s before this limit. Windows retains the native runner's 2400s.
 _LIMIT = 2400 if sys.platform == "win32" else 600
 
 
-@pytest.mark.timeout(_LIMIT)
+@pytest.mark.timeout(_LIMIT, func_only=True)
 def test_f9_later_rollback_requires_explicit_credential_review(
     tmp_path, native_package, *, default_profile=False
 ):
@@ -328,15 +336,18 @@ def test_f9_later_rollback_requires_explicit_credential_review(
             )
             # Four native reviews, two execution attempts, Abort, and readback
             # (Linux measured 189s). TASK-43745: the child's own waits fail a
-            # hang (no CPU progress for 60s). The parent's idle kill seldom
-            # fires, because the child's observer threads wake every 10s, so
-            # its bound is what is left of the test's limit less 30s: a stuck
-            # child then fails with its log, not pytest-timeout's dump.
+            # hang (no CPU progress for 60s) and exit at once. The parent's
+            # idle kill seldom fires, because the child's observer threads
+            # wake every 10s, so its bound is what is left of the test body's
+            # limit less 30s; a child stopped there fails with its log.
             returncode = _wait_while_busy(
                 process,
                 idle=60,
                 timeout=max(1.0, _LIMIT - 30 - (time.monotonic() - started)),
             )
+    except subprocess.TimeoutExpired as error:
+        record_failure(tmp_path / "later-parent-failure.json.log", error=error)
+        pytest.fail(f"later child stopped: {error}\n{log.read_text()[-10000:]}")
     except BaseException as error:
         record_failure(tmp_path / "later-parent-failure.json.log", error=error)
         raise
