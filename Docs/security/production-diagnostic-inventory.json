@@ -7598,15 +7598,6 @@
     {
       "candidates": [
         {
-          "call_digest": "09861d5cffe94b97",
-          "method": "debug",
-          "path_expressions": [
-            "logged_api_url"
-          ],
-          "scope": "_chat_with_openai_compatible_local_server",
-          "status": "legacy_unreviewed"
-        },
-        {
           "call_digest": "aa69fcc255859c74",
           "method": "debug",
           "path_expressions": [
