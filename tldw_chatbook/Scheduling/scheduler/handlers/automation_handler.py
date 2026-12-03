@@ -64,7 +64,7 @@ _NOTIFICATION_GATE_BY_STATUS = {
     "skipped": ("on_skip", False, "information"),
 }
 
-#: Failure-reason codes eligible for the retry ladder (ADR-238 B4,
+#: Failure-reason codes eligible for the retry ladder (ADR-368 B4,
 #: amended 2026-11-02): the provider/transient class ONLY, in both of the
 #: shapes the executor can produce it. `execution_error` is the RAISING
 #: path (an executor exception); `generation_required_unavailable` is the
@@ -175,7 +175,7 @@ async def _execute_recurring_question(
     reached from inside `AutomationDefinitionHandler._run`, itself only
     reached from a spawned `asyncio.Task`), so it costs nothing until a
     `recurring_question` definition actually fires. `run_state_db` (the
-    handler's own `ScheduledTasksDB`, ADR-238 continuity/monitor state)
+    handler's own `ScheduledTasksDB`, ADR-368 continuity/monitor state)
     is bound by the default registry in `__init__` -- tests inject
     executors directly and pass their own.
     """
@@ -255,7 +255,7 @@ class AutomationDefinitionHandler:
                 until that reload, and an every-15-min definition would
                 run every 30 (Finding D). `None` (the default) makes it a
                 no-op.
-            retry_offsets: Retry-ladder offsets in minutes (ADR-238 B4):
+            retry_offsets: Retry-ladder offsets in minutes (ADR-368 B4):
                 an eligible ``execution_error`` failure re-runs the SAME
                 run row at ``now + offsets[attempt - 1]``. Wired from the
                 sanitized ``[scheduling] automation_retry_offsets_minutes``
@@ -285,7 +285,7 @@ class AutomationDefinitionHandler:
         if executors is not None:
             self.executors: dict[str, Executor] = dict(executors)
         else:
-            # The default executor needs the run-state DB (ADR-238
+            # The default executor needs the run-state DB (ADR-368
             # continuity + monitor state live in ScheduledTasksDB), so it
             # is a closure over `self.db` rather than a bare reference to
             # the module-level wrapper.
@@ -600,7 +600,7 @@ class AutomationDefinitionHandler:
                     f"Automation run {run_id} for definition "
                     f"{definition_id!r} failed: {type(exc).__name__}"
                 )
-                # Ladder classification (ADR-238 B4): a fresh dispatch's row
+                # Ladder classification (ADR-368 B4): a fresh dispatch's row
                 # carries attempt_count=0, so this failure is attempt 1. An
                 # eligible failure re-arms the SAME row silently; exhaustion
                 # (or an ineligible code, or a disabled ladder) terminalizes,
@@ -616,7 +616,7 @@ class AutomationDefinitionHandler:
                 )
                 return
 
-            # Monitor-mode skip mapping (TASK-38578, ADR-238 B3) -- BEFORE
+            # Monitor-mode skip mapping (TASK-38578, ADR-368 B3) -- BEFORE
             # the completed mapping: a skip is its own terminal status, not
             # a completed run. `_record_skip` carries the mapping (and the
             # B3 watermark stamp: a skip IS a successful occurrence); the
@@ -633,7 +633,7 @@ class AutomationDefinitionHandler:
                 await self._record_incident_success(definition_id)
                 return
 
-            # In-band ladder rerouting (ADR-238 amendment, final review
+            # In-band ladder rerouting (ADR-368 amendment, final review
             # 2026-11-02): a required-mode run whose generation failed
             # IN BAND (`generation_required_unavailable`) is the
             # provider-transient class -- the answer service never raises
@@ -709,7 +709,7 @@ class AutomationDefinitionHandler:
 
         The timeout-wrapped executor call `_run` used to inline (task-18939
         semantics: the bound wraps only the executor call; `<=0` disables
-        it), extracted so `run_retry` runs the SAME executor seam (ADR-238
+        it), extracted so `run_retry` runs the SAME executor seam (ADR-368
         B4) without going through `_dispatch` -- whose run-slot UNIQUE
         would dedupe a retry's re-insert into a silent no-op. The search
         service is resolved fresh per call through
@@ -808,7 +808,7 @@ class AutomationDefinitionHandler:
                 try:
                     outcome = await self._execute(executor, definition)
                 except asyncio.TimeoutError:
-                    # `timed_out` never ladders (ADR-238 B4): terminal for
+                    # `timed_out` never ladders (ADR-368 B4): terminal for
                     # this run, same mapping as a fresh dispatch's timeout.
                     timeout = self.handler_timeout_seconds
                     await asyncio.to_thread(
@@ -851,7 +851,7 @@ class AutomationDefinitionHandler:
                     await self._record_skip(run_id, definition, next_retry_at=None)
                     await self._record_incident_success(definition_id)
                     return
-                # In-band ladder rerouting (ADR-238 amendment, final review
+                # In-band ladder rerouting (ADR-368 amendment, final review
                 # 2026-11-02) -- the retry's own twin of `_run`'s reroute: a
                 # retry that fails in-band with the same code advances
                 # `attempt_count` and re-arms/exhausts exactly like the
@@ -917,7 +917,7 @@ class AutomationDefinitionHandler:
         (AC#1). Otherwise the failure is terminal: `failed` + `retry_
         exhausted=1`, the incident opens via `record_task_failure` with
         `task_id="automation:<definition_id>"` (briefing convention,
-        ADR-238 B4), and the (single) failure notification fires -- gated
+        ADR-368 B4), and the (single) failure notification fires -- gated
         by the incident's `should_notify` so a grouped recurrence of an
         already-open signature does not re-alert.
         """
@@ -1018,7 +1018,7 @@ class AutomationDefinitionHandler:
     async def _record_skip(
         self, run_id: str, task: dict[str, Any], **ladder_columns: Any
     ) -> None:
-        """Record a monitor-mode skip (TASK-38578, ADR-238 B3 mapping).
+        """Record a monitor-mode skip (TASK-38578, ADR-368 B3 mapping).
 
         `getattr` tolerance lives at the call sites: executors are
         injectable fakes by design, and a fake predating the `skip_reason`
@@ -1028,6 +1028,8 @@ class AutomationDefinitionHandler:
         pass `next_retry_at=None`) merge into the run-row UPDATE so a
         retried row's pending-retry marker is cleared on the skip.
         """
+        from tldw_chatbook.Utils.timestamps import utc_now_iso
+
         definition_id = task.get("id")
         await asyncio.to_thread(
             self.db.update_automation_run,
@@ -1041,7 +1043,7 @@ class AutomationDefinitionHandler:
         await asyncio.to_thread(
             RunStateService(self.db).watermark_success,
             definition_id,
-            datetime.now(timezone.utc).isoformat(),
+            utc_now_iso(),
         )
         self._notify(
             task,

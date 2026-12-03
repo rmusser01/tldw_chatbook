@@ -543,7 +543,7 @@ def build_library_rag_answer_prompt(
         query: The user's question, verbatim.
         coverage_note: The panel's retrieval-coverage sentence, or ``""``.
         prior_context: The scheduler's continuity block -- what earlier runs
-            of the same definition already reported (TASK-38577, ADR-238).
+            of the same definition already reported (TASK-38577, ADR-368).
             Rendered as a labeled section BEFORE the evidence fence, outside
             both fences, because it is the app's own statement about history
             the model is meant to act on (the coverage-note rule), never a
@@ -759,7 +759,7 @@ async def generate_library_rag_answer(
         coverage_note: The panel's retrieval-coverage sentence (weak matches,
             source types semantic search found nothing in), or ``""``.
         prior_context: The scheduler's continuity block (TASK-38577,
-            ADR-238) -- what earlier runs of the same definition already
+            ADR-368) -- what earlier runs of the same definition already
             reported. `None` (every interactive call, and a definition's
             first run) changes nothing about the request. Only reaches the
             prompt builder; never the no-evidence early return, which makes

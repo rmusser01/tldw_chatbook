@@ -78,7 +78,7 @@ def test_schema_v2_adds_missed_count(db):
     # (schedules-handoff §4, dev); v5 = scheduled_task_runs ledger
     # (task-26026); v6 = task_incidents (task-26027);
     # v7 = automation_results server_id unique index (schedules-handoff PR-6 task 1);
-    # v8 = automation run state + retry-ladder columns (TASK-38576, ADR-238).
+    # v8 = automation run state + retry-ladder columns (TASK-38576, ADR-368).
     assert db.get_schema_version() == 8
     with db._get_connection() as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(reminder_tasks)")}
@@ -98,7 +98,7 @@ def test_migration_v1_to_v2_preserves_rows(tmp_path):
     # (schedules-handoff §4, dev); v5 = scheduled_task_runs ledger
     # (task-26026); v6 = task_incidents (task-26027);
     # v7 = automation_results server_id unique index (schedules-handoff PR-6 task 1);
-    # v8 = automation run state + retry-ladder columns (TASK-38576, ADR-238).
+    # v8 = automation run state + retry-ladder columns (TASK-38576, ADR-368).
     assert database.get_schema_version() == 8
     row = database.get_reminder_task(task_id)
     assert row["title"] == "pre-migration"

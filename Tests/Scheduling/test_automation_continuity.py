@@ -1,4 +1,4 @@
-"""Continuity injection for `recurring_question` runs (TASK-38577, ADR-238 B2).
+"""Continuity injection for `recurring_question` runs (TASK-38577, ADR-368 B2).
 
 `build_continuity_block` assembles the bounded prior-context block -- the
 definition's last 3 results (newest first, `evidence_only` rows falling back
@@ -6,7 +6,7 @@ to a title + source_refs line, never empty) followed by scratch run-state --
 and `execute_recurring_question` threads it into
 `generate_library_rag_answer` as `prior_context`, off the event loop. A
 definition with no history and no scratch passes `None`: byte-identical to
-before this task. The block is read across owner scopes (ADR-238's
+before this task. The block is read across owner scopes (ADR-368's
 conscious read-only exception: a definition's history is its history
 whichever side executed it).
 
@@ -89,7 +89,7 @@ def test_blank_definition_id_returns_none_even_with_other_history(tmp_path):
 
 
 def test_block_reads_across_owner_scopes(tmp_path):
-    """ADR-238 decision 3: continuity blends locally-created and
+    """ADR-368 decision 3: continuity blends locally-created and
     server-mirrored result rows read-only -- `owner_id=None`, not "local"."""
     db = _db(tmp_path)
     _seed_results(db, definition_id="d1", answers=["locally reported"])

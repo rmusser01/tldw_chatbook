@@ -241,7 +241,7 @@ class SchedulerLoop:
         self._maintenance_closed = False
         self._maintenance_tasks = {}
         self._maintenance_db_tasks = set()
-        #: Strong references to spawned due-retry tasks (ADR-238 B4,
+        #: Strong references to spawned due-retry tasks (ADR-368 B4,
         #: TASK-38579) -- the automation handler's own `_pending`
         #: discipline: a bare `asyncio.create_task` result with nothing
         #: else holding it is only weakly referenced by the event loop.
@@ -805,7 +805,7 @@ class SchedulerLoop:
             if not await self._still_armable(task, task_type):
                 continue
             await self.dispatch_reminder(task, handler, task_type, now)
-        # ADR-238 B4 (TASK-38579): after fresh occurrences, fire automation
+        # ADR-368 B4 (TASK-38579): after fresh occurrences, fire automation
         # retry-ladder runs whose `next_retry_at` has passed. Same admission
         # and emergency-stop posture as the dispatches above -- this whole
         # method runs inside `tick`'s maintenance/execution admission
@@ -814,7 +814,7 @@ class SchedulerLoop:
         await self._dispatch_due_retries(now)
 
     async def _dispatch_due_retries(self, now: datetime) -> None:
-        """Spawn one automation ladder retry per due run row (ADR-238 B4).
+        """Spawn one automation ladder retry per due run row (ADR-368 B4).
 
         A new per-tick scan (no precedent existed: the missed-fire work of
         task-18937 is dispatch-time, not a scan), read off the event loop

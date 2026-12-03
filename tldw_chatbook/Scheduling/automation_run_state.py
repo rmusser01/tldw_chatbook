@@ -1,7 +1,7 @@
-"""Automation run-state service + retrieval digest (TASK-38576, ADR-238).
+"""Automation run-state service + retrieval digest (TASK-38576, ADR-368).
 
 Per-definition run intelligence -- watermarks, monitor digests, scratch
-("notepad") entries -- is LOCAL execution state and never syncs (ADR-238
+("notepad") entries -- is LOCAL execution state and never syncs (ADR-368
 decision 1). This module is the single service surface over the
 ``automation_run_state`` KV table (schema v8):
 
@@ -14,7 +14,7 @@ decision 1). This module is the single service surface over the
   compares between fires. Retrieval order is not stable, so the digest
   sorts by ``(source_id, chunk_id)`` and folds in a snippet hash plus any
   per-item modification timestamp the result row's provenance exposes
-  (the cheapest defense against the snippet-window blind spot, ADR-238
+  (the cheapest defense against the snippet-window blind spot, ADR-368
   decision 5).
 """
 
@@ -30,7 +30,7 @@ from loguru import logger
 #: Namespaced keys owned by the run-intelligence features themselves --
 #: never surfaced through ``RunStateService.scratch`` (the user-visible
 #: notepad subset is every NON-reserved key). Enforced by the service,
-#: not the schema (ADR-238): the table stays a dumb KV.
+#: not the schema (ADR-368): the table stays a dumb KV.
 RESERVED_KEYS = frozenset(
     {
         "watermark.last_success",

@@ -105,7 +105,7 @@ class FeatureGlueMixin:
                 handler_timeout_seconds=get_cli_setting(
                     "scheduling", "handler_timeout_seconds", HANDLER_TIMEOUT_SECONDS
                 ),
-                # ADR-238 B4 (TASK-38579): retry-ladder offsets, minutes.
+                # ADR-368 B4 (TASK-38579): retry-ladder offsets, minutes.
                 # The sanitizer carries the key's junk rule (positive
                 # floats, junk dropped with a warning, empty list disables,
                 # non-list -> default) -- same get_cli_setting idiom as the

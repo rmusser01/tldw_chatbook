@@ -146,7 +146,7 @@ SCHEDULER_LIVENESS_REFRESH_SECONDS = 5.0
 #: hidden, not to render unbounded rows.
 AUTOMATIONS_LOAD_MAX_ROWS = 500
 
-#: TASK-38576 (ADR-238): the reserved run-state keys the definition-detail
+#: TASK-38576 (ADR-368): the reserved run-state keys the definition-detail
 #: pane reads, as {underscored UI name: dotted run-state key}. The pane's
 #: `run_state` dict speaks underscored while `RunStateService`/
 #: `RESERVED_KEYS` speak dotted -- two vocabularies for one store -- so
@@ -4028,7 +4028,7 @@ class SchedulesWorkbench(BaseAppScreen):
         second caller, and this stays a separate method because the
         `asyncio.to_thread` read is the part worth naming.
 
-        TASK-38576: also reads the reserved run-state keys (ADR-238)
+        TASK-38576: also reads the reserved run-state keys (ADR-368)
         riding the same off-thread hop, for the detail pane's read-only
         Run state group.
         """

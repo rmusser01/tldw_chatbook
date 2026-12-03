@@ -1,4 +1,4 @@
-"""RunStateService + retrieval digest (TASK-38576, ADR-238).
+"""RunStateService + retrieval digest (TASK-38576, ADR-368).
 
 The service is the ONLY writer surface Tasks 2-4 consume: reserved keys,
 the 8 KiB serialized-value bound, fail-soft writes, and the order-stable

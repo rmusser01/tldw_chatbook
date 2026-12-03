@@ -1,4 +1,4 @@
-"""Retry ladder + automation incident seam tests (TASK-38579, ADR-238 B4).
+"""Retry ladder + automation incident seam tests (TASK-38579, ADR-368 B4).
 
 Handler-level fakes throughout (no Library imports, no scheduler-loop
 harness): executors are injected like `test_automation_handler.py`'s fakes,
@@ -453,7 +453,7 @@ def _make_real_executor_handler(
 async def test_in_band_required_generation_failure_rearms_silently(
     tmp_path, monkeypatch
 ):
-    """The ladder's target class is IN BAND (ADR-238 amendment): a
+    """The ladder's target class is IN BAND (ADR-368 amendment): a
     required-mode run whose provider call failed with a FAILED answer --
     classified `generation_required_unavailable` -- must rearm through the
     shared ladder classifier exactly like a raising executor, or the ladder
@@ -572,7 +572,7 @@ async def test_fresh_success_closes_open_incident(tmp_path):
 
 @pytest.mark.asyncio
 async def test_fresh_skip_closes_open_incident(tmp_path):
-    """A fresh monitor-mode skip is a successful occurrence (ADR-238 B3) and
+    """A fresh monitor-mode skip is a successful occurrence (ADR-368 B3) and
     closes a prior open incident, matching the retry door's skip branch."""
     db, handler, recorder = _make_handler(tmp_path, executor=_skip_executor)
     definition = _seed_configured_definition(db)

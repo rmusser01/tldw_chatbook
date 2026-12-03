@@ -1408,7 +1408,7 @@ def coerce_float_setting(
 
 
 def _sanitize_automation_retry_offsets(raw: object) -> tuple[float, ...]:
-    """Sanitize ``[scheduling] automation_retry_offsets_minutes`` (ADR-238 B4).
+    """Sanitize ``[scheduling] automation_retry_offsets_minutes`` (ADR-368 B4).
 
     The first list-valued key in ``[scheduling]`` -- no ``coerce_list``
     precedent exists, so this carries its own junk rule. A non-list value

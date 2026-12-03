@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Give local `recurring_question` automations run intelligence — continuity, a per-definition notepad, monitor-mode silent skip, and a dispatch retry ladder with an incident seam (ADR-238; parity gaps F2–F5).
+**Goal:** Give local `recurring_question` automations run intelligence — continuity, a per-definition notepad, monitor-mode silent skip, and a dispatch retry ladder with an incident seam (ADR-368; parity gaps F2–F5).
 
 **Architecture:** One new local-only KV table (`automation_run_state`) plus ladder columns on `automation_runs` (schema v8); a service module (`automation_run_state.py`) owning reserved keys and the order-stable retrieval digest; three behavior changes at the executor/handler seam (continuity block through a new `prior_context` answer-service parameter, a monitor gate between retrieval and generation, retry UPDATE+spawn bypassing `_dispatch`); one new per-tick due-retry scan in the loop.
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - **Anchors are approximate — locate by symbol** (`_CURRENT_SCHEMA_VERSION`, `_AUTOMATION_RUN_COLUMNS`, `_TRANSFER_STATE_TABLES`, `execute_recurring_question`, `_dispatch`, `_notify`, `record_task_failure`). Sibling sessions are concurrently editing this repo; `git show <branch-base>:<path>` is the truth for constants (notably `_CURRENT_SCHEMA_VERSION` — **verify it is 7 on the branch base before claiming 8**; if another session shipped v8, take the next free number everywhere).
-- Run state is **local execution state and never syncs** (ADR-238). Nothing here touches `_serialize_definition_fields`, `_TRANSFER_STATE_TABLES`, or any tldw_api schema.
+- Run state is **local execution state and never syncs** (ADR-368). Nothing here touches `_serialize_definition_fields`, `_TRANSFER_STATE_TABLES`, or any tldw_api schema.
 - The server-parity contract of `recurring_question_scope.py` is inviolable — that file is never edited; all changes sit at/above `automation_execution.py`.
 - DB access from async contexts goes through `asyncio.to_thread` (the loop's convention); every SQL statement parameterized.
 - `timed_out`, `advance_error`, `bookkeeping_error` never ladder. `next_run_at` is never rewritten by the ladder. TASK-18937 missed-fire semantics are untouched.
@@ -25,7 +25,7 @@
 **Files:** Create branch `feat/38576-automation-run-intelligence` in a fresh worktree from `origin/dev`. Copy from the main checkout (untracked there): the spec, this plan, `backlog/decisions/238-automation-run-intelligence-local-execution-state.md`, `backlog/decisions/237-console-compaction-automatic-default.md` (cross-referenced), and `backlog/tasks/task-3857{6,7,8,9} - *.md`.
 
 - [ ] **Step 1:** Create the worktree/branch; copy the eight files in.
-- [ ] **Step 2:** `git add <them> && git commit -m "docs(scheduling): ADR-238 + spec + plan for automation run intelligence (TASK-38576..38579)"`; read back `git log --oneline -1`.
+- [ ] **Step 2:** `git add <them> && git commit -m "docs(scheduling): ADR-368 + spec + plan for automation run intelligence (TASK-38576..38579)"`; read back `git log --oneline -1`.
 
 ## Task 1: Schema v8 + RunStateService + digest (TASK-38576)
 
@@ -71,9 +71,9 @@ def test_fresh_db_schema_floor_is_v8(tmp_path):
 - [ ] **Step 4: Implement `v7_to_v8.py`** (idempotent, structurally self-detecting — column-existence probes before each ALTER, `CREATE TABLE IF NOT EXISTS` for the new table):
 
 ```python
-"""Schema v7 → v8: automation run state + retry-ladder columns (ADR-238).
+"""Schema v7 → v8: automation run state + retry-ladder columns (ADR-368).
 
-Run state is local execution state and never syncs (ADR-238 decision 1).
+Run state is local execution state and never syncs (ADR-368 decision 1).
 """
 _CREATE_RUN_STATE = """
 CREATE TABLE IF NOT EXISTS automation_run_state (
@@ -176,7 +176,7 @@ def test_service_roundtrip_reserved_and_bound(tmp_path):
 - [ ] **Step 7: Run → fail** (module missing).
 - [ ] **Step 8: Implement `automation_run_state.py`** (sync service; JSON in/out through the DB CRUD; `set` wraps `json.dumps` in try/except → `logger.warning` and return; serialized-size check before write; `set_reserved` asserts the key ∈ RESERVED_KEYS; `digest_retrieval_results` per the interface — sorted `(source_id, chunk_id, modified or "", sha256(snippet))` tuples, hashing `repr` of the sorted list, reading `modified_at` out of `row.provenance` when it is a mapping carrying that key).
 - [ ] **Step 9: Run → PASS**; add the four CRUD methods + `list_due_automation_retries` to `scheduled_tasks_db.py` (parameterized SQL, `json.dumps/loads`, `updated_at` auto-stamp, `ORDER BY next_retry_at` for the due query).
-- [ ] **Step 10: Update TASK-38576** (In Progress → ACs/notes at end); **commit** `git add tldw_chatbook/Scheduling/db/migrations/v7_to_v8.py tldw_chatbook/Scheduling/db/scheduled_tasks_db.py tldw_chatbook/Scheduling/recovery.py tldw_chatbook/Scheduling/automation_run_state.py Tests/Scheduling/ "backlog/tasks/task-38576 - Scheduling-schema-v8-run-state.md" && git commit -m "feat(scheduling): schema v8 run-state storage + service + digest (TASK-38576, ADR-238)"`; read back the log line.
+- [ ] **Step 10: Update TASK-38576** (In Progress → ACs/notes at end); **commit** `git add tldw_chatbook/Scheduling/db/migrations/v7_to_v8.py tldw_chatbook/Scheduling/db/scheduled_tasks_db.py tldw_chatbook/Scheduling/recovery.py tldw_chatbook/Scheduling/automation_run_state.py Tests/Scheduling/ "backlog/tasks/task-38576 - Scheduling-schema-v8-run-state.md" && git commit -m "feat(scheduling): schema v8 run-state storage + service + digest (TASK-38576, ADR-368)"`; read back the log line.
 
 ## Task 2: Continuity injection (TASK-38577)
 
@@ -281,7 +281,7 @@ def _seed_results(db, definition_id: str, answers: list) -> None:
 
 ```python
 def build_continuity_block(db, definition_id: str) -> str | None:
-    """Bounded continuity block (ADR-238): last 3 results + scratch state."""
+    """Bounded continuity block (ADR-368): last 3 results + scratch state."""
     try:
         results = db.list_automation_results(definition_id=definition_id, limit=3)
         entries = []
@@ -304,7 +304,7 @@ def build_continuity_block(db, definition_id: str) -> str | None:
 
   At the generation call inside `execute_recurring_question`, pass `prior_context=await asyncio.to_thread(build_continuity_block, db, definition_id)` (orientation: how the executor reaches the `ScheduledTasksDB` and `definition_id` — the handler holds the db and the row carries `id`; thread the db through the executor call the way other services are reached from it, and keep the call's other arguments identical).
 - [ ] **Step 4: Run → PASS** (including the untouched system-prompt pin test). Targeted: `pytest Tests/Scheduling/test_automation_continuity.py <answer-service prompt tests> -x -q`.
-- [ ] **Step 5: Update TASK-38577; commit** `feat(scheduling): automation continuity via answer-service prior_context (TASK-38577, ADR-238)` — files: the two modules, both test files, the task file.
+- [ ] **Step 5: Update TASK-38577; commit** `feat(scheduling): automation continuity via answer-service prior_context (TASK-38577, ADR-368)` — files: the two modules, both test files, the task file.
 
 ## Task 3: Monitor-mode silent skip (TASK-38578)
 
@@ -462,7 +462,7 @@ async def test_monitor_disabled_and_fail_open(tmp_path, monkeypatch):
 ```
 
 - [ ] **Step 4: Run → PASS.** Targeted: `pytest Tests/Scheduling/test_automation_monitor_skip.py Tests/Scheduling/test_automation_handler.py -x -q` (orientation: the existing handler test module name may differ — locate by grepping for `automation_handler` under `Tests/Scheduling/`).
-- [ ] **Step 5: Update TASK-38578** (notes must state the accepted snippet-window blind spot per AC#5); **commit** `feat(scheduling): automation monitor-mode silent skip (TASK-38578, ADR-238)`.
+- [ ] **Step 5: Update TASK-38578** (notes must state the accepted snippet-window blind spot per AC#5); **commit** `feat(scheduling): automation monitor-mode silent skip (TASK-38578, ADR-368)`.
 
 ## Task 4: Retry ladder + incident seam (TASK-38579)
 
@@ -717,7 +717,7 @@ await asyncio.to_thread(
 ```
 
 - [ ] **Step 6: Run → PASS**; targeted sweep `pytest Tests/Scheduling/ -x -q` (module-scoped, not the full suite).
-- [ ] **Step 7: Update TASK-38579; commit** `feat(scheduling): automation retry ladder + incident seam (TASK-38579, ADR-238)`.
+- [ ] **Step 7: Update TASK-38579; commit** `feat(scheduling): automation retry ladder + incident seam (TASK-38579, ADR-368)`.
 
 ## Workbench rider (part of Task 1's commit or its own if the reviewer prefers)
 

@@ -1,6 +1,6 @@
 """Migration from schema version 7 to version 8.
 
-TASK-38576 / ADR-238: per-automation run intelligence is LOCAL execution
+TASK-38576 / ADR-368: per-automation run intelligence is LOCAL execution
 state and never syncs, which forces the storage shape -- a dedicated
 ``automation_run_state`` KV table (a JSON blob on ``automation_definitions``
 would ride the ADR-018 sync stream) plus the retry-ladder columns
@@ -91,7 +91,7 @@ def rollback(db: _MigrationCapableDB) -> None:
     re-creates, drifting the result from the pinned v7 recovery layout.
 
     Run-state rows are dropped with the table -- they are local execution
-    state (ADR-238), never synced, so nothing else holds a copy.
+    state (ADR-368), never synced, so nothing else holds a copy.
 
     Args:
         db: A DB exposing ``_get_connection()`` and ``transaction()``.

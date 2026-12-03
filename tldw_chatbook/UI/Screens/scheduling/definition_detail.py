@@ -17,7 +17,7 @@ Repeat/At/Timezone gated by schedule kind, and all of them gated on the
 Pause/Resume affordance -- see the `DefinitionDetail` class docstring
 below for the row-editing/lifecycle-toggle design. `Runs on`/History rows
 stay read-only. TASK-38576 adds a fourth group in the same read-only
-grammar -- Run state (ADR-238: watermark/monitor/ladder labels painted
+grammar -- Run state (ADR-368: watermark/monitor/ladder labels painted
 from pre-fetched local run state).
 
 Like `task_detail.py` and `results_tab.py`, this is a leaf module:
@@ -271,7 +271,7 @@ _PENDING_SYNC_HISTORY = "Not synced to the server yet"
 #: wording shape as `_load_automation_history`'s read-failure notice.
 _HISTORY_READ_FAILED = "Couldn't load — see the log"
 
-#: TASK-38576 run-state rows: run state is local-only (ADR-238), so a
+#: TASK-38576 run-state rows: run state is local-only (ADR-368), so a
 #: server-executed definition has none of it anywhere on this client.
 _SERVER_RUN_STATE = "None — runs execute on the server"
 _RUN_STATE_NEVER = "Never"
@@ -548,7 +548,7 @@ def _run_state_labels(
 ) -> tuple[str, str, str, str]:
     """(Last success, Monitor, Monitor digest, Retry ladder) values.
 
-    Read-only surfacing of the definition's LOCAL run state (ADR-238):
+    Read-only surfacing of the definition's LOCAL run state (ADR-368):
     the three reserved monitor/watermark keys plus the latest run's
     ladder columns. Honest placeholders everywhere state is absent --
     same defensive-read rule as every other formatter here.
@@ -953,7 +953,7 @@ class DefinitionDetail(Vertical):
                 id="scheduling-automation-detail-group-history",
             )
 
-            # TASK-38576 workbench rider (ADR-238): read-only run-state
+            # TASK-38576 workbench rider (ADR-368): read-only run-state
             # surfacing. Run state is LOCAL execution state, so a
             # server-owned definition has none of it here and its rows
             # say so rather than painting "Never"/"Off" off state that
@@ -968,7 +968,7 @@ class DefinitionDetail(Vertical):
                 value_id="scheduling-automation-detail-run-state-watermark",
                 tooltip=(
                     "watermark.last_success -- when this automation last "
-                    "completed a run. Local run state; never synced (ADR-238)."
+                    "completed a run. Local run state; never synced (ADR-368)."
                 ),
             )
             self._run_state_monitor_row = DetailValueRow(

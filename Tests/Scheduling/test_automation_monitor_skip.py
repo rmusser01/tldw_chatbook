@@ -1,4 +1,4 @@
-"""Monitor-mode silent skip for `recurring_question` runs (TASK-38578, ADR-238 B3).
+"""Monitor-mode silent skip for `recurring_question` runs (TASK-38578, ADR-368 B3).
 
 With `monitor.enabled` reserved run state set for a definition, the
 executor's monitor gate -- sitting between retrieval and the generation

@@ -166,7 +166,7 @@ class ScheduledTasksDB(BaseDB):
 
     _RUNS_RETAINED_PER_DEFINITION = 200
 
-    #: Serialized-value bound for ``automation_run_state`` writes (ADR-238):
+    #: Serialized-value bound for ``automation_run_state`` writes (ADR-368):
     #: run state is a bounded notepad, not a blob store. 8 KiB of JSON
     #: covers hermes-parity usage (cursors, digests, short notes) while
     #: keeping any single row far below the sync/backup byte budgets.
@@ -186,7 +186,7 @@ class ScheduledTasksDB(BaseDB):
         "updated_at",
         "started_at",
         "ended_at",
-        # v8 retry-ladder columns (TASK-38576, ADR-238): every run-row
+        # v8 retry-ladder columns (TASK-38576, ADR-368): every run-row
         # write gates through this set, so the ladder's UPDATE path
         # (`update_automation_run`) is admitted here, not per-call.
         "attempt_count",
@@ -2552,7 +2552,7 @@ class ScheduledTasksDB(BaseDB):
     def list_due_automation_retries(self, now: datetime) -> list[dict[str, Any]]:
         """Return queued, un-exhausted retry runs whose ``next_retry_at`` is due.
 
-        The dispatch loop's per-tick due-retry scan (ADR-238 B4): rows
+        The dispatch loop's per-tick due-retry scan (ADR-368 B4): rows
         with a ladder-pending retry (``next_retry_at`` set, still
         ``queued``, not exhausted) whose retry time has passed, oldest
         first. Only ladder writes ever set ``next_retry_at`` (through
@@ -2580,7 +2580,7 @@ class ScheduledTasksDB(BaseDB):
             )
 
     # ------------------------------------------------------------------
-    # Automation run state (schema v8, ADR-238: local-only, never syncs)
+    # Automation run state (schema v8, ADR-368: local-only, never syncs)
     # ------------------------------------------------------------------
 
     def get_automation_run_state(self, definition_id: str, key: str) -> Any:
@@ -2588,7 +2588,7 @@ class ScheduledTasksDB(BaseDB):
 
         A corrupt (non-JSON) stored value logs and reads as ``None`` --
         run state is an optimization, never a correctness dependency
-        (ADR-238), and a damaged row must not take a run down with it.
+        (ADR-368), and a damaged row must not take a run down with it.
         """
         with self.connection() as conn:
             row = conn.execute(
@@ -2628,7 +2628,7 @@ class ScheduledTasksDB(BaseDB):
             raise ValueError(
                 f"Run-state value for definition {definition_id!r} key {key!r} "
                 f"serializes to {len(serialized.encode('utf-8'))} bytes, over the "
-                f"{self._RUN_STATE_MAX_SERIALIZED_BYTES}-byte bound (ADR-238)"
+                f"{self._RUN_STATE_MAX_SERIALIZED_BYTES}-byte bound (ADR-368)"
             )
         now_iso = self._to_utc_iso(datetime.now(timezone.utc))
         with self.transaction() as conn:

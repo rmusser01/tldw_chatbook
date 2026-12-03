@@ -119,7 +119,7 @@ class AutomationRun(BaseModel):
     updated_at: datetime | None = None
     started_at: datetime | None = None
     ended_at: datetime | None = None
-    # v8 retry-ladder columns (TASK-38576, ADR-238): every run-row dict
+    # v8 retry-ladder columns (TASK-38576, ADR-368): every run-row dict
     # carries them (`SELECT *` reads), so the row model must too or
     # hydrating a row raises `extra_forbidden`. Ladder bookkeeping only;
     # occurrence timing (`next_run_at`) never moves.

@@ -1,10 +1,11 @@
-# ADR-238: Automation run intelligence is local execution state
+# ADR-368: Automation run intelligence is local execution state
 
 Status: Accepted 2026-11-02 (owner-approved design; amended the same day per
 final review — decision 4's retry-ladder eligibility now names both
 provider-transient failure shapes, and incident closure is any genuine
 success)
 Date: 2026-10-18
+Renumbered: 238 -> 368 (2026-12-03). Numbered 238 when drafted (2026-10-18, pre-merge); dev independently took 238 for offline-authenticated-canvas-build-inputs (Date 2026-10-17, older), so per the 2026-10-25 owner rule that ADR keeps 238 and this one renumbers to the next free number. All references updated in the same change.
 Extends: [ADR-018](018-local-server-hybrid-scheduled-tasks.md) (sync stream),
 [ADR-077](077-server-offloaded-scheduled-agent-tasks.md) (execution ownership)
 Spec: [2026-10-18-scheduling-run-intelligence-design.md](../../Docs/superpowers/specs/2026-10-18-scheduling-run-intelligence-design.md)

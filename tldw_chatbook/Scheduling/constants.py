@@ -25,7 +25,7 @@ MISSED_FIRE_GRACE_SECONDS = 60.0
 #: <=0 disables the bound.
 HANDLER_TIMEOUT_SECONDS = 300.0
 
-#: Default automation retry-ladder offsets, minutes (ADR-238 B4,
+#: Default automation retry-ladder offsets, minutes (ADR-368 B4,
 #: TASK-38579): an eligible ``execution_error`` failure re-runs at +5/+15/+30
 #: minutes. The sanitized ``[scheduling] automation_retry_offsets_minutes``
 #: config feeds this; an empty tuple disables the ladder.

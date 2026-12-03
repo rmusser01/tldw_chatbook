@@ -1604,7 +1604,7 @@ async def test_definition_detail_says_so_when_the_history_read_failed():
 
 @pytest.mark.asyncio
 async def test_run_state_group_paints_local_run_state():
-    """TASK-38576 (ADR-238) workbench rider: the read-only Run state
+    """TASK-38576 (ADR-368) workbench rider: the read-only Run state
     group paints the pre-fetched reserved keys plus the latest run's
     ladder columns -- plain labels, no editors, no affordances."""
     async with _BareDefinitionDetailApp().run_test() as pilot:
@@ -1658,7 +1658,7 @@ async def test_run_state_group_paints_local_run_state():
 async def test_run_state_group_honest_placeholders():
     """Same rows with NO state and NO runs: honest placeholders, never a
     fabricated reading -- and a server-executed definition says it has no
-    local run state at all (ADR-238: run state never syncs)."""
+    local run state at all (ADR-368: run state never syncs)."""
     async with _BareDefinitionDetailApp().run_test() as pilot:
         detail = pilot.app.query_one(DefinitionDetail)
         detail.query_one(

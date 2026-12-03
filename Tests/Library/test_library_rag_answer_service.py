@@ -379,7 +379,7 @@ async def test_an_empty_coverage_note_adds_no_coverage_claim():
     assert "Retrieval coverage" not in user
 
 
-# --- TASK-38577: prior-context continuity block (ADR-238 B2) ---------------
+# --- TASK-38577: prior-context continuity block (ADR-368 B2) ---------------
 #
 # The scheduler's continuity injection renders a definition's earlier
 # reported outputs as a labeled block BEFORE the evidence fence -- the app's

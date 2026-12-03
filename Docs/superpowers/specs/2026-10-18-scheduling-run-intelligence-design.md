@@ -5,7 +5,7 @@ Status: Approved in brainstorm (chat); revised per design review, pending re-rev
 Parity context: `qa/hermes-parity-2026-10-18/report.md` rows F2–F5 (hermes cron run
 memory/continuity, per-job notepad, monitor-mode skip, self-heal re-run ladder);
 baseline audit TASK-18936 (all execution-parity rows already closed)
-ADR required: yes — **ADR-238** (extends the ADR-018/077 line). Path:
+ADR required: yes — **ADR-368** (extends the ADR-018/077 line). Path:
 `backlog/decisions/238-automation-run-intelligence-local-execution-state.md`
 
 ## Problem
@@ -60,7 +60,7 @@ ADR-077 ownership model.
   confirming a JSON blob on definitions would ride sync. ADR-077 contemplates no
   local run-state KV.
 
-## Governing ruling (ADR-238): run intelligence is local execution state
+## Governing ruling (ADR-368): run intelligence is local execution state
 
 Per-definition run state (watermarks, monitor digests, prior-output context, ladder
 progress) lives in `ScheduledTasksDB` and **never syncs**. Server-scoped definitions
@@ -155,7 +155,7 @@ second retrieval:
 
 Fail-open rule: any error computing or comparing the digest (retrieval failure,
 corrupt stored state) logs and proceeds to a normal run. **Documented blind spot
-(ADR-238):** the digest sees retrieved snippet windows, not full source content —
+(ADR-368):** the digest sees retrieved snippet windows, not full source content —
 an edit outside every retrieved window leaves the digest unchanged and the run
 skips despite a real change. Monitor-mode is a best-effort cost optimization under
 the fail-open philosophy; the digest includes modification timestamps when

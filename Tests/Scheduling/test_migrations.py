@@ -50,7 +50,7 @@ def test_migration_v0_to_v1(tmp_path):
     # (schedules-handoff §4, dev); v5 = scheduled_task_runs ledger
     # (task-26026); v6 = task_incidents (task-26027);
     # v7 = automation_results server_id unique index (schedules-handoff PR-6 task 1);
-    # v8 = automation run state + retry-ladder columns (TASK-38576, ADR-238).
+    # v8 = automation run state + retry-ladder columns (TASK-38576, ADR-368).
     db = ScheduledTasksDB(tmp_path / "test.db")
     assert db.get_schema_version() == 8
 
@@ -482,7 +482,7 @@ class _FailingStampConnection:
         return getattr(self._conn, name)
 
 
-# -- v8: automation run state + retry-ladder columns (TASK-38576, ADR-238) --
+# -- v8: automation run state + retry-ladder columns (TASK-38576, ADR-368) --
 
 
 def test_fresh_db_schema_floor_is_v8(tmp_path):

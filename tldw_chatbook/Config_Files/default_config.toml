@@ -550,7 +550,7 @@ missed_fire_grace_seconds = 60
 # this per task (same semantics: <=0 disables for that task).
 handler_timeout_seconds = 300
 reminder_catchup_hours = 24
-# Automation retry ladder (TASK-38579, ADR-238): minutes after a failed
+# Automation retry ladder (TASK-38579, ADR-368): minutes after a failed
 # automation run to wait before the next attempt, indexed by attempt number.
 # Attempt counts beyond the list length reuse the last offset; a run that
 # exhausts the ladder stands down (terminal, surfaced in the workbench).

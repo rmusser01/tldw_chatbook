@@ -8,13 +8,13 @@ the pair of results into an `ExecutionOutcome` mirroring the server's
 `synthesized`/`evidence_only`/`none`). No new retrieval or generation
 machinery lives here.
 
-Continuity (TASK-38577, ADR-238): a run that reaches generation first
+Continuity (TASK-38577, ADR-368): a run that reaches generation first
 injects `build_continuity_block`'s bounded history of the definition's own
 earlier outputs (plus scratch run-state) as the answer service's
 `prior_context` -- read-only, best-effort, and `None` on a first run, so
 the request is byte-identical to a stateless one until history exists.
 
-Monitor mode (TASK-38578, ADR-238 B3): when the definition's reserved
+Monitor mode (TASK-38578, ADR-368 B3): when the definition's reserved
 `monitor.enabled` run state is set, the monitor gate sits between the
 retrieval and the generation call -- one retrieval, whose results are
 either skipped (unchanged digest: a `skip_reason="no_change"` outcome,
@@ -58,6 +58,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from ..config import coerce_int_setting, get_cli_setting
+from ..Utils.timestamps import utc_now_iso
 from .recurring_question_scope import library_source_types, normalize_recurring_question_scope
 from ..Library.library_rag_answer_service import (
     ANSWER_STATUS_READY,
@@ -95,7 +96,7 @@ _HIGH_CONFIDENCE_PRESET = "high_confidence_only"
 _VALID_GENERATION_MODES = {"disabled", "optional", "required"}
 _RETRIEVAL_DEGRADED_STATUSES = frozenset({"blocked", "failed"})
 
-#: `build_continuity_block` bounds (ADR-238 B2): the last K results for the
+#: `build_continuity_block` bounds (ADR-368 B2): the last K results for the
 #: definition, each entry truncated, the whole block capped -- continuity is
 #: a bounded nudge toward "what changed", never a second evidence corpus.
 _CONTINUITY_RESULT_COUNT = 3
@@ -118,7 +119,7 @@ class ExecutionOutcome:
     source_refs: list[dict]
     evidence_summary: dict  # {result_count, answer_present, retrieval_status, generation_status}
     failure_reason: dict | None
-    #: Monitor-gate skip signal (TASK-38578, ADR-238 B3) -- the ONLY value
+    #: Monitor-gate skip signal (TASK-38578, ADR-368 B3) -- the ONLY value
     #: today is ``"no_change"`` (evidence digest unchanged since the last
     #: fire). ``None`` on every classifier-built outcome; the handler maps
     #: a set value to ``status="skipped"`` / run ``outcome="no_change"``.
@@ -412,11 +413,11 @@ def _classify(
 
 
 def build_continuity_block(db: ScheduledTasksDB, definition_id: str) -> str | None:
-    """Bounded continuity block (ADR-238): last 3 results + scratch state.
+    """Bounded continuity block (ADR-368): last 3 results + scratch state.
 
     Read-only over rows that already exist -- the definition's newest
     ``automation_results`` (across owner scopes: a definition's history is
-    its history whichever side executed it, ADR-238's conscious read-only
+    its history whichever side executed it, ADR-368's conscious read-only
     exception to "never syncs") followed by its scratch run-state keys, each
     rendered as one ``- `` line. An ``evidence_only`` result carries no
     answer text, so it falls back to ``title + compact source_refs`` -- the
@@ -483,12 +484,12 @@ async def _prior_context_for(db: Any, definition_id: Any) -> str | None:
 
 
 def _utcnow_iso() -> str:
-    """UTC now as an ISO-8601 timestamp (the run-state stamp shape)."""
-    return datetime.now(timezone.utc).isoformat()
+    """UTC now in the canonical stored shape (ADR-173: ``...mmmZ``)."""
+    return utc_now_iso()
 
 
 def _monitor_skip_outcome(result_count: int, retrieval_status: str) -> ExecutionOutcome:
-    """The monitor gate's skip outcome (TASK-38578, ADR-238 B3).
+    """The monitor gate's skip outcome (TASK-38578, ADR-368 B3).
 
     ``outcome="none"`` -- not a finding, not a no-match, not degraded:
     the evidence is unchanged since the last fire. No answer and no
@@ -516,7 +517,7 @@ def _monitor_skip_outcome(result_count: int, retrieval_status: str) -> Execution
 
 
 async def _monitor_skip(db: Any, definition_id: Any, results: tuple) -> bool:
-    """Monitor gate (TASK-38578, ADR-238 B3): should this run skip?
+    """Monitor gate (TASK-38578, ADR-368 B3): should this run skip?
 
     Sits between the retrieval and the generation call, digesting the SAME
     retrieved results -- never a second retrieval. ``True`` means the
@@ -535,7 +536,7 @@ async def _monitor_skip(db: Any, definition_id: Any, results: tuple) -> bool:
     state) logs and returns ``False`` so the run proceeds normally. All
     DB access runs through ``asyncio.to_thread`` (the scheduler loop's
     convention); run state is keyed by definition id without owner
-    scoping (ADR-238 decision 1 -- local execution state). The DB arrives
+    scoping (ADR-368 decision 1 -- local execution state). The DB arrives
     as the executor's ``run_state_db`` (bound by the handler off
     ``scheduling_service.db``).
     """
@@ -573,7 +574,7 @@ async def execute_recurring_question(
     composition. The one narrow exception is the retrieval call: a seam
     that raises outright (an unhardened path, a seam change) is mapped to
     the seam's own `failed` status vocabulary right here, per the monitor
-    fail-open rule (ADR-238 B3) -- a retrieval failure must land as a
+    fail-open rule (ADR-368 B3) -- a retrieval failure must land as a
     normal degraded run, never as a monitor skip and never as an escape.
     Containment for anything else that still escapes (this function's own
     bug) is the caller's job: `AutomationDefinitionHandler._run`'s
@@ -670,7 +671,7 @@ async def execute_recurring_question(
         and results
         and generation_mode != "disabled"
     ):
-        # Monitor gate (TASK-38578, ADR-238 B3) -- FIRST in the generation
+        # Monitor gate (TASK-38578, ADR-368 B3) -- FIRST in the generation
         # branch, before the continuity build: a skip pays neither the
         # block's thread hop nor the generation call, and reuses exactly
         # the retrieval results above (single retrieval). Fail-open inside.
