@@ -2904,26 +2904,62 @@ ENTER_CHECK_FOLDER_AGAIN = "check again"
 ENTER_START_IMPORT = "start import"
 
 
-def _files_phrase(count: int) -> str:
+def _files_phrase(count: int, capped: bool = False) -> str:
+    if capped:
+        # Fix round 1 (M2): the scan stopped at its cap (``truncated``) and
+        # the submit imports the whole folder, so the count is a floor.
+        return f"{count}+ files"
     return f"{count} file" + ("" if count == 1 else "s")
 
 
-def enter_import_files_label(count: int) -> str:
-    """The folder Enter chip: ``"import 1 file"`` / ``"import N files"``."""
-    return f"import {_files_phrase(count)}"
+def enter_import_files_label(count: int, *, capped: bool = False) -> str:
+    """The folder Enter chip: ``"import 1 file"`` / ``"import N files"`` / ``"import N+ files"``."""
+    return f"import {_files_phrase(count, capped)}"
 
 
-def start_import_files_label(count: int) -> str:
-    """The folder Start label: ``"Import 1 file"`` / ``"Import N files"``."""
-    return f"Import {_files_phrase(count)}"
+def start_import_files_label(count: int, *, capped: bool = False) -> str:
+    """The folder Start label: ``"Import 1 file"`` / ``"Import N files"`` / ``"Import N+ files"``."""
+    return f"Import {_files_phrase(count, capped)}"
 
 
 def folder_import_count(
     forecast: IngestForecast | None, preflight: PreflightResult | None
 ) -> int:
-    """How many files a folder import brings in: the forecast's, else the scan's."""
-    return int(getattr(forecast, "will_import", 0) or 0) or int(
-        getattr(preflight, "total_files", 0) or 0
+    """How many files a folder import brings in: the forecast's, else the scan's.
+
+    Fix round 1 (I2): the forecast's ``will_import`` whenever there is a
+    forecast, even when it is 0 -- every file a predicted duplicate, or every
+    file needing missing tooling -- and the callers then keep the generic
+    "start import" copy, because the line beside Start already says what
+    starting does. ``total_files`` (which counts unsupported and 0-byte files
+    too) only without a forecast.
+    """
+    if forecast is not None:
+        return int(forecast.will_import)
+    return int(getattr(preflight, "total_files", 0) or 0)
+
+
+def folder_verdict_unchanged(
+    seen: PreflightResult | None, fresh: PreflightResult
+) -> bool:
+    """True when a re-check found the same folder whose count was on screen.
+
+    Fix round 1 (I1): a click on "Import N files" made with the caret in the
+    path field blurs it, the blur re-checks the same text, and the press
+    waits on that re-check. The press may import when the verdict the
+    re-check replaces -- ``seen``, the stored verdict for the SAME text --
+    was a folder with this same file set: the user pressed on that count. A
+    first press (nothing seen) or a folder that changed between the presses
+    only shows the new forecast (owner ruling 2026-12-03, folders two-step).
+    """
+    return (
+        seen is not None
+        and bool(getattr(seen, "source_is_folder", False))
+        and bool(getattr(fresh, "source_is_folder", False))
+        and seen.type_groups == fresh.type_groups
+        and seen.total_files == fresh.total_files
+        and tuple(seen.empty_files) == tuple(fresh.empty_files)
+        and seen.already_in_library == fresh.already_in_library
     )
 
 
@@ -2975,6 +3011,7 @@ def ingest_enter_hint(
     start_enabled: bool,
     source_is_folder: bool,
     import_count: int,
+    import_capped: bool = False,
 ) -> str | None:
     """Return the Enter chip's description, or ``None`` for no Enter chip.
 
@@ -2986,7 +3023,10 @@ def ingest_enter_hint(
             ``ingest_gate_shut_by_the_precheck``).
         start_enabled: The Start gate.
         source_is_folder: The verdict is for a folder.
-        import_count: ``folder_import_count`` for the verdict.
+        import_count: ``folder_import_count`` for the verdict; at 0 (nothing
+            new to import) a folder keeps "start import".
+        import_capped: The folder scan stopped at its cap, so the count is
+            a floor ("import N+ files").
 
     Returns:
         What this press does for the field's current text; ``None`` when it
@@ -3004,8 +3044,8 @@ def ingest_enter_hint(
         return ENTER_CHECK_FOLDER_AGAIN if source_is_folder else ENTER_CHECK_AGAIN_THEN_IMPORT
     if not start_enabled:
         return None
-    if source_is_folder:
-        return enter_import_files_label(import_count)
+    if source_is_folder and import_count > 0:
+        return enter_import_files_label(import_count, capped=import_capped)
     return ENTER_START_IMPORT
 
 
@@ -3400,9 +3440,14 @@ def build_library_ingest_state(
     )
     # TASK-34000.33 (folders two-step): Start names the folder's count once
     # the verdict for the field's text is in; a press before that only checks.
+    # Nothing new to import (fix round 1, I2) keeps "Start import".
+    folder_count = folder_import_count(forecast, active_preflight)
     start_label = (
-        start_import_files_label(folder_import_count(forecast, active_preflight))
+        start_import_files_label(
+            folder_count, capped=bool(getattr(active_preflight, "truncated", False))
+        )
         if start_enabled
+        and folder_count > 0
         and ingest_precheck_is_current(form)
         and getattr(active_preflight, "source_is_folder", False)
         else START_IMPORT_LABEL

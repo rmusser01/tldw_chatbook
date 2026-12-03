@@ -118,6 +118,7 @@ async def test_the_import_footer_flips_when_the_gate_opens_without_a_recompose(
     from tldw_chatbook.Library.library_ingest_state import PreflightResult
     from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
     from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_library_ingest_enter_chip import _enter_chip
     from Tests.UI.test_library_ingest_keyboard import _enter_ingest_mode
     from Tests.UI.test_library_shell import (
         LIBRARY_TEST_SIZE,
@@ -141,7 +142,7 @@ async def test_the_import_footer_flips_when_the_gate_opens_without_a_recompose(
         def footer_text() -> str:
             return screen.query_one(AppFooterStatus).shortcut_text
 
-        assert "enter " not in footer_text(), footer_text()
+        assert _enter_chip(screen) is None, footer_text()
 
         # The Start gate also wants a media DB seam, and this harness has
         # none; it is checked for presence only (library_screen.py:19406).
@@ -166,7 +167,7 @@ async def test_the_import_footer_flips_when_the_gate_opens_without_a_recompose(
         )
         await pilot.pause()
         assert screen._build_library_ingest_state().start_enabled is False
-        assert "enter " not in footer_text(), footer_text()
+        assert _enter_chip(screen) is None, footer_text()
 
         # Now the gate opens with `type_groups` unchanged, so nothing
         # recomposes and only the explicit resync can move the label.
@@ -177,7 +178,7 @@ async def test_the_import_footer_flips_when_the_gate_opens_without_a_recompose(
         await pilot.pause()
 
         assert screen._build_library_ingest_state().start_enabled is True
-        assert "enter start import" in footer_text(), footer_text()
+        assert _enter_chip(screen) == "start import", footer_text()
 
 
 @pytest.mark.asyncio
@@ -338,11 +339,28 @@ async def test_clearing_the_applied_filter_also_clears_the_box():
         screen = await _open_media_list(host, pilot)
         await _apply_media_filter(screen, pilot, _ONE_HIT_QUERY)
         screen.query_one("#library-media-scope-clear", Button).press()
+        browse = screen._library_media_browse_controller
+
+        def scope_line() -> str:
+            return str(screen.query_one("#library-media-scope-line", Static).content)
+
+        # TASK-34000.33 fix round 1 (I3): the press empties the box at once,
+        # before the browse request it starts has landed, so a box-only wait
+        # left the scope-line reads below it racing the canvas recompose
+        # (NoMatches, 1 in 5 whole-file runs under load on dev too). The end
+        # state is the wait itself; `_wait_for_condition` retries query misses.
         await _wait_for_condition(
             pilot,
-            lambda: not screen.query_one("#library-media-filter", Input).value,
-            message="The scope line's Clear left a draft in the filter box.",
+            lambda: (
+                not screen.query_one("#library-media-filter", Input).value
+                and not browse.loading
+                and not getattr(browse.applied_scope, "query", None)
+                and "filter" not in scope_line()
+                and not screen.query("#library-media-scope-clear")
+            ),
+            message=lambda: (
+                "The scope line's Clear left a filter behind: "
+                f"box={screen.query_one('#library-media-filter', Input).value!r} "
+                f"loading={browse.loading} scope={scope_line()!r}"
+            ),
         )
-        line = screen.query_one("#library-media-scope-line", Static)
-        assert "filter" not in str(line.content), str(line.content)
-        assert not screen.query("#library-media-scope-clear")
