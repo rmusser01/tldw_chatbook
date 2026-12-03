@@ -1724,6 +1724,12 @@ class LibraryNotesController:
         self,
     ) -> Literal["navigator", "editor", "context", ""]:
         """Return the currently visible Notes operation-status region."""
+        if self._file_notes_active():
+            # TASK-34000.30 (follow-up a): Folder files keeps the Database
+            # shell mounted and hidden with its view untouched (#3743), so no
+            # Notes status region is on screen -- a transfer finishing here
+            # must neither paint nor return focus into the hidden pane.
+            return ""
         if (
             self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
             and self._library_notes_view == "editor"

@@ -956,7 +956,10 @@ _BUDGETS: dict[str, int] = {
     # on the canvas in Trash mode (``_library_notes_trash_canvas``, M-1), and
     # the wait on a queued sync has its own cap, ``_TRASH_LANDING_RESYNC_
     # WAITS`` (M-2): 9258 -> 9316 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9316,
+    # 2026-12-03, TASK-34000.30 follow-up (a) (owner decision: expand limits,
+    # don't contort code): no Notes status region while Folder files owns the
+    # canvas: 9316 -> 9321 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9321,
     # See the dev-side-controller note above the character-repair row. Dev
     # landed this file at 195 lines; the +3 is this merge's own port -- the
     # `apply_navigation_context` gate read the flat `_library_prompts_

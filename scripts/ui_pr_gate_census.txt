@@ -4505,3 +4505,8 @@ Tests/UI/test_library_notes_wave_list.py
 # without the bootstrap_profile marker (RecoveryRequired
 # raw_source_selection_changed) because no lane ran the file.
 Tests/UI/test_library_notes_w3_layout.py
+# TASK-34000.30 follow-up (a) (2026-12-03): an export that finishes while
+# Folder files owns the canvas records no focus write into the hidden,
+# retained Database pane (the origin return used to focus Info's Export
+# Markdown there).
+Tests/UI/test_library_note_export_responsiveness.py::test_an_export_finishing_under_folder_files_never_focuses_the_hidden_database_pane

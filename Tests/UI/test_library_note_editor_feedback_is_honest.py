@@ -18,9 +18,10 @@ real ChaChaNotes database behind the real Notes scope service (``Index —
 start here`` links to ``Ideas inbox`` through ``note://``). Every boot's claim
 is a real key press, click or button press, and what the user then sees:
 painted text, the toasts, the focused control (with its footer chip), and the
-file on disk. Two tests run without a boot: the origin return's deferred retry
-on a controller-shaped fake, and the backlink lookup's worker connection on
-the real scope service.
+file on disk. Three tests run without a boot: the origin return's deferred
+retry and the active status region under Folder files (TASK-34000.30
+follow-up a), both on controller-shaped fakes, and the backlink lookup's
+worker connection on the real scope service.
 """
 
 from __future__ import annotations
@@ -624,3 +625,32 @@ async def test_the_backlink_lookup_retires_the_connection_its_worker_opened(
     assert len(worker_connections) == 1
     with pytest.raises(sqlite3.ProgrammingError):
         worker_connections[0].execute("SELECT 1")
+
+
+def test_no_notes_status_region_is_active_while_folder_files_owns_the_canvas() -> None:
+    """TASK-34000.30 follow-up (a): the hidden Database view is not "active".
+
+    Folder files keeps the Database shell mounted and hidden with its view
+    untouched (#3743), so a transfer that finishes there used to find its
+    region "editor" still current and return focus into the hidden pane.
+    RED on dev: the region reads "editor" with Folder files shown.
+    """
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_NOTES
+    from tldw_chatbook.UI.Library_Modules.library_notes_controller import (
+        LibraryNotesController,
+    )
+
+    fake = SimpleNamespace(
+        _library_selected_row_id=LIBRARY_ROW_BROWSE_NOTES,
+        _library_notes_view="editor",
+        _library_note_context=False,
+        _file_notes_active=lambda: True,
+    )
+    assert LibraryNotesController._library_notes_active_region(fake) == ""
+
+    fake._file_notes_active = lambda: False
+    assert LibraryNotesController._library_notes_active_region(fake) == "editor"
+    fake._library_notes_view = "list"
+    assert LibraryNotesController._library_notes_active_region(fake) == "navigator"
