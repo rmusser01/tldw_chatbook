@@ -4,8 +4,9 @@ Honest semantic/hybrid availability states for pipeline search (task-250).
 Covers the root fix in pipeline_functions_simple.search_semantic (lazy
 initialization through the shared RAG-service factory + WHY-diagnostics
 instead of a silent empty list), the retrieve-step params-splat cousin of the
-task-256 parallel-step bug, the hybrid FTS-only indication, and the chat
-sidebar honesty seams in chat_rag_events.get_rag_context_for_chat.
+task-256 parallel-step bug, and the hybrid FTS-only indication. The chat
+sidebar honesty seams went with chat_rag_events.get_rag_context_for_chat
+(TASK-41048).
 """
 
 import asyncio
@@ -14,7 +15,6 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
-from Tests.app_services_doubles import AliasServices
 from tldw_chatbook.RAG_Search import semantic_availability as sa
 from tldw_chatbook.RAG_Search import pipeline_builder_simple as pbs
 from tldw_chatbook.RAG_Search import pipeline_functions_simple as pfs
@@ -460,7 +460,7 @@ class TestSearchSemanticHonestStates:
 
     def test_search_raise_in_semantic_pipeline_degrades_not_crashes(self):
         """End-to-end: the pure semantic pipeline stays honest on a raise."""
-        from tldw_chatbook.Event_Handlers.Chat_Events.chat_rag_events import (
+        from tldw_chatbook.RAG_Search.pipeline_builder_simple import (
             perform_full_rag_pipeline,
         )
 
@@ -534,7 +534,7 @@ class TestRetrieveStepSplatRegression:
         )
 
     def test_perform_full_rag_pipeline_vector_results_live(self):
-        from tldw_chatbook.Event_Handlers.Chat_Events.chat_rag_events import (
+        from tldw_chatbook.RAG_Search.pipeline_builder_simple import (
             perform_full_rag_pipeline,
         )
 
@@ -632,7 +632,7 @@ class TestHybridFtsOnlyIndication:
     def test_hybrid_search_records_deps_missing_but_keeps_fts_results(
         self, monkeypatch
     ):
-        from tldw_chatbook.Event_Handlers.Chat_Events.chat_rag_events import (
+        from tldw_chatbook.RAG_Search.pipeline_builder_simple import (
             perform_hybrid_rag_search,
         )
 
@@ -656,192 +656,3 @@ class TestHybridFtsOnlyIndication:
         state = diagnostics[SEMANTIC_DIAGNOSTICS_KEY]
         assert state["status"] == SEMANTIC_STATUS_UNAVAILABLE
         assert state["reason"] == SEMANTIC_REASON_DEPS_MISSING
-
-
-class _MockWidget:
-    def __init__(self, value):
-        self.value = value
-
-
-class _ChatMockApp:
-    """Minimal query_one/notify surface for get_rag_context_for_chat."""
-
-    services = property(AliasServices)
-
-    def __init__(self, search_mode: str):
-        self._widgets = {
-            "#chat-rag-enable-checkbox": _MockWidget(True),
-            "#chat-rag-plain-enable-checkbox": _MockWidget(False),
-            "#chat-rag-search-mode": _MockWidget(search_mode),
-            "#chat-rag-search-media-checkbox": _MockWidget(True),
-            "#chat-rag-search-conversations-checkbox": _MockWidget(False),
-            "#chat-rag-search-notes-checkbox": _MockWidget(False),
-            "#chat-rag-keyword-filter": _MockWidget(""),
-            "#chat-rag-top-k": _MockWidget("5"),
-            "#chat-rag-max-context-length": _MockWidget("10000"),
-            "#chat-rag-rerank-enable-checkbox": _MockWidget(False),
-            "#chat-rag-reranker-model": _MockWidget("flashrank"),
-            "#chat-rag-chunk-size": _MockWidget("400"),
-            "#chat-rag-chunk-overlap": _MockWidget("100"),
-            "#chat-rag-chunk-type": _MockWidget("words"),
-            "#chat-rag-include-metadata-checkbox": _MockWidget(False),
-        }
-        self.notifications: List[tuple] = []
-
-    def query_one(self, selector):
-        return self._widgets[selector]
-
-    def notify(self, message, severity="information", **kwargs):
-        self.notifications.append((message, severity))
-
-
-class TestChatSidebarHonesty:
-    """get_rag_context_for_chat surfaces the semantic-leg state to the user."""
-
-    def test_semantic_mode_fallback_to_plain_is_notified(self, monkeypatch):
-        from tldw_chatbook.Event_Handlers.Chat_Events import chat_rag_events as cre
-
-        app = _ChatMockApp("semantic")
-
-        async def fake_resolver(app_arg, profile_name=None):
-            return None, SEMANTIC_REASON_DEPS_MISSING
-
-        plain_calls = []
-
-        async def fake_plain(app_arg, query, sources, **kwargs):
-            plain_calls.append(query)
-            return ([], "plain context")
-
-        monkeypatch.setattr(cre, "resolve_semantic_rag_service", fake_resolver)
-        monkeypatch.setattr(cre, "perform_plain_rag_search", fake_plain)
-
-        context = asyncio.run(cre.get_rag_context_for_chat(app, "hello"))
-
-        assert context is not None and "plain context" in context
-        assert plain_calls == ["hello"]
-        assert any(
-            "keyword" in message.lower() and "embeddings" in message.lower()
-            for message, _severity in app.notifications
-        ), app.notifications
-
-    def test_hybrid_mode_fts_only_is_notified(self, monkeypatch):
-        from tldw_chatbook.Event_Handlers.Chat_Events import chat_rag_events as cre
-
-        app = _ChatMockApp("hybrid")
-
-        async def fake_hybrid(app_arg, query, sources, diagnostics=None, **kwargs):
-            if diagnostics is not None:
-                diagnostics[SEMANTIC_DIAGNOSTICS_KEY] = {
-                    "status": SEMANTIC_STATUS_UNAVAILABLE,
-                    "reason": SEMANTIC_REASON_INIT_FAILED,
-                    "message": SEMANTIC_UNAVAILABLE_MESSAGES[
-                        SEMANTIC_REASON_INIT_FAILED
-                    ],
-                }
-            return ([{"id": "1"}], "fts context")
-
-        monkeypatch.setattr(cre, "perform_hybrid_rag_search", fake_hybrid)
-
-        context = asyncio.run(cre.get_rag_context_for_chat(app, "hello"))
-
-        assert context is not None and "fts context" in context
-        assert any(
-            "keyword-only" in message.lower()
-            for message, _severity in app.notifications
-        ), app.notifications
-
-    def test_custom_pipeline_fts_only_uses_keyword_only_wording(self, monkeypatch):
-        """Custom pipeline IDs must not dodge the keyword-only wording.
-
-        get_rag_context_for_chat passes the raw pipeline id as search_mode,
-        so the wording keys off the produced results, not the mode string
-        (PR #692 review): a hybrid-like custom pipeline whose FTS legs
-        returned results while semantic was unavailable reads keyword-only.
-        """
-        from tldw_chatbook.Event_Handlers.Chat_Events import chat_rag_events as cre
-
-        app = _ChatMockApp("my_custom_hybrid")
-
-        async def fake_custom(
-            app_arg, query, sources, pipeline_id, diagnostics=None, **kwargs
-        ):
-            assert pipeline_id == "my_custom_hybrid"
-            if diagnostics is not None:
-                diagnostics[SEMANTIC_DIAGNOSTICS_KEY] = {
-                    "status": SEMANTIC_STATUS_UNAVAILABLE,
-                    "reason": SEMANTIC_REASON_DEPS_MISSING,
-                    "message": SEMANTIC_UNAVAILABLE_MESSAGES[
-                        SEMANTIC_REASON_DEPS_MISSING
-                    ],
-                }
-            return ([{"id": "1"}], "fts context")
-
-        monkeypatch.setattr(cre, "perform_search_with_pipeline", fake_custom)
-
-        context = asyncio.run(cre.get_rag_context_for_chat(app, "hello"))
-
-        assert context is not None and "fts context" in context
-        assert any(
-            "keyword-only" in message.lower()
-            for message, _severity in app.notifications
-        ), app.notifications
-
-    def test_hybrid_mode_no_results_uses_no_context_wording(self, monkeypatch):
-        """Zero results + unavailable semantic: there is no context at all,
-        so the notice must not claim keyword-only context exists."""
-        from tldw_chatbook.Event_Handlers.Chat_Events import chat_rag_events as cre
-
-        app = _ChatMockApp("hybrid")
-
-        async def fake_hybrid(app_arg, query, sources, diagnostics=None, **kwargs):
-            if diagnostics is not None:
-                diagnostics[SEMANTIC_DIAGNOSTICS_KEY] = {
-                    "status": SEMANTIC_STATUS_UNAVAILABLE,
-                    "reason": SEMANTIC_REASON_INIT_FAILED,
-                    "message": SEMANTIC_UNAVAILABLE_MESSAGES[
-                        SEMANTIC_REASON_INIT_FAILED
-                    ],
-                }
-            return ([], "")
-
-        monkeypatch.setattr(cre, "perform_hybrid_rag_search", fake_hybrid)
-
-        context = asyncio.run(cre.get_rag_context_for_chat(app, "hello"))
-
-        assert context is None
-        assert any(
-            "returned no context" in message.lower()
-            for message, _severity in app.notifications
-        ), app.notifications
-        assert not any(
-            "keyword-only" in message.lower()
-            for message, _severity in app.notifications
-        ), app.notifications
-
-    def test_semantic_mode_empty_index_is_notified(self, monkeypatch):
-        from tldw_chatbook.Event_Handlers.Chat_Events import chat_rag_events as cre
-
-        app = _ChatMockApp("semantic")
-        service = StrictRagService()
-
-        async def fake_resolver(app_arg, profile_name=None):
-            return service, None
-
-        async def fake_full(app_arg, query, sources, diagnostics=None, **kwargs):
-            if diagnostics is not None:
-                diagnostics[SEMANTIC_DIAGNOSTICS_KEY] = {
-                    "status": SEMANTIC_STATUS_EMPTY_INDEX,
-                    "message": SEMANTIC_EMPTY_INDEX_MESSAGE,
-                }
-            return ([], "")
-
-        monkeypatch.setattr(cre, "resolve_semantic_rag_service", fake_resolver)
-        monkeypatch.setattr(cre, "perform_full_rag_pipeline", fake_full)
-
-        context = asyncio.run(cre.get_rag_context_for_chat(app, "hello"))
-
-        assert context is None
-        assert any(
-            "index has no content" in message.lower()
-            for message, _severity in app.notifications
-        ), app.notifications

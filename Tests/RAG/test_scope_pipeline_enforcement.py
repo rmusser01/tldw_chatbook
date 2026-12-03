@@ -11,11 +11,11 @@ legs must also inherit enforcement identically when driven through
 ``execute_pipeline`` (builtin/parallel pipeline shape), proving
 self-enforcement rather than caller-side leg-skipping (the task-250 lesson).
 
-Task-5 adds the caller-side entry point: ``Event_Handlers.Chat_Events.
-chat_rag_events.get_rag_context_for_chat`` resolves the effective scope
-before any pipeline runs, seeds it into scoped searches, and short-circuits
-entirely on an EMPTY scope (task-4's legs deliberately treat EMPTY the same
-as unscoped, so the caller must never let one reach a leg call).
+Task-5's caller-side entry point (the chat-sidebar
+``chat_rag_events.get_rag_context_for_chat``) was retired by TASK-41048
+with its tests. What stays from it: the app-wired scope resolution the
+Console uses (``resolve_effective_scope_for_chat``) and the prompt-boundary
+authority (``RAG_Search.scope_evidence``), tested here directly.
 
 Real in-memory-adjacent (tmp_path file-backed) DBs are used throughout,
 mirroring ``Tests/RAG_Search/test_pipeline_notes_search.py`` and
@@ -38,22 +38,14 @@ from tldw_chatbook.Chat.rag_scope import (
     SCOPE_REASON_EMPTY,
     SCOPE_STATUS_EMPTY,
     SCOPE_STATUS_EXCLUDED,
-    SessionScopeHolder,
     ScopeItem,
     SOURCE_TYPE_MEDIA,
     SOURCE_TYPE_NOTE,
     build_semantic_allowlists,
     media_id_params,
     note_id_params,
-    scope_empty_notice,
     write_conversation_scope,
 )
-from tldw_chatbook.Chat.citation_trace_builder import CitationTraceBuilder
-from tldw_chatbook.Chat.citation_trace_identity import (
-    CitationFingerprintCodec,
-    LocalCitationIdentityContext,
-)
-from tldw_chatbook.Chat.citation_trace_models import PolicyCapability
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
@@ -785,16 +777,15 @@ class TestCustomPipelineInheritance:
 
 
 class TestEmptyScopeFailsClosedAtEachLeg:
-    """The caller-side EMPTY short-circuit (``chat_rag_events.
-    get_rag_context_for_chat``) is expected to keep an EMPTY
-    ``EffectiveScope`` from ever reaching a leg in normal operation -- but
-    every leg only checked ``scope.state == "scoped"``, so an
+    """A caller is expected to keep an EMPTY ``EffectiveScope`` from ever
+    reaching a leg in normal operation (the retired chat-sidebar entry
+    point short-circuited it) -- but every leg only checked
+    ``scope.state == "scoped"``, so an
     ``EffectiveScope(state="empty")`` reaching a leg directly (a caller that
     forgot to short-circuit, or a hand-built pipeline) fell through to an
     UNRESTRICTED search: fail-OPEN. Each leg must instead fail CLOSED --
     return ``[]`` without ever touching its DB/service -- and record
-    ``SCOPE_REASON_EMPTY`` into diagnostics exactly like the caller-side
-    short-circuit does.
+    ``SCOPE_REASON_EMPTY`` into diagnostics.
     """
 
     _EMPTY = EffectiveScope(state="empty", allowlist={}, cause="deleted-items")
@@ -963,157 +954,7 @@ class TestEmptyScopeFailsClosedThroughPipeline:
         assert len(scope_entries) == 4  # media, notes, conversations, semantic
 
 
-# === Task-5: chat entry point (get_rag_context_for_chat) end to end ===
-
-
-class _MockWidget:
-    def __init__(self, value):
-        self.value = value
-
-
-class _ChatMockApp:
-    """Minimal query_one/notify surface for ``get_rag_context_for_chat``,
-    plus the real DB handles the scope-resolution wiring and pipeline legs
-    read directly off the app (mirrors ``Tests/RAG/test_semantic_honest_states
-    .py``'s ``_ChatMockApp`` fixture, extended with ``media_db``/
-    ``chachanotes_db`` since this task drives real seeded DBs end to end)."""
-
-    services = property(AliasServices)
-
-    def __init__(
-        self,
-        search_mode: str = "plain",
-        *,
-        media_db: Any = None,
-        chachanotes_db: Any = None,
-        rag_service: Any = None,
-        citation_trace_repository: Any = None,
-    ):
-        self._widgets = {
-            "#chat-rag-enable-checkbox": _MockWidget(True),
-            "#chat-rag-plain-enable-checkbox": _MockWidget(search_mode == "plain"),
-            "#chat-rag-search-mode": _MockWidget(search_mode),
-            "#chat-rag-search-media-checkbox": _MockWidget(True),
-            "#chat-rag-search-conversations-checkbox": _MockWidget(False),
-            "#chat-rag-search-notes-checkbox": _MockWidget(True),
-            "#chat-rag-keyword-filter": _MockWidget(""),
-            "#chat-rag-top-k": _MockWidget("10"),
-            "#chat-rag-max-context-length": _MockWidget("10000"),
-            "#chat-rag-rerank-enable-checkbox": _MockWidget(False),
-            "#chat-rag-reranker-model": _MockWidget("flashrank"),
-            "#chat-rag-chunk-size": _MockWidget("400"),
-            "#chat-rag-chunk-overlap": _MockWidget("100"),
-            "#chat-rag-chunk-type": _MockWidget("words"),
-            "#chat-rag-include-metadata-checkbox": _MockWidget(False),
-        }
-        self.media_db = media_db
-        self.chachanotes_db = chachanotes_db
-        if rag_service is not None:
-            self._rag_service = rag_service
-        if citation_trace_repository is not None:
-            self.citation_trace_repository = citation_trace_repository
-        self.notifications: List[tuple] = []
-
-    def query_one(self, selector):
-        return self._widgets[selector]
-
-    def notify(self, message, severity="information", **kwargs):
-        self.notifications.append((message, severity))
-
-
-class _BuilderRepository:
-    def __init__(self):
-        self.builders = []
-
-    def create_local_trace_builder(self, *, request_id, generation_id):
-        builder = CitationTraceBuilder.local(
-            request_id=request_id,
-            generation_id=generation_id,
-            identity_context=LocalCitationIdentityContext(
-                profile_id="scope-profile",
-                local_authority_id="scope-authority",
-                fingerprint_key_id="scope-key",
-            ),
-            fingerprint_codec=CitationFingerprintCodec(b"s" * 32),
-            policy_version="test-local-policy-v1",
-            policy_capabilities=(
-                PolicyCapability.VIEW_SNAPSHOT,
-                PolicyCapability.VIEW_SOURCE_IDENTITY,
-            ),
-        )
-        self.builders.append(builder)
-        return builder
-
-
-class TestChatEntryPointScopedE2E:
-    """Driving ``get_rag_context_for_chat`` with seeded DBs and a scoped,
-    persisted conversation returns context built ONLY from in-scope content
-    (design spec section 5's end-to-end requirement)."""
-
-    @pytest.mark.asyncio
-    async def test_scoped_send_context_contains_only_in_scope_content(
-        self, media_db, cha_db, monkeypatch
-    ):
-        media_ids = _seed_media(media_db, n=3)
-        note_ids = _seed_notes(cha_db, n=3)
-        conv_id = cha_db.add_conversation({"title": "Scoped conversation"})
-
-        scope = RagScope(
-            items=(
-                ScopeItem(SOURCE_TYPE_MEDIA, media_ids[1]),
-                ScopeItem(SOURCE_TYPE_NOTE, note_ids[2]),
-            ),
-            updated_at="2026-07-21T00:00:00+00:00",
-        )
-        write_conversation_scope(cha_db, conv_id, scope)
-
-        session = SimpleNamespace(persisted_conversation_id=conv_id)
-        monkeypatch.setattr(cre, "_active_console_session", lambda app: session)
-
-        app = _ChatMockApp(
-            search_mode="plain", media_db=media_db, chachanotes_db=cha_db
-        )
-
-        context = await cre.get_rag_context_for_chat(app, "zanzibarite")
-
-        assert context is not None
-        # In-scope content present.
-        assert "Doc 1" in context
-        assert "Note 2" in context
-        # Out-of-scope content absent (both other media and both other notes).
-        for excluded_title in ("Doc 0", "Doc 2", "Note 0", "Note 1"):
-            assert excluded_title not in context, context
-
-    @pytest.mark.asyncio
-    async def test_unpersisted_session_with_no_holder_is_unscoped(
-        self, media_db, cha_db, monkeypatch
-    ):
-        """A native-Console session that has not been persisted yet, and
-        carries no ``SessionScopeHolder``, resolves unscoped -- there is
-        nowhere yet for a scope-picker UI (not built in this task) to have
-        put one."""
-        # Media is seeded with n=1: search_media_db does not project the
-        # `content` column (a pre-existing, scope-unrelated choice), so the
-        # plain pipeline's deduplicate_results step -- keyed on content --
-        # collapses multiple same-score media results with >1 seeded rows
-        # regardless of scope. n=1 sidesteps that collision so this test
-        # stays about scope, not about that orthogonal pipeline quirk.
-        _seed_media(media_db, n=1)
-        _seed_notes(cha_db, n=2)
-
-        session = SimpleNamespace(persisted_conversation_id=None)
-        monkeypatch.setattr(cre, "_active_console_session", lambda app: session)
-
-        app = _ChatMockApp(
-            search_mode="plain", media_db=media_db, chachanotes_db=cha_db
-        )
-
-        context = await cre.get_rag_context_for_chat(app, "zanzibarite")
-
-        assert context is not None
-        assert "Doc 0" in context
-        for i in range(2):
-            assert f"Note {i}" in context
+# === App-wired scope resolution and prompt-boundary authority ===
 
 
 class TestWorkspaceScopeIntersectionE2E:
@@ -1163,17 +1004,14 @@ class TestWorkspaceScopeIntersectionE2E:
         app = _App(media_db=media_db, chachanotes_db=cha_db)
         app.workspace_registry_service = registry
 
-        # Resolution is checked directly against the allowlist (rather than
-        # through a full `get_rag_context_for_chat` pipeline run and
-        # scanning the generated context text): `search_media_db` doesn't
-        # project the `content` column, so `deduplicate_results` collapses
-        # multiple same-score media rows regardless of scope (a pre-
-        # existing, scope-unrelated pipeline quirk documented elsewhere in
-        # this file, e.g. `TestChatEntryPointScopedE2E.
-        # test_unpersisted_session_with_no_holder_is_unscoped`'s n=1
-        # workaround) -- `resolve_effective_scope_for_chat` IS the entry
-        # point `get_rag_context_for_chat` calls, so this is genuinely
-        # end-to-end for the scope-resolution layer task-13 changed.
+        # Resolution is checked directly against the allowlist rather than
+        # by scanning a pipeline run's context text: `search_media_db`
+        # doesn't project the `content` column, so `deduplicate_results`
+        # collapses multiple same-score media rows regardless of scope (a
+        # pre-existing, scope-unrelated pipeline quirk).
+        # `resolve_effective_scope_for_chat` is the resolution the Console
+        # retrieval path calls, so this is end to end for the
+        # scope-resolution layer task-13 changed.
         effective = await cre.resolve_effective_scope_for_chat(app)
 
         assert effective.state == "scoped"
@@ -1182,98 +1020,6 @@ class TestWorkspaceScopeIntersectionE2E:
             SOURCE_TYPE_MEDIA: frozenset({media_ids[1], media_ids[2]})
         }
         assert effective.cause is None
-
-    @pytest.mark.asyncio
-    async def test_workspace_only_scope_narrows_an_unscoped_conversation(
-        self, media_db, cha_db, tmp_path, monkeypatch
-    ):
-        """A conversation with no scope of its own, inside a scoped
-        workspace, still has retrieval bounded by the workspace alone
-        (single-level resolution -- spec section 2)."""
-        media_ids = _seed_media(media_db, n=2)
-        conv_id = cha_db.add_conversation({"title": "Unscoped conversation"})
-
-        registry = LocalWorkspaceRegistryService(
-            WorkspaceDB(tmp_path / "workspaces.sqlite", client_id="task13-test")
-        )
-        registry.create_workspace(workspace_id="ws-hunt", name="hunt X")
-        registry.set_workspace_scope(
-            "ws-hunt",
-            RagScope(
-                items=(ScopeItem(SOURCE_TYPE_MEDIA, media_ids[0]),), updated_at="t1"
-            ),
-        )
-
-        session = SimpleNamespace(
-            persisted_conversation_id=conv_id, workspace_id="ws-hunt"
-        )
-        monkeypatch.setattr(cre, "_active_console_session", lambda app: session)
-
-        app = _ChatMockApp(
-            search_mode="plain", media_db=media_db, chachanotes_db=cha_db
-        )
-        app.workspace_registry_service = registry
-
-        context = await cre.get_rag_context_for_chat(app, "zanzibarite")
-
-        assert context is not None
-        assert "Doc 0" in context
-        assert "Doc 1" not in context, context
-
-    @pytest.mark.asyncio
-    async def test_no_workspace_overlap_short_circuits_empty_with_honest_notify(
-        self, media_db, cha_db, tmp_path, monkeypatch
-    ):
-        media_ids = _seed_media(media_db, n=2)
-        conv_id = cha_db.add_conversation({"title": "Disjoint"})
-        write_conversation_scope(
-            cha_db,
-            conv_id,
-            RagScope(
-                items=(ScopeItem(SOURCE_TYPE_MEDIA, media_ids[0]),), updated_at="t1"
-            ),
-        )
-
-        registry = LocalWorkspaceRegistryService(
-            WorkspaceDB(tmp_path / "workspaces.sqlite", client_id="task13-test")
-        )
-        registry.create_workspace(workspace_id="ws-other", name="Other project")
-        registry.set_workspace_scope(
-            "ws-other",
-            RagScope(
-                items=(ScopeItem(SOURCE_TYPE_MEDIA, media_ids[1]),), updated_at="t2"
-            ),
-        )
-
-        session = SimpleNamespace(
-            persisted_conversation_id=conv_id, workspace_id="ws-other"
-        )
-        monkeypatch.setattr(cre, "_active_console_session", lambda app: session)
-
-        for fn_name in (
-            "perform_plain_rag_search",
-            "perform_full_rag_pipeline",
-            "perform_hybrid_rag_search",
-            "perform_search_with_pipeline",
-        ):
-
-            def _refuse(*args, __name=fn_name, **kwargs):
-                raise AssertionError(f"{__name} must not be called on EMPTY scope")
-
-            monkeypatch.setattr(cre, fn_name, _refuse)
-
-        app = _ChatMockApp(
-            search_mode="plain", media_db=media_db, chachanotes_db=cha_db
-        )
-        app.workspace_registry_service = registry
-
-        context = await cre.get_rag_context_for_chat(app, "zanzibarite")
-
-        assert context is None
-        assert (
-            scope_empty_notice("no-workspace-overlap"),
-            "warning",
-        ) in app.notifications
 
 
 class _RaisingWorkspaceRegistry:
@@ -1304,7 +1050,7 @@ class TestWorkspaceScopeReadFailureFailsClosed:
     ):
         """Old behavior: ws_scope forced to None + conv has no scope of its
         own -> fully UNSCOPED, searching everything. New behavior: EMPTY,
-        nothing searched, honest notice."""
+        so nothing is searched."""
         _seed_media(media_db, n=2)
         conv_id = cha_db.add_conversation({"title": "No scope, broken workspace"})
 
@@ -1313,30 +1059,13 @@ class TestWorkspaceScopeReadFailureFailsClosed:
         )
         monkeypatch.setattr(cre, "_active_console_session", lambda app: session)
 
-        for fn_name in (
-            "perform_plain_rag_search",
-            "perform_full_rag_pipeline",
-            "perform_hybrid_rag_search",
-            "perform_search_with_pipeline",
-        ):
-
-            def _refuse(*args, __name=fn_name, **kwargs):
-                raise AssertionError(f"{__name} must not be called on EMPTY scope")
-
-            monkeypatch.setattr(cre, fn_name, _refuse)
-
-        app = _ChatMockApp(
-            search_mode="plain", media_db=media_db, chachanotes_db=cha_db
-        )
+        app = _App(media_db=media_db, chachanotes_db=cha_db)
         app.workspace_registry_service = _RaisingWorkspaceRegistry()
 
-        context = await cre.get_rag_context_for_chat(app, "zanzibarite")
+        effective = await cre.resolve_effective_scope_for_chat(app)
 
-        assert context is None
-        assert (
-            scope_empty_notice("workspace-scope-unavailable"),
-            "warning",
-        ) in app.notifications
+        assert effective.state == "empty"
+        assert effective.cause == "workspace-scope-unavailable"
 
     @pytest.mark.asyncio
     async def test_conversation_scope_present_still_fails_closed_not_narrowed(
@@ -1361,30 +1090,13 @@ class TestWorkspaceScopeReadFailureFailsClosed:
         )
         monkeypatch.setattr(cre, "_active_console_session", lambda app: session)
 
-        for fn_name in (
-            "perform_plain_rag_search",
-            "perform_full_rag_pipeline",
-            "perform_hybrid_rag_search",
-            "perform_search_with_pipeline",
-        ):
-
-            def _refuse(*args, __name=fn_name, **kwargs):
-                raise AssertionError(f"{__name} must not be called on EMPTY scope")
-
-            monkeypatch.setattr(cre, fn_name, _refuse)
-
-        app = _ChatMockApp(
-            search_mode="plain", media_db=media_db, chachanotes_db=cha_db
-        )
+        app = _App(media_db=media_db, chachanotes_db=cha_db)
         app.workspace_registry_service = _RaisingWorkspaceRegistry()
 
-        context = await cre.get_rag_context_for_chat(app, "zanzibarite")
+        effective = await cre.resolve_effective_scope_for_chat(app)
 
-        assert context is None
-        assert (
-            scope_empty_notice("workspace-scope-unavailable"),
-            "warning",
-        ) in app.notifications
+        assert effective.state == "empty"
+        assert effective.cause == "workspace-scope-unavailable"
 
     @pytest.mark.asyncio
     async def test_resolve_scope_for_session_reports_distinct_cause(self, cha_db):
@@ -1748,13 +1460,15 @@ class TestScopeCacheWiring:
         )
 
 
-class TestChatEntryPointEmptyScopeShortCircuit:
-    """An EMPTY effective scope (all scoped ids since deleted) short-circuits
-    ``get_rag_context_for_chat`` before any pipeline/leg call, and records
-    the cause into diagnostics via the existing notification pathway."""
+class TestAllDanglingScopeResolvesEmpty:
+    """A scope whose every item has since been deleted resolves EMPTY with
+    cause ``"deleted-items"`` through the app-wired resolution the Console
+    uses. The retired chat-sidebar entry point short-circuited on this
+    state; every pipeline leg still fails closed on it
+    (``TestEmptyScopeFailsClosedAtEachLeg``)."""
 
     @pytest.mark.asyncio
-    async def test_empty_scope_short_circuits_with_zero_leg_calls(
+    async def test_all_dangling_media_scope_resolves_empty_deleted_items(
         self, media_db, cha_db, monkeypatch
     ):
         conv_id = cha_db.add_conversation({"title": "Deleted-item scope"})
@@ -1769,50 +1483,12 @@ class TestChatEntryPointEmptyScopeShortCircuit:
         session = SimpleNamespace(persisted_conversation_id=conv_id)
         monkeypatch.setattr(cre, "_active_console_session", lambda app: session)
 
-        for fn_name in (
-            "perform_plain_rag_search",
-            "perform_full_rag_pipeline",
-            "perform_hybrid_rag_search",
-            "perform_search_with_pipeline",
-        ):
+        app = _App(media_db=media_db, chachanotes_db=cha_db)
 
-            def _refuse(*args, __name=fn_name, **kwargs):
-                raise AssertionError(f"{__name} must not be called on EMPTY scope")
+        effective = await cre.resolve_effective_scope_for_chat(app)
 
-            monkeypatch.setattr(cre, fn_name, _refuse)
-
-        captured: Dict[str, Any] = {}
-        original_notify = cre._notify_semantic_leg_state
-
-        def _spy_notify(app_arg, diagnostics, results):
-            captured["diagnostics"] = dict(diagnostics)
-            captured["results"] = results
-            return original_notify(app_arg, diagnostics, results)
-
-        monkeypatch.setattr(cre, "_notify_semantic_leg_state", _spy_notify)
-
-        app = _ChatMockApp(
-            search_mode="plain", media_db=media_db, chachanotes_db=cha_db
-        )
-
-        context = await cre.get_rag_context_for_chat(app, "zanzibarite")
-
-        assert context is None
-        assert captured["results"] is None
-        # The caller-side short-circuit (chat_rag_events._record_scope_empty)
-        # records a single entry, same appended-list shape as every pipeline
-        # leg's own writer (task-9 review finding 2).
-        assert captured["diagnostics"][SCOPE_DIAGNOSTICS_KEY] == [
-            {
-                "status": SCOPE_STATUS_EMPTY,
-                "reason": SCOPE_REASON_EMPTY,
-                "cause": "deleted-items",
-            }
-        ]
-        assert (
-            scope_empty_notice("deleted-items"),
-            "warning",
-        ) in app.notifications
+        assert effective.state == "empty"
+        assert effective.cause == "deleted-items"
 
 
 class TestExistingIdsSyncDanglingDrop:
@@ -1821,8 +1497,8 @@ class TestExistingIdsSyncDanglingDrop:
     already-deleted (dangling) note id keeps the media id and drops the
     note id, landing on ``state == "scoped"`` -- not ``"empty"``.
 
-    ``TestChatEntryPointEmptyScopeShortCircuit
-    .test_empty_scope_short_circuits_with_zero_leg_calls`` only exercises
+    ``TestAllDanglingScopeResolvesEmpty
+    .test_all_dangling_media_scope_resolves_empty_deleted_items`` only exercises
     the media-table branch of ``_existing_ids_sync`` (a single dangling
     media id, landing EMPTY); this covers the notes-table branch with a
     dangling note id, mirroring that test's fixture shape.
@@ -2040,56 +1716,31 @@ class TestResolveEffectiveScopeMemoryDbGuard:
             memory_media.close_connection()
 
 
-class TestChatEntryPointUnscopedZeroDrift:
-    """No active native-Console session (today's real default) must resolve
-    unscoped and thread ``scope=None`` through to the pipeline exactly like
-    before scope resolution existed -- zero drift through the full entry
-    path."""
+async def _authorize_for_prompt(app, normalized_results):
+    """Authorize ``normalized_results`` against the active Console session.
 
-    @pytest.mark.asyncio
-    async def test_no_active_session_searches_everything(
-        self, media_db, cha_db, monkeypatch
-    ):
-        monkeypatch.setattr(cre, "_active_console_session", lambda app: None)
-        # n=1 media: see the comment in
-        # TestChatEntryPointScopedE2E.test_unpersisted_session_with_no_holder_is_unscoped
-        # for why >1 same-score media rows collide in deduplicate_results
-        # regardless of scope (content is never projected by search_media_db).
-        _seed_media(media_db, n=1)
-        _seed_notes(cha_db, n=3)
+    The body of the retired ``chat_rag_events`` wrapper (TASK-41048): the
+    live authority is ``scope_evidence``'s, given the app's services.
+    """
+    services = app.services
+    return await se.authorize_local_results_for_prompt(
+        services.storage,
+        services.workspace,
+        normalized_results,
+        active_session=lambda: cre._active_console_session(app),
+    )
 
-        app = _ChatMockApp(
-            search_mode="plain", media_db=media_db, chachanotes_db=cha_db
-        )
 
-        context = await cre.get_rag_context_for_chat(app, "zanzibarite")
-
-        assert context is not None
-        assert "Doc 0" in context
-        for i in range(3):
-            assert f"Note {i}" in context
-
-    @pytest.mark.asyncio
-    async def test_unscoped_pipeline_call_receives_scope_none(self, monkeypatch):
-        """Direct proof of the call shape: no active session -> the pipeline
-        dispatch receives ``scope=None``, matching the pre-task call shape."""
-        monkeypatch.setattr(cre, "_active_console_session", lambda app: None)
-
-        captured: Dict[str, Any] = {}
-
-        async def _spy_plain(app_arg, query, sources, **kwargs):
-            captured.update(kwargs)
-            return [], "some context"
-
-        monkeypatch.setattr(cre, "perform_plain_rag_search", _spy_plain)
-
-        app = _ChatMockApp(search_mode="plain")
-
-        context = await cre.get_rag_context_for_chat(app, "hello")
-
-        assert context == "some context"
-        assert "scope" in captured
-        assert captured["scope"] is None
+async def _assemble_for_prompt(app, results, *, max_length=90):
+    """Normalize, authorize and format ``results`` (see above)."""
+    services = app.services
+    return await se.assemble_local_evidence_for_prompt(
+        services.storage,
+        services.workspace,
+        results,
+        active_session=lambda: cre._active_console_session(app),
+        max_length=max_length,
+    )
 
 
 class TestFreshPromptBoundaryAuthority:
@@ -2130,7 +1781,7 @@ class TestFreshPromptBoundaryAuthority:
             conv_id, expected_version=conversation["version"]
         )
 
-        authorized = await cre.authorize_local_results_for_prompt(
+        authorized = await _authorize_for_prompt(
             _App(media_db=media_db, chachanotes_db=cha_db), candidates
         )
 
@@ -2159,7 +1810,7 @@ class TestFreshPromptBoundaryAuthority:
             self._normalized("media", media_ids[1], "Allowed", rank=3),
         )
 
-        authorized = await cre.authorize_local_results_for_prompt(
+        authorized = await _authorize_for_prompt(
             _App(media_db=media_db, chachanotes_db=cha_db), candidates
         )
 
@@ -2206,7 +1857,7 @@ class TestFreshPromptBoundaryAuthority:
             self._normalized("media", media_ids[1], "Current", rank=2),
         )
 
-        authorized = await cre.authorize_local_results_for_prompt(app, candidates)
+        authorized = await _authorize_for_prompt(app, candidates)
 
         assert [(item.source_id, item.candidate_rank) for item in authorized] == [
             (media_ids[1], 2)
@@ -2249,7 +1900,7 @@ class TestFreshPromptBoundaryAuthority:
         candidate = self._normalized("media", media_id, "Media", rank=1)
 
         effective = await cre.resolve_effective_scope_for_chat(app, use_cache=False)
-        authorized = await cre.authorize_local_results_for_prompt(app, (candidate,))
+        authorized = await _authorize_for_prompt(app, (candidate,))
 
         assert effective.state == "empty"
         assert effective.cause == "workspace-scope-unavailable"
@@ -2274,7 +1925,7 @@ class TestFreshPromptBoundaryAuthority:
         candidate = self._normalized("media", media_id, "Media", rank=1)
 
         effective = await cre.resolve_effective_scope_for_chat(app, use_cache=False)
-        authorized = await cre.authorize_local_results_for_prompt(app, (candidate,))
+        authorized = await _authorize_for_prompt(app, (candidate,))
 
         assert effective.state == "unscoped"
         assert authorized == (candidate,)
@@ -2310,7 +1961,7 @@ class TestFreshPromptBoundaryAuthority:
         candidate = self._normalized("media", media_id, "Media", rank=1)
 
         effective = await cre.resolve_effective_scope_for_chat(app, use_cache=False)
-        authorized = await cre.authorize_local_results_for_prompt(app, (candidate,))
+        authorized = await _authorize_for_prompt(app, (candidate,))
 
         assert effective.state == "empty"
         assert authorized == ()
@@ -2333,7 +1984,7 @@ class TestFreshPromptBoundaryAuthority:
         candidate = self._normalized("media", media_id, "Media", rank=1)
 
         effective = await cre.resolve_effective_scope_for_chat(app, use_cache=False)
-        authorized = await cre.authorize_local_results_for_prompt(app, (candidate,))
+        authorized = await _authorize_for_prompt(app, (candidate,))
 
         assert effective.state == "empty"
         assert effective.cause == "workspace-scope-unavailable"
@@ -2380,7 +2031,7 @@ class TestFreshPromptBoundaryAuthority:
         )
         try:
             effective = await cre.resolve_effective_scope_for_chat(app, use_cache=False)
-            authorized = await cre.authorize_local_results_for_prompt(app, (candidate,))
+            authorized = await _authorize_for_prompt(app, (candidate,))
         finally:
             loguru_logger.remove(sink_id)
 
@@ -2434,7 +2085,7 @@ class TestFreshPromptBoundaryAuthority:
         )
         try:
             effective = await cre.resolve_effective_scope_for_chat(app, use_cache=False)
-            authorized = await cre.authorize_local_results_for_prompt(app, (candidate,))
+            authorized = await _authorize_for_prompt(app, (candidate,))
         finally:
             loguru_logger.remove(sink_id)
 
@@ -2465,7 +2116,7 @@ class TestFreshPromptBoundaryAuthority:
             format="{message}",
         )
         try:
-            authorized = await cre.authorize_local_results_for_prompt(
+            authorized = await _authorize_for_prompt(
                 _App(media_db=_SensitiveFailureMediaDB()), (candidate,)
             )
         finally:
@@ -2485,22 +2136,20 @@ class TestFreshPromptBoundaryAuthority:
         app = _App(media_db=_RefusingMediaDB())
         monkeypatch.setattr(cre, "_active_console_session", lambda _app: None)
 
-        assert await cre.authorize_local_results_for_prompt(app, (candidate,)) == ()
+        assert await _authorize_for_prompt(app, (candidate,)) == ()
 
         # A readable source authorizes its candidate, so only the failed scope
         # authority below can reject it.
         media_id = _seed_media(media_db, n=1)[0]
         readable = _App(media_db=media_db)
         present = self._normalized("media", media_id, "Media", rank=1)
-        assert await cre.authorize_local_results_for_prompt(readable, (present,)) == (
-            present,
-        )
+        assert await _authorize_for_prompt(readable, (present,)) == (present,)
 
         async def _raise_authority(*_args, **_kwargs):
             raise RuntimeError("authority unavailable")
 
         monkeypatch.setattr(se, "resolve_scope_for_session", _raise_authority)
-        assert await cre.authorize_local_results_for_prompt(readable, (present,)) == ()
+        assert await _authorize_for_prompt(readable, (present,)) == ()
 
     @pytest.mark.asyncio
     async def test_missing_or_failed_active_scope_authority_rejects_all(
@@ -2511,12 +2160,7 @@ class TestFreshPromptBoundaryAuthority:
 
         session = SimpleNamespace(persisted_conversation_id="active-conv")
         monkeypatch.setattr(cre, "_active_console_session", lambda _app: session)
-        assert (
-            await cre.authorize_local_results_for_prompt(
-                _App(media_db=media_db), (candidate,)
-            )
-            == ()
-        )
+        assert await _authorize_for_prompt(_App(media_db=media_db), (candidate,)) == ()
 
         class _BrokenScopeDB:
             is_memory_db = True
@@ -2525,7 +2169,7 @@ class TestFreshPromptBoundaryAuthority:
                 raise RuntimeError("scope read failed")
 
         assert (
-            await cre.authorize_local_results_for_prompt(
+            await _authorize_for_prompt(
                 _App(media_db=media_db, chachanotes_db=_BrokenScopeDB()),
                 (candidate,),
             )
@@ -2534,12 +2178,7 @@ class TestFreshPromptBoundaryAuthority:
 
         session.persisted_conversation_id = None
         session.workspace_id = "linked-workspace"
-        assert (
-            await cre.authorize_local_results_for_prompt(
-                _App(media_db=media_db), (candidate,)
-            )
-            == ()
-        )
+        assert await _authorize_for_prompt(_App(media_db=media_db), (candidate,)) == ()
 
     @pytest.mark.asyncio
     async def test_current_existence_reads_are_batched_by_backing_store(
@@ -2579,7 +2218,7 @@ class TestFreshPromptBoundaryAuthority:
             _recording_sensitive_fetchall,
         )
 
-        authorized = await cre.authorize_local_results_for_prompt(
+        authorized = await _authorize_for_prompt(
             _App(media_db=media_db, chachanotes_db=cha_db), candidates
         )
 
@@ -2621,7 +2260,7 @@ class TestFreshPromptBoundaryAuthority:
             self._normalized("conversation", "c1", "Conversation", rank=3),
         )
 
-        authorized = await cre.authorize_local_results_for_prompt(
+        authorized = await _authorize_for_prompt(
             _App(media_db=_MemoryMediaDB(), chachanotes_db=_FileChachaDB()),
             candidates,
         )
@@ -2676,7 +2315,7 @@ class TestFreshPromptBoundaryAuthority:
             },
         ]
 
-        captured = await cre.assemble_local_evidence_for_prompt(
+        captured = await _assemble_for_prompt(
             _App(media_db=media_db, chachanotes_db=cha_db),
             raw_results,
             max_length=200,
@@ -2689,287 +2328,6 @@ class TestFreshPromptBoundaryAuthority:
         assert "Unauthorized" not in captured.entries[0].snapshot_text
 
 
-class TestCapturePromptBoundaryFreshAuthority:
-    """Capture rechecks the original request identity after retrieval."""
-
-    @pytest.mark.asyncio
-    async def test_fresh_scoped_existence_failure_discards_context_and_builder(
-        self, media_db, cha_db, monkeypatch
-    ):
-        failure_sentinel = "PRIVATE-SCOPE-EXISTENCE-FAILURE-SENTINEL"
-        media_id = _seed_media(media_db, n=1)[0]
-        conversation_id = cha_db.add_conversation({"title": "Scoped"})
-        write_conversation_scope(
-            cha_db,
-            conversation_id,
-            RagScope(
-                items=(ScopeItem(SOURCE_TYPE_MEDIA, media_id),),
-                updated_at="t1",
-            ),
-        )
-        session = SimpleNamespace(
-            id="request-session",
-            persisted_conversation_id=conversation_id,
-            workspace_id=None,
-        )
-        repository = _BuilderRepository()
-        app = _ChatMockApp(
-            search_mode="plain",
-            media_db=media_db,
-            chachanotes_db=cha_db,
-            citation_trace_repository=repository,
-        )
-        monkeypatch.setattr(cre, "_active_console_session", lambda _app: session)
-
-        async def _return_candidate(*_args, **_kwargs):
-            return [
-                {
-                    "source": "media",
-                    "id": media_id,
-                    "title": "Fresh authority",
-                    "content": "must not reach the prompt",
-                    "score": 1.0,
-                    "metadata": {},
-                }
-            ], "legacy context must not survive canonical capture"
-
-        monkeypatch.setattr(cre, "perform_plain_rag_search", _return_candidate)
-        real_sensitive_fetchall = se._sensitive_fetchall
-        scope_existence_reads = 0
-
-        def _fail_fresh_scope_existence(db, query, params):
-            nonlocal scope_existence_reads
-            if db is media_db and query.startswith("SELECT id FROM Media"):
-                scope_existence_reads += 1
-                if scope_existence_reads == 2:
-                    raise RuntimeError(failure_sentinel)
-            return real_sensitive_fetchall(db, query, params)
-
-        monkeypatch.setattr(se, "_sensitive_fetchall", _fail_fresh_scope_existence)
-        captured_logs = []
-        sink_id = loguru_logger.add(
-            captured_logs.append,
-            level="DEBUG",
-            format="{message}",
-        )
-        try:
-            captured = await cre.get_rag_context_capture_for_chat(app, "query")
-        finally:
-            loguru_logger.remove(sink_id)
-
-        assert scope_existence_reads == 2
-        assert captured == se.LocalRagContextResult(None, None)
-        assert repository.builders[0].evidence_runs == ()
-        rendered_logs = "".join(str(message) for message in captured_logs)
-        assert failure_sentinel not in rendered_logs
-        assert "reason=scope_existing_ids_read_failure" in rendered_logs
-        assert "reason=prompt_authority_failure" in rendered_logs
-
-    @pytest.mark.asyncio
-    async def test_backing_row_deleted_during_retrieval_is_not_submitted(
-        self, media_db, cha_db, monkeypatch
-    ):
-        media_id = _seed_media(media_db, n=1)[0]
-        repository = _BuilderRepository()
-        app = _ChatMockApp(
-            search_mode="plain",
-            media_db=media_db,
-            chachanotes_db=cha_db,
-            citation_trace_repository=repository,
-        )
-        monkeypatch.setattr(cre, "_active_console_session", lambda _app: None)
-
-        async def _delete_then_return(*_args, **_kwargs):
-            media_db.soft_delete_media(int(media_id))
-            return [
-                {
-                    "source": "media",
-                    "id": media_id,
-                    "title": "Deleted",
-                    "content": "must not reach the prompt",
-                    "score": 1.0,
-                    "metadata": {},
-                }
-            ], "legacy context must not survive canonical capture"
-
-        monkeypatch.setattr(cre, "perform_plain_rag_search", _delete_then_return)
-
-        captured = await cre.get_rag_context_capture_for_chat(app, "query")
-
-        assert captured.context is None
-        assert captured.citation_builder is repository.builders[0]
-        assert len(captured.citation_builder.evidence_runs) == 1
-        assert captured.citation_builder.evidence_run_payloads[0].candidates == ()
-        assert captured.citation_builder.prompt_evidence_sets == ()
-
-    @pytest.mark.asyncio
-    async def test_original_session_fresh_scope_beats_stale_cache_and_later_session(
-        self, media_db, cha_db, tmp_path, monkeypatch
-    ):
-        media_ids = _seed_media(media_db, n=2)
-        registry = LocalWorkspaceRegistryService(
-            WorkspaceDB(tmp_path / "workspaces.sqlite", client_id="task4-original")
-        )
-        registry.create_workspace(workspace_id="ws-original", name="Original")
-        registry.create_workspace(workspace_id="ws-later", name="Later")
-        registry.set_workspace_scope(
-            "ws-original",
-            RagScope(
-                items=(ScopeItem(SOURCE_TYPE_MEDIA, media_ids[0]),),
-                updated_at="unchanged-stamp",
-            ),
-        )
-        registry.set_workspace_scope(
-            "ws-later",
-            RagScope(
-                items=(ScopeItem(SOURCE_TYPE_MEDIA, media_ids[0]),),
-                updated_at="later-stamp",
-            ),
-        )
-        original_session = SimpleNamespace(
-            id="session-original",
-            persisted_conversation_id=None,
-            workspace_id="ws-original",
-        )
-        later_session = SimpleNamespace(
-            id="session-later",
-            persisted_conversation_id=None,
-            workspace_id="ws-later",
-        )
-        active = {"session": original_session}
-        monkeypatch.setattr(
-            cre,
-            "_active_console_session",
-            lambda _app: active["session"],
-        )
-        repository = _BuilderRepository()
-        app = _ChatMockApp(
-            search_mode="plain",
-            media_db=media_db,
-            chachanotes_db=cha_db,
-            citation_trace_repository=repository,
-        )
-        app.workspace_registry_service = registry
-        cached = await cre.resolve_effective_scope_for_chat(app)
-        assert cached.allowlist == {SOURCE_TYPE_MEDIA: frozenset({media_ids[0]})}
-
-        async def _narrow_original_then_switch_session(*_args, scope=None, **_kwargs):
-            assert scope is not None
-            assert scope.allowlist == {SOURCE_TYPE_MEDIA: frozenset({media_ids[0]})}
-            registry.set_workspace_scope(
-                "ws-original",
-                RagScope(
-                    items=(ScopeItem(SOURCE_TYPE_MEDIA, media_ids[1]),),
-                    updated_at="unchanged-stamp",
-                ),
-            )
-            active["session"] = later_session
-            return [
-                {
-                    "source": "media",
-                    "id": source_id,
-                    "title": title,
-                    "content": f"{title} body",
-                    "score": 1.0,
-                    "metadata": {},
-                }
-                for source_id, title in zip(media_ids, ("Stale", "Current"))
-            ], "legacy context"
-
-        monkeypatch.setattr(
-            cre,
-            "perform_plain_rag_search",
-            _narrow_original_then_switch_session,
-        )
-
-        captured = await cre.get_rag_context_capture_for_chat(app, "query")
-
-        assert captured.context == "[S1] MEDIA — Current\nCurrent body"
-        assert captured.citation_builder is repository.builders[0]
-        candidates = captured.citation_builder.evidence_run_payloads[0].candidates
-        assert [candidate.rank for candidate in candidates] == [2]
-
-    @pytest.mark.asyncio
-    async def test_original_unpersisted_holder_uses_current_scope_after_retrieval(
-        self, media_db, cha_db, monkeypatch
-    ):
-        media_ids = _seed_media(media_db, n=2)
-        original_holder = SessionScopeHolder()
-        original_holder.set(
-            RagScope(
-                items=(ScopeItem(SOURCE_TYPE_MEDIA, media_ids[0]),),
-                updated_at="before-retrieval",
-            )
-        )
-        original_session = SimpleNamespace(
-            id="session-original",
-            persisted_conversation_id=None,
-            workspace_id=None,
-            rag_scope_holder=original_holder,
-        )
-        later_holder = SessionScopeHolder()
-        later_holder.set(
-            RagScope(
-                items=(ScopeItem(SOURCE_TYPE_MEDIA, media_ids[0]),),
-                updated_at="later-session",
-            )
-        )
-        later_session = SimpleNamespace(
-            id="session-later",
-            persisted_conversation_id=None,
-            workspace_id=None,
-            rag_scope_holder=later_holder,
-        )
-        active = {"session": original_session}
-        monkeypatch.setattr(
-            cre,
-            "_active_console_session",
-            lambda _app: active["session"],
-        )
-        repository = _BuilderRepository()
-        app = _ChatMockApp(
-            search_mode="plain",
-            media_db=media_db,
-            chachanotes_db=cha_db,
-            citation_trace_repository=repository,
-        )
-
-        async def _narrow_original_then_switch_session(*_args, scope=None, **_kwargs):
-            assert scope is not None
-            assert scope.allowlist == {SOURCE_TYPE_MEDIA: frozenset({media_ids[0]})}
-            original_holder.set(
-                RagScope(
-                    items=(ScopeItem(SOURCE_TYPE_MEDIA, media_ids[1]),),
-                    updated_at="after-retrieval",
-                )
-            )
-            active["session"] = later_session
-            return [
-                {
-                    "source": "media",
-                    "id": source_id,
-                    "title": title,
-                    "content": f"{title} body",
-                    "score": 1.0,
-                    "metadata": {},
-                }
-                for source_id, title in zip(media_ids, ("Stale", "Current"))
-            ], "legacy context"
-
-        monkeypatch.setattr(
-            cre,
-            "perform_plain_rag_search",
-            _narrow_original_then_switch_session,
-        )
-
-        captured = await cre.get_rag_context_capture_for_chat(app, "query")
-
-        assert captured.context == "[S1] MEDIA — Current\nCurrent body"
-        assert captured.citation_builder is repository.builders[0]
-        candidates = captured.citation_builder.evidence_run_payloads[0].candidates
-        assert [candidate.rank for candidate in candidates] == [2]
-
-
 @pytest.mark.bootstrap_profile
 class TestActiveConsoleSessionRealGlue:
     """Integration coverage for ``chat_rag_events._active_console_session``'s
@@ -2977,9 +2335,9 @@ class TestActiveConsoleSessionRealGlue:
     ``screen._console_chat_store`` -> ``store.active_session_id`` ->
     matching session.
 
-    Every ``TestChatEntryPoint*`` test above (and every other consumer of
-    ``get_rag_context_for_chat``) monkeypatches ``_active_console_session``
-    itself away, so none of them exercise this glue -- a real hazard in an
+    Every scope-resolution test above monkeypatches
+    ``_active_console_session`` itself away, so none of them exercise this
+    glue -- a real hazard in an
     area with a documented bug class (native Console never writes the
     legacy ``app.current_chat_conversation_id`` reactives; see
     ``UI/Screens/chat_screen.py``'s dictionary-summary comment around line

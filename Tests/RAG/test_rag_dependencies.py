@@ -175,19 +175,18 @@ def check_rag_services() -> Dict[str, bool]:
 
     logger.info("\n=== Checking RAG Services ===")
 
-    # Check if RAG event handlers are available
+    # Check if the RAG pipeline search functions are available
     try:
-        from tldw_chatbook.Event_Handlers.Chat_Events.chat_rag_events import (
+        from tldw_chatbook.RAG_Search.pipeline_builder_simple import (
             perform_plain_rag_search,  # noqa: F401
             perform_full_rag_pipeline,  # noqa: F401
-            get_rag_context_for_chat,  # noqa: F401
         )
 
         results["rag_events"] = True
-        logger.success("✅ RAG event handlers available")
+        logger.success("✅ RAG pipeline search functions available")
     except ImportError as e:
         results["rag_events"] = False
-        logger.warning(f"❌ RAG event handlers not available: {e}")
+        logger.warning(f"❌ RAG pipeline search functions not available: {e}")
 
     # Check if simplified RAG is available
     try:

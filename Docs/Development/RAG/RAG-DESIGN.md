@@ -1922,10 +1922,8 @@ loader = get_pipeline_loader()
 loader.load_pipeline_config(Path("my_custom_pipelines.toml"))
 
 # Use the pipeline
-results = await perform_search_with_pipeline(
-    app, query, sources, 
-    pipeline="research_assistant"
-)
+pipeline = loader.get_pipeline_function("research_assistant")
+results, context = await pipeline(app, query, sources)
 ```
 
 ### Sharing Pipeline Configurations
