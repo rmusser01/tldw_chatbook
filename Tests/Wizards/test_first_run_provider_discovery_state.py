@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from textual.widgets import Button
 
 from Tests.private_profile import private_profile_test
 from Tests.Wizards.provider_step_harness import (
@@ -23,6 +24,7 @@ from Tests.Wizards.provider_step_harness import (
     resumed_on_provider,
     static_text,
     wait_for_step,
+    wait_until,
 )
 from tldw_chatbook.UI.Wizards.first_run_setup_state import (
     STEP_MODEL,
@@ -30,6 +32,7 @@ from tldw_chatbook.UI.Wizards.first_run_setup_state import (
     STEP_VOICE,
     curated_models_for_provider,
 )
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -64,15 +67,11 @@ async def test_a_cancelled_handoff_never_leaves_provider_checking(request):
         assert provider._selected_discovery_state == "in_progress"
         await pilot.press("ctrl+n")  # before the check settles
         # TASK-34100.7 AC#1: Next with no model asks first; Skip moves on.
-        from textual.widgets import Button
-
-        from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
-
-        for _ in range(150):
-            if isinstance(app.screen, ConfirmationDialog):
-                break
-            await pilot.pause(0.02)
-        app.screen.query_one("#confirm-button", Button).press()
+        # Code review item 5: a confirm that never opens fails here, by name.
+        await wait_until(pilot, lambda: isinstance(app.screen, ConfirmationDialog))
+        shown = app.screen
+        await wait_until(pilot, lambda: shown._opened_at is not None)
+        shown.query_one("#confirm-button", Button).press()
         await wait_for_step(pilot, wizard, STEP_VOICE)
         await pilot.pause()
 
