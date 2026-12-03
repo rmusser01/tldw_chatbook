@@ -849,29 +849,48 @@ class WorkerQuietTextualHandler(TextualHandler):
     embedding-model load, and the ingest parse pool is built under
     ``redirect_stderr(sys.__stderr__)``. A huggingface_hub WARNING raised in
     the first window was drawn over the tab bar during a first Library
-    import.
+    import. The same holds on the main thread for a coroutine or callback
+    that a worker hands to the UI loop with ``run_coroutine_threadsafe`` or
+    ``call_soon_threadsafe`` rather than ``app.call_from_thread``: it runs in
+    the worker's copied context, which has no active app either.
 
     Such a record is dropped here, and only here: the private log file and
     the Logs screen buffer are separate root handlers and still receive it.
-    Main-thread records keep Textual's behaviour. With an active app they go
-    to ``app.log``; before the TUI starts and after it exits they still
-    print (capped at WARNING under quiet startup, TASK-21147). Worker-thread
-    records before and after the TUI reach the log only, the direction
-    TASK-34100.13 took for pre-TUI notices.
+    It no longer reaches the ``textual console`` devtools log, which only
+    ever got it as a captured print. With an active app, a record still goes
+    to ``app.log``. The print branch is kept only on the main thread outside
+    any event loop, which is before ``app.run()`` starts the loop and after
+    it returns: there, WARNINGs still print (capped at WARNING under quiet
+    startup, TASK-21147). Worker-thread records before and after the TUI
+    reach the log only, the direction TASK-34100.13 took for pre-TUI notices.
     """
 
     def emit(self, record: logging.LogRecord) -> None:
-        """Echo ``record`` unless it comes from a thread with no active app.
+        """Hand ``record`` to Textual unless Textual would print it mid-TUI.
 
         Args:
             record: The record the root logger dispatched.
         """
-        if (
-            threading.current_thread() is not threading.main_thread()
-            and active_app.get(None) is None
-        ):
+        if active_app.get(None) is None and not _on_pre_or_post_tui_terminal():
             return
         super().emit(record)
+
+
+def _on_pre_or_post_tui_terminal() -> bool:
+    """True on the main thread outside any running event loop.
+
+    That is where Textual's print branch writes to the terminal before
+    ``app.run()`` starts the loop and after it returns. Anywhere else (a
+    worker or raw thread, or the main thread inside the UI loop) a record
+    with no active app is one the running TUI would have printed over.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        return False
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return True
+    return False
 
 
 def configure_application_logging(app_instance):
