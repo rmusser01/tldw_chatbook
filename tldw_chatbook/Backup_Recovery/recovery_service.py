@@ -209,6 +209,15 @@ _ISSUE_MESSAGES = {
     ),
     "restore_setup_parent_required": "Choose an existing private Files needing setup directory outside profile and recovery storage. Restored files will remain inactive there.",
     "isolated_destination_parent_overlaps_control": "Choose a folder beneath a separate private restore directory, outside recovery control storage.",
+    # TASK-34100.16.1.2: tokenizers have one folder every profile shares.
+    "isolated_tokenizer_folder_required": (
+        "This backup includes custom tokenizers. They restore into the folder all "
+        "profiles share, ~/.config/tldw_cli/tokenizers, which must already exist, "
+        "be empty, and be accessible only to you. Create it with "
+        "mkdir -m 700 ~/.config/tldw_cli/tokenizers (if it is there and empty, "
+        "chmod 700 it; if it holds tokenizers, move them elsewhere first), then "
+        "review restore again."
+    ),
     "private_destination_parent_required": "Choose a restore folder beneath a private directory owned by your user, with access limited to you.",
     "invalid_config_shape": "Choose a valid profile backup; these configuration tables cannot be restored. Manual extraction can recover the saved files.",
     "config_profile_unverified": "Choose a backup with a verified profile identity, or use manual extraction for its saved files.",
