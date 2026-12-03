@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-12-03 08:16'
-updated_date: '2026-12-03 16:22'
+updated_date: '2026-12-03 19:32'
 labels:
 - follow-up
 - tests
@@ -48,3 +48,14 @@ Round 31 (ci stream).
 - Overlap: open PRs #3942 (hunk at line 11496) and #3860 (line 3491) edit other parts of this file; this change touches lines 2905-3080 only.
 
 File: `Tests/UI/test_mcp_workbench.py`.
+
+**Review round 1 (2026-12-03): a second cause, and the sibling file.**
+- **Cause 2 (Lens B).** `MCPWorkbench.on_mount` sets `is_loading`, and `watch_is_loading` puts the loading overlay on `#mcp-hub-canvas` until the first `reload()` ends. A click before then lands on the overlay and posts nothing: `pilot.click` returns False, and the helper's wait then fails with "The import panel never opened" (Lens B saw 3 of 200 in a soak at 5689e56d0f). Forced: `await asyncio.sleep(0.5)` at the top of `reload()`'s `try` (temporary, reverted) failed every import test at 5689e56d0f.
+- **Helper.** `_open_import_panel` now waits, by up to 200 pause rounds, until the Import button is the widget under its own top-left cell (not `is_loading`, laid out, and not covered). `is_loading` alone was not enough: a soak with only that wait still got 3 of 200 "Import was not clickable", because the overlay leaves on a later refresh. Then it asserts `await pilot.click(button)`, and waits for the panel as before. `replacing=` waits for a panel other than the given one (reopening after Cancel).
+- **Cancel.** The cancel test closed the panel with the same single pause; a soak got 1 of 200 `assert not ...display` failures there. It now waits, by up to 200 pause rounds, for the form to hide before asserting.
+- **Sibling (Lens B).** `Tests/UI/test_mcp_import_pending_file_drafts.py` opened the panel the same way at its two sites. At 5689e56d0f with the 0.3 s late post its 15 tests failed 15 of 15. Both sites now use `_open_import_panel` (imported from `Tests/UI/test_mcp_workbench.py`, which the file already imports from).
+- **Forced, after the fix.** The import tests of both files (`-k "import_ or pending_mcp"`, 24): 24 passed plain, with the slow `reload()`, and with the late post.
+- **Soaks (`-n 4`, process count 1,127-1,149):**
+  - the five panel tests, 200 runs twice: 200/200 at load 19-28, then 200/200 at load 17-25;
+  - the sibling file, 15 tests, 5 sequential runs. The soak plugin cannot parametrize its private-profile children, so whole-file runs were used: 75/75 (5 of 5 runs) at load 20-42.
+

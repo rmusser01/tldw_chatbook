@@ -16,9 +16,8 @@ FILE_TEXT = '{"mcpServers": {"selected": {"command": "npx"}}}'
 
 @asynccontextmanager
 async def mounted_import(monkeypatch, tmp_path):
-    from Tests.UI.test_mcp_workbench import ImportHubService
+    from Tests.UI.test_mcp_workbench import ImportHubService, _open_import_panel
     from tldw_chatbook.UI.MCP_Modules import mcp_workbench as module
-    from tldw_chatbook.UI.MCP_Modules.mcp_profile_form import MCPImportPanel
     from tldw_chatbook.UI.Screens.settings_tools_hub import ToolsHubPanel
 
     monkeypatch.setattr(module, "_mcp_import_home", lambda: str(tmp_path))
@@ -41,9 +40,7 @@ async def mounted_import(monkeypatch, tmp_path):
         await pilot.pause()
         await host.workers.wait_for_complete()
         await pilot.pause()
-        await pilot.click("#mcp-import-server")
-        await pilot.pause()
-        panel = host.query_one(MCPImportPanel)
+        panel = await _open_import_panel(host, pilot)  # TASK-43754
         yield host, pilot, panel
 
 
@@ -133,7 +130,7 @@ async def test_pending_mcp_file_read_preserves_newer_draft(
 async def test_pending_mcp_file_read_cannot_replace_reopened_panel(
     request, tmp_path, monkeypatch
 ):
-    from tldw_chatbook.UI.MCP_Modules.mcp_profile_form import MCPImportPanel
+    from Tests.UI.test_mcp_workbench import _open_import_panel
 
     selected = tmp_path / "selected.json"
     selected.write_text(FILE_TEXT, encoding="utf-8")
@@ -147,9 +144,7 @@ async def test_pending_mcp_file_read_cannot_replace_reopened_panel(
             await wait_for(entered.is_set)
             await pilot.click("#mcp-import-cancel")
             await pilot.pause()
-            await pilot.click("#mcp-import-server")
-            await pilot.pause()
-            replacement = host.query_one(MCPImportPanel)
+            replacement = await _open_import_panel(host, pilot, replacing=panel)
             assert replacement is not panel
             replacement.query_one(TextArea).focus()
             await pilot.press("x")
