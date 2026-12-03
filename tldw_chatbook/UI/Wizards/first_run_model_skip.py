@@ -251,17 +251,17 @@ def _same_provider(left: str, right: str) -> bool:
         return False
 
 
-def _default_can_chat(default_provider: str, config: Mapping[str, Any]) -> bool:
-    """Whether Console could send with the saved default as it stands: the
-    readiness check Console's own send gate reads, without blocking on a
-    subscription lookup (the Summary paints on the event loop)."""
-    if not default_provider:
+def _can_chat(provider: str, config: Mapping[str, Any]) -> bool:
+    """Whether Console could send with ``provider`` as the saved config
+    stands: the readiness check Console's own send gate reads, without
+    blocking on a subscription lookup (the Summary paints on the event loop)."""
+    if not provider:
         return False
     from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
 
     try:
         readiness = get_provider_readiness(
-            default_provider, config, background_credentials=True
+            provider, config, background_credentials=True
         )
     except Exception:
         return False
@@ -291,7 +291,10 @@ def rows_after_skip(
     Otherwise Provider names the connection just saved and Default model
     says what is missing. After a failed check Provider says that too, as a
     saved provider's failed check does (live, the row read '✗ Provider — no
-    credentials or saved endpoint' over a saved address).
+    credentials or saved endpoint' over a saved address). "Saved" is read
+    from config by the same readiness check, never from the wizard's memory:
+    with the key removed since the skip (another window, or between quit and
+    resume), the config's own Provider row stands (code review, item 2).
 
     Args:
         rows: The Summary rows built from config.
@@ -312,7 +315,7 @@ def rows_after_skip(
     default_chats = (
         row_states.get("Provider") == wizard_state.ROW_CONFIGURED
         and row_states.get("Default model") == wizard_state.ROW_CONFIGURED
-        and _default_can_chat(default_provider, saved)
+        and _can_chat(default_provider, saved)
     )
     if default_chats and _same_provider(default_provider, provider_key):
         return tuple(
@@ -326,8 +329,12 @@ def rows_after_skip(
         ), None
     display = _display(provider_key)
     failed = wizard_state.probe_failure_summary_detail(probe_failure)
+    saved_ready = _can_chat(provider_key, saved)
+    named = provider_key if saved_ready and not default_chats else None
 
     def overlay(row: Any) -> Any:
+        if row.label == "Provider" and not saved_ready:
+            return row
         if row.label == "Provider" and failed:
             return replace(
                 row, state=wizard_state.ROW_ATTENTION, detail=f"{display} — {failed}"
@@ -352,7 +359,7 @@ def rows_after_skip(
             )
         return row
 
-    return tuple(overlay(row) for row in rows), (None if default_chats else provider_key)
+    return tuple(overlay(row) for row in rows), named
 
 
 def review_lands_on_model(

@@ -337,6 +337,41 @@ async def test_a_skip_never_ticks_a_key_nothing_checked(
 
 
 @pytest.mark.asyncio
+async def test_a_key_removed_after_the_skip_is_not_ticked_as_saved(monkeypatch):
+    """Code review item 2: the skip's '✓ Provider — Anthropic (connection
+    saved)' came from wizard memory (the staged draft, or a resumed run's
+    checkpoint), never from config. With the saved key removed after the
+    skip (another window, or between quit and resume), the Summary still
+    ticked it. The row is now grounded in the same readiness check Console
+    sends with; with the key gone the config's own row stands."""
+    from tldw_chatbook import config as config_module
+
+    before = defaults()
+    wizard = skip_wizard(monkeypatch, provider="anthropic")
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        await to_model_with_a_typed_key(pilot, wizard, "anthropic")
+        shown = await ask_and_wait(pilot, app, wizard)
+        shown.query_one("#confirm-button", Button).press()
+        await wait_for_step(pilot, wizard, STEP_VOICE)
+        assert provider_table("anthropic").get("api_key") == TYPED_KEY
+        assert config_module.apply_settings_mutation_to_cli_config(
+            {}, delete_keys={"api_settings.anthropic": ("api_key",)}
+        ).fully_applied
+        assert "api_key" not in provider_table("anthropic")
+
+        rows = await _to_summary(pilot, wizard)
+        assert "connection saved" not in rows, rows
+        assert "✗ Provider — no credentials or saved endpoint" in rows.splitlines(), rows
+        review = wizard.query_one("#setup-exit-chat", Button)
+        assert str(review.label) == "Review provider setup"
+        review.press()
+        await wait_for_step(pilot, wizard, STEP_PROVIDER)
+
+    assert defaults() == before
+
+
+@pytest.mark.asyncio
 async def test_a_resumed_summary_after_a_skip_still_names_the_saved_connection(
     monkeypatch,
 ):

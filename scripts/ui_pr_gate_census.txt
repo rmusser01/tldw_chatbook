@@ -4463,3 +4463,4 @@ Tests/UI/test_first_run_model_repick_after_summary.py::test_the_baseline_stands_
 # 2026-12-03, TASK-34100.7 code review (g01): the fixes' new mounted pins, one
 # node per test function, appended so they gate the PR like the r2 entries above.
 Tests/UI/test_first_run_model_skip_summary.py::test_a_skip_never_ticks_a_key_nothing_checked
+Tests/UI/test_first_run_model_skip_summary.py::test_a_key_removed_after_the_skip_is_not_ticked_as_saved
