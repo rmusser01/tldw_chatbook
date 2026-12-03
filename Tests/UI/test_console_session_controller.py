@@ -1241,6 +1241,63 @@ async def test_promote_console_temporary_session_leaves_no_worker_handle_open(
 
 
 @pytest.mark.asyncio
+async def test_capture_purge_count_leaves_no_worker_handle_open(
+    tmp_path,
+    owned_console_apps,
+):
+    """TASK-43744 review 2: the capture dialog's "count full captures" read
+    ran ``stage_full_capture_purge`` through a bare ``asyncio.to_thread``; its
+    executor thread's handle (and storage lease) outlived the call."""
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+    from tldw_chatbook.UI.Console_Modules.capture_policy_bindings import (
+        build_capture_policy_bindings,
+    )
+
+    def worker_leases():
+        with storage._lock:
+            return {
+                lease
+                for lease in storage._live_leases
+                if str(lease.resource_path) == str(db.db_path)
+                and getattr(lease.resource_thread, "name", "") != "MainThread"
+            }
+
+    app = _build_test_app()
+    db = _real_chachanotes_db(tmp_path)
+    owned_console_apps(app.console_runtime, db)
+    app.chachanotes_db = db
+    host = ConsoleHarness(app)
+
+    try:
+        async with host.run_test(size=(160, 44)) as pilot:
+            console = host.screen_stack[-1]
+            await _wait_for_selector(console, pilot, "#console-native-transcript")
+            store = console._ensure_console_chat_store()
+            session = store.create_session(title="Counted", ephemeral=True)
+            store.switch_session(session.id)
+            store.append_message(
+                session.id, role=ConsoleMessageRole.USER, content="hi", persist=True
+            )
+            await console._session._promote_console_temporary_session()
+            assert session.persisted_conversation_id is not None  # a durable read
+            controller = console._ensure_console_chat_controller()
+            bindings = build_capture_policy_bindings(controller, session.id, None)
+            before = worker_leases()
+
+            assert await bindings.count_full() >= 0
+            for _ in range(100):  # reads the count triggers retire on their own
+                left = worker_leases() - before
+                if not left:
+                    break
+                await pilot.pause(0.05)
+            assert not left, [
+                (lease.resource_path.name, lease.resource_thread.name) for lease in left
+            ]
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
 async def test_promote_console_temporary_session_second_call_does_not_duplicate_the_row(
     tmp_path,
     owned_console_apps,

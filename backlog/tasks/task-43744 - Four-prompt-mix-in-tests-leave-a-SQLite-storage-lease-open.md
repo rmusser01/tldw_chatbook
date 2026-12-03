@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-11-30 23:42'
-updated_date: '2026-12-03 18:53'
+updated_date: '2026-12-03 21:15'
 labels:
 - follow-up
 - tests
@@ -58,4 +58,21 @@ Files: `Tests/Chat/test_console_prompt_mixin_admission.py`, `Tests/Chat/test_con
 
 **Review round 1 (2026-12-03): a product leak too.** `_promote_console_temporary_session` (`UI/Console_Modules/session.py`, "Save this chat" and the Temporary chip) ran `asyncio.to_thread(store.promote_ephemeral_session, session_id)` with no owner, so the handle it opened on an executor thread stayed live, with its storage lease, after the call (a later backup pause would wait on it). It now runs through `run_owned_db_call(store.persistence.db, ...)`, as the other Console DB offloads do. New test `Tests/UI/test_console_session_controller.py::test_promote_console_temporary_session_leaves_no_worker_handle_open`: it waits up to 100 pause rounds for worker leases on the chat's database to retire (background reads the save triggers retire on their own). Red with the old call (`[('chachanotes.sqlite', 'asyncio_7')]` still live), green with the fix. `grep` for other product offloads of `promote_ephemeral_session` or `purge_console_trace`: none (the controller's own promotion goes through `_run_durable_db_call`; `purge_console_trace` has no product caller).
 - Size row: `Tests/Architecture/test_module_size_ratchet.py` `session.py` 7,012 -> 7,018 (dev's row, which dev measures exactly, + this change's 6 lines). Open PR #3863 lowers the same row to 7,011; whichever lands second re-measures.
+
+**Review round 2 (2026-12-03): another unowned offload.**
+- **The leak.** `count_full` in `UI/Console_Modules/capture_policy_bindings.py` (the capture dialog's Full-capture count) ran `asyncio.to_thread(controller.store.stage_full_capture_purge, session_id)` bare. It now uses `run_owned_db_call`, as the Save path does.
+- **New test** `Tests/UI/test_console_session_controller.py::test_capture_purge_count_leaves_no_worker_handle_open`, on a saved chat whose count reads the database. Red with the old call (`[('chachanotes.sqlite', 'asyncio_0')]` still live), green with the fix.
+- **Remaining `to_thread` offloads** into store or persistence methods under `UI/Console_Modules/` and `Chat/`:
+  - `Chat/console_settings_persistence.py:364` / `:474`: `update_conversation_generation_settings` / `update_conversation_context_policy`. These writers take no owned connection; a leak is likely but not measured. Listed, not fixed.
+  - `Chat/console_chat_store.py:6019`: `retry_pending_workspace_projection`, which takes no owned connection; not measured. Listed, not fixed.
+  - Owned inside the called method (`operation_owned_connection`):
+    - `Chat/console_settings_persistence.py:557`, `save_conversation_mixin_preferences`;
+    - `Chat/console_chat_store.py:9822`, `update_agent_handoff_draft`;
+    - `Chat/console_chat_store.py:13530`, `persist_roleplay_projection_plan`.
+  - `UI/Console_Modules/library_activity.py:373`, `retry_library_activity`: no leftover lease in Lens A's measurement.
+  - The other offloads found are not chat-store or persistence calls:
+    - `close_idle_connections`;
+    - the run-receipt database construction;
+    - the agent inbox `finish_close_inbox`;
+    - the visual-identity option reads.
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any, NamedTuple
 
@@ -12,6 +11,7 @@ from tldw_chatbook.Chat.console_chat_controller import (
     CapturePurgeResult,
     CapturePurgeStatus,
 )
+from tldw_chatbook.DB.base_db import run_owned_db_call
 from tldw_chatbook.Widgets.Console.console_capture_policy_dialog import (
     CapturePolicyBindings,
 )
@@ -125,8 +125,12 @@ def build_capture_policy_bindings(
         )
 
     async def count_full() -> int:
-        stage = await asyncio.to_thread(
-            controller.store.stage_full_capture_purge, session_id
+        # TASK-43744 review: the worker's thread-local handle retires with
+        # the call; a bare to_thread left it, and its storage lease, open.
+        stage = await run_owned_db_call(
+            getattr(getattr(controller.store, "persistence", None), "db", None),
+            controller.store.stage_full_capture_purge,
+            session_id,
         )
         return stage.removed_count
 
