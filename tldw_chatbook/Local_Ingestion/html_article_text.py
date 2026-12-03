@@ -17,6 +17,8 @@ runs in the parse worker.
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -32,8 +34,16 @@ _NEVER_VISIBLE_TAGS: tuple[str, ...] = (
 #: Elements that are never article text (dropped by the built-in reader).
 _NEVER_TEXT_TAGS: tuple[str, ...] = _NEVER_VISIBLE_TAGS + ("iframe", "nav", "aside")
 #: A ``<form>`` is unwrapped, not dropped: ASP.NET WebForms wraps the whole
-#: page in one. Only its controls go.
-_FORM_CONTROL_TAGS: tuple[str, ...] = ("input", "button", "select", "textarea")
+#: page in one. Only the controls' own text goes (options, a textarea's
+#: default). A ``<button>`` stays: an ARIA accordion's questions are
+#: buttons, and buttons in page chrome go with the chrome.
+_FORM_CONTROL_TAGS: tuple[str, ...] = (
+    "input",
+    "select",
+    "textarea",
+    "option",
+    "datalist",
+)
 #: Page chrome only at PAGE level: an article's own ``<header>`` holds its
 #: heading and byline, and its own ``<footer>`` belongs to it.
 _PAGE_LEVEL_TAGS: tuple[str, ...] = ("header", "footer")
@@ -43,9 +53,9 @@ _PRUNE_XPATHS: tuple[str, ...] = (
     "//header[not(ancestor::article or ancestor::main)]",
     "//footer[not(ancestor::article or ancestor::main)]",
 )
-#: A repeated block shorter than this (whitespace-normalised) is kept:
-#: section breaks such as ``* * *`` and one-word answers legitimately repeat.
-_MIN_DEDUPED_BLOCK_CHARS = 20
+#: Whitespace and Markdown markup, stripped from a block AND from the page's
+#: visible text before they are compared (``drop_repeated_blocks``).
+_KEY_MARKUP = re.compile(r"[\s*_`|#>\-]")
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _BOILERPLATE = re.compile(
     r"^\s*(subscribe now|sign up|share on \w+|follow us|newsletter|read more|"
@@ -88,25 +98,52 @@ def strip_boilerplate(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
-def drop_repeated_blocks(text: str) -> str:
-    """Drop each Markdown block that repeats an earlier one, keeping order.
+def drop_repeated_blocks(text: str, html: str) -> str:
+    """Keep no more copies of a Markdown block than the page itself shows.
 
-    trafilatura re-appends a short article's paragraphs and tables in a
+    trafilatura re-appends a short article's paragraphs, code and tables in a
     second "wild text" pass (below its MIN_EXTRACTED_SIZE, 250 characters).
-    That minimum stays at the default because the same rescues recover
-    ``<div>`` text and a second ``<article>``; the repeats are removed here
-    instead. Blocks are separated by blank lines, and a fenced code block is
-    one block, so rows of one table and lines of one code block are never
-    compared with each other. Blocks shorter than
-    ``_MIN_DEDUPED_BLOCK_CHARS`` are always kept.
+    That minimum stays at the default because the same pass recovers
+    ``<div>`` text and a second ``<article>``. A copy the pass adds is one
+    more than the page's own visible text holds; a block the page really
+    repeats (a code block in two sections, a "Yes." answer) exists that many
+    times in the source. So each repeated block keeps at most as many copies
+    as the page shows, earliest first. Every doubt keeps text: a block whose
+    text cannot be found on the page keeps all its copies, and a substring
+    match can only raise the count.
+
+    Blocks are separated by blank lines; a fenced code block is one block,
+    so rows of one table and lines of one code block are never compared. A
+    block of markup alone (``* * *``) is never dropped.
 
     Args:
-        text: Markdown.
+        text: Markdown from trafilatura.
+        html: The page it came from.
 
     Returns:
-        The same Markdown with later copies of a block removed and blocks
+        ``text`` itself when no block repeats; otherwise the kept blocks,
         joined by one blank line.
     """
+    blocks = _markdown_blocks(text)
+    keys = [_block_key(block) for block in blocks]
+    repeated = {key for key, count in Counter(keys).items() if key and count > 1}
+    if not repeated:
+        return text
+    page = _block_key(_visible_soup(html).get_text(""))
+    allowed = {key: page.count(key) for key in repeated}
+    used: Counter[str] = Counter()
+    kept: list[str] = []
+    for block, key in zip(blocks, keys):
+        if key in repeated:
+            if allowed[key] and used[key] >= allowed[key]:
+                continue
+            used[key] += 1
+        kept.append(block)
+    return "\n\n".join(kept)
+
+
+def _markdown_blocks(text: str) -> list[str]:
+    """Split Markdown on blank lines, keeping a fenced code block whole."""
     blocks: list[list[str]] = [[]]
     in_fence = False
     for line in text.splitlines():
@@ -117,19 +154,12 @@ def drop_repeated_blocks(text: str) -> str:
                 blocks.append([])
             continue
         blocks[-1].append(line)
-    seen: set[str] = set()
-    kept: list[str] = []
-    for lines in blocks:
-        if not lines:
-            continue
-        block = "\n".join(lines)
-        key = " ".join(block.split())
-        if len(key) >= _MIN_DEDUPED_BLOCK_CHARS:
-            if key in seen:
-                continue
-            seen.add(key)
-        kept.append(block)
-    return "\n\n".join(kept)
+    return ["\n".join(lines) for lines in blocks if lines]
+
+
+def _block_key(text: str) -> str:
+    """Text compared across Markdown and HTML: NFC, no whitespace or markup."""
+    return _KEY_MARKUP.sub("", unicodedata.normalize("NFC", text))
 
 
 def extract_html_article(
@@ -166,7 +196,8 @@ def extract_html_article(
     head_title = _head_title(soup)
     author = _meta_content(soup, "name", "author")
     _drop_page_chrome(soup)
-    root = soup.find("main") or soup.find("article") or soup.body or soup
+    body = soup.body or soup
+    root = soup.find("main") or soup.find("article") or body
     first_h1 = root.find("h1")
     title = head_title or _clean(first_h1.get_text(" ") if first_h1 else None)
 
@@ -193,8 +224,14 @@ def extract_html_article(
                 extractor="trafilatura",
                 metadata=metadata,
             )
+    # An empty first <main>/<article> (an image-only hero or listing card)
+    # falls back to the pruned page; only when pruning truly left nothing
+    # does the page's whole visible text come back (chrome included).
+    content = _fallback_markdown(root)
+    if not content and root is not body:
+        content = _fallback_markdown(body)
     return HtmlArticle(
-        content=_fallback_markdown(root) or _visible_markdown(html),
+        content=content or _visible_markdown(html),
         title=title,
         author=author,
         extractor="fallback",
@@ -268,7 +305,7 @@ def _trafilatura_article(
             for key in ("sitename", "hostname", "language", "date")
         }
     return (
-        drop_repeated_blocks(strip_boilerplate(content or "")),
+        drop_repeated_blocks(strip_boilerplate(content or ""), html),
         _clean(getattr(meta, "title", None)),
         _clean(getattr(meta, "author", None)),
         metadata,
@@ -290,6 +327,17 @@ def _fallback_markdown(root: Any) -> str:
     return strip_boilerplate(text)
 
 
+def _visible_soup(html: str) -> Any:
+    """A fresh parse with only what is never visible removed."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup.find_all(list(_NEVER_VISIBLE_TAGS)):
+        if not tag.decomposed:
+            tag.decompose()
+    return soup
+
+
 def _visible_markdown(html: str) -> str:
     """The page's whole visible text, for when pruning its chrome left nothing.
 
@@ -298,10 +346,5 @@ def _visible_markdown(html: str) -> str:
     visible (head, scripts, styles, templates) is removed. Runs only on that
     rare path, so the second parse costs nothing otherwise.
     """
-    from bs4 import BeautifulSoup
-
-    soup = BeautifulSoup(html, "html.parser")
-    for tag in soup.find_all(list(_NEVER_VISIBLE_TAGS)):
-        if not tag.decomposed:
-            tag.decompose()
+    soup = _visible_soup(html)
     return _fallback_markdown(soup.body or soup)
