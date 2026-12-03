@@ -99,7 +99,6 @@ INHERITED = {
         "Tests/Chat/test_console_trace_domain_append_planner.py",  # TASK-34100.3
         "Tests/Chat/test_continuation_destination_identity.py",  # TASK-34100.3
         "Tests/Architecture/test_wizard_lifecycle_guards.py",
-        "Tests/DB/test_chachanotes_v74_auxiliary_failure_reason.py",
         "Tests/UI/test_console_composer_run_controls.py::test_disabled_reason_names_the_queue_state_not_send_or_setup",
         "Tests/UI/test_console_composer_run_controls.py::test_queue_state_labels_match_the_prompt_queue_presentation",
         "Tests/UI/test_console_composer_run_controls.py::test_palette_lists_stop_and_the_composer_menu_actions_class_safe",
@@ -119,6 +118,9 @@ INHERITED = {
         "Tests/Chat/test_console_trace_chained_replacement.py",
         # TASK-42656 (round 30 review): the async MCP snapshot file, sandboxed.
         "Tests/Chat/test_console_async_mcp_snapshot.py",
+        # TASK-43750 (round 31): Tests/DB is bootstrap_profile by the conftest's
+        # directory rule, so its targets follow the sandboxed ones.
+        "Tests/DB/test_chachanotes_v74_auxiliary_failure_reason.py",
         # TASK-33621.6 / .70 (round 29): the mounted trace-recovery file,
         # bootstrap_profile and last, after the sandboxed targets. Its mix-in and
         # durable node sets run with their whole files in dreams-boundary
