@@ -569,7 +569,7 @@ class ConsoleContextSpendController:
     def _model_thresholds_console_config(self) -> Mapping[str, object] | None:
         """The live ``[console]`` mapping, for the per-model-thresholds note.
 
-        TASK-38575 (ADR-237): display-only input feeding the context snapshot's
+        TASK-38575 (ADR-367): display-only input feeding the context snapshot's
         honesty note, read the same fresh-config way the settings modal is
         opened with; a missing screen seam or read failure just hides the note.
         """

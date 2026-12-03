@@ -54,7 +54,7 @@ project_instructions_nested_max_bytes = 32768
 conversation_budget_mode = "automatic"  # automatic, custom
 # conversation_budget_tokens = 32000     # required only when mode = custom
 compaction_mode = "automatic"
-# Per-model trigger/target ratio overrides (ADR-237): exact model id or
+# Per-model trigger/target ratio overrides (ADR-367): exact model id or
 # "provider/model", case-insensitive. e.g. { "gpt-5.2" = { trigger_ratio = 0.90, target_ratio = 0.60 } }
 compaction_model_thresholds = {}                  # ask, automatic, off
 compaction_representation = "text_summary"  # text_summary, visual_transcript, hybrid

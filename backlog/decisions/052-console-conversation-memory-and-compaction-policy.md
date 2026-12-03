@@ -1,7 +1,7 @@
 # ADR-052: Console Conversation Memory and Compaction Policy
 
 Status: Accepted
-Amended by: [ADR-237](237-console-compaction-automatic-default.md) — compaction default → automatic; per-model threshold layer (2026-10-18). The other defaults ruled here are unchanged.
+Amended by: [ADR-367](237-console-compaction-automatic-default.md) — compaction default → automatic; per-model threshold layer (2026-10-18). The other defaults ruled here are unchanged.
 Date: 2026-08-10
 Related Task: [TASK-14811](../tasks/task-14811%20-%20Console-conversation-memory-and-auto-compaction.md)
 Extends: ADR-006, ADR-011, ADR-033, ADR-305

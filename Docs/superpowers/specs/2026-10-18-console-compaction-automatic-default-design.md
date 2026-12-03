@@ -3,7 +3,7 @@
 Date: 2026-10-18 (revised same day after code-verification review)
 Status: Approved in brainstorm (chat); revised per design review, pending re-review
 Parity context: `qa/hermes-parity-2026-10-18/report.md` rows D1/D2 (hermes multi-layer compaction, on by default)
-ADR required: yes — **ADR-237** (amends ADR-052 clause "Ask is the default and offers a
+ADR required: yes — **ADR-367** (amends ADR-052 clause "Ask is the default and offers a
 decision before a cost-bearing summary call"). Path:
 `backlog/decisions/237-console-compaction-automatic-default.md`
 
@@ -62,7 +62,7 @@ because compaction is lossy; tiny-window models want earlier ones).
    load (before the defaults merge, so warm reads see migrated values) and persist
    once at boot via the existing `migrate_config_file_if_needed()` path (backup +
    atomic write + cache republish). Values `off` or `automatic` are untouched but
-   the version still advances for them. **Accepted cost, recorded in ADR-237:** the
+   the version still advances for them. **Accepted cost, recorded in ADR-367:** the
    boot persist is a full-file serialization rewrite that strips hand-written
    comments (`config.py:6878-6882`) — a one-time cost for every upgrading install
    with a pre-migration value. Accepted edge: a deliberate pre-release `"ask"` is

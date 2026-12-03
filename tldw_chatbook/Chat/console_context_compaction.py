@@ -3576,7 +3576,7 @@ class ConsoleCompactionPreflight:
             global_overrides = self.read_controller__global_context_policy_overrides()()
         except Exception:
             global_overrides = None
-        # TASK-38575 (ADR-237): the per-model ratio layer is a standalone
+        # TASK-38575 (ADR-367): the per-model ratio layer is a standalone
         # read at the send-path resolve sites; it never rides the nine-key
         # override reader above. Parse failures drop entries individually.
         try:

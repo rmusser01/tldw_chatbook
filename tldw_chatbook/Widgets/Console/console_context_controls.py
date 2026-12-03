@@ -63,7 +63,7 @@ from tldw_chatbook.Provider_Contract.thinking_blocks import (
 #: chat is over its Ask trigger (Inspect's Run line spells it out in full).
 COMPACTION_PAUSE_FORECAST_COPY = "Next send pauses to compact"
 
-#: TASK-38575 (ADR-237): one-line honesty note for preview surfaces that
+#: TASK-38575 (ADR-367): one-line honesty note for preview surfaces that
 #: merge without a model id, shown only while the global per-model
 #: threshold map is non-empty.
 COMPACTION_MODEL_THRESHOLDS_NOTE_COPY = "Per-model thresholds may apply on send."
@@ -201,7 +201,7 @@ class ConsoleContextControlState:
     forecast_units: int = 0
     forecast_unavailable_reason: str = ""
     forecast_high_context: bool = False
-    #: TASK-38575 (ADR-237): the per-model-thresholds honesty note, non-empty
+    #: TASK-38575 (ADR-367): the per-model-thresholds honesty note, non-empty
     #: only while the global threshold map is non-empty (this surface merges
     #: without a model id, so displayed ratios may differ from send actuals).
     model_thresholds_note: str = ""
@@ -694,7 +694,7 @@ def build_console_context_cost_state(
         compaction_line = (
             f"Compaction: asks at {format_context_tokens(trigger)} conversation tokens."
         )
-    # TASK-38575 (ADR-237): say when per-model thresholds can shift the
+    # TASK-38575 (ADR-367): say when per-model thresholds can shift the
     # send-path ratios this preview cannot know (mode off applies none).
     if (
         context.model_thresholds_note

@@ -32,7 +32,7 @@ Conversation-level overrides are untouched by design.
 - [x] #2 A config with schema version 1 and untouched `compaction_mode = "ask"` migrates to `"automatic"` in-memory on load and persists once at boot; a second load is a no-op
 - [x] #3 Values `off` and pre-existing `automatic` are never rewritten; a version-2 config carrying `"ask"` (deliberate post-migration choice) is never re-flipped
 - [x] #4 Tests asserting the old `"ask"` default are updated (template/default pins flipped; ASK-mode behavioral tests pin ASK explicitly)
-- [x] #5 ADR-237 is accepted, carries the comment-strip cost and the deliberate-ask-flipped edge, and ADR-052 carries an amended-by pointer
+- [x] #5 ADR-367 is accepted, carries the comment-strip cost and the deliberate-ask-flipped edge, and ADR-052 carries an amended-by pointer
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,7 +65,7 @@ passed on the new test module).
 - Comment-strip cost acknowledged: for upgrading installs whose config still
   carries the untouched `"ask"`, the boot-time `migrate_config_file_if_needed()`
   rewrite (backup + atomic rewrite) strips hand-written comments from
-  config.toml — a one-time cost recorded in ADR-237; the pre-migration file is
+  config.toml — a one-time cost recorded in ADR-367; the pre-migration file is
   preserved as a `.bak` artifact.
 - Tests: new `Tests/test_config_migration_compaction_default.py` (default,
   template, version stamp, only-if-equals flip, deliberate-ask no-reflip,
@@ -80,7 +80,7 @@ passed on the new test module).
   `Tests/test_config_migrations.py::test_bare_stamp_does_not_persist` (its
   premise "registry is empty" no longer holds) now monkeypatches the registry
   empty to keep pinning the bare-stamp-must-not-rewrite guarantee.
-- ADR-052 carries the amended-by pointer; ADR-237 flipped Proposed → Accepted
+- ADR-052 carries the amended-by pointer; ADR-367 flipped Proposed → Accepted
   (this task implements its decision; required by AC #5).
 - Two failures in `Tests/UI/test_settings_context_memory_controls.py`
   (`test_provider_context_window_repair_saves_to_model_capability_authority`,

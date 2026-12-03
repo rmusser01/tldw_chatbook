@@ -20092,7 +20092,7 @@ class SettingsScreen(BaseAppScreen):
                     classes="settings-compact-input",
                     placeholder="55",
                 )
-            # TASK-38575 (ADR-237): this preview merges without a model id, so
+            # TASK-38575 (ADR-367): this preview merges without a model id, so
             # say when per-model thresholds may shift the send-path ratios.
             if (
                 load_context_memory_values(

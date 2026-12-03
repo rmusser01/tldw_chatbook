@@ -31,7 +31,7 @@ from ...Utils.token_counter import resolve_context_window
 
 SUMMARY_PROMPT_ID = "console.rewind_summarize"
 
-#: TASK-38575 (ADR-237): one-line honesty note for the Settings Context &
+#: TASK-38575 (ADR-367): one-line honesty note for the Settings Context &
 #: memory preview, shown only while the global per-model threshold map is
 #: non-empty (this preview merges without a model id).
 COMPACTION_MODEL_THRESHOLDS_NOTE_COPY = "Per-model thresholds may apply on send."
@@ -97,7 +97,7 @@ class SettingsContextMemoryValues:
     compaction_summary_max_tokens: int
     compaction_failure_behavior: str
     compaction_carry_forward_mode: str
-    #: TASK-38575 (ADR-237): the per-model-thresholds honesty note, non-empty
+    #: TASK-38575 (ADR-367): the per-model-thresholds honesty note, non-empty
     #: only while the global threshold map is non-empty; deliberately not a
     #: ``CONTEXT_MEMORY_CONFIG_KEYS`` member (it never stages form values).
     model_thresholds_note: str = ""

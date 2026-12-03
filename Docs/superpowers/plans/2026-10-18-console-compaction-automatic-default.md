@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Flip Console compaction to automatic-by-default (amending ADR-052 via ADR-237) with a one-time config migration, and add per-model trigger/target thresholds.
+**Goal:** Flip Console compaction to automatic-by-default (amending ADR-052 via ADR-367) with a one-time config migration, and add per-model trigger/target thresholds.
 
 **Architecture:** Pure policy-layer change — the compaction service, admission fence, and failure copy are untouched (they already behave correctly under AUTOMATIC). Migration rides TASK-26040's `config_schema_version` machinery. Thresholds add one precedence layer (conversation > global > per-model > app) via a dedicated reader, never a per-conversation override field.
 
@@ -14,7 +14,7 @@
 
 - **Anchors are approximate — locate by symbol.** `config.py` and other files are under concurrent edits by sibling sessions; every line number below was accurate at planning time only. Find each edit site by the named symbol (`CONFIG_TOML_CONTENT`, `_CURRENT_CONFIG_SCHEMA_VERSION`, `_CONFIG_MIGRATIONS`, `ConsoleContextPolicyDefaults`), never by line number.
 - **Re-verify `_CURRENT_CONFIG_SCHEMA_VERSION` against the branch base before bumping** (`git show <base>:tldw_chatbook/config.py | grep -n "_CURRENT_CONFIG_SCHEMA_VERSION"`). If another session already landed a v2 migration, take the next free number and use it consistently everywhere (migration key, template value, tests). Same check for the schema-8 constant in the companion plan.
-- **ADR-237 numbers are provisional until merge** — if `backlog/decisions/237-*` or `238-*` is claimed on dev at merge time, renumber per `backlog/docs/lessons-backlog-hygiene.md` (grep both `ADR-237` and `ADR 237` forms).
+- **ADR-367 numbers are provisional until merge** — if `backlog/decisions/237-*` or `238-*` is claimed on dev at merge time, renumber per `backlog/docs/lessons-backlog-hygiene.md` (grep both `ADR-367` and `ADR 237` forms).
 - No new dependencies; no Settings UI beyond the one honesty note; no new per-conversation persistence (the sparse-override contract stands).
 - Targeted test runs only — never a full sweep without the owner's opt-in (AGENTS.md).
 - Never `git stash` (repo-global stack, shared with sibling sessions). Use a worktree; commit early.
@@ -27,7 +27,7 @@
 - Copy from the main checkout into the worktree (they are untracked there): `Docs/superpowers/specs/2026-10-18-console-compaction-automatic-default-design.md`, this plan, `backlog/decisions/237-console-compaction-automatic-default.md`, `backlog/tasks/task-38574 - Console-compaction-automatic-default.md`, `backlog/tasks/task-38575 - Per-model-compaction-thresholds.md`.
 
 - [ ] **Step 1:** Create the worktree and branch from `origin/dev`; copy the five files above into it.
-- [ ] **Step 2:** Commit: `git add <the five paths> && git commit -m "docs(console): ADR-237 + spec + plan for compaction automatic default (TASK-38574/38575)"`.
+- [ ] **Step 2:** Commit: `git add <the five paths> && git commit -m "docs(console): ADR-367 + spec + plan for compaction automatic default (TASK-38574/38575)"`.
 - [ ] **Step 3:** Verify `git log --oneline -1` says what you meant (lessons: a successful commit is not a commit that says what you meant).
 
 ## Task 1: Default flip + config schema v2 migration (TASK-38574)
@@ -117,7 +117,7 @@ def test_migration_idempotent():
 
 ```python
 def _migrate_config_v1_to_v2(config_data: dict) -> None:
-    """Schema v1 → v2 (ADR-237): untouched ask → automatic, only-if-equals.
+    """Schema v1 → v2 (ADR-367): untouched ask → automatic, only-if-equals.
 
     A deliberate post-migration "ask" never re-flips: this entry runs only for
     files whose recorded schema version is below 2.
@@ -131,10 +131,10 @@ def _migrate_config_v1_to_v2(config_data: dict) -> None:
 
 - [ ] **Step 5: Run to verify pass.** `python -m pytest Tests/test_config_migration_compaction_default.py -v` → PASS.
 - [ ] **Step 6: Update stale default assertions.** In `Tests/test_config_console_defaults.py`, the two assertions that a missing config file / the template expose `compaction_mode == "ask"` flip to `"automatic"`. Then sweep for stragglers: `grep -rn "compaction_mode" Tests/ | grep -i '"ask"'` — for every behavioral ASK test found (e.g. `test_console_compaction_ask_hold.py`, `test_console_context_compaction.py`, `test_console_context_budget_routes.py`), pin ASK explicitly via overrides/parameters rather than relying on the old default; do not delete the tests.
-- [ ] **Step 7: ADR-052 pointer.** Under ADR-052's `Status:` line add: `Amended by: [ADR-237](237-console-compaction-automatic-default.md) — compaction default → automatic; per-model threshold layer (2026-10-18). The other defaults ruled here are unchanged.`
+- [ ] **Step 7: ADR-052 pointer.** Under ADR-052's `Status:` line add: `Amended by: [ADR-367](237-console-compaction-automatic-default.md) — compaction default → automatic; per-model threshold layer (2026-10-18). The other defaults ruled here are unchanged.`
 - [ ] **Step 8: Targeted regression run.** `python -m pytest Tests/test_config_console_defaults.py Tests/Chat/test_console_context_compaction.py Tests/Chat/test_console_compaction_ask_hold.py Tests/Chat/test_console_context_budget_routes.py Tests/UI/test_settings_context_memory_controls.py -x -q`. Fix any test that silently depended on default-ASK by pinning, not by deleting.
 - [ ] **Step 9: Update TASK-38574** — set `status: In Progress` (Step 1 of execution), and at completion tick ACs, add Implementation Notes (approach, files, the comment-strip cost acknowledgment), `status: Done`.
-- [ ] **Step 10: Commit.** `git add tldw_chatbook/Chat/console_context_policy.py tldw_chatbook/config.py Tests/test_config_migration_compaction_default.py Tests/test_config_console_defaults.py backlog/decisions/052-console-conversation-memory-and-compaction-policy.md "backlog/tasks/task-38574 - Console-compaction-automatic-default.md" && git commit -m "feat(console): compaction defaults to automatic + config schema v2 migration (TASK-38574, ADR-237)"`. Read back `git log --oneline -1`.
+- [ ] **Step 10: Commit.** `git add tldw_chatbook/Chat/console_context_policy.py tldw_chatbook/config.py Tests/test_config_migration_compaction_default.py Tests/test_config_console_defaults.py backlog/decisions/052-console-conversation-memory-and-compaction-policy.md "backlog/tasks/task-38574 - Console-compaction-automatic-default.md" && git commit -m "feat(console): compaction defaults to automatic + config schema v2 migration (TASK-38574, ADR-367)"`. Read back `git log --oneline -1`.
 
 ## Task 2: Per-model compaction thresholds (TASK-38575)
 
@@ -237,7 +237,7 @@ from loguru import logger
 
 @dataclass(frozen=True)
 class ModelCompactionThreshold:
-    """Per-model trigger/target override (ADR-237; global-scope only)."""
+    """Per-model trigger/target override (ADR-367; global-scope only)."""
 
     trigger_ratio: float
     target_ratio: float
@@ -326,7 +326,7 @@ def parse_compaction_model_thresholds(
 - [ ] **Step 7: Honesty note on preview surfaces.** In `settings_context_memory.py` and `console_context_controls.py`, where the trigger/target values are rendered, add one line shown only when the map is non-empty: `Per-model thresholds may apply on send.` — condition: `bool(parse_compaction_model_thresholds(<the console mapping>.get("compaction_model_thresholds")))`. Match each surface's existing static-label idiom (no new CSS classes, no token changes — plain `Static`/label text like neighboring copy).
 - [ ] **Step 8: Targeted run.** `python -m pytest Tests/Chat/test_console_context_policy_model_thresholds.py Tests/Chat/test_console_context_compaction.py Tests/UI/test_settings_context_memory_controls.py Tests/UI/test_console_shared_context_policy.py Tests/Backup_Recovery/test_context_policy_config_lifetime.py -x -q`. Add one UI test asserting the note renders when the map is non-empty and not when empty (in the existing test module for each surface).
 - [ ] **Step 9: Update TASK-38575** (In Progress at start; ACs ticked + Implementation Notes at end).
-- [ ] **Step 10: Commit.** `git add tldw_chatbook/Chat/console_context_policy.py tldw_chatbook/config.py tldw_chatbook/Chat/console_context_compaction.py tldw_chatbook/UI/Screens/settings_context_memory.py tldw_chatbook/Widgets/Console/console_context_controls.py Tests/Chat/test_console_context_policy_model_thresholds.py "backlog/tasks/task-38575 - Per-model-compaction-thresholds.md" && git commit -m "feat(console): per-model compaction thresholds layer (TASK-38575, ADR-237)"`. Read back `git log --oneline -1`.
+- [ ] **Step 10: Commit.** `git add tldw_chatbook/Chat/console_context_policy.py tldw_chatbook/config.py tldw_chatbook/Chat/console_context_compaction.py tldw_chatbook/UI/Screens/settings_context_memory.py tldw_chatbook/Widgets/Console/console_context_controls.py Tests/Chat/test_console_context_policy_model_thresholds.py "backlog/tasks/task-38575 - Per-model-compaction-thresholds.md" && git commit -m "feat(console): per-model compaction thresholds layer (TASK-38575, ADR-367)"`. Read back `git log --oneline -1`.
 
 ## Verification (plan-level)
 

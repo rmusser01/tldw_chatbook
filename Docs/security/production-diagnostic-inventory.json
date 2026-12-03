@@ -575,6 +575,13 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
+      "call_count": 2,
+      "diagnostic_digest": "d94ee739f54e0aaa9ece",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_context_policy.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
       "call_count": 1,
       "diagnostic_digest": "582214a4a308a6a75be1",
       "owner": "TASK-492",

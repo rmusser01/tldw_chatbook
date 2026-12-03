@@ -478,7 +478,7 @@ async def test_full_modal_has_stable_views_and_saves_conversation_policy() -> No
             "#console-context-budget-mode", Select
         ).value = ContextBudgetMode.CUSTOM.value
         app.screen.query_one("#console-context-custom-budget").value = "70000"
-        # Pin a non-default choice (ADR-237 made AUTOMATIC the app default;
+        # Pin a non-default choice (ADR-367 made AUTOMATIC the app default;
         # sparse overrides omit fields matching inherited_policy).
         app.screen.query_one(
             "#console-context-compaction-mode", Select
@@ -791,7 +791,7 @@ async def test_provider_default_submission_excludes_memory_and_prompt_ownership(
             ),
             callback=app.capture,
         )
-        # Pin a non-default choice (ADR-237 made AUTOMATIC the app default;
+        # Pin a non-default choice (ADR-367 made AUTOMATIC the app default;
         # sparse overrides omit fields matching inherited_policy).
         app.screen.query_one(
             "#console-context-compaction-mode", Select

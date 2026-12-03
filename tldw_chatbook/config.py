@@ -4222,7 +4222,7 @@ _CONFIG_MIGRATIONS: Dict[int, Any] = {
 
 
 def _migrate_config_v3_to_v4(config_data: dict) -> dict:
-    """Schema v3 → v4 (ADR-237): untouched ask → automatic, only-if-equals.
+    """Schema v3 → v4 (ADR-367): untouched ask → automatic, only-if-equals.
 
     A deliberate post-migration "ask" never re-flips: this entry runs only for
     files whose recorded schema version is below 4.

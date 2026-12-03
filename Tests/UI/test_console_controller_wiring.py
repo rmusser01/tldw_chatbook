@@ -462,7 +462,7 @@ def test_draft_spend_refresh_is_wired_with_late_bound_screen_edges() -> None:
 def test_context_spend_state_reads_per_model_thresholds_note_config(
     monkeypatch,
 ) -> None:
-    """TASK-38575 (ADR-237): the context snapshot's honesty note follows the
+    """TASK-38575 (ADR-367): the context snapshot's honesty note follows the
     screen's live ``[console]`` config through the wired controller."""
     from tldw_chatbook.Chat.console_session_settings import (
         ConsoleSessionSettings,

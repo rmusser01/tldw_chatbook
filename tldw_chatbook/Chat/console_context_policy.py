@@ -168,7 +168,7 @@ class ConsoleContextPolicyOverrides:
 
 @dataclass(frozen=True)
 class ModelCompactionThreshold:
-    """Per-model trigger/target override (ADR-237; global-scope only)."""
+    """Per-model trigger/target override (ADR-367; global-scope only)."""
 
     trigger_ratio: float
     target_ratio: float
@@ -358,7 +358,7 @@ def merge_context_policy(
 ) -> ConsoleContextPolicyDefaults:
     """Resolve field-by-field precedence: conversation > global > app.
 
-    The optional ``model_ratio_layer`` (ADR-237) sits between global and app
+    The optional ``model_ratio_layer`` (ADR-367) sits between global and app
     and adjusts only ``trigger_ratio``/``target_ratio``.
     """
     base = application_defaults or application_context_policy_defaults()
@@ -401,7 +401,7 @@ def resolve_context_policy(
     """Resolve policy and capacity without rewriting stored custom intent.
 
     The per-model ratio layer is subordinate to conversation/global intent
-    (ADR-237): if merging the selected layer produces an invalid hysteresis
+    (ADR-367): if merging the selected layer produces an invalid hysteresis
     pair (each input was valid on its own, but the cross-layer mix is not),
     resolution retries once without the layer, logging a warning, so the
     layer alone can never fail the resolution.

@@ -1,7 +1,8 @@
-# ADR-237: Console compaction defaults to automatic — amending ADR-052
+# ADR-367: Console compaction defaults to automatic — amending ADR-052
 
 Status: Accepted
 Date: 2026-10-18
+Renumbered: 237 -> 367 (2026-12-03). Numbered 237 when drafted (2026-10-18, pre-merge); dev independently took 237 for kanban-board-port-and-data-ownership (same Date, earlier add-commit — TASK-18934-era), so per the 2026-10-25 owner rule that ADR keeps 237 and this one renumbers to the next free number. All references updated in the same change.
 Amends: [ADR-052](052-console-conversation-memory-and-compaction-policy.md) — its clause
 "**Ask** is the default and offers a decision before a cost-bearing summary call"
 Spec: [2026-10-18-console-compaction-automatic-default-design.md](../../Docs/superpowers/specs/2026-10-18-console-compaction-automatic-default-design.md)

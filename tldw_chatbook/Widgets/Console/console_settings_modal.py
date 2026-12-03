@@ -1978,7 +1978,7 @@ class ConsoleSettingsModal(
                                 id="console-context-target-percent",
                                 classes="console-settings-control",
                             )
-                        # TASK-38575 (ADR-237): this preview merges without a
+                        # TASK-38575 (ADR-367): this preview merges without a
                         # model id, so say when per-model thresholds may shift
                         # the send-path ratios.
                         if self._context_state.model_thresholds_note:
