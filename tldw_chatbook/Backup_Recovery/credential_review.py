@@ -111,30 +111,26 @@ def _affected(plan):
     """The originals ``_checked_originals`` will hand the safety copy.
 
     Publication records a ``previous`` original for every retired object and
-    for every restored file that already exists (an existing folder keeps its
-    place and only its files are replaced). The safety copy covers those
-    paths, anything beneath a retired folder, and the user's extra safety-copy
-    selections.
+    for every restored file that already exists, and keeps each existing
+    restored folder in place as directory metadata. Both go through the
+    safety copy's own selection rule, so a file beneath a kept folder gets the
+    same folder-relative metadata here as there (review r1: without the kept
+    folders, a legacy retrieval definition read as unsupported and a skills
+    ``trust/`` file lost its disclosure, and the codes differed).
     """
     from .models import Inventory
     from .projection_publication import normalized_originals
-    from .replacement import _rollback_original_items
+    from .replacement import _rollback_original_items, _rollback_original_selection
 
-    replaced = [path for _, path in plan.retire]
-    replaced.extend(
-        path
-        for _, path in plan.restore
-        if os.path.lexists(path) and not os.path.isdir(path)
-    )
-    entries = [
-        item
-        for item in plan.target.items
-        if item.path is not None
-        and (
-            item.logical_id in plan.safety_scope
-            or any(item.path == path or path in item.path.parents for path in replaced)
-        )
+    existing = [path for _, path in plan.restore if os.path.lexists(path)]
+    kept = [
+        path for path in existing if os.path.isdir(path) and not os.path.islink(path)
     ]
+    replaced = [path for _, path in plan.retire]
+    replaced.extend(path for path in existing if not os.path.isdir(path))
+    entries = _rollback_original_selection(
+        plan.target.items, plan.safety_scope, replaced, kept
+    )
     entries = normalized_originals(
         Inventory(tuple(entries), True, plan.target_fingerprint, ())
     ).items
