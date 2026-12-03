@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-03 02:07'
-updated_date: '2026-12-03 05:14'
+updated_date: '2026-12-03 05:32'
 labels:
   - code-audit
 dependencies: []
@@ -81,5 +81,5 @@ Reason: Restore the existing public behavior and ownership contract identified i
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-37 Console renderer, metadata, variant and roleplay checks and two size ratchets passed. Across eight and sixteen store-to-widget paints the mounted Markdown appended only the new 32 characters each time. The plain-text fallback processed zero characters. With the declared cryptography dependency available, all 53 Console turn-activity tests passed on the combined tree, including the previously timed-out held-tool case. [Implementation PR #3959](https://github.com/rmusser01/tldw_chatbook/pull/3959).
+37 Console renderer, metadata, variant and roleplay checks and two size ratchets passed. Across eight and sixteen store-to-widget paints the mounted Markdown appended only 32 new characters each time. The plain-text fallback processed zero characters. All 53 Console turn-activity cases passed with cryptography. Eleven previously failing hosted Markdown cases also reproduced on clean dev. The final module passes all 24 under normal pytest selection after admitting its mounted profile. [Implementation PR #3959](https://github.com/rmusser01/tldw_chatbook/pull/3959).
 <!-- SECTION:NOTES:END -->

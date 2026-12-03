@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:51'
+updated_date: '2026-12-03 05:44'
 labels:
   - code-audit
   - research
@@ -58,5 +58,5 @@ Reason: Restore the existing public behavior and ownership contract identified i
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-A real 10,103-membership SQLite regression found late title, body and tag matches with correct ordering, continuation and final-page exhaustion. All 60 module tests passed with the admitted profile fixture. [Implementation PR #3958](https://github.com/rmusser01/tldw_chatbook/pull/3958).
+A real 10,103-membership SQLite regression reached late title, body and tag matches with bounded reads and correct final-page exhaustion. All 60 Quick Notes cases passed under ordinary pytest selection, including real owner transactions and lease recovery. The clean-dev round-trip control failed during raw-source registration before its assertions. [Implementation PR #3958](https://github.com/rmusser01/tldw_chatbook/pull/3958).
 <!-- SECTION:NOTES:END -->
