@@ -2866,7 +2866,7 @@ async def test_repeated_real_spawn_stop_has_one_reaper_and_no_retained_generatio
 
 
 _FAKE_SERVER_OWNER = r"""
-import json, socket, subprocess, sys, time
+import http.client, json, socket, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, sys.argv[2])
 from Tests.TTS.fixtures.fake_audiocpp_server import write_executable_wrapper
@@ -2881,10 +2881,14 @@ server = subprocess.Popen(
 )
 for _ in range(500):
     try:
-        socket.create_connection(('127.0.0.1', port), .1).close()
-        break
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=.5)
+        connection.request('GET', '/health')
+        if connection.getresponse().status == 200:
+            break
     except OSError:
         time.sleep(.01)
+else:
+    sys.exit('the fake server never answered /health')
 print(server.pid, flush=True)
 sys.stdin.read()
 """
@@ -2908,7 +2912,10 @@ def test_fake_server_ends_when_the_process_that_started_it_is_killed(
         text=True,
     )
     try:
-        server = psutil.Process(int(owner.stdout.readline()))
+        line = owner.stdout.readline()
+        assert line, "the fake server never served under its owner"
+        server = psutil.Process(int(line))
+        assert server.status() != psutil.STATUS_ZOMBIE, "it ended before its owner"
     finally:
         owner.kill()
         owner.wait(10)
