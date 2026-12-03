@@ -84,7 +84,14 @@ class WritingDetailPanel(Vertical):
             "scene",
         }
         self.detail_text = (
-            str(self._record_get(entity, "body_markdown", "") or "")
+            str(
+                self._record_get(
+                    entity,
+                    "content_markdown",
+                    self._record_get(entity, "body_markdown", ""),
+                )
+                or ""
+            )
             if self.body_editor_enabled
             else self._metadata_preview(kind, entity)
         )
@@ -98,7 +105,12 @@ class WritingDetailPanel(Vertical):
         ]
         self.version_list_read_only = True
         self.selected_version_id = (
-            str(self._record_get(self.versions[0], "id")) if self.versions else None
+            str(
+                self._record_get(self.versions[0], "id")
+                or self._record_get(self.versions[0], "version_number")
+            )
+            if self.versions
+            else None
         )
         self.version_preview_text = (
             self._version_preview(self.versions[0]) if self.versions else ""
@@ -219,7 +231,8 @@ class WritingDetailPanel(Vertical):
 
     @classmethod
     def _version_preview(cls, version: Any) -> str:
-        body = cls._record_get(version, "body_markdown")
+        payload = cls._record_get(version, "payload", {}) or {}
+        body = payload.get("content_markdown") or payload.get("assembled_markdown") or cls._record_get(version, "body_markdown")
         if body:
             return str(body)
         metadata = cls._record_get(version, "metadata", {}) or {}
