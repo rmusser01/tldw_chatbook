@@ -15,6 +15,7 @@ from tldw_chatbook.Writing_Interop.server_writing_service import (
     REASON_TRASH_RESTORE,
     REASON_VERSION_HISTORY,
 )
+from tldw_chatbook.Writing_Interop.writing_scope_service import WritingScopeService
 from tldw_chatbook.UI.Writing_Modules.writing_controller import WritingController
 from tldw_chatbook.UI.Screens.writing_screen import WritingScreen
 from tldw_chatbook.UI.Writing_Window import WritingWindow
@@ -55,7 +56,9 @@ def test_writing_screen_applies_state_restored_before_compose():
 
 
 class FakeWritingScopeService:
-    def __init__(self, *, server_available=True):
+    def __init__(self, *, server_available=True, restricted_server_history=False):
+        self.capabilities = WritingScopeService(local_service=None, server_service=None)
+        self.restricted_server_history = restricted_server_history
         self.server_available = server_available
         self.calls = []
         self.entities = {
@@ -103,7 +106,7 @@ class FakeWritingScopeService:
                 title="Opening Scene",
                 status="draft",
                 synopsis="Scene synopsis",
-                body_markdown="Draft A",
+                content_markdown="Draft A",
                 word_count=25,
                 sort_order=1,
                 version=1,
@@ -117,33 +120,16 @@ class FakeWritingScopeService:
             ],
         }
         self.structure = {
-            "project": self.entities["project"],
-            "manuscripts": [
-                {
-                    "manuscript": self.entities["manuscript"],
-                    "chapters": [
-                        {
-                            "chapter": self.entities["chapter"],
-                            "scenes": [
-                                self.entities["scene"],
-                            ],
-                        }
-                    ],
-                    "direct_scenes": [],
-                }
-            ],
-            "unassigned_chapters": [
-                {
-                    "chapter": SimpleNamespace(
-                        id="chapter-loose", title="Loose Chapter", version=1
-                    ),
-                    "scenes": [
-                        SimpleNamespace(
-                            id="scene-loose", title="Loose Scene", version=1
-                        ),
-                    ],
-                }
-            ],
+            "project_id": "local-project",
+            "manuscripts": [{
+                **vars(self.entities["manuscript"]),
+                "chapters": [{**vars(self.entities["chapter"]), "scenes": [vars(self.entities["scene"])]}],
+                "scenes": [],
+            }],
+            "unassigned_chapters": [{
+                "id": "chapter-loose", "title": "Loose Chapter", "version": 1,
+                "scenes": [{"id": "scene-loose", "title": "Loose Scene", "version": 1}],
+            }],
         }
         self.versions = [
             SimpleNamespace(
@@ -194,8 +180,8 @@ class FakeWritingScopeService:
             raise ValueError("Server writing backend is unavailable")
         return list(self.projects[mode])
 
-    async def get_project_structure(self, project_id, *, mode):
-        self.calls.append(("get_project_structure", mode, project_id))
+    async def get_structure(self, *, mode, project_id):
+        self.calls.append(("get_structure", mode, project_id))
         if mode == "server" and not self.server_available:
             raise ValueError("Server writing backend is unavailable")
         return self.structure
@@ -206,13 +192,13 @@ class FakeWritingScopeService:
             id="server-project-new", title=payload["title"], version=1
         )
 
-    async def create_manuscript(self, project_id, *, mode, **payload):
+    async def create_manuscript(self, *, project_id, mode, **payload):
         self.calls.append(("create_manuscript", mode, project_id, dict(payload)))
         return SimpleNamespace(
             id="part-new", project_id=project_id, title=payload["title"], version=1
         )
 
-    async def create_chapter(self, project_id, *, mode, manuscript_id=None, **payload):
+    async def create_chapter(self, *, project_id, mode, manuscript_id=None, **payload):
         self.calls.append(
             ("create_chapter", mode, project_id, manuscript_id, dict(payload))
         )
@@ -225,14 +211,13 @@ class FakeWritingScopeService:
         )
 
     async def create_scene(
-        self, project_id, *, mode, chapter_id=None, manuscript_id=None, **payload
+        self, *, mode, chapter_id=None, manuscript_id=None, **payload
     ):
         self.calls.append(
-            ("create_scene", mode, project_id, chapter_id, manuscript_id, dict(payload))
+            ("create_scene", mode, chapter_id, manuscript_id, dict(payload))
         )
         return SimpleNamespace(
             id="scene-new",
-            project_id=project_id,
             chapter_id=chapter_id,
             manuscript_id=manuscript_id,
             title=payload["title"],
@@ -240,237 +225,124 @@ class FakeWritingScopeService:
             version=1,
         )
 
-    async def get_project(self, entity_id, *, mode, include_deleted=False):
-        self.calls.append(("get_project", mode, entity_id, include_deleted))
+    async def get_project(self, *, mode, project_id):
+        self.calls.append(("get_project", mode, project_id))
         return self.entities["project"]
 
-    async def get_manuscript(self, entity_id, *, mode, include_deleted=False):
-        self.calls.append(("get_manuscript", mode, entity_id, include_deleted))
-        return self.entities["manuscript"]
-
-    async def get_chapter(self, entity_id, *, mode, include_deleted=False):
-        self.calls.append(("get_chapter", mode, entity_id, include_deleted))
-        return self.entities["chapter"]
-
-    async def get_scene(self, entity_id, *, mode, include_deleted=False):
-        self.calls.append(("get_scene", mode, entity_id, include_deleted))
-        return self.entities["scene"]
-
-    async def update_project(self, entity_id, payload, expected_version, *, mode):
+    async def update_project(
+        self, *, mode, project_id, expected_version=None, **payload
+    ):
         self.calls.append(
-            ("update_project", mode, entity_id, dict(payload), expected_version)
+            ("update_project", mode, project_id, dict(payload), expected_version)
         )
         return self.entities["project"]
 
-    async def update_manuscript(self, entity_id, payload, expected_version, *, mode):
+    async def delete_project(self, *, mode, project_id, expected_version=None):
+        self.calls.append(("delete_project", mode, project_id, expected_version))
+        return SimpleNamespace(id=project_id, deleted=True)
+
+    async def get_manuscript(self, *, mode, manuscript_id):
+        self.calls.append(("get_manuscript", mode, manuscript_id))
+        return self.entities["manuscript"]
+
+    async def update_manuscript(
+        self, *, mode, manuscript_id, expected_version=None, **payload
+    ):
         self.calls.append(
-            ("update_manuscript", mode, entity_id, dict(payload), expected_version)
+            ("update_manuscript", mode, manuscript_id, dict(payload), expected_version)
         )
         return self.entities["manuscript"]
 
-    async def update_chapter(self, entity_id, payload, expected_version, *, mode):
+    async def delete_manuscript(self, *, mode, manuscript_id, expected_version=None):
+        self.calls.append(("delete_manuscript", mode, manuscript_id, expected_version))
+        return SimpleNamespace(id=manuscript_id, deleted=True)
+
+    async def get_chapter(self, *, mode, chapter_id):
+        self.calls.append(("get_chapter", mode, chapter_id))
+        return self.entities["chapter"]
+
+    async def update_chapter(
+        self, *, mode, chapter_id, expected_version=None, **payload
+    ):
         self.calls.append(
-            ("update_chapter", mode, entity_id, dict(payload), expected_version)
+            ("update_chapter", mode, chapter_id, dict(payload), expected_version)
         )
         return self.entities["chapter"]
 
-    async def update_scene(self, entity_id, payload, expected_version, *, mode):
-        self.calls.append(
-            ("update_scene", mode, entity_id, dict(payload), expected_version)
-        )
+    async def delete_chapter(self, *, mode, chapter_id, expected_version=None):
+        self.calls.append(("delete_chapter", mode, chapter_id, expected_version))
+        return SimpleNamespace(id=chapter_id, deleted=True)
+
+    async def get_scene(self, *, mode, scene_id):
+        self.calls.append(("get_scene", mode, scene_id))
         return self.entities["scene"]
 
-    async def delete_project(self, entity_id, *, mode, expected_version=None):
-        self.calls.append(("delete_project", mode, entity_id, expected_version))
-        return SimpleNamespace(id=entity_id, deleted=True)
-
-    async def delete_manuscript(self, entity_id, *, mode, expected_version=None):
-        self.calls.append(("delete_manuscript", mode, entity_id, expected_version))
-        return SimpleNamespace(id=entity_id, deleted=True)
-
-    async def delete_chapter(self, entity_id, *, mode, expected_version=None):
-        self.calls.append(("delete_chapter", mode, entity_id, expected_version))
-        return SimpleNamespace(id=entity_id, deleted=True)
-
-    async def delete_scene(self, entity_id, *, mode, expected_version=None):
-        self.calls.append(("delete_scene", mode, entity_id, expected_version))
-        return SimpleNamespace(id=entity_id, deleted=True)
-
-    async def assign_chapter(
-        self, entity_id, manuscript_id, *, mode, expected_version=None, sort_order=None
-    ):
+    async def update_scene(self, *, mode, scene_id, expected_version=None, **payload):
         self.calls.append(
-            (
-                "assign_chapter",
-                mode,
-                entity_id,
-                manuscript_id,
-                expected_version,
-                sort_order,
-            )
+            ("update_scene", mode, scene_id, dict(payload), expected_version)
         )
-        return self.entities["chapter"]
-
-    async def reorder_items(self, project_id, entity_type, items, *, mode):
-        self.calls.append(("reorder_items", mode, project_id, entity_type, list(items)))
-        return list(items)
-
-    async def move_scene(
-        self,
-        scene_id,
-        manuscript_id,
-        chapter_id,
-        *,
-        mode,
-        expected_version=None,
-        sort_order=None,
-    ):
-        self.calls.append(
-            (
-                "move_scene",
-                mode,
-                scene_id,
-                manuscript_id,
-                chapter_id,
-                expected_version,
-                sort_order,
-            )
-        )
+        if "content_markdown" in payload:
+            self.entities["scene"].content_markdown = payload["content_markdown"]
         return self.entities["scene"]
 
-    async def search_project(self, project_id, query, *, mode, limit=20):
-        self.calls.append(("search_project", mode, project_id, query, limit))
-        return [{"source": mode, "id": "scene-1", "title": "Opening Scene"}]
+    async def delete_scene(self, *, mode, scene_id, expected_version=None):
+        self.calls.append(("delete_scene", mode, scene_id, expected_version))
+        return SimpleNamespace(id=scene_id, deleted=True)
 
-    async def autosave_scene(
-        self, entity_id, *, mode, body_markdown, expected_version=None
-    ):
+    async def reorder_entities(self, *, mode, project_id, entity_type, items):
         self.calls.append(
-            ("autosave_scene", mode, entity_id, body_markdown, expected_version)
+            ("reorder_entities", mode, project_id, entity_type, list(items))
         )
-        self.entities["scene"].body_markdown = body_markdown
-        return self.entities["scene"]
+        return True
 
-    async def create_version(
-        self,
-        entity_kind,
-        entity_id,
-        *,
-        mode,
-        snapshot=None,
-        body_markdown=None,
-        label=None,
-    ):
-        self.calls.append(
-            (
-                "create_version",
-                mode,
-                entity_kind,
-                entity_id,
-                snapshot,
-                body_markdown,
-                label,
-            )
-        )
+    async def create_version(self, *, entity_type, entity_id, mode, label=None):
+        self.calls.append(("create_version", mode, entity_type, entity_id, label))
         return self.versions[0]
 
-    async def list_versions(
-        self,
-        entity_kind,
-        entity_id,
-        *,
-        mode,
-        include_deleted=False,
-        limit=100,
-        offset=0,
-    ):
-        self.calls.append(
-            (
-                "list_versions",
-                mode,
-                entity_kind,
-                entity_id,
-                include_deleted,
-                limit,
-                offset,
-            )
-        )
+    async def list_versions(self, *, entity_type, entity_id, mode):
+        self.calls.append(("list_versions", mode, entity_type, entity_id))
         return list(self.versions)
 
-    async def restore_version_to_working_state(
-        self, version_id, *, mode, entity_kind="scene", expected_version=None
+    async def restore_version(
+        self, *, mode, entity_type, entity_id, version_number, expected_version=None
     ):
         self.calls.append(
             (
-                "restore_version_to_working_state",
+                "restore_version",
                 mode,
-                version_id,
-                entity_kind,
+                entity_type,
+                entity_id,
+                version_number,
                 expected_version,
             )
         )
-        self.entities[entity_kind].body_markdown = "Draft A"
-        return self.entities[entity_kind]
+        self.entities[entity_type].content_markdown = "Draft A"
+        return self.entities[entity_type]
 
-    async def list_trash(self, project_id=None, *, mode, limit=100, offset=0):
-        self.calls.append(("list_trash", mode, project_id, limit, offset))
+    async def list_trash(self, *, mode, entity_type=None):
+        self.calls.append(("list_trash", mode, entity_type))
         return list(self.trash_entries)
 
-    async def restore_project(self, entity_id, *, mode, expected_version=None):
-        self.calls.append(("restore_project", mode, entity_id, expected_version))
+    async def restore_trash(
+        self, *, mode, entity_type, entity_id, expected_version=None
+    ):
+        self.calls.append(
+            ("restore_trash", mode, entity_type, entity_id, expected_version)
+        )
         self.trash_entries = [
             entry for entry in self.trash_entries if entry.entity_id != entity_id
         ]
-        return self.entities["project"]
-
-    async def restore_manuscript(self, entity_id, *, mode, expected_version=None):
-        self.calls.append(("restore_manuscript", mode, entity_id, expected_version))
-        self.trash_entries = [
-            entry for entry in self.trash_entries if entry.entity_id != entity_id
-        ]
-        return self.entities["manuscript"]
-
-    async def restore_chapter(self, entity_id, *, mode, expected_version=None):
-        self.calls.append(("restore_chapter", mode, entity_id, expected_version))
-        self.trash_entries = [
-            entry for entry in self.trash_entries if entry.entity_id != entity_id
-        ]
-        return self.entities["chapter"]
-
-    async def restore_scene(self, entity_id, *, mode, expected_version=None):
-        self.calls.append(("restore_scene", mode, entity_id, expected_version))
-        self.trash_entries = [
-            entry for entry in self.trash_entries if entry.entity_id != entity_id
-        ]
-        return self.entities["scene"]
+        return self.entities[entity_type]
 
     def get_capability(self, **kwargs):
-        mode = kwargs.get("mode")
-        action = kwargs.get("action")
-        entity_kind = kwargs.get("entity_kind")
-        parent_kind = kwargs.get("parent_kind")
-        if mode == "server" and action == "create_version":
-            return SimpleNamespace(
-                supported=False, reason=REASON_VERSION_HISTORY, metadata=kwargs
-            )
-        if mode == "server" and action == "restore_deleted":
-            return SimpleNamespace(
-                supported=False, reason=REASON_TRASH_RESTORE, metadata=kwargs
-            )
-        if mode == "server" and action == "reparent" and entity_kind == "scene":
-            return SimpleNamespace(
-                supported=False, reason=REASON_SCENE_REPARENT, metadata=kwargs
-            )
-        if (
-            mode == "server"
-            and action in {"create", "move"}
-            and entity_kind == "scene"
-            and parent_kind == "manuscript"
-        ):
-            return SimpleNamespace(
-                supported=False, reason=REASON_DIRECT_MANUSCRIPT_SCENE, metadata=kwargs
-            )
-        return SimpleNamespace(supported=True, reason=None, metadata=kwargs)
+        if self.restricted_server_history and kwargs["mode"] == "server":
+            reason = {
+                "create_version": REASON_VERSION_HISTORY,
+                "restore_deleted": REASON_TRASH_RESTORE,
+            }.get(kwargs["action"])
+            if reason:
+                return SimpleNamespace(supported=False, reason=reason, metadata=kwargs)
+        return self.capabilities.get_capability(**kwargs)
 
 
 def _writing_window(scope=None):
@@ -535,6 +407,7 @@ async def test_missing_server_configuration_shows_unavailable_state_without_loca
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_mounted_server_unavailable_state_updates_visible_status():
     scope = FakeWritingScopeService(server_available=False)
 
@@ -600,7 +473,7 @@ async def test_controller_autosaves_scene_body_through_scene_autosave():
         expected_version=1,
     )
 
-    assert ("autosave_scene", "local", "scene-1", "Draft B", 1) in scope.calls
+    assert ("update_scene", "local", "scene-1", {"content_markdown": "Draft B"}, 1) in scope.calls
 
 
 @pytest.mark.asyncio
@@ -783,11 +656,7 @@ async def test_window_restore_local_version_updates_working_state_and_detail():
 
     assert restored is scope.entities["scene"]
     assert (
-        "restore_version_to_working_state",
-        "local",
-        "version-1",
-        "scene",
-        1,
+        "restore_version", "local", "scene", "scene-1", 1, 1,
     ) in scope.calls
     assert window.detail_panel.detail_text == "Draft A"
 
@@ -801,10 +670,10 @@ async def test_window_local_trash_can_restore_deleted_entities():
     for entry in list(entries):
         await window.restore_trash_entry(entry)
 
-    assert ("restore_project", "local", "local-project", None) in scope.calls
-    assert ("restore_manuscript", "local", "manuscript-1", None) in scope.calls
-    assert ("restore_chapter", "local", "chapter-1", None) in scope.calls
-    assert ("restore_scene", "local", "scene-1", None) in scope.calls
+    assert ("restore_trash", "local", "project", "local-project", None) in scope.calls
+    assert ("restore_trash", "local", "manuscript", "manuscript-1", None) in scope.calls
+    assert ("restore_trash", "local", "chapter", "chapter-1", None) in scope.calls
+    assert ("restore_trash", "local", "scene", "scene-1", None) in scope.calls
     assert window.detail_panel.trash_entries == []
 
 
@@ -886,7 +755,7 @@ async def test_server_child_create_and_chapter_assignment_route_through_scope_me
         None,
         {"title": "Loose Server Chapter"},
     ) in scope.calls
-    assert ("assign_chapter", "server", "chapter-1", None, 5, 10) in scope.calls
+    assert ("update_chapter", "server", "chapter-1", {"manuscript_id": None, "sort_order": 10}, 5) in scope.calls
 
 
 def test_server_action_states_expose_unsupported_reason_codes():
@@ -901,10 +770,8 @@ def test_server_action_states_expose_unsupported_reason_codes():
 
     assert direct_scene.supported is False
     assert direct_scene.reason == REASON_DIRECT_MANUSCRIPT_SCENE
-    assert version.supported is False
-    assert version.reason == REASON_VERSION_HISTORY
-    assert trash.supported is False
-    assert trash.reason == REASON_TRASH_RESTORE
+    assert version.supported is True
+    assert trash.supported is True
     assert reparent.supported is False
     assert reparent.reason == REASON_SCENE_REPARENT
 
@@ -923,16 +790,15 @@ async def test_server_scene_create_is_enabled_only_under_chapter():
     assert (
         "create_scene",
         "server",
-        "local-project",
         "chapter-1",
         None,
-        {"title": "Server Scene", "body_markdown": "Draft"},
+        {"title": "Server Scene", "content_markdown": "Draft"},
     ) in scope.calls
 
 
 @pytest.mark.asyncio
-async def test_server_versions_and_trash_are_disabled_with_visible_reasons():
-    scope = FakeWritingScopeService()
+async def test_restricted_server_versions_and_trash_are_disabled_with_visible_reasons():
+    scope = FakeWritingScopeService(restricted_server_history=True)
     window = _writing_window(scope)
     window.current_source = "server"
 
@@ -960,8 +826,8 @@ async def test_server_versions_and_trash_are_disabled_with_visible_reasons():
 
 
 @pytest.mark.asyncio
-async def test_server_version_reason_survives_autosave_refresh():
-    scope = FakeWritingScopeService()
+async def test_restricted_server_version_reason_survives_autosave_refresh():
+    scope = FakeWritingScopeService(restricted_server_history=True)
     window = _writing_window(scope)
     window.current_source = "server"
 
@@ -1000,32 +866,24 @@ async def test_controller_reorder_move_and_search_are_source_specific():
         expected_version=1,
         sort_order=3,
     )
-    local_results = await controller.search_project(
-        "local", "local-project", "Opening", limit=5
-    )
-    server_results = await controller.search_project(
-        "server", "local-project", "Opening", limit=5
-    )
+    for source in ("local", "server"):
+        search = controller.get_capability(source, action="search_project", entity_kind="project")
+        assert not search.supported
+        assert "Project-wide" in search.reason
 
     assert (
-        "reorder_items",
+        "reorder_entities",
         "local",
         "local-project",
         "scenes",
         [{"id": "scene-1", "sort_order": 2, "version": 1}],
     ) in scope.calls
-    assert ("move_scene", "local", "scene-1", "manuscript-1", None, 1, 3) in scope.calls
-    assert local_results == [
-        {"source": "local", "id": "scene-1", "title": "Opening Scene"}
-    ]
-    assert server_results == [
-        {"source": "server", "id": "scene-1", "title": "Opening Scene"}
-    ]
-    assert ("search_project", "local", "local-project", "Opening", 5) in scope.calls
-    assert ("search_project", "server", "local-project", "Opening", 5) in scope.calls
+    assert ("update_scene", "local", "scene-1",
+            {"manuscript_id": "manuscript-1", "chapter_id": None, "sort_order": 3}, 1) in scope.calls
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_mounted_project_list_renders_and_selects_project():
     scope = FakeWritingScopeService()
 
@@ -1040,11 +898,12 @@ async def test_mounted_project_list_renders_and_selects_project():
             SimpleNamespace(item=project_list.children[0])
         )
 
-    assert ("get_project_structure", "local", "local-project") in scope.calls
+    assert ("get_structure", "local", "local-project") in scope.calls
     assert window.outline_tree.labels[0] == "Local Draft"
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_mounted_outline_tree_renders_and_selects_nodes():
     async with _mounted_production_writing_window() as (app, window, _pilot):
         await window.load_project_structure("local-project")
@@ -1077,13 +936,13 @@ async def test_controller_runs_sync_service_calls_off_the_event_loop():
             observed.append(threading.current_thread().name)
             return [{"id": "local-project", "title": "Novel"}]
 
-        def get_project(self, entity_id, *, mode=None, include_deleted=False):
+        def get_project(self, *, project_id, mode=None):
             observed.append(threading.current_thread().name)
-            return {"id": entity_id, "title": "Novel", "version": 1}
+            return {"id": project_id, "title": "Novel", "version": 1}
 
-        def update_project(self, entity_id, payload, expected_version, *, mode=None):
+        def update_project(self, *, project_id, expected_version, mode=None, **payload):
             observed.append(threading.current_thread().name)
-            return {"id": entity_id, **dict(payload), "version": 2}
+            return {"id": project_id, **dict(payload), "version": 2}
 
     controller = WritingController(_SyncScopeService())
 
@@ -1329,3 +1188,134 @@ async def test_close_leaves_a_wedged_operations_connection_open(tmp_path, monkey
     assert not failures, f"the wedged operation hit a closed connection: {failures}"
     assert service.get_project(project["id"])["synopsis"] == "survived"
     service.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_live_writing_sidebar_opens_real_sqlite_outline_and_edits_scene(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.Writing_Interop.local_writing_service import LocalWritingService
+    from tldw_chatbook.Writing_Interop.writing_scope_service import WritingScopeService
+
+    owner = LocalWritingService(tmp_path / "writing.sqlite")
+    service = WritingScopeService(local_service=owner, server_service=None)
+    project = await service.create_project(mode="local", title="New manuscript")
+    manuscript = await service.create_manuscript(
+        mode="local", project_id=project["id"], title="Part one"
+    )
+    chapter = await service.create_chapter(
+        mode="local",
+        project_id=project["id"],
+        manuscript_id=manuscript["id"],
+        title="Chapter one",
+    )
+    scene = await service.create_scene(
+        mode="local",
+        chapter_id=chapter["id"],
+        title="Opening",
+        content_markdown="Original draft",
+    )
+    try:
+        async with _mounted_production_writing_window(service) as (app, window, pilot):
+            await window.load_projects("local")
+            projects = app.query_one("#writing-project-list", ListView)
+            projects.index = 0
+            projects.focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert window.outline_tree.labels == [
+                "New manuscript",
+                "Part one",
+                "Chapter one",
+                "Opening",
+            ]
+            tree = app.query_one("#writing-outline-tree", Tree)
+            node = tree.root.children[0].children[0].children[0]
+            assert node.data["id"] == scene["id"]
+            await window._handle_outline_node_selected(SimpleNamespace(node=node))
+            editor = app.query_one("#writing-detail-editor", TextArea)
+            assert editor.text == "Original draft"
+            editor.text = "Revised draft"
+            await window.autosave_selected_entity()
+            saved = await service.get_scene(mode="local", scene_id=scene["id"])
+            assert saved["content_markdown"] == "Revised draft"
+            version = await window.create_new_version()
+            editor.text = "Later edit"
+            await window.autosave_selected_entity()
+            restored = await window.restore_selected_version(version["id"])
+            assert restored["content_markdown"] == "Revised draft"
+            moved = await window.controller.move_scene(
+                "local",
+                scene["id"],
+                chapter_id=None,
+                manuscript_id=manuscript["id"],
+                expected_version=restored["version"],
+            )
+            assert (moved["chapter_id"], moved["manuscript_id"]) == (
+                None,
+                manuscript["id"],
+            )
+            other = await service.create_project(mode="local", title="Another project")
+            outside = await service.create_manuscript(
+                mode="local", project_id=other["id"], title="Other part"
+            )
+            assigned = await window.controller.assign_chapter(
+                "local",
+                chapter["id"],
+                manuscript_id=None,
+                expected_version=chapter["version"],
+            )
+            assert assigned["manuscript_id"] is None
+            assert await window.controller.reorder_items(
+                "local",
+                project["id"],
+                "chapters",
+                [
+                    {
+                        "id": chapter["id"],
+                        "version": assigned["version"],
+                        "sort_order": 2,
+                    }
+                ],
+            )
+            with pytest.raises(ValueError, match="does not belong"):
+                await window.controller.assign_chapter(
+                    "local",
+                    chapter["id"],
+                    manuscript_id=outside["id"],
+                    expected_version=None,
+                )
+            with pytest.raises(ValueError, match="does not belong"):
+                await window.controller.move_scene(
+                    "local",
+                    scene["id"],
+                    chapter_id=None,
+                    manuscript_id=outside["id"],
+                    expected_version=moved["version"],
+                )
+            assert (await service.get_scene(mode="local", scene_id=scene["id"]))[
+                "manuscript_id"
+            ] == manuscript["id"]
+            assert await window.controller.delete_current(
+                "local", "scene", scene["id"], moved["version"]
+            )
+            trashed = await window.load_trash(project["id"])
+            assert [entry["entity_id"] for entry in trashed] == [scene["id"]]
+            assert (await window.restore_trash_entry(trashed[0]))["id"] == scene["id"]
+            original = service.get_structure
+
+            async def unavailable(**kwargs):
+                raise RuntimeError("Writing storage is unavailable")
+
+            monkeypatch.setattr(service, "get_structure", unavailable)
+            projects.focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert "retry" in window.status_message
+            assert window.current_project_id is None
+            monkeypatch.setattr(service, "get_structure", original)
+            await window.load_project_structure(project["id"])
+            assert window.current_project_id == project["id"]
+    finally:
+        owner.close()
