@@ -60,12 +60,14 @@ MOBILE_STREAM_PATH = "/api/v1/mobile/stream"
 #: — no liveness kill (ADR-234).
 IDLE_PING_SECONDS = 30.0
 
+#: Maximum time to write one frame or finish closing a stalled connection.
+STREAM_SEND_TIMEOUT_SECONDS = 10.0
+
 #: Stream close code for an expired/revoked session: the client redirects
 #: to ``/auth/login``, preserving the composer draft in sessionStorage.
 CLOSE_AUTH_EXPIRED = 4401
 
-#: Stream close code for an engine-side failure (the event subscription
-#: itself broke — never a caller mistake).
+#: A failed subscription or stalled writer asks the phone to reconnect and resync.
 CLOSE_ENGINE_ERROR = 1011
 
 #: Largest accepted mobile JSON body (bytes). The send route allows up to
@@ -483,8 +485,16 @@ async def handle_library_detail(server: Any, request) -> Any:
     return web.json_response({"item": item}, headers=_NO_STORE)
 
 
-class _StreamEngineError(Exception):
-    """Internal marker: the service's event subscription failed (1011)."""
+class _StreamReconnect(Exception):
+    """The phone must reconnect to resume its event stream (1011)."""
+
+
+async def _send_stream_frame(websocket, frame: dict[str, Any]) -> None:
+    try:
+        async with asyncio.timeout(STREAM_SEND_TIMEOUT_SECONDS):
+            await websocket.send_json(frame)
+    except TimeoutError as error:
+        raise _StreamReconnect() from error
 
 
 async def handle_mobile_stream(server: Any, request) -> Any:
@@ -498,9 +508,9 @@ async def handle_mobile_stream(server: Any, request) -> Any:
     ``IDLE_PING_SECONDS`` without outbound traffic. Inbound frames other
     than a ping are ignored in v1. Close codes: ``4401`` when the session
     is revoked mid-stream (the client redirects to ``/auth/login``);
-    ``1011`` for every engine-side end — the event subscription failing,
-    the service/engine failing to start, and the handler's shutdown
-    cancellation — so the phone reads it as a transport failure and
+    ``1011`` when the subscription falls behind or fails, an outbound
+    frame stalls, engine startup fails, or the handler is cancelled
+    during shutdown. The phone reads it as a transport failure and
     reconnects with backoff rather than treating the stream as ended.
     """
     from aiohttp import WSMsgType, web
@@ -546,7 +556,7 @@ async def handle_mobile_stream(server: Any, request) -> Any:
             # Engine-start failure (service construction / relay attach):
             # engine-side, never a caller mistake — 1011, not the generic
             # transport-failure normal close (#3128 minor 7).
-            raise _StreamEngineError() from error
+            raise _StreamReconnect() from error
         loop = asyncio.get_running_loop()
         last_send = loop.time()
         receive_task = asyncio.create_task(websocket.receive())
@@ -560,7 +570,7 @@ async def handle_mobile_stream(server: Any, request) -> Any:
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if not done:
-                await websocket.send_json({"type": "ping"})
+                await _send_stream_frame(websocket, {"type": "ping"})
                 last_send = loop.time()
                 continue
             if receive_task in done:
@@ -575,7 +585,7 @@ async def handle_mobile_stream(server: Any, request) -> Any:
                     except ValueError:
                         frame = None
                     if isinstance(frame, dict) and frame.get("type") == "ping":
-                        await websocket.send_json({"type": "pong"})
+                        await _send_stream_frame(websocket, {"type": "pong"})
                         last_send = loop.time()
                 receive_task = asyncio.create_task(websocket.receive())
             if event_task in done:
@@ -585,9 +595,9 @@ async def handle_mobile_stream(server: Any, request) -> Any:
                     event_task = None
                     break  # service closed the stream; end politely
                 except Exception as error:
-                    raise _StreamEngineError() from error
+                    raise _StreamReconnect() from error
                 event_task = None
-                await websocket.send_json(event.to_wire())
+                await _send_stream_frame(websocket, event.to_wire())
                 last_send = loop.time()
     except asyncio.CancelledError:
         # Server shutdown cancels the handler mid-drain. The stream ends
@@ -596,7 +606,7 @@ async def handle_mobile_stream(server: Any, request) -> Any:
         # close as a politely-ended stream (#3128 minor 7). The subscriber
         # still drains below.
         close_code = CLOSE_ENGINE_ERROR
-    except _StreamEngineError:
+    except _StreamReconnect:
         close_code = CLOSE_ENGINE_ERROR
     except Exception as error:  # noqa: BLE001 - transport failure; the socket is gone
         # One diagnostic line, ids/types only (no content, no credentials),
@@ -623,8 +633,9 @@ async def handle_mobile_stream(server: Any, request) -> Any:
                 await events.aclose()
         unregister_channel()
         with contextlib.suppress(Exception):
-            if close_code is None:
-                await websocket.close()
-            else:
-                await websocket.close(code=close_code)
+            async with asyncio.timeout(STREAM_SEND_TIMEOUT_SECONDS):
+                if close_code is None:
+                    await websocket.close()
+                else:
+                    await websocket.close(code=close_code)
     return websocket
