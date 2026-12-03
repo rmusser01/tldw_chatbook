@@ -293,14 +293,17 @@ async def in_loop(name):
     await done
 
 
-async def server_loop():
-    await in_loop("server-loop")
-    # A worker thread of the server process: log only, as in the TUI.
-    thread = threading.Thread(
-        target=lambda: server_lib.error("serve-probe server-worker-thread error")
-    )
+def on_worker_thread(message):
+    thread = threading.Thread(target=lambda: server_lib.error(message))
     thread.start()
     thread.join()
+
+
+async def server_loop():
+    await in_loop("server-loop")
+    # A worker thread of a process no TUI is drawing on: log only while the
+    # file sink is installed, the terminal when it is not.
+    on_worker_thread("serve-probe server-worker-thread error")
 
 
 class StandInApp:
@@ -314,12 +317,22 @@ async def app_owned_loop():
     register_running_app(app)
     try:
         await in_loop("app-owned-loop")
+        # A worker thread while a TUI owns the loop: never the terminal.
+        on_worker_thread("serve-probe app-owned-worker-thread error")
     finally:
         unregister_running_app(app)
 
 
+async def abandoned_registration():
+    # An app whose unmount raised before it unregistered: its loop closes when
+    # asyncio.run returns, and no TUI is drawing any more.
+    register_running_app(StandInApp())
+
+
 asyncio.run(server_loop())
 asyncio.run(app_owned_loop())
+asyncio.run(abandoned_registration())
+on_worker_thread("serve-probe after-closed-app-loop worker-thread error")
 
 for handler in logging.getLogger().handlers:
     handler.flush()
@@ -585,12 +598,51 @@ def test_app_owned_loop_record_stays_off_the_terminal(serve_probe, record) -> No
     assert record in serve_probe.log_text
 
 
-def test_serve_worker_thread_record_goes_to_the_log_only(serve_probe) -> None:
-    """Unchanged by r2: a worker-thread record never prints, TUI or not."""
-    record = "serve-probe server-worker-thread error"
+@pytest.mark.parametrize(
+    "record",
+    (
+        "serve-probe server-worker-thread error",
+        "serve-probe app-owned-worker-thread error",
+        "serve-probe after-closed-app-loop worker-thread error",
+    ),
+)
+def test_worker_thread_record_goes_to_the_log_only_with_a_file_sink(
+    serve_probe, record
+) -> None:
+    """With the private file sink installed, a worker-thread record goes to
+    the log only, TUI or not (TASK-34100.13's direction for pre-TUI notices)."""
     assert record not in serve_probe.stderr
     assert serve_probe.log_text is not None
     assert record in serve_probe.log_text
+
+
+@pytest.mark.parametrize(
+    "record",
+    (
+        "serve-probe server-worker-thread error",
+        "serve-probe after-closed-app-loop worker-thread error",
+    ),
+)
+def test_worker_thread_record_prints_without_a_file_sink_or_a_tui(
+    serve_probe_without_file_sink, record
+) -> None:
+    """g14-r2 (d): with no private file sink and no TUI owning a loop, the
+    terminal is a worker-thread record's only sink, so it prints once (AC #2:
+    nothing is silently dropped). That includes a registration left behind by
+    an app whose loop has since closed. RED on the unconditional
+    worker-thread drop (fff374c939)."""
+    stderr = serve_probe_without_file_sink.stderr
+    assert stderr.count(record) == 1, stderr[-2000:]
+
+
+def test_worker_thread_record_never_prints_over_a_tui_even_without_a_file_sink(
+    serve_probe_without_file_sink,
+) -> None:
+    """While an app owns the running loop, a worker-thread record stays off
+    the terminal even with no file sink (AC #1): printing it is exactly the
+    stray text over the tab bar this task removed."""
+    record = "serve-probe app-owned-worker-thread error"
+    assert record not in serve_probe_without_file_sink.stderr
 
 
 def test_serve_probe_file_sink_is_really_disabled(
