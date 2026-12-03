@@ -967,7 +967,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-34000.30 follow-up (b) review Minor 1 (same owner
     # decision): the return re-applies only a transfer whose region is back
     # on screen: 9354 -> 9360 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9360,
+    # 2026-12-03, TASK-34000.30 N-19 (owner decision: expand limits, don't
+    # contort code): the Receipts Retry handler and its focus role:
+    # 9360 -> 9368 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9368,
     # See the dev-side-controller note above the character-repair row. Dev
     # landed this file at 195 lines; the +3 is this merge's own port -- the
     # `apply_navigation_context` gate read the flat `_library_prompts_
@@ -1057,7 +1060,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-12, rebased onto dev 4b90eb860b: 2555 -> 2554 (dev measures
     # 2467; polish-1b's own +87; same owner decision: expand limits,
     # don't contort code).
-    "tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py": 2554,
+    # 2026-12-03, TASK-34000.30 N-19 (owner decision: expand limits, don't
+    # contort code): Receipts read every root and count the histories that
+    # could not be read; the chooser keeps both facts: 2554 -> 2563 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py": 2563,
     "tldw_chatbook/UI/Library_Modules/library_prompt_browse_controller.py": 281,
     # 2026-09-05, wave-6 task 2 (prompts controller PR, series 2/3): born
     # governed the moment this file existed (task-31203 AC#4's glob-based

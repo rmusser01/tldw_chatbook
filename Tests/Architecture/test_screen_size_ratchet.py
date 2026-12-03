@@ -1783,7 +1783,12 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: 33629 lines / 1317 methods under the row above): the return to Library
     #: notes settles a running transfer's state and an owed tree reload:
     #: 33629 -> 33635 lines, methods unchanged (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33635, 1317),
+    #: 2026-12-03, TASK-34000.30 N-19 (owner decision: expand limits, don't
+    #: contort code): the Receipts Retry delegator (its own canvas message; no
+    #: existing handler means "re-read Receipts"), its focus role, and the
+    #: re-read when the runtime settles: 33635 -> 33647 lines, 1317 -> 1318
+    #: methods (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33647, 1318),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

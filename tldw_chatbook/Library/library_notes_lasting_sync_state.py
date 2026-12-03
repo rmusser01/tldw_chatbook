@@ -688,6 +688,14 @@ class LibraryNotesLastingSyncSnapshot:
     It names where the control returns to -- "‹ Sync folders" for a review
     opened from Manage sync folders, else "‹ Notes". Fixed copy, set by the
     Notes controller from the route it entered by."""
+    write_receipts_unreadable: int = 0
+    """TASK-34000.30 (N-19): how many sync folders' write history could not be
+    read at the last Receipts refresh. Receipts says so and offers Retry, and
+    its "No writes yet" copy is shown only when this is zero."""
+    write_receipts_read: bool = False
+    """TASK-34000.30 (N-19): whether Receipts has been read at least once.
+    Until then the section says it is reading -- "No writes yet" claims a
+    read that has not happened (the list composes before its first read)."""
 
     def __post_init__(self) -> None:
         if self.phase not in _PHASES:
@@ -706,6 +714,13 @@ class LibraryNotesLastingSyncSnapshot:
             raise TypeError("write_receipts must be a tuple of write receipts")
         if len(self.write_receipts) > 20:
             raise ValueError("write_receipts must be bounded to one page")
+        if (
+            type(self.write_receipts_unreadable) is not int
+            or self.write_receipts_unreadable < 0
+        ):
+            raise ValueError("write_receipts_unreadable must be a non-negative integer")
+        if type(self.write_receipts_read) is not bool:
+            raise TypeError("write_receipts_read must be a boolean")
         if type(self.lasting_available) is not bool:
             raise TypeError("lasting_available must be a boolean")
         if (

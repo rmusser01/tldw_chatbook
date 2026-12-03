@@ -976,19 +976,24 @@ class LibraryNotesSyncController:
         )
 
     async def refresh_receipts(self) -> None:
-        """Project the newest completed writes across the visible roots.
+        """Project the newest completed writes across every sync folder.
 
         task-32534 AC#3: lasting sync writes to disk and into notes on its
         own schedule; before this the only trace was the file itself.
+        TASK-34000.30 (N-19): every root, not the visible page, and a root
+        whose history cannot be read is counted -- never shown as "no
+        writes" (``write_receipts_unreadable``).
         """
 
         collected: list[tuple[int, LastingSyncWriteReceipt]] = []
-        for row in self._state.roots:
+        unreadable = 0
+        for row in self._all_roots:
             try:
                 receipts = await self._runtime.write_receipts(row.root_id)
             except Exception as error:  # noqa: BLE001 - bounded, metadata only
                 # Fix round 1: one root that cannot answer used to abort the
                 # loop and blank every other root's receipts.
+                unreadable += 1
                 logger.warning(
                     "notes sync receipts unavailable for one root; error_type={}",
                     type(error).__name__,
@@ -1012,6 +1017,8 @@ class LibraryNotesSyncController:
         self._state = replace(
             self._state,
             write_receipts=tuple(receipt for _, receipt in collected[:20]),
+            write_receipts_unreadable=unreadable,
+            write_receipts_read=True,
         )
         self._publish()
 
@@ -1084,6 +1091,8 @@ class LibraryNotesSyncController:
             root_page=self._state.root_page,
             root_page_count=self._state.root_page_count,
             write_receipts=self._state.write_receipts,
+            write_receipts_unreadable=self._state.write_receipts_unreadable,
+            write_receipts_read=self._state.write_receipts_read,
         )
         self._publish()
         return True

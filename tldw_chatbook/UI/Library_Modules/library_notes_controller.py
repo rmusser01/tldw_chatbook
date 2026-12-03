@@ -2297,6 +2297,7 @@ class LibraryNotesController:
             "lasting-folder-choose": "#notes-sync-folder-choose",
             "lasting-check": "#notes-sync-check",
             "lasting-roots-back": "#notes-sync-roots-back",
+            "lasting-receipts-retry": "#notes-sync-receipts-retry",  # TASK-34000.30
             "import-body": "#note-import-body",
             "import-add-source": "#note-import-add-source",
             "import-destination": "#note-import-destination",
@@ -6821,6 +6822,13 @@ class LibraryNotesController:
         event.stop()
         page = self._library_notes_sync_controller.snapshot.root_page + event.delta
         self._library_notes_sync_controller.set_root_page(page)
+    @on(LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested)
+    def handle_library_notes_sync_receipts_retry(
+        self, event: LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested
+    ) -> None:
+        """Re-read every sync folder's write history (TASK-34000.30 N-19)."""
+        event.stop()
+        notes_sync_attention.schedule_manage_sync_folders_receipts(self)
     @on(LibraryNotesSyncRootsCanvas.RootActionRequested)
     async def handle_library_notes_lasting_root_action(
         self, event: LibraryNotesSyncRootsCanvas.RootActionRequested

@@ -896,10 +896,18 @@ read when the app starts and when a folder is set up: rename a sync-managed
 folder in the Notes tree and its row keeps the old title until the next start.
 
 **Receipts**, under the root list, is where the writes lasting sync performs
-on its own show up: the newest 20 across every listed root, newest first, as
+on its own show up: the newest 20 across every sync folder, newest first, as
 "when · what happened · file · note" — "2026-09-14 07:34 · Wrote note to file ·
 People/Sam.md · Sam" for a note you edited in Chatbook, "Updated note from
 file" for a file you edited on disk (task-32534).
+Receipts read every connected folder, not only the page of folders on
+screen. When a folder's history cannot be read — for example in the moments
+after launch, before sync is ready — the section says "Couldn't read sync
+history for N folder(s)." with a **Retry** button instead of claiming
+nothing was written; "No writes yet." means every folder's history was read
+and none had a write. Until the first read finishes, the section says
+"Reading sync history…". It reads again on its own when a folder becomes
+active while the list is open.
 
 Saving a note in Chatbook is enough to produce that "Wrote note to file" row:
 a note inside an active root that you save in the editor is written to its

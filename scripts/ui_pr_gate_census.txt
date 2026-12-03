@@ -4522,3 +4522,10 @@ Tests/UI/test_library_note_export_responsiveness.py::test_returning_to_database_
 # coming back, puts focus back on the user's note row (the running token's
 # state is not re-applied in the list, where its apply replayed the filter).
 Tests/UI/test_library_note_export_responsiveness.py::test_returning_to_the_list_mid_export_keeps_the_users_note_row
+# TASK-34000.30 N-19 (2026-12-03): Manage sync folders ▸ Receipts says
+# "Couldn't read sync history for N folder(s)." with a working Retry when a
+# folder's history could not be read, says "Reading sync history…" before the
+# first read, never composes "No writes yet." unless every history was read,
+# reads every sync folder (not the visible page) and re-reads when a row
+# changes or the runtime settles while the list is open.
+Tests/UI/test_library_notes_sync_receipts_honest.py

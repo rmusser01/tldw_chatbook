@@ -5198,6 +5198,7 @@ class LibraryScreen(BaseAppScreen):
             "notes-sync-folder-choose": "lasting-folder-choose",
             "notes-sync-check": "lasting-check",
             "notes-sync-roots-back": "lasting-roots-back",
+            "notes-sync-receipts-retry": "lasting-receipts-retry",  # TASK-34000.30
             "note-import-add-source": "import-add-source",
             "note-import-destination": "import-destination",
             "note-import-check": "import-check",
@@ -9219,6 +9220,11 @@ class LibraryScreen(BaseAppScreen):
                 )
             return
         self._library_notes_sync_controller.refresh_roots()
+        # TASK-34000.30 (N-19, AC#2): a runtime that settles while Manage sync
+        # folders is open re-reads Receipts there.
+        notes_sync_attention.schedule_manage_sync_folders_receipts(
+            getattr(self, "_notes_controller", None)
+        )
         if (
             self.is_mounted
             and self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
@@ -26901,6 +26907,12 @@ class LibraryScreen(BaseAppScreen):
         self, event: LibraryNotesSyncRootsCanvas.PageRequested
     ) -> None:
         return self._notes_controller.handle_library_notes_lasting_root_page(event)
+
+    @on(LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested)
+    def handle_library_notes_sync_receipts_retry(
+        self, event: LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested
+    ) -> None:
+        return self._notes_controller.handle_library_notes_sync_receipts_retry(event)
 
     @on(LibraryNotesSyncRootsCanvas.RootActionRequested)
     async def handle_library_notes_lasting_root_action(
