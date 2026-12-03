@@ -321,12 +321,20 @@ async def test_nested_metadata_is_detached_across_public_crud_and_reload(tmp_pat
     path = tmp_path / "books.json"
     service = LocalChatbookService(db_paths={}, registry_path=path)
     supplied = {"group": {"labels": ["original"]}}
-    created = await service.create_chatbook(name="One", metadata=supplied)
+    extra_nested = {"items": ["a"]}
+    created = await service.create_chatbook(
+        name="One", metadata=supplied, extra_nested=extra_nested
+    )
     book_id = created["chatbook_id"]
     supplied["group"]["labels"].append("caller")
+    extra_nested["items"].append("caller-extra")
     created["metadata"]["group"]["labels"].append("result")
+    created["metadata"]["extra_nested"]["items"].append("result-extra")
     initial = await service.get_chatbook(book_id)
-    assert initial["metadata"] == {"group": {"labels": ["original"]}}
+    assert initial["metadata"] == {
+        "group": {"labels": ["original"]},
+        "extra_nested": {"items": ["a"]},
+    }
 
     edited = {"group": {"labels": ["explicit"]}}
     updated = await service.update_chatbook(book_id, metadata=edited)
