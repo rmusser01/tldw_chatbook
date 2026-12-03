@@ -46,7 +46,7 @@ def test_service_roundtrip_reserved_and_bound(tmp_path):
     svc.set_reserved("d1", "monitor.enabled", True)
     assert svc.get("d1", "monitor.enabled") is True
     assert svc.scratch("d1") == {"my-key": {"cursor": 3}}  # reserved excluded
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         svc.set("d1", "big", "x" * (8 * 1024 + 1))
     svc.set("d1", "soft-fail", object())  # unserializable: logs, does not raise
 

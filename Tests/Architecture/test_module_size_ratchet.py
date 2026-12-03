@@ -286,7 +286,8 @@ _BUDGETS: dict[str, int] = {
     # ChaChaNotes FTS backfill skips a profile with no database instead of
     # creating one in an uncancellable boot worker.
     # TASK-36947.6: the FTS backfill reads services.storage, no lazy getter (-8).
-    "tldw_chatbook/app_feature_glue.py": 745,
+    # 2026-12-03, TASK-38579 (ADR-368): +16, wire sanitized automation retry_offsets into AutomationDefinitionHandler.
+    "tldw_chatbook/app_feature_glue.py": 761,
     # TASK-35190: the rebaser's endpoint choice moved to
     # console_settings_apply.rebased_endpoint: 29,182 -> 29,150.
     # Rebased onto dev 0fef489ece, whose TASK-35444 Console refresh deferral is +1: 29,151.
@@ -1856,7 +1857,8 @@ _BUDGETS: dict[str, int] = {
     # TASK-41501, 2026-11-18 (owner rule 2026-10-04): 5530 -> 5544 (+14), measured;
     # liveness checks before late worker and mount queries on a removed screen.
     # 2026-11-19 rebase onto dev 8be7babc14: measured 5544.
-    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5544,
+    # 2026-12-03, TASK-38576 (ADR-368): +13, pass pre-fetched run_state into DefinitionDetail.
+    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5557,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 5167 -> 5189 (+22), TASK-38589 decodes legacy SSE streams as UTF-8 at four sites.
     # 2026-11-18, TASK-41522 (owner rule: raise by the change's own lines): +13,

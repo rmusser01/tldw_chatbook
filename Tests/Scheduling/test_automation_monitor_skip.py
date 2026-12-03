@@ -288,3 +288,71 @@ async def test_handler_skip_notifies_automation_run_skipped_when_on_skip_enabled
     assert spy.calls[0]["payload"]["kind"] == "automation_run_skipped"
     assert spy.calls[0]["payload"]["outcome"] == "no_change"
     assert spy.calls[0]["severity"] == "information"
+
+
+@pytest.mark.asyncio
+async def test_failed_generation_does_not_store_monitor_digest_so_retry_runs(
+    tmp_path, monkeypatch
+):
+    """A transient generation failure must not advance `monitor.digest`, or
+    the retry ladder's next attempt would falsely skip the changed finding."""
+    db = _db(tmp_path)
+    RunStateService(db).set_reserved("d1", "monitor.enabled", True)
+    _pin_target_resolution(monkeypatch)
+    _stub_retrieval(monkeypatch, [_row("s1", "c1", "new-finding")])
+
+    attempts = {"n": 0}
+
+    async def flaky_generate(**kwargs):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise RuntimeError("transient provider 503")
+        return LibraryRagAnswer(status=ANSWER_STATUS_READY, text="RECOVERED")
+
+    monkeypatch.setattr(
+        automation_execution, "generate_library_rag_answer", flaky_generate
+    )
+    with pytest.raises(RuntimeError, match="transient provider 503"):
+        await automation_execution.execute_recurring_question(
+            _FakeSearch(), _definition(), run_state_db=db
+        )
+    assert RunStateService(db).get("d1", "monitor.digest") is None
+
+    retry_outcome = await automation_execution.execute_recurring_question(
+        _FakeSearch(), _definition(), run_state_db=db
+    )
+    assert retry_outcome.skip_reason is None
+    assert retry_outcome.answer == "RECOVERED"
+    assert attempts["n"] == 2
+    assert RunStateService(db).get("d1", "monitor.digest") is not None
+
+
+@pytest.mark.asyncio
+async def test_handler_stamps_watermark_last_success_on_normal_completion(tmp_path):
+    db = _db(tmp_path)
+    row = _make_definition(db)
+    spy = _DispatchSpy()
+
+    async def ok_executor(app, definition_row):
+        return ExecutionOutcome(
+            outcome="finding",
+            title="Found update",
+            summary="Summary",
+            answer="Answer",
+            answer_mode="generated",
+            confidence={},
+            source_refs=[],
+            evidence_summary={"result_count": 1},
+            failure_reason=None,
+        )
+
+    handler = AutomationDefinitionHandler(
+        db=db,
+        dispatch_service=spy,
+        executors={"recurring_question": ok_executor},
+    )
+    await handler.handle(row)
+    await _drain(handler)
+
+    watermark = RunStateService(db).get(row["id"], "watermark.last_success")
+    assert isinstance(watermark, str) and watermark

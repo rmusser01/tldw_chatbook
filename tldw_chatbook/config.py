@@ -17,7 +17,6 @@ import importlib.resources
 import importlib.util
 import itertools
 import json
-import math
 import re
 import shutil
 import sys
@@ -62,7 +61,6 @@ from tldw_chatbook.Backup_Recovery import profile_paths
 from tldw_chatbook.Backup_Recovery import config_participants as _config_participants
 from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
 from tldw_chatbook.Constants import DEFAULT_SPLASH_DURATION_SECONDS
-from tldw_chatbook.Scheduling.constants import DEFAULT_RETRY_OFFSETS_MINUTES
 
 from tldw_chatbook.provider_registry import (  # noqa: F401 - normalize_provider_config_key is re-exported
     ALL_RECORDS,
@@ -1405,42 +1403,6 @@ def coerce_float_setting(
     if maximum is not None and coerced > maximum:
         return default
     return coerced
-
-
-def _sanitize_automation_retry_offsets(raw: object) -> tuple[float, ...]:
-    """Sanitize ``[scheduling] automation_retry_offsets_minutes`` (ADR-368 B4).
-
-    The first list-valued key in ``[scheduling]`` -- no ``coerce_list``
-    precedent exists, so this carries its own junk rule. A non-list value
-    (including a missing key's ``None``) resolves to the documented default;
-    a list keeps only finite positive numbers (``bool`` rejected outright:
-    ``True`` is an ``int`` in Python and is not a duration), drops the rest
-    with a warning, and a list that sanitizes EMPTY disables the retry
-    ladder entirely -- an explicit opt-out, never silently replaced by the
-    default.
-
-    Args:
-        raw: The configured value (any type a hand-edited TOML can carry).
-
-    Returns:
-        A tuple of positive-float minute offsets; ``()`` disables the ladder.
-    """
-    if not isinstance(raw, (list, tuple)):
-        return DEFAULT_RETRY_OFFSETS_MINUTES
-    kept = tuple(
-        float(item)
-        for item in raw
-        if isinstance(item, (int, float))
-        and not isinstance(item, bool)
-        and math.isfinite(float(item))
-        and float(item) > 0
-    )
-    if len(kept) != len(raw):
-        logger.warning(
-            "Dropped invalid automation_retry_offsets_minutes entries from "
-            f"{raw!r}; kept {kept!r}"
-        )
-    return kept
 
 
 # Global cache for load_settings to avoid redundant file I/O

@@ -44,13 +44,16 @@ from tldw_chatbook.runtime_policy.server_parity_state import (
 from tldw_chatbook.Sync_Interop import SyncStateRepository
 
 from .config import (
-    _sanitize_automation_retry_offsets,
     get_cli_setting,
     get_subscriptions_db_path,
     get_user_data_dir,
     load_settings,
 )
-from .Scheduling.constants import DEFAULT_RETRY_OFFSETS_MINUTES, HANDLER_TIMEOUT_SECONDS
+from .Scheduling.constants import (
+    DEFAULT_RETRY_OFFSETS_MINUTES,
+    HANDLER_TIMEOUT_SECONDS,
+    _sanitize_automation_retry_offsets,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from tldw_chatbook.LLM_Provider_Catalog.model_discovery_disk_cache import (

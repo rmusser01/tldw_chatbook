@@ -499,50 +499,56 @@ def _monitor_skip_outcome(result_count: int, retrieval_status: str) -> Execution
         skip_reason="no_change",
     )
 
-async def _monitor_skip(db: Any, definition_id: Any, results: tuple) -> bool:
-    """Monitor gate (TASK-38578, ADR-368 B3): should this run skip?
+async def _monitor_check(
+    db: Any, definition_id: Any, results: tuple
+) -> tuple[bool, str | None]:
+    """Monitor gate (TASK-38578, ADR-368 B3): check whether this run should skip.
 
     Sits between the retrieval and the generation call, digesting the SAME
-    retrieved results -- never a second retrieval. ``True`` means the
-    digest matches the stored ``monitor.digest`` and generation must not
-    run; a changed digest is stored (digest + ``monitor.digest_at``)
-    BEFORE the caller proceeds. In the store-then-crash window that
-    ordering converges state -- the next fire compares against the stored
-    digest -- but it does NOT self-heal the report: the next fire SKIPS
-    content whose change was never successfully reported, and that
-    unanswered change is not re-reported until the digest changes again
-    (final-review correction of the earlier "self-heals" claim,
-    2026-11-02).
+    retrieved results -- never a second retrieval. ``(True, None)`` means the
+    digest matches the stored ``monitor.digest`` and generation must not run.
+    ``(False, digest)`` means the digest changed; the caller persists
+    ``monitor.digest`` + ``monitor.digest_at`` only after generation succeeds
+    so a retried transient failure never silently skips the changed finding.
 
-    Fail-open by contract: monitor state is an optimization, never a
-    correctness dependency -- any error (unreachable DB, corrupt stored
-    state) logs and returns ``False`` so the run proceeds normally. All
-    DB access runs through ``asyncio.to_thread`` (the scheduler loop's
-    convention); run state is keyed by definition id without owner
-    scoping (ADR-368 decision 1 -- local execution state). The DB arrives
-    as the executor's ``run_state_db`` (bound by the handler off
-    ``scheduling_service.db``).
+    Fail-open by contract: any error logs and returns ``(False, None)`` so the
+    run proceeds normally.
     """
     if db is None or not definition_id:
-        return False
+        return False, None
 
-    def _gate() -> bool:
+    def _gate() -> tuple[bool, str | None]:
         state = RunStateService(db)
         if not state.get(definition_id, "monitor.enabled"):
-            return False
+            return False, None
         digest = digest_retrieval_results(results)
         if state.get(definition_id, "monitor.digest") == digest:
-            return True
-        now = _utcnow_iso()
-        state.set_reserved(definition_id, "monitor.digest", digest)
-        state.set_reserved(definition_id, "monitor.digest_at", now)
-        return False
+            return True, None
+        return False, digest
 
     try:
         return await asyncio.to_thread(_gate)
     except Exception:  # noqa: BLE001 — the monitor fails open, always
         logger.warning("Monitor gate failed open for definition {}", definition_id)
-        return False
+        return False, None
+
+
+async def _record_monitor_digest(
+    db: Any, definition_id: Any, digest: str
+) -> None:
+    """Persist ``monitor.digest`` and ``monitor.digest_at`` after a non-degraded run."""
+    if db is None or not definition_id:
+        return
+
+    def _write() -> None:
+        state = RunStateService(db)
+        state.set_reserved(definition_id, "monitor.digest", digest)
+        state.set_reserved(definition_id, "monitor.digest_at", _utcnow_iso())
+
+    try:
+        await asyncio.to_thread(_write)
+    except Exception:  # noqa: BLE001 — the monitor fails open, always
+        logger.warning("Monitor gate failed open for definition {}", definition_id)
 
 async def execute_recurring_question(
     search_service: Any, definition_row: dict, run_state_db: Any = None
@@ -648,6 +654,7 @@ async def execute_recurring_question(
         results = _filter_high_confidence(results)
 
     answer: LibraryRagAnswer | None = None
+    pending_monitor_digest: str | None = None
     if (
         retrieval_outcome.status not in _RETRIEVAL_DEGRADED_STATUSES
         and results
@@ -657,7 +664,10 @@ async def execute_recurring_question(
         # branch, before the continuity build: a skip pays neither the
         # block's thread hop nor the generation call, and reuses exactly
         # the retrieval results above (single retrieval). Fail-open inside.
-        if await _monitor_skip(run_state_db, row.get("id"), results):
+        should_skip, pending_monitor_digest = await _monitor_check(
+            run_state_db, row.get("id"), results
+        )
+        if should_skip:
             return _monitor_skip_outcome(len(results), retrieval_outcome.status)
         target = resolve_execution_target(row)
         # target["max_tokens"] is resolved for future executors (agent_task)
@@ -673,9 +683,14 @@ async def execute_recurring_question(
             chat=None,
         )
 
-    return _classify(
+    outcome = _classify(
         retrieval_status=retrieval_outcome.status,
         results=results,
         generation_mode=generation_mode,
         answer=answer,
     )
+    if pending_monitor_digest is not None and outcome.outcome != "degraded":
+        await _record_monitor_digest(
+            run_state_db, row.get("id"), pending_monitor_digest
+        )
+    return outcome

@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from tldw_chatbook.config import _sanitize_automation_retry_offsets
+from tldw_chatbook.Scheduling.constants import _sanitize_automation_retry_offsets
 from tldw_chatbook.Library.library_rag_answer_service import (
     ANSWER_STATUS_FAILED,
     LibraryRagAnswer,

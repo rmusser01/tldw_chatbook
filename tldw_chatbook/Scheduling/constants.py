@@ -8,7 +8,10 @@ lives here.
 
 from __future__ import annotations
 
+import math
 from typing import Any
+
+from loguru import logger
 
 #: Default scheduler poll interval, seconds ([scheduling]
 #: scheduler_poll_interval_seconds).
@@ -68,3 +71,29 @@ def coerce_positive_float(
     if result == 0 and not allow_zero:
         return fallback
     return result
+
+
+def _sanitize_automation_retry_offsets(raw: object) -> tuple[float, ...]:
+    """Sanitize ``[scheduling] automation_retry_offsets_minutes`` (ADR-368 B4).
+
+    A non-list value (including a missing key's ``None``) resolves to
+    ``DEFAULT_RETRY_OFFSETS_MINUTES``; a list keeps only finite positive
+    numbers (rejecting ``bool``), drops invalid items with a warning, and an
+    empty result disables the retry ladder rather than falling back.
+    """
+    if not isinstance(raw, (list, tuple)):
+        return DEFAULT_RETRY_OFFSETS_MINUTES
+    kept = tuple(
+        float(item)
+        for item in raw
+        if isinstance(item, (int, float))
+        and not isinstance(item, bool)
+        and math.isfinite(float(item))
+        and float(item) > 0
+    )
+    if len(kept) != len(raw):
+        logger.warning(
+            "Dropped invalid automation_retry_offsets_minutes entries from "
+            f"{raw!r}; kept {kept!r}"
+        )
+    return kept

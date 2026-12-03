@@ -2541,6 +2541,7 @@ class ScheduledTasksDB(BaseDB):
                 UPDATE automation_runs
                 SET status = 'failed',
                     failure_reason = ?,
+                    next_retry_at = NULL,
                     ended_at = ?,
                     updated_at = ?
                 WHERE status IN ('queued', 'running') AND created_at < ?

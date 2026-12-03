@@ -757,54 +757,54 @@ class AutomationDefinitionHandler:
                 f"{definition_id!r}: a run is already in flight for it."
             )
             return
-        try:
-            definition = await asyncio.to_thread(
-                self.db.get_automation_definition, definition_id
-            )
-            if not _armable_local(definition):
-                # Stand-down logging parity with the no-executor branch
-                # below (final review 2026-11-02): an abandoned retry is a
-                # ladder-visible event either way.
-                logger.warning(
-                    f"Abandoning retry {run_id!r}: definition "
-                    f"{definition_id!r} is no longer armable locally."
+        with self._claim(definition_id):
+            try:
+                definition = await asyncio.to_thread(
+                    self.db.get_automation_definition, definition_id
                 )
-                await asyncio.to_thread(
-                    self.db.update_automation_run,
-                    run_id,
-                    status="failed",
-                    outcome="degraded",
-                    ended_at=datetime.now(timezone.utc),
-                    retry_exhausted=1,
-                    next_retry_at=None,
-                    failure_reason={
-                        "code": "retry_abandoned",
-                        "why": "definition no longer armable locally",
-                    },
-                )
-                return
-            assert definition is not None  # _armable_local narrows the type
-            executor = self.executors.get(definition.get("family"))
-            if executor is None:
-                logger.warning(
-                    f"Abandoning retry {run_id!r}: no executor registered "
-                    f"for automation family {definition.get('family')!r}."
-                )
-                await asyncio.to_thread(
-                    self.db.update_automation_run,
-                    run_id,
-                    status="failed",
-                    outcome="degraded",
-                    ended_at=datetime.now(timezone.utc),
-                    retry_exhausted=1,
-                    next_retry_at=None,
-                    failure_reason={
-                        "code": "retry_abandoned",
-                        "why": "no executor registered for family",
-                    },
-                )
-                return
-            with self._claim(definition_id):
+                if not _armable_local(definition):
+                    # Stand-down logging parity with the no-executor branch
+                    # below (final review 2026-11-02): an abandoned retry is a
+                    # ladder-visible event either way.
+                    logger.warning(
+                        f"Abandoning retry {run_id!r}: definition "
+                        f"{definition_id!r} is no longer armable locally."
+                    )
+                    await asyncio.to_thread(
+                        self.db.update_automation_run,
+                        run_id,
+                        status="failed",
+                        outcome="degraded",
+                        ended_at=datetime.now(timezone.utc),
+                        retry_exhausted=1,
+                        next_retry_at=None,
+                        failure_reason={
+                            "code": "retry_abandoned",
+                            "why": "definition no longer armable locally",
+                        },
+                    )
+                    return
+                assert definition is not None  # _armable_local narrows the type
+                executor = self.executors.get(definition.get("family"))
+                if executor is None:
+                    logger.warning(
+                        f"Abandoning retry {run_id!r}: no executor registered "
+                        f"for automation family {definition.get('family')!r}."
+                    )
+                    await asyncio.to_thread(
+                        self.db.update_automation_run,
+                        run_id,
+                        status="failed",
+                        outcome="degraded",
+                        ended_at=datetime.now(timezone.utc),
+                        retry_exhausted=1,
+                        next_retry_at=None,
+                        failure_reason={
+                            "code": "retry_abandoned",
+                            "why": "no executor registered for family",
+                        },
+                    )
+                    return
                 try:
                     outcome = await self._execute(executor, definition)
                 except asyncio.TimeoutError:
@@ -876,27 +876,27 @@ class AutomationDefinitionHandler:
                     # closes -- a partial failure keeps its incident for
                     # grouping).
                     await self._record_incident_success(definition_id)
-        except Exception as exc:  # noqa: BLE001 - never escape a bare task
-            logger.exception(
-                f"Automation retry {run_id} for definition {definition_id!r} "
-                f"bookkeeping failed: {type(exc).__name__}"
-            )
-            try:
-                await asyncio.to_thread(
-                    self.db.update_automation_run,
-                    run_id,
-                    status="failed",
-                    outcome="degraded",
-                    ended_at=datetime.now(timezone.utc),
-                    failure_reason={
-                        "code": "bookkeeping_error",
-                        "error_type": type(exc).__name__,
-                    },
-                    retry_exhausted=1,
-                    next_retry_at=None,
+            except Exception as exc:  # noqa: BLE001 - never escape a bare task
+                logger.exception(
+                    f"Automation retry {run_id} for definition {definition_id!r} "
+                    f"bookkeeping failed: {type(exc).__name__}"
                 )
-            except Exception:  # noqa: BLE001 - the DB may be the broken thing
-                pass
+                try:
+                    await asyncio.to_thread(
+                        self.db.update_automation_run,
+                        run_id,
+                        status="failed",
+                        outcome="degraded",
+                        ended_at=datetime.now(timezone.utc),
+                        failure_reason={
+                            "code": "bookkeeping_error",
+                            "error_type": type(exc).__name__,
+                        },
+                        retry_exhausted=1,
+                        next_retry_at=None,
+                    )
+                except Exception:  # noqa: BLE001 - the DB may be the broken thing
+                    pass
 
     async def _apply_execution_failure(
         self,
@@ -1114,6 +1114,14 @@ class AutomationDefinitionHandler:
             )
             message = f"Run degraded: {code}." if code else "Run degraded."
         else:
+            if definition_id:
+                from tldw_chatbook.Utils.timestamps import utc_now_iso
+
+                await asyncio.to_thread(
+                    RunStateService(self.db).watermark_success,
+                    definition_id,
+                    utc_now_iso(),
+                )
             message = outcome.summary or outcome.title or "Completed."
         self._notify(
             task,

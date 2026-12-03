@@ -608,12 +608,33 @@ def _run_state_ladder_label(last_run: dict[str, Any] | None) -> str:
             return "Not retried"
         return f"Exhausted after {attempt} attempt{'s' if attempt != 1 else ''}"
     retry_at = last_run.get("next_retry_at")
-    if retry_at:
+    if retry_at and last_run.get("status") == "queued":
         when = str(retry_at)[:16].replace("T", " ")
         return f"Attempt {attempt} — retry at {when}"
     if attempt:
         return f"Attempt {attempt}"
     return "Not retrying"
+
+
+#: TASK-38576 (ADR-368): reserved run-state keys rendered by DefinitionDetail.
+RUN_STATE_DETAIL_KEYS = {
+    "watermark_last_success": "watermark.last_success",
+    "monitor_enabled": "monitor.enabled",
+    "monitor_digest_at": "monitor.digest_at",
+}
+
+
+def read_definition_run_state(db: Any, definition_id: str) -> dict[str, Any]:
+    """Read the reserved run-state keys displayed in DefinitionDetail."""
+    from tldw_chatbook.Scheduling.automation_run_state import RunStateService
+
+    state = RunStateService(db)
+    run_state = {
+        name: state.get(definition_id, dotted)
+        for name, dotted in RUN_STATE_DETAIL_KEYS.items()
+    }
+    run_state["monitor_enabled"] = bool(run_state["monitor_enabled"])
+    return run_state
 
 
 class DefinitionDetail(Vertical):
