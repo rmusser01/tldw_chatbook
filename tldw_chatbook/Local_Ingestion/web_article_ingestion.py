@@ -7,7 +7,6 @@ Heavy imports (httpx/trafilatura) are deferred inside the function.
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from .local_file_ingestion import PermanentIngestError, canonicalize_url
@@ -21,17 +20,6 @@ _UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/122.0 Safari/537.36"
 )
-_BOILERPLATE = re.compile(
-    r"^\s*(subscribe now|sign up|share on \w+|follow us|newsletter|read more|"
-    r"thanks for reading|advertisement)\b.*$",
-    re.IGNORECASE,
-)
-
-
-def _strip_boilerplate(text: str) -> str:
-    lines = [ln for ln in text.splitlines() if not _BOILERPLATE.match(ln)]
-    out = "\n".join(lines)
-    return re.sub(r"\n{3,}", "\n\n", out).strip()
 
 
 def extract_article_for_ingest(
@@ -46,8 +34,9 @@ def extract_article_for_ingest(
     ``trafilatura`` are imported inside the function so the module scope stays
     stdlib-only). The response is streamed and aborted the moment it crosses
     the size cap -- an over-size or binary body is never fully buffered.
-    ``trafilatura`` extracts the main article text, boilerplate lines are
-    stripped, and the returned ``url`` is the canonicalized post-redirect URL.
+    ``html_article_text.extract_html_article`` extracts the main article text
+    (tables kept, page chrome pruned), and the returned ``url`` is the
+    canonicalized post-redirect URL.
 
     Args:
         url: The http(s) URL to fetch. Expected to be syntactically validated
@@ -145,34 +134,30 @@ def extract_article_for_ingest(
             ) from exc
         raise  # retryable transport error
 
+    from .html_article_text import ArticleExtractorMissing, extract_html_article
+
+    # TASK-34000.33 (L-21): the same extraction a local .html import uses --
+    # page chrome pruned, tables kept (they were dropped), Markdown out.
     try:
-        import trafilatura
-    except ImportError as exc:
+        article = extract_html_article(body, url=str(final_url), allow_fallback=False)
+    except ArticleExtractorMissing as exc:
         raise PermanentIngestError(
             "Web article ingest requires 'trafilatura' -- install with "
             "pip install tldw_chatbook[websearch]"
         ) from exc
-
-    content = trafilatura.extract(body, include_comments=False, include_tables=False)
-    content = _strip_boilerplate(content or "")
+    content = article.content
     if not content:
         raise PermanentIngestError(
             f"Couldn't extract article content -- the page may require JavaScript (not supported): {url}"
         )
 
-    meta = trafilatura.extract_metadata(body)
-    md = {}
-    if meta is not None:
-        md = {
-            k: getattr(meta, k, None)
-            for k in ("sitename", "hostname", "language", "date")
-        }
+    md = dict(article.metadata)
     md["ingestion_method"] = "web_article"
 
     return {
         "content": content,
-        "title": (getattr(meta, "title", None) or options.get("title") or url),
-        "author": (getattr(meta, "author", None) or options.get("author") or "Unknown"),
+        "title": (article.page_title or options.get("title") or url),
+        "author": (article.author or options.get("author") or "Unknown"),
         "keywords": [],
         "chunks": [],
         "analysis": "",
