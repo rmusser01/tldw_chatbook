@@ -70,6 +70,48 @@ _GENERATION = {
 }
 
 
+def safety_copy_acknowledgements(acknowledged) -> tuple[str, ...]:
+    """The acknowledgements the safety copy's credential check compares.
+
+    A plan also acknowledges two things that are not safety-copy omissions:
+    encrypted retention of incoming credentials, and Personal Context
+    restored locked (TASK-40136). ``replacement`` drops them before the safety
+    copy's equality check, and Review's check uses the same rule.
+    """
+    return tuple(
+        issue
+        for issue in acknowledged
+        if issue != "credential_isolated_retention_required"
+        and not issue.startswith("credential_personal_context_restore_locked:")
+    )
+
+
+def acknowledgement_issue(reviewed, acknowledged) -> str | None:
+    """Why Review's findings and a plan's acknowledgements disagree, or None.
+
+    The safety copy accepts only an acknowledged set *equal* to the omissions
+    it finds. So an omission Review listed and the plan does not acknowledge,
+    and an acknowledgement Review no longer lists (ticks kept from an earlier
+    Review whose list changed, review r1 F2), would each stop the replacement
+    after its journal. Both are refused before any journal instead.
+
+    Args:
+        reviewed: The issue codes Review's credential pass found.
+        acknowledged: The plan's ``acknowledged_credential_issues``.
+
+    Returns:
+        ``rollback_credential_review_required``,
+        ``rollback_credential_review_changed``, or None when they agree.
+    """
+    reviewed = set(reviewed)
+    acknowledged = set(safety_copy_acknowledgements(acknowledged))
+    if reviewed - acknowledged:
+        return "rollback_credential_review_required"
+    if acknowledged - reviewed:
+        return "rollback_credential_review_changed"
+    return None
+
+
 def _purpose(value: str) -> str:
     if value in _PURPOSES:
         return _PURPOSES[value]
@@ -273,7 +315,12 @@ def review_rollback_credentials(
             for item in included
         }
     finally:
-        shutil.rmtree(stage, ignore_errors=True)
+        # The stage can hold captured values in plaintext (with a working
+        # keychain backend) and staged credential-bearing files. A removal
+        # that fails is raised, never ignored: the service then reports the
+        # pass as unavailable (review r1, F7).
+        if os.path.lexists(stage):
+            shutil.rmtree(stage)
     rows = []
     for code in dict.fromkeys(issues):
         identity = code.split(":", 1)[1] if ":" in code else ""

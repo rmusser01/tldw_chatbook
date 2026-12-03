@@ -95,7 +95,7 @@ try:
     succeeded(service, inspection)
     profile = service.summary(inspection)['profile_ids'][0]
 
-    def review(acknowledged=()):
+    def review(acknowledged=(), **changed):
         choices = dict(
             mode='replace', profile_bases={}, target_configs={profile: source},
             external_destinations={}, profile_names={},
@@ -103,7 +103,34 @@ try:
             data_groups=('settings',), acknowledged_credential_issues=acknowledged)
         plan = service.preview_restore(inspection, **choices)
         assert service.replacement_capability(plan)[0], service.replacement_capability(plan)
-        return service.review_restore_credentials(inspection, plan, **choices)
+        return service.review_restore_credentials(inspection, plan, **dict(choices, **changed))
+
+    # Review r1 (TE-5): choices that re-plan differently are refused, and
+    # nothing is kept for either plan.
+    try:
+        review(data_groups=None)
+    except ValueError as refused:
+        assert refused.args == ('target_changed',), refused.args
+    else:
+        raise AssertionError('a review for different choices was accepted')
+    assert not service._credential_reviews, service._credential_reviews
+
+    # Review r1 (F7): a stage that cannot be removed is not ignored. Review
+    # says it could not check, instead of leaving copies behind silently.
+    # Only this module's binding is swapped; shutil itself is untouched.
+    import shutil, types
+    from tldw_chatbook.Backup_Recovery import credential_review
+    def failing(path, ignore_errors=False, **kwargs):
+        shutil.rmtree(path)
+        if not ignore_errors:
+            raise PermissionError('synthetic stage removal failure')
+    credential_review.shutil = types.SimpleNamespace(rmtree=failing)
+    try:
+        _, unchecked = review()
+    finally:
+        credential_review.shutil = shutil
+    assert unchecked.unavailable == 'permission_denied' and not unchecked.rows, unchecked
+    assert not service._credential_reviews, service._credential_reviews
 
     plan, found = review()
     codes = found.codes
@@ -137,6 +164,19 @@ try:
         assert refused.args == ('rollback_credential_review_required',), refused.args
     else:
         raise AssertionError('an unacknowledged reviewed omission started a replacement')
+    assert journals() == [], journals()
+
+    # Review r1 (F2): an acknowledgement Review no longer lists (ticks kept
+    # from an earlier Review whose list changed) is refused here too. The
+    # safety copy accepts only an equal set, so it would stop after its
+    # journal.
+    stale, _ = review(codes + (prefix + ':' + '0' * 64,))
+    try:
+        service.start_restore(inspection, stale, rollback_password=b'review-safety')
+    except ValueError as refused:
+        assert refused.args == ('rollback_credential_review_changed',), refused.args
+    else:
+        raise AssertionError('a stale acknowledgement started a replacement')
     assert journals() == [], journals()
 
     plan, again = review(codes)

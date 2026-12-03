@@ -1704,6 +1704,10 @@ def replace(
             replacement_profiles=identities,
             incoming_credentials=incoming,
         )
+        # TASK-40136: locked-restore cases are not safety-copy omissions; nor
+        # is encrypted retention. Review's check filters by the same rule.
+        from .credential_review import safety_copy_acknowledgements
+
         rollback = capture_verify_rollback(
             candidate,
             plan,
@@ -1713,12 +1717,8 @@ def replace(
             password=rollback_password,
             work_root=work / "capture",
             cancel=cancel,
-            acknowledged_credential_issues=tuple(
-                issue
-                for issue in plan.acknowledged_credential_issues
-                if issue != "credential_isolated_retention_required"
-                # TASK-40136: locked-restore cases are not safety-copy omissions.
-                and not issue.startswith("credential_personal_context_restore_locked:")
+            acknowledged_credential_issues=safety_copy_acknowledgements(
+                plan.acknowledged_credential_issues
             ),
         )
         reader._check(cancel)
