@@ -70,6 +70,7 @@ __all__ = [
     "install_termination_handlers",
     "owns_process_exit",
     "register_running_app",
+    "running_app_loop",
     "termination_requested",
     "unregister_running_app",
 ]
@@ -432,6 +433,17 @@ def register_running_app(app: Any) -> None:
 def unregister_running_app(app: Any) -> None:
     """Drop the app registration (no-op if a different app is registered)."""
     _STATE.clear_app(app)
+
+
+def running_app_loop() -> asyncio.AbstractEventLoop | None:
+    """The event loop the registered app runs on, or None when none is registered.
+
+    Set by `register_running_app` (``TldwCli.on_mount``) and cleared by
+    `unregister_running_app` (its unmount). TASK-34100.44: the root console
+    handler compares it with the running loop to tell a running TUI's loop
+    from one no app owns, such as ``tldw-cli --serve``'s server loop.
+    """
+    return _STATE.app_and_loop()[1]
 
 
 def _request_app_exit(app: Any) -> None:

@@ -35,6 +35,16 @@ branch too (review finding F1).
 The child sets ``TEXTUAL_LOG``, Textual's own log-to-file switch, so a
 main-thread record inside the app can be shown to reach ``app.log`` rather
 than merely to stay off the terminal.
+
+The main-thread drop applies only while a Textual app owns the running loop
+(review round r2, g14-r2-1). ``tldw-cli --serve`` configures this same root
+handler and then runs the aiohttp server loop on the main thread with no TUI;
+a WARNING or ERROR logged in that loop is the operator's only sign that a
+served session failed, so it must still print. The probe app registers
+itself and its loop in ``on_mount`` exactly as ``TldwCli`` does
+(``Utils/app_shutdown.register_running_app``); the serve probe below runs the
+same main-thread records with and without such a registration, and once with
+the private file sink disabled.
 """
 
 from __future__ import annotations
@@ -88,6 +98,10 @@ from textual.css.query import QueryError
 
 from tldw_chatbook.config import get_cli_log_file_path
 from tldw_chatbook.Logging_Config import configure_application_logging
+from tldw_chatbook.Utils.app_shutdown import (
+    register_running_app,
+    unregister_running_app,
+)
 from tldw_chatbook.Utils.fd_protection import protect_file_descriptors
 
 
@@ -144,6 +158,14 @@ def hand_to_loop(loop, coroutine_tag, callback_tag):
 
 
 class Probe(App):
+    def on_mount(self):
+        # What TldwCli.on_mount does (app.py), so the handler can tell that a
+        # Textual app owns this loop.
+        register_running_app(self)
+
+    def on_unmount(self):
+        unregister_running_app(self)
+
     @work(thread=True)
     def plain_worker(self):
         pair("thread-worker")
@@ -202,6 +224,120 @@ sys.stdout.write(
 """
 
 
+#: Main-thread records the serve probe logs inside a running event loop that
+#: no Textual app owns (``tldw-cli --serve``'s server loop): a task and a loop
+#: callback, each through stdlib logging and through loguru's forward sink.
+SERVE_LOOP_RECORDS = tuple(
+    f"serve-probe server-loop {where} {via} {level}"
+    for where in ("task", "callback")
+    for via in ("stdlib", "loguru")
+    for level in ("warning", "error")
+)
+
+#: The same records logged while a registered app owns the running loop.
+APP_OWNED_LOOP_RECORDS = tuple(
+    record.replace("server-loop", "app-owned-loop") for record in SERVE_LOOP_RECORDS
+)
+
+_SERVE_PROBE = r"""
+import asyncio
+import json
+import logging
+import sys
+import threading
+
+from loguru import logger as loguru_logger
+from textual.css.query import QueryError
+
+from tldw_chatbook.config import get_cli_log_file_path
+from tldw_chatbook.Logging_Config import configure_application_logging
+from tldw_chatbook.Utils.app_shutdown import (
+    register_running_app,
+    unregister_running_app,
+)
+
+
+class EarlyApp:
+    # The shape app_entry.initialize_early_logging configures logging with.
+    # `tldw-cli --serve` runs it and then starts the server, never a TUI.
+    app_config = {"general": {"log_level": "INFO"}}
+    _rich_log_handler = None
+
+    def query_one(self, *args, **kwargs):
+        raise QueryError("the server process never runs a UI")
+
+
+configure_application_logging(EarlyApp())
+server_lib = logging.getLogger("textual-serve")
+
+
+def records(tag):
+    server_lib.warning("serve-probe %s stdlib warning", tag)
+    server_lib.error("serve-probe %s stdlib error", tag)
+    loguru_logger.warning("serve-probe {} loguru warning", tag)
+    loguru_logger.error("serve-probe {} loguru error", tag)
+
+
+async def in_loop(name):
+    # aiohttp runs request handlers as tasks on the server loop (serve.py's
+    # web.run_app), and textual-serve's app service logs from them.
+    records(f"{name} task")
+    loop = asyncio.get_running_loop()
+    done = loop.create_future()
+
+    def callback():
+        records(f"{name} callback")
+        done.set_result(None)
+
+    loop.call_soon(callback)
+    await done
+
+
+async def server_loop():
+    await in_loop("server-loop")
+    # A worker thread of the server process: log only, as in the TUI.
+    thread = threading.Thread(
+        target=lambda: server_lib.error("serve-probe server-worker-thread error")
+    )
+    thread.start()
+    thread.join()
+
+
+class StandInApp:
+    # register_running_app only records the app and the running loop.
+    pass
+
+
+async def app_owned_loop():
+    # What TldwCli.on_mount does with its own loop (app.py).
+    app = StandInApp()
+    register_running_app(app)
+    try:
+        await in_loop("app-owned-loop")
+    finally:
+        unregister_running_app(app)
+
+
+asyncio.run(server_loop())
+asyncio.run(app_owned_loop())
+
+for handler in logging.getLogger().handlers:
+    handler.flush()
+try:
+    log_file = str(get_cli_log_file_path())
+except Exception:
+    log_file = None  # the file-sink-disabled run's configured name is invalid
+sys.stdout.write(
+    json.dumps(
+        {
+            "log_file": log_file,
+            "handlers": [type(h).__name__ for h in logging.getLogger().handlers],
+        }
+    )
+)
+"""
+
+
 class ProbeResult(NamedTuple):
     """What one probe run left in each place a record can go."""
 
@@ -215,11 +351,34 @@ class ProbeResult(NamedTuple):
     """What reached ``app.log`` (Textual's ``TEXTUAL_LOG`` file)."""
 
 
-def _run_probe(home: Path, *, verbose: bool = False) -> ProbeResult:
-    """Run the probe in a child with an isolated profile.
+class ServeProbeResult(NamedTuple):
+    """What one serve-probe run left on the terminal and in the log."""
+
+    stderr: str
+    """The child's fd 2: the operator's terminal."""
+    log_text: str | None
+    """The private log file, or None when the file sink was disabled."""
+    handlers: list[str]
+    """The root logger's handler classes at the end of the run."""
+
+
+def _run_child(
+    script: str,
+    home: Path,
+    *,
+    verbose: bool = False,
+    config_text: str | None = None,
+) -> tuple[str, dict]:
+    """Run ``script`` in a child with an isolated profile.
+
+    Args:
+        script: The child's source.
+        home: The child's HOME; its config lives beneath it.
+        verbose: Set ``TLDW_VERBOSE_STARTUP=1``.
+        config_text: Written to the child's config file before it starts.
 
     Returns:
-        Where the child's records went.
+        The child's stderr and the JSON report it printed last on stdout.
     """
     # Drops TLDW_VERBOSE_STARTUP and TLDW_CONFIG_PATH with the rest.
     env = {
@@ -228,14 +387,17 @@ def _run_probe(home: Path, *, verbose: bool = False) -> ProbeResult:
         if not key.startswith(("XDG_", "TLDW_"))
     }
     env["HOME"] = str(home)
-    env["TLDW_CONFIG_PATH"] = str(home / ".config" / "tldw_cli" / "config.toml")
+    config_path = home / ".config" / "tldw_cli" / "config.toml"
+    env["TLDW_CONFIG_PATH"] = str(config_path)
     env["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
-    textual_log = home / "textual.log"
-    env["TEXTUAL_LOG"] = str(textual_log)
+    env["TEXTUAL_LOG"] = str(home / "textual.log")
     if verbose:
         env["TLDW_VERBOSE_STARTUP"] = "1"
+    if config_text is not None:
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(config_text, encoding="utf-8")
     result = subprocess.run(
-        [sys.executable, "-c", _PROBE],
+        [sys.executable, "-c", script],
         cwd=str(REPO_ROOT),
         env=env,
         capture_output=True,
@@ -243,14 +405,40 @@ def _run_probe(home: Path, *, verbose: bool = False) -> ProbeResult:
         timeout=180,
     )
     assert result.returncode == 0, result.stderr[-4000:]
-    report = json.loads(result.stdout.strip().splitlines()[-1])
+    return result.stderr, json.loads(result.stdout.strip().splitlines()[-1])
+
+
+def _run_probe(home: Path, *, verbose: bool = False) -> ProbeResult:
+    """Run the TUI probe in a child with an isolated profile.
+
+    Returns:
+        Where the child's records went.
+    """
+    stderr, report = _run_child(_PROBE, home, verbose=verbose)
     log_file = Path(report["log_file"])
     assert log_file.is_relative_to(home), log_file
     return ProbeResult(
-        stderr=result.stderr,
+        stderr=stderr,
         log_text=log_file.read_text(encoding="utf-8"),
         captured=report["captured_prints"],
-        textual_log=textual_log.read_text(encoding="utf-8"),
+        textual_log=(home / "textual.log").read_text(encoding="utf-8"),
+    )
+
+
+def _run_serve_probe(home: Path, *, config_text: str | None = None) -> ServeProbeResult:
+    """Run the ``--serve``-shaped probe in a child with an isolated profile.
+
+    Returns:
+        Where the child's records went.
+    """
+    stderr, report = _run_child(_SERVE_PROBE, home, config_text=config_text)
+    log_text = None
+    if report["log_file"] is not None:
+        log_file = Path(report["log_file"])
+        assert log_file.is_relative_to(home), log_file
+        log_text = log_file.read_text(encoding="utf-8")
+    return ServeProbeResult(
+        stderr=stderr, log_text=log_text, handlers=report["handlers"]
     )
 
 
@@ -348,3 +536,79 @@ def test_verbose_startup_still_echoes_main_thread_records(tmp_path) -> None:
         assert record not in probe.stderr
         assert record not in probe.captured
         assert record in probe.log_text
+
+
+@pytest.fixture(scope="module")
+def serve_probe(tmp_path_factory) -> ServeProbeResult:
+    """The ``--serve``-shaped probe with the private file sink installed."""
+    return _run_serve_probe(tmp_path_factory.mktemp("serve-home"))
+
+
+@pytest.fixture(scope="module")
+def serve_probe_without_file_sink(tmp_path_factory) -> ServeProbeResult:
+    """The same probe with the private file sink disabled.
+
+    An invalid configured log filename makes ``_configure_private_file_logging``
+    take its real "File logging disabled: persistent sink setup failed" branch,
+    the one an unsafe target or ``RecoveryRequired`` also takes.
+    """
+    return _run_serve_probe(
+        tmp_path_factory.mktemp("serve-no-sink-home"),
+        config_text='[logging]\nlog_filename = "not/a/basename"\n',
+    )
+
+
+@pytest.mark.parametrize("record", SERVE_LOOP_RECORDS)
+def test_serve_loop_record_reaches_the_terminal(serve_probe, record) -> None:
+    """g14-r2-1 (a): ``--serve`` runs no TUI, so a main-thread WARNING or
+    ERROR logged inside its server loop prints on the operator's terminal,
+    once. RED on the round-r1 rule, which dropped every main-thread record
+    inside any running loop."""
+    assert serve_probe.stderr.count(record) == 1, serve_probe.stderr[-2000:]
+
+
+@pytest.mark.parametrize("record", SERVE_LOOP_RECORDS)
+def test_serve_loop_record_still_reaches_the_log(serve_probe, record) -> None:
+    """Printing it does not take it out of the private log."""
+    assert serve_probe.log_text is not None
+    assert record in serve_probe.log_text
+
+
+@pytest.mark.parametrize("record", APP_OWNED_LOOP_RECORDS)
+def test_app_owned_loop_record_stays_off_the_terminal(serve_probe, record) -> None:
+    """g14-r2-1 (b): the same records, logged while a registered app owns the
+    running loop, do not print; they still reach the log. This is the rule
+    that keeps a worker's ``run_coroutine_threadsafe`` hand-off off the TUI
+    (review round r1, F1); the TUI probe covers it with a real Textual app."""
+    assert record not in serve_probe.stderr, serve_probe.stderr[-2000:]
+    assert serve_probe.log_text is not None
+    assert record in serve_probe.log_text
+
+
+def test_serve_worker_thread_record_goes_to_the_log_only(serve_probe) -> None:
+    """Unchanged by r2: a worker-thread record never prints, TUI or not."""
+    record = "serve-probe server-worker-thread error"
+    assert record not in serve_probe.stderr
+    assert serve_probe.log_text is not None
+    assert record in serve_probe.log_text
+
+
+def test_serve_probe_file_sink_is_really_disabled(
+    serve_probe_without_file_sink,
+) -> None:
+    """Control for the test below: the sink really did not install."""
+    probe = serve_probe_without_file_sink
+    assert "File logging disabled: persistent sink setup failed" in probe.stderr
+    assert "PrivateRotatingFileHandler" not in probe.handlers
+    assert probe.log_text is None
+
+
+@pytest.mark.parametrize("record", SERVE_LOOP_RECORDS)
+def test_serve_loop_record_reaches_the_terminal_without_a_file_sink(
+    serve_probe_without_file_sink, record
+) -> None:
+    """g14-r2-1 (c): with the private file sink disabled, the terminal is the
+    only sink a ``--serve`` record has. Dropping it there would lose it
+    without a trace (AC #2). RED on the round-r1 rule."""
+    stderr = serve_probe_without_file_sink.stderr
+    assert stderr.count(record) == 1, stderr[-2000:]
