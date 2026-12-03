@@ -65,6 +65,11 @@ class _PoisonMediaDB:
             "get_all_active_media_ids must not be called for a media-out-of-scope export"
         )
 
+    def count_active_media(self, media_type=None):
+        raise AssertionError(
+            "count_active_media must not be called for a media-out-of-scope export"
+        )
+
 
 class _PoisonChaChaNotesDB:
     """A ChaChaNotes source that fails the test if touched -- for scope isolation checks."""
@@ -74,9 +79,19 @@ class _PoisonChaChaNotesDB:
             "get_all_conversation_ids must not be called for a conversations-out-of-scope export"
         )
 
+    def count_active_conversations(self):
+        raise AssertionError(
+            "count_active_conversations must not be called for a conversations-out-of-scope export"
+        )
+
     def get_all_note_ids(self):
         raise AssertionError(
             "get_all_note_ids must not be called for a notes-out-of-scope export"
+        )
+
+    def count_notes(self):
+        raise AssertionError(
+            "count_notes must not be called for a notes-out-of-scope export"
         )
 
 
@@ -86,6 +101,11 @@ class _PoisonPromptsDB:
     def get_all_active_prompt_ids(self):
         raise AssertionError(
             "get_all_active_prompt_ids must not be called for a Prompt-out-of-scope export"
+        )
+
+    def count_active_prompts(self):
+        raise AssertionError(
+            "count_active_prompts must not be called for a Prompt-out-of-scope export"
         )
 
 
