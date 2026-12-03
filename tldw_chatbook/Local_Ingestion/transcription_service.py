@@ -2659,8 +2659,14 @@ class _LegacyTranscriptionBackend:
             lease, self._parakeet_mlx_lease = self._parakeet_mlx_lease, None
             self._parakeet_mlx_model = None
             if lease is not None:
-                lease.close()
+                try:
+                    lease.close()
+                except Exception:
+                    self._retired_parakeet_mlx_leases.append(lease)
+                    raise
             self._close_retired_parakeet_mlx_leases()
+            if self._retired_parakeet_mlx_leases:
+                raise RuntimeError("retired_speech_model_lease_release_failed")
             return None
         finally:
             self._parakeet_mlx_model_lock.release()
@@ -4330,49 +4336,58 @@ class _LegacyTranscriptionBackend:
             # close() or garbage collection), taken before any load so Backup
             # cannot drop it in between; dropped again if nothing is managed.
             hold = self.hold_speech_model(SPEECH_STREAM_OPEN)
-            # Load model if not already loaded
-            with self._parakeet_mlx_model_lock:
-                streaming_model = self._parakeet_mlx_model
-            if (
-                streaming_model is None
-                or getattr(streaming_model, "_model_name", None) != model
-            ):
-                logger.info(f"Loading Parakeet MLX model for streaming: {model}")
-                try:
-                    # Map precision to MLX dtype
-                    import mlx.core as mx
+            try:
+                with self._parakeet_mlx_model_lock:
+                    streaming_model = self._parakeet_mlx_model
+                    if (
+                        streaming_model is None
+                        or getattr(streaming_model, "_model_name", None) != model
+                    ):
+                        logger.info(
+                            f"Loading Parakeet MLX model for streaming: {model}"
+                        )
+                        try:
+                            # Map precision to MLX dtype
+                            import mlx.core as mx
 
-                    dtype_map = {
-                        "fp32": mx.float32,
-                        "fp16": mx.float16,
-                        "bf16": mx.bfloat16,
-                        "bfloat16": mx.bfloat16,
-                        "float32": mx.float32,
-                        "float16": mx.float16,
-                    }
-                    dtype = dtype_map.get(precision, mx.bfloat16)
+                            dtype_map = {
+                                "fp32": mx.float32,
+                                "fp16": mx.float16,
+                                "bf16": mx.bfloat16,
+                                "bfloat16": mx.bfloat16,
+                                "float32": mx.float32,
+                                "float16": mx.float16,
+                            }
+                            dtype = dtype_map.get(precision, mx.bfloat16)
 
-                    streaming_model = self._load_parakeet_mlx(
-                        model,
-                        dtype,
-                        managed_model_dir=kwargs.get("managed_model_dir"),
-                        resolve_managed="managed_model_dir" not in kwargs,
-                    )
-                    streaming_model._model_name = model
-                    logger.info("Model loaded successfully")
-                except Exception as e:
+                            streaming_model = self._load_parakeet_mlx(
+                                model,
+                                dtype,
+                                managed_model_dir=kwargs.get("managed_model_dir"),
+                                resolve_managed="managed_model_dir" not in kwargs,
+                            )
+                            streaming_model._model_name = model
+                            logger.info("Model loaded successfully")
+                        except Exception as e:
+                            hold.release()
+                            hold = None
+                            logger.error(f"Failed to load model: {str(e)}")
+                            return None
+
+                    if (
+                        self._parakeet_mlx_lease is None
+                        and not self._retired_parakeet_mlx_leases
+                    ):
+                        hold.release()
+                        hold = None
+                # Return a streaming transcriber wrapper
+                return ParakeetMLXStreamingTranscriber(
+                    streaming_model, source_lang=source_lang or "en", hold=hold
+                )
+            except BaseException:
+                if hold is not None:
                     hold.release()
-                    logger.error(f"Failed to load model: {str(e)}")
-                    return None
-
-            with self._parakeet_mlx_model_lock:
-                if self._parakeet_mlx_lease is None:
-                    hold.release()
-                    hold = None
-            # Return a streaming transcriber wrapper
-            return ParakeetMLXStreamingTranscriber(
-                streaming_model, source_lang=source_lang or "en", hold=hold
-            )
+                raise
         else:
             logger.warning(
                 f"Streaming transcription not supported for provider: {provider}"

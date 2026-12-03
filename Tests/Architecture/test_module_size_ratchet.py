@@ -2108,7 +2108,8 @@ _BUDGETS: dict[str, int] = {
     # PR review +71 -- a replaced model's lease waits until no call or claim
     # can use it, and a returned streaming transcriber claims its managed
     # model until close() or collection.
-    "tldw_chatbook/Local_Ingestion/transcription_service.py": 4794,
+    # 2026-12-03, TASK-33621.110.1 review fixes: +15, retain failed lease close in retired list, fail closed on unclosed retired leases, guard BaseException/lock in create_streaming_transcriber.
+    "tldw_chatbook/Local_Ingestion/transcription_service.py": 4809,
     # 2026-10-29 (TASK-33620.3, owner decision: a fix over a size ratchet
     # raises the row): 4263 -> 4272 (+9) -- the durable turn commit writes
     # a legacy/imported chat's missing Library-policy row (the safe
