@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-29 12:35'
-updated_date: '2026-12-03 21:10'
+updated_date: '2026-12-03 21:33'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -76,12 +76,19 @@ The six red nodes of `Tests/Chat/test_workflow_phase_wave_native.py` seen in the
 
 No node waited for its bound at head; the slowest call in these files was 31 s.
 
-**Open: `[timeout]`, AC#2 not met.** The product, not the test, breaks the invariant this node pins. After a wire deadline the accepted call is still running on a live server, yet MCP admission is already released (probe above). Two contracts meet here. TASK-38582 says a deadline keeps the session. This file says an accepted effect keeps admission until the child settles. Choosing between them is a product decision, outside a test task:
-- (a) Keep the abandoned request's admission until its late reply or the transport's end. The caller still gets `mcp_tool_timeout` at once. This needs a holder outside the caller's task, because `execution` leases belong to their (pid, thread, task) and cannot be lent to a copied context. It is a design change in `MCP/client.py`.
-- (b) Accept that a call past its wire deadline is outside recovery admission. Retarget the node to assert `mcp_tool_timeout`, the kept session and the free admission, and record that gap in a decision.
+**Open: `[timeout]`, AC#2 not met for this node only.**
+- **Cause (product).** After a wire deadline, `call_tool` returns `mcp_tool_timeout` and the session stays up, as TASK-38582 intends. But the call's MCP admission is released while the server is still running it. The probe above saw the server alive, the session kept, the accepted call unfinished, and `authority.maintenance` entered. So a recovery maintenance can start mid-call. Before TASK-38582 the deadline killed the server, and admission was held until it had exited.
+- **Coordinator ruling (2026-12-03).** The defect is real. The fix is to hold the timed-out call's admission until its late reply arrives or the connection ends, keeping TASK-38582's no-kill behaviour. It is not done in this batch: two armed PRs change `tldw_chatbook/MCP/client.py` now. #3951 ("Enforce one MCP stdio deadline across writer admission, drain, and response") is on this same deadline-and-admission path. #3920 ("Keep MCP admission and governance I/O off the Console loop") also edits the file. A change now would collide, and #3951 may change what this node sees. No product change was made, and the node was not rewritten to expect the gap. It still fails in about 7 s with no hang.
+- **Next step.** After #3951 and #3920 have merged, re-measure the node on dev. If it is still red, fix it as above, red first, with this node as the red test.
 
-The node is left as it is, red in about 7 s with no hang, until one is chosen.
+**AC#4, open.** No pull-request lane runs either file. These entries belong to the coordinator's lanes PR (the UI census covers only `Tests/UI`):
+- `Tests/Backup_Recovery/test_activation_mcp.py`, deselecting `test_mcp_established_request_settles_before_admission_release[timeout]` until it is fixed. About 2 min at `-n 4` now that the hang is gone.
+- `Tests/integration/test_console_terminal_lifetime.py`: POSIX PTY, private profile, about 30 s.
+- Optional, from TASK-43103: `Tests/TTS/test_audio_cpp_supervisor.py::test_fake_server_ends_when_the_process_that_started_it_is_killed`.
 
-**AC#4.** No pull-request lane runs either file. Lane files are not edited here; both files are listed for the coordinator under "Lane entries needed".
+**Proposed follow-ups** (found here, not fixed):
+- `Tests/Packaging/test_mcp_unified_distribution.py::test_mcp_extra_installs_and_runs_from_each_isolated_artifact[wheel]` is red on dev. Its tool inventory has 32 tools against 31 expected, and it also reports `artifact cleanup failed`. It is on no lane.
+- `Tests/TTS/test_audio_cpp_supervisor.py`'s `_terminate_fixture_pid` SIGKILLs a bare recorded PID (the descriptor holder). It is the same shape as TASK-43103's AC#2.
+- The shell in `test_console_terminal_lifetime.py` showed the developer's oh-my-zsh prompt under the private-profile HOME. Some zsh setting (likely `ZDOTDIR`) reaches it from the developer's environment, so the PTY tests are not fully isolated.
 
 **Files.** `Tests/Backup_Recovery/test_activation_mcp.py`, `Tests/integration/test_console_terminal_lifetime.py`, `backlog/docs/lessons-testing-evidence.md` (the startup-lease trap).
