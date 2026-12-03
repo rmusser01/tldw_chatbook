@@ -49,11 +49,11 @@ async def test_review_lists_named_omissions_and_holds_start_until_ticked(
     )
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
-    unavailable = issue_message("credential_store_unavailable")
+    unavailable = issue_message("credential_keychain_unavailable")
     missing = issue_message("credential_missing")
     rows = (
-        CredentialReviewRow("credential_store_unavailable:" + "1" * 64, _SERVER, unavailable),
-        CredentialReviewRow("credential_store_unavailable:" + "2" * 64, _IMAGE, unavailable),
+        CredentialReviewRow("credential_keychain_unavailable:" + "1" * 64, _SERVER, unavailable),
+        CredentialReviewRow("credential_keychain_unavailable:" + "2" * 64, _IMAGE, unavailable),
         CredentialReviewRow(
             "credential_missing:" + "3" * 64,
             "Citation provenance key (Notes and chats)",
@@ -156,7 +156,7 @@ async def test_review_lists_named_omissions_and_holds_start_until_ticked(
             preview = str(screen.query_one("#backup-restore-preview", Static).render())
             # Acknowledged rows are named, not opaque codes.
             assert "Acknowledged safety-copy credential omission: " + _SERVER in preview
-            assert "credential_store_unavailable:" not in preview
+            assert "credential_keychain_unavailable:" not in preview
             # The ticks survive a Review that finds the same credentials.
             assert all(box.value for box in area.query(Checkbox))
     finally:

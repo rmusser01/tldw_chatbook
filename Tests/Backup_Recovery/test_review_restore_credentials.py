@@ -122,7 +122,7 @@ try:
     else:
         # Unavailable: an optional slot may still hold a key the keychain this
         # process cannot use would show, so every one is reported.
-        prefix = 'credential_store_unavailable'
+        prefix = 'credential_keychain_unavailable'
         assert generation == 8 and len(codes) == 12, labels
         assert 'No secure system keychain' in issue_message(prefix)
     assert all(code.startswith(prefix + ':') for code in codes), codes
