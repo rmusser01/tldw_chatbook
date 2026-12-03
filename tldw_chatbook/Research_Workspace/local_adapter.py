@@ -326,8 +326,17 @@ class LocalResearchWorkspaceAdapter:
         ):
             return self._filtered_note_page(notes, ref, page, cancelled)
         try:
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
             return await asyncio.to_thread(
-                self._filtered_note_page, notes, ref, page, cancelled
+                run_finite_local_worker,
+                self._filtered_note_page,
+                notes,
+                ref,
+                page,
+                cancelled,
             )
         finally:
             cancelled.set()
