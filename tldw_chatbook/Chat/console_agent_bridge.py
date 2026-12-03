@@ -1922,7 +1922,12 @@ def inject_resume_agent_markers(
     id-anchored run with nothing to show still claims the reply it produced,
     and a null-anchored one still holds its ordinal slot. Dropping empty
     blocks first left those replies unclaimed, so a blocked attempt's error
-    row was drawn on turn 1's or turn 2's reply after a relaunch.
+    row was drawn on turn 1's or turn 2's reply after a relaunch. For legacy
+    data this changes the ordinal fallback on purpose (code review item 3):
+    it counts runs, one reply each, so a plain legacy answer no longer hands
+    its reply to the next legacy run's rows (the common case). A legacy run
+    that left no reply row and no rows (killed first) now moves later
+    legacy rows one reply down, as a run with rows of its own always did.
     ``local_command_blocks`` take no part: a local command is anchored to the
     transcript's leaf when it ran (possibly a USER message), not to a reply
     it produced, so it neither claims a reply nor bounds a NULL run's turn.

@@ -228,7 +228,13 @@ def test_legacy_runs_without_any_anchor_keep_ordinal_placement() -> None:
 
 def test_legacy_plain_runs_still_hold_their_reply_for_the_ordinal_fallback() -> None:
     """A legacy plain run (no rows) still answered its turn: the next legacy
-    run's rows go under the NEXT reply, not the plain one's."""
+    run's rows go under the NEXT reply, not the plain one's.
+
+    A deliberate change to the ordinal fallback (code review item 3): it
+    used to count only runs with rows, which drew a tool row after a plain
+    legacy turn one reply too early. The cost is the rare legacy run killed
+    before it saved a reply or any row: later legacy rows now move one reply
+    down, as they always did after a killed run that had rows."""
     blocks = [
         (None, []),
         (None, [_marker("⚙ second")]),
