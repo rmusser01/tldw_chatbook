@@ -7,6 +7,7 @@ import re
 import threading
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -159,9 +160,7 @@ class LocalChatbookService:
     def _coerce_metadata(value: Any) -> dict[str, Any]:
         if value is None:
             return {}
-        if isinstance(value, dict):
-            return dict(value)
-        return dict(value)
+        return deepcopy(dict(value))
 
     def _registry_stat_key(self) -> tuple[Path, int, int] | None:
         """Return the (path, size, mtime_ns) signature, or None when missing."""
@@ -307,7 +306,7 @@ class LocalChatbookService:
         copied.pop("provenance_owner", None)
         copied["tags"] = list(copied.get("tags") or [])
         copied["categories"] = list(copied.get("categories") or [])
-        copied["metadata"] = dict(copied.get("metadata") or {})
+        copied["metadata"] = LocalChatbookService._coerce_metadata(copied.get("metadata"))
         return copied
 
     @staticmethod
