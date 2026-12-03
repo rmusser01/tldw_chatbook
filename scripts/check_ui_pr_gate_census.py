@@ -1604,6 +1604,9 @@ MINIMUM_FILES = 3172
 # the fixes' new mounted pins (items 1-4); nine are the credential-only
 # persistence tests moved from Tests/Chat (item 6), which no PR lane ran. The
 MINIMUM_FILES = 3185
+# 2026-12-03, TASK-34100.7 re-review item 2 (g01): +1 node id, the resumed
+# sign-in Summary pin. The floor is the measured entry count.
+MINIMUM_FILES = 3186
 
 
 def read_census(path: Path) -> list[str]:
