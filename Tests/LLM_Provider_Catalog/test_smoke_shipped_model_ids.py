@@ -10,6 +10,7 @@ network or the app's profile.
 
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import io
 import json
@@ -257,6 +258,18 @@ class _Listing:
         return self._body
 
 
+class _RawListing(_Listing):
+    """A 200 answer whose body is ``body`` as is, or whose read raises it."""
+
+    def __init__(self, body: bytes | Exception) -> None:
+        self._raw = body
+
+    def read(self) -> bytes:
+        if isinstance(self._raw, Exception):
+            raise self._raw
+        return self._raw
+
+
 def _serve_listing(monkeypatch, smoke, answers: list[object]) -> list[object]:
     """``urlopen`` answers each of ``answers`` in turn (the last repeats)."""
     asked: list[object] = []
@@ -387,20 +400,38 @@ def test_the_openrouter_check_never_sends_a_key(smoke, monkeypatch, capsys) -> N
 
 
 @pytest.mark.parametrize(
-    "outage",
+    ("outage", "verdict"),
     [
-        TimeoutError("timed out"),
-        urllib.error.URLError("no route"),
-        _http_error(503, "overloaded"),
+        (TimeoutError("timed out"), "unreachable"),
+        (urllib.error.URLError("no route"), "unreachable"),
+        (_http_error(503, "overloaded"), "unavailable"),
+        # Review round r1 (F4, tev-1): an answer that is not a usable list is
+        # no answer about any id either.
+        (_http_error(429, "rate limited"), "rejected"),
+        (_RawListing(b'{"data": []}'), "unreadable"),
+        (_RawListing(b"<html>captcha</html>"), "unreadable"),
+        (_RawListing(b'{"models": []}'), "unreadable"),
+        (_RawListing(http.client.IncompleteRead(b"")), "unreachable"),
     ],
-    ids=("timeout", "no-route", "503"),
+    ids=(
+        "timeout",
+        "no-route",
+        "503",
+        "429",
+        "empty-list",
+        "html-body",
+        "no-data-key",
+        "cut-off-body",
+    ),
 )
-def test_an_unreachable_openrouter_list_fails_the_run_and_names_no_missing_id(
-    smoke, monkeypatch, capsys, outage
+def test_an_openrouter_list_with_no_usable_answer_fails_the_run_and_names_no_missing_id(
+    smoke, monkeypatch, capsys, outage, verdict
 ) -> None:
     """Like a shipped default that never answers: the list is tried
-    ``DEFAULT_ATTEMPTS`` times; if it never answers, the run fails, because
-    the default went unchecked. A network failure is never a missing id."""
+    ``DEFAULT_ATTEMPTS`` times; if no try returns a usable list, the run
+    fails, because the default went unchecked. A network failure, an error
+    status or an unusable body is never a missing id, and the run never ends
+    on the all-clear line (review round r1, N1)."""
     monkeypatch.setattr(smoke, "shipped_template", lambda: _OPENROUTER_TEMPLATE)
     asked = _serve_listing(monkeypatch, smoke, [outage])
 
@@ -411,9 +442,43 @@ def test_an_unreachable_openrouter_list_fails_the_run_and_names_no_missing_id(
     assert len(asked) == smoke.DEFAULT_ATTEMPTS == 3
     assert "MISSING" not in out
     assert (
-        "Public model list did not answer on all 3 tries "
-        "(shipped default unchecked): openrouter"
+        "No usable public model list on all 3 tries "
+        f"(shipped default unchecked): openrouter ({verdict})"
     ) in out
+    assert "No checked id is retired or missing." not in out
+
+
+def test_a_bare_run_checks_openrouter_too(smoke, monkeypatch, capsys) -> None:
+    """Review round r1 (tev-2): ``openrouter`` is in the default
+    ``--providers``, so a bare run checks it even with no key set at all."""
+    monkeypatch.setattr(smoke, "shipped_template", lambda: _OPENROUTER_TEMPLATE)
+    for name in (
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    asked = _serve_listing(
+        monkeypatch,
+        smoke,
+        [
+            _Listing(
+                [
+                    "meta-llama/llama-3.1-8b-instruct",
+                    "openai/gpt-4.1",
+                    "mistralai/mistral-nemo",
+                ]
+            )
+        ],
+    )
+
+    assert smoke.main([]) == 0
+    assert [request.full_url for request in asked] == [
+        "https://openrouter.ai/api/v1/models"
+    ]
+    assert "No checked id is retired or missing." in capsys.readouterr().out
 
 
 def test_an_openrouter_list_that_answers_on_a_retry_is_checked(

@@ -45,19 +45,21 @@ TASK-34100.2 review v5r2 (G2C-R3-1): every run from 2026-10-29 to 2026-11-05
 recorded a 503 "high demand" or a timeout for Google's then default
 ``gemini-flash-latest`` while this script exited 0. A catalog id that is
 unavailable or unreachable is named in the summary, with its verdict, and
-does not fail the run. A public model list that never answers is held to the
-same rule: it is tried ``DEFAULT_ATTEMPTS`` times and, if no try returns a
-list, the run fails and names it, because the default went unchecked. A
-network failure is never reported as a missing id.
+does not fail the run. A public model list that gives no usable answer (no
+HTTP answer, an error status, a cut-off body, or a body with no model ids) is
+held to the same rule: it is tried ``DEFAULT_ATTEMPTS`` times and, if no try
+returns a usable list, the run fails and names it, because the default went
+unchecked, and the all-clear line is not printed. None of these is ever
+reported as a missing id.
 
 Usage::
 
     python Helper_Scripts/smoke_shipped_model_ids.py [--providers google,openrouter]
 
 Exit status: 0 when no shipped id is retired or missing and every default
-answered, 1 when an id is retired or missing, or a default or public model
-list was unavailable or unreachable on every try, 2 on a usage or
-template-parse error.
+answered, 1 when an id is retired or missing, a default was unavailable or
+unreachable on every try, or no try returned a usable public model list, 2
+on a usage or template-parse error.
 """
 
 from __future__ import annotations
@@ -268,7 +270,7 @@ def _check_listed_provider(
             break
     if isinstance(listed, Outcome):
         print(
-            f"{section}: the public model list did not answer on all "
+            f"{section}: no usable public model list on all "
             f"{DEFAULT_ATTEMPTS} tries ({listed.verdict} {listed.detail}".rstrip()
             + f"); {len(ids)} shipped ids unchecked"
         )
@@ -345,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     if unchecked:
         print(
-            f"Public model list did not answer on all {DEFAULT_ATTEMPTS} tries "
+            f"No usable public model list on all {DEFAULT_ATTEMPTS} tries "
             "(shipped default unchecked): " + ", ".join(unchecked)
         )
     if retired:
@@ -354,8 +356,11 @@ def main(argv: list[str] | None = None) -> int:
         print("MISSING shipped ids: " + ", ".join(missing))
     if retired or missing:
         return 1
+    if unchecked:
+        # No all-clear: a provider's ids were not checked at all.
+        return 1
     print("No checked id is retired or missing.")
-    return 1 if down_defaults or unchecked else 0
+    return 1 if down_defaults else 0
 
 
 if __name__ == "__main__":
