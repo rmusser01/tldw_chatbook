@@ -2413,10 +2413,10 @@ def build_summary_rows(
         facts=rag_model,
         extras_installed=rag_deps_installed,
     )
-    # AC#5: a saved "automatic" that cannot run without the extras is no tick.
-    automatic_state = ROW_CONFIGURED if rag_deps_installed else ROW_ATTENTION
+    # TASK-34100.35: a saved "automatic" runs with or without the extras
+    # (keyword search without them), so it is a tick either way.
     rag_row = SummaryRow(
-        "Search", automatic_state if auto_retrieve else ROW_DEFAULT, search_detail
+        "Search", ROW_CONFIGURED if auto_retrieve else ROW_DEFAULT, search_detail
     )
 
     if prefill.model_id and provider_ok:

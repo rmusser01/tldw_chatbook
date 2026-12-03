@@ -420,6 +420,7 @@ from .settings_library_rag_defaults import (
     RERANKER_ATTEMPTS_PER_CANDIDATE,
     SettingsLibraryRagDefaults,
     build_library_rag_save_sections,
+    console_rag_defaults_copy,
     library_rag_reranker_provider_options,
     normalise_library_rag_chunking_method,
     normalise_library_rag_citation_style,
@@ -21242,8 +21243,7 @@ class SettingsScreen(BaseAppScreen):
             console_defaults_card.border_title = "New Console conversations"
             with console_defaults_card:
                 yield Static(
-                    "Defaults apply only to chats created after you save. "
-                    "Existing conversations keep their own local policy.",
+                    console_rag_defaults_copy(),
                     classes="settings-detail-row",
                 )
                 with Horizontal(classes="settings-input-row settings-select-row"):

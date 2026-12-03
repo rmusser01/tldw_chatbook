@@ -432,10 +432,14 @@ def test_an_openai_model_on_a_loopback_server_is_local() -> None:
 
 
 # -- AC#5: the extras are missing ---------------------------------------------
-# Owner ruling 2026-10-20: the auto-retrieve control is shown as UNAVAILABLE
-# and says why (Console's automatic search needs the extras); the extras
-# package is a secondary line with a copy action, no pip, the real Settings
-# path. A keyword fallback for Console is TASK-34100.35, not this task.
+# Owner ruling 2026-10-20 showed the auto-retrieve control as UNAVAILABLE
+# without the extras, because every automatic Console send then paused.
+# TASK-34100.35 (the keyword fallback that ruling named) supersedes that: the
+# choice is offered as usual and a line under it names keyword mode. The
+# tests that pinned "— unavailable", the disabled radio, the saved-on reason
+# and the unticked Summary row were rewritten deliberately; the new pins are
+# in test_first_run_search_step_keyword_fallback.py. The extras package stays
+# a secondary line with a copy action, no pip, the real Settings path.
 
 
 def _children_ids(step) -> list[str]:
@@ -465,49 +469,9 @@ async def test_missing_extras_keep_the_control_and_demote_the_package_name() -> 
 
 
 @pytest.mark.asyncio
-async def test_without_the_extras_automatic_search_reads_unavailable_and_says_why() -> None:
-    _wizard, step = _rag_step({}, deps=False)
-    async with _StepHost(step).run_test(size=(120, 40)) as pilot:
-        await _settle(pilot, step)
-        automatic = step.query_one("#setup-rag-auto-retrieve-automatic", RadioButton)
-        label, disabled = str(automatic.label), automatic.disabled
-        rows = _children_ids(step)
-        why = str(step.query_one("#setup-rag-unavailable", Static).render())
-    assert disabled
-    assert label == "Search my Library automatically — unavailable"
-    # The reason sits directly under the control it explains.
-    assert rows[rows.index("setup-rag-auto-retrieve") + 1] == "setup-rag-unavailable"
-    assert why.startswith("Unavailable: Console's automatic search needs the")
-    assert "optional search extras, which aren't installed" in why
-    assert "Library ▸ Search / RAG" in why
-
-
-@pytest.mark.asyncio
-async def test_without_the_extras_the_package_is_a_secondary_line_after_the_reason() -> None:
-    _wizard, step = _rag_step({}, deps=False)
-    async with _StepHost(step).run_test(size=(120, 40)) as pilot:
-        await _settle(pilot, step)
-        rows = _children_ids(step)
-        package = str(step.query_one("#setup-rag-extras-package", Static).render())
-        hint = str(step.query_one("#setup-rag-extras", Static).render())
-        body = _rendered(step)
-    assert (
-        rows.index("setup-rag-unavailable")
-        < rows.index("setup-rag-extras-row")
-        < rows.index("setup-rag-extras")
-    )
-    assert package == rag_state.RAG_EXTRAS_PACKAGE
-    assert "with the tool you installed chatbook with" in hint
-    assert "restart chatbook" in hint
-    assert "Automatic retrieval in Settings ▸ Domain Defaults ▸ RAG" in hint
-    assert "pip" not in body.lower()
-
-
-@pytest.mark.asyncio
-async def test_without_the_extras_a_saved_automatic_reads_unavailable_and_can_be_turned_off() -> None:
-    """A re-run where automatic search was saved before the extras went away:
-    each Console send stops at "Library search failed" (the search runs in
-    rag mode, which is blocked without the runtime)."""
+async def test_without_the_extras_a_saved_automatic_can_still_be_turned_off() -> None:
+    """A re-run where automatic search was saved: it stays pressed (it now runs
+    by keyword), and "only when I ask" still turns it off."""
     wizard, step = _rag_step(
         {"chat_defaults": {"rag_auto_retrieve_on_send": True}}, deps=False
     )
@@ -515,15 +479,11 @@ async def test_without_the_extras_a_saved_automatic_reads_unavailable_and_can_be
         await _settle(pilot, step)
         automatic = step.query_one("#setup-rag-auto-retrieve-automatic", RadioButton)
         pressed, label = automatic.value, str(automatic.label)
-        why = str(step.query_one("#setup-rag-unavailable", Static).render())
         download_shown = step.query_one("#setup-rag-download", Static).display
         step.query_one("#setup-rag-auto-retrieve-on-request", RadioButton).value = True
         await pilot.pause()
         ok, _ = await step.commit()
-    assert pressed and label == "Search my Library automatically — unavailable"
-    assert why.startswith("Unavailable: automatic search is on, but")
-    assert '"Library search failed"' in why
-    assert '"only when I ask"' in why
+    assert pressed and label == rag_state.SEARCH_AUTOMATIC_LABEL
     assert not download_shown  # nothing is downloaded without the extras
     assert ok
     wizard.commit_config.assert_awaited_once_with(
@@ -532,12 +492,10 @@ async def test_without_the_extras_a_saved_automatic_reads_unavailable_and_can_be
 
 
 @pytest.mark.asyncio
-async def test_the_unavailable_reason_follows_a_saved_change_back_to_the_step() -> None:
-    """Review R8 (TASK-34100.13): the reason line was chosen once, at compose.
-    After Next saved "only when I ask", Back showed the step still saying
-    automatic search is on and every message stops at "Library search failed"."""
-    from tldw_chatbook.UI.Wizards import first_run_rag_state as rag_state
-
+async def test_the_keyword_line_is_unchanged_by_a_saved_change_back_to_the_step() -> None:
+    """Review R8 (TASK-34100.13): the old reason line depended on the saved
+    choice and went stale after Next saved a change and Back showed the step.
+    The keyword-mode line holds for either choice, so Back shows it as is."""
     _wizard, step = _rag_step(
         {"chat_defaults": {"rag_auto_retrieve_on_send": True}}, deps=False
     )
@@ -547,10 +505,10 @@ async def test_the_unavailable_reason_follows_a_saved_change_back_to_the_step() 
         await pilot.pause()
         ok, _ = await step.commit()
         await pilot.pause()
-        why = str(step.query_one("#setup-rag-unavailable", Static).render())
+        line = str(step.query_one("#setup-rag-keyword-mode", Static).render())
     assert ok
-    assert why == rag_state.search_unavailable_copy(saved_automatic=False)
-    assert '"Library search failed"' not in why
+    assert line == rag_state.SEARCH_KEYWORD_MODE_COPY
+    assert '"Library search failed"' not in line
 
 
 @pytest.mark.asyncio
@@ -562,30 +520,8 @@ async def test_with_the_extras_automatic_search_is_offered_plainly() -> None:
         label, disabled = str(automatic.label), automatic.disabled
         rows = _children_ids(step)
     assert (label, disabled) == (rag_state.SEARCH_AUTOMATIC_LABEL, False)
-    assert "setup-rag-unavailable" not in rows
+    assert "setup-rag-keyword-mode" not in rows
     assert "setup-rag-extras-row" not in rows
-
-
-def test_summary_search_row_says_automatic_search_is_unavailable_without_the_extras() -> None:
-    def row(auto):
-        config = {"chat_defaults": {"rag_auto_retrieve_on_send": auto}}
-        rows = wizard_state.build_summary_rows(
-            config, {}, rag_deps_installed=False, rag_model=LOCAL_MODEL
-        )
-        return next(r for r in rows if r.label == "Search")
-
-    off, on = row(False), row(True)
-    assert off.state == wizard_state.ROW_DEFAULT
-    assert off.detail == (
-        "only when you ask · automatic search unavailable: the optional "
-        "search extras aren't installed"
-    )
-    # A saved "automatic" that cannot run is not a tick.
-    assert on.state == wizard_state.ROW_ATTENTION
-    assert on.detail == (
-        "automatic when you chat — unavailable: the optional search extras "
-        "aren't installed"
-    )
 
 
 @pytest.mark.asyncio
