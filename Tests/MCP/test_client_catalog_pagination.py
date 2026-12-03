@@ -1455,7 +1455,12 @@ async def test_connection_close_reports_failures_and_finishes_cleanup(
     assert process.wait_calls == expected_waits
     assert process.kill_calls == expected_kills
     assert process.returncode == expected_returncode
-    assert connection._cleanup_complete is True
+    assert connection._cleanup_complete is (expected_returncode is not None)
+    if expected_returncode is None:
+        # A failed kill leaves the child owned until its exit is observable.
+        process.returncode = -9
+        await asyncio.wait_for(connection.close(), timeout=1)
+        assert connection._cleanup_complete is True
 
 
 @pytest.mark.asyncio
