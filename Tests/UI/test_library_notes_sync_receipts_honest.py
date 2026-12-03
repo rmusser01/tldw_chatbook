@@ -84,6 +84,63 @@ def _painted(app) -> str:
     return " ".join(_frame(app).split())
 
 
+#: 181 characters: past the 160 a receipt label may hold, well inside the
+#: 4096 a synced file's relative path may be (fix round 1, Critical 1).
+LONG_PATH = (
+    "Projects/"
+    + "x" * (181 - len("Projects/") - len("/Long note.md"))
+    + "/Long note.md"
+)
+
+
+def _long_receipt() -> RuntimeWriteReceipt:
+    return RuntimeWriteReceipt(
+        "operation-long", "update_file", COMPLETED_AT, LONG_PATH, "Long"
+    )
+
+
+def _library_host(write_receipts) -> LibraryProductionCSSHarness:
+    """The real Library screen over a one-root runtime answering ``write_receipts``."""
+
+    async def abandon_setup(_root_id: str) -> None:
+        return None
+
+    app = _build_test_app()
+    _seed_conversations(app, _two_conversations(), notes=_two_notes())
+    root = NotesSyncRootRuntimeSnapshot("root-1", "up_to_date", "sync_now")
+    app.notes_sync_runtime_owner = SimpleNamespace(
+        snapshot=lambda: NotesSyncRuntimeSnapshot("active", "sync_now", (root,)),
+        abandon_setup=abandon_setup,
+        write_receipts=write_receipts,
+    )
+    return LibraryProductionCSSHarness(app)
+
+
+async def _open_manage_sync_folders(host, pilot):
+    screen = _active_library_screen(host)
+    await _wait_for_library_shell(screen, pilot)
+    screen.query_one(f"#library-row-{LIBRARY_ROW_BROWSE_NOTES}").press()
+    await _wait_for_selector(screen, pilot, "#library-notes-manage-sync-folders")
+    screen.query_one("#library-notes-manage-sync-folders", Button).press()
+    return screen
+
+
+def _record_roots_compositions(monkeypatch) -> list[list[str]]:
+    """Record every roots-canvas composition, widget id by widget id."""
+    composed: list[list[str]] = []
+    real_compose = LibraryNotesSyncRootsCanvas.compose
+
+    def recording_compose(canvas):
+        yielded: list[str] = []
+        composed.append(yielded)
+        for child in real_compose(canvas):
+            yielded.append(child.id or "")
+            yield child
+
+    monkeypatch.setattr(LibraryNotesSyncRootsCanvas, "compose", recording_compose)
+    return composed
+
+
 async def _until(predicate, message: str, *, seconds: float = 15.0) -> None:
     """Poll ``predicate`` on the event loop without waiting for the screen.
 
@@ -258,17 +315,7 @@ async def test_retry_rereads_a_history_that_could_not_be_read(monkeypatch) -> No
     TASK-41601 rule for "never" claims). RED on dev: "No writes yet" is
     composed while the first read is still running.
     """
-    composed: list[list[str]] = []
-    real_compose = LibraryNotesSyncRootsCanvas.compose
-
-    def recording_compose(canvas):
-        yielded: list[str] = []
-        composed.append(yielded)
-        for child in real_compose(canvas):
-            yielded.append(child.id or "")
-            yield child
-
-    monkeypatch.setattr(LibraryNotesSyncRootsCanvas, "compose", recording_compose)
+    composed = _record_roots_compositions(monkeypatch)
     state = {"admitted": False, "reads": 0}
     first_read = asyncio.Event()
 
@@ -280,27 +327,12 @@ async def test_retry_rereads_a_history_that_could_not_be_read(monkeypatch) -> No
             raise RuntimeError(NOT_ADMITTED)
         return (_sam(),)
 
-    async def abandon_setup(_root_id: str) -> None:
-        return None
-
-    app = _build_test_app()
-    _seed_conversations(app, _two_conversations(), notes=_two_notes())
-    root = NotesSyncRootRuntimeSnapshot("root-1", "up_to_date", "sync_now")
-    app.notes_sync_runtime_owner = SimpleNamespace(
-        snapshot=lambda: NotesSyncRuntimeSnapshot("active", "sync_now", (root,)),
-        abandon_setup=abandon_setup,
-        write_receipts=write_receipts,
-    )
-    host = LibraryProductionCSSHarness(app)
+    host = _library_host(write_receipts)
     async with host.run_test(size=(160, 45)) as pilot:
         # A failed assertion must not leave the first read held open: the
         # screen's open handler awaits it, and teardown would wait forever.
         try:
-            screen = _active_library_screen(host)
-            await _wait_for_library_shell(screen, pilot)
-            screen.query_one(f"#library-row-{LIBRARY_ROW_BROWSE_NOTES}").press()
-            await _wait_for_selector(screen, pilot, "#library-notes-manage-sync-folders")
-            screen.query_one("#library-notes-manage-sync-folders", Button).press()
+            screen = await _open_manage_sync_folders(host, pilot)
 
             # The first read has not answered, and the list is already
             # composed: it says it is reading. The screen's open handler
@@ -390,24 +422,9 @@ async def test_a_runtime_settling_rereads_receipts_while_the_list_is_open() -> N
             raise RuntimeError(NOT_ADMITTED)
         return (_sam(),)
 
-    async def abandon_setup(_root_id: str) -> None:
-        return None
-
-    app = _build_test_app()
-    _seed_conversations(app, _two_conversations(), notes=_two_notes())
-    root = NotesSyncRootRuntimeSnapshot("root-1", "up_to_date", "sync_now")
-    app.notes_sync_runtime_owner = SimpleNamespace(
-        snapshot=lambda: NotesSyncRuntimeSnapshot("active", "sync_now", (root,)),
-        abandon_setup=abandon_setup,
-        write_receipts=write_receipts,
-    )
-    host = LibraryProductionCSSHarness(app)
+    host = _library_host(write_receipts)
     async with host.run_test(size=(160, 45)) as pilot:
-        screen = _active_library_screen(host)
-        await _wait_for_library_shell(screen, pilot)
-        screen.query_one(f"#library-row-{LIBRARY_ROW_BROWSE_NOTES}").press()
-        await _wait_for_selector(screen, pilot, "#library-notes-manage-sync-folders")
-        screen.query_one("#library-notes-manage-sync-folders", Button).press()
+        screen = await _open_manage_sync_folders(host, pilot)
         await _wait_for_selector(screen, pilot, "#notes-sync-receipts-heading")
         await _wait_for_condition(
             pilot,
@@ -426,3 +443,269 @@ async def test_a_runtime_settling_rereads_receipts_while_the_list_is_open() -> N
         # One re-read: the receipts' own publication re-reads nothing.
         await pilot.pause()
         assert state["reads"] == 2
+
+
+# --- fix round 1 (review of 81d4b04e46) ------------------------------------
+
+
+async def test_a_long_receipt_path_is_shortened_not_fatal() -> None:
+    """Critical 1 (b). RED on 81d4b04e46: a 181-character path raised
+    ``ValueError: item_label must be bounded single-line text`` out of
+    ``refresh_receipts`` (a receipt label holds 160)."""
+    assert len(LONG_PATH) == 181
+
+    async def write_receipts(root_id: str, *, limit: int = 20):
+        return (_long_receipt(),)
+
+    controller = _controller(("root-1",), write_receipts)
+    await controller.refresh_receipts()
+    snapshot = controller.snapshot
+    assert snapshot.write_receipts_read and snapshot.write_receipts_unreadable == 0
+    shown = snapshot.write_receipts[0].relative_path
+    assert len(shown) == 160
+    assert shown.startswith("Projects/xxx") and shown.endswith("…Long note.md")
+    app = _Host(snapshot)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        painted = _painted(app)
+        assert "Wrote note to file" in painted and "note.md · Long" in painted
+        assert "Couldn't read sync history" not in painted
+
+
+async def test_a_receipt_that_cannot_be_shown_counts_its_folder_unreadable() -> None:
+    """Critical 1 (a): a history that was read but cannot be projected is a
+    history that could not be read -- counted, with Retry -- and never
+    aborts the other folders. RED on 81d4b04e46: the projection sat
+    outside the per-root guard, so ``refresh_receipts`` raised."""
+
+    async def write_receipts(root_id: str, *, limit: int = 20):
+        if root_id == "root-1":
+            # Forced: no real path carries a control character (the runtime's
+            # normalizer refuses one), so only the projection can fail here.
+            return (
+                RuntimeWriteReceipt(
+                    "operation-bad", "update_file", COMPLETED_AT, "Bad\nname.md", "Bad"
+                ),
+            )
+        return (_sam(),)
+
+    controller = _controller(("root-1", "root-2"), write_receipts)
+    await controller.refresh_receipts()
+    snapshot = controller.snapshot
+    assert snapshot.write_receipts_read
+    assert snapshot.write_receipts_unreadable == 1
+    assert [r.relative_path for r in snapshot.write_receipts] == ["People/Sam.md"]
+    app = _Host(snapshot)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        painted = _painted(app)
+        assert "Couldn't read sync history for 1 folder." in painted
+        assert "People/Sam.md" in painted
+        assert app.query_one("#notes-sync-receipts-retry", Button).focusable
+
+
+async def test_an_older_read_finishing_last_never_overwrites_a_newer_one() -> None:
+    """Minor 2: the open path's read and a background re-read can overlap;
+    the read that started last is the one shown. RED on 81d4b04e46: the
+    older read published last and replaced the newer receipts."""
+    gate = asyncio.Event()
+    calls = {"n": 0}
+
+    async def write_receipts(root_id: str, *, limit: int = 20):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            await gate.wait()
+            return ()
+        return (_sam(),)
+
+    controller = _controller(("root-1",), write_receipts)
+    older = asyncio.create_task(controller.refresh_receipts())
+    await asyncio.sleep(0)
+    assert calls["n"] == 1, "the older read is held open"
+    await controller.refresh_receipts()
+    assert [r.relative_path for r in controller.snapshot.write_receipts] == [
+        "People/Sam.md"
+    ]
+    gate.set()
+    await older
+    assert [r.relative_path for r in controller.snapshot.write_receipts] == [
+        "People/Sam.md"
+    ]
+
+
+async def test_reopening_the_list_never_composes_the_last_reads_empty_copy(
+    monkeypatch,
+) -> None:
+    """Minor 3: "No writes yet." from the previous visit is not composed while
+    the reopened list reads again. RED on 81d4b04e46: ``write_receipts_read``
+    stayed set, so the reopen composed the old empty copy before its read."""
+    composed = _record_roots_compositions(monkeypatch)
+    hold = asyncio.Event()
+    state = {"reads": 0, "hold": False}
+
+    async def write_receipts(root_id: str, *, limit: int = 20):
+        state["reads"] += 1
+        if state["hold"]:
+            await hold.wait()
+        return ()
+
+    host = _library_host(write_receipts)
+    async with host.run_test(size=(160, 45)) as pilot:
+        try:
+            screen = await _open_manage_sync_folders(host, pilot)
+            await _wait_for_condition(
+                pilot,
+                lambda: "No writes yet" in _frame(host),
+                message="the first visit never read an empty history",
+            )
+            screen.query_one("#notes-sync-roots-back", Button).press()
+            await _wait_for_selector(
+                screen, pilot, "#library-notes-manage-sync-folders"
+            )
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen.query("#notes-sync-receipts-heading"),
+                message="‹ Notes never left Manage sync folders",
+            )
+            composed.clear()
+            state["hold"] = True
+            screen.query_one("#library-notes-manage-sync-folders", Button).press()
+            await _until(
+                lambda: any("notes-sync-receipts-heading" in ids for ids in composed),
+                "the reopened list never composed while its read ran",
+            )
+            assert state["reads"] == 2 and not hold.is_set()
+            assert not any("notes-sync-receipts-empty" in ids for ids in composed), (
+                "the previous visit's 'No writes yet' was composed before the "
+                "reopened list's read answered"
+            )
+            hold.set()
+            await _wait_for_condition(
+                pilot,
+                lambda: "No writes yet" in _frame(host),
+                message="the reopened list never showed its own read",
+            )
+        finally:
+            hold.set()
+
+
+async def test_long_paths_and_a_failing_reread_never_stick_or_exit() -> None:
+    """Critical 1 on the real screen, open path and worker path.
+
+    A long path opens as a shortened receipt, never a "Reading…" that never
+    ends; a background re-read (here the settled-runtime one) over the same
+    path keeps it; and a background re-read that raises is logged while the
+    app keeps running (Textual exits the app when a worker raises). RED on
+    81d4b04e46: the open read raised, so the list stayed on "Reading sync
+    history…".
+    """
+    from loguru import logger
+
+    state = {"reads": 0}
+
+    async def write_receipts(root_id: str, *, limit: int = 20):
+        state["reads"] += 1
+        return (_long_receipt(),)
+
+    records: list[str] = []
+    sink = logger.add(lambda message: records.append(str(message)), level="WARNING")
+    host = _library_host(write_receipts)
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            screen = await _open_manage_sync_folders(host, pilot)
+            await _wait_for_condition(
+                pilot,
+                lambda: "note.md · Long" in " ".join(_frame(host).split()),
+                message=lambda: (
+                    "the open list never showed the long-path receipt; it says "
+                    + (
+                        "'Reading sync history…'"
+                        if "Reading sync history" in " ".join(_frame(host).split())
+                        else "something else"
+                    )
+                ),
+            )
+            painted = " ".join(_frame(host).split())
+            assert "Reading sync history" not in painted
+            assert "Couldn't read sync history" not in painted
+
+            screen.refresh_notes_sync_runtime()
+            await _wait_for_condition(
+                pilot,
+                lambda: state["reads"] == 2,
+                message="the settled runtime never re-read Receipts",
+            )
+            await pilot.pause()
+            assert host.return_code is None
+            assert "note.md · Long" in " ".join(_frame(host).split())
+
+            controller = screen._library_notes_sync_controller
+
+            async def refused() -> None:
+                raise RuntimeError("receipts_projection_failed")
+
+            controller.refresh_receipts = refused
+            screen.refresh_notes_sync_runtime()
+            await _wait_for_condition(
+                pilot,
+                lambda: host.return_code is not None
+                or any("error_type=RuntimeError" in r for r in records),
+                message="the failing re-read neither exited nor was logged",
+            )
+            assert host.return_code is None, "a failing re-read exited the app"
+            await pilot.pause()
+            assert host.return_code is None, "a failing re-read exited the app"
+            assert "note.md · Long" in " ".join(_frame(host).split())
+    finally:
+        logger.remove(sink)
+
+
+async def test_back_from_a_review_rereads_receipts_on_the_list() -> None:
+    """Fix round 1 (Minor 3): every arrival at Manage sync folders reads
+    Receipts. ‹ Sync folders from a review opened on the list used to show
+    whatever the last read said -- here, nothing -- while the review may just
+    have written. RED on 81d4b04e46: no read follows ‹ Sync folders, so the
+    write never shows."""
+    runtime = _Runtime()
+    state = {"reads": 0}
+
+    async def write_receipts(root_id: str, *, limit: int = 20):
+        state["reads"] += 1
+        return () if state["reads"] == 1 else (_sam(),)
+
+    runtime.write_receipts = write_receipts
+    # The runtime offers this root's review, so the row's Review opens it.
+    root = NotesSyncRootRuntimeSnapshot("root-1", "changes_available", "review_changes")
+    runtime.snapshot = lambda: NotesSyncRuntimeSnapshot("active", "sync_now", (root,))
+    app = _build_test_app()
+    _seed_conversations(app, _two_conversations(), notes=_two_notes())
+    app.notes_sync_runtime_owner = runtime
+    host = LibraryProductionCSSHarness(app)
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = await _open_manage_sync_folders(host, pilot)
+        await _wait_for_condition(
+            pilot,
+            lambda: "No writes yet" in _frame(host),
+            message="the list never read an empty history on opening",
+        )
+        screen.query_one("#notes-sync-root-review-0", Button).press()
+        back = await _wait_for_selector(screen, pilot, "#notes-sync-back")
+        await _wait_for_condition(
+            pilot,
+            lambda: "Sync folders" in str(
+                screen.query_one("#notes-sync-back", Button).label
+            ),
+            message="the review never offered ‹ Sync folders",
+        )
+        back = screen.query_one("#notes-sync-back", Button)
+        assert state["reads"] == 1
+        back.press()
+        await _wait_for_condition(
+            pilot,
+            lambda: "Wrote note to file" in _frame(host),
+            message="‹ Sync folders never re-read Receipts",
+        )
+        assert state["reads"] == 2
+        painted = " ".join(_frame(host).split())
+        assert "No writes yet" not in painted
+        assert "Reading sync history" not in painted

@@ -472,11 +472,16 @@ class LastingSyncReview:
         )
 
 
+#: The longest label an item row holds. A display projection shortens longer
+#: text to this (TASK-34000.30 fix round 1: a synced path may be 4096 long).
+ITEM_LABEL_MAX_CHARS = 160
+
+
 def _validate_item_label(value: str) -> None:
     if (
         type(value) is not str
         or not value
-        or len(value) > 160
+        or len(value) > ITEM_LABEL_MAX_CHARS
         or "\n" in value
         or "\r" in value
     ):
@@ -1533,6 +1538,7 @@ __all__ = [
     "RECOVERY_FINISHED_HEALTHY",
     "RECOVERY_FINISHED_UNHEALTHY",
     "recovery_finished_line",
+    "ITEM_LABEL_MAX_CHARS",
     "LASTING_SYNC_HISTORY_PAGE_SIZE",
     "LastingSyncApplyBlocker",
     "LastingSyncHistory",

@@ -900,14 +900,16 @@ on its own show up: the newest 20 across every sync folder, newest first, as
 "when · what happened · file · note" — "2026-09-14 07:34 · Wrote note to file ·
 People/Sam.md · Sam" for a note you edited in Chatbook, "Updated note from
 file" for a file you edited on disk (task-32534).
-Receipts read every connected folder, not only the page of folders on
-screen. When a folder's history cannot be read — for example in the moments
-after launch, before sync is ready — the section says "Couldn't read sync
-history for N folder(s)." with a **Retry** button instead of claiming
-nothing was written; "No writes yet." means every folder's history was read
-and none had a write. Until the first read finishes, the section says
-"Reading sync history…". It reads again on its own when a folder becomes
-active while the list is open.
+Receipts are read from every connected folder, not only the page of folders
+on screen, each time you open the list. When a folder's history cannot be
+read — for example in the moments after launch, before sync is ready — the
+section says "Couldn't read sync history for N folder(s)." with a **Retry**
+button instead of claiming nothing was written, and lists any writes it did
+read from the other folders below that line. "No writes yet." means every
+folder's history was read and none had a write. A path too long for the row
+is shortened in the middle, keeping its file name. The list reads again on
+its own when you come back to it from a review, when a folder becomes active
+while it is open, and whenever you press **Retry**.
 
 Saving a note in Chatbook is enough to produce that "Wrote note to file" row:
 a note inside an active root that you save in the editor is written to its

@@ -12,6 +12,7 @@ from loguru import logger
 from tldw_chatbook.Notes.note_import_discovery import folder_is_obsidian_vault
 
 from tldw_chatbook.Library.library_notes_lasting_sync_state import (
+    ITEM_LABEL_MAX_CHARS,
     LASTING_SYNC_HISTORY_PAGE_SIZE,
     LastingSyncApplyBlocker,
     LastingSyncHistory,
@@ -62,6 +63,7 @@ from tldw_chatbook.Notes.notes_sync_models import (
     NotesSyncDirection,
     NotesSyncOperationState,
 )
+from tldw_chatbook.Utils.Utils import elide_path_middle
 
 
 def _carries_obsidian_marker(folder: str) -> bool:
@@ -313,6 +315,26 @@ _CHOICES_BY_LABEL = {
 }
 
 
+def _project_write_receipt(receipt: RuntimeWriteReceipt) -> LastingSyncWriteReceipt:
+    """One runtime write as a Receipts row, its labels shortened to fit.
+
+    TASK-34000.30 fix round 1 (Critical 1): a synced file's relative path may
+    run to 4096 characters, a row label to ``ITEM_LABEL_MAX_CHARS``. The path
+    keeps its start and its file name around a middle ellipsis; the title
+    (already bounded by the runtime) keeps its start.
+    """
+
+    title = receipt.note_title
+    if len(title) > ITEM_LABEL_MAX_CHARS:
+        title = f"{title[: ITEM_LABEL_MAX_CHARS - 1]}…"
+    return LastingSyncWriteReceipt(
+        datetime.fromtimestamp(receipt.completed_at / 1e9).strftime("%Y-%m-%d %H:%M"),
+        _RECEIPT_EFFECTS.get(receipt.kind, "Synced"),
+        elide_path_middle(receipt.relative_path, ITEM_LABEL_MAX_CHARS),
+        title,
+    )
+
+
 class LibraryNotesSyncController:
     """Own chooser/review tasks while storage and Textual remain late-bound."""
 
@@ -348,6 +370,9 @@ class LibraryNotesSyncController:
         self._expanded_binding_id: str | None = None
         self._projection_root_id: str | None = None
         self._receipt_generation = 0
+        #: TASK-34000.30 fix round 1 (Minor 2): the open path's Receipts read
+        #: and a background re-read can overlap; only the newest one publishes.
+        self._write_receipts_generation = 0
         self._history_generation = 0
         self._history_request_page = 1
         self._history_origin: tuple[str, str, str] | None = None
@@ -985,11 +1010,21 @@ class LibraryNotesSyncController:
         writes" (``write_receipts_unreadable``).
         """
 
+        self._write_receipts_generation += 1
+        generation = self._write_receipts_generation
         collected: list[tuple[int, LastingSyncWriteReceipt]] = []
         unreadable = 0
         for row in self._all_roots:
             try:
                 receipts = await self._runtime.write_receipts(row.root_id)
+                # Fix round 1 (Critical 1): projecting is part of reading. A
+                # receipt that cannot be shown used to raise past this guard,
+                # leaving the list on "Reading sync history…" (or exiting the
+                # app from a worker); now its folder counts as unreadable.
+                projected = [
+                    (receipt.completed_at, _project_write_receipt(receipt))
+                    for receipt in receipts
+                ]
             except Exception as error:  # noqa: BLE001 - bounded, metadata only
                 # Fix round 1: one root that cannot answer used to abort the
                 # loop and blank every other root's receipts.
@@ -999,20 +1034,11 @@ class LibraryNotesSyncController:
                     type(error).__name__,
                 )
                 continue
-            for receipt in receipts:
-                collected.append(
-                    (
-                        receipt.completed_at,
-                        LastingSyncWriteReceipt(
-                            datetime.fromtimestamp(
-                                receipt.completed_at / 1e9
-                            ).strftime("%Y-%m-%d %H:%M"),
-                            _RECEIPT_EFFECTS.get(receipt.kind, "Synced"),
-                            receipt.relative_path,
-                            receipt.note_title,
-                        ),
-                    )
-                )
+            collected.extend(projected)
+        if generation != self._write_receipts_generation:
+            # A newer read started while this one ran; its answer is the one
+            # to show (fix round 1, Minor 2).
+            return
         collected.sort(key=lambda entry: entry[0], reverse=True)
         self._state = replace(
             self._state,
@@ -1038,7 +1064,13 @@ class LibraryNotesSyncController:
         self._publish()
 
     def return_to_roots(self) -> None:
-        """Leave a persisted-root review and restore the bounded root list."""
+        """Leave a persisted-root review and restore the bounded root list.
+
+        TASK-34000.30 fix round 1 (Minor 3): every arrival at the list reads
+        Receipts again (both callers start that read), so until it answers
+        nothing from the last read says "No writes yet" or "Couldn't read";
+        the rows that were read stay.
+        """
 
         self._begin_unbound_lifecycle()
         self.refresh_roots(publish=False)
@@ -1046,6 +1078,8 @@ class LibraryNotesSyncController:
             self._state,
             phase="roots",
             status_line="Sync folders refreshed.",
+            write_receipts_read=False,
+            write_receipts_unreadable=0,
         )
         self._publish()
 

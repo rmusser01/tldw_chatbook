@@ -332,6 +332,23 @@ async def refresh_library_notes_sync_attention(
         _sync_library_canvas(host, "notes")
 
 
+async def _reread_manage_sync_folders_receipts(controller: Any) -> None:
+    """Run one background Receipts re-read; a failure is logged, never raised.
+
+    TASK-34000.30 fix round 1 (Critical 1): Textual exits the app when a
+    worker raises, and a re-read is a courtesy -- the list keeps what it last
+    showed (with Retry when that was a failure) rather than closing Chatbook.
+    """
+
+    try:
+        await controller.refresh_receipts()
+    except Exception as error:  # noqa: BLE001 - bounded, metadata only
+        logger.warning(
+            "Manage sync folders receipts re-read failed; error_type={}",
+            type(error).__name__,
+        )
+
+
 def schedule_manage_sync_folders_receipts(host: Any) -> bool:
     """Re-read Receipts in a worker while Manage sync folders is showing.
 
@@ -357,7 +374,7 @@ def schedule_manage_sync_folders_receipts(host: Any) -> bool:
     # exclusive worker superseded before it starts would otherwise leave a
     # coroutine that is never awaited. Textual unwraps the ``partial``.
     host.run_worker(
-        partial(controller.refresh_receipts),
+        partial(_reread_manage_sync_folders_receipts, controller),
         exclusive=True,
         group="library_notes_sync_receipts",
     )

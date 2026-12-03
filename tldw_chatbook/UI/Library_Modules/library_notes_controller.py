@@ -6923,6 +6923,10 @@ class LibraryNotesController:
             "notes",
             then=lambda: self._focus_library_note_control("#notes-sync-roots-back"),
         )
+        # TASK-34000.30 fix round 1: the list reads Receipts on every arrival
+        # (``return_to_roots`` marked them unread) -- here after a review,
+        # which may just have written files and notes.
+        notes_sync_attention.schedule_manage_sync_folders_receipts(self)
     def _library_notes_lasting_snapshot_for_canvas(
         self,
     ) -> LibraryNotesLastingSyncSnapshot | None:

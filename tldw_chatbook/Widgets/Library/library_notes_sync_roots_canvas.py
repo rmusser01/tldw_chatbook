@@ -153,7 +153,11 @@ class LibraryNotesSyncRootsCanvas(Vertical):
                 )
             elif not self.snapshot.write_receipts:
                 yield Static(
-                    "No writes yet. Sync writes are listed here when you open this list.",
+                    # Fix round 1 (Minor 4): no "when you open this list" --
+                    # Receipts are also re-read on Retry, a row change and a
+                    # settled runtime.
+                    "No writes yet. When sync writes a file or a note, it is "
+                    "listed here.",
                     id="notes-sync-receipts-empty",
                     classes="destination-purpose",
                     markup=False,
