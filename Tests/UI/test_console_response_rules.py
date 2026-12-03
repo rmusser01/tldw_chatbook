@@ -739,6 +739,21 @@ async def test_rule_phase_events_project_only_the_mounted_current_session(
                 assert region is not None
                 region.sync_recovery()
                 assert not expired.is_set(), watch.failure("passive recovery")
+                if deferral == "rebuild":
+                    # The idle draft timer can also fire while Stop restores the draft.
+                    spend = case.console._console_draft_spend_refresh
+                    fired = asyncio.Event()
+                    sync_cost_chip = spend.sync_cost_chip
+
+                    def observe_cost_chip():
+                        sync_cost_chip()
+                        fired.set()
+
+                    with monkeypatch.context() as observer:
+                        observer.setattr(spend, "sync_cost_chip", observe_cost_chip)
+                        spend.route_edit(run_active=False)
+                        await _until_set(fired, "the idle draft spend timer")
+                    assert not expired.is_set(), watch.failure("the idle draft spend timer")
                 stop.press()
                 await _until(
                     lambda: case.rules.state(case.session_id).phase == "idle"
