@@ -1054,7 +1054,7 @@ def owned_json_post(
                     body = response.content  # a read that fails is the transport's
                 result = response.json()
             except Exception:
-                if body is not None and not _body_was_cut_short(response, body):
+                if body is not None and not _cut_short_or_unknown(response, body):
                     raise HostedChatProtocolError(
                         "Hosted Chat response JSON is malformed."
                     ) from None
@@ -1707,6 +1707,26 @@ _BARE_TOKEN_CHARACTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.+-"
 )
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+#: The most digits a ``Content-Length`` this module compares may have.
+_MAX_LENGTH_DIGITS = 19
+
+
+def _cut_short_or_unknown(response: object, body: object) -> bool:
+    """:func:`_body_was_cut_short`, or True when the judgement itself fails.
+
+    Re-review (2026-11-29): a judgement that raises (odd headers, a decoder
+    error) must not leave the send as some other error. It keeps dev's
+    answer, the transport's retried 502, and logs only the error's type.
+    """
+    try:
+        return _body_was_cut_short(response, body)
+    except Exception as exc:
+        logger.warning(
+            "Hosted Chat could not judge an unreadable body's framing ({}); "
+            "treating it as cut off.",
+            type(exc).__name__,
+        )
+        return True
 
 
 def _body_was_cut_short(response: object, body: object) -> bool:
@@ -1761,9 +1781,19 @@ def _declared_content_length(headers: Any) -> int | None:
         return None
     parts = {part.strip() for part in str(value).split(",")}
     if len(parts) != 1:
-        return None  # conflicting lengths: urllib3 reads to the close too
+        # Conflicting lengths. urllib3 refuses them (InvalidHeader) before a
+        # body is read, so this is defensive: no length to compare with.
+        return None
     (part,) = parts
-    return int(part) if part.isascii() and part.isdigit() else None
+    # Re-review (2026-11-29): no real body needs more than 19 digits (2**63
+    # has 19), and int() refuses a string past 4,300 digits with ValueError,
+    # which would escape the send as a configuration error.
+    if not (part.isascii() and part.isdigit()) or len(part) > _MAX_LENGTH_DIGITS:
+        return None
+    try:
+        return int(part)
+    except ValueError:
+        return None
 
 
 def _wire_bytes_received(response: object, body: bytes | bytearray, headers: Any) -> int | None:

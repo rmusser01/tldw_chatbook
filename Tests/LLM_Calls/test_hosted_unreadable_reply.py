@@ -319,9 +319,8 @@ def test_console_copy_names_the_unreadable_reply_not_an_outage() -> None:
     copy_line = safe_provider_error_copy("openrouter", exc)
 
     assert copy_line == "Provider error from OpenRouter: the app could not read the reply."
-    assert describe_stream_failure(exc) == (
-        f"{_UNREADABLE_COPY} (OpenRouter's reply could not be read)"
-    )
+    # Re-review (2026-11-29): the message only restated the summary.
+    assert describe_stream_failure(exc) == _UNREADABLE_COPY
     assert describe_stream_failure(exc).startswith(provider_error_category(exc))
 
 
@@ -1034,6 +1033,62 @@ def test_the_unenforced_transport_really_returns_a_short_body() -> None:
     assert int(response.headers["Content-Length"]) > len(response.content)
 
 
+# Re-review (2026-11-29), Minor 1: a Content-Length too long for int() (past
+# 4,300 digits) raised ValueError out of the judgement, so the send ended as
+# a configuration error. The transports ignore such a length and read to the
+# close, so the judgement must too.
+
+_ABSURD_LENGTH = {"Content-Length": "9" * 5_000}
+
+
+@pytest.mark.loopback_network
+@pytest.mark.parametrize(
+    ("body", "unreadable"),
+    [(b'{"a": oops', True), (b'{"a": [1, 2', False)],
+    ids=["whole", "cut"],
+)
+@pytest.mark.parametrize("provider", _WRAPPERS)
+def test_an_absurd_content_length_is_judged_by_the_json(
+    provider: str, body: bytes, unreadable: bool
+) -> None:
+    with _body_server((body, "close", _ABSURD_LENGTH)) as (server, base_url):
+        with pytest.raises(ChatProviderError) as caught:
+            _send_to(provider, base_url)
+
+    if unreadable:
+        _assert_unreadable_reply(caught.value, provider)
+    else:
+        _assert_cut_off(caught.value)
+    assert server.requests == 1
+
+
+def test_a_length_past_nineteen_digits_declares_nothing() -> None:
+    from requests.structures import CaseInsensitiveDict
+
+    from tldw_chatbook.LLM_Calls.hosted_chat import _declared_content_length
+
+    assert _declared_content_length(CaseInsensitiveDict({"Content-Length": "9" * 19})) == int("9" * 19)
+    assert _declared_content_length(CaseInsensitiveDict({"Content-Length": "1" + "0" * 19})) is None
+    assert _declared_content_length(CaseInsensitiveDict(_ABSURD_LENGTH)) is None
+    assert _declared_content_length(CaseInsensitiveDict({"Content-Length": "12, 12"})) == 12
+    assert _declared_content_length(CaseInsensitiveDict({"Content-Length": "12, 13"})) is None
+    assert _declared_content_length(CaseInsensitiveDict({"Content-Length": "²"})) is None
+
+
+def test_a_judgement_that_raises_keeps_devs_transient_failure() -> None:
+    """Whatever else the framing check meets, the send keeps dev's answer: a
+    retried 502, never a configuration or internal error."""
+    from tldw_chatbook.LLM_Calls.hosted_chat import _cut_short_or_unknown
+
+    class _BrokenHeaders:
+        def get(self, *_args: object) -> object:
+            raise RuntimeError("header store broke")
+
+    response = Mock(headers=_BrokenHeaders(), raw=None)
+
+    assert _cut_short_or_unknown(response, b'{"a": oops') is True
+
+
 # F4: the class is terminal for retry, but switching provider is the one
 # recovery that can help, and dev's 502 reached the fallback chain.
 
@@ -1117,7 +1172,6 @@ def test_the_diagnostic_names_the_reply_not_a_malformed_provider(
 
     exc = unreadable_reply_error(provider, label)
 
-    assert describe_stream_failure(exc) == (
-        f"{_UNREADABLE_COPY} ({label}'s reply could not be read)"
-    )
+    assert str(exc) == f"{label}'s reply could not be read."
+    assert describe_stream_failure(exc) == _UNREADABLE_COPY
     assert "malformed" not in str(exc)
