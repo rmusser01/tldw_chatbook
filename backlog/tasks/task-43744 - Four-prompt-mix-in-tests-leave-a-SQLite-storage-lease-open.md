@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-11-30 23:42'
-updated_date: '2026-12-03 16:08'
+updated_date: '2026-12-03 18:53'
 labels:
 - follow-up
 - tests
@@ -50,8 +50,10 @@ Round 31 (ci stream). **The holder is the test harness, in all four.**
   - `test_temporary_attempts_promote_with_retry_lineage`: two `promote_ephemeral_session` calls (the forced-rollback one and the real one), two leases on `asyncio_0` and `asyncio_1`;
   - `test_result_seal_guards_rollback_gc_and_fork_authority`: one `purge_console_trace`, one lease;
   - `test_promoted_history_gets_no_seal_and_first_durable_trace_can_retry_off` and `test_temporary_promotion_seeds_preferences_atomically`: one `promote_ephemeral_session` each, one lease.
-- The handle such a call opens is thread-local to the executor thread, and the fixtures' `close()` / `close_connection()` close only the test thread's handle. The product never offloads these calls bare: the controller's `_run_durable_db_call` runs them through `run_owned_chat_operation`, i.e. inside `operation_owned_connection(database)`, which retires the worker's handle when the call returns.
+- The handle such a call opens is thread-local to the executor thread, and the fixtures' `close()` / `close_connection()` close only the test thread's handle. The controller's `_run_durable_db_call` runs them through `run_owned_chat_operation`, i.e. inside `operation_owned_connection(database)`, which retires the worker's handle when the call returns. (Corrected in review round 1: one product path did offload bare, see below.)
 - **Fix (test).** `run_owned(database, call, *args)` in `Tests/Chat/test_console_prompt_mixin_admission.py` runs the call inside `operation_owned_connection`, as the product does; the five offloaded calls use it. No assertion changed.
 - **AC#2.** The four nodes: 4 passed under `--storage-lease-guard`. Both files whole under the guard, `-n 2`, load 26-36: 145 passed, no lease finding.
 
 Files: `Tests/Chat/test_console_prompt_mixin_admission.py`, `Tests/Chat/test_console_prompt_mixin_retry.py`. Overlap: open PR #3856 edits the admission file's imports and lines 978-1160; this change adds a helper above line 720 and edits that one test, so the hunks do not touch.
+
+**Review round 1 (2026-12-03): a product leak too.** `_promote_console_temporary_session` (`UI/Console_Modules/session.py`, "Save this chat" and the Temporary chip) ran `asyncio.to_thread(store.promote_ephemeral_session, session_id)` with no owner, so the handle it opened on an executor thread stayed live, with its storage lease, after the call (a later backup pause would wait on it). It now runs through `run_owned_db_call(store.persistence.db, ...)`, as the other Console DB offloads do. New test `Tests/UI/test_console_session_controller.py::test_promote_console_temporary_session_leaves_no_worker_handle_open`: it waits up to 100 pause rounds for worker leases on the chat's database to retire (background reads the save triggers retire on their own). Red with the old call (`[('chachanotes.sqlite', 'asyncio_7')]` still live), green with the fix. `grep` for other product offloads of `promote_ephemeral_session` or `purge_console_trace`: none (the controller's own promotion goes through `_run_durable_db_call`; `purge_console_trace` has no product caller).

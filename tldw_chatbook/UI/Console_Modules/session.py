@@ -4903,8 +4903,14 @@ class ConsoleSessionController:
         if not session_id:
             return
         try:
-            conversation_id = await asyncio.to_thread(
-                store.promote_ephemeral_session, session_id
+            from ...DB.base_db import run_owned_db_call
+
+            # TASK-43744 review: the worker's thread-local handle retires with
+            # the call; a bare to_thread left it, and its storage lease, open.
+            conversation_id = await run_owned_db_call(
+                getattr(getattr(store, "persistence", None), "db", None),
+                store.promote_ephemeral_session,
+                session_id,
             )
         except Exception:
             logger.opt(exception=True).warning("Saving the temporary chat failed")
