@@ -4,7 +4,7 @@ title: "Two scoped-semantic RAG tests are red on dev: the query is not embedded 
 status: Done
 assignee: ['@claude']
 created_date: 2026-11-15 02:03
-updated_date: 2026-12-03 18:27
+updated_date: 2026-12-03 19:18
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -44,6 +44,6 @@ TASK-36947.3 found both red at its base on 2026-11-06. Production does not reach
 
 **Why they were rewritten, not deleted.** After TASK-41048 the leg is still in the engine: `pipeline_loader.py` (TASK-32807.2) reaches `execute_pipeline`, so `search_semantic` was not deleted, and criterion #2's second branch does not apply. No live production path runs the leg either, so there was no product defect to fix. The two tests now assert the live contract under their old names: one union search carrying both allowlists, the leg neither embeds nor forwards a vector, and a service whose `search()` lacks the `query_embedding` kwarg still gets its results. The class docstring records the history. The third test (`test_unscoped_semantic_does_not_preembed`) was already green and is unchanged.
 
-**Red/green.** At dev 6d60c2b7b1 both nodes fail as filed (zero embed calls; `['m1'] == ['n1', 'm1']`). The rewritten tests pin a contract dev already keeps, so they were shown red under a temporary source edit that sends `query_embedding=None` on the scoped search: `assert None is <object ...>` and `assert [] == ['n1', 'm1']` (2 failed, 1 passed). With the edit reverted: 3 passed; `test_scope_pipeline_enforcement.py` plus `test_scoped_search_single_embed.py` 76 passed at `-n 4`.
+**Red/green.** At dev 6d60c2b7b1 both nodes fail as filed (zero embed calls; `['m1'] == ['n1', 'm1']`). The rewritten tests pin a contract dev already keeps, so they were shown red under a temporary source edit that sends `query_embedding=None` on the scoped search: `assert None is <object ...>` and `assert [] == ['n1', 'm1']` (2 failed, 1 passed). With the edit reverted: 3 passed; `test_scope_pipeline_enforcement.py` plus `test_scoped_search_single_embed.py` 76 passed at `-n 4`. Deviation from plan step 3: the plan named an edit reintroducing the per-allowlist pre-embed shape. I used the smaller `query_embedding=None` edit instead because it turns both rewritten tests red on their own assertions in one change: the pre-embed shape only touches a service that has an `embeddings` wrapper, so it leaves `test_service_without_embeddings_wrapper_keeps_old_contract` green.
 
 Files: `Tests/RAG/test_scope_pipeline_enforcement.py`. The file is still on no PR lane; no criterion asks for one.
