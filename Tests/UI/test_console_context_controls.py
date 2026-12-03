@@ -478,9 +478,11 @@ async def test_full_modal_has_stable_views_and_saves_conversation_policy() -> No
             "#console-context-budget-mode", Select
         ).value = ContextBudgetMode.CUSTOM.value
         app.screen.query_one("#console-context-custom-budget").value = "70000"
+        # Pin a non-default choice (ADR-237 made AUTOMATIC the app default;
+        # sparse overrides omit fields matching inherited_policy).
         app.screen.query_one(
             "#console-context-compaction-mode", Select
-        ).value = ContextCompactionMode.AUTOMATIC.value
+        ).value = ContextCompactionMode.ASK.value
         await pilot.click("#console-settings-save")
         await pilot.pause()
 
@@ -488,7 +490,7 @@ async def test_full_modal_has_stable_views_and_saves_conversation_policy() -> No
     assert app.result.submission.action is ConsoleSettingsAction.APPLY_TO_CHAT
     assert (
         app.result.live_commit.context_policy_overrides.compaction_mode
-        is ContextCompactionMode.AUTOMATIC
+        is ContextCompactionMode.ASK
     )
     assert (
         app.result.live_commit.context_policy_overrides.custom_budget_tokens == 70_000
@@ -789,9 +791,11 @@ async def test_provider_default_submission_excludes_memory_and_prompt_ownership(
             ),
             callback=app.capture,
         )
+        # Pin a non-default choice (ADR-237 made AUTOMATIC the app default;
+        # sparse overrides omit fields matching inherited_policy).
         app.screen.query_one(
             "#console-context-compaction-mode", Select
-        ).value = ContextCompactionMode.AUTOMATIC.value
+        ).value = ContextCompactionMode.ASK.value
         await pilot.click("#console-settings-view-model")
         await pilot.pause()
         await pilot.click("#console-settings-save-default")
@@ -820,7 +824,7 @@ async def test_provider_default_submission_excludes_memory_and_prompt_ownership(
     )
     assert intent.endpoint_patch is None
     assert app.result.live_commit.context_policy_overrides.compaction_mode is (
-        ContextCompactionMode.AUTOMATIC
+        ContextCompactionMode.ASK
     )
 
 
