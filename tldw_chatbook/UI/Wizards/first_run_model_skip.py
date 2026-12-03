@@ -310,7 +310,8 @@ def rows_after_skip(
     credentials or saved endpoint' over a saved address). "Saved" is read
     from config by the same readiness check, never from the wizard's memory:
     with the key removed since the skip (another window, or between quit and
-    resume), the config's own Provider row stands (code review, item 2).
+    resume), the config's own Provider row stands (code review, item 2), and
+    a kept default reads '(unchanged)' without naming it (re-review item 1).
 
     Args:
         rows: The Summary rows built from config.
@@ -360,12 +361,11 @@ def rows_after_skip(
                 row, state=wizard_state.ROW_CONFIGURED, detail=f"{display} (connection saved)"
             )
         if row.label == "Default model" and default_chats:
+            # Re-review item 1: "saved" only when config still holds it.
+            kept = f"; {display} saved with no model" if saved_ready else ""
             return replace(
                 row,
-                detail=(
-                    f"{_display(default_provider)} · {default_model} "
-                    f"(unchanged; {display} saved with no model)"
-                ),
+                detail=f"{_display(default_provider)} · {default_model} (unchanged{kept})",
             )
         if row.label == "Default model":
             return replace(

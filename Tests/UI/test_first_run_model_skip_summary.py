@@ -336,37 +336,62 @@ async def test_a_skip_never_ticks_a_key_nothing_checked(
     assert provider_table(provider).get("api_key") == TYPED_KEY
 
 
+@pytest.mark.parametrize(
+    ("provider", "keyed_default"),
+    [("anthropic", False), ("nvidia", True)],
+    ids=["keyless-default", "keyed-default"],
+)
 @pytest.mark.asyncio
-async def test_a_key_removed_after_the_skip_is_not_ticked_as_saved(monkeypatch):
+async def test_a_key_removed_after_the_skip_is_not_ticked_as_saved(
+    monkeypatch, provider, keyed_default
+):
     """Code review item 2: the skip's '✓ Provider — Anthropic (connection
     saved)' came from wizard memory (the staged draft, or a resumed run's
     checkpoint), never from config. With the saved key removed after the
     skip (another window, or between quit and resume), the Summary still
-    ticked it. The row is now grounded in the same readiness check Console
-    sends with; with the key gone the config's own row stands."""
+    ticked it; with the key gone the config's own row stands.
+
+    Re-review item 1: beside a default that can chat, the Default model row
+    still said '<default> (unchanged; NVIDIA NIM saved with no model)' after
+    NIM's key was removed. It says '(unchanged)' alone then."""
     from tldw_chatbook import config as config_module
 
+    for name in ("NVIDIA_API_KEY",):
+        monkeypatch.delenv(name, raising=False)
     before = defaults()
-    wizard = skip_wizard(monkeypatch, provider="anthropic")
+    if keyed_default:
+        assert config_module.apply_settings_mutation_to_cli_config(
+            {"api_settings.openai": {"api_key": _OPENAI_KEY, "credential_source": "stored"}}
+        ).fully_applied
+    wizard = skip_wizard(monkeypatch, provider=provider)
     app = WizardHost(wizard)
     async with app.run_test(size=SIZE) as pilot:
-        await to_model_with_a_typed_key(pilot, wizard, "anthropic")
+        await to_model_with_a_typed_key(pilot, wizard, provider)
         shown = await ask_and_wait(pilot, app, wizard)
         shown.query_one("#confirm-button", Button).press()
         await wait_for_step(pilot, wizard, STEP_VOICE)
-        assert provider_table("anthropic").get("api_key") == TYPED_KEY
+        assert provider_table(provider).get("api_key") == TYPED_KEY
         assert config_module.apply_settings_mutation_to_cli_config(
-            {}, delete_keys={"api_settings.anthropic": ("api_key",)}
+            {}, delete_keys={f"api_settings.{provider}": ("api_key",)}
         ).fully_applied
-        assert "api_key" not in provider_table("anthropic")
+        assert "api_key" not in provider_table(provider)
 
         rows = await _to_summary(pilot, wizard)
         assert "connection saved" not in rows, rows
-        assert "✗ Provider — no credentials or saved endpoint" in rows.splitlines(), rows
+        assert "saved with no model" not in rows, rows
         review = wizard.query_one("#setup-exit-chat", Button)
-        assert str(review.label) == "Review provider setup"
-        review.press()
-        await wait_for_step(pilot, wizard, STEP_PROVIDER)
+        if keyed_default:
+            assert f"✓ Provider — {before[0]}" in rows.splitlines(), rows
+            assert (
+                f"✓ Default model — {provider_display_name(before[0])} · {before[1]} "
+                "(unchanged)" in rows.splitlines()
+            ), rows
+            assert str(review.label) == "Start chatting"
+        else:
+            assert "✗ Provider — no credentials or saved endpoint" in rows.splitlines(), rows
+            assert str(review.label) == "Review provider setup"
+            review.press()
+            await wait_for_step(pilot, wizard, STEP_PROVIDER)
 
     assert defaults() == before
 
