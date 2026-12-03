@@ -233,12 +233,15 @@ to the linked source module and the cohorts above; unresolved mappings remain bl
 ## Exact persistence producer symbols
 
 A row is a reviewed **source candidate**, not a claim its entire module is durable.
-The census contains 1705 rows (TASK-39053 reconciliation; TASK-38605 deleted four dead producers; TASK-39111, TASK-39112 and TASK-39115 added 99; PR #3536 added two read-only Textual source checks). Its qualified symbol is the locator-consumer
+At `d0d99b1532` the census contains 1739 rows. After the TASK-39053 reconciliation,
+TASK-38605 removed four dead producers, TASK-39111, TASK-39112 and TASK-39115 added
+99 rows, and PR #3536 added two read-only Textual source checks. Its qualified symbol is the locator-consumer
 evidence; where canonical root selection is not yet extracted, the cohort table explicitly records that resolver
 blocker. New calls in an existing symbol also change the expected count and fail.
 
 | Module | Producer symbol | Call | Count | Classification | Resolver / adapter cohort |
 | --- | --- | --- | --- | --- | --- |
+| tldw_chatbook/Agents/agent_stream.py | StreamGate.feed | write | 1 | memory | in-memory StringIO response buffer |
 | tldw_chatbook/Agents/project_instruction_resolver.py | _read_candidate | open | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Agents/run_log.py | RunLogWriter._write_bytes | open | 1 | qualified | agents.history |
 | tldw_chatbook/Agents/run_log.py | RunLogWriter._write_bytes | write | 1 | qualified | agents.history |
@@ -573,16 +576,21 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Notes/file_notes_git_service.py | _PrivatePushProofDirectory.create_file | open | 1 | generic_boundary | external-git-source-or-disposable-private-proof |
 | tldw_chatbook/Notes/file_notes_git_service.py | _PrivatePushProofDirectory.create_file | write | 1 | generic_boundary | external-git-source-or-disposable-private-proof |
 | tldw_chatbook/Notes/file_notes_replica.py | FileNotesReplica._get_connection | connect_private_sqlite | 1 | qualified | notes.file_notes |
+| tldw_chatbook/Notes/file_notes_replica.py | FileNotesReplica.upsert_file_stream | write | 1 | qualified | notes.file_notes |
+| tldw_chatbook/Notes/file_notes_service.py | FileNotesService._restore_bytes | TemporaryDirectory | 1 | disposable | private .tldw-restore-* staging under the selected destination parent |
+| tldw_chatbook/Notes/file_notes_service.py | FileNotesService._restore_bytes | open | 1 | disposable | private .tldw-restore-* staging under the selected destination parent |
+| tldw_chatbook/Notes/file_notes_service.py | FileNotesService._restore_bytes | write | 1 | disposable | private .tldw-restore-* staging under the selected destination parent |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.create_file | open | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.create_file | write | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.export_exact_file | open | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.export_exact_file | write | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | FileNotesService.restore_file | open | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | FileNotesService.restore_file | write | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.save_copy | open | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.save_copy | write | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.save_file | write | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | _read_regular_file | open | 1 | external_input | external-notes-workspace-or-export |
+| tldw_chatbook/Notes/file_notes_service.py | _open_regular_file | open | 1 | external_input | external-notes-workspace-or-export |
+| tldw_chatbook/Notes/file_notes_service.py | _publish_restored_note | open | 1 | external_input | external-notes-workspace-or-export |
+| tldw_chatbook/Notes/file_notes_service.py | _publish_restored_note | os.link | 1 | external_input | external-notes-workspace-or-export |
+| tldw_chatbook/Notes/file_notes_service.py | _publish_restored_note | os.rename | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/git_process_containment.py | _WindowsAsyncChildProcess.communicate.write_input | write | 1 | process_artifact | process-transport |
 | tldw_chatbook/Notes/note_import_discovery.py | _inspect_selected_path | open | 2 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/note_import_discovery.py | _open_verified_directory | open | 2 | external_input | external-notes-workspace-or-export |
@@ -689,10 +697,11 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/TTS/audio_player.py | SimpleAudioPlayer.resume | connect | 1 | unsupported | tts |
 | tldw_chatbook/TTS/audio_player.py | SimpleAudioPlayer.resume | write | 1 | unsupported | tts |
 | tldw_chatbook/TTS/audio_service.py | AudioService._convert_with_soundfile | write | 1 | unsupported | tts |
-| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._combine_chapters | open | 2 | unsupported | tts |
-| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._combine_chapters | write | 2 | unsupported | tts |
-| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._generate_chapter_audio | open | 1 | unsupported | tts |
-| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._generate_chapter_audio | write | 1 | unsupported | tts |
+| tldw_chatbook/TTS/audio_stitch.py | write_wav_segments | open | 3 | generic_boundary | caller-supplied WAV paths or memory buffers |
+| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._generate_chapter_audio | open | 1 | process_artifact | process |
+| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._render_book | open | 1 | process_artifact | process |
+| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._render_book | write_text | 1 | process_artifact | process |
+| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._write_chapter | write_bytes | 1 | process_artifact | process |
 | tldw_chatbook/TTS/backends/chatterbox.py | ChatterboxTTSBackend.__init__ | mkdir | 1 | unsupported | tts |
 | tldw_chatbook/TTS/backends/chatterbox.py | ChatterboxTTSBackend._combine_audio_with_crossfade | open | 1 | unsupported | tts |
 | tldw_chatbook/TTS/backends/chatterbox.py | ChatterboxTTSBackend._send_command | write | 1 | unsupported | tts |
@@ -1030,7 +1039,6 @@ The control owner now exclusively creates bounded version-1 before/after write i
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.create_file | os.unlink | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.move_file | os.unlink | 2 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.delete_file | os.unlink | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | FileNotesService.restore_file | os.unlink | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/sync_paths.py | PinnedSyncRoot._create_temporary | os.unlink | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/sync_paths.py | PinnedSyncRoot.replace_bytes | os.unlink | 2 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/TTS/audio_cpp_guided_launch.py | AudioCppGeneratedLaunchArtifact.cleanup | os.unlink | 1 | unsupported | tts |
@@ -3067,10 +3075,11 @@ other row, and each call was read in source:
   that symbol's disposition, `qualified` / `plugins`, which the Plugins capture
   (TASK-40132) gave the symbol's other rows (2026-11-12, restack onto TASK-40132).
 
-The `pydub.export` row is `unsupported` / `tts`: its symbol's only other row is the
-system-temp `.m4a` (`process_artifact`), but the fallback export writes the M4B that
-`AudioBookGenerator._add_metadata` asks for, and the generator's reviewed rows are
-`unsupported` / `tts`.
+The `AudioService.create_m4b_with_chapters` fallback writes the M4B to the caller's output
+path, so its `pydub.export` row stays `unsupported` / `tts`.
+`AudioBookGenerator` assembles chapter WAVs and encoder metadata in a private temporary
+directory. It publishes the completed audiobook to a separately reserved path that
+survives successful generation for playback and export. That output stays `unsupported` / `tts`.
 
 **Accepted limit: subprocess outputs** (owner decision 2026-11-10, TASK-39111: "pydub
 rows, subprocess as limit (Recommended)"). Files a child process writes are not
@@ -3150,8 +3159,8 @@ subprocess writer is the owner review's job, not the census's.
 | tldw_chatbook/TTS/audio_service.py | AudioService.create_m4b_with_chapters | NamedTemporaryFile | 1 | process_artifact | process |
 | tldw_chatbook/TTS/audio_service.py | AudioService.create_m4b_with_chapters | pydub.export | 2 | unsupported | tts |
 | tldw_chatbook/TTS/audio_service.py | write_ffmetadata_file | NamedTemporaryFile | 1 | unsupported | tts |
-| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._combine_chapters | NamedTemporaryFile | 1 | unsupported | tts |
-| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator._generate_chapter_audio | NamedTemporaryFile | 1 | unsupported | tts |
+| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator.generate_audiobook | NamedTemporaryFile | 1 | unsupported | tts |
+| tldw_chatbook/TTS/audiobook_generator.py | AudioBookGenerator.generate_audiobook | TemporaryDirectory | 1 | process_artifact | process |
 | tldw_chatbook/TTS/backends/chatterbox.py | ChatterboxTTSBackend._transcribe_audio | NamedTemporaryFile | 1 | unsupported | tts |
 | tldw_chatbook/TTS/backends/kokoro.py | KokoroTTSBackend._initialize_onnx | mkstemp | 2 | unsupported | tts |
 | tldw_chatbook/TTS/backends/kokoro.py | _kokoro_stream_download | NamedTemporaryFile | 1 | unsupported | tts |
@@ -3502,9 +3511,6 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.export_revision_file | os.unlink | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.export_revision_file | write | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.move_file | os.link | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | FileNotesService.restore_revision | open | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | FileNotesService.restore_revision | os.unlink | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Notes/file_notes_service.py | FileNotesService.restore_revision | write | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/sync_paths.py | PinnedSyncRoot._create_temporary.discard | os.unlink | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/sync_paths.py | PinnedSyncRoot.cleanup_private_file | os.unlink | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Chunking/engine/templates.py | TemplateManager.__init__ | mkdir | 1 | unsupported | files |
@@ -3600,6 +3606,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Audio/parakeet_voice_worker.py | _LocalSttRuntime.open | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/parakeet_voice_worker.py | _serve | open | 2 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/system_audio_tap.py | ensure_helper | mkdir | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Audio/system_audio_tap.py | ensure_helper | TemporaryDirectory | 1 | disposable | private Swift compiler staging under the helper cache directory |
 | tldw_chatbook/Audio/voice_process_entry.py | isolate_standard_streams | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/voiceprint.py | KeyringKeyProvider.get_or_create | set_password | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/voiceprint.py | _atomic_write | atomic_write_text | 1 | unsupported | miscellaneous |
