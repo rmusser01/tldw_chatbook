@@ -115,11 +115,17 @@ holds its request and reply, keeps the interrupted call as delivery unknown, and
 captures your later messages as usual. If the trace cannot record the retry,
 nothing is sent and a card stays; a notice reads "Not sent: trace capture
 could not start. Choose Capture off for the next send, or turn Capture off for
-this chat." A **Retry response** card stays **Response accepted; waiting for
-dispatch.** with **Retry response**: it changes to **Response delivery status is
-unknown** only once its request goes out. A retry that stops before then (the
-trace refuses it, or Chatbook quits first) leaves the card as it was, also when
-you reopen the chat. See [what is captured](semantic-trace-capture.md).
+this chat." After you reopen the chat or restart, a **Retry response** rebuilds
+its request, and its card stays **Response accepted; waiting for dispatch.** with
+**Retry response**: it changes to **Response delivery status is unknown** only
+once its request goes out. A retry that stops before then (the trace refuses
+it, or Chatbook quits first) leaves the card as it was, also when you reopen the
+chat. A **Retry response** that sends the request Chatbook still holds (below)
+does not yet work that way in an agent chat: refused by the trace, it says
+"Trace capture could not start. Retry, Send without capture, or Cancel." and
+shows no recovery card, and if Chatbook quits during it, the reopened chat says
+**Response delivery status is unknown** with **Retry anyway**, although nothing
+was sent. See [what is captured](semantic-trace-capture.md).
 
 While Chatbook still holds a request that was accepted but never sent (until you
 close the chat or restart), **Retry response** stays enabled whatever the message
