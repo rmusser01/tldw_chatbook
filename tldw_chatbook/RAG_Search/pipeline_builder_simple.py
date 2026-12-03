@@ -1,5 +1,5 @@
 """
-Simple pipeline builder for executing search pipelines from TOML configuration.
+Simple pipeline builder for executing the built-in search pipelines.
 
 No complex error handling or effects - just execute steps in order.
 """
@@ -45,7 +45,9 @@ async def execute_pipeline(
     Execute a pipeline based on configuration.
 
     Args:
-        config: Pipeline configuration from TOML
+        config: Pipeline configuration (a copy of a ``BUILTIN_PIPELINES``
+            entry; no caller builds any other shape since TASK-41048
+            retired the TOML loader)
         app: TldwCli app instance
         query: Search query
         sources: Which sources to search
@@ -56,9 +58,9 @@ async def execute_pipeline(
             shape is unchanged.
         scope: Optional resolved RAG retrieval scope (rag-scope narrowing,
             task-4). Seeded into ``PipelineContext["scope"]`` so every
-            retrieval leg -- across builtin, parallel, and custom-TOML
-            pipeline shapes -- self-enforces it identically, regardless of
-            which step type invokes it. ``None`` performs today's
+            retrieval leg -- retrieve or parallel step -- self-enforces it
+            identically, regardless of which step type invokes it.
+            ``None`` performs today's
             unrestricted retrieval (real callers resolving and passing a
             live scope land in a follow-up task).
         **params: Additional parameters
@@ -136,16 +138,7 @@ async def _execute_retrieve_step(
     scope_kwargs: Dict[str, Any] = {"scope": scope} if scope is not None else {}
 
     # Special handling for different retrieval functions
-    if func_name == "parallel_search":
-        return await func(
-            context["app"],
-            context["query"],
-            context["sources"],
-            step_config.get("functions", []),
-            diagnostics=context.setdefault("diagnostics", {}),
-            **scope_kwargs,
-        )
-    elif func_name.endswith("_fts5"):
+    if func_name.endswith("_fts5"):
         # FTS5 functions don't take sources parameter. All three FTS5 legs
         # now accept diagnostics (media/notes gained it alongside the
         # EMPTY-scope fail-closed guard, PR #734 review) -- forwarded only
@@ -293,13 +286,6 @@ async def _execute_parallel_step(
             step_config.get("config", {}) or {},
             context,
         )
-    if merge_func == "weighted_merge" and "weights" in step_config.get("config", {}):
-        # Split results back into lists for weighted merge
-        weights = step_config["config"]["weights"]
-        if len(results_lists) == len(weights):
-            valid_results = [r for r in results_lists if not isinstance(r, Exception)]
-            return PROCESSING_FUNCTIONS["weighted_merge"](valid_results, weights)
-
     return all_results
 
 
@@ -455,8 +441,6 @@ async def _execute_process_step(
             config.get("model", "flashrank"),
             config.get("top_k", 10),
         )
-    elif func_name == "filter_by_score":
-        return func(context["results"], config.get("min_score", 0.0))
     else:
         # Generic processing
         return func(context["results"])

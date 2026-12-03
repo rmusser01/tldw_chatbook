@@ -558,25 +558,6 @@ class TestRetrieveStepSplatRegression:
         assert "vector doc" in context
         assert diagnostics[SEMANTIC_DIAGNOSTICS_KEY]["status"] == SEMANTIC_STATUS_OK
 
-    def test_parallel_search_helper_vector_leg_live(self):
-        """The registry parallel_search helper had the same splat bug."""
-        service = StrictRagService()
-        app = SimpleNamespace(media_db=None, db_config={}, _rag_service=service)
-
-        diagnostics: Dict[str, Any] = {}
-        results = asyncio.run(
-            pfs.parallel_search(
-                app,
-                "q",
-                {"media": True},
-                [{"function": "search_semantic", "config": {"top_k": 3}}],
-                diagnostics=diagnostics,
-            )
-        )
-
-        assert [r.id for r in results] == ["v1"]
-        assert service.search_calls[0]["top_k"] == 3
-
 
 class TestHybridFtsOnlyIndication:
     """Hybrid must say when its results are FTS-only (vector leg unavailable)."""
