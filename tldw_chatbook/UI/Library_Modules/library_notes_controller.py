@@ -3500,7 +3500,14 @@ class LibraryNotesController:
                 self._arm_library_note_editor, restore.recompose_generation
             )
         self._apply_library_notes_footer_context()
-        if may_restore_focus:
+        # An explicit Notes handoff owns its target. A captured list focus
+        # yields to an active entry, including across a full screen recompose.
+        list_entry_owns_focus = (
+            pending_focus is None
+            and self._library_notes_view == "list"
+            and self._screen._library_focus_channel_owns_this_window()
+        )
+        if may_restore_focus and not list_entry_owns_focus:
             guard = _LibraryNotesRestoreGuard(
                 recompose_generation=restore.recompose_generation,
                 scroll_generation=restore.scroll_generation,
@@ -8115,8 +8122,11 @@ class LibraryNotesController:
             return
         self._library_notes_notice = ""
         self._library_notes_notice_refresh_offered = False
+        # A full shell repaint can replace the canvas before its callbacks run.
+        # Let the screen retain this entry across both the reload and repaint.
+        self._arm_library_list_entry_focus()
         self._request_library_notes_tree_initial_load()
-        _sync_library_canvas(self, "notes", then=self._arm_library_list_entry_focus)
+        _sync_library_canvas(self, "notes")
     @on(Button.Pressed, "#library-notes-delete-receipt-dismiss")
     def handle_library_note_delete_receipt_dismiss(self, event: Button.Pressed) -> None:
         """Dismiss the recovery receipt without changing persisted data.
