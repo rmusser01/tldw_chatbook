@@ -430,10 +430,10 @@ _BUDGETS: dict[str, int] = {
     # Retry response rotates its attempt at the press; its move to
     # dispatch_started, then its Library record, run as its request goes
     # out; the Retry CAS check knows both writes.
-    # 2026-12-03, TASK-33621.209 review round 1 (growth only): 28985 -> 28995
+    # 2026-12-03, TASK-33621.209 review round 1 (growth only): 29031 -> 29041
     # (+10), exact measurement. The Retry lines are hand-formatted to the
     # formatter's shape (review B-m2).
-    # 2026-12-03, TASK-33621.209 review round 2 (growth only): 28995 -> 29000
+    # 2026-12-03, TASK-33621.209 review round 2 (growth only): 29041 -> 29046
     # (+5), exact measurement. Every exit of a Retry response's press marks its
     # start gate refused, so a late agent worker cannot send.
     "tldw_chatbook/Chat/console_chat_controller.py": 29046,
