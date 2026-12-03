@@ -8,7 +8,13 @@ provider call. A second chat then goes through the Console's own pre-send
 capture. ``chat_api_call`` is the only replaced boundary.
 
 ``writable`` sends both chats, through that same pre-send capture, in one
-workspace with two writable folder bindings.
+workspace with two writable folder bindings; its config sets
+``full_agent_tools_enabled = false``, so the one-time Full agent tools check
+leaves that light set alone (TASK-43748).
+
+``held_check`` gives the profile a folder binding, the check's signal, and
+holds the check's config write: the first chat's Send waits for it, then goes
+out once with the Full agent tools the check turned on (TASK-43755).
 """
 
 import json
