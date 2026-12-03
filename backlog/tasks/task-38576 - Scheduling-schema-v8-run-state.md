@@ -15,7 +15,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Storage foundation for automation run intelligence (ADR-238; hermes-parity gaps
+Storage foundation for automation run intelligence (ADR-368; hermes-parity gaps
 F2-F5 in `qa/hermes-parity-2026-10-18/report.md`). Adds the `automation_run_state`
 KV table (watermarks, monitor digests, scratch notepad — local execution state that
 never syncs) and the retry-ladder columns (`attempt_count`, `next_retry_at`,
@@ -71,7 +71,7 @@ registration sites (GREEN: 25 passed); failing service/digest tests
   `list_due_automation_retries(now)` (`next_retry_at <= now`,
   `status='queued'`, `retry_exhausted=0`, `ORDER BY next_retry_at`) for
   Task 4's tick scan. All SQL parameterized. Nothing touches
-  `_serialize_definition_fields` or `_TRANSFER_STATE_TABLES` (ADR-238:
+  `_serialize_definition_fields` or `_TRANSFER_STATE_TABLES` (ADR-368:
   run state never syncs).
 - `Scheduling/recovery.py`: captured `(8, ddls)` layout appended —
   generated verbatim from a real migrated v8 DB's `sqlite_master`

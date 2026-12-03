@@ -40,7 +40,7 @@ own (verified). First-run behavior with no history is byte-identical.
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
 ADR path: backlog/decisions/238-automation-run-intelligence-local-execution-state.md
-Reason: exercises ADR-238's cross-owner continuity-read ruling (decision 3).
+Reason: exercises ADR-368's cross-owner continuity-read ruling (decision 3).
 
 Executed from the plan: `Docs/superpowers/plans/2026-10-18-scheduling-run-intelligence.md`
 (Task 2). Spec: `Docs/superpowers/specs/2026-10-18-scheduling-run-intelligence-design.md`.
@@ -69,7 +69,7 @@ pass-through (GREEN). The pinned system prompt was never edited;
   definition_id) -> str | None` — the definition's newest 3
   `automation_results` (`list_automation_results(None, definition_id=...,
   limit=3)`; `owner_id=None` passed explicitly because the parameter has no
-  default — and None IS the cross-owner read, ADR-238 decision 3: a
+  default — and None IS the cross-owner read, ADR-368 decision 3: a
   definition's history is its history whichever side executed it, read-only,
   snapshots never altered), each rendered as one `- ` line truncated to
   2,000 chars; `evidence_only` rows (no answer, empty summary) fall back to

@@ -43,7 +43,7 @@ while a retry is pending, and a successful retry closes any prior incident.
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
 ADR path: backlog/decisions/238-automation-run-intelligence-local-execution-state.md
-Reason: implements ADR-238 decision 4 (retry ladder + incident seam) with new loop behavior.
+Reason: implements ADR-368 decision 4 (retry ladder + incident seam) with new loop behavior.
 
 Executed from the plan: `Docs/superpowers/plans/2026-10-18-scheduling-run-intelligence.md`
 (Task 4). Spec: `Docs/superpowers/specs/2026-10-18-scheduling-run-intelligence-design.md`.
@@ -131,7 +131,7 @@ Modified files: `tldw_chatbook/config.py`,
 `Tests/Scheduling/test_automation_handler.py`; added
 `Tests/Scheduling/test_automation_retry_ladder.py` (10 tests, all green).
 
-ADR check: ADR-238 already governs this task (linked above); no new ADR needed.
+ADR check: ADR-368 already governs this task (linked above); no new ADR needed.
 No lessons-learned entry: the environmental failure modes hit here (emergency-
 stop default-path read, config-participant admission) are already ledger-
 documented.
