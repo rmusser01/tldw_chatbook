@@ -13202,7 +13202,6 @@ class ConsoleChatController:
                     provider_started=False,
                 )
             from .console_hook_preparation import bind_hook_preparation_session
-            from .console_retry_capture import ProviderEntryGate
 
             with bind_hook_preparation_session(self, session_id):
                 reason = await self.hook_admission_reason()
@@ -13224,6 +13223,13 @@ class ConsoleChatController:
                 # The trace-call handler below pauses with the transcript card;
                 # nothing was reserved, so its Cancel can end the send.
                 raise TraceCallPersistenceError(reservation_status="not_established")
+            start = enter_provider_dispatch
+            if continuation.held_retry_response:
+                # It starts at provider entry on the agent path too (ADR-079;
+                # TASK-33621.223); a send does not import the gate.
+                from .console_retry_capture import ProviderEntryGate
+
+                start = ProviderEntryGate(enter_provider_dispatch)
             bind_trace_owner = getattr(
                 self.provider_gateway, "_bind_trace_preparation", None
             )
@@ -13257,13 +13263,7 @@ class ConsoleChatController:
                     mixin_attempt_id=commit.checkpoint.attempt_id,
                     preparation_id=None,
                     stream_signals=continuation.stream_signals,
-                    # A held Retry response starts at provider entry on the
-                    # agent path too (ADR-079; TASK-33621.223).
-                    before_provider_dispatch=(
-                        ProviderEntryGate(enter_provider_dispatch)
-                        if continuation.held_retry_response
-                        else enter_provider_dispatch
-                    ),
+                    before_provider_dispatch=start,
                     compaction_ask_bypassed=self._consume_compaction_hold_answer(
                         preparation_id
                     ),

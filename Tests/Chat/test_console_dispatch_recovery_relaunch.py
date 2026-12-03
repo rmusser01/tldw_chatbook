@@ -36,21 +36,23 @@ from Tests.Chat.test_console_dispatch_recovery import (
     _database,
     _insert,
 )
+from Tests.Chat.test_console_trace_action_calls import (
+    _chat_capture_off,
+    _checkpoint_row,
+    _last,
+    _reopened_after_a_kill,
+    _retry_anyway,
+    close_idle_handles,  # noqa: F401 -- the Retry journeys' fixture
+)
+from Tests.Chat.test_console_trace_action_calls import (
+    _console as _traced_console,
+)
 from Tests.Chat.test_console_turn_resend import (
     REPLY,
     _console,
     _controller,
     _Gateway,
     _path,
-)
-from Tests.Chat.test_console_trace_action_calls import (
-    _chat_capture_off,
-    _checkpoint_row,
-    _console as _traced_console,
-    _last,
-    _reopened_after_a_kill,
-    _retry_anyway,
-    close_idle_handles,  # noqa: F401 -- the Retry journeys' fixture
 )
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
@@ -646,7 +648,9 @@ async def test_a_held_retry_response_the_trace_refuses_keeps_its_card(
         app.reservation_errors.clear()
 
         # The trace card's Send without capture sends the held request once.
-        assert (await app.controller.send_without_capture(result.preparation_id)).accepted
+        assert (
+            await app.controller.send_without_capture(result.preparation_id)
+        ).accepted
         assert len(app.sent) == 1
         assert app.store.dispatch_recovery_for_session(app.session.id) is None
 

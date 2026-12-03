@@ -121,7 +121,7 @@ class RetryDispatchCheckpoint(ProviderEntryGate):
                     session_id,
                     assistant_message_id=reply_id,
                     new_attempt_id=attempt_id,
-                    expected_attempt_id=attempt_id,  # its own press's, not a later one's
+                    expected_attempt_id=attempt_id,  # its own press's, not later
                 )
                 is None
             ):
