@@ -204,6 +204,7 @@ SERVED_STATIC_RESOURCE_PATHS = frozenset(
 
 REQUIRED_SDIST_PATHS = (
     {
+        "tldw_chatbook/py.typed",
         "LICENSE",
         "README.md",
         "CLAUDE.md",
@@ -239,6 +240,7 @@ REQUIRED_SDIST_PATHS = (
 
 REQUIRED_WHEEL_PATHS = (
     {
+        "tldw_chatbook/py.typed",
         "tldw_chatbook/__init__.py",
         "tldw_chatbook/app.py",
         "tldw_chatbook/Backup_Recovery/age_worker.py",

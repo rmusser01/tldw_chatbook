@@ -518,6 +518,7 @@ exclude = [
 "tldw_chatbook.Plugins" = ["migrations/*.sql"]
 # Bundle only the reviewed character, Buddy and tiktoken runtime inventories.
 "tldw_chatbook" = [
+    "py.typed",
     "assets/characters/samira/*.json",
     "assets/characters/samira/*.png",
     "assets/characters/samira/*.md",
