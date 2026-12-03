@@ -2053,7 +2053,7 @@ class LibraryIngestCanvas(PostRecomposeCallback, VerticalScroll):
             external_cancel.display = self.external_busy
             yield external_cancel
             yield Button(
-                "Start import",
+                state.start_label,
                 id="library-ingest-start",
                 classes="library-canvas-action",
                 compact=True,

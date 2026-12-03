@@ -341,7 +341,7 @@ async def test_surrounding_whitespace_checks_and_imports_the_same_path(
 async def test_enter_on_a_stale_not_found_verdict_rechecks_the_path(
     tmp_path, monkeypatch
 ):
-    """Fix round 1, I3: the footer says "enter check this path"; with a
+    """Fix round 1, I3: the footer says "enter check again, then import"; with a
     current not-found verdict, creating the file and pressing Enter must
     re-check (and then import), not leave the stale sentence on screen."""
     _home_with_fixture(tmp_path, monkeypatch)
@@ -369,16 +369,15 @@ async def test_enter_on_a_stale_not_found_verdict_rechecks_the_path(
         assert toasts == []
 
 
-async def test_enter_on_a_current_empty_folder_verdict_rechecks_and_imports_once(
+async def test_enter_on_a_current_empty_folder_verdict_rechecks_then_imports_on_the_next_press(
     tmp_path, monkeypatch
 ):
-    """P1-C final fix round, I-B: the footer says "enter check this path" for
-    EVERY shut gate, but only a path problem re-checked. An empty folder that
-    has since gained a file must re-check on the first Enter and then import
-    once from that press -- not toast "This folder is empty" twice and import
-    nothing. The same seam covers an all-unsupported folder, a lone 0-byte
-    file and a selection the targeted server takes nothing of (one flag,
-    ``selection_has_nothing_importable``)."""
+    """P1-C final fix round, I-B, amended by TASK-34000.33 (owner ruling
+    2026-12-03, folders two-step): an empty folder that has since gained a
+    file re-checks on the first Enter -- which, for a folder, only shows the
+    new count -- and the next Enter imports it once. The same seam covers an
+    all-unsupported folder, a lone 0-byte file and a selection the targeted
+    server takes nothing of (one flag, ``selection_has_nothing_importable``)."""
     inbox = tmp_path / "inbox"
     inbox.mkdir()
     submitted: list = []
@@ -393,20 +392,34 @@ async def test_enter_on_a_current_empty_folder_verdict_rechecks_and_imports_once
         assert screen._ingest_state.form.preflight.total_files == 0
         await _wait_painted_once(host, pilot, "This folder is empty")
         (inbox / "a.md").write_text("# Now there is a file\n", encoding="utf-8")
+        before = screen._ingest_state.form.preflight
         await pilot.press("enter")
+        # ``submitted`` ends the wait too: an import clears the verdict, and
+        # the assert below then names the defect instead of a None read.
         await _wait_for_condition(
             pilot,
-            lambda: submitted,
+            lambda: submitted
+            or (
+                screen._ingest_state.form.preflight is not before
+                and getattr(screen._ingest_state.form.preflight, "total_files", 0) == 1
+            ),
             timeout=10.0,
-            message="Enter did not re-check the folder and import the new file",
+            message="Enter did not re-check the folder",
         )
         await pilot.pause(0.3)
-        assert len(submitted) == 1, "the one Enter imported more than once"
+        assert submitted == [], "the re-checking press imported a folder (owner ruling)"
+        assert "This folder is empty" not in _painted(host)
+        await pilot.press("enter")
+        await _wait_for_condition(
+            pilot, lambda: submitted, timeout=10.0,
+            message="the second Enter did not import the folder",
+        )
+        await pilot.pause(0.3)
+        assert len(submitted) == 1, "the second Enter imported more than once"
         assert submitted[0]["source_path"] == str(inbox)
         assert toasts == [], toasts
         # A successful submit clears the path (and with it the stale verdict).
         assert screen._ingest_state.form.path == ""
-        assert "This folder is empty" not in _painted(host)
 
 
 async def test_a_cancelled_browse_picker_drops_a_waiting_submit(tmp_path, monkeypatch):

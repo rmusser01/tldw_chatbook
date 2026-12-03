@@ -417,6 +417,7 @@ def analyze_path(
     total_files = 0
     skipped_entries = 0
     path_invalid = False
+    source_is_folder = False
     source_is_url = is_http_url(path_or_url)
 
     if source_is_url:
@@ -489,6 +490,7 @@ def analyze_path(
                 type_groups.setdefault(group, []).append(str(p))
                 warnings.extend(get_tooling_warnings(group))
         elif p.is_dir():
+            source_is_folder = True
             files, truncated, skipped_entries = _collect_files(p, scan_limit)
             total_files = len(files)
             for file_path in files:
@@ -521,4 +523,5 @@ def analyze_path(
         empty_files=tuple(empty_files),
         source_is_url=source_is_url,
         skipped_entries=skipped_entries,
+        source_is_folder=source_is_folder,
     )

@@ -472,10 +472,14 @@ from ...Library.library_ingest_state import (
     LibraryIngestCanvasState,
     LibraryIngestFormState,
     build_ingest_forecast,
+    folder_import_count,
     format_ingest_progress_line,
     group_ingest_queue_rows,
+    ingest_enter_hint,
+    ingest_gate_shut_by_the_precheck,
+    ingest_precheck_is_current,
     ingest_progress_action_signature,
-    library_ingest_retry_available,
+    ingest_verdict_is_path_problem,
     library_ingest_retry_label,
     parse_keywords,
 )
@@ -974,41 +978,43 @@ class LibraryIngestController:
 
     # -- moved cluster methods (56), byte-for-byte, original file order ---
     def _library_ingest_shortcuts_for_current_state(
-        self,
+        self, state: Any = None
     ) -> tuple[tuple[str, str], ...]:
-        """Return prioritized Ingest hints, including Retry only when live."""
+        """Return prioritized Ingest hints, including Retry only when live.
+
+        TASK-34000.33 (L-30a): the Enter chip names what THIS press does for
+        the field's current text, from the SAME predicates a submit obeys
+        (``_library_ingest_preflight_is_current``,
+        ``_library_ingest_gate_is_shut_by_the_precheck``), and is left out
+        when Enter has nothing to do. ``state`` lets a caller that has just
+        built the canvas state skip a second build; Retry reads the state's
+        ``show_retry_last`` (the same ``library_ingest_retry_available``
+        answer) instead of copying the job list on every keystroke.
+        """
         shortcuts = list(self.LIBRARY_INGEST_SHORTCUTS)
-        # task-32364 AC#3: the first Enter validates the path and the second
-        # runs the queue; one label for two different actions taught the
-        # wrong thing at exactly the moment the user commits. The gate this
-        # reads is the SAME one Enter itself obeys
-        # (``handle_library_ingest_path_submitted``), so the footer can
-        # never promise an import the keypress will decline.
-        state_fn = getattr(self, "_build_library_ingest_state", None)
-        start_enabled = bool(
-            getattr(state_fn(), "start_enabled", False) if callable(state_fn) else False
-        )
-        shortcuts[0] = (
-            "enter",
-            "start import" if start_enabled else "check this path",
+        if state is None:
+            state = self._build_library_ingest_state()
+        form = self._library_ingest_form
+        enter = ingest_enter_hint(
+            path=form.path,
+            precheck_current=self._library_ingest_preflight_is_current(),
+            rechecks=ingest_verdict_is_path_problem(form)
+            or self._library_ingest_gate_is_shut_by_the_precheck(state),
+            start_enabled=state.start_enabled,
+            source_is_folder=bool(getattr(form.preflight, "source_is_folder", False)),
+            import_count=folder_import_count(state.forecast, form.preflight),
         )
         if getattr(self, "_library_ingest_start_consent", None) is not None:
             shortcuts[1] = ("esc", "cancel")
-        registry = getattr(
-            getattr(self, "app_instance", None), "library_ingest_jobs", None
-        )
-        jobs_fn = getattr(registry, "jobs", None)
-        jobs = jobs_fn() if callable(jobs_fn) else ()
-        if library_ingest_retry_available(
-            jobs,
-            last_submission_available=(
-                getattr(self, "_library_ingest_last_submission", None) is not None
-            ),
-        ):
+        if state.show_retry_last:
             shortcuts.insert(2, ("r", "retry"))
+        if enter is None:
+            shortcuts.pop(0)
+        else:
+            shortcuts[0] = ("enter", enter)
         return tuple(shortcuts)
 
-    def _resync_library_ingest_footer(self) -> None:
+    def _resync_library_ingest_footer(self, state: Any = None) -> None:
         """Re-register the Ingest footer when its state-derived set changed.
 
         task-32364 AC#3 (fix round 1): every other entry in this set turns on
@@ -1028,6 +1034,8 @@ class LibraryIngestController:
         has to remember it.
 
         Deduped on the registration tuple, so an unchanged set costs nothing.
+        TASK-34000.33: also called on every path keystroke, with the state
+        that keystroke just built.
         """
         if self._library_selected_row_id != LIBRARY_ROW_INGEST_MEDIA:
             return
@@ -1040,7 +1048,7 @@ class LibraryIngestController:
             # previous step's action.
             self._library_ingest_suspended_activity = True
             return
-        shortcuts = self._library_ingest_shortcuts_for_current_state()
+        shortcuts = self._library_ingest_shortcuts_for_current_state(state)
         registration = ("library", tuple(shortcuts))
         if self._footer_shortcut_registration != registration:
             self.register_footer_shortcuts(source="library", shortcuts=shortcuts)
@@ -1694,7 +1702,11 @@ class LibraryIngestController:
             pass
         else:
             clear_button.display = bool(event.value.strip())
-        self._update_library_ingest_gate(self._build_library_ingest_state())
+        state = self._build_library_ingest_state()
+        self._update_library_ingest_gate(state)
+        # TASK-34000.33 (L-30a): the Enter chip follows every keystroke; it
+        # named the previous text's action until the debounced check landed.
+        self._resync_library_ingest_footer(state)
 
     @on(Input.Blurred, "#library-ingest-path")
     def handle_library_ingest_path_blurred(self, event: Input.Blurred) -> None:
@@ -2186,6 +2198,10 @@ class LibraryIngestController:
         if armed is None:
             return
         fire = armed == generation and self._library_ingest_submit_may_fire()
+        # Owner ruling 2026-12-03 (TASK-34000.33, folders two-step): a folder
+        # is never imported by the press -- Enter or Start -- that checked it;
+        # that press shows the file count and the next one imports.
+        fire = fire and not getattr(result, "source_is_folder", False)
         # One-shot either way: a press that no longer describes what is on
         # screen is dropped, never deferred (fix round 1, C1 rule 3).
         self._disarm_library_ingest_submit()
@@ -2434,23 +2450,20 @@ class LibraryIngestController:
         (TASK-34000.20 AC#3) ``start_enabled`` reads the STORED result and
         knows nothing about whether a check is running or which text the
         result was for; this is the one predicate a submit consults.
+        TASK-34000.33: the footer's Enter chip and the Start label use the
+        same test (``ingest_precheck_is_current``).
         """
-        form = self._library_ingest_form
-        return (
-            not form.preflight_checking
-            and form.preflight is not None
-            and form.preflight_path == form.path.strip()
-        )
+        return ingest_precheck_is_current(self._library_ingest_form)
 
     def _library_ingest_preflight_worker_is_live(self) -> bool:
         """True while a pre-check worker for this form is actually running."""
         worker = self._library_ingest_preflight_worker
         return worker is not None and not worker.is_finished
 
-    def _library_ingest_gate_is_shut_by_the_precheck(self) -> bool:
+    def _library_ingest_gate_is_shut_by_the_precheck(self, state: Any = None) -> bool:
         """True when Start is shut on what the pre-check FOUND in the selection.
 
-        (TASK-34000.20, P1-C final fix round I-B) The footer reads "enter
+        (TASK-34000.20, P1-C final fix round I-B) The footer read "enter
         check this path" for every shut gate, and the fix-round-1 re-check
         covered only ``path_invalid``: an empty folder that had since gained
         a file, an all-unsupported folder, a lone 0-byte file or a selection
@@ -2461,12 +2474,12 @@ class LibraryIngestController:
         check can lift. A gate shut for another reason -- a bad option
         value, a missing runtime, no registry or media DB, a consent waiting
         -- is left to the toast below: checking the path again cannot open it.
+
+        ``state``: a just-built canvas state (the footer's keystroke path
+        passes one); built here when omitted.
         """
-        state = self._build_library_ingest_state()
-        return (
-            state.selection_has_nothing_importable is True
-            and not state.start_enabled
-            and not state.unavailable_line
+        return ingest_gate_shut_by_the_precheck(
+            state if state is not None else self._build_library_ingest_state()
         )
 
     def _submit_library_ingest_form(self, *, from_armed: bool = False) -> None:
@@ -2502,11 +2515,7 @@ class LibraryIngestController:
             # Unchanged: the blank-path notice is ``_resolve_ingest_source``'s.
             self._resolve_ingest_source(raw_path)
             return
-        stale_path_problem = (
-            not from_armed
-            and form.preflight is not None
-            and getattr(form.preflight, "path_invalid", False)
-        )
+        stale_path_problem = not from_armed and ingest_verdict_is_path_problem(form)
         precheck_is_current = self._library_ingest_preflight_is_current()
         # (P1-C final fix round, I-B) ...and a press on a CURRENT verdict that
         # shut the gate for what the check found -- an empty folder, nothing
@@ -2526,8 +2535,8 @@ class LibraryIngestController:
             # The trigger bumps the generation BEFORE the arm reads it, so
             # the arm names the check that will land.
             # (fix round 1, I3) A press on a CURRENT "can't find that path"
-            # verdict re-checks too -- the footer promises "enter check this
-            # path", and the file may exist by now -- and the re-check's
+            # verdict re-checks too -- the footer promises "enter check again,
+            # then import", the file may exist by now -- and the re-check's
             # result decides. (fix round 1, C1 rule 5) The trigger is gated
             # on a LIVE worker, not on the flag, so a fenced check never
             # leaves Enter dead.

@@ -46,6 +46,14 @@ from Tests.UI.test_library_shell import (
     _wait_for_selector,
 )
 
+# TASK-34000.33: a Library boot (or an unmounted LibraryScreen) reads config
+# through the guarded loader; under the per-test sandbox redirect that read
+# fails closed with RecoveryRequired("raw_source_selection_changed") before
+# any assertion runs (CI-shaped, no test plugin -- red on dev 6d60c2b7b1 the
+# same way). This file never re-selects a config, so it keeps the bootstrap
+# profile (Tests/conftest.py), like its sibling ingest Pilots.
+pytestmark = pytest.mark.bootstrap_profile
+
 # The heavy border/outline glyph family (Textual's "heavy" box set). Any of
 # these appearing on focus is a structural, monochrome-visible cue; none of
 # them appear in the unfocused tall-border rendering ("▊", "▔", "▎", "▁").
@@ -264,9 +272,11 @@ async def test_ingest_footer_advertises_enter_start_and_esc_back():
         # filters reserved keys (F6) out of the context portion, and that
         # rendering evolves independently of this mode's registered set.
         footer = screen.query_one(AppFooterStatus)
-        # task-32364 AC#3: the path field is blank here, so the Start
-        # gate is shut and Enter validates rather than imports.
-        assert "enter check this path" in footer.shortcut_text
+        # TASK-34000.33 (L-30a): a blank field has nothing for Enter to do,
+        # so no Enter chip is shown.
+        assert not any(
+            part.startswith("enter ") for part in footer.shortcut_text.split(" | ")
+        ), footer.shortcut_text
         assert "esc back" in footer.shortcut_text
 
 
@@ -313,7 +323,8 @@ def test_f1_help_in_ingest_mode_shows_the_same_shared_ingest_set(monkeypatch):
     ingest_set = screen._library_ingest_shortcuts_for_current_state()
     assert shortcuts[: len(ingest_set)] == list(ingest_set)
     keys = {key for key, _description in shortcuts}
-    assert "enter" in keys
+    # TASK-34000.33 (L-30a): this screen's field is blank, so no Enter row.
+    assert "enter" not in keys
     assert "esc" in keys
     descriptions = {description for _key, description in shortcuts}
     # The Skills-editor contamination the original finding reproduced.

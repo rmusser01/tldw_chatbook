@@ -19861,6 +19861,7 @@ class LibraryScreen(BaseAppScreen):
         except (NoMatches, QueryError):
             return
         start_button.disabled = not new_state.start_enabled
+        start_button.label = new_state.start_label  # TASK-34000.33: "Import N files" for a counted folder
         # Option edits revoke retry consent as well as Start consent.
         for retry in self.query("#library-ingest-retry-last"):
             retry.label = library_ingest_retry_label(new_state.retry_confirm_armed)

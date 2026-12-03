@@ -21,6 +21,14 @@ from Tests.UI.test_library_media_render_fixes import _apply_media_filter, _host
 from Tests.UI.test_library_media_side_by_side import _open_media_list
 from Tests.UI.test_library_shell import _wait_for_condition
 
+# TASK-34000.33: a Library boot (or an unmounted LibraryScreen) reads config
+# through the guarded loader; under the per-test sandbox redirect that read
+# fails closed with RecoveryRequired("raw_source_selection_changed") before
+# any assertion runs (CI-shaped, no test plugin -- red on dev 6d60c2b7b1 the
+# same way). This file never re-selects a config, so it keeps the bootstrap
+# profile (Tests/conftest.py), like its sibling ingest Pilots.
+pytestmark = pytest.mark.bootstrap_profile
+
 #: ``_host()`` seeds "Interview Recording" (audio) and "Product Demo Video"
 #: (video); "interview" is in exactly one title and no other row's content,
 #: so a one-row applied scope is provable rather than incidental.
@@ -54,37 +62,40 @@ async def test_the_media_header_states_the_applied_scope_not_the_typed_draft():
         assert screen.query("#library-media-scope-clear")
 
 
-def _ingest_enter_label(*, start_enabled: bool) -> str:
-    """The Enter hint the Ingest footer registers for one Start-gate state."""
-    from types import SimpleNamespace
-
-    from tldw_chatbook.UI.Library_Modules.library_ingest_controller import (
-        LibraryIngestController,
-    )
+def _ingest_enter_label(*, path: str, media_db: bool) -> str | None:
+    """The Enter hint a real (unmounted) LibraryScreen registers for a CURRENT verdict."""
+    from tldw_chatbook.Library.ingest_types import PreflightResult
+    from tldw_chatbook.Library.library_ingest_jobs import LibraryIngestJobRegistry
     from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+    from Tests.UI.app_factory import _build_test_app
 
-    stub = SimpleNamespace(
-        LIBRARY_INGEST_SHORTCUTS=LibraryScreen.LIBRARY_INGEST_SHORTCUTS,
-        _build_library_ingest_state=lambda: SimpleNamespace(
-            start_enabled=start_enabled
-        ),
-        _library_ingest_start_consent=None,
-        app_instance=None,
-    )
-    shortcuts = LibraryIngestController._library_ingest_shortcuts_for_current_state(
-        stub
-    )
-    key, description = shortcuts[0]
-    assert key == "enter", shortcuts
-    return description
+    app = _build_test_app()
+    app.library_ingest_jobs = LibraryIngestJobRegistry()
+    app.media_db = object() if media_db else None
+    screen = LibraryScreen(app)
+    form = screen._ingest_state.form
+    form.path = path
+    if path:
+        form.preflight = PreflightResult(
+            type_groups={"generic": [path]},
+            warnings=[],
+            errors=[],
+            total_size=10,
+            truncated=False,
+            total_files=1,
+        )
+        form.preflight_path = path
+    return dict(screen._library_ingest_shortcuts_for_current_state()).get("enter")
 
 
 def test_the_import_footer_names_what_enter_does_at_each_step():
-    """task-32364 AC#3: one label for two different actions taught the wrong
-    thing at exactly the moment the user commits -- the first Enter on an
-    unvalidated path validates it, only the second starts the import."""
-    assert _ingest_enter_label(start_enabled=False) == "check this path"
-    assert _ingest_enter_label(start_enabled=True) == "start import"
+    """task-32364 AC#3, re-pinned by TASK-34000.33 (L-30a): the chip names
+    what THIS press does; the full rule table is in
+    ``Tests/Library/test_library_ingest_enter_hint.py``."""
+    assert _ingest_enter_label(path="", media_db=True) is None
+    assert _ingest_enter_label(path="/x/a.md", media_db=True) == "start import"
+    # No media DB: the gate is shut for a reason a check cannot lift.
+    assert _ingest_enter_label(path="/x/a.md", media_db=False) is None
 
 
 @pytest.mark.asyncio
@@ -130,7 +141,7 @@ async def test_the_import_footer_flips_when_the_gate_opens_without_a_recompose(
         def footer_text() -> str:
             return screen.query_one(AppFooterStatus).shortcut_text
 
-        assert "enter check this path" in footer_text(), footer_text()
+        assert "enter " not in footer_text(), footer_text()
 
         # The Start gate also wants a media DB seam, and this harness has
         # none; it is checked for presence only (library_screen.py:19406).
@@ -155,13 +166,13 @@ async def test_the_import_footer_flips_when_the_gate_opens_without_a_recompose(
         )
         await pilot.pause()
         assert screen._build_library_ingest_state().start_enabled is False
-        assert "enter check this path" in footer_text(), footer_text()
+        assert "enter " not in footer_text(), footer_text()
 
         # Now the gate opens with `type_groups` unchanged, so nothing
         # recomposes and only the explicit resync can move the label.
         form.path = str(source)
         screen._apply_library_ingest_preflight_result(
-            result, screen._ingest_state.preflight_generation
+            result, screen._ingest_state.preflight_generation, str(source)
         )
         await pilot.pause()
 
