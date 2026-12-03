@@ -554,11 +554,13 @@ def _run_child(
     Returns:
         The child's stderr and the JSON report it printed last on stdout.
     """
-    # Drops TLDW_VERBOSE_STARTUP and TLDW_CONFIG_PATH with the rest.
+    # Drops TLDW_VERBOSE_STARTUP and TLDW_CONFIG_PATH with the rest, and a
+    # developer shell's TEXTUAL* switches (e.g. TEXTUAL=devtools), which would
+    # change how the probe's app runs; TEXTUAL_LOG is set again below.
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith(("XDG_", "TLDW_"))
+        if not key.startswith(("XDG_", "TLDW_", "TEXTUAL"))
     }
     env["HOME"] = str(home)
     config_path = home / ".config" / "tldw_cli" / "config.toml"
@@ -1090,3 +1092,21 @@ def test_serve_entry_prints_worker_thread_errors(tmp_path, entry) -> None:
         assert record in log_text
     assert "serve-entry worker warning" not in stderr
     assert "serve-entry worker warning" in log_text
+
+
+def test_probe_child_ignores_the_developers_textual_settings(
+    monkeypatch, tmp_path
+) -> None:
+    """Code review item 5: a developer shell's ``TEXTUAL=devtools`` (or any
+    ``TEXTUAL*`` switch) would change how the probe's app runs. The child
+    sees only the ``TEXTUAL_LOG`` the probe sets itself. RED on ae886a8959,
+    which stripped only ``TLDW_*`` and ``XDG_*``."""
+    monkeypatch.setenv("TEXTUAL", "devtools,debug")
+    monkeypatch.setenv("TEXTUAL_DRIVER", "textual.drivers.headless_driver:HeadlessDriver")
+    script = (
+        "import json, os, sys\n"
+        "sys.stdout.write(json.dumps(sorted(k for k in os.environ"
+        " if k.startswith('TEXTUAL'))))\n"
+    )
+    _stderr, report = _run_child(script, tmp_path)
+    assert report == ["TEXTUAL_LOG"]
