@@ -1,10 +1,11 @@
 ---
 id: TASK-43745
 title: "The f9 later-rollback journey still runs on fixed child budgets"
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+- '@claude'
 created_date: '2026-11-30 23:42'
-updated_date: '2026-11-30 23:42'
+updated_date: '2026-12-03 17:17'
 labels:
 - follow-up
 - backup
@@ -29,6 +30,27 @@ In round 15, at load ~100, it failed on the restart driver's 20 s timeout. Round
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The child's waits and the parent's subprocess timeout fail on lack of progress (CPU idleness or a measured bound), not on fixed wall-clock budgets
+- [x] #1 The child's waits and the parent's subprocess timeout fail on lack of progress (CPU idleness or a measured bound), not on fixed wall-clock budgets
 - [ ] #2 The node passes 3 of 3 at load 80 or more with the job's flags
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Replace the later child's fixed `asyncio.timeout(...)` waits and `recovery_service.wait(..., timeout=...)` calls with one wait that fails only when the child's process tree stops using CPU (a hang).
+2. Replace the parent's `subprocess.run(timeout=300)` with `_wait_while_busy` (round 15's helper), bounded by the test's own limit.
+3. Run the node with the job's flags at the highest load reachable within the process limits.
+
+## Implementation Notes
+
+Round 31 (ci stream). **AC#1 done; AC#2 left open: the highest load reached was 23.9, not 80.**
+
+- **Child.** Every fixed wait in the later child (`_LATER`) now goes through one helper, `until(done, what, idle=60)`. It polls every 30 ms and fails only when the child's process tree (psutil, the child and its descendants) used under 5% of a CPU for 60 s, i.e. a hang. A loaded run that is only slow keeps going, because the native reviews and publication burn CPU however loaded the host is. Replaced:
+  - the eleven `asyncio.timeout(1..65)` polling blocks, including the 1 s wait for the Start button's `-active` class;
+  - the four `recovery_service.wait(..., timeout=20..120)` calls, through `settled(app, op, what)`, which polls `wait(op, timeout=0)`;
+  - the held preview's `release.wait(10)`, now unbounded: main's `finally` always releases it, and a wedged child is the parent's to stop.
+- **Parent.** `subprocess.run(timeout=300)` is now `subprocess.Popen` plus round 15's `_wait_while_busy(process, idle=60, timeout=600)` (2400 on Windows). The child is killed, with its descendants, only after 60 s with no CPU, within the test's own 600 s mark.
+- **Self-check of `until`** (its code exec'd from the child script, no app): a never-true condition on an idle process raised "no progress for 3s" after 3.0 s (idle=3). With a thread burning CPU it waited the full 6 s without failing.
+- **Runs** with the recovery job's flags (`-n 4 --timeout=300 --tb=short`): 3 of 3 passed, in 346.0 / 363.2 / 367.3 s, with the 1-minute load sampled every 15 s at 16.3-23.9 (process count 1,123-1,156). The machine never got near 80 within the process limits (no artificial load was added, since other sessions share it), so AC#2 stays open.
+- The earlier F9 replacement children this node runs first (`Tests/Backup_Recovery/test_f9_replacement_workflow.py`, shared with other tests) keep their own budgets; the task names this file's child and parent only.
+
+File: `Tests/Backup_Recovery/test_later_rollback_credential_ui.py`.
