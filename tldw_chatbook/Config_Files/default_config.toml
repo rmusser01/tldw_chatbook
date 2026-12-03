@@ -606,8 +606,21 @@ Groq = ["gemma2-9b-it", "mmeta-llama/Llama-Guard-4-12B", "llama-3.3-70b-versatil
 Google = ["gemini-flash-lite-latest", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", ]
 HuggingFace = ["openai/gpt-oss-120b", "meta-llama/Meta-Llama-3.1-8B-Instruct", "meta-llama/Meta-Llama-3.1-70B-Instruct",]
 MistralAI = ["open-mistral-nemo", "mistral-medium-2505", "codestral-2501", "mistral-saba-2502", "mistral-large-2411", "ministral-3b-2410", "ministral-8b-2410", "mistral-moderation-2411", "devstral-small-2505", "mistral-small-2503", ]
-Moonshot = ["kimi-k3", "kimi-latest", "kimi-thinking-preview", "moonshot-v1-auto", "moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k", "moonshot-v1-8k-vision-preview", "moonshot-v1-32k-vision-preview", "moonshot-v1-128k-vision-preview", "kimi-k2-0711-preview"]
-OpenRouter = ["openai/gpt-4o-mini", "anthropic/claude-3.7-sonnet", "google/gemini-2.0-flash-001", "google/gemini-2.5-pro-preview", "google/gemini-2.5-flash-preview", "deepseek/deepseek-chat-v3-0324:free", "deepseek/deepseek-chat-v3-0324", "openai/gpt-4.1", "anthropic/claude-sonnet-4", "deepseek/deepseek-r1:free", "anthropic/claude-3.7-sonnet:thinking", "google/gemini-flash-1.5-8b", "mistralai/mistral-nemo", "google/gemini-2.5-flash-preview-05-20", ]
+# TASK-34100.3.3 (2026-12-03): the 6 ids Moonshot's GET /v1/models listed that
+# day, kimi-k3 (the shipped default) first. Removed, unlisted: kimi-latest,
+# kimi-thinking-preview, the seven moonshot-v1-* ids and kimi-k2-0711-preview.
+Moonshot = ["kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6"]
+# TASK-34100.2.2 (2026-12-03): every id here was listed by OpenRouter's public
+# GET https://openrouter.ai/api/v1/models that day (468 ids, exact match).
+# Replaced: anthropic/claude-3.7-sonnet -> anthropic/claude-sonnet-5,
+# google/gemini-2.0-flash-001 -> google/gemini-3.5-flash,
+# anthropic/claude-sonnet-4 -> anthropic/claude-sonnet-4.6,
+# deepseek/deepseek-r1:free -> deepseek/deepseek-r1-0528,
+# google/gemini-flash-1.5-8b -> google/gemini-3.5-flash-lite. Removed, unlisted:
+# google/gemini-2.5-flash-preview, deepseek/deepseek-chat-v3-0324:free,
+# anthropic/claude-3.7-sonnet:thinking, google/gemini-2.5-flash-preview-05-20.
+# Helper_Scripts/smoke_shipped_model_ids.py --providers openrouter re-checks it.
+OpenRouter = ["openai/gpt-4o-mini", "anthropic/claude-sonnet-5", "google/gemini-3.5-flash", "google/gemini-2.5-pro-preview", "deepseek/deepseek-chat-v3-0324", "openai/gpt-4.1", "anthropic/claude-sonnet-4.6", "deepseek/deepseek-r1-0528", "google/gemini-3.5-flash-lite", "mistralai/mistral-nemo", ]
 QwenCloud = ["qwen3.8-max"]
 ZAI = ["glm-5.2", "glm-4.6", "glm-4.5", "glm-4.5-air", "glm-4.5-flash", "glm-4.5v", "glm-4-32b-0414-128k"]
 # Hosted provider presets. An empty list fills via Discover models
@@ -772,7 +785,7 @@ write_to_config = [] # exact [providers] keys whose new models append to this fi
     [api_settings.openrouter]
     api_key_env_var = "OPENROUTER_API_KEY"
     # api_key = "" # Less secure fallback - use env var instead
-    model = "meta-llama/Llama-3.1-8B-Instruct"
+    model = "meta-llama/llama-3.1-8b-instruct" # the casing OpenRouter lists (TASK-34100.2.2)
     temperature = 0.7
     top_p = 1.0 # OpenRouter uses top_p
     top_k = 0   # OpenRouter uses top_k

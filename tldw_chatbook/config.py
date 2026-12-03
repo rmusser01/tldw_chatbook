@@ -3907,21 +3907,25 @@ API_MODELS_BY_PROVIDER = {
         "devstral-small-2505",
         "mistral-small-2503",
     ],
+    # TASK-34100.2.2 (2026-12-03): every id here was listed by OpenRouter's
+    # public GET /api/v1/models that day (468 ids, exact match); kept equal to
+    # the template's [providers] OpenRouter list. Five unlisted ids were
+    # replaced (anthropic/claude-3.7-sonnet, google/gemini-2.0-flash-001,
+    # anthropic/claude-sonnet-4, deepseek/deepseek-r1:free,
+    # google/gemini-flash-1.5-8b) and four dropped (google/gemini-2.5-flash-
+    # preview, deepseek/deepseek-chat-v3-0324:free, anthropic/claude-3.7-
+    # sonnet:thinking, google/gemini-2.5-flash-preview-05-20).
     "OpenRouter": [
         "openai/gpt-4o-mini",
-        "anthropic/claude-3.7-sonnet",
-        "google/gemini-2.0-flash-001",
+        "anthropic/claude-sonnet-5",
+        "google/gemini-3.5-flash",
         "google/gemini-2.5-pro-preview",
-        "google/gemini-2.5-flash-preview",
-        "deepseek/deepseek-chat-v3-0324:free",
         "deepseek/deepseek-chat-v3-0324",
         "openai/gpt-4.1",
-        "anthropic/claude-sonnet-4",
-        "deepseek/deepseek-r1:free",
-        "anthropic/claude-3.7-sonnet:thinking",
-        "google/gemini-flash-1.5-8b",
+        "anthropic/claude-sonnet-4.6",
+        "deepseek/deepseek-r1-0528",
+        "google/gemini-3.5-flash-lite",
         "mistralai/mistral-nemo",
-        "google/gemini-2.5-flash-preview-05-20",
     ],
 }
 
