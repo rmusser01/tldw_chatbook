@@ -1,5 +1,6 @@
 """Tests for the Watchlists inspector pane wiring."""
 
+import asyncio
 import threading
 from types import SimpleNamespace
 from typing import Any
@@ -25,6 +26,7 @@ from Tests.Subscriptions.test_watchlist_noise_not_volume import (
 from Tests.UI.full_app_destination_context import (
     FullAppDestinationContext as DestinationHarness,
     StaticWatchlistsScopeService,
+    wait_for_selector,
 )
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_watchlists_check_now_failure import Notified
@@ -390,27 +392,53 @@ async def test_clicking_breadcrumb_requests_scope_promotion():
 # capability to render whatever `scope`/`breadcrumb_labels` it is given.
 
 
+def _seed_tree_scope(app, name="Morning AI Brief", *, with_source=False) -> TreeScope:
+    """Create an inspectable scope in the database used by the mounted reader."""
+    bundle = app.watchlist_bundle_service
+    watchlist_id = int(bundle.create(name)["id"])
+    if not with_source:
+        return TreeScope(kind="watchlist", watchlist_id=watchlist_id)
+    source_id = app.local_watchlists_service._db().add_subscription(
+        name="Research feed", type="rss", source="https://example.test/research.xml"
+    )
+    bundle.add_source(watchlist_id, source_id)
+    return TreeScope(
+        kind="source",
+        parent_context="watchlist",
+        watchlist_id=watchlist_id,
+        source_id=source_id,
+    )
+
+
+async def _wait_for_committed_scope(screen, pilot, scope: TreeScope) -> None:
+    # The local reader publishes a scope only after its first page mounts.
+    async with asyncio.timeout(10):
+        while screen.tree_scope != scope:
+            await pilot.pause(0.02)
+    await pilot.pause()
+
+
+async def _select_tree_scope(screen, pilot, scope: TreeScope) -> None:
+    await wait_for_selector(
+        screen, pilot, f"#wl-tree-node-watchlist-{scope.watchlist_id}", timeout=10
+    )
+    screen.post_message(TreeScopeChanged(scope))
+    await _wait_for_committed_scope(screen, pilot, scope)
+
+
 @pytest.mark.asyncio
 async def test_tree_scope_reaching_screen_populates_inspector_breadcrumb():
     app = _app_with_watchlists([])
+    scope = _seed_tree_scope(app)
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.2)
         screen = host.screen_stack[-1]
 
-        # Seeds the same data `_load_tree_data` would have loaded, so the
-        # breadcrumb shows the real watchlist name rather than the
-        # `Watchlist {id}` fallback `_resolve_breadcrumb_labels` uses when
-        # no matching row is found.
-        screen._tree_watchlists = [{"id": 7, "name": "Morning AI Brief"}]
-
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=7))
-        )
-        await pilot.pause()
+        await _select_tree_scope(screen, pilot, scope)
 
         inspector = screen.query_one("#watchlists-entity-inspector", InspectorPane)
-        assert inspector.scope == TreeScope(kind="watchlist", watchlist_id=7)
+        assert inspector.scope == scope
         assert inspector.breadcrumb_labels == ["Morning AI Brief"]
 
         texts = [str(s.renderable) for s in inspector.query(Static)]
@@ -430,22 +458,19 @@ async def test_inspector_breadcrumb_survives_a_left_rail_toggle():
     rail/region toggle -- unrelated to the tree selection it just lost.
     """
     app = _app_with_watchlists([])
+    scope = _seed_tree_scope(app)
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.2)
         screen = host.screen_stack[-1]
 
-        screen._tree_watchlists = [{"id": 7, "name": "Morning AI Brief"}]
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=7))
-        )
-        await pilot.pause()
+        await _select_tree_scope(screen, pilot, scope)
 
         await pilot.press("[")
         await pilot.pause()
 
         inspector = screen.query_one("#watchlists-entity-inspector", InspectorPane)
-        assert inspector.scope == TreeScope(kind="watchlist", watchlist_id=7), (
+        assert inspector.scope == scope, (
             "the Inspector rebuilt by the rail toggle must be re-seeded from "
             "screen state, not start back at its class default"
         )
@@ -472,19 +497,14 @@ async def test_changing_scope_clears_a_stale_entity_selection():
     old item, with nothing on screen indicating the mismatch.
     """
     app = _app_with_watchlists([])
+    first = _seed_tree_scope(app, "First Watchlist")
+    second = _seed_tree_scope(app, "Second Watchlist")
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.2)
         screen = host.screen_stack[-1]
-        screen._tree_watchlists = [
-            {"id": 1, "name": "First Watchlist"},
-            {"id": 2, "name": "Second Watchlist"},
-        ]
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=1))
-        )
-        await pilot.pause()
+        await _select_tree_scope(screen, pilot, first)
         screen.action_switch_section("items")
         await pilot.pause()
         screen.post_message(ItemSelected({"item_id": "item-1", "title": "RAG Eval"}))
@@ -496,10 +516,7 @@ async def test_changing_scope_clears_a_stale_entity_selection():
         # are showing.
         assert inspector.query_one("#inspector-ingest-button", Button)
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=2))
-        )
-        await pilot.pause()
+        await _select_tree_scope(screen, pilot, second)
 
         assert screen.selected_entity is None, (
             "switching the tree scope must drop the now-stale entity selection"
@@ -523,16 +540,13 @@ async def test_selecting_an_entity_clears_a_stale_watchlist_ancestor():
     source/watchlist breadcrumb must not linger above it.
     """
     app = _app_with_watchlists([])
+    scope = _seed_tree_scope(app, with_source=True)
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.2)
         screen = host.screen_stack[-1]
-        screen._tree_watchlists = [{"id": 1, "name": "Morning AI Brief"}]
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="source", watchlist_id=1, source_id=10))
-        )
-        await pilot.pause()
+        await _select_tree_scope(screen, pilot, scope)
         screen.post_message(ItemSelected({"item_id": "item-1", "title": "RAG Eval"}))
         await pilot.pause()
 
@@ -556,15 +570,13 @@ async def test_watchlist_level_actions_are_disabled_not_silently_broken():
     an enabled button there produced no action, no error, and no toast.
     """
     app = _app_with_watchlists([])
+    scope = _seed_tree_scope(app)
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.2)
         screen = host.screen_stack[-1]
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=1))
-        )
-        await pilot.pause()
+        await _select_tree_scope(screen, pilot, scope)
 
         inspector = screen.query_one("#watchlists-entity-inspector", InspectorPane)
         check_now = inspector.query_one("#inspector-check-now-button", Button)
@@ -582,25 +594,23 @@ async def test_clicking_breadcrumb_actually_promotes_the_scope():
     had zero consumers before this fix.
     """
     app = _app_with_watchlists([])
+    scope = _seed_tree_scope(app, with_source=True)
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.2)
         screen = host.screen_stack[-1]
-        screen._tree_watchlists = [{"id": 1, "name": "Morning AI Brief"}]
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="source", watchlist_id=1, source_id=10))
-        )
-        await pilot.pause()
+        await _select_tree_scope(screen, pilot, scope)
 
         inspector = screen.query_one("#watchlists-entity-inspector", InspectorPane)
         assert inspector.query_one("#inspector-breadcrumb-0", Button)
 
+        parent = TreeScope(kind="watchlist", watchlist_id=scope.watchlist_id)
         inspector.query_one("#inspector-breadcrumb-0", Button).press()
-        await pilot.pause()
+        await _wait_for_committed_scope(screen, pilot, parent)
 
-        assert screen.selected_scope == TreeScope(kind="watchlist", watchlist_id=1)
-        assert inspector.scope == TreeScope(kind="watchlist", watchlist_id=1)
+        assert screen.selected_scope == parent
+        assert inspector.scope == parent
         assert inspector.breadcrumb_labels == ["Morning AI Brief"]
         # Promoted to the deepest level now -- it is the whole breadcrumb,
         # not a collapsed ancestor of something deeper anymore.
@@ -630,11 +640,11 @@ async def test_stale_notification_mirror_does_not_resurrect_under_a_new_scope():
         "is_read": False,
     }
     app = _app_with_watchlists([])
+    scope = _seed_tree_scope(app)
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.2)
         screen = host.screen_stack[-1]
-        screen._tree_watchlists = [{"id": 1, "name": "Morning AI Brief"}]
         screen._notifications_controller.load_rows = AsyncMock(return_value=[row])
 
         screen.post_message(NotificationSelected(row))
@@ -644,10 +654,7 @@ async def test_stale_notification_mirror_does_not_resurrect_under_a_new_scope():
             "any other pane-selected entity"
         )
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=1))
-        )
-        await pilot.pause()
+        await _select_tree_scope(screen, pilot, scope)
 
         screen.post_message(RefreshNotificationsRequested())
         for _ in range(20):
@@ -655,7 +662,7 @@ async def test_stale_notification_mirror_does_not_resurrect_under_a_new_scope():
             if screen._notifications_controller.load_rows.await_count:
                 break
 
-        assert screen.selected_scope == TreeScope(kind="watchlist", watchlist_id=1), (
+        assert screen.selected_scope == scope, (
             "the tree scope the user navigated to must not be clobbered by "
             "the notifications reload"
         )
@@ -680,20 +687,17 @@ async def test_apply_tree_scope_clears_all_persisted_selection_shadows():
     on rebuild are the visual half of the same gap).
     """
     app = _app_with_watchlists([])
+    scope = _seed_tree_scope(app)
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.2)
         screen = host.screen_stack[-1]
-        screen._tree_watchlists = [{"id": 1, "name": "Morning AI Brief"}]
 
         screen.selected_source = {"id": "source-1", "name": "AI News RSS"}
         screen.selected_run = {"id": "run-1", "status": "completed"}
         screen.selected_notification = {"id": 7, "title": "Research complete"}
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=1))
-        )
-        await pilot.pause()
+        await _select_tree_scope(screen, pilot, scope)
 
         assert screen.selected_source is None
         assert screen.selected_run is None
