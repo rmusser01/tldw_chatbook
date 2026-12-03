@@ -81,6 +81,7 @@ def _ollama_request(
     base_url: str,
     endpoint: str,
     stream_log_callback: Optional[Callable[[str], None]] = None,
+    require_terminal_success: bool = False,
     **kwargs: Any,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Make one Ollama API request with metadata-only failure diagnostics."""
@@ -145,7 +146,10 @@ def _ollama_request(
                             return record, error
                         stream_log_callback("Ollama operation progress received.\n")
                     response.raise_for_status()
-                    if last_line_json is None or last_line_json.get("status") != "success":
+                    if require_terminal_success and (
+                        last_line_json is None
+                        or last_line_json.get("status") != "success"
+                    ):
                         return _request_failure(method, endpoint, "incomplete_stream")
 
                     duration = time.time() - start_time
@@ -328,6 +332,7 @@ def ollama_pull_model(
         base_url,
         "/api/pull",
         stream_log_callback=stream_log_callback,
+        require_terminal_success=True,
         json=payload,
     )
 
@@ -351,6 +356,7 @@ def ollama_create_model(
         base_url,
         "/api/create",
         stream_log_callback=stream_log_callback,
+        require_terminal_success=True,
         json=payload,
     )
 
@@ -367,6 +373,7 @@ def ollama_push_model(
         base_url,
         "/api/push",
         stream_log_callback=stream_log_callback,
+        require_terminal_success=True,
         json=payload,
     )
 

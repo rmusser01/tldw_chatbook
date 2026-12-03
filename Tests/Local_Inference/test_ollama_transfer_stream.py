@@ -35,3 +35,19 @@ def test_transfer_requires_terminal_success(action, lines, category, monkeypatch
     else:
         assert category in error
     response.close.assert_called_once_with()
+
+
+def test_delete_with_stream_callback_accepts_empty_ok_response(monkeypatch):
+    response = Mock(status_code=200)
+    response.iter_lines.return_value = iter([])
+    session = Mock()
+    session.request.return_value = response
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(requests, "Session", lambda: nullcontext(session))
+    messages = []
+    record, error = management.ollama_delete_model(
+        "http://localhost:11434", "model", stream_log_callback=messages.append
+    )
+    assert record is None and error is None
+    response.close.assert_called_once_with()
