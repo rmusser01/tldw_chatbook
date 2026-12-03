@@ -832,7 +832,11 @@ async def test_console_submit_exception_retains_exact_recovery_and_keeps_app_ali
 async def test_console_fresh_profile_first_send_resolves_real_session_not_sentinel(
     monkeypatch,
 ):
-    """A first send pins the real session represented by the composer."""
+    """A send with no active chat at Enter never uses the "" sentinel.
+
+    Since 077e5bfa09 it is refused by name with its text kept in its chat
+    (TASK-43748); before, it was sent pinned to the composer's chat.
+    """
     app = _ready_openai_app(monkeypatch, "unused")
     host = ConsoleHarness(app)
 
@@ -849,20 +853,13 @@ async def test_console_fresh_profile_first_send_resolves_real_session_not_sentin
         await pilot.pause()
 
         store = console._ensure_console_chat_store()
-        assert console._console_visible_draft_session_id is not None
-        # Fresh-profile arrangement: no active session (whatever the
-        # mount-time sync worker created so far is deliberately orphaned
-        # here -- not how a real user would reach it).
-        store.active_session_id = None
-        # TASK-43748: a send now prepares off the UI pump (077e5bfa09), and
-        # the Console's own sync gives the store an active chat during that
-        # await, switching the composer to it: the send was then refused
-        # ("Console chat changed before send"). Let that sync run first, as
-        # it does before any send, and send from the chat it shows.
-        console._session._sync_console_session_draft()
         owning_session_id = console._console_visible_draft_session_id
         assert owning_session_id is not None
-        assert owning_session_id == store.active_session_id
+        # Fresh-profile arrangement: no active session at the moment Enter
+        # is pressed (whatever the mount-time sync worker created so far is
+        # deliberately orphaned here -- the point is the STORE STATE at
+        # Enter, not how a real user would reach it).
+        store.active_session_id = None
 
         groups: list[str] = []
         real_run_worker = console.run_worker
@@ -876,14 +873,10 @@ async def test_console_fresh_profile_first_send_resolves_real_session_not_sentin
         monkeypatch.setattr(
             console._prompt_queue, "_blocked_reason_accessor", lambda: ""
         )
-        entered = asyncio.Event()
-        release = asyncio.Event()
         submitted: list[tuple[str, str]] = []
 
         async def submit_once(draft, **kwargs):
             submitted.append((draft, kwargs["session_id"]))
-            entered.set()
-            await release.wait()
             kwargs["custody_acceptance_hook"]()
             return ConsoleSubmitResult(accepted=True, should_clear_draft=True)
 
@@ -893,22 +886,32 @@ async def test_console_fresh_profile_first_send_resolves_real_session_not_sentin
         monkeypatch.setattr(controller, "submit_draft", submit_once)
         monkeypatch.setattr(controller, "run_prompt_chain", run_chain)
         turn_ids = _record_launches(monkeypatch, console)
+        notices: list[tuple[str, str]] = []
+        console.app_instance.notify = lambda message, **kwargs: notices.append(
+            (str(message), kwargs.get("severity", ""))
+        )
 
         composer.load_draft("hello fresh")
         _press_enter_synchronously(console)
-        # The send prepares off the UI pump before custody (TASK-43748).
-        await until(entered.is_set)
-        assert len(turn_ids) == 1
-        release.set()
-        await console._console_runtime().wait_for_turn(turn_ids[0])
-
-        assert store.active_session_id is not None
-        # Normal sends now run in app-owned runtime tasks. An unrelated
-        # periodic "console-sync" worker may fire, but admission itself
-        # must never create a screen-owned console-run worker.
-        console_run_groups = [g for g in groups if g.startswith("console-run-")]
-        assert console_run_groups == []
-        assert submitted == [("hello fresh", owning_session_id)]
+        # TASK-43748 (round 31 review, A2): the send prepares off the UI pump
+        # now (077e5bfa09). During that await the Console's own sync gives
+        # the store an active chat and shows it, so the send is refused by
+        # name. Pinned (3 of 3 probes): nothing goes out, under the "" id or
+        # any other; the refusal is not silent; the text stays in its chat.
+        await until(lambda: notices)
+        await pilot.pause(0.3)
+        assert submitted == [] and turn_ids == []
+        assert notices == [
+            (
+                "Console chat changed before send; the draft was kept in its "
+                "original chat.",
+                "warning",
+            )
+        ]
+        assert store.session_draft(owning_session_id) == "hello fresh"
+        assert store.active_session_id not in (None, "", owning_session_id)
+        # Admission never creates a screen-owned console-run worker.
+        assert [g for g in groups if g.startswith("console-run-")] == []
 
 
 @pytest.mark.asyncio
