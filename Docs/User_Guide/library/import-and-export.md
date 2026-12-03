@@ -112,12 +112,14 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
 - **Metadata** — three persistently labeled fields: "Title (optional)",
   "Author (optional)", and "Keywords (optional)". Example/default guidance
   remains in the placeholders while the labels survive entered values.
-  These apply to everything in the import. Leave Title blank and each file
-  takes its own: a PDF's document title (and, with Author blank too, its
-  author), a web page's `<title>` (or its og:title, or its first heading),
-  a Markdown file's front-matter title or first `#` heading. The file name
-  is used only when the document has none, and a Title or Author you type
-  always wins.
+  These apply to everything in the import. Leave Title or Author blank
+  (spaces alone count as blank) and each file supplies its own: a PDF's,
+  e-book's or Word document's title and author from its metadata, a web
+  page's `<title>` (or its og:title, or its first heading) and its
+  `<meta name="author">`, a Markdown file's front-matter title and author,
+  or its first `#` heading. A title taken from the document is cut at 300
+  characters, the Title field's own limit. The file name is used only when
+  the document has no title, and a Title or Author you type always wins.
 - **Start** — a forecast line, a quiet gate line ("Enter a file path or
   URL to start.") and the "Start import" button, kept together in a pinned
   review bar so a long pre-check cannot push the decision below the fold.
