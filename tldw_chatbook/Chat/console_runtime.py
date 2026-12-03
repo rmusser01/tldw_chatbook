@@ -3283,6 +3283,9 @@ class ConsoleRuntime:
     @contextlib.asynccontextmanager
     async def _first_send_source_scope_async(self):
         """Wait only before acquiring the original capture's metadata scope."""
+        from tldw_chatbook.Agents.full_agent_tools_upgrade import hold_send_until_checked
+
+        await hold_send_until_checked(self._app)  # TASK-43755: the one-time tools check
         while True:
             with self._execution_capacity_lock:
                 if not self._first_send_publishing:

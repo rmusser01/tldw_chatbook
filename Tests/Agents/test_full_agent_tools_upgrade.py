@@ -1738,3 +1738,99 @@ def test_a_workspaces_database_that_cannot_open_fails_closed_at_serve_start(
     assert served_once == [True]
     assert served.config_path.read_bytes() == before
     assert "upgrade check failed" in "\n".join(captured_logs)
+
+
+# TASK-43755 (owner decision 2026-12-03, "Hold until the check lands"): a
+# Console send planned while the check is pending or running waits for it.
+# The hold sits in the runtime's first-send source scope, which every Console
+# send route enters before it captures the turn's configuration.
+
+_CHECK = "full_agent_tools_upgrade"
+
+
+def _scope_runtime(app):
+    """A runtime with only what the first-send source scope reads."""
+    import threading
+
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+
+    runtime = object.__new__(ConsoleRuntime)
+    runtime._execution_capacity_lock = threading.RLock()
+    runtime._first_send_sources = 0
+    runtime._first_send_publishing = False
+    runtime._first_send_task = None
+    runtime._first_send_wakeup = None
+    runtime._first_send_loop = None
+    runtime._app = app
+    return runtime
+
+
+def _boot_gate(state: str):
+    from tldw_chatbook.Utils.boot_worker_policy import StaggeredBootWorkerGate
+
+    gate = StaggeredBootWorkerGate(("actor_pack_recovery", _CHECK, "later"), 1)
+    gate.admit()  # recovery runs first; the check waits behind it
+    if state in ("in_flight", "done", "closed"):
+        gate.complete("actor_pack_recovery")
+        gate.admit()
+    if state == "done":
+        gate.complete(_CHECK)
+    if state == "closed":
+        gate.close()  # shutdown while the check runs: nothing to wait for
+    return gate
+
+
+async def _enter(runtime, entered):
+    async with runtime._first_send_source_scope_async():
+        entered.append(True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["pending", "in_flight"])
+async def test_a_console_send_waits_for_the_check_then_goes_on(state) -> None:
+    import asyncio
+
+    gate = _boot_gate(state)
+    runtime = _scope_runtime(SimpleNamespace(_boot_worker_gate=gate))
+    entered: list[bool] = []
+    task = asyncio.create_task(_enter(runtime, entered))
+    await asyncio.sleep(0.3)
+    assert not entered, "a send was planned while the check could still write config"
+    if state == "pending":
+        gate.complete("actor_pack_recovery")
+        gate.admit()
+        await asyncio.sleep(0.15)
+        assert not entered, "a send was planned while the check was running"
+    # Any outcome ends the check's worker: a written key, LIGHT, or a failure.
+    gate.complete(_CHECK)
+    await asyncio.wait_for(task, 5)
+    assert entered == [True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["no_gate", "done", "closed"])
+async def test_a_console_send_with_no_pending_check_is_not_delayed(state) -> None:
+    import asyncio
+
+    app = SimpleNamespace(_boot_worker_gate=None if state == "no_gate" else _boot_gate(state))
+    entered: list[bool] = []
+    task = asyncio.create_task(_enter(_scope_runtime(app), entered))
+    await asyncio.sleep(0)  # one step: the scope enters without suspending
+    assert task.done() and entered == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_check_that_does_not_land_in_time_refuses_the_send_by_name(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook.Agents import full_agent_tools_upgrade as upgrade
+
+    monkeypatch.setattr(upgrade, "SEND_HOLD_SECONDS", 0.2, raising=False)
+    runtime = _scope_runtime(SimpleNamespace(_boot_worker_gate=_boot_gate("in_flight")))
+    entered: list[bool] = []
+    with pytest.raises(RuntimeError) as refused:
+        await _enter(runtime, entered)
+    assert str(refused.value) == (
+        "Agent tools are still being set up. Your draft was kept; send again in a moment."
+    )
+    assert not entered and runtime._first_send_sources == 0
