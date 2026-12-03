@@ -294,6 +294,66 @@ def test_the_template_parse_lists_the_openrouter_default_and_catalog(smoke) -> N
     assert set(DEFAULT_CONFIG_FROM_TOML["providers"]["OpenRouter"]) <= set(ids)
 
 
+def test_the_template_parse_lists_the_openrouter_image_generation_default(smoke) -> None:
+    """Review round r2 (N1): ``[image_generation.openrouter] default_model``
+    is a shipped OpenRouter id too -- every image generation that names no
+    model sends it -- and it has gone stale before (task-620:
+    ``openai/gpt-image-1`` 404'd). The smoke checks it against the same list."""
+    from tldw_chatbook.config import DEFAULT_CONFIG_FROM_TOML
+
+    ids = smoke.shipped_ids(smoke.shipped_template(), "openrouter")
+
+    image_default = DEFAULT_CONFIG_FROM_TOML["image_generation"]["openrouter"][
+        "default_model"
+    ]
+    assert image_default in ids
+
+
+@pytest.mark.parametrize(
+    ("image_default", "status", "line"),
+    [
+        (
+            "google/gemini-2.5-flash-image",
+            0,
+            "  ok          google/gemini-2.5-flash-image",
+        ),
+        (
+            "openai/gpt-image-1",
+            1,
+            "MISSING shipped ids: openrouter/openai/gpt-image-1",
+        ),
+    ],
+    ids=("listed", "retired"),
+)
+def test_the_openrouter_image_generation_default_is_checked_against_the_list(
+    smoke, monkeypatch, capsys, image_default, status, line
+) -> None:
+    """Review round r2 (N1): a retired image default fails the run and is
+    named, exactly like a retired catalog id."""
+    template = {
+        **_OPENROUTER_TEMPLATE,
+        "image_generation": {"openrouter": {"default_model": image_default}},
+    }
+    monkeypatch.setattr(smoke, "shipped_template", lambda: template)
+    _serve_listing(
+        monkeypatch,
+        smoke,
+        [
+            _Listing(
+                [
+                    "meta-llama/llama-3.1-8b-instruct",
+                    "openai/gpt-4.1",
+                    "mistralai/mistral-nemo",
+                    "google/gemini-2.5-flash-image",
+                ]
+            )
+        ],
+    )
+
+    assert smoke.main(["--providers", "openrouter"]) == status
+    assert line in capsys.readouterr().out
+
+
 def test_openrouter_ids_all_listed_pass(smoke, monkeypatch, capsys) -> None:
     monkeypatch.setattr(smoke, "shipped_template", lambda: _OPENROUTER_TEMPLATE)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)

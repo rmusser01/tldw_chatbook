@@ -21,8 +21,9 @@ A provider without a key is skipped and says so. Keys are never printed.
 
 * OpenRouter: no key. TASK-34100.2.2 AC#2: OpenRouter's public model list
   (``GET https://openrouter.ai/api/v1/models``) needs none, so this script
-  makes one keyless GET of it and checks ``[api_settings.openrouter] model``
-  and every ``[providers] OpenRouter`` id against it by exact match,
+  makes one keyless GET of it and checks ``[api_settings.openrouter] model``,
+  every ``[providers] OpenRouter`` id and the image-generation default
+  ``[image_generation.openrouter] default_model`` against it by exact match,
   including case. It never sends a key or an ``Authorization`` header, even
   when ``OPENROUTER_API_KEY`` is set. An id the list lacks is ``missing`` and
   fails the run; one listed only in other casing is ``missing`` too, and the
@@ -100,6 +101,13 @@ _PROVIDERS = {
 _LISTED_PROVIDERS = {
     "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1/models"),
 }
+#: Further shipped ids a public-list provider is held to, as template key
+#: paths. Review round r2 (N1): every OpenRouter image generation that names
+#: no model sends ``[image_generation.openrouter] default_model``, and that
+#: field went stale once already (task-620: ``openai/gpt-image-1`` 404'd).
+_LISTED_EXTRA_IDS = {
+    "openrouter": (("image_generation", "openrouter", "default_model"),),
+}
 _ALL_PROVIDERS = (*_PROVIDERS, *_LISTED_PROVIDERS)
 
 
@@ -122,11 +130,18 @@ def shipped_template() -> dict:
 
 
 def shipped_ids(template: dict, section: str) -> list[str]:
-    """The provider's default model first, then its curated catalog ids."""
+    """The provider's default model first, then its curated catalog ids, then
+    any further shipped id the template names for it (``_LISTED_EXTRA_IDS``)."""
     list_key = (_PROVIDERS.get(section) or _LISTED_PROVIDERS[section])[0]
     default = template.get("api_settings", {}).get(section, {}).get("model")
     ids = [default] if isinstance(default, str) and default else []
     ids += [str(model) for model in template.get("providers", {}).get(list_key, [])]
+    for path in _LISTED_EXTRA_IDS.get(section, ()):
+        value: object = template
+        for key in path:
+            value = value.get(key) if isinstance(value, dict) else None
+        if isinstance(value, str):
+            ids.append(value)
     return list(dict.fromkeys(model for model in ids if model.strip()))
 
 
