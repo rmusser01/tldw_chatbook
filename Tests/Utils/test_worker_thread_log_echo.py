@@ -400,7 +400,10 @@ from loguru import logger as loguru_logger
 from textual.css.query import QueryError
 
 from tldw_chatbook.config import get_cli_log_file_path
-from tldw_chatbook.Logging_Config import configure_application_logging
+from tldw_chatbook.Logging_Config import (
+    configure_application_logging,
+    mark_console_as_server,
+)
 from tldw_chatbook.Utils.app_shutdown import (
     register_running_app,
     unregister_running_app,
@@ -418,6 +421,8 @@ class EarlyApp:
 
 
 configure_application_logging(EarlyApp())
+# What both --serve branches in app_entry.py do before run_web_server.
+mark_console_as_server()
 server_lib = logging.getLogger("textual-serve")
 
 
@@ -443,17 +448,18 @@ async def in_loop(name):
     await done
 
 
-def on_worker_thread(message):
-    thread = threading.Thread(target=lambda: server_lib.error(message))
+def on_worker_thread(message, level=logging.ERROR):
+    thread = threading.Thread(target=lambda: server_lib.log(level, message))
     thread.start()
     thread.join()
 
 
 async def server_loop():
     await in_loop("server-loop")
-    # A worker thread of a process no TUI is drawing on: log only while the
-    # file sink is installed, the terminal when it is not.
+    # A server's worker thread: an ERROR prints for the operator; a WARNING
+    # goes to the log while the file sink writes it, the terminal otherwise.
     on_worker_thread("serve-probe server-worker-thread error")
+    on_worker_thread("serve-probe server-worker-thread warning", logging.WARNING)
 
 
 class StandInApp:
@@ -483,7 +489,9 @@ async def abandoned_registration():
 asyncio.run(server_loop())
 asyncio.run(app_owned_loop())
 asyncio.run(abandoned_registration())
-on_worker_thread("serve-probe after-closed-app-loop worker-thread error")
+on_worker_thread(
+    "serve-probe after-closed-app-loop worker-thread warning", logging.WARNING
+)
 
 for handler in logging.getLogger().handlers:
     handler.flush()
@@ -780,16 +788,17 @@ def test_app_owned_loop_record_stays_off_the_terminal(serve_probe, record) -> No
 @pytest.mark.parametrize(
     "record",
     (
-        "serve-probe server-worker-thread error",
+        "serve-probe server-worker-thread warning",
         "serve-probe app-owned-worker-thread error",
-        "serve-probe after-closed-app-loop worker-thread error",
+        "serve-probe after-closed-app-loop worker-thread warning",
     ),
 )
 def test_worker_thread_record_goes_to_the_log_only_with_a_file_sink(
     serve_probe, record
 ) -> None:
-    """With the private file sink installed, a worker-thread record goes to
-    the log only, TUI or not (TASK-34100.13's direction for pre-TUI notices)."""
+    """With the private file sink installed, a worker-thread record below
+    ERROR goes to the log only outside a TUI (TASK-34100.13's direction for
+    pre-TUI notices), and any worker-thread record does while a TUI draws."""
     assert record not in serve_probe.stderr
     assert serve_probe.log_text is not None
     assert record in serve_probe.log_text
@@ -798,8 +807,8 @@ def test_worker_thread_record_goes_to_the_log_only_with_a_file_sink(
 @pytest.mark.parametrize(
     "record",
     (
-        "serve-probe server-worker-thread error",
-        "serve-probe after-closed-app-loop worker-thread error",
+        "serve-probe server-worker-thread warning",
+        "serve-probe after-closed-app-loop worker-thread warning",
     ),
 )
 def test_worker_thread_record_prints_without_a_file_sink_or_a_tui(
@@ -819,7 +828,8 @@ def test_worker_thread_record_never_prints_over_a_tui_even_without_a_file_sink(
 ) -> None:
     """While an app owns the running loop, a worker-thread record stays off
     the terminal even with no file sink (AC #1): printing it is exactly the
-    stray text over the tab bar this task removed."""
+    stray text over the tab bar this task removed. The server flag the probe
+    sets does not override that either."""
     record = "serve-probe app-owned-worker-thread error"
     assert record not in serve_probe_without_file_sink.stderr
 
@@ -986,3 +996,97 @@ def test_verbose_startup_echoes_pre_tui_worker_records(
     assert probe.stderr.count(record) == 1, probe.stderr[-2000:]
     assert probe.log_text is not None
     assert record in probe.log_text
+
+
+@pytest.mark.parametrize("sink", ("with", "without"))
+def test_serve_worker_thread_error_prints_once(
+    serve_probe, serve_probe_without_file_sink, sink
+) -> None:
+    """Code review item 4: a server's operator watches its terminal, so in
+    the ``--serve`` shape a worker-thread ERROR prints once whatever thread
+    raised it, and still reaches the log when the sink is installed."""
+    probe = serve_probe if sink == "with" else serve_probe_without_file_sink
+    record = "serve-probe server-worker-thread error"
+    assert probe.stderr.count(record) == 1, probe.stderr[-2000:]
+    if sink == "with":
+        assert probe.log_text is not None
+        assert record in probe.log_text
+
+
+_SERVE_ENTRY_COMMAND = r"""
+import json
+import logging
+import sys
+import threading
+
+ENTRY = sys.argv[1]
+sys.argv = ["tldw-cli", "--serve", "--host", "127.0.0.1", "--port", "8941"]
+from tldw_chatbook.Utils.startup_logging import quiet_startup_stderr
+
+quiet_startup_stderr()
+from loguru import logger as loguru_logger
+
+from tldw_chatbook import app_entry
+from tldw_chatbook.Web_Server import serve
+
+# Never rebuild the tracked CSS bundle from a test child.
+app_entry._generated_css_is_stale = lambda _root: (False, "test")
+
+
+def fake_run_web_server(**_kwargs):
+    # Only the server itself is stood in: a worker thread of the served
+    # process logs, as an executor job in the aiohttp loop would.
+    def work():
+        logging.getLogger("aiohttp.server").error("serve-entry worker stdlib error")
+        loguru_logger.error("serve-entry worker loguru error")
+        logging.getLogger("aiohttp.server").warning("serve-entry worker warning")
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join()
+
+
+serve.check_web_server_available = lambda: True
+serve.run_web_server = fake_run_web_server
+if ENTRY == "tldw-cli":
+    from tldw_chatbook import cli
+
+    cli.main_cli_runner()
+else:  # python -m tldw_chatbook.app --serve
+    try:
+        app_entry._run_module_main()
+    except SystemExit as exit_:
+        assert exit_.code in (0, None), exit_.code
+
+from tldw_chatbook.config import get_cli_log_file_path
+
+for handler in logging.getLogger().handlers:
+    handler.flush()
+sys.stdout.write(
+    "\n"
+    + json.dumps(
+        {
+            "log_file": str(get_cli_log_file_path()),
+            "handlers": [type(h).__name__ for h in logging.getLogger().handlers],
+        }
+    )
+)
+"""
+
+
+@pytest.mark.parametrize("entry", ("tldw-cli", "python -m tldw_chatbook.app"))
+def test_serve_entry_prints_worker_thread_errors(tmp_path, entry) -> None:
+    """Code review item 4, through the real entry: both ``--serve`` branches
+    in app_entry.py mark the console as a server's before the server starts
+    (only ``run_web_server`` is stood in). A worker-thread ERROR, stdlib or
+    loguru, prints once; a worker-thread WARNING stays in the log only.
+    RED on ae886a8959."""
+    stderr, report = _run_child(
+        _SERVE_ENTRY_COMMAND.replace("sys.argv[1]", repr(entry)), tmp_path
+    )
+    log_text = Path(report["log_file"]).read_text(encoding="utf-8")
+    for record in ("serve-entry worker stdlib error", "serve-entry worker loguru error"):
+        assert stderr.count(record) == 1, stderr[-3000:]
+        assert record in log_text
+    assert "serve-entry worker warning" not in stderr
+    assert "serve-entry worker warning" in log_text

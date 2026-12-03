@@ -33,7 +33,10 @@ from tldw_chatbook.config import (
     load_settings,
 )
 from tldw_chatbook.css import build_css, widget_css
-from tldw_chatbook.Logging_Config import configure_application_logging
+from tldw_chatbook.Logging_Config import (
+    configure_application_logging,
+    mark_console_as_server,
+)
 from tldw_chatbook.Metrics.metrics import init_metrics_server
 from tldw_chatbook.Metrics.Otel_Metrics import init_metrics as init_otel_metrics
 from tldw_chatbook.Utils.app_shutdown import (
@@ -505,6 +508,7 @@ def _run_module_main() -> None:
             raise SystemExit(1)
 
         loguru_logger.info("Starting tldw_chatbook in web server mode")
+        mark_console_as_server()  # TASK-34100.44: worker ERRORs reach the operator
         run_web_server(
             host=_main_args.host,
             port=_main_args.port,
@@ -738,6 +742,7 @@ def main_cli_runner() -> object:
             return 1
 
         loguru_logger.info("Starting tldw_chatbook in web server mode")
+        mark_console_as_server()  # TASK-34100.44: worker ERRORs reach the operator
         run_web_server(
             host=args.host, port=args.port, title=args.web_title, debug=args.debug
         )
