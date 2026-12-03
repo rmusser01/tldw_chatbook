@@ -82,28 +82,44 @@ def _open_capture_sink():
         return open(os.devnull, "w")
 
 
-def _log_captured_output(sink) -> None:
-    """Send what a protected call printed to the log, bounded (TASK-34000.33).
+def _read_captured_output(sink) -> tuple[bytes, int] | None:
+    """Read back what a protected call printed, before the sink is closed.
 
     Args:
-        sink: The stream ``_open_capture_sink`` returned. A ``devnull`` sink
-            (write-only) and an empty one log nothing.
+        sink: The stream ``_open_capture_sink`` returned.
+
+    Returns:
+        ``(head, size)``: at most ``CAPTURED_OUTPUT_LOG_CAP_BYTES`` bytes from
+        the start, and the total size written. ``None`` for a ``devnull``
+        sink (write-only), an empty one, or one that cannot be read.
     """
     try:
         if sink.closed or not sink.readable():
-            return
+            return None
         sink.flush()
         size = os.fstat(sink.fileno()).st_size
         if not size:
-            return
+            return None
         sink.buffer.seek(0)
-        data = sink.buffer.read(CAPTURED_OUTPUT_LOG_CAP_BYTES)
+        return sink.buffer.read(CAPTURED_OUTPUT_LOG_CAP_BYTES), size
     except (OSError, ValueError):
-        return
+        return None
+
+
+def _log_captured_output(data: bytes, size: int) -> None:
+    """Send what a protected call printed to the log, bounded (TASK-34000.33).
+
+    Args:
+        data: The head ``_read_captured_output`` returned.
+        size: The total number of bytes written; the rest is reported as
+            dropped. Whitespace-only output with nothing dropped logs nothing.
+    """
     from tldw_chatbook.Utils.log_sanitizer import redact_user_paths
 
     text = redact_user_paths(data.decode("utf-8", errors="replace")).rstrip()
     dropped = size - len(data)
+    if not text and dropped <= 0:
+        return
     if dropped > 0:
         text += f"\n[truncated {dropped} bytes]"
     logger.info(
@@ -160,9 +176,12 @@ def protect_file_descriptors(*, timeout: float = -1):
     review's "You are sending unauthenticated requests to the HF Hub"
     across the tab bar). Both names are bound to ONE private, fd-backed
     temporary file instead (``_open_capture_sink``): subprocess plumbing
-    still gets a real descriptor, and on exit the text is sent to the log,
-    capped at ``CAPTURED_OUTPUT_LOG_CAP_BYTES`` (``_log_captured_output``),
-    before the sink -- which this process owns -- is closed.
+    still gets a real descriptor. On exit the text is read back
+    (``_read_captured_output``) before the sink -- which this process owns
+    -- is closed, and sent to the log, capped at
+    ``CAPTURED_OUTPUT_LOG_CAP_BYTES`` (``_log_captured_output``), only after
+    every restore below has run: a logging failure is swallowed, so it can
+    never skip a restore or mask the protected call's own exception.
 
     task-640 item 4: the entire body below runs under a module-level lock
     (see ``_fd_protection_lock`` above) so two threads can never interleave
@@ -185,10 +204,10 @@ def protect_file_descriptors(*, timeout: float = -1):
         # Save original subprocess.Popen to restore later
         original_popen = subprocess.Popen
 
-        # Tracks ONLY the wrapper object(s) this function itself creates below
-        # -- never read back from sys.stdout/sys.stderr at cleanup time (see
-        # docstring). A single shared devnull (the fallback path) is assigned
-        # to both; closing it twice is harmless.
+        # Tracks ONLY the stream this function itself creates below -- never
+        # read back from sys.stdout/sys.stderr at cleanup time (see
+        # docstring). Both names hold the ONE private capture sink this
+        # function owns (TASK-34000.33); it is closed exactly once.
         created_out = None
         created_err = None
 
@@ -206,8 +225,9 @@ def protect_file_descriptors(*, timeout: float = -1):
                 # stdout/stderr are wrapped/captured or invalid (Textual's
                 # capture reports fileno() -1). TASK-34000.33 (L-33a): bind
                 # them to a PRIVATE fd-backed sink, never the terminal's fd
-                # 1/2 -- see the docstring. The finally below logs what was
-                # written, then closes the sink this function owns.
+                # 1/2 -- see the docstring. The finally below reads back what
+                # was written, closes the sink this function owns, and logs
+                # the text last.
                 sink = _open_capture_sink()
                 created_out = sink
                 created_err = sink
@@ -235,16 +255,18 @@ def protect_file_descriptors(*, timeout: float = -1):
             sys.stderr = original_stderr
             sys.stdin = original_stdin
 
-            # TASK-34000.33: what the protected call printed reaches the log
-            # only -- read back here, before the sink is closed below.
+            # TASK-34000.33: read what the protected call printed back here,
+            # before the sink is closed below; it is logged only at the very
+            # end, after every restore.
+            captured = None
             if created_out is not None:
-                _log_captured_output(created_out)
+                captured = _read_captured_output(created_out)
 
-            # Close ONLY the wrapper(s) this function created -- NEVER whatever
+            # Close ONLY the stream this function created -- NEVER whatever
             # currently sits in sys.stdout/sys.stderr (task-641 round-3 review;
-            # see docstring). closefd=False already makes the fdopen(1/2) case
-            # harmless either way, but this also correctly closes the devnull
-            # fallback, which this process does fully own.
+            # see docstring). That is the one private capture sink
+            # (TASK-34000.33), which this function owns; no fd 1/2 wrapper
+            # exists any more.
             if created_out is not None:
                 try:
                     created_out.close()
@@ -262,5 +284,13 @@ def protect_file_descriptors(*, timeout: float = -1):
 
             # Restore subprocess.Popen
             subprocess.Popen = original_popen
+
+            # TASK-34000.33: log last, and never let a logging failure
+            # replace the protected call's own exception.
+            if captured is not None:
+                try:
+                    _log_captured_output(*captured)
+                except Exception:
+                    pass
     finally:
         _fd_protection_lock.release()
