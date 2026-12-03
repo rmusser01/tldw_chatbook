@@ -41,7 +41,7 @@ class NoteItem(Container):
                     self.title or "Untitled Note", classes="note-title", markup=False
                 )
                 yield Static(self.content_preview, classes="note-preview", markup=False)
-                yield Static(f"Created: {self.created_at}", classes="note-date")
+                yield Static(f"Created: {self.created_at}", classes="note-date", markup=False)
 
 
 class NoteSelectionDialog(ModalScreen[Optional[List[int | str]]]):
