@@ -123,7 +123,11 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.44 +12
     # (596 -> 608) -- running_app_loop() lets the root console handler tell
     # the TUI's loop from a loop no app owns (`tldw-cli --serve`).
-    "tldw_chatbook/Utils/app_shutdown.py": 608,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.44 code review
+    # item 1 +16 (608 -> 624) -- registered_app_is_running(): Textual runs
+    # on_unmount after leaving application mode, so registration alone is
+    # not "a TUI is drawing".
+    "tldw_chatbook/Utils/app_shutdown.py": 624,
     "tldw_chatbook/app_shutdown.py": 225,
     # 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 2873 -> 2899.
     # PR3301, 2026-10-31: user size waiver; exact integrated measurement.
