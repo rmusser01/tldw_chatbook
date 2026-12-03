@@ -84,6 +84,32 @@ def _validate_builtin_safety(items, candidates, owners, plan):
                 raise ValueError(issues[0])
 
 
+def _rollback_original_selection(items, safety_scope, previous, kept_directories):
+    """The target items a Replace's safety copy covers, in inventory order.
+
+    One rule for the safety copy (``_checked_originals``, from publication's
+    evidence) and Review's credential pass (``credential_review``, from the
+    reviewed plan), so the two hand the credential pass the same items
+    (TASK-34100.16.1.3 review r1): everything at or beneath an original
+    publication replaces or retires (``previous``), the user's extra
+    safety-copy selections, and each existing folder a restore keeps in place
+    (publication's directory metadata). A kept folder is what gives the files
+    beneath it the folder-relative metadata the credential pass reads.
+    """
+    previous = tuple(previous)
+    kept = frozenset(kept_directories)
+    return [
+        item
+        for item in items
+        if item.path is not None
+        and (
+            any(item.path == path or path in item.path.parents for path in previous)
+            or item.logical_id in safety_scope
+            or item.path in kept
+        )
+    ]
+
+
 def _rollback_original_items(entries):
     """Bind each affected original to the metadata its rollback copy records.
 
@@ -239,20 +265,12 @@ def _checked_originals(plan, journal, session):
             )
         )
         entries = []
-        for item in plan.target.items:
-            if item.path is None or not (
-                any(
-                    item.path == Path(row.target)
-                    or Path(row.target) in item.path.parents
-                    for row in previous
-                )
-                or item.logical_id in plan.safety_scope
-                or any(
-                    item.path == Path(row.previous.path)
-                    for row in prepared.directory_metadata
-                )
-            ):
-                continue
+        for item in _rollback_original_selection(
+            plan.target.items,
+            plan.safety_scope,
+            (Path(row.target) for row in previous),
+            (Path(row.previous.path) for row in prepared.directory_metadata),
+        ):
             if not any(
                 _contains_owned_path(
                     Path(root),
