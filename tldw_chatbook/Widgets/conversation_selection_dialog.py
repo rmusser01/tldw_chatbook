@@ -5,7 +5,7 @@ from textual.containers import Container, Horizontal, Vertical, ScrollableContai
 from textual.widgets import Button, Label, Static, Input, RadioButton, RadioSet
 from textual.screen import ModalScreen
 from typing import Optional, Dict, Any, List
-from loguru import logger
+from .audiobook_source_pager import AudioSourcePager, SourceLoader
 
 
 class ConversationItem(Container):
@@ -13,12 +13,14 @@ class ConversationItem(Container):
 
     def __init__(
         self,
-        conversation_id: int,
+        conversation_id: int | str,
         title: str,
         model_name: str,
         message_count: int,
         created_at: str,
         updated_at: str,
+        *,
+        selected: bool = False,
     ) -> None:
         super().__init__()
         self.conversation_id = conversation_id
@@ -27,12 +29,14 @@ class ConversationItem(Container):
         self.message_count = message_count
         self.created_at = created_at
         self.updated_at = updated_at
+        self.selected = selected
 
     def compose(self) -> ComposeResult:
         """Build the conversation item UI"""
         with Horizontal(classes="conversation-item"):
             yield RadioButton(
                 label="",
+                value=self.selected,
                 id=f"conv-radio-{self.conversation_id}",
                 name="conversation-selection",
             )
@@ -145,11 +149,20 @@ class ConversationSelectionDialog(ModalScreen[Optional[Dict[str, Any]]]):
     }
     """
 
-    def __init__(self, conversations: List[Dict[str, Any]], **kwargs) -> None:
+    def __init__(
+        self,
+        conversations: List[Dict[str, Any]],
+        *,
+        load_page: SourceLoader | None = None,
+        has_more: bool = False,
+        **kwargs,
+    ) -> None:
         super().__init__(**kwargs)
         self.conversations = conversations
         self.conversation_items: List[ConversationItem] = []
-        self.selected_conversation_id: Optional[int] = None
+        self.selected_conversation_id: int | str | None = None
+        self.load_page = load_page
+        self.has_more = has_more
 
     def compose(self) -> ComposeResult:
         """Build the dialog UI"""
@@ -173,6 +186,11 @@ class ConversationSelectionDialog(ModalScreen[Optional[Dict[str, Any]]]):
             # Mutual exclusivity is enforced in on_radio_button_changed below.
             with ScrollableContainer(id="conversations-list-container"):
                 yield Vertical(id="conversations-list")
+
+            if self.load_page:
+                yield AudioSourcePager(
+                    self.load_page, self.load_conversations, self.has_more
+                )
 
             # Options section
             with Vertical(classes="options-section"):
@@ -213,14 +231,14 @@ class ConversationSelectionDialog(ModalScreen[Optional[Dict[str, Any]]]):
                 )
                 yield Button("Cancel", id="cancel-btn", variant="default")
 
-    def on_mount(self) -> None:
-        """Initialize with conversations data"""
-        self.load_conversations(self.conversations)
+    async def on_mount(self) -> None:
+        await self.load_conversations(self.conversations)
 
-    def load_conversations(self, conversations: List[Dict[str, Any]]) -> None:
+    async def load_conversations(self, conversations: List[Dict[str, Any]]) -> None:
         """Load conversations into the list"""
         conversations_list = self.query_one("#conversations-list", Vertical)
-        conversations_list.remove_children()
+        await conversations_list.remove_children()
+        self.conversations = conversations
         self.conversation_items.clear()
 
         for conv in conversations:
@@ -232,16 +250,21 @@ class ConversationSelectionDialog(ModalScreen[Optional[Dict[str, Any]]]):
                 message_count=conv.get("message_count", 0),
                 created_at=conv.get("created_at", "Unknown"),
                 updated_at=conv.get("updated_at", "Unknown"),
+                selected=conv["conversation_id"] == self.selected_conversation_id,
             )
 
             self.conversation_items.append(item)
-            conversations_list.mount(item)
+        if self.conversation_items:
+            await conversations_list.mount(*self.conversation_items)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """Handle search input changes"""
         if event.input.id == "conversation-search-input":
             search_term = event.value.lower()
-            self.filter_conversations(search_term)
+            if self.load_page:
+                self.query_one(AudioSourcePager).search(search_term)
+            else:
+                self.filter_conversations(search_term)
 
     def filter_conversations(self, search_term: str) -> None:
         """Filter conversations based on search term"""
@@ -257,21 +280,27 @@ class ConversationSelectionDialog(ModalScreen[Optional[Dict[str, Any]]]):
         """Handle conversation radio selection, enforcing mutual exclusivity."""
         if event.radio_button.name != "conversation-selection":
             return
-        radio_id = event.radio_button.id or ""
-        try:
-            conversation_id = int(radio_id.removeprefix("conv-radio-"))
-        except ValueError:
-            logger.error(f"Invalid conversation ID from radio button: {radio_id}")
+        item = next(
+            (
+                node
+                for node in event.radio_button.ancestors
+                if isinstance(node, ConversationItem)
+            ),
+            None,
+        )
+        if item is None:
             return
+        conversation_id = item.conversation_id
         if event.value:
             # One-of-N is this dialog's job (see compose): turn the previous
             # selection off without re-entering this handler.
             previous_id = self.selected_conversation_id
             if previous_id is not None and previous_id != conversation_id:
                 with self.prevent(RadioButton.Changed):
-                    self.query_one(
-                        f"#conv-radio-{previous_id}", RadioButton
-                    ).value = False
+                    for radio in self.query(f"#conv-radio-{previous_id}").results(
+                        RadioButton
+                    ):
+                        radio.value = False
             self.selected_conversation_id = conversation_id
             self.query_one("#generate-btn", Button).disabled = False
         elif conversation_id == self.selected_conversation_id:
@@ -288,7 +317,7 @@ class ConversationSelectionDialog(ModalScreen[Optional[Dict[str, Any]]]):
 
     def generate_audio(self) -> None:
         """Generate audio for selected conversation"""
-        if not self.selected_conversation_id:
+        if self.selected_conversation_id is None:
             self.app.notify("No conversation selected", severity="warning")
             return
 
