@@ -4535,3 +4535,10 @@ Tests/UI/test_library_notes_sync_receipts_honest.py
 # setup activation drops "it starts after this root is activated" and opens
 # Resolution history.
 Tests/UI/test_library_notes_sync_comparison_copy.py
+# TASK-34000.30 N-27 (2026-12-03): "View N imported notes" opens the import's
+# destination folder (and every ancestor) with the receipt's first imported
+# note focused and in view at 160x45, 120x36 and 60x24, after a real Import
+# once of a ten-file folder too; a first note that no longer exists keeps the
+# first-row landing (TASK-41504), and a user who moves before the reveal
+# finishes keeps their focus.
+Tests/UI/test_library_notes_view_imported_reveals_destination.py

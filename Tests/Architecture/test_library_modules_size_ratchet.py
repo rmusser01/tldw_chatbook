@@ -973,7 +973,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-34000.30 N-19 fix round 1 (same owner decision): the
     # list re-reads Receipts after ‹ Sync folders from a review:
     # 9368 -> 9372 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9372,
+    # 2026-12-03, TASK-34000.30 N-27 (owner decision: expand limits, don't
+    # contort code): "View N imported notes" reveals the receipt's first
+    # imported note (``_reveal_imported_note``): 9372 -> 9440 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9440,
     # See the dev-side-controller note above the character-repair row. Dev
     # landed this file at 195 lines; the +3 is this merge's own port -- the
     # `apply_navigation_context` gate read the flat `_library_prompts_

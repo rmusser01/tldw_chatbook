@@ -7124,14 +7124,82 @@ class LibraryNotesController:
         (``_refresh_after_settlement``), so the rows are fresh by the time
         this runs.
 
-        ponytail: it lands on the Notes list, not scrolled to the
-        destination folder -- revealing one folder needs a tree-reveal seam
-        the list does not have yet. Filed as the ceiling on task-32622.
         Focus lands where Import once's Escape does (TASK-41504, TASK-41128).
+
+        TASK-34000.30 (N-27): when the receipt names the notes it wrote, the
+        first one (import order) is then revealed -- its folder path opened,
+        its folder's notes loaded -- and focused in view, unless the user
+        has moved on first. With no ids, or a note that cannot be found,
+        that landing stands.
         """
         event.stop()
         self._library_notes_view = "list"
-        _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
+        snapshot = self._library_note_import_controller.snapshot
+        receipt = snapshot.receipt or snapshot.latest_receipt
+        note_id = receipt.first_note_id if receipt is not None else ""
+        if not note_id:
+            _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
+            return
+
+        def arrive() -> None:
+            # After the list has recomposed: the landing arms first, so it
+            # owns focus through the reveal's own repaints.
+            self._land_on_library_notes_page()
+            self.run_worker(
+                self._reveal_imported_note(note_id),
+                exclusive=True,
+                group="library_notes_locator",
+            )
+
+        _sync_library_canvas(self, "notes", then=arrive)
+
+    async def _reveal_imported_note(self, note_id: str) -> None:
+        """Reveal one imported note and move the arrival's focus onto it.
+
+        TASK-34000.30 (N-27). The locator only reveals and selects
+        (``focus=False``). One that takes focus is superseded by any focus
+        event, and the reveal's own repaints make several -- Textual's reset
+        onto a pane grip, the filter's re-focus -- so it gave up mid-walk
+        (measured: a destination two folders deep stayed shut, focus left
+        in the filter). Focus moves to the note only while the arrival's
+        landing is still armed: the user's first key or click disarms it,
+        and so does its settle window closing, so a slow reveal or a user
+        who moved on keeps the focus they have. A note the locator cannot
+        find leaves that landing in place (TASK-41504).
+
+        Args:
+            note_id: The receipt's first imported note.
+        """
+        located = await self._locate_library_notes_tree_target(
+            note_id=note_id, focus=False
+        )
+        if not (
+            located
+            and self.is_mounted
+            and getattr(self._screen, "_library_pending_list_entry_focus", False)
+        ):
+            return
+        generation = self._notes_state.navigation_generation
+        identity = LibraryNotesFocusIdentity(
+            stage="notes",
+            region="navigator",
+            note_id=note_id,
+            semantic_role=(
+                f"note-placement:{self._notes_state.tree_selected_placement_id}"
+            ),
+        )
+        # The landing would otherwise re-take the first row on every repaint
+        # left in its window.
+        self._screen._disarm_library_list_entry_focus()
+        _sync_library_canvas(
+            self,
+            "notes",
+            then=partial(self._restore_library_notes_focus_identity, identity),
+            notes_focus_identity=identity,
+            deferred_guard=lambda: (
+                generation == self._notes_state.navigation_generation
+            ),
+        )
     @on(LibraryNoteImportCanvas.RetryRequested)
     def handle_library_note_import_retry(
         self, event: LibraryNoteImportCanvas.RetryRequested

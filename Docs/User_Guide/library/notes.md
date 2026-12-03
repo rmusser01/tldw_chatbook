@@ -1251,9 +1251,11 @@ reason. The links figure counts every `[[link]]` that found a note the same
 batch created, across all of them, which is why it can be larger than the
 number of notes that carry one. When the batch imported notes containing
 Obsidian embeds, the receipt says so too ("3 embedded files left as text").
-The receipt's own action then takes you to the Notes list holding what it
-created, with the count on its label, and leaves focus where leaving Import
-once does: on the first note row. A file the app skipped for you — an unchanged repeat, an empty or
+The receipt's own action, **View N imported notes**, takes you to the Notes
+list with the import's destination folder opened and its first imported
+note focused and in view. If that note can no longer be found, focus lands
+where leaving Import once does: on the first note row. A key or click of
+yours before the note opens keeps focus where you put it. A file the app skipped for you — an unchanged repeat, an empty or
 unsupported source — keeps its own reason there; only a row you set to Skip
 yourself reads "Skipped by you." A partial receipt states what finished. Retryable failures show
 **Retry N failures**; a cancelled batch with unfinished items shows **Retry
