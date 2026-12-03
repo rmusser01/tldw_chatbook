@@ -132,21 +132,38 @@ async def test_without_a_snapshot_the_shipped_seed_offers_only_listed_models() -
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "saved",
+    ("saved", "sources"),
     [
-        pytest.param(list(OLD_SEED), id="old-seed"),
+        # Only kimi-k3 is both saved and listed: it merges as
+        # persisted_discovered, the other five as runtime_discovered.
+        pytest.param(
+            list(OLD_SEED),
+            {"kimi-k3": "persisted_discovered"},
+            id="old-seed",
+        ),
         # The listed ids persisted to settings too (write_to_config), so every
         # one of them merges as persisted_discovered.
-        pytest.param([*OLD_SEED, "kimi-k2.6", "kimi-k2.7-code", "kimi-k2.7-code-highspeed",
-                      "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"], id="old-seed-plus-persisted"),
+        pytest.param(
+            [*OLD_SEED, "kimi-k2.6", "kimi-k2.7-code", "kimi-k2.7-code-highspeed",
+             "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"],
+            dict.fromkeys(
+                ("kimi-k3", "kimi-k2.6", "kimi-k2.7-code", "kimi-k2.7-code-highspeed",
+                 "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"),
+                "persisted_discovered",
+            ),
+            id="old-seed-plus-persisted",
+        ),
     ],
 )
 async def test_with_a_snapshot_an_old_saved_seed_offers_exactly_the_listed_models(
-    saved: list[str],
+    saved: list[str], sources: dict[str, str]
 ) -> None:
     """(b) A profile that still saves the OLD seed: once a snapshot exists,
     the saved-only ids (``kimi-latest``, ``kimi-thinking-preview``, the
-    ``moonshot-v1-*`` ids) are not offered; the listed models are."""
+    ``moonshot-v1-*`` ids) are not offered; the listed models are. A listed
+    id that is also saved merges as ``persisted_discovered``; any other
+    listed id as ``runtime_discovered`` (review round r1, F2/tev-3: the
+    exact source per id, not just a subset of the two)."""
     scope = _MoonshotCatalogScope(saved, snapshot=True)
 
     options = await resolve_provider_model_options(
@@ -156,9 +173,8 @@ async def test_with_a_snapshot_an_old_saved_seed_offers_exactly_the_listed_model
     offered = [option.model_id for option in options]
     assert sorted(offered) == sorted(_recorded_ids())
     assert "kimi-latest" not in offered and "kimi-thinking-preview" not in offered
-    assert {option.source for option in options} <= {
-        "persisted_discovered",
-        "runtime_discovered",
+    assert {option.model_id: option.source for option in options} == {
+        model: sources.get(model, "runtime_discovered") for model in _recorded_ids()
     }
     assert {option.provenance for option in options} == {
         ConsoleModelProvenance.CURRENT_CATALOG
