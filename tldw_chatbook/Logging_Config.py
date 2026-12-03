@@ -890,7 +890,8 @@ def _drop_terminal_echo(record: logging.LogRecord) -> bool:
     or callback a worker hands over runs with no active app, and on any
     worker or raw thread. Textual leaves application mode before it runs
     ``on_unmount``, so the app's own unmount is not a TUI that is drawing.
-    With no TUI, a worker-thread record goes to the log only when the
+    With no TUI, a worker-thread record prints under
+    ``TLDW_VERBOSE_STARTUP=1``, and otherwise goes to the log only when the
     private file sink will write it; when no sink will (none installed, its
     level filters the record out, or storage maintenance holds it closed) the
     terminal is its only sink, so it prints (nothing is silently dropped). Elsewhere on the
@@ -921,6 +922,11 @@ def _drop_terminal_echo(record: logging.LogRecord) -> bool:
         return tui_drawing and loop is running_app_loop()
     if tui_drawing:
         return True
+    # Lazy, as configure_application_logging imports it (no boot import).
+    from tldw_chatbook.Utils.startup_logging import startup_stderr_is_quiet
+
+    if not startup_stderr_is_quiet():
+        return False  # TLDW_VERBOSE_STARTUP=1 shows everything (TASK-21147)
     return _private_file_sink_writes(record)
 
 
