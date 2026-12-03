@@ -62,6 +62,9 @@ def main(argv=None) -> int:
         help="Explicitly rebuild and verify the current local projection after owner review",
     )
     args = parser.parse_args(argv)
+    if args.page_size <= 0:
+        print("--page-size must be a positive integer", file=sys.stderr)
+        return 2
 
     if args.review_recovery or args.approve_recovery:
         from .activation import approve_recovery_review, preview_recovery_review
@@ -102,7 +105,7 @@ def main(argv=None) -> int:
         return 1
 
     from ..app_services import open_profile_storage
-    from ..config import get_chachanotes_db_path, get_media_db_path
+    from ..config import CLI_APP_CLIENT_ID, get_chachanotes_db_path, get_media_db_path
     from ..Chat.console_semantic_revision import install_semantic_coordination
     from ..Sync_Interop.chat_sync_source import install_chat_sync_hashing
     from ..DB.transaction_observer import install_safe_capture_trimmer
@@ -120,7 +123,7 @@ def main(argv=None) -> int:
 
     # Only the databases the requested item types read (ADR-250 section 6).
     storage = open_profile_storage(
-        client_id="rag_backfill_cli",
+        client_id=CLI_APP_CLIENT_ID,
         media=get_media_db_path() if ITEM_TYPE_MEDIA in item_types else None,
         chachanotes=(
             get_chachanotes_db_path()

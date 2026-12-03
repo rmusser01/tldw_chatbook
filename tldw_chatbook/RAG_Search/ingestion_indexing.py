@@ -1880,6 +1880,9 @@ async def backfill_semantic_index(
         Summary dict: {'status', 'indexed', 'skipped', 'failed', 'errors',
         'by_type'}.
     """
+    if page_size <= 0:
+        raise ValueError("page_size must be a positive integer")
+
     summary: Dict[str, Any] = {
         "status": "ok",
         "indexed": 0,
