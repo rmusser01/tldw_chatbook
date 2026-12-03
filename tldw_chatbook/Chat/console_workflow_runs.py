@@ -2326,8 +2326,8 @@ class ConsoleWorkflowCoordinator:
         """
         from loguru import logger
 
-        snapshot = await self.service.call(self.service.get, run.workflow_id)
         try:
+            snapshot = await self.service.call(self.service.get, run.workflow_id)
             await self._control(
                 run.workflow_id,
                 snapshot.control_revision,

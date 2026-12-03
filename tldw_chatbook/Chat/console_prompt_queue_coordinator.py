@@ -1877,6 +1877,17 @@ class ConsolePromptQueueCoordinator:
             if stop_checked != snapshot.revision:
                 if await self._emergency_stop_holds():
                     current = self.registry.snapshot(session_id)
+                    if (
+                        current.mode is PromptQueueMode.PAUSE_AFTER_TURN
+                        or self._maintenance_paused
+                        or self._context_epoch(session_id)
+                        != current.expected_context_epoch
+                        or current.waiting_count == 0
+                    ):
+                        continue
+                    if current.mode is PromptQueueMode.PAUSED:
+                        self._finish_visible_terminal(session_id, status)
+                        return
                     paused = self.registry.pause(
                         session_id,
                         reason=PromptQueuePauseReason.EMERGENCY_STOP,
@@ -1887,6 +1898,7 @@ class ConsolePromptQueueCoordinator:
                         return
                     self._emergency_stop_paused.add(session_id)
                     self._finish_visible_terminal(session_id, status)
+                    await self._resume_if_stop_cleared(session_id)
                     return
                 stop_checked = snapshot.revision
                 continue
