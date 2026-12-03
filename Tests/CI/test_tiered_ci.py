@@ -411,30 +411,29 @@ def test_the_tests_tree_is_read_once_per_state_and_an_edit_is_seen(tmp_path):
     (root / second_user).write_text("from Tests.Chat.hooks_rig import rig\n")
     assert _sampled(policy.select_changes([("M", rig)], root)) == {first_user, second_user}
     assert policy._tree_cache(root) is not read
-
-
-@pytest.mark.skipif(
-    os.name == "nt",
-    reason="st_ctime is the creation time on Windows, so this rewrite leaves"
-    " every field of the cache stamp as it was (TASK-42689)",
-)
-def test_a_same_size_rewrite_with_its_mtime_set_back_is_read_again(tmp_path):
-    """Round 30, review round 1: such a rewrite (a coarse timestamp tick looks
-    the same) is still read again."""
-    rig = "Tests/Chat/hooks_rig.py"
-    first_user, second_user = "Tests/Chat/test_hook_a.py", "Tests/Chat/test_hook_b.py"
-    imports_rig = "from Tests.Chat.hooks_rig import rig\n"
-    files = {rig: "", first_user: imports_rig, second_user: ""}
-    root = _laned(_tree(tmp_path, files), "Tests/Chat")
+    # Review round 1: a same-size rewrite whose mtime is set back (a coarse
+    # timestamp tick looks the same) is still read again.
     path = root / second_user
-    path.write_text(imports_rig)
-    assert _sampled(policy.select_changes([("M", rig)], root)) == {first_user, second_user}
     before = path.stat()
     path.write_text("from Tests.Chat.hooks_rog import rig\n")
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     assert path.stat().st_size == before.st_size
     assert path.stat().st_mtime_ns == before.st_mtime_ns
     assert _sampled(policy.select_changes([("M", rig)], root)) == {first_user}
+
+
+def test_where_ctime_hides_a_rewrite_the_files_are_read_again(tmp_path, monkeypatch):
+    """TASK-42689: on Windows ctime is the creation time, so a quick same-size
+    rewrite can leave every field of the cache stamp as it was."""
+    name = "Tests/Chat/test_a.py"
+    root = _tree(tmp_path, [name])
+    monkeypatch.setattr(policy, "CTIME_SHOWS_REWRITES", False)
+    read = policy._tree_cache(root)
+    assert policy._tree_cache(root) is read  # the same text keeps the index
+    # New text under an unchanged stamp, as such a rewrite presents it.
+    monkeypatch.setattr(policy, "_read", lambda path: "import os\n")
+    again = policy._tree_cache(root)
+    assert again is not read and again["corpus"][name] == "import os\n"
 
 
 _CONFTEST_TREE = {

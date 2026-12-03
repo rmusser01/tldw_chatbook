@@ -504,21 +504,24 @@ def _loads(name: str, text: str, target: str) -> bool:
     return imported is None or target in imported
 
 
-# One read of the Tests tree per root and tree state, with its derived word
-# index and conftest closure. CI calls select_changes once; Tests/CI calls it on
-# the repository dozens of times, and each call re-read ~6,000 files and
-# re-indexed them (5-10 s a call), which took test_tiered_ci.py from ~40 s to
-# ~5.6 min in the PR Fast Lane once #3837 landed. Callers only read these.
+# The Tests tree's text, word index and conftest closure, built once per root and
+# tree state. CI calls select_changes once; Tests/CI calls it on the repository
+# dozens of times, and each call re-read ~6,000 files and re-indexed them (5-10 s
+# a call), which took test_tiered_ci.py from ~40 s to ~5.6 min in the PR Fast
+# Lane once #3837 landed. Callers only read these.
 _TREES: dict[Path, tuple[tuple[tuple[str, int, int, int, int], ...], dict]] = {}
+
+# Whether a rewrite shows in a file's st_ctime. Not on Windows, where that is
+# the creation time and a quick same-size rewrite can leave mtime as it was too.
+CTIME_SHOWS_REWRITES = os.name != "nt"
 
 
 def _tree_cache(root: Path) -> dict:
     # A rewrite changes ctime even when mtime is set back or lands in the same
     # coarse tick, and a replace changes the inode. Not caught: a rewrite of
-    # the same size within one ctime tick (no test here writes that fast). On
-    # Windows ctime is the creation time, so there a same-size rewrite that
-    # keeps its mtime is not caught at all; one plan per process, as preflight
-    # and a local run make, never meets it.
+    # the same size within one ctime tick (no test here writes that fast).
+    # Where ctime does not show a rewrite, every call reads the files again and
+    # keeps the derived index only if they read the same.
     files = sorted((root / "Tests").rglob("*.py"))
     stamp = tuple(
         (str(f), st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
@@ -526,11 +529,12 @@ def _tree_cache(root: Path) -> dict:
         for st in [f.stat()]
     )
     cached = _TREES.get(root)
-    if cached is None or cached[0] != stamp:
+    if cached is None or cached[0] != stamp or not CTIME_SHOWS_REWRITES:
         # Keyed as git prints paths (forward slashes, on Windows too) and
         # sorted, so every machine draws the same sample.
         corpus = dict(sorted((f.relative_to(root).as_posix(), _read(f)) for f in files))
-        cached = _TREES[root] = (stamp, {"corpus": corpus})
+        same = cached is not None and cached[1]["corpus"] == corpus
+        cached = _TREES[root] = (stamp, cached[1] if same else {"corpus": corpus})
     return cached[1]
 
 
