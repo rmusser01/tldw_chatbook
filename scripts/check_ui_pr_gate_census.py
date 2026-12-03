@@ -1607,6 +1607,9 @@ MINIMUM_FILES = 3185
 # 2026-12-03, TASK-34100.7 re-review item 2 (g01): +1 node id, the resumed
 # sign-in Summary pin. The floor is the measured entry count.
 MINIMUM_FILES = 3186
+# PR. Counted on dev 267318a175; re-counted after rebasing onto dev f566302143.
+# The floor is the measured entry count.
+# floor is the measured entry count.
 
 
 def read_census(path: Path) -> list[str]:
