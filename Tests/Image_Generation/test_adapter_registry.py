@@ -23,6 +23,32 @@ def test_resolve_backend_requires_enabled():
     assert reg.resolve_backend(None) == "swarmui"  # default
 
 
+@pytest.mark.parametrize(
+    "override,expected",
+    [([" first ", "second", ""], ["first", "second"]),
+     ('[" first ", "second"]', ["first", "second"]),
+     (" first, ,second ", ["first", "second"]),
+     ("", []), (None, []), ("[oops, broken", ["[oops", "broken"])],
+)
+def test_both_registry_overrides_use_config_list_contract(override, expected, monkeypatch):
+    from tldw_chatbook.Image_Generation.adapter_registry import ImageAdapterRegistry
+    from tldw_chatbook.Video_Generation.adapter_registry import VideoAdapterRegistry
+    from tldw_chatbook.Media_Generation import config_machinery
+
+    original = config_machinery.parse_list
+    calls = []
+
+    def record(value):
+        calls.append(value)
+        return original(value)
+
+    monkeypatch.setattr(config_machinery, "parse_list", record)
+    for registry_type in (ImageAdapterRegistry, VideoAdapterRegistry):
+        registry = registry_type(config_override={"enabled_backends": override})
+        assert registry._enabled_backends == expected
+    assert calls == [override, override]
+
+
 def test_nothing_enabled_by_default():
     from tldw_chatbook.Image_Generation.adapter_registry import ImageAdapterRegistry
 
