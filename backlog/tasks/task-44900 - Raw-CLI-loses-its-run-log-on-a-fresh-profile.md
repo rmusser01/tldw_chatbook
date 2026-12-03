@@ -58,5 +58,13 @@ Creating the directory has a second consequence: the backup inventory does not k
 
 **Live.** On an isolated fresh profile, `! printf …` in the real app produced the transcript block and no persistence error. `.local-command-runs` (0700) held `<run id>/logs.0001.txt`, containing the command and its output, plus a MANIFEST, and the `local_command` row was `done`. On unmodified dev with the same flow, the transcript showed "Raw CLI persistence was incomplete." and the directory stayed absent. The in-app Backup & Restore Review could not be used as live evidence for AC #4. On that scratch profile it failed with the generic `backup_operation_failed`, and it failed the same way with `.local-command-runs` moved aside, so the failure is environmental and not this change. AC #4 rests on the real `discover()` with every installed adapter, and on a real detached archive.
 
+**Review round.** An independent review found three mutations the tests did not catch, and one nit, all now covered:
+- Creating through a dangling link at the name: the planted-name test gained a dangling-link case.
+- Re-raising when the directory already exists: the fresh-profile test now runs three commands in sequence, each with its own log.
+- Dropping storage admission: a maintenance test, modelled on the pet-constructor one, shows the helper refuses and creates nothing, then succeeds once maintenance ends.
+- The nit: the controller now creates the directory only when `[agents] run_log_enabled` is on, read through the same `run_log.setting` the writer uses, because an empty directory would read as retained run-log history. That is tested with both settings.
+
+Each new case was red under its mutation and was restored with Edit, so 12 mutations have now been checked. Follow-ups filed: TASK-44940 (the directory falls outside the agent sensitive-path rule once created), TASK-44941 (the writer's check-then-create/write gap) and TASK-44942 (backup Review hides unmapped exceptions). With logging off, the command still reports "Raw CLI persistence was incomplete." because the writer goes inactive. That behaviour predates this task and is unchanged.
+
 **Overlap.** `Tests/Chat/test_console_first_send_raw_cli_native.py` still accepts the error as one of two outcomes. Tightening it to `[]` is left to the branch fixing that file's tracer (fix/raw-cli-first-send-red).
 <!-- SECTION:NOTES:END -->

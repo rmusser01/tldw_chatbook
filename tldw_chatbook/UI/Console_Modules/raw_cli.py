@@ -17,6 +17,7 @@ from ...Agents.run_log import (
     DEFAULT_MAX_RECORD_BYTES,
     RunLogWriter,
     configured_max_record_bytes,
+    setting as run_log_setting,
 )
 from ...Chat.console_chat_models import (
     ConsoleChatMessage,
@@ -670,8 +671,11 @@ class ConsoleRawCliController:
                     raise RuntimeError("local command run-log root unavailable")
                 # The writer's bind refuses a not-yet-existing direct child of
                 # the user data directory, so the owner creates its own
-                # container first (TASK-44900).
-                create_local_command_log_container(Path(root))
+                # container first (TASK-44900). With run logging switched off
+                # the writer writes nothing, so nothing is created either: an
+                # empty container would read as retained run-log history.
+                if run_log_setting("run_log_enabled", True):
+                    create_local_command_log_container(Path(root))
                 candidate_writer = RunLogWriter(
                     root=Path(root),
                     dir_name=LOCAL_COMMAND_RUN_LOG_DIR,

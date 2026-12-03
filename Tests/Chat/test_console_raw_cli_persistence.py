@@ -683,22 +683,28 @@ def test_local_command_keeps_its_run_log_in_a_fresh_user_data_directory(
         errors=errors,
     )
 
-    assert controller.start_user_command(_stash())
-    workers.pop()()
+    # The first command creates the directory; the later ones find it in
+    # place and must keep logging (the steady state, every command after it).
+    for count in range(1, 4):
+        assert controller.start_user_command(_stash())
+        workers.pop()()
 
-    assert errors == []
-    (run,) = db.list_runs("durable-conversation-1", agent_kind="local_command")
-    records = _local_command_records(container / run["id"])
-    assert [record.type for record in records] == ["tool_call", "tool_result"]
-    assert records[0].content == "printf secret-command"
-    assert records[1].content == "[stdout]\nok\n"
+        assert errors == [], count
+        runs = db.list_runs("durable-conversation-1", agent_kind="local_command")
+        assert len(runs) == count
+        for run in runs:
+            records = _local_command_records(container / run["id"])
+            assert [record.type for record in records] == ["tool_call", "tool_result"]
+            assert records[0].content == "printf secret-command"
+            assert records[1].content == "[stdout]\nok\n"
+    assert len({run["id"] for run in runs}) == 3
     # App-private: owner-only, and a real directory rather than a link.
     assert not container.is_symlink()
     assert stat.S_IMODE(container.stat().st_mode) == 0o700
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("planted", ["file", "link"])
+@pytest.mark.parametrize("planted", ["file", "link", "dangling-link"])
 @private_profile_test
 def test_local_command_never_writes_through_a_planted_run_log_name(
     tmp_path: Path,
@@ -712,10 +718,15 @@ def test_local_command_never_writes_through_a_planted_run_log_name(
     container = get_user_data_dir() / f".{LOCAL_COMMAND_RUN_LOG_DIR}"
     outside = tmp_path / "outside"
     outside.mkdir()
+    missing = outside / "missing"
     if planted == "file":
         container.write_bytes(b"not a directory")
-    else:
+    elif planted == "link":
         container.symlink_to(outside, target_is_directory=True)
+    else:
+        # A link whose target does not exist yet: creating "the container"
+        # through it would create the target instead.
+        container.symlink_to(missing, target_is_directory=True)
     db = AgentRunsDB(tmp_path / "agent-runs.db")
     errors: list[str] = []
     controller, workers = _controller(
@@ -731,13 +742,85 @@ def test_local_command_never_writes_through_a_planted_run_log_name(
 
     assert errors == ["Raw CLI persistence was incomplete."]
     assert list(outside.iterdir()) == []
+    assert not os.path.lexists(missing)
     if planted == "file":
         assert container.read_bytes() == b"not a directory"
     else:
         assert container.is_symlink()
+        assert os.readlink(container) == str(
+            outside if planted == "link" else missing
+        )
     # The durable row still lands; only the private log is refused.
     (run,) = db.list_runs("durable-conversation-1", agent_kind="local_command")
     assert run["status"] == "done"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", ["true", "false"])
+@private_profile_test
+def test_local_command_creates_its_run_log_directory_only_when_logging_is_on(
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: str,
+) -> None:
+    """TASK-44900: ``[agents] run_log_enabled = false`` writes no run log, so
+    the owner creates no directory either. An empty directory would read as
+    retained run-log history to the ``agents.history`` backup owner."""
+    from tldw_chatbook.config import get_user_data_dir
+    from tldw_chatbook.UI.Console_Modules.wiring import _raw_cli_run_log_root
+
+    monkeypatch.setenv("TLDW_AGENTS_RUN_LOG_ENABLED", enabled)
+    container = get_user_data_dir() / f".{LOCAL_COMMAND_RUN_LOG_DIR}"
+    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    controller, workers = _controller(
+        tmp_path,
+        _Runtime(tmp_path),
+        agent_runs_db=lambda: db,
+        run_log_access=_raw_cli_run_log_root,
+    )
+
+    assert controller.start_user_command(_stash())
+    workers.pop()()
+
+    (run,) = db.list_runs("durable-conversation-1", agent_kind="local_command")
+    assert run["status"] == "done"
+    if enabled == "true":
+        assert _local_command_records(container / run["id"])
+    else:
+        assert not os.path.lexists(container)
+
+
+def test_local_command_directory_is_not_created_during_maintenance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-44900: the container is created only under storage admission.
+
+    Modelled on ``test_pet_constructor_does_not_create_parent_before_admission``:
+    while a backup or restore holds exclusive maintenance, creating the
+    directory refuses and leaves nothing behind; once maintenance ends, the
+    same call creates it.
+    """
+    from Tests.Backup_Recovery.test_core_owners import application_authority
+    from tldw_chatbook.Backup_Recovery.profile_paths import (
+        LOCAL_COMMAND_RUN_LOG_CONTAINER,
+    )
+    from tldw_chatbook.Chat.console_raw_cli import (
+        create_local_command_log_container,
+    )
+
+    owned = tmp_path / "profile-data"
+    owned.mkdir()
+    container = owned / LOCAL_COMMAND_RUN_LOG_CONTAINER
+    authority = application_authority(tmp_path, owned, monkeypatch)
+    with authority.maintenance(("core", "bootstrap.unbound"), 1):
+        with pytest.raises(RuntimeError):
+            create_local_command_log_container(owned)
+    assert not os.path.lexists(container)
+
+    assert create_local_command_log_container(owned) == container
+    assert container.is_dir() and not container.is_symlink()
 
 
 @pytest.mark.asyncio
