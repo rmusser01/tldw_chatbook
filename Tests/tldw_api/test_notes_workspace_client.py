@@ -1,4 +1,3 @@
-# ruff: noqa: F811
 """
 Tests for notes, workspaces, and media endpoint wiring on the shared TLDW API client.
 """
@@ -224,7 +223,7 @@ class TestNotesWorkspaceClient:
         with pytest.raises(ValueError, match="unsafe"):
             await client.call_server_notes_endpoint("GET", "../admin")
 
-    async def test_notes_graph_endpoint_wiring(self, monkeypatch):
+    async def test_notes_graph_and_link_send_nondefault_payloads(self, monkeypatch):
         client = TLDWAPIClient("http://localhost:8000")
         mocked = AsyncMock(return_value=_server_media_list_payload())
         monkeypatch.setattr(client, "_request", mocked)
