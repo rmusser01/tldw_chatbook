@@ -10,7 +10,7 @@ rain_density = 0.8
 regex_complexity = 0.99
 sanity_level = 0.01
 
-content = """
+content = '''
 // Email validation regex (simple version)
 /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9]
 (?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9]
@@ -25,7 +25,7 @@ Developer thoughts:
 │                                                 │
 │ Me: "Maybe I'll just check for @ symbol"       │
 └─────────────────────────────────────────────────┘
-"""
+'''
 
 # Progress messages
 progress_messages = [
