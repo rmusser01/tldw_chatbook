@@ -91,7 +91,12 @@ def test_other_changes_run_sanity_checks_only(path):
     """TASK-42521: the nightly and release runs are the broad gates for these."""
     plan = policy.select_changes([("M", path)], ROOT)
     assert not plan["full"]
-    assert plan["targets"] == sorted(policy.BASE_TESTS)
+    expected = set(policy.BASE_TESTS)
+    if path.startswith("tldw_chatbook/"):
+        # TASK-34000.40.1 (owner 2026-12-03): every product module also runs
+        # the Ctrl+S binding contract (the catch-all SUBSYSTEM_TESTS key).
+        expected.add(policy.CTRL_S_BINDING_CONTRACT)
+    assert plan["targets"] == sorted(expected)
 
 
 def _tree(tmp_path, files):
@@ -2713,17 +2718,21 @@ def test_a_removed_application_module_runs_the_tests_that_import_it(tmp_path):
     for gone in ("tldw_chatbook/Feature/gone.py", "tldw_chatbook/Feature/gone/__init__.py"):
         plan = policy.select_changes([("D", gone)], root)
         _noted(plan, f"Removed application file: {gone}")
-        assert _sampled(plan) == {
+        # TASK-34000.40.1: a product module's subsystem smoke is the Ctrl+S
+        # binding contract (the catch-all SUBSYSTEM_TESTS key).
+        assert _sampled(plan, policy.CTRL_S_BINDING_CONTRACT) == {
             "Tests/Feature/test_from_module.py",
             "Tests/Feature/test_from_package.py",
             "Tests/Feature/test_patch.py",
             "Tests/Feature/test_via_rig.py",
         }, gone
     plan = policy.select_changes([("D", "tldw_chatbook/Feature/lonely.py")], root)
-    assert _sampled(plan) == set()
+    assert _sampled(plan) == {policy.CTRL_S_BINDING_CONTRACT}
     assert "nothing imports or names tldw_chatbook/Feature/lonely.py" in plan["reason"]
     # A modified module is not searched this way: its tests are its own.
-    assert _sampled(policy.select_changes([("M", "tldw_chatbook/Feature/gone.py")], root)) == set()
+    assert _sampled(
+        policy.select_changes([("M", "tldw_chatbook/Feature/gone.py")], root)
+    ) == {policy.CTRL_S_BINDING_CONTRACT}
 
 
 # TASK-43230 review I2: broad inputs are visible on the PR at no runner cost.

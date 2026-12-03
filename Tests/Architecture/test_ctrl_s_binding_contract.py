@@ -192,6 +192,39 @@ def test_every_ctrl_s_binding_is_the_library_editor_save_or_allowlisted() -> Non
     assert ALLOWLIST <= seen, sorted(ALLOWLIST - seen)
 
 
+def test_every_scanned_module_selects_this_contract_on_light_tier_prs() -> None:
+    """TASK-34000.40.1 (owner 2026-12-03): every dev PR that changes product
+    code runs this contract.
+
+    A dev PR runs its changed tests plus ``SUBSYSTEM_TESTS`` from
+    ``scripts/ci/tier_policy.py``: ``select_changes`` adds the FIRST key a
+    changed path starts with. This contract scans every module under
+    ``tldw_chatbook/``, so every one of them must land on a key listing it.
+    Loaded by path (stdlib only), as ``Tests/CI/test_tiered_ci.py`` does.
+    """
+    import importlib.util
+
+    repo = ROOT.parent
+    spec = importlib.util.spec_from_file_location(
+        "tier_policy_for_ctrl_s_contract", repo / "scripts" / "ci" / "tier_policy.py"
+    )
+    policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(policy)
+    this_file = Path(__file__).resolve().relative_to(repo).as_posix()
+
+    assert policy.CTRL_S_BINDING_CONTRACT == this_file
+    unselected = []
+    for path in sorted(ROOT.rglob("*.py")):
+        relative = path.relative_to(repo).as_posix()
+        key = next((k for k in policy.SUBSYSTEM_TESTS if relative.startswith(k)), None)
+        if key is None or this_file not in policy.SUBSYSTEM_TESTS[key]:
+            unselected.append((relative, key))
+    assert not unselected, (
+        f"{len(unselected)} modules select no Ctrl+S contract on dev PRs, "
+        f"e.g. {unselected[:5]}"
+    )
+
+
 def test_library_screen_binds_ctrl_s_exactly_once_as_the_editor_save() -> None:
     source = LIBRARY_SCREEN.read_text(encoding="utf-8")
     constants = _string_constants(ast.parse(source))
