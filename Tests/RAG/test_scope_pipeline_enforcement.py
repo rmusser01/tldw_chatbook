@@ -1,5 +1,5 @@
 """Tests for task-4/task-5: pipeline legs self-enforce RAG retrieval scope,
-and the chat entry point wires resolution + the EMPTY short-circuit end to end.
+and the Console's app-wired scope resolution (EMPTY, intersection and read-failure states).
 
 Covers the ``rag-scope-narrowing`` program's pipeline-leg enforcement layer:
 media/notes FTS legs restrict to the scope's id allowlist (or return ``[]``
