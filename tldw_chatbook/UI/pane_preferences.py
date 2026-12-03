@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import Callable
 
-from loguru import logger
 from textual.app import App
 
 
@@ -31,7 +30,6 @@ class PanePreferenceWriter:
             try:
                 saved = await asyncio.to_thread(save, section, key, value)
             except Exception:
-                logger.exception("Could not save pane preference {}.{}", section, key)
                 saved = False
             if not saved:
                 self.app.notify(
