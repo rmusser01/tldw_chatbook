@@ -579,6 +579,7 @@ class ConsolePromptMixinService:
         user = self.store.get_message(batch.user_message_id)
         pending_assistant = None
         reserved: bool | None = False  # whether this save took the reply's lock
+        callback: Callable[[], None] | None = None
         if not session.ephemeral and session.persisted_conversation_id is not None:
             if (
                 persistence is None
@@ -625,55 +626,61 @@ class ConsolePromptMixinService:
                 reserved = reserve_dispatch_lock(self.store, assistant.id)
                 if reserved is None:  # another window writes this reply id
                     raise MixinSnapshotUnavailableError("mixin_attempt_owner_changed")
-            try:
+        published = False
+        try:
+            if callback is not None:
                 cancelled = await self._run_owned_save(callback)
-            except BaseException:
-                self._end_reply_reservation(reserved, assistant.id)
-                raise
-        else:
-            cancelled, saved = False, []
-        from .console_dispatch_checkpoint import ConsoleDispatchCheckpoint
+            else:
+                cancelled, saved = False, []
+            from .console_dispatch_checkpoint import ConsoleDispatchCheckpoint
 
-        checkpoint = next(
-            (item for item in saved if isinstance(item, ConsoleDispatchCheckpoint)), None
-        )
-        if (
-            self.store._sessions.get(session_id) is not session
-            or binding
-            != (
-                session.incarnation_id,
-                session.conversation_binding_revision,
-                session.persisted_conversation_id,
+            checkpoint = next(
+                (item for item in saved if isinstance(item, ConsoleDispatchCheckpoint)),
+                None,
             )
-            or self.store.persistence is not persistence
-        ):
-            if pending_assistant is not None:
-                await self._discard_refused_reply(assistant.id)
-            self._end_reply_reservation(reserved, assistant.id)
-            raise MixinSnapshotUnavailableError("mixin_attempt_owner_changed")
-        if checkpoint is not None:
-            # Published in flight before anything can settle the reply, so a
-            # stop, failure or refusal settles the checkpoint with the row.
-            try:
-                self.store.publish_durable_dispatch_checkpoint(
-                    session_id, checkpoint, in_flight=True
+            if (
+                self.store._sessions.get(session_id) is not session
+                or binding
+                != (
+                    session.incarnation_id,
+                    session.conversation_binding_revision,
+                    session.persisted_conversation_id,
                 )
-            except RuntimeError:  # another owner holds the session: refuse
-                await self._discard_refused_reply(assistant.id)
-                self._end_reply_reservation(reserved, assistant.id)
-                raise MixinSnapshotUnavailableError("mixin_attempt_owner_changed") from None
-        else:
-            self._end_reply_reservation(reserved, assistant.id)  # no owner saved
-        self.store.publish_prompt_mixin_attempt(session_id, batch)
-        if record_usage:
-            self.publish_accepted_usage(
-                session_id, batch.snapshot, observed_revision=observed_revision
-            )
-        if cancelled:
-            if checkpoint is not None:  # nothing will send it now: offer recovery
+                or self.store.persistence is not persistence
+            ):
+                if pending_assistant is not None:
+                    await self._discard_refused_reply(assistant.id)
+                raise MixinSnapshotUnavailableError("mixin_attempt_owner_changed")
+            if checkpoint is not None:
+                # Published in flight before anything can settle the reply, so a
+                # stop, failure or refusal settles the checkpoint with the row.
+                try:
+                    self.store.publish_durable_dispatch_checkpoint(
+                        session_id, checkpoint, in_flight=True
+                    )
+                except RuntimeError:  # another owner holds the session: refuse
+                    await self._discard_refused_reply(assistant.id)
+                    raise MixinSnapshotUnavailableError(
+                        "mixin_attempt_owner_changed"
+                    ) from None
+                published = True
+            else:
+                self._end_reply_reservation(reserved, assistant.id)  # no owner saved
+                reserved = False
+            self.store.publish_prompt_mixin_attempt(session_id, batch)
+            if record_usage:
+                self.publish_accepted_usage(
+                    session_id, batch.snapshot, observed_revision=observed_revision
+                )
+            if cancelled:
+                raise asyncio.CancelledError
+            return checkpoint
+        except BaseException:
+            if published:
                 self.store.mark_dispatch_recovery_needed(session_id, assistant.id)
-            raise asyncio.CancelledError
-        return checkpoint
+            else:
+                self._end_reply_reservation(reserved, assistant.id)
+            raise
 
     def _end_reply_reservation(self, reserved: bool | None, message_id: str) -> None:
         """Release a reply lock this save took when no owner was published."""

@@ -24963,6 +24963,7 @@ class ConsoleChatController:
         compaction_ask_bypassed: bool = False,
         wake_authorization: AgentWakeAuthorization | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
+        _pending_ref: list[Any] | None = None,
     ) -> ConsoleSubmitResult:
         try:
             owner_id = self.store.session_id_for_message(assistant_message_id)
@@ -25099,6 +25100,8 @@ class ConsoleChatController:
                 )
                 if pending is not None:
                     before_provider_dispatch = pending.adopt(saved, before_provider_dispatch)
+                    if _pending_ref is not None:
+                        _pending_ref.append(pending)
             except MixinSnapshotUnavailableError:  # TASK-41137: a close is not a save failure.
                 if self._disposed or owner_id in self._session_close_generations or not any(
                     s.id == owner_id for s in self.store.sessions()
