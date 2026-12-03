@@ -10,7 +10,6 @@ labels:
 - follow-up
 - ci
 - tests
-- needs-owner-decision
 priority: medium
 references:
 - .github/workflows/derived-artifacts.yml
@@ -125,5 +124,5 @@ No file is more than 12% of it: `Tests/Chat/test_trace_v2_collaboration.py` 207.
 
 **How it was measured.** As in TASK-38716's note: job records and annotations from the GitHub API; per-file times from the 89 job logs of this job; runner speed against the complete log of the current list. The tools, the per-log speed table and the tables above are in the session's notes folder (`ci-lane-cap-tools/`, `ci-lane-cap-data/`).
 
-**2026-12-03: dev merged in.** Since TASK-43230 the recovered suites run on the nightly and on PRs into main, not on PRs into dev. Without this change they were cancelled at their 30-minute cap on the nightlies of 2026-11-29 and 11-30 (jobs 141304789826, 141777356890; each annotation read), and TASK-43741 records 11-28 too; on 12-01..03 the job finished in 22.2-23.8 min with test failures. The 20-run criterion will now fill from nightlies and main PRs.
+**2026-12-03: dev merged in.** Since TASK-43230 the recovered suites run on the nightly and on PRs into main, not on PRs into dev. Without this change they were cancelled at their 30-minute cap on the nightlies of 2026-11-29 and 11-30 (jobs 141304789826, 141777356890; each annotation read), and TASK-43741 records 11-28 too; on 12-01..03 the job ran the whole list (2,274 tests selected; 2,272 passed, 1 failed, 1 skipped each night) and took 22.2-23.8 min (jobs 142539738197, 143361192731, 144161440324). The 20-run criterion will now fill from nightlies and main PRs.
 <!-- SECTION:NOTES:END -->

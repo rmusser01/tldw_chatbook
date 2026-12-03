@@ -109,8 +109,9 @@ Lane 4 on today's list (647 tests, 21 files, reference job 140732676095: 1,583 s
 
 Lane 4 on the nightlies of 2026-11-29..12-03: 34.5, 31.6, 28.7, 27.0 and 31.6 of 35 min, no cap hit. Since TASK-43230 it runs on the nightly and on PRs into main, not on PRs into dev.
 
-No other job can take the file with the margin these lanes ask for without a cap or a runner, both the owner's decisions. Options, none applied:
-1. Cap 35 to 40 for lane 4. No runner. 5.5 min under the slowest nightly above; 1.4 under the slowest draw of the 2026-11-28 model (38.6). Recommended: the cheapest, and the lane now runs about once a day.
-2. Split lane 4 (+1 runner per full run; option 4 of 2026-11-28). The only one that restores TASK-35575's 8 minutes.
-3. Leave it. The slowest of the five nightlies ended 0.5 min under the cap.
+**Room elsewhere.** On the nightlies of 12-01..03, three jobs would have kept 4 minutes with the file added at its slowest (600 s): Console P0 `sandboxed` (slowest 18.2, 6.8 left), the recovered suites under their new 40-minute cap (23.8, 6.2 left) and Console P0 `admission-sensitive 2` (19.5, 5.5 left). Three runs do not hold the slowest runners, and on those none of the three keeps it: TASK-42656 projects `sandboxed` at 22.4 at its slowest (2.6 left), TASK-42652 replays `admission-sensitive 2` with the file at up to 38.3, and the 2026-11-28 model puts the recovered suites at 33.7 (none left). So no job was found that takes the file on a slow runner without a cap or a runner, both the owner's decisions. Options, none applied:
+1. Cap 35 to 44 for lane 4. No runner. 9.5 min under the slowest nightly above and 5.4 under the slowest draw of the 2026-11-28 model (38.6), which meets AC #2's 4-minute floor. It is the highest cap under the 45-minute busy-job deadline of the self-hosted controller (ADR-359). Recommended: the cheapest remedy that meets the floor.
+2. Cap 35 to 40. No runner. 5.5 under the slowest nightly, 1.4 under the model's slowest: below the floor.
+3. Split lane 4 (+1 runner per full run; option 4 of 2026-11-28). The only one that restores TASK-35575's 8 minutes.
+4. Leave it. The slowest of the five nightlies ended 0.5 min under the cap.
 <!-- SECTION:NOTES:END -->

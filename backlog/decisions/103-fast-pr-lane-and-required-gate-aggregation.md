@@ -969,8 +969,14 @@ PRs into main, not on PRs into dev. On the nightlies of 2026-11-29..12-03,
 without this change, the PR Fast Lane was cancelled at its 35-min cap four
 times and the recovered suites at their 30-min cap twice.)
 
+## Amendment (2026-11-28, TASK-42719): 30 minutes for the Dreams riders job
+
 2026-11-28 (TASK-42719, owner decision 2026-11-28): `dreams-tracking` keeps its single
 serial job, and its cap rises from 20 to 30 min. From 2026-11-25 to 2026-11-28 it
 finished 107 times at a median of 17.1 and a max of 19.9 min, and 7 of 114 hit the
 old cap with no test failing; the same tests took up to 1.6 times as long on the
 slowest hosted runner as on the fastest. No runner is added.
+
+(Dated note, 2026-12-03: since TASK-43230 the job runs on the nightly and on
+PRs into main. Without this change the nightly of 2026-12-01 cancelled it at
+its 20-min cap.)
