@@ -248,10 +248,10 @@ class ProtectKeysStep(SetupStep):
                 typed_provider_key=protect_state.typed_provider_key(
                     getattr(self.wizard, "wizard_data", None)
                 ),
-                # TASK-34100.7 AC#1: a Model skip saves the typed key too.
+                # TASK-34100.7 AC#1: a Model skip saves the typed key too;
+                # provider_credentials_saved already counts a save with a model.
                 typed_key_committed=(
                     getattr(self.wizard, "provider_credentials_saved", False) is True
-                    or getattr(self.wizard, "provider_setup_committed", False) is True
                 ),
             )
         self._config_path = path_text
