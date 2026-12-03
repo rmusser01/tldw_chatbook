@@ -71,7 +71,6 @@ if mode == "produce":
     else:
         from Tests.Agents.test_agent_service import ScriptedChat, fence
         from Tests.Agents.test_workflow_child_launch import (
-            _join,
             _launch,
             _prepared_service,
         )
@@ -120,15 +119,14 @@ if mode == "produce":
         native, _ = _prepared_service(host, chat, seed=seed)
         receipt = _launch(native, host)
         service.bind_native_receipt(host.authorization, receipt)
+        # The parent enforces the crash-boundary deadline and kills this process.
+        # Completed results require the real worker to have returned first.
+        for worker in host.authorization._native_preparation[0].threads.values():
+            worker.join()
         if boundary in {"thread_start", "effect"}:
-            # The parent kills the process while the original provider is held.
-            # A normal five-second drain assertion would race that rendezvous.
-            for worker in host.authorization._native_preparation[0].threads.values():
-                worker.join(30)
             raise AssertionError(
                 "producer exited before the requested provider boundary"
             )
-        _join(host)
         result = WorkflowTaskResult(
             workflow_id=workflow_id,
             attempt_id=receipt.attempt_id,
