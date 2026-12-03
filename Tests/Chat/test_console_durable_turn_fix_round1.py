@@ -113,13 +113,6 @@ class _DbNoneWrapper:
         return getattr(self._delegate, name)
 
 
-class _DbNoneAtomicWrapper(_DbNoneWrapper):
-    """A db-less wrapper which advertises the required atomic capability."""
-
-    def commit_durable_turn(self, **kwargs: Any):
-        return self._delegate.commit_durable_turn(**kwargs)
-
-
 @pytest.mark.asyncio
 async def test_owner_retirement_keeps_failed_and_foreign_databases_open(
     tmp_path, monkeypatch
@@ -200,30 +193,11 @@ async def test_db_none_adapter_without_atomic_capability_fails_closed(
     )
 
 
-@pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="TASK-43742: since 7970fbcada a persisted turn's mix-in attempt record "
-    "needs persistence.db, so this db-less adapter is refused before the provider",
-)
-async def test_db_none_adapter_with_atomic_capability_uses_durable_path(
-    tmp_path,
-) -> None:
-    db, store, controller, gateway = _controller(tmp_path)
-    assert isinstance(store.persistence, ChatPersistenceService)
-    store.persistence = _DbNoneAtomicWrapper(store.persistence)
-
-    result = await controller.submit_draft("atomic control", session_id="session-1")
-
-    assert result.accepted is True
-    assert gateway.calls == 1
-    assert (
-        db.get_connection()
-        .execute("SELECT COUNT(*) FROM console_dispatch_checkpoints")
-        .fetchone()[0]
-        == 0
-    )
+# test_db_none_adapter_with_atomic_capability_uses_durable_path was retired
+# (TASK-43742): since 7970fbcada a persisted turn saves its mix-in attempt
+# before the provider, on its database's owner (``run_owned_db_call``), so a
+# persistence without a database cannot be sent. ChatPersistenceService, the
+# only ``commit_durable_turn``, always has one.
 
 
 def _preparation(session_id: str, preparation_id: str) -> ConsoleTurnPreparation:
@@ -869,15 +843,7 @@ _REAL_POSTCOMMIT_SEAMS = (
     "prompt_history",
     "preparation_publication",
     "checkpoint_transition",
-    pytest.param(
-        "provider_entry",
-        marks=pytest.mark.xfail(
-            strict=True,
-            raises=AssertionError,
-            reason="TASK-43742: since 7970fbcada the recovery Retry's mix-in attempt "
-            "conflicts with the anchor's first attempt (mixin_anchor_attempt_conflict)",
-        ),
-    ),
+    "provider_entry",
 )
 
 
@@ -963,10 +929,28 @@ def _install_real_effect_failure(
     elif effect_name == "provider_entry":
         original_stream = controller._stream_assistant_response
 
+        class _CrashAtProviderEntry(BaseException):
+            pass
+
         async def stream(*args: Any, **kwargs: Any):
             if should_fail():
-                await kwargs["before_provider_dispatch"]()
-                raise RuntimeError("injected provider_entry")
+                # The real stream to provider entry: it saves the turn's mix-in
+                # attempt first, which the Retry's own attempt then follows. Its
+                # start alone, without the stream, reached a state the product
+                # never does (TASK-43742).
+                start = kwargs["before_provider_dispatch"]
+
+                async def start_then_crash() -> None:
+                    await start()
+                    raise _CrashAtProviderEntry
+
+                try:
+                    await original_stream(
+                        *args, **(kwargs | {"before_provider_dispatch": start_then_crash})
+                    )
+                except _CrashAtProviderEntry:
+                    raise RuntimeError("injected provider_entry") from None
+                raise AssertionError("the stream did not reach provider entry")
             result = await original_stream(*args, **kwargs)
             counts["successes"] += 1
             return result
@@ -1046,12 +1030,6 @@ async def test_real_postcommit_seam_failure_resumes_same_owner_once(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="TASK-43742: after the injected acknowledgement failure the entry is "
-    "dispatch_refused with its reservation released, not claimed (red since 2026-11-02 or earlier)",
-)
 async def test_real_queued_ack_reentry_settles_detached_claim_and_pauses_later(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,

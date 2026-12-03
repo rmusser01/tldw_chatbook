@@ -13360,6 +13360,9 @@ class ConsoleChatController:
                 self._restore_dispatch_recovery_after_settlement_failure(
                     session_id, commit.assistant_message_id
                 )
+                if continuation.origin is ConsoleSubmissionOrigin.QUEUED:
+                    # Its claim is committed: never back to the queue (TASK-43742).
+                    self.prompt_queue_coordinator.retain_durable_acceptance(session_id)
                 return ConsoleSubmitResult(
                     True,
                     False,

@@ -1,10 +1,11 @@
 ---
 id: TASK-43742
 title: "Three durable-turn round-1 tests are red on dev: a db-less adapter, a recovery Retry and a failed queue acknowledgement"
-status: To Do
-assignee: []
+status: Done
+assignee:
+- '@claude'
 created_date: '2026-11-30 22:08'
-updated_date: '2026-11-30 22:08'
+updated_date: '2026-12-03 16:14'
 labels:
 - follow-up
 - console
@@ -43,7 +44,28 @@ Found while laning `Tests/Chat/test_console_durable_turn_fix_round1.py` (TASK-33
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each of the three is classified with evidence as a stale test or a product defect
-- [ ] #2 Stale tests are updated with their assertions kept, or retired naming the commit that changed what they pinned; product defects are fixed with the test as the pin
-- [ ] #3 The strict xfail marks naming this task are gone and the file passes whole on dev
+- [x] #1 Each of the three is classified with evidence as a stale test or a product defect
+- [x] #2 Stale tests are updated with their assertions kept, or retired naming the commit that changed what they pinned; product defects are fixed with the test as the pin
+- [x] #3 The strict xfail marks naming this task are gone and the file passes whole on dev
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Re-measure the three on dev 6b4da075a2 with `--runxfail`; trace each refusal.
+2. db-less adapter: retire the test if the mix-in save genuinely needs the database's owner.
+3. provider_entry seam: if the product always accepts the mix-in attempt before `before_provider_dispatch`, crash the real stream at provider entry instead, keeping every assertion.
+4. Queued acknowledgement: find where the committed claim is returned; fix the product with the test as the pin.
+5. Remove the three xfail marks; run the file whole.
+
+## Implementation Notes
+
+Re-measured on dev 6b4da075a2 with `--runxfail` (`-n 2`): all three still red, the same assertions as filed (#3971 did not change item 2: the Retry still returns "Mix-in attempt could not be saved; response was not sent.").
+
+1. **db-less adapter: stale, retired.** Since 7970fbcada a persisted turn saves its mix-in attempt before the provider on its database's owner (`ConsolePromptMixinService._run_owned_save` -> `run_owned_db_call(persistence.db, ...)`), so a persistence with `db = None` cannot be sent. `ChatPersistenceService` is the only `commit_durable_turn` and always has a database; a capability check would need a save owner the adapter does not have. The test and its `_DbNoneAtomicWrapper` are gone; a comment where it stood names 7970fbcada. The sibling `..._without_atomic_capability_fails_closed` stays.
+2. **provider_entry seam: stale, updated with its assertions kept.** Probe at the base: the durable commit writes attempt A and marks the reply in the database, but the in-memory reply has no marker until the stream's `accept_attempt` publishes it. The seam called `before_provider_dispatch` without the stream, so the Retry read no previous attempt and `write_attempt` refused it (`mixin_anchor_attempt_conflict`). In the product every `before_provider_dispatch` runs after `_stream_assistant_response`'s `accept_attempt` (agent and plain paths), and after a restart the reply's marker is read from the database (`MessageMetadata.from_json`), so that state is unreachable. The seam now runs the real stream and crashes it at provider entry (a `BaseException` raised after the real start); every assertion is unchanged and passes.
+3. **Queued acknowledgement: product defect, fixed.** The settlement-failure branch for an ordinary native commit (added by 3e618d7119, 2026-10-15) published the recovery card but never fenced the committed queued claim, as the other failure branch does (`retain_durable_acceptance`). The drain then ran `return_claim_to_head`: the accepted body went back to the head of the waiting queue (`dispatch_refused`, reservation released), so resuming the queue would send it again as a new turn beside the card. ADR-079 says an accepted queued entry is never returned to pending, so this is not a product question. One line in `resume_durable_postcommit` now fences it for QUEUED origin; the test is the pin (red at the base on `claimed_count == 1`, green with the line).
+
+The three xfail marks are gone. The file whole: 48 passed, 1 skipped (`--run-slow`) at `-n 2`; at the base 46 passed, 1 skipped, 3 xfailed.
+
+Files: `tldw_chatbook/Chat/console_chat_controller.py`, `Tests/Chat/test_console_durable_turn_fix_round1.py`.
+
