@@ -18,7 +18,6 @@ from typing import Any
 import portalocker
 
 from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
-from tldw_chatbook.Utils.atomic_file_ops import atomic_write_text
 
 _history_lock = threading.RLock()
 _history_closed = False
@@ -192,6 +191,8 @@ class LocalAudioServicesService:
         with self._history_write():
             if self.history_store_path is None:
                 return
+            from tldw_chatbook.Utils.atomic_file_ops import atomic_write_text
+
             atomic_write_text(
                 self.history_store_path,
                 json.dumps({"items": records}, indent=2, sort_keys=True),
