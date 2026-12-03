@@ -591,6 +591,8 @@ class UserStatistics:
 
     def _get_emoji_usage_stats(self) -> Dict[str, Any]:
         """Calculate emoji usage statistics."""
+        from emoji import emoji_list
+
         try:
             conn = self.db.get_connection()
             cursor = conn.execute("""
@@ -601,29 +603,16 @@ class UserStatistics:
                 LIMIT 5000
             """)
 
-            emoji_pattern = re.compile(
-                "["
-                "\U0001f600-\U0001f64f"  # emoticons
-                "\U0001f300-\U0001f5ff"  # symbols & pictographs
-                "\U0001f680-\U0001f6ff"  # transport & map symbols
-                "\U0001f1e0-\U0001f1ff"  # flags (iOS)
-                "\U00002702-\U000027b0"
-                "\U000024c2-\U0001f251"
-                "]+",
-                flags=re.UNICODE,
-            )
-
             emoji_counter = Counter()
             total_messages = 0
             messages_with_emoji = 0
 
-            for row in cursor.fetchall():
+            for (content,) in cursor:
                 total_messages += 1
-                emojis = emoji_pattern.findall(row[0])
-                if emojis:
+                matches = emoji_list(content or "")
+                if matches:
                     messages_with_emoji += 1
-                    for emoji in emojis:
-                        emoji_counter[emoji] += 1
+                    emoji_counter.update(match["emoji"] for match in matches)
 
             emoji_rate = (
                 round((messages_with_emoji / total_messages * 100), 1)
