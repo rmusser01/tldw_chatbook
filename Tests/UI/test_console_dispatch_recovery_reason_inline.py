@@ -1,17 +1,15 @@
 """TASK-34100.3.1 AC#7: an unavailable Retry anyway says why on the panel.
 
 The delivery-unknown panel offered **Retry anyway** as a disabled button whose
-only explanation was its hover tooltip, and that tooltip said "Retry response
-is unavailable ..." although the button reads Retry anyway. Clicking a
-disabled button does nothing (no UI change, no log line), so live users saw a
-button that did nothing (TASK-34100.3's review, ``g3-verify-k3/30``). A press
-that landed while a recovery action was already in flight also returned
-silently.
+only explanation was its hover tooltip. Clicking a disabled button does
+nothing (no UI change, no log line), so live users saw a button that did
+nothing (TASK-34100.3's review, ``g3-verify-k3/30``). A press that landed
+while a recovery action was already in flight also returned silently.
 
-Why Retry anyway is disabled for every ordinary composer send (its evidence
-reads as not reconstructable) is TASK-33621.70's, not this file's: these
-tests take a send that really is not reconstructable and check what the panel
-says about it.
+When Retry is disabled, and its words, are TASK-33621.70's: the panel draws
+the model's reason (``CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON``) whole,
+as dev's own tests pin it for the tooltip and the refusal. These tests take a
+send that really is not reconstructable and check what the panel says.
 
 The recovery owners come from a real ``ConsoleDispatchRepository`` over a
 file-backed ChaChaNotes database, reconciled the way a relaunch reads them.
@@ -39,6 +37,10 @@ from Tests.Chat.test_console_dispatch_recovery import (
 from Tests.private_profile import private_profile_test
 from Tests.UI.test_console_dictation import _mounted_console, _ready_host
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_DISPATCH_DUPLICATE_WARNING,
+    CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
+)
 from tldw_chatbook.Chat.console_predispatch_block import (
     RETRY_DISABLED_REASON as PREDISPATCH_RETRY_DISABLED_REASON,
 )
@@ -48,21 +50,8 @@ from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
     ConsoleDispatchRecoveryRegion,
 )
 
-#: The accepted owner's model reason is dev's copy, unchanged; it stays the
-#: button's tooltip.
-RETRY_RESPONSE_REASON = (
-    "Retry response is unavailable because one-shot prefill or transient "
-    "evidence cannot be reconstructed exactly."
-)
-#: What the accepted panel draws instead (review r2 F4): the model copy on
-#: every accepted panel was jargon, and false for an ordinary composer send
-#: (TASK-33621.70, live ``g04v6-v2o/16``).
-RETRY_RESPONSE_PANEL_REASON = "Retry response: can't resend exactly. Discard, then Resend."
-#: Plain words that fit on the buttons' row at 80 columns (review r1): the
-#: earlier "Retry anyway is unavailable because one-shot prefill or transient
-#: evidence cannot be reconstructed exactly." wrapped to three lines there and
-#: only its first, "Retry anyway is unavailable because", was painted.
-RETRY_ANYWAY_REASON = "Retry anyway: can't resend exactly."
+#: The model's reason for both retry actions (TASK-33621.70), drawn whole.
+REASON = CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
 
 
 def _relaunched_owner(tmp_path, *, started: bool, reconstructable: bool):
@@ -105,8 +94,10 @@ class _Host(App):
         )
 
 
-def test_the_reason_names_the_action_it_disables(tmp_path) -> None:
-    """Retry anyway's reason says Retry anyway, not Retry response."""
+def test_both_retry_actions_carry_the_models_reason(tmp_path) -> None:
+    """Retry anyway and Retry response give the model's one reason, which
+    names neither label ("Retry is unavailable ..."), so it is true for both
+    and the panel draws it as it is."""
     started = _relaunched_owner(tmp_path / "started", started=True, reconstructable=False)
     accepted = _relaunched_owner(
         tmp_path / "accepted", started=False, reconstructable=False
@@ -115,14 +106,15 @@ def test_the_reason_names_the_action_it_disables(tmp_path) -> None:
     retry_anyway = started.actions[0]
     retry_response = accepted.actions[0]
     assert (retry_anyway.label, retry_anyway.enabled) == ("Retry anyway", False)
-    assert retry_anyway.disabled_reason == RETRY_ANYWAY_REASON
+    assert retry_anyway.disabled_reason == REASON
     assert (retry_response.label, retry_response.enabled) == ("Retry response", False)
-    assert retry_response.disabled_reason == RETRY_RESPONSE_REASON
+    assert retry_response.disabled_reason == REASON
 
 
 @pytest.mark.asyncio
 async def test_an_unavailable_retry_anyway_says_why_on_the_panel(tmp_path) -> None:
-    """The reason is drawn as text on the panel, not only as a tooltip."""
+    """The reason is drawn as text on the panel, not only as a tooltip, on a
+    line of its own between the duplicate warning and the buttons."""
     recovery = _relaunched_owner(tmp_path, started=True, reconstructable=False)
     host = _Host(recovery, [])
     async with host.run_test(size=(100, 14)) as pilot:
@@ -138,11 +130,15 @@ async def test_an_unavailable_retry_anyway_says_why_on_the_panel(tmp_path) -> No
             # Dev's duplicate warning stays: a genuine unknown delivery shows
             # it even while Retry anyway is unavailable
             # (test_console_trace_recovery_after_provider_error.py).
-            "Retry anyway may send a duplicate request because delivery status is unknown.",
-            RETRY_ANYWAY_REASON,
+            CONSOLE_DISPATCH_DUPLICATE_WARNING,
+            REASON,
         ]
-        reason = region.query_one("#console-dispatch-recovery-reason", Static)
-        assert reason.parent is region.query_one("#console-dispatch-recovery-actions")
+        assert [child.id for child in region.children] == [
+            "console-dispatch-recovery-copy",
+            "console-dispatch-recovery-warning",
+            "console-dispatch-recovery-reason",
+            "console-dispatch-recovery-actions",
+        ]
 
 
 @pytest.mark.asyncio
@@ -150,9 +146,8 @@ async def test_a_panel_without_a_warning_says_why_on_its_warning_line(
     tmp_path,
 ) -> None:
     """An accepted turn's panel has no warning, so the reason takes that
-    line instead of the buttons' row, and it is back once an action ends. It
-    is drawn in plain words with the way out; the button's tooltip keeps the
-    model's copy (review r2 F4)."""
+    line, and it is back once an action ends. The line and the button's
+    tooltip are the model's copy."""
     recovery = _relaunched_owner(tmp_path, started=False, reconstructable=False)
     intents: list = []
     host = _Host(recovery, intents)
@@ -162,9 +157,8 @@ async def test_a_panel_without_a_warning_says_why_on_its_warning_line(
         warning = region.query_one("#console-dispatch-recovery-warning", Static)
         retry = region.query_one("#console-dispatch-recovery-retry_response", Button)
         assert retry.disabled
-        assert retry.tooltip == RETRY_RESPONSE_REASON
-        assert str(warning.render()) == RETRY_RESPONSE_PANEL_REASON
-        assert "one-shot prefill" not in " ".join(_texts(region))
+        assert retry.tooltip == REASON
+        assert str(warning.render()) == REASON
         assert not region.query("#console-dispatch-recovery-reason")
 
         region.query_one("#console-dispatch-recovery-discard", Button).press()
@@ -172,7 +166,7 @@ async def test_a_panel_without_a_warning_says_why_on_its_warning_line(
         assert str(warning.render()) == "Discarding…"
         intents[0][3]()  # the outcome arrived
         await pilot.pause()
-        assert str(warning.render()) == RETRY_RESPONSE_PANEL_REASON
+        assert str(warning.render()) == REASON
 
 
 @pytest.mark.asyncio
@@ -188,7 +182,7 @@ async def test_available_actions_add_no_reason_line(tmp_path) -> None:
         ).disabled
         assert _texts(region) == [
             "Response delivery status is unknown.",
-            "Retry anyway may send a duplicate request because delivery status is unknown.",
+            CONSOLE_DISPATCH_DUPLICATE_WARNING,
         ]
 
 
@@ -277,14 +271,17 @@ async def _until_laid_out(pilot, screen, widgets) -> None:
 async def test_the_whole_reason_and_both_buttons_are_painted(
     tmp_path, kind, width, request
 ) -> None:
-    """At 80 columns a reason on a row of its own left neither button on
-    screen (the panel's max-height is 8, live ``g04v6-oai/10``): Discard, the
-    one working action, was below the fold. Beside the buttons, a reason that
-    wraps is clipped to its first line, "Retry anyway is unavailable because"
-    (review r1, live ``g04v6-oai/11``), so every row of the reason and of both
-    buttons must be painted, not just one. 120 columns is a control width.
-    Mounted on the real Console screen, so the panel has its real stylesheet
-    and ``ds-panel`` chrome."""
+    """Every row of the reason and of both buttons is painted, at 80 columns
+    too. The panel's border and padding take four rows, so a cap of 8 rows
+    left four for the copy, the two-line duplicate warning and the buttons:
+    a reason on a row of its own pushed both buttons below the fold (live
+    ``g04v6-oai/10``), and beside the buttons the model's reason had 38
+    cells, wrapped to four lines and only "Retry is unavailable because the"
+    was painted (``g04v6-cr-fixes/01``). The reason sits on its own line
+    above the buttons and the cap is 10; only that panel grows, every other
+    one keeps its 8 rows or fewer. 120 columns is a control width. Mounted on
+    the real Console screen, so the panel has its real stylesheet and
+    ``ds-panel`` chrome."""
     truth = replace(_reconstructability(), evidence_reconstructable=False)
     db, conversation_id, repository = _database(tmp_path / "restored.sqlite")
     checkpoint = _insert(
@@ -295,8 +292,8 @@ async def test_the_whole_reason_and_both_buttons_are_painted(
     if kind == "not-sent":
         note_predispatch_block(checkpoint.assistant_message_id)
     expected_reason = {
-        "dispatch-started": RETRY_ANYWAY_REASON,
-        "accepted": RETRY_RESPONSE_PANEL_REASON,
+        "dispatch-started": REASON,
+        "accepted": REASON,
         "not-sent": PREDISPATCH_RETRY_DISABLED_REASON,
     }[kind]
     store, session_id = _restored_store(db, conversation_id)
@@ -348,5 +345,10 @@ async def test_the_whole_reason_and_both_buttons_are_painted(
                 rows == height and height >= 1
                 for rows, height in painted.values()
             ), painted
+            # Above the buttons, and the panel grows only where it must.
+            assert reason.region.bottom <= retry.region.y, (reason.region, retry.region)
+            assert region.outer_size.height <= (
+                10 if kind == "dispatch-started" else 8
+            ), region.outer_size
     finally:
         db.close_connection()

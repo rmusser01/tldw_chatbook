@@ -12,10 +12,7 @@ from textual.css.query import NoMatches
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
-from tldw_chatbook.Chat.console_chat_models import (
-    CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
-    ConsoleDispatchRecoveryState,
-)
+from tldw_chatbook.Chat.console_chat_models import ConsoleDispatchRecoveryState
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,18 +41,6 @@ class ConsoleDispatchRecoveryPresentation:
 
 
 DISPATCH_RECOVERY_BUSY_COPY = "Working… actions are disabled until it finishes."
-#: TASK-34100.3.1 review r2 F4: what the panel draws for the model's
-#: Retry-response reason. The model copy ("one-shot prefill or transient
-#: evidence cannot be reconstructed exactly") stays the action's tooltip, as
-#: dev pins it, but drawn on every accepted panel it read as jargon, and it is
-#: false for an ordinary composer send, which staged nothing (TASK-33621.70).
-#: Same words as the delivery-unknown panel's reason, plus the way out.
-DISPATCH_RECOVERY_RETRY_RESPONSE_REASON = (
-    "Retry response: can't resend exactly. Discard, then Resend."
-)
-_PANEL_REASONS = {
-    CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON: DISPATCH_RECOVERY_RETRY_RESPONSE_REASON,
-}
 
 
 def derive_dispatch_recovery_presentation(
@@ -75,7 +60,7 @@ def derive_dispatch_recovery_presentation(
         if recovery.in_flight
         else " ".join(
             dict.fromkeys(
-                _PANEL_REASONS.get(action.disabled_reason, action.disabled_reason)
+                action.disabled_reason
                 for action in recovery.actions
                 if not action.enabled and action.disabled_reason
             )
@@ -102,11 +87,19 @@ def derive_dispatch_recovery_presentation(
 class ConsoleDispatchRecoveryRegion(Widget):
     """Small recovery surface whose repeated in-flight intents are inert."""
 
+    # TASK-34100.3.1 AC#7: max-height 10, not 8. In the Console the panel's
+    # border and padding take four rows, so 8 left four: at 80 columns the
+    # copy, the two-line duplicate warning and the buttons, with no room for
+    # the two lines an unavailable Retry anyway's reason wraps to there. The
+    # buttons' row is ``height: auto`` (it was 3): Console buttons are one
+    # row tall, and a fixed 3 would add two blank rows to every panel once
+    # the cap no longer clips them. So only a panel that shows that reason
+    # beside a warning grows.
     BUNDLED_CSS = """
     ConsoleDispatchRecoveryRegion {
         display: none;
         height: auto;
-        max-height: 8;
+        max-height: 10;
         padding: 0 1;
         overflow-y: auto;
     }
@@ -125,7 +118,7 @@ class ConsoleDispatchRecoveryRegion(Widget):
     }
 
     ConsoleDispatchRecoveryRegion #console-dispatch-recovery-actions {
-        height: 3;
+        height: auto;
         width: 1fr;
     }
 
@@ -176,22 +169,18 @@ class ConsoleDispatchRecoveryRegion(Widget):
             )
             button.tooltip = action.disabled_reason or action.label
             buttons.append(button)
-        # Never on a row of its own: at 80 columns a row more pushed both
-        # buttons below the panel's fold (max-height 8). With no warning, the
-        # reason takes the warning line (see ``_warning_line``); beside a
-        # warning, it shares the buttons' row, so its copy must fit there.
-        reason = (
-            [
-                Static(
-                    presentation.reason,
-                    id="console-dispatch-recovery-reason",
-                    markup=False,
-                )
-            ]
-            if presentation.reason and presentation.warning
-            else []
-        )
-        yield Horizontal(*buttons, *reason, id="console-dispatch-recovery-actions")
+        # The reason is drawn whole, in the model's words, on a line above
+        # the buttons: on the warning line when the panel has no warning (see
+        # ``_warning_line``), else on a line of its own under the warning.
+        # Beside the buttons it had 38 cells at 80 columns, too few for the
+        # model's reason (review of 7ec429702b).
+        if presentation.reason and presentation.warning:
+            yield Static(
+                presentation.reason,
+                id="console-dispatch-recovery-reason",
+                markup=False,
+            )
+        yield Horizontal(*buttons, id="console-dispatch-recovery-actions")
 
     def sync_recovery(
         self,
