@@ -5394,6 +5394,20 @@ the error mapping), and say so. 15 key-only listings remain unseen as of this en
 a key arrives, run the capture and also run the app's own discovery and a streamed reply
 through the engine against the real API, not just the replay.
 
+## A public route that ignores a bad key cannot show the key was never sent (TASK-34100.2.2, 2026-12-03)
+
+**Incident.** The smoke script's new OpenRouter check must never send a key. A live run
+with `OPENROUTER_API_KEY` set to the repo's invalid key exited 0, and its evidence file
+first said "the key answers 401, so no key was sent". A curl check then showed
+`GET https://openrouter.ai/api/v1/models` answers 200 with that key and with none: the
+public route ignores `Authorization`, so the green run proved nothing about the header.
+
+**What to do.** Before citing a live run as proof that something was *not* sent, show
+that sending it would change the answer on that exact route. If it would not, the proof
+is a test that inspects the outgoing request
+(`Tests/LLM_Provider_Catalog/test_smoke_shipped_model_ids.py::test_the_openrouter_check_never_sends_a_key`),
+and the live evidence says only what it shows.
+
 ## Normal workflow cancellation can leave an always() job queued
 
 **PR3011, 2026-10-04.** The superseded required workflow run37232967293 stayed queued after normal cancellation because its final job uses `if: always()`. The replacement run37237159500 remained pending behind the same concurrency group. After verifying the old run's head differed from the current PR head, GitHub's force-cancel endpoint ended only that obsolete run; the replacement then created its test jobs. Normal cancellation is still the first step. If it leaves an always job queued, verify the exact obsolete run and current head before using the [documented force-cancel endpoint](https://docs.github.com/en/rest/actions/workflow-runs#force-cancel-a-workflow-run). No current gate, policy or peer run was bypassed.
