@@ -98,7 +98,14 @@ async def test_same_id_stale_fallback_snapshot_refuses_before_composer_mirror(
         )
         assert captured.session_id == case.session.id
         assert not case.store.session_inputs_are_current(captured, include_draft=False)
-        case.composer.load_draft("unmirrored newer draft")
+        # The mounted composer publishes each load to the store (TASK-43746);
+        # this edit is one the store has not mirrored yet.
+        observer = case.composer._authored_draft_observer
+        case.composer._authored_draft_observer = None
+        try:
+            case.composer.load_draft("unmirrored newer draft")
+        finally:
+            case.composer._authored_draft_observer = observer
         before = case.store.session_input_snapshot(case.session.id)
         with pytest.raises(RecoveryRequired, match="console_snapshot_owner_changed"):
             await queue._launch_chain_async(

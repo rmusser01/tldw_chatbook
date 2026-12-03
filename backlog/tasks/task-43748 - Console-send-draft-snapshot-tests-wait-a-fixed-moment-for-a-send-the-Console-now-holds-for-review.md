@@ -1,10 +1,11 @@
 ---
 id: TASK-43748
 title: "Console send-draft snapshot tests wait a fixed moment for a send the Console now holds for review"
-status: To Do
-assignee: []
+status: Done
+assignee:
+- '@claude'
 created_date: '2026-11-30 23:53'
-updated_date: '2026-11-30 23:53'
+updated_date: '2026-12-03 18:44'
 labels:
 - follow-up
 - tests
@@ -44,7 +45,35 @@ Found in round 30 (TASK-42656). On dev a1e85a8fc9, under the scratch-profile wra
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each red node has a verdict with evidence
-- [ ] #2 Stale tests wait for the send the way the product now does it (review, readiness) with their assertions kept; product defects are fixed or filed
-- [ ] #3 The xfail marks naming this task are gone and the files pass 3 of 3 under load
+- [x] #1 Each red node has a verdict with evidence
+- [x] #2 Stale tests wait for the send the way the product now does it (review, readiness) with their assertions kept; product defects are fixed or filed
+- [x] #3 The xfail marks naming this task are gone and the files pass 3 of 3 under load
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Run every red node with `--runxfail` at base and read the send-stage diagnostics; give each node a verdict (stale or product defect) with evidence.
+2. Stale tests: wait for the send the way the product does it now (the async launch, the received route's review, readiness) and keep their assertions; keep edits to the functions that must change (PR #3890 rewrites `test_console_enter_schedules_visible_send_without_a_watchdog`: take the same shape).
+3. The deleted-owner "coroutine raised StopIteration" notice: prove or refute it as a product defect; a defect is fixed test-first.
+4. `test_default_config_second_chat_reaches_provider_while_first_reply_runs[writable]`: trace its three messages and fix the test or the product.
+5. Remove the xfail marks; the files pass 3 of 3 under load.
+
+## Implementation Notes
+
+Evidence: every node run with `--runxfail` on dev 6b4da075a2 under the wrapper at `-n 2` (21 of the file's 34 red in that run, the writable node red), read node by node; the send-stage notices read with a temporary notify spy.
+
+**Seven stale: they wrapped the inline launch a managed Console refuses.** `custody_snapshots_draft_before_late_keystrokes`, `mouse_send_completion_preserves_text_typed_after_acceptance`, `pre_durable_failure_keeps_newer_typing_and_recovery`, `blocked_send_retains_exact_recovery_after_runtime_custody`, `double_enter_sends_once_and_loses_nothing`, `fresh_profile_first_send_resolves_real_session_not_sentinel`, `hidden_send_keeps_draft_and_unblocks_next_send`. Wrapping `_prompt_queue._launch_chain` made dispatch take the synchronous launch, whose capture raises "Console preparation source unavailable; Send again." under a managed runtime (11d71e5db5), so the dispatch returned False or the patched submit was never entered. `_record_launches` now wraps `_launch_chain_async` (the send prepares off the UI pump, then takes custody), which also keeps the send on the ordinary dispatch as the patched send gate does; the 20 x 10 ms waits became `until(...)` (15 s bound). The fresh-profile test's orphaned store state (a visible chat, no active chat) is healed by the Console's own UI sync during that await, which switched the composer and refused the send ("Console chat changed before send; the draft was kept in its original chat."); the test lets that sync run first and sends from the chat it shows.
+
+**Two stale: a spy on the synchronous builder.** `same_session_send_waits_for_pending_enter_token`, `mouse_send_cannot_claim_another_sessions_pending_enter`: replacing `_build_console_turn_execution_context` made the async capture take the refused fallback. `_record_context_sessions` spies on `wiring._capture_console_configuration_async`, the capture a send now goes through.
+
+**Product defect, fixed: `test_console_deleted_owner_refuses_and_keeps_captured_inputs`.** The notice "coroutine raised StopIteration" was real: `_prepare_console_turn_to_runtime` read the session with a bare `next()`, and inside a coroutine the StopIteration for a closed chat became that RuntimeError, shown verbatim. It now raises "Console session is closed." (as `_precapture_turn_authority` does). Red on the notice assertion before, green after; mutation (the new `if session is None` clause removed): red (KeyError).
+
+**Stale, the route: `submit_exception_retains_exact_recovery_and_keeps_app_alive` and the nine flaky nodes** (`setup_refusal_after_custody_preserves_exact_recovery` x4, `refusal_recovery_restore_never_overwrites_another_visible_owner`, `custody_refusal_recovery_respects_durable_acceptance_and_undo` x4). A stock Send now goes to the received route when it qualifies: the dispatch returns False while a worker owns the hook review (TASK-33621.28) and the text stays in the composer until it is accepted (TASK-33621.20). When the route declined (cold sources), the old custody dispatch ran and they passed: that was the flake. They pin the custody dispatch's recovery, so `_record_launches` keeps them on it; the submit-exception test waits for the recovery instead of 0.5 s.
+
+**Stale: `enter_schedules_visible_send_without_a_watchdog`.** The same hunk as PR #3890: a send-ready harness (`build`, `ready_console`) and a wait for the real readiness instead of forcing the button.
+
+**Stale arrangement: `test_default_config_second_chat_reaches_provider_while_first_reply_runs[writable]`.** Its writable folder bindings are the one-time Full agent tools check's signal (TASK-34100.5.3.2). That boot worker's config write (`run_full_agent_tools_upgrade < _write_full_agent_tools_on < insert_absent_cli_config_bool`, caught with a stack spy in the private child) bumped the config identity during the first send: `OriginalSourceChanged` from `native_source_storage._check_original_sources`, or a caller-cancelled native commit (`SETTLEMENT_FAILED`, "Response recovery failed. Try again or discard.", no provider call). Once it lands, Full agent tools are on and the light-set assertions fail too (`assert not first["opaque"]`). The case measures the light set with writable bindings, so its config now keeps the light set explicitly (`full_agent_tools_enabled=false`), as a user can. The send failing in that window, which the module docstring says gets the light set, is filed as TASK-43755.
+
+All xfail marks naming this task are gone. Files: Tests/UI/test_console_send_draft_snapshot.py, Tests/Chat/test_console_default_send_capture.py, tldw_chatbook/UI/Console_Modules/wiring.py; follow-up TASK-43755.
+
+**Measured.** Serial, the sandboxed step's flags (`-p no:xdist --timeout=180 --tb=short`), base then branch back to back at load 17-27: base 35 passed, 27 xfailed in 120.7 s; branch 61 passed in 242.4 s (+121.7 s). The 23 tests on the mounted Console cost it: 151.5 s together on the branch (5.0-10.1 s each, about 5-8 s of it the mount), where the xfails cost about 2.2-3 s of setup each. The three files at `-n 2`: 98 passed in each of three rounds (266.1 s, 298.8 s, 259.6 s; load 16-27).

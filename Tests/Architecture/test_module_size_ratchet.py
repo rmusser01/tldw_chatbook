@@ -1514,7 +1514,10 @@ _BUDGETS: dict[str, int] = {
     # The ordinary send route captures the chat's mix-ins and their revision
     # (its one capture is here), and refused selection feedback goes to
     # sent_draft.py.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4000,
+    # 2026-12-03, TASK-43746/43748 (owner rule: raise by the change's own
+    # lines): 4000 -> 4007 (+7). A Send's draft mirror records the visible
+    # revision, and a chat closed before preparation refuses as closed.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4007,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
