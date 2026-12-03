@@ -30,7 +30,7 @@ Measured: a send in flight when that write lands does not get the light set; it 
 - One run: the first send raised `OriginalSourceChanged: original agent storage source changed` from `native_source_storage._check_original_sources` (the config-identity clause), reached through `admit_ordinary_turn < tree.check_local_sources`.
 - Other runs: the turn was accepted, its native commit ended caller-cancelled, and `submit_draft` returned `blocker=SETTLEMENT_FAILED`, `provider_started=False`, run state "Response recovery failed. Try again or discard." No provider call was made.
 
-The writable case now keeps the light set explicitly (it pins two chats' concurrency on the light set, not this window). Owner decision 2026-12-03 (decision 16 of round 31): "Hold until the check lands (Recommended)": "The send waits (usually well under a second) for the one-time check to finish, then goes out with the tool set the check chose. No error, and nothing to retry."
+The writable case now sets `full_agent_tools_enabled = false` in its config, so the check records `EXPLICIT` and writes nothing (that case pins two chats' concurrency on the light set, not this window); it does not wait for the check. The `held_check` case pins the window. Owner decision 2026-12-03 (decision 16 of round 31): "Hold until the check lands (Recommended)": "The send waits (usually well under a second) for the one-time check to finish, then goes out with the tool set the check chose. No error, and nothing to retry."
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
