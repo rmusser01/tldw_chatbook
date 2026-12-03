@@ -40,7 +40,8 @@ from typing import Any
 
 from textual.markup import escape as escape_markup
 
-_UNCHECKED_SUFFIX = "(key not checked)"
+_UNCHECKED_NOTE = "key not checked"
+_UNCHECKED_SUFFIX = f"({_UNCHECKED_NOTE})"
 
 
 def _key(provider_key: object) -> str:
@@ -271,7 +272,9 @@ def mark_unchecked_listing_keys(
             the row's detail, where ``build_summary_rows`` writes the bare
             ``[chat_defaults]`` provider. A row whose detail is copy (a Model
             skip's 'NVIDIA NIM (connection saved)') must name it here, or
-            the mark never fires (TASK-34100.7 code review, item 1).
+            the mark never fires (TASK-34100.7 code review, item 1); its note
+            then joins that parenthetical: '(connection saved; key not
+            checked)'.
 
     Returns:
         The rows, with an unchecked Provider row marked.
@@ -293,8 +296,15 @@ def mark_unchecked_listing_keys(
             return True
         return not (key_verified_for is not None and key_verified_for(named))
 
+    def noted(detail: str) -> str:
+        # Re-review item 3: a named row's copy ends in its own parenthetical
+        # ('NVIDIA NIM (connection saved)'), which takes the note inside it.
+        if provider is not None and detail.endswith(")"):
+            return f"{detail[:-1]}; {_UNCHECKED_NOTE})"
+        return f"{detail} {_UNCHECKED_SUFFIX}"
+
     return tuple(
-        replace(row, state=ROW_DEFAULT, detail=f"{row.detail} {_UNCHECKED_SUFFIX}")
+        replace(row, state=ROW_DEFAULT, detail=noted(row.detail))
         if unchecked(row)
         else row
         for row in rows

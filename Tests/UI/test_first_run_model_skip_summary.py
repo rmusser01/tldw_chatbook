@@ -293,8 +293,8 @@ async def test_the_skip_confirm_says_the_provider_rejected_the_key(
 @pytest.mark.parametrize(
     ("provider", "key_verified", "row"),
     [
-        ("nvidia", False, "– Provider — NVIDIA NIM (connection saved) (key not checked)"),
-        ("openrouter", False, "– Provider — OpenRouter (connection saved) (key not checked)"),
+        ("nvidia", False, "– Provider — NVIDIA NIM (connection saved; key not checked)"),
+        ("openrouter", False, "– Provider — OpenRouter (connection saved; key not checked)"),
         ("openrouter", True, "✓ Provider — OpenRouter (connection saved)"),
     ],
     ids=["nvidia-no-key-check", "openrouter-unverified", "openrouter-verified"],

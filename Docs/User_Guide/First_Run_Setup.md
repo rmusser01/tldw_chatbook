@@ -94,7 +94,7 @@ tracker then marks Model with !, and the **Summary** reads "✓ Provider —
 model from *Provider* to start chatting"; its **Review provider setup** then
 opens the Model step. A key setup could not check is never ticked there
 either (see [How setup checks your key](#how-setup-checks-your-key)): "–
-Provider — NVIDIA NIM (connection saved) (key not checked)". The row is read
+Provider — NVIDIA NIM (connection saved; key not checked)". The row is read
 from the saved config, not from what the wizard remembers: if the key is
 removed after the skip (in another window, say), the Provider row is the one
 config gives, such as "✗ Provider — no credentials or saved endpoint", and
@@ -371,7 +371,7 @@ valid key. Some providers need more than that:
   key and there is no key endpoint, so the key is not checked until your
   first message. Setup says the list "can't confirm this one here" and never
   shows ✓; the summary reads "– Provider — nvidia (key not checked)", or
-  "– Provider — NVIDIA NIM (connection saved) (key not checked)" after a
+  "– Provider — NVIDIA NIM (connection saved; key not checked)" after a
   skipped Model step.
 
 The summary's Provider row shows ✓ for OpenRouter and Hugging Face only when
