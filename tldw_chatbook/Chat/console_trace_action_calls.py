@@ -213,8 +213,12 @@ def _starts_with_user(
         # A Continue's instruction is no user row (ADR-337 amendment
         # 2026-11-26, point 3): a send that replaced it is a send
         # (TASK-33621.221).
-        # ponytail: read by its text, as the request's rule reads it; a PII
-        # rule that masks that text makes it a user row again (refused).
+        # ponytail: read by its stored text only; the request's rule also
+        # checks the action and the saved replies before it, which the
+        # agent path does not store. A user's own transformed message
+        # ending with that text reads as one too (the send after it is then
+        # proven by the completed-turn transition, captured all the same),
+        # and a PII rule that masks the text makes it a user row (refused).
         artifact = service.repository.get_artifact(cursor, artifact_id or "")
         try:
             content = json.loads(artifact.sanitized_bytes).get("content")

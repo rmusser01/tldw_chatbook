@@ -1735,14 +1735,22 @@ and after startup recovery).
 Within the rules above; no new kind of row, no schema change.
 
 1. **A one-item replacement over a cold parent.** The planner admits an append
-   or a one-item replacement (Decision 10; 2026-10-27). A new turn's first call
-   never has a live surface checkpoint it may extend: each accepted turn has a
-   policy id of its own, and a checkpoint of another route or head is set aside.
-   Its parent is then built from committed references, as the completed-turn
-   transition and the rewritten tail already build theirs: every retained row
-   matches its committed reference, and every recorded row's reference must
-   resolve. The live checkpoint is only a cache (the database stays
-   authoritative). Before, a one-item replacement over such a parent was refused
+   or a one-item replacement (Decision 10; 2026-10-27). The planner sets the
+   live surface checkpoint aside when an artifact row of the recorded surface
+   carries another policy id (each accepted turn has its own), or when the
+   route or head differs; a surface of saved rows only keeps it, and a new
+   turn's first call is then planned warm. Over a cold parent the parent is
+   built from committed references, as the completed-turn transition and the
+   rewritten tail already build theirs: every retained row matches its
+   committed reference, and every recorded row's reference must resolve.
+   Review of 2026-12-03: when those rows' policies also disagree with the
+   call's (PII redaction or another disclosure setting changed), the
+   checkpoint is set aside as well; before, the live factory refused
+   `trace_policy_mismatch` where a restarted one planned cold and captured.
+   Now both plan alike (measured after a deleted message, mix-ins, plain path,
+   and after a stopped Continue, bare agent; warm and after a restart), and
+   the cold parent proves every kept row again under the call's policy, byte
+   for byte. Before, a one-item replacement over such a parent was refused
    `surface_replacement_checkpoint_unavailable`; that refusal is gone. The one
    incoming row is the new user (or its transform); it removes the recorded
    rows after the matched prefix, at most 256 stored sequences, and, like an
@@ -1770,10 +1778,15 @@ Within the rules above; no new kind of row, no schema change.
      replacement that started at a user row. A Continue's instruction is no
      user row (point 3: a provider-only artifact), so a send that replaced it
      is planned as any send after a send, by the completed-turn transition. The
-     ledger names the instruction by its stored text, as the request side does
-     (`continued_turn_index`); a PII rule that masks that text makes the send
-     read as after an action's run, whose proof then refuses
-     (`unsupported_surface_change`). A send that replaced a deleted message's
+     ledger names the instruction by its stored text only: the request side
+     (`continued_turn_index`) also checks the call's action, the
+     `active_request` source and the saved replies before it, and the agent
+     path stores no action. So a user's own transformed message (a mix-in or
+     dictionary transform) whose text ends with the instruction reads as one
+     too; the send after it is then proven by the completed-turn transition
+     rather than the after-action rule, and is captured all the same. A PII
+     rule that masks the text makes the send read as after an action's run,
+     whose proof then refuses (`unsupported_surface_change`). A send that replaced a deleted message's
      user row still reads as after an action's run, and the rewritten tail
      proves the next send.
 3. **Measured** (real controller, agent bridge, gateway, store and trace
@@ -1790,7 +1803,38 @@ Within the rules above; no new kind of row, no schema change.
    resolved (the parent builder refuses), and every anchor the proofs above do
    not name. Two anchor limits measured here (the 12 shapes of TASK-33621.240,
    and a Capture Off message right after a Stop) are lifted, mostly, by the
-   owner-approved amendment below.
+   owner-approved amendment below. Measured after it (review of 2026-12-03):
+   - Compact now after a stopped Continue, then a message, on the agent path
+     (bare, AGENTS.md, mix-ins, both): `unsupported_surface_change`, the same
+     on dev; captured on the plain path (TASK-33621.242).
+   - After the message that followed a deleted message in a mix-in chat on
+     the agent path, deleting that message's reply, then a message:
+     `unsupported_surface_change` (that send reads as after an action's run,
+     whose proof carries the run's verified reply; TASK-33621.241's notes).
+   - A Regenerate of the stopped Continue's reply: refused
+     `trace_fresh_turn_requires_owned_recovery`, the same on dev. Its turn
+     holds the stopped call, still of unknown delivery, and an unresolved
+     earlier call of its turn refuses an action's call (2026-11-26, point 2);
+     only a send's first call may re-record such a turn (2026-11-30, point
+     1). Retry and Resend do not apply to it ("Only failed messages can be
+     retried.", "Only the last broken turn can be resent."). The next
+     message is captured.
+   - Captured after decision 15 (refused at the TASK-33621.221 commit): a
+     message after a stopped Continue, edited in place, then the next ones.
+
+### Engineering clarification recorded 2026-12-03: the source-only completed-turn witness (TASK-33621.241)
+
+The completed-turn transition may restore a transformed user's saved source
+without an assistant row only after a run that ended ERROR, STOPPED or
+INTERRUPTED (2026-09-08). The runtime built that witness after a COMPLETE run
+too (the user deleted its reply), and its validation could only refuse
+(`completed_tool_turn_unavailable`), while "validation errors are not caught to
+retry with another proof". It is no longer built for a COMPLETE run, so the
+rewritten tail proves that request: the turn's saved user, then the new one,
+parent-linked. Measured: the message after a deleted last reply, in mix-in
+chats (prompt mix-ins, with and without AGENTS.md; agent and plain path),
+refused on dev 6b4da075a2, now captured (two messages each); the call that bore
+the deleted reply keeps its row.
 
 ### Amendment recorded 2026-12-03 (owner-approved, decision 15): any rewritten tail may hang off a reply the request skips (TASK-33621.240)
 
@@ -1836,7 +1880,11 @@ parent is the last kept row, as an action's own call already may since
    stopped reply inside the history, not at its oldest row. A skip inside
    the history is not admitted (`unsupported_surface_change`,
    `count_or_span`), and the re-record refuses another turn's message there
-   (2026-11-30, point 5). **Send without capture** sends it.
+   (2026-11-30, point 5). **Send without capture** sends it, but the next
+   captured message stops again, and a Continue or Regenerate of the last
+   reply is refused and undone. Measured to clear it (mix-ins, agent and
+   plain path): deleting the empty reply the Stop left, deleting the Capture
+   Off message, or an Edit & resend of the stopped message.
 
 ## Current-owner integration amendment (2026-10-13)
 

@@ -5185,9 +5185,10 @@ async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusa
     tmp_path, monkeypatch, shape, plain_path
 ):
     """A Continue stopped before any reply. The next message replaces the
-    Continue's instruction row with its own (a one-item replacement over a
-    cold parent), and the message after it is a send after a send, so both
-    are captured and no refused trace reservation is logged. The stopped
+    Continue's instruction row with its own, a one-item replacement (with
+    AGENTS.md on the agent path its project rows come too, and the re-record
+    plans it instead), and the message after it is a send after a send, so
+    both are captured and no refused trace reservation is logged. The stopped
     call keeps `dispatch_unknown` and bears no response (TASK-33621.221)."""
     from tldw_chatbook.Chat import console_send_diagnostics
 
@@ -6143,6 +6144,90 @@ async def test_the_message_after_a_deleted_message_is_captured(
         await _two_captured(app)
 
         assert len(_calls(app)) == before + 2
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain_path"])
+@pytest.mark.parametrize("shape", ["mixins", "agents_md+mixins"])
+async def test_the_message_after_a_deleted_last_reply_is_captured(
+    tmp_path, monkeypatch, shape, plain_path
+):
+    """Only the last reply is deleted. The next request restores that
+    turn's saved user and appends the new one without a reply between: the
+    completed-turn transition cannot prove it (its call completed), so it no
+    longer claims it, and the rewritten tail proves the saved branch
+    (TASK-33621.241). The deleted reply's call keeps its row."""
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project="agents_md" in shape,
+        hosted=True,
+        plain_path=plain_path,
+        mixins=True,
+    ) as app:
+        await _send(app, "Hello")
+        await _send(app, "And now?")
+        await _send(app, "Later")
+        app.store.delete_message(_last(app, "assistant").id)
+        before = _call_rows(app)
+
+        await _two_captured(app)
+
+        assert _call_rows(app)[: len(before)] == before
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("restart", [False, True], ids=["warm", "restarted"])
+@pytest.mark.parametrize(
+    ("journey", "shape", "plain_path"),
+    [("deleted", "mixins", True), ("stopped_continue", "bare", False)],
+    ids=["deleted-mixins-plain_path", "stopped_continue-bare-agent"],
+)
+async def test_a_disclosure_change_plans_alike_warm_and_after_a_restart(
+    tmp_path, monkeypatch, journey, shape, plain_path, restart
+):
+    """PII redaction is turned on before the message after a deleted message
+    or a stopped Continue. A live parent whose rows carry another policy is
+    set aside, as after a restart, and the cold parent proves every kept row
+    again under the new policy: both factories capture the next messages
+    (TASK-33621.222 review). Before, the live one refused
+    `trace_policy_mismatch`."""
+    replies = []
+    async with _console(
+        tmp_path,
+        monkeypatch,
+        project=False,
+        hosted=True,
+        plain_path=plain_path,
+        mixins=shape == "mixins",
+        replies=replies,
+    ) as app:
+        session = app.session.id
+        await _send(app, "Hello, write to bob@example.org")
+        if journey == "deleted":
+            await _send(app, "And now?")
+            await _send(app, "Later")
+            app.store.delete_message(_last(app, "user").id)
+        else:
+            await _stop_a_continue(app, replies)
+        app.store.replace_session_trace_privacy_override(
+            session,
+            capture_enabled=True,
+            pii_redaction_enabled=True,
+            expected_policy_revision=app.controller.capture_policy_snapshot(
+                session
+            ).policy_revision,
+        )
+        if restart:
+            app.restart_factory()
+
+        for text in ("And then?", "Finally?"):
+            calls = len(_calls(app))
+            await _send(app, text)
+            assert app.reservation_errors == []
+            assert app.controller.run_state.status.value == "completed"
+            assert len(_calls(app)) == calls + 1
+            assert len(_traced(app)) == len(app.wire())
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")

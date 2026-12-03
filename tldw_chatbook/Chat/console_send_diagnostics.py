@@ -188,7 +188,6 @@ _TRACE_FAILURE_CATEGORIES = frozenset(
         "surface_provenance_mismatch",
         "surface_reference",
         "surface_replacement_chain",
-        "surface_replacement_checkpoint_unavailable",
         "surface_replacement_link",
         "surface_replacement_order",
         "surface_replacement_range",

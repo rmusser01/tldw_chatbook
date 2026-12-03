@@ -3218,22 +3218,19 @@ class ConsoleTraceService:
         )
         if checkpoint is not None and current_policy_id is not None:
             parent = self._parent_capabilities[id(checkpoint)]
-            current_policy = self.repository.get_policy(cursor, current_policy_id)
             if any(
                 policy.policy_id != current_policy_id
                 for policy in parent.surface_policies
             ):
-                if current_policy is None or not all(
-                    trace_policies_agree(policy, current_policy)
-                    for policy in parent.surface_policies
-                ):
-                    raise ValueError("trace_policy_mismatch")
+                # Rows of another policy, agreeing or not: plan as a cold
+                # factory does, proving every kept row again under this
+                # call's policy (TASK-33621.222 review).
                 checkpoint = None
         bootstrap = checkpoint is None and predecessor is not None
         if (
             (compound and completed_tool_turn.project_context_count is not None)
             # Any replacement over a cold parent, a one-item one too
-            # (TASK-33621.222): the live checkpoint is only a cache.
+            # (TASK-33621.222).
             or (replacement_range is not None and bootstrap)
             # The live checkpoint has the surface's slot as it was.
             or slot_change is not None

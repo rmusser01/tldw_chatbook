@@ -970,7 +970,12 @@ class ConsoleTraceBoundaryFactory:
                             assistant_revision_id = None
                         if (
                             assistant_revision_id is not None
+                            # Restoring the source alone proves only a turn
+                            # that failed or stopped (2026-09-08): a complete
+                            # one whose reply is gone goes to the rewritten
+                            # tail (TASK-33621.241).
                             or source_revision_id is not None
+                            and terminal.state is not TraceCallState.COMPLETE
                             or discarded_assistant_id is not None
                             or closed_assistant_id is not None
                         ):
