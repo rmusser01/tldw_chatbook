@@ -120,12 +120,10 @@ its request, and its card stays **Response accepted; waiting for dispatch.** wit
 **Retry response**: it changes to **Response delivery status is unknown** only
 once its request goes out. A retry that stops before then (the trace refuses
 it, or Chatbook quits first) leaves the card as it was, also when you reopen the
-chat. A **Retry response** that sends the request Chatbook still holds (below)
-does not yet work that way in an agent chat: refused by the trace, it says
-"Trace capture could not start. Retry, Send without capture, or Cancel." and
-shows no recovery card, and if Chatbook quits during it, the reopened chat says
-**Response delivery status is unknown** with **Retry anyway**, although nothing
-was sent. See [what is captured](semantic-trace-capture.md).
+chat. So does a **Retry response** that sends the request Chatbook still holds
+(below): refused by the trace, it says "Trace capture could not start. Retry,
+Send without capture, or Cancel." and the card keeps **Retry response**. See
+[what is captured](semantic-trace-capture.md).
 
 While Chatbook still holds a request that was accepted but never sent (until you
 close the chat or restart), **Retry response** stays enabled whatever the message

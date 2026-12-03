@@ -232,7 +232,12 @@ before the trace reserves. The rotation keeps the closed `accepted` state and
 payload hash; like the existing writes it bumps the message version, so it
 records one more sync-log update. Measured, it adds no trace semantic
 revision (state and content are unchanged), although the option text expected
-one. Retry anyway and a held Retry response are unchanged.
+one. Retry anyway is unchanged: its press rotates its `dispatch_started`
+attempt. A Retry response that sends the request Chatbook still holds keeps
+its single write, `accepted -> dispatch_started`, but makes it at provider
+entry on both paths (2026-12-03, TASK-33621.223): the agent path used to write
+it before its worker existed, so a trace refusal left no card and a crash
+there reopened as Retry anyway.
 
 The start names its own press's attempt, and the store and the repository
 refuse it unless the checkpoint is still `accepted` with that attempt. Every

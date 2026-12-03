@@ -13202,6 +13202,7 @@ class ConsoleChatController:
                     provider_started=False,
                 )
             from .console_hook_preparation import bind_hook_preparation_session
+            from .console_retry_capture import ProviderEntryGate
 
             with bind_hook_preparation_session(self, session_id):
                 reason = await self.hook_admission_reason()
@@ -13256,7 +13257,13 @@ class ConsoleChatController:
                     mixin_attempt_id=commit.checkpoint.attempt_id,
                     preparation_id=None,
                     stream_signals=continuation.stream_signals,
-                    before_provider_dispatch=enter_provider_dispatch,
+                    # A held Retry response starts at provider entry on the
+                    # agent path too (ADR-079; TASK-33621.223).
+                    before_provider_dispatch=(
+                        ProviderEntryGate(enter_provider_dispatch)
+                        if continuation.held_retry_response
+                        else enter_provider_dispatch
+                    ),
                     compaction_ask_bypassed=self._consume_compaction_hold_answer(
                         preparation_id
                     ),

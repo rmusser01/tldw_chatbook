@@ -43,6 +43,15 @@ from Tests.Chat.test_console_turn_resend import (
     _Gateway,
     _path,
 )
+from Tests.Chat.test_console_trace_action_calls import (
+    _chat_capture_off,
+    _checkpoint_row,
+    _console as _traced_console,
+    _last,
+    _reopened_after_a_kill,
+    _retry_anyway,
+    close_idle_handles,  # noqa: F401 -- the Retry journeys' fixture
+)
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
 from tldw_chatbook.Chat.chat_conversation_scope_service import (
@@ -56,6 +65,7 @@ from tldw_chatbook.Chat.console_chat_models import (
 )
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_conversation_hydration import hydrate_console_session
+from tldw_chatbook.Chat.console_dispatch_repository import ConsoleDispatchRepository
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from tldw_chatbook.Chat.console_turn_resend import resend_target_id, resend_turn
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
@@ -544,3 +554,98 @@ async def test_missing_policy_repair_survives_restart_and_reuses_accepted_rows(
         (pending_assistant_id, REPLY),
     ]
     assert relaunched.store.dispatch_recovery_for_session(relaunched.session_id) is None
+
+
+# Retry presses through the real controller, agent bridge, gateway and trace
+# (the harness of Tests/Chat/test_console_trace_action_calls.py).
+
+
+def _db_copy(app, path):
+    """Copy the chat's database as a kill would leave it."""
+    with (
+        closing(sqlite3.connect(app.db.db_path_str)) as source,
+        closing(sqlite3.connect(path)) as copy,
+    ):
+        source.backup(copy)
+
+
+def _reopened_labels(path, conversation_id):
+    with closing(CharactersRAGDB(path, "reopened")) as db:
+        card = ConsoleDispatchRepository(db).reconcile_for_session(conversation_id)
+        return [row.label for row in card.actions]
+
+
+def _held_card(app):
+    card = app.store.dispatch_recovery_for_presentation(app.session.id)
+    assert card is not None, "no recovery card"
+    return card.visible_copy, [(row.label, row.enabled) for row in card.actions]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
+async def test_a_held_retry_response_the_trace_refuses_keeps_its_card(
+    tmp_path, monkeypatch, plain_path
+):
+    """A Retry response that sends the request Chatbook still holds, in a
+    captured AGENTS.md chat: the trace refuses its call at the reservation.
+    Nothing went out, so the card still offers Retry response, and a crash at
+    that reservation reopens the same way. On the agent path its checkpoint
+    used to move to dispatch_started before the agent worker existed: no
+    card, and the crash copy reopened as Retry anyway (TASK-33621.223). The
+    held path now starts at provider entry too (ADR-079, owner decision 14).
+    The trace card's Send without capture then sends it once."""
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
+
+    async with _traced_console(
+        tmp_path, monkeypatch, hosted=True, plain_path=plain_path
+    ) as app:
+        with monkeypatch.context() as patch:
+
+            def fails(*_args, **_kwargs):
+                raise RuntimeError("dispatch did not start")
+
+            patch.setattr(
+                app.store.persistence.console_dispatch_repository, "cas_state", fails
+            )
+            await app.controller.submit_draft("Hello", session_id=app.session.id)
+        held = _held_card(app)
+        assert held == (
+            "Response accepted; waiting for dispatch.",
+            [("Retry response", True), ("Discard", True)],
+        )
+        killed = tmp_path / "killed.sqlite"
+        with monkeypatch.context() as patch:
+            reserve = ConsoleTraceService.prepare_current_surface_delta
+
+            def killed_there(self, *args, **kwargs):
+                _db_copy(app, killed)
+                patch.setattr(
+                    ConsoleTraceService, "prepare_current_surface_delta", reserve
+                )
+                raise ValueError("unsupported_surface_change")
+
+            patch.setattr(
+                ConsoleTraceService, "prepare_current_surface_delta", killed_there
+            )
+            result = await app.controller.retry_dispatch_recovery(app.session.id)
+
+        assert app.sent == []
+        assert result.visible_copy == (
+            "Trace capture could not start. Retry, Send without capture, or Cancel."
+        )
+        # The trace card's actions lead meanwhile, as on the plain path.
+        assert _held_card(app) == (
+            held[0],
+            [("Retry response", False), ("Discard", False)],
+        )
+        assert _reopened_labels(killed, app.session.persisted_conversation_id) == [
+            "Retry response",
+            "Discard",
+        ]
+        app.reservation_errors.clear()
+
+        # The trace card's Send without capture sends the held request once.
+        assert (await app.controller.send_without_capture(result.preparation_id)).accepted
+        assert len(app.sent) == 1
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None
