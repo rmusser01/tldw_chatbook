@@ -164,6 +164,13 @@ def still_held(screen: Any) -> bool:
         return False
     path = getattr(screen, "_console_emergency_stop_path", None)
     if path is None:
+        state = emergency_stop.current_emergency_stop()
+        _reread(screen)
+        if not state.active:
+            screen._console_emergency_stop_copy = ""
+            if screen.is_mounted:
+                screen._sync_console_control_bar()
+            return False
         return True
     state = read_emergency_stop(path)  # Never raises: an unreadable file holds.
     note_state(screen, path, state)
