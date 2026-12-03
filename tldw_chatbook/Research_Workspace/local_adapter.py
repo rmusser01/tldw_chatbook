@@ -1156,21 +1156,6 @@ class LocalResearchWorkspaceAdapter:
         desired = tuple(self._canonical_media_id(item) for item in source_ids)
         if len(desired) != len(set(desired)):
             raise ValueError("source_ids must be a unique bounded list")
-        membership_groups = await asyncio.gather(
-            *(
-                asyncio.to_thread(self._service.get_item_memberships, "media", item_id)
-                for item_id in desired
-            )
-        )
-        if any(
-            not any(
-                membership.workspace_id == ref.workspace_id
-                and membership.role == "source"
-                for membership in memberships
-            )
-            for memberships in membership_groups
-        ):
-            raise ValueError("source_ids must use attached canonical Media ids")
         await asyncio.to_thread(
             self._service.set_workspace_scope,
             ref.workspace_id,
@@ -1179,22 +1164,9 @@ class LocalResearchWorkspaceAdapter:
                 updated_at=self._now_factory(),
                 empty_is_scoped=True,
             ),
+            require_attached_media=True,
         )
-        stored_scope = await asyncio.to_thread(
-            self._service.get_workspace_scope, ref.workspace_id
-        )
-        stored_ids = (
-            ()
-            if stored_scope is None
-            else tuple(
-                item.source_id
-                for item in stored_scope.items
-                if item.source_type == "media"
-            )
-        )
-        if stored_ids != desired or stored_scope is None:
-            raise ValueError("Local source selection reconciliation did not match")
-        return SourceSelectionResult(ref=ref, desired_source_ids=stored_ids)
+        return SourceSelectionResult(ref=ref, desired_source_ids=desired)
 
     async def reorder_sources(
         self,
