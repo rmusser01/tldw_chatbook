@@ -119,6 +119,8 @@ class BackupRestoreScreen(Screen):
         self._requested_backup_operation = None
         self._requested_restore_operation = None
         self._restore_review_codes_seen = ()
+        # Codes Review listed itself (TASK-34100.16.1.3), not after a failure.
+        self._reviewed_restore_codes = ()
         self._restore_retention_accepted = False
         self._safety_scope_seen = ()
         # TASK-40309: reviewed fetch-folder members to delete before planning.
@@ -1683,6 +1685,7 @@ class BackupRestoreScreen(Screen):
         """A rollback omission belongs to the unchanged replacement choices."""
         self._requested_restore_operation = None
         self._restore_review_codes_seen = ()
+        self._reviewed_restore_codes = ()
         self._restore_retention_accepted = False
         self.query_one("#backup-restore-credential-review").display = False
         for box in self.query(".backup-acknowledge-restore-credential"):
@@ -2122,6 +2125,52 @@ class BackupRestoreScreen(Screen):
                     Text(label), name=code, classes="backup-acknowledge-credential"
                 )
             )
+
+    async def _show_reviewed_restore_credentials(self, revision, credentials):
+        """List Review's credential findings, before anything is written.
+
+        TASK-34100.16.1.3: each row names the credential (kind, purpose and
+        server or service, never its value) under its cause. A tick reads
+        back as an acknowledgement on the next Review, as the after-failure
+        review's do; ticks survive a Review that finds the same credentials.
+        """
+        codes = credentials.codes
+        if codes and codes == self._reviewed_restore_codes == self._restore_review_codes_seen:
+            return
+        area = self.query_one("#backup-restore-credential-review", Vertical)
+        if not codes:
+            if (
+                self._reviewed_restore_codes
+                and self._restore_review_codes_seen == self._reviewed_restore_codes
+            ):
+                await area.remove_children()
+                area.display = False
+                self._restore_review_codes_seen = ()
+            self._reviewed_restore_codes = ()
+            return
+        self._reviewed_restore_codes = self._restore_review_codes_seen = codes
+        await area.remove_children()
+        if not self.is_mounted or revision != self._revision:
+            return
+        area.display = True
+        widgets = [
+            Static(
+                self.service.issue_message("rollback_credential_review_required"),
+                markup=False,
+            )
+        ]
+        for cause in dict.fromkeys(row.cause for row in credentials.rows):
+            widgets.append(Static(cause, markup=False))
+            widgets.extend(
+                Checkbox(
+                    Text("Replace without: " + row.label),
+                    name=row.code,
+                    classes="backup-acknowledge-restore-credential",
+                )
+                for row in credentials.rows
+                if row.cause == cause
+            )
+        await area.mount(*widgets)
 
     async def _show_restore_credential_review(
         self, operation, codes, *, installs_keys=False
@@ -2599,8 +2648,7 @@ class BackupRestoreScreen(Screen):
                         app, self._restore_requirements_ready, revision, requirements
                     )
                     return
-            plan = self.service.preview_restore(
-                inspection,
+            choices = dict(
                 mode=mode,
                 profile_bases=destinations[0],
                 external_destinations=destinations[1],
@@ -2612,11 +2660,24 @@ class BackupRestoreScreen(Screen):
                 safety_scope=safety_scope,
                 data_groups=data_groups,
             )
+            plan = self.service.preview_restore(inspection, **choices)
             availability = (
                 self.service.replacement_capability(plan)
                 if plan.mode == "replace"
                 else None
             )
+            credentials = None
+            if availability is not None and availability[0]:
+                # TASK-34100.16.1.3: what the safety copy cannot keep, found
+                # now, before Confirm writes any journal.
+                plan, credentials = self.service.review_restore_credentials(
+                    inspection, plan, **choices
+                )
+                availability = self.service.replacement_capability(plan)
+                if availability[0] and set(credentials.codes) - set(
+                    plan.acknowledged_credential_issues
+                ):
+                    availability = (False, "rollback_credential_review_required")
         except FetchRemovalRequired as error:
             self._deliver(app, self._fetch_removal_ready, revision, error.members)
         except (OSError, ValueError, RuntimeError) as error:
@@ -2624,7 +2685,9 @@ class BackupRestoreScreen(Screen):
                 app, self._restore_ready, revision, None, self.service.issue_code(error)
             )
         else:
-            self._deliver(app, self._restore_ready, revision, plan, None, availability)
+            self._deliver(
+                app, self._restore_ready, revision, plan, None, availability, credentials
+            )
 
     def _fetch_removal_ready(self, revision, members):
         """List newer plugin download folders and what removing them deletes."""
@@ -2696,7 +2759,9 @@ class BackupRestoreScreen(Screen):
         )
         self.query_one("#backup-restore-preview", Static).update("\n".join(rows))
 
-    async def _restore_ready(self, revision, plan, issue, availability=None):
+    async def _restore_ready(
+        self, revision, plan, issue, availability=None, credentials=None
+    ):
         if not self.is_mounted or revision != self._revision:
             return
         if plan is None:
@@ -2803,10 +2868,21 @@ class BackupRestoreScreen(Screen):
         rows.extend(
             f"Additional safety-copy source: {key}" for key in plan.safety_scope
         )
+        named = {row.code: row.label for row in credentials.rows} if credentials else {}
         rows.extend(
-            f"Acknowledged safety-copy credential omission: {issue}"
+            f"Acknowledged safety-copy credential omission: {named.get(issue, issue)}"
             for issue in plan.acknowledged_credential_issues
         )
+        if credentials is not None and credentials.rows:
+            rows.append(
+                f"Credentials the safety copy cannot keep: {len(credentials.rows)}"
+                " (listed below)"
+            )
+        if credentials is not None and credentials.unavailable is not None:
+            rows.append(
+                self.service.issue_message("rollback_credential_review_unavailable")
+                + f" ({credentials.unavailable})"
+            )
         rows.extend(
             f"Metadata: {key}: {old} → {new}" for key, old, new in plan.metadata
         )
@@ -2822,6 +2898,8 @@ class BackupRestoreScreen(Screen):
         self.query_one("#backup-start-restore", Button).disabled = (
             availability is not None and not availability[0]
         )
+        if credentials is not None:
+            await self._show_reviewed_restore_credentials(revision, credentials)
         if (
             availability == (False, "rollback_dependency_selection_required")
             and choices

@@ -48,7 +48,10 @@ class CredentialReviewRow:
 
 @dataclass(frozen=True)
 class CredentialReview:
+    """Review's findings; ``unavailable`` names why the pass could not run."""
+
     rows: tuple[CredentialReviewRow, ...]
+    unavailable: str | None = None
 
     @property
     def codes(self) -> tuple[str, ...]:

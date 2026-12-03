@@ -4590,3 +4590,5 @@ Tests/UI/test_console_no_reply_new_chat_default.py
 Tests/UI/test_home_no_reply_readiness.py
 # TASK-34100.5 code review item 3 (2026-12-10): 'no reply' offers no model switch as its fix.
 Tests/UI/test_console_no_reply_recovery_action.py
+# TASK-34100.16.1.3: Review restore names Replace safety-copy credential omissions.
+Tests/UI/test_backup_restore_reviewed_credentials.py

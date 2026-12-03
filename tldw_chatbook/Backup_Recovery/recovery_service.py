@@ -370,6 +370,11 @@ _ISSUE_MESSAGES = {
     "credential_processing_unavailable": (
         "The safety copy could not check credentials, so none are kept."
     ),
+    "rollback_credential_review_unavailable": (
+        "Credentials could not be checked before replacement. The safety copy "
+        "checks them when you confirm, and stops before replacing anything if it "
+        "cannot keep one you have not reviewed."
+    ),
 }
 
 
@@ -941,14 +946,27 @@ class RecoveryService:
         from .credential_review import review_rollback_credentials
         from .publication import _plan_digest
 
+        from .credential_review import CredentialReview
+
         with self._lock:
             work, _ = self._workspaces[inspection_id]
-        review = review_rollback_credentials(plan, staging_parent=work, cancel=cancel)
+        try:
+            review = review_rollback_credentials(
+                plan, staging_parent=work, cancel=cancel
+            )
+        except InterruptedError:
+            raise
+        except Exception as error:  # noqa: BLE001 - only a bounded code leaves
+            # The pass needs a discoverable profile: a damaged config (which
+            # Replace may still recover) cannot be discovered. Review goes on,
+            # and the safety copy's own check remains the backstop.
+            review = CredentialReview((), unavailable=self.issue_code(error))
         refreshed = self.preview_restore(inspection_id, **choices)
         if replace(refreshed, target_fingerprint=plan.target_fingerprint) != plan:
             raise ValueError("target_changed")
-        with self._lock:
-            self._credential_reviews[_plan_digest(refreshed)] = review.codes
+        if review.unavailable is None:
+            with self._lock:
+                self._credential_reviews[_plan_digest(refreshed)] = review.codes
         return refreshed, review
 
     def preview_restore(self, inspection_id, **choices):

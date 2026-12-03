@@ -1,0 +1,214 @@
+"""Review restore lists Replace's credential omissions before Confirm.
+
+TASK-34100.16.1.3 AC#2. The service's Review-time credential pass is real in
+``Tests/Backup_Recovery/test_review_restore_credentials.py``; here the screen
+is driven with that pass's result, to pin what the user sees and does: each
+credential named under its cause, Start held until each is ticked, the ticks
+read back as acknowledgements by the next Review and kept across it.
+"""
+
+import asyncio
+from pathlib import Path
+
+import pytest
+
+_SERVER = "Server API key for http://127.0.0.1:8000 (Profile settings)"
+_IMAGE = "Image generation key: fal (Profile settings)"
+
+
+def _plan(acknowledged=()):
+    from tldw_chatbook.Backup_Recovery.models import Inventory
+    from tldw_chatbook.Backup_Recovery.restore_plan import RestorePlan
+
+    return RestorePlan(
+        "a" * 64,
+        "replace",
+        (("profile:p:config", Path("/fixture/config.toml")),),
+        (),
+        (),
+        "fingerprint",
+        target=Inventory((), True, "scope", ()),
+        acknowledged_credential_issues=tuple(acknowledged),
+    )
+
+
+@pytest.mark.asyncio
+async def test_review_lists_named_omissions_and_holds_start_until_ticked(
+    tmp_path, monkeypatch
+):
+    from textual.widgets import Button, Checkbox, Select, Static
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.Backup_Recovery.credential_review import (
+        CredentialReview,
+        CredentialReviewRow,
+    )
+    from tldw_chatbook.Backup_Recovery.recovery_service import (
+        RecoveryService,
+        issue_message,
+    )
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    unavailable = issue_message("credential_store_unavailable")
+    missing = issue_message("credential_missing")
+    rows = (
+        CredentialReviewRow("credential_store_unavailable:" + "1" * 64, _SERVER, unavailable),
+        CredentialReviewRow("credential_store_unavailable:" + "2" * 64, _IMAGE, unavailable),
+        CredentialReviewRow(
+            "credential_missing:" + "3" * 64,
+            "Citation provenance key (Notes and chats)",
+            missing,
+        ),
+    )
+    codes = tuple(row.code for row in rows)
+    service = RecoveryService(tmp_path / "control")
+    requested = []
+    started = []
+
+    def preview_restore(inspection, **choices):
+        requested.append(choices["acknowledged_credential_issues"])
+        return _plan(choices["acknowledged_credential_issues"])
+
+    monkeypatch.setattr(service, "preview_restore", preview_restore)
+    monkeypatch.setattr(service, "restore_group_requirements", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service, "replacement_capability", lambda plan: (True, "release_capability_available")
+    )
+    monkeypatch.setattr(
+        service,
+        "review_restore_credentials",
+        lambda inspection, plan, **choices: (plan, CredentialReview(rows)),
+    )
+    monkeypatch.setattr(service, "start_restore", lambda *a, **k: started.append(a))
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    async def review(pilot, screen):
+        button = screen.query_one("#backup-review-restore", Button)
+        # A press inside the button's previous active effect is dropped.
+        async with asyncio.timeout(5):
+            while button.has_class("-active"):
+                await asyncio.sleep(0.02)
+        button.focus()
+        await pilot.press("enter")
+        async with asyncio.timeout(10):
+            while screen._restore_plan is None:
+                await asyncio.sleep(0.02)
+        await pilot.pause()
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 44)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = "replace"
+            await pilot.pause()
+
+            await review(pilot, screen)
+
+            preview = str(screen.query_one("#backup-restore-preview", Static).render())
+            assert "Credentials the safety copy cannot keep: 3 (listed below)" in preview
+            assert "rollback_credential_review_required" in preview
+            start = screen.query_one("#backup-start-restore", Button)
+            assert start.disabled
+            area = screen.query_one("#backup-restore-credential-review")
+            assert area.display
+            texts = [str(widget.render()) for widget in area.query(Static)]
+            assert texts[0] == issue_message("rollback_credential_review_required")
+            # Each cause once, above the credentials it applies to; no value.
+            assert unavailable in texts and missing in texts
+            boxes = list(area.query(Checkbox))
+            assert [box.name for box in boxes] == list(codes)
+            assert [str(box.label) for box in boxes] == [
+                "Replace without: " + row.label for row in rows
+            ]
+            assert not any(box.value for box in boxes)
+            assert not any("credential_" in str(box.label) for box in boxes)
+
+            # Ticking all but one still holds Start on the next Review.
+            for box in boxes[:-1]:
+                box.value = True
+            await pilot.pause()
+            await review(pilot, screen)
+            assert set(requested[-1]) == set(codes[:-1])
+            assert screen.query_one("#backup-start-restore", Button).disabled
+
+            boxes = list(area.query(Checkbox))
+            assert [box.value for box in boxes] == [True, True, False]
+            boxes[-1].value = True
+            await pilot.pause()
+            await review(pilot, screen)
+            assert set(requested[-1]) == set(codes)
+            assert not screen.query_one("#backup-start-restore", Button).disabled
+            preview = str(screen.query_one("#backup-restore-preview", Static).render())
+            # Acknowledged rows are named, not opaque codes.
+            assert "Acknowledged safety-copy credential omission: " + _SERVER in preview
+            assert "credential_store_unavailable:" not in preview
+            # The ticks survive a Review that finds the same credentials.
+            assert all(box.value for box in area.query(Checkbox))
+    finally:
+        await asyncio.to_thread(service.close)
+
+
+@pytest.mark.asyncio
+async def test_review_says_when_credentials_could_not_be_checked(tmp_path, monkeypatch):
+    """A pass that cannot run (a damaged config) holds nothing, and says so."""
+    from textual.widgets import Button, Select, Static
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.Backup_Recovery.credential_review import CredentialReview
+    from tldw_chatbook.Backup_Recovery.recovery_service import (
+        RecoveryService,
+        issue_message,
+    )
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    service = RecoveryService(tmp_path / "control")
+    monkeypatch.setattr(service, "preview_restore", lambda inspection, **c: _plan())
+    monkeypatch.setattr(service, "restore_group_requirements", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service, "replacement_capability", lambda plan: (True, "release_capability_available")
+    )
+    monkeypatch.setattr(
+        service,
+        "review_restore_credentials",
+        lambda inspection, plan, **choices: (
+            plan,
+            CredentialReview((), unavailable="invalid_config_shape"),
+        ),
+    )
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 44)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = "replace"
+            await pilot.pause()
+            screen.query_one("#backup-review-restore", Button).focus()
+            await pilot.press("enter")
+            async with asyncio.timeout(10):
+                while screen._restore_plan is None:
+                    await asyncio.sleep(0.02)
+            await pilot.pause()
+            preview = str(screen.query_one("#backup-restore-preview", Static).render())
+            assert (
+                issue_message("rollback_credential_review_unavailable")
+                + " (invalid_config_shape)"
+            ) in preview
+            assert not screen.query_one("#backup-start-restore", Button).disabled
+            assert not screen.query_one("#backup-restore-credential-review").display
+    finally:
+        await asyncio.to_thread(service.close)
