@@ -1580,6 +1580,8 @@ MINIMUM_FILES = 3101
 MINIMUM_FILES = 3106
 # TASK-33621.190: register the first-start dictation cancellation regression.
 MINIMUM_FILES = 3107
+# TASK-43118: register 46 Settings leave-prompt nodes and 4 capture full-view retry journeys.
+MINIMUM_FILES = 3157
 
 
 def read_census(path: Path) -> list[str]:
