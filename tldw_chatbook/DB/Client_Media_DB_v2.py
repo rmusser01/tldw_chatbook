@@ -3190,16 +3190,14 @@ class MediaDatabase:
         resolved_sort_by = "last_modified_desc"
 
         if fts_search_active and (sort_by == "relevance" or not sort_by):
-            # FTS results are naturally sorted by relevance by SQLite.
-            # We can add secondary sort criteria.
-            # To explicitly use rank, it must be selected.
+            # SQLite FTS5 assigns lower BM25 ranks to stronger matches.
             if not library_summary and "fts.rank AS relevance_score" not in " ".join(
                 base_select_parts
             ):
                 base_select_parts.append("fts.rank AS relevance_score")
             relevance_column = "fts.rank" if library_summary else "relevance_score"
             order_by_clause_str = (
-                f"ORDER BY {relevance_column} DESC, m.last_modified DESC, m.id DESC"
+                f"ORDER BY {relevance_column} ASC, m.last_modified DESC, m.id DESC"
             )
             resolved_sort_by = "relevance"
         else:
