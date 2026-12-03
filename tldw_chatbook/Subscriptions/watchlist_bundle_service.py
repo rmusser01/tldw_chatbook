@@ -449,6 +449,40 @@ class WatchlistBundleService:
         ).fetchall()
         return [row[0] for row in rows]
 
+    def export_opml(self) -> str:
+        """Export each folder, including empty ones, and every subscription edge."""
+        from .watchlist_opml_service import WatchlistOpmlService
+
+        groups: dict[int, dict[str, Any]] = {}
+        unassigned = []
+        with self._db.transaction() as conn:
+            rows = conn.execute(
+                """
+                SELECT w.id AS group_id, w.name, s.id AS source_id, s.name,
+                       s.type, s.source, ws.added_at AS added_at
+                FROM watchlists w
+                LEFT JOIN watchlist_sources ws ON ws.watchlist_id = w.id
+                LEFT JOIN subscriptions s ON s.id = ws.subscription_id
+                UNION ALL
+                SELECT NULL, NULL, s.id, s.name, s.type, s.source, NULL
+                FROM subscriptions s
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM watchlist_sources ws WHERE ws.subscription_id = s.id
+                )
+                ORDER BY group_id, added_at, source_id
+                """
+            )
+            for group_id, group_name, source_id, name, kind, url, _ in rows:
+                if group_id is None:
+                    members = unassigned
+                else:
+                    if group_id not in groups:
+                        groups[group_id] = {"name": group_name, "sources": []}
+                    members = groups[group_id]["sources"]
+                if source_id is not None:
+                    members.append({"name": name, "source_type": kind, "url": url})
+        return WatchlistOpmlService().export(list(groups.values()), unassigned)
+
     def list_source_rows(self, watchlist_id: int) -> list[dict[str, Any]]:
         """Sources in a watchlist, with the fields a tree row needs.
 
