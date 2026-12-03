@@ -153,6 +153,10 @@ class BootWorkerSpec:
 #:    post-upgrade boot the ChaChaNotes one can run for tens of seconds, so it
 #:    is exactly the member that must not sit in front of a worker a surface
 #:    can block on.
+#: The one-time Full agent tools check's key: a Console send waits while the
+#: gate holds it (TASK-43755).
+FULL_AGENT_TOOLS_UPGRADE_KEY = "full_agent_tools_upgrade"
+
 BOOT_WORKER_POLICY: tuple[BootWorkerSpec, ...] = (
     # -- IMMEDIATE: outside the staggered gate --
     BootWorkerSpec(
@@ -194,7 +198,7 @@ BOOT_WORKER_POLICY: tuple[BootWorkerSpec, ...] = (
         ),
     ),
     BootWorkerSpec(
-        key="full_agent_tools_upgrade",
+        key=FULL_AGENT_TOOLS_UPGRADE_KEY,
         name="_run_full_agent_tools_upgrade",
         group="full-agent-tools-upgrade",
         tier=BootWorkerTier.STAGGERED,
@@ -341,6 +345,10 @@ class StaggeredBootWorkerGate:
     def is_closed(self) -> bool:
         """Whether the gate has been closed (shutdown); nothing more admits."""
         return self._closed
+
+    def holds(self, key: str) -> bool:
+        """Whether ``key`` is still pending or in flight on an open gate."""
+        return not self._closed and (key in self._pending or key in self._in_flight)
 
     @property
     def is_drained(self) -> bool:

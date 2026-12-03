@@ -1748,10 +1748,16 @@ def test_a_workspaces_database_that_cannot_open_fails_closed_at_serve_start(
 _CHECK = "full_agent_tools_upgrade"
 
 
-def _scope_runtime(app):
-    """A runtime with only what the first-send source scope reads."""
-    import threading
+def _scope_runtime(gate):
+    """A runtime with only what the first-send source scope reads.
 
+    It holds on the app's own predicate (``TldwCli`` wires it at
+    construction), read over ``gate``.
+    """
+    import threading
+    from functools import partial
+
+    from tldw_chatbook.app import TldwCli
     from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 
     runtime = object.__new__(ConsoleRuntime)
@@ -1761,7 +1767,9 @@ def _scope_runtime(app):
     runtime._first_send_task = None
     runtime._first_send_wakeup = None
     runtime._first_send_loop = None
-    runtime._app = app
+    runtime._tools_check_pending = partial(
+        TldwCli._full_agent_tools_check_pending, SimpleNamespace(_boot_worker_gate=gate)
+    )
     return runtime
 
 
@@ -1791,7 +1799,7 @@ async def test_a_console_send_waits_for_the_check_then_goes_on(state) -> None:
     import asyncio
 
     gate = _boot_gate(state)
-    runtime = _scope_runtime(SimpleNamespace(_boot_worker_gate=gate))
+    runtime = _scope_runtime(gate)
     entered: list[bool] = []
     task = asyncio.create_task(_enter(runtime, entered))
     await asyncio.sleep(0.3)
@@ -1812,9 +1820,9 @@ async def test_a_console_send_waits_for_the_check_then_goes_on(state) -> None:
 async def test_a_console_send_with_no_pending_check_is_not_delayed(state) -> None:
     import asyncio
 
-    app = SimpleNamespace(_boot_worker_gate=None if state == "no_gate" else _boot_gate(state))
+    gate = None if state == "no_gate" else _boot_gate(state)
     entered: list[bool] = []
-    task = asyncio.create_task(_enter(_scope_runtime(app), entered))
+    task = asyncio.create_task(_enter(_scope_runtime(gate), entered))
     await asyncio.sleep(0)  # one step: the scope enters without suspending
     assert task.done() and entered == [True]
 
@@ -1826,7 +1834,7 @@ async def test_a_check_that_does_not_land_in_time_refuses_the_send_by_name(
     from tldw_chatbook.Agents import full_agent_tools_upgrade as upgrade
 
     monkeypatch.setattr(upgrade, "SEND_HOLD_SECONDS", 0.2, raising=False)
-    runtime = _scope_runtime(SimpleNamespace(_boot_worker_gate=_boot_gate("in_flight")))
+    runtime = _scope_runtime(_boot_gate("in_flight"))
     entered: list[bool] = []
     with pytest.raises(RuntimeError) as refused:
         await _enter(runtime, entered)

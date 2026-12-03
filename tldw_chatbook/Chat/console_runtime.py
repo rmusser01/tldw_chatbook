@@ -1155,6 +1155,7 @@ class ConsoleRuntime:
         app: Any,
         *,
         canvas_enabled_reader: Callable[[], bool] | None = None,
+        tools_check_pending: Callable[[], bool] | None = None,
     ) -> None:
         """Bind the holder to one app object.
 
@@ -1181,6 +1182,7 @@ class ConsoleRuntime:
         self._first_send_wakeup = None
         self._first_send_loop = None
         self._app = app
+        self._tools_check_pending = tools_check_pending  # TASK-43755, from the app
         self._library_provider_factory = _NativeLibraryProviderFactory(self)
         self._canvas_profile_snapshot = getattr(app, "_canvas_profile_snapshot", None)
         # -- setters, for the screen handles that now READ THROUGH here ----
@@ -3285,7 +3287,7 @@ class ConsoleRuntime:
         """Wait only before acquiring the original capture's metadata scope."""
         from tldw_chatbook.Agents.full_agent_tools_upgrade import hold_send_until_checked
 
-        await hold_send_until_checked(self._app)  # TASK-43755: the one-time tools check
+        await hold_send_until_checked(self._tools_check_pending)  # TASK-43755
         while True:
             with self._execution_capacity_lock:
                 if not self._first_send_publishing:
