@@ -859,12 +859,14 @@ class WorkerQuietTextualHandler(TextualHandler):
     It no longer reaches the ``textual console`` devtools log, which only
     ever got it as a captured print. With an active app, a record still goes
     to ``app.log``. On the main thread the print branch is kept everywhere
-    except the loop a running Textual app owns (``_would_print_over_the_tui``):
+    except the loop a running Textual app owns (``_drop_terminal_echo``):
     before ``app.run()`` starts the loop and after it returns, WARNINGs still
     print (capped at WARNING under quiet startup, TASK-21147), and so do the
     records ``tldw-cli --serve`` logs inside its server loop, which runs no
-    TUI (review round r2). Worker-thread records reach the log only, TUI or
-    not, the direction TASK-34100.13 took for pre-TUI notices.
+    TUI (review round r2). Worker-thread records never print while a TUI
+    runs; outside one they reach the log only, the direction TASK-34100.13
+    took for pre-TUI notices, unless no private file sink is installed, in
+    which case the terminal is their only sink and they print.
     """
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -873,36 +875,55 @@ class WorkerQuietTextualHandler(TextualHandler):
         Args:
             record: The record the root logger dispatched.
         """
-        if active_app.get(None) is None and _would_print_over_the_tui():
+        if active_app.get(None) is None and _drop_terminal_echo():
             return
         super().emit(record)
 
 
-def _would_print_over_the_tui() -> bool:
-    """True where a record with no active app would print over a running TUI.
+def _drop_terminal_echo() -> bool:
+    """Whether to drop the print of a record that has no active app.
 
-    That is any worker or raw thread, and the main thread while it runs the
-    loop a Textual app registered (``Utils/app_shutdown.register_running_app``,
-    called from ``TldwCli.on_mount``): a coroutine or callback a worker hands
-    to that loop runs with no active app. Anywhere else on the main thread --
+    Dropped wherever the print could land on a running TUI: on the main
+    thread while it runs the loop a Textual app registered
+    (``Utils/app_shutdown.register_running_app``, called from
+    ``TldwCli.on_mount``), where a coroutine or callback a worker hands to
+    that loop runs with no active app; and on any worker or raw thread while
+    such an app is registered. A worker-thread record is also dropped outside
+    a TUI when the private file sink is installed, so it reaches the log
+    only. With no file sink and no TUI the terminal is its only sink, so it
+    prints (nothing is silently dropped). Elsewhere on the main thread --
     before ``app.run()`` starts its loop, after it returns, or inside a loop
-    no app owns, such as ``tldw-cli --serve``'s aiohttp server loop -- Textual
-    prints to a terminal no TUI is drawing on, and that print is the record's
-    only console sink.
+    no app owns, such as ``tldw-cli --serve``'s aiohttp server loop --
+    Textual prints, as it always did.
 
     Returns:
         Whether to drop the record's terminal echo.
     """
-    if threading.current_thread() is not threading.main_thread():
-        return True
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return False
+    on_main_thread = threading.current_thread() is threading.main_thread()
+    if on_main_thread:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return False
     # Lazy: no new boot import (ADR-097). app_entry has already loaded it.
     from tldw_chatbook.Utils.app_shutdown import running_app_loop
 
-    return loop is running_app_loop()
+    app_loop = running_app_loop()
+    if on_main_thread:
+        return loop is app_loop
+    if app_loop is not None and not app_loop.is_closed():
+        return True
+    # No TUI. A registration whose loop has closed is one an app left behind
+    # when its unmount raised before unregistering.
+    return _private_file_sink_installed()
+
+
+def _private_file_sink_installed() -> bool:
+    """Whether the root logger has the private rotating file handler."""
+    return any(
+        isinstance(handler, PrivateRotatingFileHandler)
+        for handler in tuple(logging.getLogger().handlers)
+    )
 
 
 def configure_application_logging(app_instance):
