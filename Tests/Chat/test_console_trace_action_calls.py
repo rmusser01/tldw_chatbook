@@ -5178,9 +5178,27 @@ async def test_the_message_after_stops_in_a_row_is_captured(
         assert _states(app)[1 : stops + 1] == ["dispatch_unknown"] * stops
 
 
+#: On the plain path AGENTS.md goes into the system prompt and changes no
+#: planner line: its plain-path shapes are the bare and mix-in ones (per-test
+#: line coverage of the trace planner modules, review round 2 of round 31).
+_STOPPED_CONTINUE_SHAPES = [
+    ("bare", False),
+    ("bare", True),
+    ("agents_md", False),
+    ("mixins", False),
+    ("mixins", True),
+    ("agents_md+mixins", False),
+]
+
+
+def _shape_ids(values):
+    return {True: "plain_path", False: "agent"}.get(values, values)
+
+
 @pytest.mark.usefixtures("shut_down_console_controllers")
-@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain_path"])
-@pytest.mark.parametrize("shape", ["bare", "agents_md", "mixins", "agents_md+mixins"])
+@pytest.mark.parametrize(
+    ("shape", "plain_path"), _STOPPED_CONTINUE_SHAPES, ids=_shape_ids
+)
 async def test_the_message_after_a_stopped_continue_is_captured_without_a_refusal(
     tmp_path, monkeypatch, shape, plain_path
 ):
@@ -5269,8 +5287,11 @@ async def _stopped_then_off(app, replies, stopped):
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
-@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain_path"])
-@pytest.mark.parametrize("shape", ["bare", "agents_md", "mixins", "agents_md+mixins"])
+@pytest.mark.parametrize(
+    ("shape", "plain_path"),
+    [("agents_md", False), ("bare", True), ("mixins", True)],
+    ids=_shape_ids,
+)
 async def test_a_capture_off_message_after_a_stopped_continue_then_captured_ones(
     tmp_path, monkeypatch, shape, plain_path
 ):
@@ -5297,16 +5318,22 @@ async def test_a_capture_off_message_after_a_stopped_continue_then_captured_ones
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
-@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain_path"])
 @pytest.mark.parametrize(
-    ("shape", "refused"),
+    ("shape", "plain_path", "refused"),
     [
-        ("bare", None),
-        ("agents_md", None),
-        ("mixins", "count_or_span"),
-        ("agents_md+mixins", "count_or_span"),
+        ("bare", True, None),
+        ("agents_md", False, None),
+        ("mixins", False, "count_or_span"),
+        ("mixins", True, "count_or_span"),
+        ("agents_md+mixins", False, "count_or_span"),
     ],
-    ids=["bare", "agents_md", "mixins", "agents_md+mixins"],
+    ids=[
+        "bare-plain_path",
+        "agents_md-agent",
+        "mixins-agent",
+        "mixins-plain_path",
+        "agents_md+mixins-agent",
+    ],
 )
 async def test_a_capture_off_message_after_a_stopped_send_then_a_captured_one(
     tmp_path, monkeypatch, shape, refused, plain_path
@@ -5356,11 +5383,8 @@ async def test_a_capture_off_message_after_a_stopped_send_then_a_captured_one(
     ("first", "action", "plain_path"),
     [
         ("send", "regenerate", False),
-        ("send", "edit", True),
         ("continue", "regenerate", True),
-        ("continue", "edit", False),
         ("edit", "regenerate", False),
-        ("edit", "edit", True),
     ],
     ids=lambda value: {True: "plain_path", False: "agent"}.get(value, value),
 )
@@ -5372,9 +5396,11 @@ async def test_the_message_after_an_action_over_a_skipped_failed_reply_in_a_mixi
     Regenerated or edited and resent. The message after that action's run
     restores the run's user, which hangs off the skipped reply: captured,
     and the failed calls keep their rows (owner decision 15;
-    TASK-33621.240). Six of the twelve shapes refused before: every first
-    failure, both actions, each action on both paths; a Continue as the
-    action was already captured."""
+    TASK-33621.240). Every shape with a Regenerate or Edit & resend as the
+    action was refused before (a Continue as the action was captured); these
+    three cover every line of the trace planner modules the twelve reach
+    (per-test coverage, review round 2), and the probe measured all of
+    them captured."""
     replies = []
     async with _console(
         tmp_path,
@@ -5421,11 +5447,14 @@ async def test_a_skipped_reply_that_changes_before_binding_is_refused(
 
         def late_text(self, *args, **kwargs):
             monkeypatch.setattr(ConsoleTraceService, "persist_request", persist)
+            # The messages after it stay, so only the skip's own recheck
+            # (`unanswered_reply`) can refuse.
             assert app.store.persistence.update_message_content(
                 message_id=skipped.persisted_message_id,
                 content="Late text.",
                 image_data=None,
                 image_mime_type=None,
+                preserve_descendants=True,
             )
             return persist(self, *args, **kwargs)
 
@@ -6098,7 +6127,6 @@ async def test_a_rewritten_history_carries_a_generated_image(
         ("mixins", True, True, "message"),
         ("bare", False, True, "image"),
         ("mixins", True, True, "image"),
-        ("agents_md+mixins", True, True, "image"),
     ],
     ids=[
         "bare-agent-image",
@@ -6107,7 +6135,6 @@ async def test_a_rewritten_history_carries_a_generated_image(
         "mixins-plain_path-image",
         "bare-agent-image_deleted",
         "mixins-plain_path-image_deleted",
-        "both-plain_path-image_deleted",
     ],
 )
 async def test_the_message_after_a_deleted_message_is_captured(
@@ -6147,8 +6174,11 @@ async def test_the_message_after_a_deleted_message_is_captured(
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
-@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain_path"])
-@pytest.mark.parametrize("shape", ["mixins", "agents_md+mixins"])
+@pytest.mark.parametrize(
+    ("shape", "plain_path"),
+    [("mixins", False), ("mixins", True), ("agents_md+mixins", False)],
+    ids=_shape_ids,
+)
 async def test_the_message_after_a_deleted_last_reply_is_captured(
     tmp_path, monkeypatch, shape, plain_path
 ):
@@ -6177,11 +6207,18 @@ async def test_the_message_after_a_deleted_last_reply_is_captured(
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
-@pytest.mark.parametrize("restart", [False, True], ids=["warm", "restarted"])
 @pytest.mark.parametrize(
-    ("journey", "shape", "plain_path"),
-    [("deleted", "mixins", True), ("stopped_continue", "bare", False)],
-    ids=["deleted-mixins-plain_path", "stopped_continue-bare-agent"],
+    ("journey", "shape", "plain_path", "restart"),
+    [
+        ("deleted", "mixins", True, False),
+        ("stopped_continue", "bare", False, False),
+        ("stopped_continue", "bare", False, True),
+    ],
+    ids=[
+        "deleted-mixins-plain_path-warm",
+        "stopped_continue-bare-agent-warm",
+        "stopped_continue-bare-agent-restarted",
+    ],
 )
 async def test_a_disclosure_change_plans_alike_warm_and_after_a_restart(
     tmp_path, monkeypatch, journey, shape, plain_path, restart
@@ -6227,7 +6264,14 @@ async def test_a_disclosure_change_plans_alike_warm_and_after_a_restart(
             assert app.reservation_errors == []
             assert app.controller.run_state.status.value == "completed"
             assert len(_calls(app)) == calls + 1
-            assert len(_traced(app)) == len(app.wire())
+            # The trace records exactly the request, the address masked.
+            traced = json.dumps(_traced(app))
+            assert "bob@example.org" not in traced
+            assert _rows(json.loads(traced)) == _rows(
+                json.loads(
+                    json.dumps(app.wire()).replace("bob@example.org", "[PII omitted]")
+                )
+            )
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")

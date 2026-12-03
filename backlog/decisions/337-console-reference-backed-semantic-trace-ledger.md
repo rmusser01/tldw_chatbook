@@ -1806,11 +1806,17 @@ Within the rules above; no new kind of row, no schema change.
    owner-approved amendment below. Measured after it (review of 2026-12-03):
    - Compact now after a stopped Continue, then a message, on the agent path
      (bare, AGENTS.md, mix-ins, both): `unsupported_surface_change`, the same
-     on dev; captured on the plain path (TASK-33621.242).
-   - After the message that followed a deleted message in a mix-in chat on
-     the agent path, deleting that message's reply, then a message:
-     `unsupported_surface_change` (that send reads as after an action's run,
-     whose proof carries the run's verified reply; TASK-33621.241's notes).
+     on dev, and so is every later captured message; Send without capture
+     sends one but does not clear it, and a Continue or Regenerate of the
+     last reply is refused (`trace_fresh_turn_requires_owned_recovery`).
+     Captured on the plain path (TASK-33621.242).
+   - After the message that followed a deleted message, deleting that
+     message's reply, then a message, on the agent path with AGENTS.md or
+     prompt mix-ins (AGENTS.md, mix-ins, both; the bare agent chat and the
+     plain path are captured): `unsupported_surface_change`, the same on dev.
+     That send reads as after an action's run (it replaced a user row), whose
+     proof carries the run's verified reply. Send without capture sends it but
+     does not clear it; a Regenerate of the last reply does (TASK-33621.243).
    - A Regenerate of the stopped Continue's reply: refused
      `trace_fresh_turn_requires_owned_recovery`, the same on dev. Its turn
      holds the stopped call, still of unknown delivery, and an unresolved
