@@ -4,34 +4,47 @@ from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, Vertical, ScrollableContainer
 from textual.widgets import Button, Label, Static, Input, Checkbox
 from textual.screen import ModalScreen
-from textual.reactive import reactive
 from typing import Optional, List, Dict, Any
+
+from ..audiobook_source_pager import AudioSourcePager, SourceLoader
 
 
 class NoteItem(Container):
     """A single note item in the selection list"""
 
     def __init__(
-        self, note_id: int, title: str, content_preview: str, created_at: str
+        self,
+        note_id: int | str,
+        title: str,
+        content_preview: str,
+        created_at: str,
+        *,
+        selected: bool = False,
     ) -> None:
         super().__init__()
         self.note_id = note_id
         self.title = title
         self.content_preview = content_preview
         self.created_at = created_at
-        self.selected = False
+        self.selected = selected
 
     def compose(self) -> ComposeResult:
         """Build the note item UI"""
         with Horizontal(classes="note-item"):
-            yield Checkbox(value=False, id=f"note-checkbox-{self.note_id}")
+            yield Checkbox(
+                value=self.selected,
+                name=str(self.note_id),
+                id=f"note-checkbox-{self.note_id}",
+            )
             with Vertical(classes="note-details"):
-                yield Label(self.title or "Untitled Note", classes="note-title")
-                yield Static(self.content_preview, classes="note-preview")
+                yield Label(
+                    self.title or "Untitled Note", classes="note-title", markup=False
+                )
+                yield Static(self.content_preview, classes="note-preview", markup=False)
                 yield Static(f"Created: {self.created_at}", classes="note-date")
 
 
-class NoteSelectionDialog(ModalScreen[Optional[List[int]]]):
+class NoteSelectionDialog(ModalScreen[Optional[List[int | str]]]):
     """Dialog for selecting notes to convert to audio"""
 
     BUNDLED_SCREEN_CSS = """
@@ -117,11 +130,22 @@ class NoteSelectionDialog(ModalScreen[Optional[List[int]]]):
     }
     """
 
-    def __init__(self, notes: List[Dict[str, Any]], **kwargs) -> None:
+    def __init__(
+        self,
+        notes: List[Dict[str, Any]],
+        *,
+        load_page: SourceLoader | None = None,
+        has_more: bool = False,
+        **kwargs,
+    ) -> None:
         super().__init__(**kwargs)
         self.notes = notes
         self.note_items: List[NoteItem] = []
-        self.selected_count = reactive(0)
+        self.load_page = load_page
+        self.has_more = has_more
+        self.selected_notes: dict[int | str, dict] = {}
+        self._page_by_id: dict[str, dict] = {}
+        self.selected_count = 0
 
     def compose(self) -> ComposeResult:
         """Build the dialog UI"""
@@ -138,6 +162,9 @@ class NoteSelectionDialog(ModalScreen[Optional[List[int]]]):
             # Notes list
             with ScrollableContainer(id="notes-list-container"):
                 yield Vertical(id="notes-list")
+
+            if self.load_page:
+                yield AudioSourcePager(self.load_page, self.load_notes, self.has_more)
 
             # Selection info
             yield Static(
@@ -166,19 +193,21 @@ class NoteSelectionDialog(ModalScreen[Optional[List[int]]]):
                 )
                 yield Button("Cancel", id="cancel-btn", variant="default")
 
-    def on_mount(self) -> None:
-        """Initialize with notes data"""
-        self.load_notes(self.notes)
+    async def on_mount(self) -> None:
+        if self.notes:
+            await self.load_notes(self.notes)
 
-    def load_notes(self, notes: List[Dict[str, Any]]) -> None:
+    async def load_notes(self, notes: List[Dict[str, Any]]) -> None:
         """Load notes into the list"""
         notes_list = self.query_one("#notes-list", Vertical)
-        notes_list.remove_children()
+        await notes_list.remove_children()
+        self.notes = notes
+        self._page_by_id = {str(note["note_id"]): note for note in notes}
         self.note_items.clear()
 
         for note in notes:
             # Create preview from content (first 100 chars)
-            content = note.get("content", "")
+            content = note.get("content", note.get("preview", ""))
             preview = content[:100] + "..." if len(content) > 100 else content
             preview = preview.replace("\n", " ")  # Single line preview
 
@@ -188,16 +217,21 @@ class NoteSelectionDialog(ModalScreen[Optional[List[int]]]):
                 title=note.get("title", ""),
                 content_preview=preview,
                 created_at=note.get("created_at", "Unknown"),
+                selected=note["note_id"] in self.selected_notes,
             )
 
             self.note_items.append(item)
-            notes_list.mount(item)
+        if self.note_items:
+            await notes_list.mount(*self.note_items)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """Handle search input changes"""
         if event.input.id == "note-search-input":
             search_term = event.value.lower()
-            self.filter_notes(search_term)
+            if self.load_page:
+                self.query_one(AudioSourcePager).search(search_term)
+            else:
+                self.filter_notes(search_term)
 
     def filter_notes(self, search_term: str) -> None:
         """Filter notes based on search term"""
@@ -214,17 +248,18 @@ class NoteSelectionDialog(ModalScreen[Optional[List[int]]]):
 
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
         """Handle checkbox state changes"""
-        # Update selection count
+        row = self._page_by_id.get(event.checkbox.name)
+        if row is None:
+            return
+        if event.value:
+            self.selected_notes[row["note_id"]] = row
+        else:
+            self.selected_notes.pop(row["note_id"], None)
         self.update_selection_count()
 
     def update_selection_count(self) -> None:
-        """Update the selected notes count"""
-        count = 0
-        for item in self.note_items:
-            checkbox = item.query_one(f"#note-checkbox-{item.note_id}", Checkbox)
-            if checkbox.value:
-                count += 1
-
+        """Show the total across all pages."""
+        count = len(self.selected_notes)
         self.selected_count = count
 
         # Update UI
@@ -247,27 +282,34 @@ class NoteSelectionDialog(ModalScreen[Optional[List[int]]]):
 
     def select_all_notes(self) -> None:
         """Select all visible notes"""
-        for item in self.note_items:
-            if item.display:
-                checkbox = item.query_one(f"#note-checkbox-{item.note_id}", Checkbox)
-                checkbox.value = True
+        with self.prevent(Checkbox.Changed):
+            for item in self.note_items:
+                if item.display:
+                    item.query_one(Checkbox).value = True
+                    self.selected_notes[item.note_id] = self._page_by_id[
+                        str(item.note_id)
+                    ]
         self.update_selection_count()
 
     def clear_all_notes(self) -> None:
-        """Clear all selections"""
-        for item in self.note_items:
-            checkbox = item.query_one(f"#note-checkbox-{item.note_id}", Checkbox)
-            checkbox.value = False
+        """Clear selections across every page."""
+        self.selected_notes.clear()
+        with self.prevent(Checkbox.Changed):
+            for item in self.note_items:
+                item.query_one(Checkbox).value = False
         self.update_selection_count()
 
     def generate_audio(self) -> None:
-        """Generate audio for selected notes"""
-        selected_ids = []
-        for item in self.note_items:
-            checkbox = item.query_one(f"#note-checkbox-{item.note_id}", Checkbox)
-            if checkbox.value:
-                selected_ids.append(item.note_id)
-
+        """Return the selected identities, retaining listing order for embedded callers."""
+        selected_ids = (
+            list(self.selected_notes)
+            if self.load_page
+            else [
+                item.note_id
+                for item in self.note_items
+                if item.note_id in self.selected_notes
+            ]
+        )
         if selected_ids:
             self.dismiss(selected_ids)
         else:
