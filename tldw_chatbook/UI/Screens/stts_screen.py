@@ -78,7 +78,7 @@ _SPEECH_PLAYGROUND_AXES_STATE_KEY = "speech_playground_axes"
 _MAX_PROCESS_LOCAL_AXIS_LENGTH = 4096
 
 
-def _bounded_playground_axes(value: object) -> dict[str, str]:
+def bounded_playground_axes(value: object) -> dict[str, str]:
     """Accept only bounded comparison axes for process-local screen restore."""
 
     if not isinstance(value, Mapping):
@@ -342,7 +342,7 @@ class STTSScreen(LabScreen):
         axes = self._restored_playground_axes
         if self.stts_window is not None:
             axes = self.stts_window.playground_axis_snapshot()
-        bounded = _bounded_playground_axes(axes)
+        bounded = bounded_playground_axes(axes)
         if bounded:
             state[_SPEECH_PLAYGROUND_AXES_STATE_KEY] = bounded
         else:
@@ -353,7 +353,7 @@ class STTSScreen(LabScreen):
         """Seed bounded axes before the fresh deferred Speech body mounts."""
 
         super().restore_state(state)
-        self._restored_playground_axes = _bounded_playground_axes(
+        self._restored_playground_axes = bounded_playground_axes(
             state.get(_SPEECH_PLAYGROUND_AXES_STATE_KEY)
             if isinstance(state, Mapping)
             else None

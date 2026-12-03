@@ -15,7 +15,7 @@ from tldw_chatbook.Video_Generation.adapters.base import (
     VideoGenRequest,
     VideoGenResult,
 )
-from tldw_chatbook.Video_Generation.exceptions import VideoGenerationError
+from tldw_chatbook.Video_Generation.exceptions import VideoGenerationError, raise_if_cancelled_before_submit
 from tldw_chatbook.Video_Generation.request_validation import (
     validate_video_generation_request,
 )
@@ -141,6 +141,7 @@ def run_generation(
         VideoGenerationError: If the backend is not enabled/available, the
             request fails validation, or the adapter fails to load.
     """
+    raise_if_cancelled_before_submit(cancel_event)
     try:
         canonical_video_extension(request.format)
     except ValueError as exc:

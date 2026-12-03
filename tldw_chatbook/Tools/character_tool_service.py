@@ -83,8 +83,7 @@ SERVER_REFUSAL = (
     "edit characters."
 )
 _PUBLIC_EXECUTION_ERROR = "Character tool execution failed"
-#: The query path has no SQL OFFSET: it loads offset + limit + 1 full cards
-#: (image blobs included) and slices, so its offset is capped (Qodo #4).
+#: Bound deep offsets for ranked FTS queries, which still visit skipped matches.
 CHARACTER_SEARCH_QUERY_MAX_OFFSET = 100
 
 
@@ -457,17 +456,14 @@ class CharacterToolService:
                 "narrow the query instead")
         service = self._service_loader()
         if query:
-            # search_characters has no DB-level offset, so fetch enough rows
-            # to slice the requested page ourselves and detect more beyond
-            # it (fix-round-1 item 6: offset was silently ignored here).
-            rows = list(service.search_characters(query, limit=offset + limit + 1) or [])
-            page_rows = rows[offset:offset + limit]
-            has_more = (len(rows) > offset + limit
-                        and offset + limit <= CHARACTER_SEARCH_QUERY_MAX_OFFSET)
+            rows = service.search_character_summaries(query, limit=limit + 1, offset=offset)
         else:
-            rows = list(service.list_characters(limit=limit + 1, offset=offset) or [])
-            page_rows = rows[:limit]
-            has_more = len(rows) > limit
+            rows = service.list_characters(limit=limit + 1, offset=offset)
+        rows = list(rows or [])
+        page_rows = rows[:limit]
+        has_more = len(rows) > limit and (
+            not query or offset + limit <= CHARACTER_SEARCH_QUERY_MAX_OFFSET
+        )
         for r in page_rows:
             self._remember_name(r)
         items = [
@@ -475,11 +471,8 @@ class CharacterToolService:
                 "id": r["id"], "name": r.get("name"),
                 "description": _text(r.get("description"))[:_SEARCH_DESCRIPTION_CHARS],
                 "tags": _bounded_tags(r.get("tags")), "version": r.get("version"),
-                # list_characters omits the image column entirely (perf,
-                # task-15474); report unknown (null) rather than a false
-                # "no avatar" -- fix-round-1 item 5. search_characters does
-                # SELECT cc.* and always has a real value.
-                "has_avatar": (bool(r["image"]) if "image" in r else None),
+                # The browse projection has no avatar information.
+                "has_avatar": bool(r["has_avatar"]) if "has_avatar" in r else None,
                 "updated_at": str(r.get("last_modified") or ""),
             }
             for r in page_rows

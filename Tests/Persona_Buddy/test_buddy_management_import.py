@@ -306,6 +306,95 @@ async def test_modal_can_recover_from_a_missing_file_and_import_the_pasted_path(
         assert manager.controller.current_preferences().selection != previous.selection
 
 
+@pytest.mark.asyncio
+async def test_final_archive_check_has_read_only_admission_for_the_reviewed_file(
+    imports, monkeypatch
+):
+    from tldw_chatbook.Backup_Recovery import persona_visual_participants as lifetime
+    from tldw_chatbook.Persona_Visual import importer
+    import os
+
+    manager, archive, _ = imports
+    sibling = archive.with_name("unrelated.txt")
+    sibling.write_text("unrelated")
+    checks = []
+    original = importer._source_identity_current
+
+    def verify(path, identity, digest):
+        state = lifetime.current()
+        assert (
+            state is not None and set(state.files) == {archive} and not state.writable
+        )
+        for target, flags in ((sibling, os.O_RDONLY), (archive, os.O_RDWR)):
+            with pytest.raises(
+                lifetime.bootstrap.RecoveryRequired, match="outside_scope"
+            ):
+                fd = lifetime.native_open(target, flags)
+                lifetime.native_close(fd)
+        checks.append(path)
+        return original(path, identity, digest)
+
+    monkeypatch.setattr(importer, "_source_identity_current", verify)
+    await manager.apply_choice(BuddyManagementChoice(import_path=str(archive)))
+    assert len(checks) >= 3 and set(checks) == {archive}
+    assert len(manager.library.list_buddies()) == 1
+    assert sibling.read_text() == "unrelated"
+
+
+@pytest.mark.asyncio
+async def test_modal_refuses_a_same_bytes_replacement_at_final_publication(
+    imports, monkeypatch
+):
+    import asyncio
+    from textual.widgets import Button
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.Persona_Buddy import library
+    from tldw_chatbook.Widgets.Persona_Widgets.buddy_management_modal import (
+        BuddyManagementModal,
+    )
+
+    manager, archive, previous = imports
+    publish = library.publish_persona_visual
+    replaced = []
+
+    def replace_at_final_check(*args, authority_guard, **kwargs):
+        def check():
+            if not replaced:
+                new_source = archive.with_name("new-archive")
+                new_source.write_bytes(archive.read_bytes())
+                new_source.replace(archive)
+                replaced.append(True)
+            return authority_guard()
+
+        return publish(*args, authority_guard=check, **kwargs)
+
+    monkeypatch.setattr(library, "publish_persona_visual", replace_at_final_check)
+    app = App()
+    async with app.run_test(size=(100, 40)) as pilot:
+        modal = BuddyManagementModal(
+            initial=BuddyManagementChoice(import_path=str(archive)),
+            apply=manager.apply_choice,
+        )
+        app.push_screen(modal)
+        await pilot.pause()
+        modal.query_one("#buddy-apply", Button).press()
+        async with asyncio.timeout(10):
+            while "changed during import" not in str(
+                modal.query_one("#buddy-import-error").render()
+            ):
+                await pilot.pause()
+        assert replaced == [True]
+        assert app.screen is modal
+        assert manager.controller.current_preferences() == previous
+        assert manager.library.list_buddies() == ()
+        assert (
+            manager.library.db.execute_query(
+                "SELECT COUNT(*) FROM buddy_profiles"
+            ).fetchone()[0]
+            == 0
+        )
+
+
 def test_saved_independent_snapshot_tracks_owner_revision(imports):
     from tldw_chatbook.Persona_Visual.snapshot import read_saved_buddy
 

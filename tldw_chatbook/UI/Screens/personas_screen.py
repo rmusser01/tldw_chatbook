@@ -1411,6 +1411,19 @@ class PersonasScreen(BaseAppScreen):
     # selection (``PersonasWorkbenchState``) and the ephemeral preview
     # (greeting + turns, which live outside ``self.state``) so both survive.
 
+    def has_unsaved_editor_state(self) -> bool | None:
+        """True for unsaved authoring; None otherwise, for the backup probe.
+
+        Not every editor here has a read-only baseline, so nothing unsaved
+        found is not yet proof of none (TASK-41049).
+        """
+        return (
+            self.state.has_unsaved_changes
+            or self._persona_visual_has_unsaved_authoring()
+            or self._visual_identity_has_unsaved_authoring()
+            or None
+        )
+
     def save_state(self) -> dict:
         """Snapshot the workbench selection and preview for a later restore."""
         state = dict(super().save_state() or {})

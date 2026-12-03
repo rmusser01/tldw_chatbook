@@ -820,6 +820,7 @@ def _check_producer(frame):
             "cleanup_persona_visual_import_review",
         },
         "assets": {"_read_profile_file"},
+        "snapshot": {"_reviewed_archive_current"},
     }
     for module_name, names in allowed.items():
         module = sys.modules.get("tldw_chatbook.Persona_Visual." + module_name)

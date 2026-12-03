@@ -299,24 +299,42 @@ class HooksSettingsPanel(Vertical):
                 markup=False,
             )
 
-    def capture(self) -> None:
-        """Flush current controls without changing untouched raw values."""
-        from tldw_chatbook.Agents.run_hooks import inspect_hooks_config
-
+    def _shown_row(self) -> dict[str, object] | None:
+        """The open row editor's controls; None while no row is editable."""
         if (
             not self._rows()
             or not isinstance(self._rows()[self.selected], dict)
             or not self.query("#settings-hooks-editor")
         ):
-            return
-        raw = self._rows()[self.selected]
-        values = {
+            return None
+        return {
             "event": self.query_one("#settings-hooks-event", Select).value,
             "command": self.query_one("#settings-hooks-command", TextArea).text,
             "matcher": self.query_one("#settings-hooks-matcher", Input).value,
             "timeout_s": self.query_one("#settings-hooks-timeout", Input).value,
             "enabled": self.query_one("#settings-hooks-row-enabled", Checkbox).value,
         }
+
+    def has_unsaved_editor_state(self) -> bool:
+        """Whether the draft is unsaved or a control is ahead of it (TASK-41049)."""
+        shown = self._shown_row()
+        return (
+            self.draft.is_dirty
+            or (shown is not None and shown != self._display)
+            or any(
+                box.value != (self.section.get("enabled", True) is True)
+                for box in self.query("#settings-hooks-enabled").results(Checkbox)
+            )
+        )
+
+    def capture(self) -> None:
+        """Flush current controls without changing untouched raw values."""
+        from tldw_chatbook.Agents.run_hooks import inspect_hooks_config
+
+        values = self._shown_row()
+        if values is None:
+            return
+        raw = self._rows()[self.selected]
         for key, value in values.items():
             if value == self._display.get(key):
                 continue

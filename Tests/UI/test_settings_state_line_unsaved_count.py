@@ -8,7 +8,9 @@ the number of fields that differ from their saved values.
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from textual.widgets import Button, Input, Select, Static
@@ -56,6 +58,7 @@ from tldw_chatbook.UI.Screens.settings_screen import (
 from tldw_chatbook.UI.Settings_Modules.category_panels import (
     CATEGORY_PANELS,
     NETWORK_PANEL,
+    NETWORK_TLS_MODE_OPTIONS,
 )
 from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import (
     SettingsConfigAdapter,
@@ -95,8 +98,18 @@ _STAGING_CATEGORIES = (
 def _speech_snapshot(**changes) -> SpeechTTSPanelDraftSnapshot:
     original = load_global_speech_tts_state({}, environment={})
     state = load_global_speech_tts_state({}, environment={})
+    for provider, values in changes.pop("saved", {}).items():
+        original.providers[provider].update(values)
+        state.providers[provider].update(values)
     for provider, values in changes.pop("providers", {}).items():
         state.providers[provider].update(values)
+    if "saved_consent" in changes:
+        original.openai_plaintext_confirmation = changes["saved_consent"]
+        state.openai_plaintext_confirmation = changes.pop("saved_consent")
+    if "consent" in changes:
+        state.openai_plaintext_confirmation = changes.pop("consent")
+    if "edit" in changes:
+        changes.pop("edit")(state)
     if "speed" in changes:
         state.defaults.speed = changes.pop("speed")
     return SpeechTTSPanelDraftSnapshot(
@@ -122,6 +135,134 @@ def test_speech_snapshot_counts_fields_that_differ_from_saved() -> None:
         idle_timeout_minutes="45",
     )
     assert snapshot.unsaved_field_count() == 3
+    assert snapshot.has_unsaved_fields()
+    # TASK-41049: the saved numbers, typed another way.
+    typed = {"elevenlabs": {"stability": "0.50"}, "kokoro": {"max_tokens": " 500 "}}
+    snapshot = _speech_snapshot(providers=typed)
+    assert snapshot.state.providers["kokoro"] != snapshot.original_state.providers["kokoro"]
+    assert snapshot.unsaved_field_count() == 0
+
+
+def test_speech_snapshot_compares_what_is_shown_where_it_cannot_validate() -> None:
+    """TASK-41049: a saved number out of range, shown as Input text, is no
+    edit, and one field typed wrong does not make its neighbours edits."""
+    saved = {"kokoro": {"max_tokens": 0}}
+    shown = {"kokoro": {"max_tokens": "0"}}
+    assert _speech_snapshot(saved=saved, providers=shown).unsaved_field_count() == 0
+    typed = {"elevenlabs": {"stability": "abc", "similarity_boost": "0.8", "style": "0.0"}}
+    assert _speech_snapshot(providers=typed).unsaved_field_count() == 1
+
+
+def test_speech_consent_no_save_has_kept_is_unsaved_for_its_endpoint_only() -> None:
+    from tldw_chatbook.UI.Speech.settings_speech_tts import (
+        OpenAIPlaintextConfirmation,
+        required_openai_plaintext_confirmation_fingerprint,
+    )
+
+    saved = {
+        "openai": {
+            "authentication_mode": "none",
+            "base_url": "http://voice.example.test:8765/v1/audio/speech",
+        }
+    }
+    state = _speech_snapshot(saved=saved).state
+    given = OpenAIPlaintextConfirmation(
+        required_openai_plaintext_confirmation_fingerprint(state)
+    )
+    assert not _speech_snapshot(saved=saved).has_unsaved_fields()
+    assert _speech_snapshot(saved=saved, consent=given).has_unsaved_fields()
+    assert not _speech_snapshot(saved=saved, saved_consent=given).has_unsaved_fields()
+    other = OpenAIPlaintextConfirmation("0" * 64)
+    assert not _speech_snapshot(saved=saved, consent=other).has_unsaved_fields()
+    assert not _speech_snapshot(consent=given).has_unsaved_fields()  # needs none
+
+
+#: State fields a user never edits: metadata the snapshot's copy drops, and the
+#: flag for a saved consent no endpoint needs, which the panel answers for.
+_SPEECH_STATE_NOT_EDITED = {
+    "credentials",
+    "defaults_source",
+    "provider_sources",
+    "provider_field_sources",
+    "openai_plaintext_confirmation_cleanup_needed",
+}
+
+
+def test_every_field_of_the_speech_state_is_compared_or_no_edit() -> None:
+    """TASK-41049: the backup check no longer compares the two states raw, so a
+    field added to them is clean until something here says who reads it."""
+    from dataclasses import fields
+
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import speech_snapshot_dirty
+    from tldw_chatbook.UI.Speech.settings_speech_tts import (
+        GlobalSpeechTTSState,
+        OpenAIPlaintextConfirmation,
+        required_openai_plaintext_confirmation_fingerprint,
+    )
+
+    saved = {
+        "openai": {
+            "authentication_mode": "none",
+            "base_url": "http://voice.example.test:8765/v1/audio/speech",
+        }
+    }
+
+    def consent(state) -> None:
+        state.openai_plaintext_confirmation = OpenAIPlaintextConfirmation(
+            required_openai_plaintext_confirmation_fingerprint(state)
+        )
+
+    edits = {
+        "defaults": lambda state: setattr(state.defaults, "speed", 1.5),
+        "providers": lambda state: state.providers["kokoro"].update(max_tokens="600"),
+        "openai_plaintext_confirmation": consent,
+    }
+    names = {field.name for field in fields(GlobalSpeechTTSState)}
+    assert names == set(edits) | _SPEECH_STATE_NOT_EDITED
+    assert not speech_snapshot_dirty(_speech_snapshot(saved=saved))
+    for name, edit in edits.items():
+        snapshot = _speech_snapshot(saved=saved, edit=edit)
+        assert getattr(snapshot.state, name) != getattr(snapshot.original_state, name)
+        assert speech_snapshot_dirty(snapshot), name
+
+
+def test_every_speech_default_is_compared() -> None:
+    """The same for the defaults, whose validated form leaves a field out."""
+    from dataclasses import fields
+
+    from tldw_chatbook.UI.Speech.settings_speech_tts import GlobalSpeechTTSDefaults
+
+    for field in fields(GlobalSpeechTTSDefaults):
+
+        def edit(state, name=field.name) -> None:
+            value = getattr(state.defaults, name)
+            other = value + 0.25 if isinstance(value, float) else f"{value or ''}x"
+            setattr(state.defaults, name, other)
+
+        snapshot = _speech_snapshot(edit=edit)
+        assert snapshot.unsaved_field_count() > 0, field.name
+
+
+def test_a_draft_pair_added_to_the_speech_snapshot_later_is_compared(
+    monkeypatch,
+) -> None:
+    from dataclasses import dataclass, fields
+
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import speech_snapshot_dirty
+    from tldw_chatbook.Widgets.Settings_Widgets import speech_tts_panel_types
+
+    @dataclass(frozen=True, slots=True, repr=False)
+    class Later(SpeechTTSPanelDraftSnapshot):
+        later_draft: str = "saved"
+        later_original: str = "saved"
+
+    monkeypatch.setattr(speech_tts_panel_types, "SpeechTTSPanelDraftSnapshot", Later)
+    now = _speech_snapshot()
+    values = {field.name: getattr(now, field.name) for field in fields(now)}
+    assert not speech_snapshot_dirty(Later(**values))
+    edited = Later(**values, later_draft="typed")
+    assert not edited.has_unsaved_fields()  # its own answer has not heard of it
+    assert speech_snapshot_dirty(edited)
 
 
 @pytest.mark.asyncio
@@ -591,7 +732,7 @@ async def test_network_with_an_unreadable_ssl_verify_opens_clean_and_r_keeps_it_
     request, tmp_path, ssl_verify
 ) -> None:
     """Review N1: an ``ssl_verify`` the loader reads as "invalid" (a CA file
-    since moved away, or a value of no known form) seeds the Select with
+    since moved away, or a value of no known form) seeded the Select with
     "verify", and the Select's mount echo was staged as an edit: opening
     Network raised a ``*`` no ``r`` could clear and blocked Recovery. Opening
     is no edit; a real choice on that Select still is, and ``r`` clears it."""
@@ -632,9 +773,251 @@ async def test_network_with_an_unreadable_ssl_verify_opens_clean_and_r_keeps_it_
         assert not isinstance(host.screen, ConfirmationDialog)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ssl_verify", [True, 7], ids=["valid", "invalid"])
+@private_profile_test
+async def test_network_s_with_no_edit_writes_nothing_and_says_so(
+    request, monkeypatch, ssl_verify
+) -> None:
+    """TASK-41050: ``s`` on an unedited Network rewrote ``[network] ssl_verify``."""
+    saved: list[dict] = []
+
+    def _capture(sections):
+        saved.append(dict(sections))
+        return True
+
+    monkeypatch.setattr(SettingsConfigAdapter, "save_sections", staticmethod(_capture))
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        await _settle_settings(pilot)
+        screen = _active_destination_screen(host)
+        screen._app_config_update_target().update({"network": {"ssl_verify": ssl_verify}})
+        await _click_settings_category(pilot, "network")
+        toasts = _capture_toasts(screen, monkeypatch)
+        screen.query_one("#settings-category-network", Button).focus()
+        await pilot.pause()
+        await pilot.press("s")
+        await pilot.pause()
+        assert saved == []
+        assert toasts == [("No Settings changes to save.", "information")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["verify", "off", "custom-ca"])
+@private_profile_test
+async def test_network_with_an_invalid_ssl_verify_shows_no_mode_and_one_pick_stages(
+    request, mode
+) -> None:
+    """TASK-41050: the Select showed "Verify" for an invalid ``ssl_verify``, so
+    picking Verify changed nothing. It shows its prompt instead, one pick of any
+    mode is an edit, and the prompt row, being no mode, puts the pick back."""
+    # A value that is also broken markup: the invalid row shows it literally.
+    assert SettingsConfigAdapter().save_sections({"network": {"ssl_verify": "[/x]"}})
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_network(host, pilot)
+        select = screen.query_one("#settings-network-ssl-mode", Select)
+        invalid_row = screen.query_one("#settings-network-invalid-row", Static)
+        assert _static_text(invalid_row).startswith(
+            "Config has an invalid [network] ssl_verify value ('[/x]')"
+        )
+        assert select.selection is None
+        assert _static_text(select.query_one("SelectCurrent #label", Static)) == (
+            "Choose a mode"
+        )
+        assert screen._category_has_unsaved_changes(_NETWORK) is False
+
+        select.focus()
+        rows = [value for _, value in NETWORK_TLS_MODE_OPTIONS]
+        down = ["down"] * (rows.index(mode) + 1)  # row 0 is the prompt
+        await pilot.press("enter", *down, "enter")
+        await pilot.pause()
+        assert select.value == mode
+        assert NETWORK_PANEL.pending(screen) == {"mode": mode}
+        assert screen._category_has_unsaved_changes(_NETWORK) is True
+        rail = screen.query_one("#settings-category-network", Button)
+        assert str(rail.label).endswith(" *")
+
+        select.value = Select.NULL  # the prompt row
+        await pilot.pause()
+        assert select.value == mode
+        assert NETWORK_PANEL.pending(screen) == {"mode": mode}
+
+        if mode == "verify":
+            screen.action_settings_save_category()
+            assert _saved_ssl_verify() is True
+            assert screen._category_has_unsaved_changes(_NETWORK) is False
+
+
 def _saved_ssl_verify():
     """``[network] ssl_verify`` as written to this private profile's config."""
     return SettingsConfigAdapter().load(force_reload=True)["network"]["ssl_verify"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ssl_verify",
+    [
+        "/var/root/ca.pem",  # unreadable: the patched probe raises PermissionError
+        "~nosuchuser/ca.pem",  # expanduser raises RuntimeError
+        "a" * 5000,  # is_file raises OSError (name too long)
+        "~no\x00such/ca.pem",  # expanduser raises ValueError
+        "/certs/a\x00b.pem",  # is_file answers False
+    ],
+    ids=["unreadable", "no-such-user", "too-long", "nul-user", "nul"],
+)
+@private_profile_test
+async def test_network_with_an_unprobeable_ca_path_reads_as_invalid(
+    request, monkeypatch, ssl_verify
+) -> None:
+    """TASK-41050 review I1: a saved CA path the loader could not probe raised
+    while the rail composed, so the whole Settings screen failed to load. It is
+    an invalid value: no mode is shown, and Custom CA refuses it on ``s``."""
+    probe = Path.is_file
+
+    def is_file(path, *args, **kwargs):
+        if str(path) == "/var/root/ca.pem":
+            raise PermissionError(13, "Permission denied", str(path))
+        return probe(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    # Hand-edited: the app's own writer cannot put a NUL in the file.
+    assert SettingsConfigAdapter().save_sections({"network": {"ssl_verify": "edit-me"}})
+    config_path = config_module._get_effective_config_path()
+    text = config_path.read_text(encoding="utf-8")
+    assert text.count('"edit-me"') == 1
+    config_path.write_text(
+        text.replace('"edit-me"', json.dumps(ssl_verify)), encoding="utf-8"
+    )
+    config_module.load_settings(force_reload=True)
+    app = _build_test_app()
+    assert app.app_config["network"]["ssl_verify"] == ssl_verify
+    host = DestinationHarness(app, "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        await _settle_settings(pilot)
+        screen = _active_destination_screen(host)
+        assert screen.query("#settings-category-network"), "Settings failed to load"
+        await _click_settings_category(pilot, "network")
+        toasts = _capture_toasts(screen, monkeypatch)
+        select = screen.query_one("#settings-network-ssl-mode", Select)
+        assert select.selection is None  # neither Verify nor Disable
+        assert screen.query_one("#settings-network-invalid-row", Static)
+        assert NETWORK_PANEL.effective_values(screen).mode == "invalid"
+        assert screen._category_has_unsaved_changes(_NETWORK) is False
+
+        select.value = "custom-ca"  # keeps the saved path
+        await pilot.pause()
+        screen.action_settings_save_category()
+        assert [severity for _, severity in toasts] == ["error"]
+        assert _saved_ssl_verify() == ssl_verify
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_network_s_with_a_ca_path_typed_over_an_invalid_value_asks_for_a_mode(
+    request, monkeypatch
+) -> None:
+    """TASK-41050 review M2: a moved CA file is the usual invalid value, and
+    typing its new path then ``s`` answered "No Settings changes to save."."""
+    ssl_verify = "/nope/ca.pem"
+    toast = "ssl_verify value is invalid — choose a mode and save."
+    assert SettingsConfigAdapter().save_sections({"network": {"ssl_verify": ssl_verify}})
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_network(host, pilot)
+        toasts = _capture_toasts(screen, monkeypatch)
+        path = screen.query_one("#settings-network-ca-path", Input)
+        path.value = "/new/ca.pem"
+        await pilot.pause()
+        screen.action_settings_save_category()
+        assert toasts == [(toast, "error")]
+        assert _saved_ssl_verify() == ssl_verify
+
+        path.value = ""  # typed back: nothing is edited
+        await pilot.pause()
+        screen.action_settings_save_category()
+        assert toasts[1:] == [("No Settings changes to save.", "information")]
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_network_s_after_a_hop_ignores_a_ca_path_no_mode_uses(
+    request, monkeypatch
+) -> None:
+    """TASK-41050 review N1: a path typed under Verify is no edit (no ``*``, and
+    ``r`` has nothing to revert), so ``s`` has nothing to save. Review N3: it is
+    still staged after a hop, so the box shows it."""
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_network(host, pilot)
+        screen.query_one("#settings-network-ca-path", Input).value = "/new/ca.pem"
+        await pilot.pause()
+        assert screen._category_has_unsaved_changes(_NETWORK) is False
+        await _click_settings_category(pilot, "appearance")
+        await _click_settings_category(pilot, "network")
+        path = screen.query_one("#settings-network-ca-path", Input)
+        assert path.value == "/new/ca.pem"
+        toasts = _capture_toasts(screen, monkeypatch)
+        screen.query_one("#settings-category-network", Button).focus()
+        await pilot.pause()
+        await pilot.press("s")
+        await pilot.pause()
+        assert toasts == [("No Settings changes to save.", "information")]
+        assert _saved_ssl_verify() is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("clear", [False, True], ids=["shown", "cleared"])
+@private_profile_test
+async def test_network_custom_ca_after_a_hop_saves_what_the_box_shows(
+    request, tmp_path, monkeypatch, clear
+) -> None:
+    """TASK-41050 review N3: the box came back empty after a hop while the typed
+    path stayed staged, so picking Custom CA saved a path nobody could see."""
+    ca = tmp_path / "corp-ca.pem"
+    ca.write_text("# corp ca")
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_network(host, pilot)
+        screen.query_one("#settings-network-ca-path", Input).value = str(ca)
+        await pilot.pause()
+        await _click_settings_category(pilot, "appearance")
+        await _click_settings_category(pilot, "network")
+        toasts = _capture_toasts(screen, monkeypatch)
+        path = screen.query_one("#settings-network-ca-path", Input)
+        if clear:
+            path.value = ""
+            await pilot.pause()
+        screen.query_one("#settings-network-ssl-mode", Select).value = "custom-ca"
+        await pilot.pause()
+        screen.action_settings_save_category()
+        if clear:
+            assert _saved_ssl_verify() is True  # nothing written
+            assert toasts == [("Custom CA bundle requires a file path.", "error")]
+        else:
+            assert _saved_ssl_verify() == str(ca)
+            assert path.value == str(ca)  # what was saved is what is shown
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_network_opens_with_the_ssl_verify_saved_on_disk(request) -> None:
+    """TASK-41050: ``load_settings`` dropped ``[network]``, so a restart showed
+    "Verify" whatever was saved. With ``s`` a no-op on an unedited category,
+    verification saved off could then not be turned back on in one step."""
+    assert SettingsConfigAdapter().save_sections({"network": {"ssl_verify": False}})
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_network(host, pilot)
+        select = screen.query_one("#settings-network-ssl-mode", Select)
+        assert select.value == "off"
+        warning = screen.query_one("#settings-network-warning", Static)
+        assert _static_text(warning).startswith("Verification is DISABLED")
+
+        select.value = "verify"
+        await pilot.pause()
+        screen.action_settings_save_category()
+        assert _saved_ssl_verify() is True
 
 
 @pytest.mark.asyncio
@@ -1036,3 +1419,324 @@ async def test_revert_category_refuses_a_category_its_panel_serves(request) -> N
                 refused = False
             assert refused, category
             assert screen._settings_drafts.get(category) is draft, category
+
+
+# --- The backup's unsaved-work check (TASK-41049) ------------------------
+# Every category answers it, showing or not. A category or control nobody
+# classified, a save in flight and a dialog's fields are unknown, never clean.
+
+_UNKNOWN = (UnsavedEditor("Editor", "unknown-editor-state"),)
+_UNSAVED = (UnsavedEditor("Settings", "needs-user-save-discard"),)
+
+
+def _checked(screen) -> tuple[UnsavedEditor, ...]:
+    return probe_unsaved_editors(editors=(screen,))
+
+
+async def _open_settings(host, pilot) -> SettingsScreen:
+    await _settle_settings(pilot)
+    return _active_destination_screen(host)
+
+
+def test_every_settings_category_has_an_unsaved_answer() -> None:
+    """A category added without a row in ``PANES`` fails here, and until it
+    has one the check answers unknown for it (next test)."""
+    from tldw_chatbook.UI.Settings_Modules import unsaved_state
+
+    assert set(unsaved_state.PANES) == set(SettingsCategoryId)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_category_or_control_without_an_answer_is_unknown(
+    request, monkeypatch
+) -> None:
+    from tldw_chatbook.UI.Settings_Modules import unsaved_state
+
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _click_settings_category(pilot, "about")
+        assert _checked(screen) == ()
+        with monkeypatch.context() as patch:
+            patch.delitem(unsaved_state.PANES, SettingsCategoryId.ABOUT)
+            assert _checked(screen) == _UNKNOWN
+        patched = Input(id="settings-about-nickname")
+        await screen.query_one("#settings-about-card").mount(patched)
+        await pilot.pause()  # its own mount messages are not what answers
+        assert _checked(screen) == _UNKNOWN
+        await patched.remove()
+        assert _checked(screen) == ()
+
+
+def test_a_pane_row_is_a_pattern_only_where_ids_are_made_from_data() -> None:
+    from fnmatch import fnmatchcase
+
+    from tldw_chatbook.UI.Settings_Modules.unsaved_state import PANES
+    from tldw_chatbook.UI.Speech.settings_speech_tts import GLOBAL_TTS_PROVIDER_FIELD_IDS
+    from tldw_chatbook.Web_Scraping.search_backend_settings import BACKENDS
+
+    def rows(pane):
+        return (*pane.staged, *pane.form, *pane.view)
+
+    patterns = {row for pane in PANES.values() for row in rows(pane) if set(row) & set("*?[")}
+    assert patterns == {
+        "settings-mc-auto-*",  # one per provider
+        "settings-mc-write-*",
+        "web-search-*_*",  # one per search backend field
+        *(f"settings-speech-{provider}-*" for provider in GLOBAL_TTS_PROVIDER_FIELD_IDS),
+        "settings-workspace-excl-path-*",  # one per folder binding
+        "personal-context-authority-[0-9]*",  # one per scope
+        "settings-imagegen-enabled-*",  # one per backend
+        "settings-imagegen-field-*",  # one per backend field
+        "settings-videogen-enabled-*",
+        "settings-videogen-field-*",
+    }
+    fields = [field.key for spec in BACKENDS.values() for field in spec.fields]
+    assert fields and all(fnmatchcase(f"web-search-{key}", "web-search-*_*") for key in fields)
+    for made_up in (
+        "settings-console-rvfk",
+        "settings-provider-rvfk",
+        "settings-library-rag-rvfk",
+        "mcp-rail-rvfk",
+    ):
+        assert not any(
+            fnmatchcase(made_up, row) for pane in PANES.values() for row in rows(pane)
+        ), made_up
+
+
+#: Every worker group these modules name that only reads, loads, asks or
+#: discards. A new group goes here or in ``unsaved_state.SAVE_WORKER_GROUPS``.
+_READ_ONLY_WORKER_GROUPS = {
+    "agent-runs-reconcile",
+    "mcp-adv-section",
+    "mcp-detail-disarm",
+    "mcp-import-file",  # reads a file into the import form
+    "mcp-inspector-test-panel",
+    "mcp-lifecycle",  # connects a saved server
+    "mcp-lifecycle-observe",
+    "mcp-lifecycle-sync",
+    "mcp-overview-refit",
+    "mcp-recovery-preview",
+    "mcp-tool-clear",
+    "mcp-tool-test-preview",
+    "mcp-tool-test-preview-revoke",
+    "mcp-workbench-restore",
+    "mcp_workbench_reload",
+    "personal-context-delete-confirm",
+    "personal-context-export-picker",
+    "personal-context-fresh-confirm",
+    "personal-context-provenance-read",
+    "personal-context-recovery-picker",
+    "personal-context-remove-confirm",
+    "personal-context-settings-load",
+    "project-index-cleanup",
+    "project-index-load",
+    "raw-config-inspect",
+    "server-switch-test",
+    "settings-audio-cpp-package-scan",
+    "settings-category-panes",
+    "settings-diagnostics-validate-reload",
+    "settings-encryption-state",
+    "settings-endpoint-probe",
+    "settings-hooks-load",
+    "settings-hooks-review",
+    "settings-imagegen-key-source",
+    "settings-imagegen-load",
+    "settings-local-model-preview",
+    "settings-manual-sync-preview",
+    "settings-manual-sync-run",  # sends saved Notes and Chat rows
+    "settings-model-discovery",
+    "settings-openai-reconnect-pending",
+    "settings-openai-reconnect-preview",
+    "settings-privacy-check",
+    "settings-prompt-summary",
+    "settings-rag-backfill",  # rebuilds an index from saved rows
+    "settings-rag-index-status",
+    "settings-rag-recovery-review",
+    "settings-skill-trust-status",
+    "settings-speech-category-leave",
+    "settings-speech-open-lab",
+    "settings-speech-profile-choices",
+    "settings-speech-provider-leave",
+    "settings-ssh-probe",
+    "settings-storage-check",
+    "settings-sync-rows-refresh",
+    "settings-theme-back",
+    "settings-theme-category-leave",
+    "settings-theme-scan",
+    "settings-tool-pack-composition-wait",
+    "settings-tool-profiles-list",
+    "settings-tool-profiles-render",
+    "settings-tools-hub-add-server",  # opens the form
+    "settings-tools-hub-reload",
+    "settings-tools-hub-test-tool",  # opens the form
+    "settings-videogen-key-source",
+    "settings-videogen-load",
+    "speech-tts-custom-id-rebuild-*",
+    "web-search-probe",
+    "workspace-readiness-poll",
+}
+
+#: Workers without a group; one that saves needs a flag the check reads.
+_UNGROUPED_WORKERS = {
+    "category_panels.revert",  # discards
+    "settings_screen._handle_about_link",
+    "settings_screen._image_gen_probe_worker",
+    "settings_screen._persist_model_catalog_section_values",  # its running flag
+    "settings_screen.action_settings_revert_category",  # discards
+}
+
+
+def _worker_groups(module) -> tuple[set[str], set[str]]:
+    """The groups a module runs workers in, and its functions that name none."""
+    import ast
+    import inspect
+
+    def names(value) -> set[str]:
+        if isinstance(value, ast.IfExp):
+            return names(value.body) | names(value.orelse)
+        if isinstance(value, ast.JoinedStr):
+            return {"".join(p.value if isinstance(p, ast.Constant) else "*" for p in value.values)}
+        if isinstance(value, ast.Name):
+            return {getattr(module, value.id)}
+        return {value.value}
+
+    groups, ungrouped = set(), set()
+
+    def visit(node, function):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = f"{module.__name__.rsplit('.', 1)[1]}.{node.name}"
+            if any(getattr(d, "id", "") == "work" for d in node.decorator_list):
+                ungrouped.add(function)
+        elif isinstance(node, ast.Call):
+            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            if name in ("run_worker", "work"):
+                given = [k.value for k in node.keywords if k.arg == "group"]
+                groups.update(*map(names, given))
+                ungrouped.update(() if given else (function,))
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(ast.parse(inspect.getsource(module)), "")
+    return groups, ungrouped
+
+
+def test_every_settings_worker_group_is_a_save_or_read_only() -> None:
+    import importlib
+    from pathlib import Path
+
+    from tldw_chatbook.UI.Settings_Modules import unsaved_state
+
+    package = Path(settings_screen_module.__file__).parents[2]
+    groups, ungrouped = set(), set()
+    for pattern in (
+        "UI/Screens/settings_*.py",
+        "UI/Settings_Modules/*.py",
+        "UI/MCP_Modules/*.py",
+        "Widgets/Settings_Widgets/*.py",
+        "Widgets/settings_*.py",
+    ):
+        paths = sorted(package.glob(pattern))
+        assert paths, pattern
+        for path in paths:
+            dotted = ".".join(path.relative_to(package.parent).with_suffix("").parts)
+            named, without = _worker_groups(importlib.import_module(dotted))
+            groups |= named
+            ungrouped |= without
+    saves = unsaved_state.SAVE_WORKER_GROUPS
+    assert groups - saves == _READ_ONLY_WORKER_GROUPS
+    assert ungrouped == _UNGROUPED_WORKERS
+    assert saves <= groups
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_drafts_of_hidden_categories_count_until_saved_or_reverted(
+    request, monkeypatch
+) -> None:
+    """Two categories are staged; each stays unsaved from any other category,
+    and only a landed Save and a confirmed Revert clear them."""
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        await _click_settings_category(pilot, "console-behavior")
+        runs = screen.query_one("#settings-console-max-parallel-runs", Input)
+        runs.value = "7"
+        assert _checked(screen) == _UNKNOWN  # not delivered to the draft yet
+        await pilot.pause()
+        assert _checked(screen) == _UNSAVED
+        await _click_settings_category(pilot, "appearance")
+        screen.query_one("#settings-appearance-font-size", Input).value = "21"
+        await pilot.pause()
+        await _click_settings_category(pilot, "about")
+        assert _checked(screen) == _UNSAVED
+
+        await _click_settings_category(pilot, "console-behavior")
+        screen.action_settings_save_category(allow_text_entry_focus=True)
+        await _settle_settings(pilot)
+        assert not screen._category_has_unsaved_changes(
+            SettingsCategoryId.CONSOLE_BEHAVIOR
+        )
+        assert _checked(screen) == _UNSAVED  # Appearance still is
+
+        await _click_settings_category(pilot, "appearance")
+        screen.action_settings_revert_category(allow_text_entry_focus=True)
+        await pilot.pause(0.2)
+        assert _checked(screen) == _UNSAVED  # the question alone reverts nothing
+        await pilot.click("#confirm-button")
+        await _settle_settings(pilot)
+        assert _checked(screen) == ()
+        await _click_settings_category(pilot, "console-behavior")
+        assert _checked(screen) == ()
+        # A message the pump has taken off the queue to look at is undelivered
+        # too, and message_queue_size does not count it.
+        runs = screen.query_one("#settings-console-max-parallel-runs", Input)
+        with monkeypatch.context() as patch:
+            patch.setattr(runs, "_pending_message", Input.Changed(runs, runs.value))
+            assert runs.message_queue_size == 0
+            assert _checked(screen) == _UNKNOWN
+        assert _checked(screen) == ()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_settings_save_in_flight_is_unknown(request, monkeypatch) -> None:
+    import asyncio
+
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        screen = await _open_settings(host, pilot)
+        assert _checked(screen) == ()
+        for name in (
+            "_hooks_saving",
+            "_raw_cli_save_pending",
+            "_snapshot_preferences_saving",
+            "_model_catalog_save_running",
+            "_rag_reindex_confirm_in_flight",
+            "_category_pane_swap_pending",
+        ):
+            with monkeypatch.context() as patch:
+                patch.setattr(screen, name, True)
+                assert _checked(screen) == _UNKNOWN, name
+        for name in ("_session_summary_pending_save", "_rag_profile_pending_activate"):
+            with monkeypatch.context() as patch:
+                patch.setattr(screen, name, "pending")
+                assert _checked(screen) == _UNKNOWN, name
+        with monkeypatch.context() as patch:
+            patch.setattr(screen._permission_summary_write, "running", True)
+            assert _checked(screen) == _UNKNOWN
+        release = asyncio.Event()
+        worker = screen.run_worker(release.wait, group="settings-dreams-model")
+        await pilot.pause()
+        assert _checked(screen) == _UNKNOWN
+        release.set()
+        await worker.wait()
+        assert _checked(screen) == ()
+        # What a save refused or failed to write is the user's, not in flight.
+        with monkeypatch.context() as patch:
+            patch.setattr(screen._permission_summary_write, "failed", True)
+            assert _checked(screen) == _UNSAVED
+        with monkeypatch.context() as patch:
+            patch.setattr(screen, "_model_catalog_form_values", {"model_catalog": {}})
+            assert _checked(screen) == _UNSAVED

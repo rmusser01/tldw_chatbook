@@ -30,14 +30,14 @@ def check_python_version():
     """Check if Python version meets requirements"""
     print(f"{BLUE}Checking Python version...{RESET}")
     version = sys.version_info
-    if version.major == 3 and version.minor >= 11:
+    if (version.major, version.minor) >= (3, 12):
         print(
             f"{GREEN}✓ Python {version.major}.{version.minor}.{version.micro} - OK{RESET}"
         )
         return True
     else:
         print(
-            f"{RED}✗ Python {version.major}.{version.minor}.{version.micro} - Python 3.11+ required{RESET}"
+            f"{RED}✗ Python {version.major}.{version.minor}.{version.micro} - Python 3.12+ required{RESET}"
         )
         return False
 
@@ -160,6 +160,8 @@ def check_model_download():
 
     except ImportError:
         print(f"{YELLOW}⚠️  huggingface_hub not installed - Cannot check model{RESET}")
+    except Exception as exc:
+        print(f"{YELLOW}Model availability check unavailable ({type(exc).__name__}){RESET}")
 
 
 def check_tldw_integration():
@@ -180,8 +182,8 @@ def check_tldw_integration():
         print(f"{RED}✗ Cannot import HiggsAudioTTSBackend: {e}{RESET}")
         return False
     except Exception as e:
-        print(f"{YELLOW}⚠️  Backend instantiation warning: {e}{RESET}")
-        return True  # This is OK, might just be missing config
+        print(f"{RED}✗ Cannot initialize HiggsAudioTTSBackend: {e}{RESET}")
+        return False
 
 
 def main():
@@ -200,7 +202,7 @@ def main():
         # If Higgs isn't installed, no point checking further
         print(f"\n{RED}❌ Installation verification FAILED{RESET}")
         print("\nPlease install Higgs Audio first using the instructions above.")
-        sys.exit(1)
+        return 1
 
     if not check_dependencies():
         all_checks_passed = False
@@ -226,7 +228,10 @@ def main():
         print("\nFor help, see: Docs/Higgs-Audio-TTS-Guide.md")
 
     print("=" * 50 + "\n")
+    return 0 if all_checks_passed else 1
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--check-python"]:
+        raise SystemExit(0 if check_python_version() else 1)
+    raise SystemExit(main())

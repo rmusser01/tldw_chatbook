@@ -26,6 +26,8 @@ This document describes the user-owned memory systems that cross agent sessions:
 
 ## Snapshot injection (dataflow)
 
+Each send reads the authorized manifest, scopes and records in one SQLite snapshot. Proposal heads remain available for explicit export. The repository checks profile-wide native compatibility before reading the selected bodies.
+
 1. **Capture**: interviews, Settings edits, or reviewed agent proposals write encrypted, versioned records via the repository.
 2. **Snapshot per send**: the controller/bridge builds a `ProfileContextRequest(user text, available tokens, model, provider, workspace)` → the service's authorized view (workspace-scoped eligibility; the same syncable-only boundary applies to agent get/search) filters conflicted / non-ACTIVE / non-agent-visible / non-SYNCABLE / expired records → priority groups (workspace correction/constraint > workspace semantic > corrections/constraints > field-aware lexical query-relevant preference/working context > rest) → greedy whole-record packing under the 12 KiB and 10 %-token budgets → an immutable, cache-keyed `ProfileContextSnapshot`.
 3. **Injection**: the block is appended to the leading system message (or a new system row) and **pinned into the run config** (`personal_context_block`) — the same snapshot serves the entire agent run tree, children included. Any doubt or budget failure returns the empty snapshot (fail-closed, never partial). Uncertain token budgets fail closed.

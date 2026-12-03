@@ -114,6 +114,7 @@ class ImportDiscoveryFailure:
     reason_code: str
     user_message: str
     source_path: Path = field(repr=False, compare=False)
+    identity: SourceIdentity | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +161,7 @@ class ImportDiscovery:
 @dataclass(slots=True)
 class _DiscoveryState:
     bounds: ImportBounds
+    skip_oversized_files: bool = False
     candidates: list[DiscoveredImportSource] = field(default_factory=list)
     failures: list[ImportDiscoveryFailure] = field(default_factory=list)
     total_bytes: int = 0
@@ -284,12 +286,15 @@ def discover_import_sources(
     bounds: ImportBounds,
     *,
     obsidian_mode: bool = False,
+    skip_oversized_files: bool = False,
 ) -> ImportDiscovery:
     """Dispatch source discovery to the platform's read-only strategy.
 
     Args:
         paths: User-selected files or one directory to discover.
         bounds: Resource and diagnostic limits for the discovery pass.
+        skip_oversized_files: Let lasting sync report oversized folder members
+            individually. One-time imports keep their whole-selection limit.
         obsidian_mode: Whether a detected Obsidian vault's own folders
             (``.obsidian/``, ``.trash/`` and ``Templates/``) are skipped with a
             reason instead of walked. It has no effect on a folder that is not a
@@ -313,9 +318,15 @@ def discover_import_sources(
             paths,
             bounds,
             obsidian_mode=obsidian_mode,
+            skip_oversized_files=skip_oversized_files,
             filesystem=_windows_filesystem(),  # type: ignore[arg-type]
         )
-    return _discover_import_sources_posix(paths, bounds, obsidian_mode=obsidian_mode)
+    return _discover_import_sources_posix(
+        paths,
+        bounds,
+        obsidian_mode=obsidian_mode,
+        skip_oversized_files=skip_oversized_files,
+    )
 
 
 def _discover_import_sources_posix(
@@ -323,6 +334,7 @@ def _discover_import_sources_posix(
     bounds: ImportBounds,
     *,
     obsidian_mode: bool = False,
+    skip_oversized_files: bool = False,
 ) -> ImportDiscovery:
     """Validate a file-only or single-directory selection without reading content."""
     if not isinstance(bounds, ImportBounds):
@@ -346,7 +358,11 @@ def _discover_import_sources_posix(
         )
         _reject(bounds, reason_code)
 
-    state = _DiscoveryState(bounds=bounds, obsidian_mode=obsidian_mode)
+    state = _DiscoveryState(
+        bounds=bounds,
+        obsidian_mode=obsidian_mode,
+        skip_oversized_files=skip_oversized_files,
+    )
     if directory_count == 1:
         selected_root = selected[0]
         root_label = selected_root.path.name
@@ -986,6 +1002,15 @@ def _admit_file(
 ) -> None:
     size = metadata.st_size
     if size < 0 or size > state.bounds.max_file_bytes:
+        if state.skip_oversized_files and kind is ImportSourceKind.DIRECTORY_MEMBER:
+            _add_failure(
+                state,
+                path,
+                display_path,
+                "max_file_bytes_exceeded",
+                _identity_from_stat(metadata),
+            )
+            return
         _reject(state.bounds, "max_file_bytes_exceeded")
     if len(state.candidates) >= state.bounds.max_files:
         _reject(state.bounds, "max_files_exceeded")
@@ -1226,6 +1251,7 @@ def _add_failure(
     source_path: Path,
     display_path: str,
     reason_code: str,
+    identity: SourceIdentity | None = None,
 ) -> None:
     state.failures.append(
         ImportDiscoveryFailure(
@@ -1233,6 +1259,7 @@ def _add_failure(
             reason_code=reason_code,
             user_message=_bounded_message(state.bounds, reason_code),
             source_path=source_path,
+            identity=identity,
         )
     )
 

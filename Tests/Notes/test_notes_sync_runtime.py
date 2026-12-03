@@ -3757,7 +3757,9 @@ class _TreeFolders(_Folders):
     def has_managed_folder_ownership(self, folder_id: str) -> bool:
         return False
 
-    def reconcile_managed(self, *, owner_id: str, desired=()) -> tuple[object, ...]:
+    def reconcile_managed(
+        self, *, owner_id: str, desired=(), return_memberships: bool = True
+    ) -> tuple[object, ...]:
         self.reconciled.append((owner_id, tuple(desired)))
         return ()
 
@@ -4574,6 +4576,13 @@ def test_discovery_signature_tracks_syncable_entries_only(
 
     (root / "other.md").write_text("other", encoding="utf-8")
     assert signature(discover_import_sources((root,), bounds)) != base
+
+    ordinary = signature(discover_import_sources((root,), bounds))
+    (root / "linked.md").symlink_to(root / "other.md")
+    assert (
+        signature(discover_import_sources((root,), bounds, skip_oversized_files=True))
+        != ordinary
+    )
 
 
 @pytest.mark.parametrize("raw", ["3.10", "12:30", "0755", "2026-10-24"])

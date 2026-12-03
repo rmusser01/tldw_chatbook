@@ -77,6 +77,8 @@ class ReplicaRevisionBytes(NamedTuple):
     "notes.file_notes",
     closer="close",
     policy="notes.file_notes_replica",
+    # One connection serves every thread, so a finite worker that opened it
+    # must not close it under the others (TASK-41052).
     finite_worker=False,
     shared_connection=True,
 )

@@ -186,6 +186,19 @@ async def run():
             assert trust is app._local_skill_trust_service and trust is not None
             prearm_facts['original_skill_trust_dependency_prepared'] = True
             await old.remove()
+            if outcome == 'dispose':
+                # Direct Runtime disposal skips the App's settlement of live view
+                # workers. Fence new AgentRuns reads as the App does, then wait
+                # for the existing native readers before arming the latency probe.
+                from tldw_chatbook.UI.Console_Modules.view_workers import capture_console_view_workers
+                screen._console_chat_tearing_down = True
+                readers = capture_console_view_workers(
+                    app, screen, groups=frozenset({'console-subagent-counts', 'console-agent-history'})
+                )[-1]
+                tasks = [task for _worker, _node, task, _work in readers if not task.done()]
+                if tasks:
+                    _, pending = await asyncio.wait(tasks, timeout=10)
+                    assert not pending, 'view_agent_runs_read_unsettled'
             if outcome in {'missing_providers', 'missing_defaults'}:
                 app.app_config = dict(original_mapping)
                 app.app_config.pop('providers' if outcome == 'missing_providers' else 'chat_defaults', None)
