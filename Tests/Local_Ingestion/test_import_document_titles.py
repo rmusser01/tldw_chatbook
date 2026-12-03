@@ -220,16 +220,22 @@ def test_placeholder_metadata_titles_fall_back_to_the_stem(tmp_path, junk):
     assert payload["title"] == "paper-retrieval-practice"
 
 
-def test_a_document_without_a_title_keeps_the_stem_not_its_file_name(tmp_path):
+@pytest.mark.parametrize(
+    "name",
+    # "Q3 report.docx": the space defeats the file-name pattern, so only the
+    # source's own name (``reject_titles``) keeps it from being the title.
+    ["report.docx", "Q3 report.docx"],
+)
+def test_a_document_without_a_title_keeps_the_stem_not_its_file_name(tmp_path, name):
     """Guard (green on dev): ``process_document`` reports ``os.path.basename``
     when a .docx has no title; that is not a title."""
-    source = tmp_path / "report.docx"
+    source = tmp_path / name
     source.write_bytes(b"PK stub (process_document is faked)")
 
     def fake_process_document(**kwargs: Any) -> dict:
         return {
             "content": "Report body.",
-            "title": kwargs["title_override"] or "report.docx",
+            "title": kwargs["title_override"] or name,
             "author": kwargs["author_override"] or "Unknown",
             "keywords": [],
             "chunks": [],
@@ -241,7 +247,7 @@ def test_a_document_without_a_title_keeps_the_stem_not_its_file_name(tmp_path):
         fake_process_document,
     ):
         payload = parse_local_file_for_ingest(str(source), {})
-    assert payload["title"] == "report"
+    assert payload["title"] == Path(name).stem
 
 
 @pytest.mark.parametrize(
@@ -255,8 +261,22 @@ def test_a_document_without_a_title_keeps_the_stem_not_its_file_name(tmp_path):
         ("---\ntitle: [unclosed\n---\n# Fallback heading\n", ("Fallback heading", None)),
         ("~~~\n# fenced\n~~~\n## Second level only\n", (None, None)),
         ("No heading at all.\n", (None, None)),
+        # A fence closes only on a run of its own character at least as long
+        # as the opener, with nothing after it (CommonMark): a README showing
+        # a code block inside a ```` block, or a ```python line inside a ```
+        # block, keeps its "# comment" inside the code.
+        ("````markdown\n```python\n# code comment\n```\n````\n\n# Real heading\n", ("Real heading", None)),
+        ("```\n```python\n# code comment\n```\n\n# Real heading\n", ("Real heading", None)),
+        # Two "---" lines around text that is not a YAML mapping are thematic
+        # breaks, not front matter (Pandoc's rule): the H1 between them stays.
+        ("---\n# Real title\nSome text\n---\nMore\n", ("Real title", None)),
+        # Front matter holding only a YAML comment is still front matter.
+        ("---\n# just a yaml comment\n---\n# Real heading\n", ("Real heading", None)),
     ],
-    ids=["front-matter", "atx", "fenced-hash", "setext", "bom-authors", "bad-yaml", "no-h1", "none"],
+    ids=[
+        "front-matter", "atx", "fenced-hash", "setext", "bom-authors", "bad-yaml", "no-h1", "none",
+        "nested-fence", "info-string-in-fence", "thematic-break-first", "comment-only-front-matter",
+    ],
 )
 def test_markdown_title_prefers_front_matter_then_first_h1(text, expected):
     """Review Focus 3."""
@@ -267,7 +287,11 @@ def test_markdown_title_prefers_front_matter_then_first_h1(text, expected):
 
 @pytest.mark.parametrize(
     "value",
-    ["Untitled", "untitled document", " ", "Unknown", "draft.docx", "Microsoft Word - draft.docx", "paper.pdf", None, 7],
+    [
+        "Untitled", "untitled document", " ", "Unknown", "draft.docx", "Microsoft Word - draft.docx", "paper.pdf", None, 7,
+        # Word's PDF export keeps the file's spaces after its prefix.
+        "Microsoft Word - Quarterly report v2.docx",
+    ],
 )
 def test_meaningful_rejects_placeholders_and_file_names(value):
     from tldw_chatbook.Local_Ingestion.document_titles import meaningful
@@ -279,5 +303,8 @@ def test_meaningful_keeps_real_titles_and_collapses_whitespace():
     from tldw_chatbook.Local_Ingestion.document_titles import meaningful
 
     assert meaningful("  Node.js   in practice ") == "Node.js in practice"
+    # Spaces before an extension read as a title, not a file name, without
+    # Word's prefix in front.
+    assert meaningful("Converting .md to .html") == "Converting .md to .html"
     assert meaningful("Retrieval practice", reject=("report.docx",)) == "Retrieval practice"
     assert meaningful("report.docx", reject=("report.docx",)) is None

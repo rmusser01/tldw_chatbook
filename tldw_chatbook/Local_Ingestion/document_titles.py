@@ -21,12 +21,16 @@ UNKNOWN_AUTHOR = "Unknown"
 #: What document tools write when they have no real title or author.
 _PLACEHOLDERS = frozenset({"untitled", "untitled document", "unknown", "anonymous"})
 #: "Microsoft Word - draft.docx", "paper.pdf": a file name, not a title.
+#: Behind Word's own prefix a name may hold spaces ("Microsoft Word - Q3
+#: report v2.docx"); without it, a space means a title ("Converting .md to
+#: .html").
 _FILE_NAME_TITLE = re.compile(
-    r"(?:microsoft (?:word|powerpoint|excel) - )?"
-    r"[^\s/\\]+\.(?:pdf|docx?|odt|rtf|txt|md|pptx?|xlsx?|html?|epub)",
+    r"(?:microsoft (?:word|powerpoint|excel) - [^/\\]+|[^\s/\\]+)"
+    r"\.(?:pdf|docx?|odt|rtf|txt|md|pptx?|xlsx?|html?|epub)",
     re.IGNORECASE,
 )
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+#: A fence run and what follows it on the line (an opener's info string).
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _ATX_H1 = re.compile(r"^ {0,3}#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
 _SETEXT_H1_UNDERLINE = re.compile(r"^ {0,3}=+[ \t]*$")
 #: A front-matter block longer than this is not front matter.
@@ -148,7 +152,12 @@ def _split_front_matter(text: str) -> tuple[dict, str]:
                 data = yaml.safe_load("\n".join(lines[1:index]))
             except Exception:  # malformed YAML is not a title source
                 return {}, body
-            return (data if isinstance(data, dict) else {}), body
+            if data is None or isinstance(data, dict):
+                return data or {}, body
+            # Text between two "---" lines that is not a YAML mapping (a
+            # heading and a paragraph between thematic breaks) is not front
+            # matter -- Pandoc's rule -- so its H1 stays in the body.
+            return {}, text
     return {}, text
 
 
@@ -156,16 +165,22 @@ def _first_h1(body: str) -> str | None:
     fence: str | None = None
     previous = ""
     for line in body.splitlines():
-        opener = _FENCE.match(line)
-        if opener:
-            marker = opener.group(1)[0]
-            if fence is None:
-                fence = marker
-            elif marker == fence:
-                fence = None
-            previous = ""
-            continue
+        run = _FENCE.match(line)
         if fence is not None:
+            # CommonMark: only a run of the opener's character, at least as
+            # long, with nothing after it, closes the fence -- a ```python
+            # line inside a ```` (or a bare ```) block is still code.
+            if (
+                run
+                and run.group(1)[0] == fence[0]
+                and len(run.group(1)) >= len(fence)
+                and not run.group(2).strip()
+            ):
+                fence = None
+            continue
+        if run:
+            fence = run.group(1)
+            previous = ""
             continue
         atx = _ATX_H1.match(line)
         if atx:
