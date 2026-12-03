@@ -131,6 +131,61 @@ def test_each_answer_maps_to_one_verdict(smoke, monkeypatch, error, verdict) -> 
     assert smoke.probe("google", "gemini-x", "AIza-test").verdict == verdict
 
 
+#: The connection dropping while the answer's status line is awaited:
+#: ``RemoteDisconnected`` is both an ``OSError`` and an ``HTTPException``;
+#: ``BadStatusLine`` is an ``HTTPException`` only (code review item 6).
+_CONNECTION_LOST = pytest.mark.parametrize(
+    "failure",
+    [
+        http.client.RemoteDisconnected("Remote end closed connection without response"),
+        ConnectionResetError("reset by peer"),
+        http.client.BadStatusLine("garbage"),
+    ],
+    ids=("remote-disconnected", "connection-reset", "bad-status-line"),
+)
+
+
+@_CONNECTION_LOST
+def test_a_probe_that_loses_the_connection_is_unreachable(smoke, monkeypatch, failure) -> None:
+    """Code review item 6: ``probe`` caught only ``URLError`` and
+    ``TimeoutError``, so a dropped connection escaped as a traceback. No
+    HTTP answer arrived, so it is ``unreachable``, like ``fetch_listed_ids``."""
+    _route(monkeypatch, smoke, {"gemini-x": failure})
+
+    outcome = smoke.probe("google", "gemini-x", "AIza-test")
+
+    assert (outcome.verdict, outcome.detail) == ("unreachable", type(failure).__name__)
+
+
+@_CONNECTION_LOST
+def test_a_lost_connection_on_a_catalog_id_does_not_stop_the_run(
+    smoke, monkeypatch, capsys, failure
+) -> None:
+    """The run goes on to the next id, names the lost one as retry-later, and
+    never prints the key. Nothing leaves the machine: ``urlopen`` is fake."""
+    template = {
+        "api_settings": {"google": {"model": "gemini-live"}},
+        "providers": {"Google": ["gemini-dropped", "gemini-after"]},
+    }
+    monkeypatch.setattr(smoke, "shipped_template", lambda: template)
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza-test-smoke-not-a-key")
+    asked = _route(
+        monkeypatch,
+        smoke,
+        {"gemini-live": "ok", "gemini-dropped": failure, "gemini-after": "ok"},
+    )
+
+    status = smoke.main(["--providers", "google"])
+
+    out = capsys.readouterr().out
+    assert status == 0
+    assert "gemini-after" in asked
+    assert (
+        "Unavailable or unreachable (retry later): google/gemini-dropped (unreachable)"
+    ) in out
+    assert "AIza-test-smoke-not-a-key" not in out
+
+
 @_BODY_READ_FAILURES
 def test_a_probe_error_whose_body_cannot_be_read_keeps_its_status_verdict(
     smoke, monkeypatch, failure
