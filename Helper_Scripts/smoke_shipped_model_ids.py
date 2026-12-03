@@ -256,7 +256,11 @@ def probe(section: str, model: str, key: str) -> Outcome:
             # A 1-token cap some reasoning models refuse: the id is served.
             verdict = "ok"
         return Outcome(model, verdict, f"HTTP {error.code} {detail}".strip())
-    except (urllib.error.URLError, TimeoutError) as error:
+    except (OSError, http.client.HTTPException) as error:
+        # No HTTP answer at all: URLError and TimeoutError, and (code review
+        # item 6) a connection dropped before the status line arrived --
+        # RemoteDisconnected, ConnectionResetError, BadStatusLine -- which
+        # used to escape as a traceback. Never an answer about the id.
         return Outcome(model, "unreachable", type(error).__name__)
 
 
