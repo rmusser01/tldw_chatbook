@@ -105,7 +105,8 @@ provider is the one you just set up (OpenAI, on a fresh install), or, for
 example, "✓ Default model — OpenAI · gpt-5.6-terra (unchanged; Anthropic saved
 with no model)" when you set up another provider beside a working
 default; if that provider's key has since been removed, it reads
-"(unchanged)" alone.
+"(unchanged)" alone. A Claude subscription sign-in counts as saved as soon
+as Anthropic is set to use it, so a resumed Summary names it the same way.
 After a failed connection check
 the Provider row names the saved connection and what failed (for example "✗
 Provider — llama.cpp — saved, but the server couldn't be reached when models
