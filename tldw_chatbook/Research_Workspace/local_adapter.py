@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
+from threading import Event
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from typing import Any
@@ -318,43 +320,59 @@ class LocalResearchWorkspaceAdapter:
                 has_more=page.offset + len(memberships) < total,
             )
 
-        # ponytail: the registry has no cross-database FTS join; scan finite
-        # membership pages only until this requested result window is known.
-        wanted = page.offset + page.limit + 1
-        matches: list[ResearchQuickNote] = []
-        membership_offset = 0
-        owner_total = 0
-        reached_end = False
-        while len(matches) < wanted and membership_offset <= 10_000:
-            memberships, owner_total = await asyncio.to_thread(
-                self._service.list_workspace_note_memberships,
-                ref.workspace_id,
-                limit=100,
-                offset=membership_offset,
+        cancelled = Event()
+        if getattr(notes, "research_notes_memory_backed", False) or getattr(
+            getattr(self._service, "db", None), "is_memory_db", False
+        ):
+            return self._filtered_note_page(notes, ref, page, cancelled)
+        try:
+            return await asyncio.to_thread(
+                self._filtered_note_page, notes, ref, page, cancelled
             )
-            loaded = await asyncio.gather(
-                *(
-                    self._load_local_note(notes, ref, item.item_id)
-                    for item in memberships
+        finally:
+            cancelled.set()
+
+    def _filtered_note_page(
+        self,
+        notes: Any,
+        ref: QualifiedWorkspaceRef,
+        page: ResearchNotePageRequest,
+        cancelled: Event,
+    ) -> ResearchNotePage:
+        """Search both local owners in bounded batches, retaining only the requested window."""
+        selected = []
+        matches = 0
+        with closing(self._service.iter_workspace_note_ids(ref.workspace_id)) as pages:
+            for note_ids in pages:
+                if cancelled.is_set():
+                    break
+                rows = notes.research_note_rows(
+                    user_id=self._notes_user_id, note_ids=note_ids
                 )
-            )
-            matches.extend(
-                note
-                for note in loaded
-                if note is not None and self._note_matches(note, page.query)
-            )
-            membership_offset += len(memberships)
-            reached_end = membership_offset >= owner_total
-            if reached_end or not memberships:
-                break
-        selected = tuple(matches[page.offset : page.offset + page.limit])
-        exact_total = len(matches) if reached_end else None
+                for note_id in note_ids:
+                    row = rows.get(note_id)
+                    if row is None:
+                        continue
+                    note = self._note_from_row(ref, row)
+                    if not self._note_matches(note, page.query):
+                        continue
+                    if matches >= page.offset + page.limit:
+                        return BoundedPageResult(
+                            items=tuple(selected),
+                            limit=page.limit,
+                            offset=page.offset,
+                            total=None,
+                            has_more=True,
+                        )
+                    if matches >= page.offset:
+                        selected.append(note)
+                    matches += 1
         return BoundedPageResult(
-            items=selected,
+            items=tuple(selected),
             limit=page.limit,
             offset=page.offset,
-            total=exact_total,
-            has_more=len(matches) > page.offset + len(selected) or not reached_end,
+            total=matches,
+            has_more=False,
         )
 
     async def get_note(
