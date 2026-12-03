@@ -6034,3 +6034,9 @@ worker's allocations to produce loop stalls. The ADR-011 JSON does not tag a pas
 thread, so that last attribution is by timing only.
 
 See also: "A full collection that keeps almost nothing brings CPython's next generation-2 passes forward: compare the next send window, not just the new collection" (above).
+
+## Stray terminal text lands at the cursor row, and a no-splash first launch has an empty Logs screen (TASK-34100.44, 2026-12-03)
+
+**Incident.** The brief for TASK-34100.44's live check was written from a 2026-10-27 capture that showed the `huggingface_hub.utils._http` WARNING on row 2, over the tab bar. So it asked for rows 1-3 to be scanned. On base dev the same import drew the line on **row 11**, over the import path field (`evidence/g14v6-a-base/frames/frame-0027`), and rows 1-3 stayed clean in all 76 frames. A rows-1-3-only scan would have called base clean and proved nothing about the fix. The text is a raw write at wherever Textual last left the cursor, and the next frame repaints over it. In the same run, the branch's Logs screen read "No log entries yet" (0 of 0 lines), though the private log had the record. The first launch went straight into setup with no splash ("Splash screen: None" in the log). `LogsBufferHandler` is installed only on `SplashScreen.Closed` (app.py:5656), so that session's Logs screen gets no records at all. A relaunch of the same profile played the splash, and the Logs screen then showed the WARNING.
+
+**What to do.** To prove stray output is gone, scan every row of every frame for the text itself, not a fixed band. Capture at 0.5 s or faster, because the repaint clears it within one frame, and keep a base leg that shows the text somewhere. For any check that reads the Logs screen, first confirm the session logged "Persistent logging handler set up". On a fresh profile's first, splash-less launch it does not, so check from a relaunch.
