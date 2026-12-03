@@ -78,7 +78,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable
+from typing import Any, AsyncIterator, Callable, NamedTuple
 
 from tldw_chatbook.Agents.plain_chat_tool_surface import (
     light_surface_configured,
@@ -206,7 +206,22 @@ _snapshot_loaded_from: Any = _NEVER_LOADED
 _snapshot_load_failed = False
 
 
-def _config_file_identity(path: Path) -> tuple[object, ...] | None:
+class _ConfigFileIdentity(NamedTuple):
+    """What ``_config_file_identity`` reads of the config file.
+
+    Compared as a whole (any field changing is a change of file); ``size``
+    is also read on its own, by ``_profile_config_read``'s settled check.
+    """
+
+    path: str
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+
+
+def _config_file_identity(path: Path) -> _ConfigFileIdentity | None:
     """The config file's on-disk identity: one ``stat``, nothing opened.
 
     Any write changes it: an in-place save changes the modification and
@@ -223,13 +238,13 @@ def _config_file_identity(path: Path) -> tuple[object, ...] | None:
         info = os.stat(path)
     except OSError:
         return None
-    return (
-        str(path),
-        info.st_dev,
-        info.st_ino,
-        info.st_size,
-        info.st_mtime_ns,
-        info.st_ctime_ns,
+    return _ConfigFileIdentity(
+        path=str(path),
+        device=info.st_dev,
+        inode=info.st_ino,
+        size=info.st_size,
+        mtime_ns=info.st_mtime_ns,
+        ctime_ns=info.st_ctime_ns,
     )
 
 
@@ -316,8 +331,8 @@ def _profile_config_read() -> tuple[Mapping[str, object], bool]:
             _snapshot_loaded_from = identity
             _snapshot_load_failed = False
     config = fresh if isinstance(fresh, Mapping) and fresh else {}
-    # identity[3] is st_size: a 0-byte config is a save in progress.
-    settled = held and identity is not None and identity[3] > 0
+    # A 0-byte config is a save in progress.
+    settled = held and identity is not None and identity.size > 0
     return config, settled
 
 
