@@ -47,4 +47,3 @@ async def test_standalone_pet_demo_accepts_an_interaction():
         app.query_one("#feed-btn", Button).press()
         await pilot.pause()
         assert "Pixel:" in str(app.query_one("#status", Static).content)
-

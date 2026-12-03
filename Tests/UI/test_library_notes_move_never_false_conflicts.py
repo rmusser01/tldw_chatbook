@@ -532,8 +532,9 @@ async def test_after_deleting_the_selected_note_move_and_add_act_on_nothing(
         assert outcomes == []
 
 
+@pytest.mark.parametrize("repaint_shell", [False, True], ids=["canvas", "shell"])
 async def test_a_genuine_conflict_offers_a_working_refresh(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, repaint_shell: bool
 ) -> None:
     """AC#6: a folder changed behind the tree -> the notice names it, in full,
     with a Refresh control; Refresh reloads the tree and clears the notice,
@@ -625,6 +626,20 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
             )
             is screen.focused
         )
+
+        if repaint_shell:
+            # A background screen repaint can replace the Notes canvas while its
+            # Refresh callback is still queued on the old children.
+            controller = screen._notes_controller
+            handle_refresh = controller.handle_library_notes_notice_refresh
+
+            def refresh_and_repaint(event):
+                handle_refresh(event)
+                screen.refresh(recompose=True)
+
+            monkeypatch.setattr(
+                controller, "handle_library_notes_notice_refresh", refresh_and_repaint
+            )
 
         # A real Enter on the focused Refresh.
         await pilot.press("enter")
