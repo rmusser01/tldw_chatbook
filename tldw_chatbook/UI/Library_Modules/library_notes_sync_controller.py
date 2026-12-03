@@ -478,6 +478,7 @@ class LibraryNotesSyncController:
                 stale=current.stale if stale is None else stale,
                 activation=current.activation if activation is None else activation,
                 source=current.source,
+                activated=current.activated,
             ),
         )
 
@@ -492,6 +493,7 @@ class LibraryNotesSyncController:
         labels: dict[str, RuntimeConflictLabel] | None = None,
         selections: tuple[ConflictSelection, ...] | None = None,
         binding_labels: dict[str, RuntimeBindingLabel] | None = None,
+        activated: bool = False,
     ) -> LastingSyncReview:
         projected_labels = self._review_labels if labels is None else labels
         review = build_reconciliation_review(
@@ -512,6 +514,9 @@ class LibraryNotesSyncController:
         return replace(
             review,
             source=source,
+            # TASK-34000.30 (N-35, Task 5 review Minor 2): a re-projection
+            # keeps an activated review's history reachable.
+            activated=activated,
             rows=tuple(
                 replace(
                     row,
@@ -955,7 +960,12 @@ class LibraryNotesSyncController:
         )
 
     def _record_root_failure(
-        self, root_id: str, error: BaseException, *, verb: str
+        self,
+        root_id: str,
+        error: BaseException,
+        *,
+        verb: str,
+        recheck_label: str = "Check changes",
     ) -> str:
         """Name one refused root action on its row, and return the status line.
 
@@ -963,12 +973,21 @@ class LibraryNotesSyncController:
         this controller used to set a generic line, leave the row at its last
         projection and log nothing. ``check_failure_row`` is the one site
         that logs the refusal (metadata only) and names it.
+
+        ``recheck_label`` names the re-check control on the screen the line
+        renders on (TASK-34000.30 N-35, AC#5): the row's own **Check changes**
+        on the roots list, the stale review's **Check again** after Apply.
         """
 
         failure, next_action = check_failure_row(error, root_id=root_id, verb=verb)
         self._root_failures[root_id] = (failure, next_action)
         self.refresh_roots(publish=False)
-        return f"{failure}. Next: {_ACTION_LABELS.get(next_action, 'Check changes')}."
+        label = (
+            recheck_label
+            if next_action == "sync_now"
+            else _ACTION_LABELS.get(next_action, recheck_label)
+        )
+        return f"{failure}. Next: {label}."
 
     def _clear_root_failure(self, root_id: str) -> bool:
         """Drop a root's refusal overlay once an action on it succeeds."""
@@ -1505,7 +1524,11 @@ class LibraryNotesSyncController:
             self._forget_root_selections(root_id)
             self._clear_comparison()
             self._project_review(stale=True)
-            status_line = self._record_root_failure(root_id, error, verb="Apply")
+            # TASK-34000.30 (N-35, AC#5): the stale review's control is Check
+            # again; Check changes lives on the roots list and setup form.
+            status_line = self._record_root_failure(
+                root_id, error, verb="Apply", recheck_label="Check again"
+            )
             self._state = replace(
                 self._state,
                 phase="review",

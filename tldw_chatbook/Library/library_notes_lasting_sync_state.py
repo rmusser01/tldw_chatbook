@@ -1405,15 +1405,24 @@ def parse_sync_timestamp(value: str | None) -> datetime | None:
 def local_minute_label(moment: datetime, *, tz: tzinfo | None = None) -> str:
     """Return ``moment`` as local "YYYY-MM-DD HH:MM", the Receipts form.
 
+    Never raises: a moment the zone cannot hold (year 1 west of UTC, year
+    9999 east of it -- text a store accepts, since it only has to parse)
+    reads as its own date (Task 5 review Minor 1). The date is written with
+    ``isoformat`` so a year below 1000 keeps four digits on every platform.
+
     Args:
         moment: A timezone-aware moment.
         tz: The zone to show it in; ``None`` is the user's local zone.
 
     Returns:
-        The minute label.
+        The minute label, or the date alone when the zone cannot hold it.
     """
 
-    return moment.astimezone(tz).strftime("%Y-%m-%d %H:%M")
+    try:
+        local = moment.astimezone(tz)
+    except (OverflowError, ValueError, OSError):
+        return moment.date().isoformat()
+    return f"{local.date().isoformat()} {local:%H:%M}"
 
 
 def comparison_time_lines(
@@ -1436,12 +1445,16 @@ def comparison_time_lines(
     """
 
     note_time = parse_sync_timestamp(comparison.note_updated_at)
-    file_time = (
-        datetime(1970, 1, 1, tzinfo=UTC)
-        + timedelta(microseconds=comparison.file_modified_ns // 1000)
-        if comparison.file_modified_ns > 0
-        else None
-    )
+    file_time: datetime | None = None
+    if comparison.file_modified_ns > 0:
+        try:
+            file_time = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(
+                microseconds=comparison.file_modified_ns // 1000
+            )
+        except OverflowError:
+            # Past year 9999 (btrfs and tmpfs can store it; ``datetime``
+            # cannot): unknown, never a raise in compose (review Minor 1).
+            file_time = None
     note_line = (
         f"updated {local_minute_label(note_time, tz=tz)}"
         if note_time is not None

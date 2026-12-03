@@ -51,22 +51,51 @@ def _frame(app) -> str:
     return "\n".join(strip.text for strip in app.screen._compositor.render_strips())
 
 
-@pytest.fixture
-def plus_two_zone(monkeypatch):
-    """Pin the process's local zone to UTC+2, so "local" is a known value.
+def _pinned_zone(monkeypatch, zone: str):
+    """Pin the process's local zone, so "local" is a known value.
 
-    ``Etc/GMT-2`` is UTC+2 (the tz database inverts the sign). Restored, and
+    The tz database inverts the sign: ``Etc/GMT-2`` is UTC+2. Restored, and
     re-read with ``tzset``, before the next test.
     """
     if not hasattr(time, "tzset"):
         pytest.skip("time.tzset is unavailable on this platform")
-    monkeypatch.setenv("TZ", "Etc/GMT-2")
+    monkeypatch.setenv("TZ", zone)
     time.tzset()
     try:
         yield
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+@pytest.fixture
+def plus_two_zone(monkeypatch):
+    yield from _pinned_zone(monkeypatch, "Etc/GMT-2")
+
+
+@pytest.fixture
+def minus_eight_zone(monkeypatch):
+    yield from _pinned_zone(monkeypatch, "Etc/GMT+8")
+
+
+def _summary_for(note_updated_at, file_modified_ns) -> str:
+    return LibraryNotesAddFromFilesCanvas._comparison_summary(
+        ConflictComparison(
+            binding_id="bind-1",
+            note_title="Note",
+            relative_path="note.md",
+            note_version=2,
+            note_updated_at=note_updated_at,
+            file_modified_ns=file_modified_ns,
+            note_character_count=74,
+            note_line_count=8,
+            file_character_count=75,
+            file_line_count=8,
+            diff="-a\n+b",
+            input_elided=False,
+            output_elided=False,
+        )
+    )
 
 
 async def test_the_comparison_summary_paints_no_raw_ns_or_iso_time(
@@ -176,3 +205,114 @@ async def test_the_history_line_is_gone_on_the_setup_activation_receipt() -> Non
     # The enabled opener really opens the activated root's history.
     assert await controller.open_resolution_history("root-1", TOKEN) is True
     assert controller.snapshot.phase == "history"
+
+
+async def test_an_out_of_range_time_still_composes_the_comparison(
+    minus_eight_zone,
+) -> None:
+    """Task 5 review Minor 1: View comparison composes this summary, and a
+    year-1 note time (UTC-8 cannot hold it) or a year-10000 file time raised
+    ``OverflowError`` there. RED: ``OverflowError: date value out of range``."""
+    assert _summary_for("0001-01-01T00:00:00Z", 1791012703718513183).splitlines()[
+        1:
+    ] == [
+        "Note v2, updated 0001-01-01 · 8 lines/74 chars",
+        "File modified 2026-10-02 23:31 (newer) · 8 lines/75 chars",
+    ]
+    assert _summary_for(
+        "2026-10-03T07:31:38.164000+00:00", 253402300800 * 1_000_000_000
+    ).splitlines()[1:] == [
+        "Note v2, updated 2026-10-02 23:31 · 8 lines/74 chars",
+        "File modification time unknown · 8 lines/75 chars",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("raised", "failure"),
+    [
+        (RuntimeError("weird"), "Apply failed — the cause wasn't recognized"),
+        (
+            RuntimeError("root_observation_mismatch"),
+            "Apply failed — folder changed during the check",
+        ),
+    ],
+    ids=["unrecognised", "recognised-check-class"],
+)
+async def test_a_failed_apply_names_the_control_its_review_shows(
+    raised, failure
+) -> None:
+    """Task 5 review Important 1 (AC#5): an Apply that fails leaves the user
+    on a stale review whose only forward control is **Check again**, yet the
+    line said "Next: Check changes." -- a control on the roots list and the
+    setup form, not here. The row keeps its own Check changes. RED: the line
+    ends "Next: Check changes."."""
+    runtime = _Runtime()
+    controller = LibraryNotesSyncController(
+        runtime=runtime, import_controller=_ImportController()
+    )
+    await controller.check_root("root-1")
+
+    async def fail(*_args: object, **_kwargs: object):
+        raise raised
+
+    runtime.apply_reviewed = fail
+    await controller.apply_reviewed("root-1", TOKEN)
+
+    snapshot = controller.snapshot
+    assert (snapshot.phase, snapshot.review.stale) == ("review", True)
+    assert snapshot.status_line == f"{failure}. Next: Check again."
+    assert snapshot.roots[0].failure == failure
+    assert snapshot.roots[0].next_action_label == "Check changes"
+
+    app = _Host(snapshot)
+    async with app.run_test(size=(60, 24)) as pilot:
+        await pilot.pause()
+        check_again = app.query_one("#notes-sync-check-again", Button)
+        assert check_again.display and str(check_again.label) == "Check again"
+        labels = {str(button.label) for button in app.query(Button)}
+        assert "Check changes" not in labels, labels
+        status = app.query_one("#notes-sync-status", Static)
+        assert str(status.renderable) == f"{failure}. Next: Check again."
+        assert failure in " ".join(_frame(app).split())
+
+
+async def test_a_re_projected_activated_review_keeps_history_reachable() -> None:
+    """Task 5 review Minor 2: ``_project_review`` rebuilt the review without
+    ``activated`` (it forwarded ``source`` only), so a re-projection of an
+    activated setup review would bring back the disabled opener.
+
+    Latent today: ``activate_root`` drops the reviewed plan
+    (``_begin_bound_control_lifecycle`` -> ``_invalidate_review_authority``)
+    before it sets the flag, and ``_project_review`` is a no-op without a
+    plan. So the flag is seeded on the installed setup review and a public
+    re-projection (paging) is driven. RED: ``assert False is True``.
+    """
+    runtime = _Runtime()
+
+    async def review_setup(_setup) -> ReconciliationPlan:
+        return ReconciliationPlan(
+            root_id="root-1",
+            observation_token=TOKEN,
+            safe_actions=(),
+            attention=(),
+            skips=(),
+            managed_placement_effects=(),
+            deletion_groups=(),
+        )
+
+    runtime.review_setup = review_setup
+    controller = LibraryNotesSyncController(
+        runtime=runtime, import_controller=_ImportController()
+    )
+    controller.set_setup("display_name", "Vault")
+    controller.set_setup("folder", "/private/vault")
+    await controller.check_setup()
+    assert controller.snapshot.review.source == "setup"
+    controller._state = replace(
+        controller._state, review=replace(controller._state.review, activated=True)
+    )
+
+    controller.set_review_page(1)
+
+    assert controller.snapshot.review.activated is True
+    assert controller.snapshot.review.history_reachable is True

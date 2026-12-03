@@ -1073,7 +1073,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-34000.30 N-35 (owner decision: expand limits, don't
     # contort code): a setup activation marks its review activated so the
     # receipt reaches Resolution history: 2597 -> 2604 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py": 2604,
+    # 2026-12-03, TASK-34000.30 N-35 fix round 1 (same owner decision): a
+    # failed Apply names the stale review's own Check again, and a
+    # re-projected review keeps its activated flag: 2604 -> 2627 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py": 2627,
     "tldw_chatbook/UI/Library_Modules/library_prompt_browse_controller.py": 281,
     # 2026-09-05, wave-6 task 2 (prompts controller PR, series 2/3): born
     # governed the moment this file existed (task-31203 AC#4's glob-based

@@ -873,9 +873,11 @@ attention · Check failed — <reason> · Next: <action>" and offers that action
 control — Check changes on a paused root reads "Check failed — folder is
 paused · Next: Resume" and puts **Resume** first. The reason is never the
 exception text; where the cause cannot be named, the row says "the cause
-wasn't recognized" and offers **Check changes**; the failed Check itself reads
+wasn't recognized" and offers **Check changes**. A **Review**, **Review
+migration** or **Check again** whose check fails that way opens the review with
 "Check failed for a reason Chatbook doesn't recognize. Press Check again to
-retry."
+retry.", and an **Apply reviewed** that fails that way leaves the review stale
+with "Apply failed — the cause wasn't recognized. Next: Check again."
 A failure changes only what the row SAYS, never what it is: a disconnected or
 externally-held folder keeps its Check disabled with its own reason, and never
 grows a Pause it should not have. The next action you run on that root clears

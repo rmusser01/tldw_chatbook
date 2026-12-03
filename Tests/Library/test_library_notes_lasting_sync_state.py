@@ -1092,3 +1092,70 @@ def test_an_unrecognised_failure_never_names_its_exception_class(error) -> None:
     assert failure == "Recovery failed — the cause wasn't recognized"
     assert next_action == "sync_now"
     assert any(f"error_type={name}" in message for message in messages)
+
+
+_MINUS_EIGHT = timezone(timedelta(hours=-8))
+#: 253402300800 s is 10000-01-01T00:00:00Z -- a file time btrfs and tmpfs can
+#: store, and one ``datetime`` cannot represent.
+_YEAR_10000_NS = 253402300800 * 1_000_000_000
+
+
+@pytest.mark.parametrize(
+    ("note_updated_at", "file_modified_ns", "tz", "expected"),
+    [
+        (
+            "0001-01-01T00:00:00Z",
+            1791012703718513183,
+            _MINUS_EIGHT,
+            ("updated 0001-01-01", "modified 2026-10-02 23:31 (newer)"),
+        ),
+        (
+            "9999-12-31T23:30:00+00:00",
+            1791012703718513183,
+            _PLUS_TWO,
+            ("updated 9999-12-31 (newer)", "modified 2026-10-03 09:31"),
+        ),
+        (
+            "2026-10-03T07:31:38.164000+00:00",
+            _YEAR_10000_NS,
+            _PLUS_TWO,
+            ("updated 2026-10-03 09:31", "modification time unknown"),
+        ),
+    ],
+    ids=["year-1-note", "year-9999-note", "year-10000-file"],
+)
+def test_an_out_of_range_time_falls_back_instead_of_raising(
+    note_updated_at, file_modified_ns, tz, expected
+) -> None:
+    """Task 5 review Minor 1: ``ConflictComparison`` admits any ISO text and
+    any non-negative ns, so View comparison composed these and raised
+    ``OverflowError``. A side the local zone cannot hold reads date-only; a
+    file time ``datetime`` cannot hold reads unknown."""
+    assert (
+        lasting_state.comparison_time_lines(
+            _comparison(note_updated_at, file_modified_ns), tz=tz
+        )
+        == expected
+    )
+
+
+def test_the_minute_label_never_raises_for_a_moment_the_zone_cannot_hold() -> None:
+    """Task 5 review Minor 1: the history row's formatter too."""
+    assert (
+        lasting_state.local_minute_label(datetime(1, 1, 1, tzinfo=UTC), tz=_MINUS_EIGHT)
+        == "0001-01-01"
+    )
+    assert (
+        lasting_state.local_minute_label(
+            datetime(9999, 12, 31, 23, 30, tzinfo=UTC), tz=_PLUS_TWO
+        )
+        == "9999-12-31"
+    )
+
+
+def test_the_activated_review_flag_must_be_a_boolean() -> None:
+    """Task 5 review Minor 5: ``activated`` is checked like the other flags."""
+    with pytest.raises(TypeError, match="flags"):
+        lasting_state.LastingSyncReview(activated=1)
+    assert lasting_state.LastingSyncReview(activated=True).history_reachable is True
+    assert lasting_state.LastingSyncReview(source="setup").history_reachable is False

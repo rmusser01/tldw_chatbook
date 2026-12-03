@@ -3368,7 +3368,10 @@ async def test_refused_check_setup_names_its_reason_and_logs_it(
 
     status_line = controller.snapshot.status_line
     assert expected in status_line
-    assert status_line != "Check failed. Review the folder and settings, then try again."
+    # A known reason never reads as (or alongside) the unrecognised-cause
+    # fallback. Was a `!=` against the pre-TASK-34000.30 fallback text, which
+    # nothing produces any more (Task 5 review Minor 4).
+    assert "doesn't recognize" not in status_line
     assert controller.snapshot.phase == "configure"
     joined = "\n".join(messages)
     assert reason in joined
