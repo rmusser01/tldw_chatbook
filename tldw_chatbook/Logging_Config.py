@@ -858,11 +858,13 @@ class WorkerQuietTextualHandler(TextualHandler):
     the Logs screen buffer are separate root handlers and still receive it.
     It no longer reaches the ``textual console`` devtools log, which only
     ever got it as a captured print. With an active app, a record still goes
-    to ``app.log``. The print branch is kept only on the main thread outside
-    any event loop, which is before ``app.run()`` starts the loop and after
-    it returns: there, WARNINGs still print (capped at WARNING under quiet
-    startup, TASK-21147). Worker-thread records before and after the TUI
-    reach the log only, the direction TASK-34100.13 took for pre-TUI notices.
+    to ``app.log``. On the main thread the print branch is kept everywhere
+    except the loop a running Textual app owns (``_would_print_over_the_tui``):
+    before ``app.run()`` starts the loop and after it returns, WARNINGs still
+    print (capped at WARNING under quiet startup, TASK-21147), and so do the
+    records ``tldw-cli --serve`` logs inside its server loop, which runs no
+    TUI (review round r2). Worker-thread records reach the log only, TUI or
+    not, the direction TASK-34100.13 took for pre-TUI notices.
     """
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -871,26 +873,36 @@ class WorkerQuietTextualHandler(TextualHandler):
         Args:
             record: The record the root logger dispatched.
         """
-        if active_app.get(None) is None and not _on_pre_or_post_tui_terminal():
+        if active_app.get(None) is None and _would_print_over_the_tui():
             return
         super().emit(record)
 
 
-def _on_pre_or_post_tui_terminal() -> bool:
-    """True on the main thread outside any running event loop.
+def _would_print_over_the_tui() -> bool:
+    """True where a record with no active app would print over a running TUI.
 
-    That is where Textual's print branch writes to the terminal before
-    ``app.run()`` starts the loop and after it returns. Anywhere else (a
-    worker or raw thread, or the main thread inside the UI loop) a record
-    with no active app is one the running TUI would have printed over.
+    That is any worker or raw thread, and the main thread while it runs the
+    loop a Textual app registered (``Utils/app_shutdown.register_running_app``,
+    called from ``TldwCli.on_mount``): a coroutine or callback a worker hands
+    to that loop runs with no active app. Anywhere else on the main thread --
+    before ``app.run()`` starts its loop, after it returns, or inside a loop
+    no app owns, such as ``tldw-cli --serve``'s aiohttp server loop -- Textual
+    prints to a terminal no TUI is drawing on, and that print is the record's
+    only console sink.
+
+    Returns:
+        Whether to drop the record's terminal echo.
     """
     if threading.current_thread() is not threading.main_thread():
-        return False
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
         return True
-    return False
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    # Lazy: no new boot import (ADR-097). app_entry has already loaded it.
+    from tldw_chatbook.Utils.app_shutdown import running_app_loop
+
+    return loop is running_app_loop()
 
 
 def configure_application_logging(app_instance):
