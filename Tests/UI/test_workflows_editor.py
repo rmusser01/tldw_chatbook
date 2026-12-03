@@ -352,6 +352,10 @@ async def test_deferred_view_restore_preserves_newer_field_focus_and_invalid_pai
     """An older layout callback cannot displace the user's newer repair field."""
     harness = WorkflowEditorHarness(tmp_path)
     async with harness.run_test(size=(110, 36)) as pilot:
+        # The mount worker restores the saved section after loading the draft.
+        async with asyncio.timeout(5):
+            while not harness.screen._loaded:
+                await pilot.pause(0.01)
         editor = await select_step(harness, pilot, "summarize")
         await pilot.wait_for_scheduled_animations()
         earlier = field_for(editor, "/steps/2/config/prompt")
