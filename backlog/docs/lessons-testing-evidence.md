@@ -27623,3 +27623,23 @@ selector after `build_css.py`; claim a shared token in the split exactly (the
 Roleplay split's `input--placeholder` is the precedent) and keep every such
 selector anchored to the screen, as `Tests/UI/test_css_generated_comments.py`
 now checks for the Library split.
+
+## A Review-time read of live SQLite touches `-shm` and invalidates the reviewed restore plan (TASK-34100.16.1.3, 2026-12-03)
+
+**Incident.** Review restore gained a credential pass for Replace that captures
+the credential-bearing originals under a native maintenance session, as Create
+backup does. Its first form called `MaintenanceSession._discover_capture_inventory`
+with the default live discovery reads. Those open live WAL databases read-only,
+which creates or touches their `-shm`/`-wal` sidecars. A `restore_plan`
+fingerprint observes those paths (and classifies a `sqlite.transient` row as
+retire or preserve by whether the sidecar exists), so the next Confirm failed
+`target_changed`, and re-planning moved rows between `retire` and `preserve`.
+The in-process service test passed; a scratch probe that diffed
+`restore_plan._observed` before and after the pass named the three `-shm`
+files, and the real f9 workflow test refused Review with `target_changed`.
+
+**What to do.** A read that runs between Review and Confirm must not open live
+SQLite: pass `private_sqlite=True` (bounded private copies, the existing
+`_DiscoveryScope` mode) and re-plan with the same choices afterwards, refusing a
+plan that changed in anything but its fingerprint. To check, diff
+`_observed(path)` for every `_paths(plan)` entry before and after the new step.
