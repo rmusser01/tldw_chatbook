@@ -462,16 +462,9 @@ class ExportOptionsStep(WizardStep):
                 id="execution-mode",
             )
 
-        # Format selection
         with Container(classes="option-group"):
             yield Static("Format", classes="option-title")
-            yield RadioSet(
-                RadioButton("ZIP Archive (Recommended)", value=True, id="format-zip"),
-                RadioButton("JSON Bundle", id="format-json"),
-                RadioButton("SQLite Database", id="format-sqlite"),
-                RadioButton("Markdown Collection", id="format-markdown"),
-                id="export-format",
-            )
+            yield Static("ZIP archive", id="export-format")
 
         # Compression options
         with Container(classes="option-group"):
@@ -511,17 +504,10 @@ class ExportOptionsStep(WizardStep):
         # Privacy options
         with Container(classes="option-group"):
             yield Static("Privacy", classes="option-title")
-            yield Checkbox(
-                "Anonymize user names",
-                value=False,
-                id="anonymize-users",
-                classes="checkbox-option",
-            )
-            yield Checkbox(
-                "Remove sensitive data",
-                value=False,
-                id="remove-sensitive",
-                classes="checkbox-option",
+            yield Static(
+                "Archives preserve names and can include private conversation data. "
+                "Review your selection before sharing.",
+                id="archive-privacy",
             )
             yield Checkbox(
                 "Include license file",
@@ -537,22 +523,9 @@ class ExportOptionsStep(WizardStep):
         if mode_set.pressed_button and mode_set.pressed_button.id == "mode-server":
             execution_mode = "server"
 
-        # Get selected format
-        format_map = {
-            "format-zip": "zip",
-            "format-json": "json",
-            "format-sqlite": "sqlite",
-            "format-markdown": "markdown",
-        }
-
-        selected_format = "zip"  # default
-        format_set = self.query_one("#export-format", RadioSet)
-        if format_set.pressed_button:
-            selected_format = format_map.get(format_set.pressed_button.id, "zip")
-
         return {
             "execution_mode": execution_mode,
-            "format": selected_format,
+            "format": "zip",
             "compression": self.query_one("#enable-compression", Checkbox).value,
             "include_embeddings": self.query_one("#include-embeddings", Checkbox).value,
             "include_media": self.query_one("#include-media", Checkbox).value,
@@ -560,8 +533,6 @@ class ExportOptionsStep(WizardStep):
             "include_preferences": self.query_one(
                 "#include-preferences", Checkbox
             ).value,
-            "anonymize_users": self.query_one("#anonymize-users", Checkbox).value,
-            "remove_sensitive": self.query_one("#remove-sensitive", Checkbox).value,
             "include_license": self.query_one("#include-license", Checkbox).value,
         }
 
@@ -662,14 +633,13 @@ class PreviewConfirmStep(WizardStep):
             # the directory as a side effect, which would otherwise make
             # merely previewing a server-mode export mutate the filesystem.
             self.query_one("#export-path", Static).update(
-                "Server-side export via configured TLDW API"
+                "Server-side export of a ZIP archive via configured TLDW API"
             )
             self.wizard.wizard_data["export_path"] = ""
         else:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             safe_name = "".join(c for c in title if c.isalnum() or c in " -_").strip()
-            export_format = export_options.get("format", "zip")
-            filename = f"{safe_name}_{timestamp}.{export_format}"
+            filename = f"{safe_name}_{timestamp}.zip"
             # Default to the app's private, hardened data directory rather than
             # the hardcoded ~/Documents/Chatbooks literal (task-984); existing
             # exports at the old location are left in place.
@@ -951,9 +921,6 @@ class ProgressStep(WizardStep):
                 include_embeddings=export_options.get("include_embeddings", False),
                 media_quality=export_options.get("media_quality", "thumbnail"),
                 tags=basic_info.get("tags", []),
-                auto_include_dependencies=not export_options.get(
-                    "anonymize_users", False
-                ),
             )
 
             # Update progress after export completes
@@ -985,8 +952,8 @@ class ProgressStep(WizardStep):
                 )
                 self._update_progress(100)
 
-                self.export_path = export_path
-                await self._show_completion(export_path, dependency_info)
+                self.export_path = Path(dependency_info.get("output_path", export_path))
+                await self._show_completion(self.export_path, dependency_info)
             else:
                 # Mark failed steps
                 self._update_status("status-compress", "error", "✗ Export failed")
