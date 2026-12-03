@@ -950,16 +950,16 @@ CONSOLE_TAB_REGIONS: tuple[tuple[str, ...], ...] = (
     ("console-transcript-region", "console-status-chips"),
     ("console-inspector-rail-handle", "console-right-rail"),
 )
-#: TASK-2154.11: widgets that live BETWEEN the four F6 panes in the shell --
-#: the control bar, the status chips, and each collapsed rail's handle -- map
-#: to their logical pane (the same pairing as CONSOLE_TAB_REGIONS) so F6 from
-#: one of them continues the pane cycle from that pane instead of restarting
-#: at the first pane ("focus not in a pane" -> visible[0]).
+#: TASK-2154.11: widgets BETWEEN the four F6 panes (control bar, status chips,
+#: collapsed rail handles, and -- TASK-44917 -- the transcript region's session
+#: tab strip) map to their logical pane, pairing as CONSOLE_TAB_REGIONS, so F6
+#: from one continues the cycle there instead of restarting at visible[0].
 CONSOLE_FOCUS_PANE_FOR_WIDGET = {
     "console-workbench-header": "console-native-composer",
     "console-control-bar": "console-native-composer",
     "console-attachment-block": "console-native-composer",
     "console-status-chips": "console-transcript-surface",
+    "console-transcript-region": "console-transcript-surface",
     "console-context-rail-handle": "console-left-rail",
     "console-inspector-rail-handle": "console-right-rail",
 }
