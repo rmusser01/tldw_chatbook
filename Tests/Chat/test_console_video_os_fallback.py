@@ -95,3 +95,56 @@ async def test_a_failing_launcher_is_logged_and_surfaced_not_swallowed(
     assert any(sev == "error" for _msg, sev in app.notifications), (
         f"a failed launch was swallowed: {app.notifications}"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform,audio,external", [
+    ("win32", True, True), ("win32", False, False), ("linux", True, False),
+])
+async def test_console_chooses_working_video_route(tmp_path, monkeypatch, platform, audio, external):
+    from unittest.mock import AsyncMock, Mock
+    from tldw_chatbook.Media_Playback import player_pipeline as pipeline
+    from tldw_chatbook.UI.Console_Modules import video
+
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"fixture")
+    app = _App()
+    app.push_screen = Mock()
+    opened = []
+    controller = _controller_with_video(app, opened.append, clip)
+    monkeypatch.setattr(video, "sys", SimpleNamespace(platform=platform), raising=False)
+    monkeypatch.setattr(pipeline, "playback_tools_available", lambda: (True, ""))
+    probe = pipeline.PlayerProbe(64, 48, 1.0, audio)
+    inspect_clip = Mock(return_value=probe)
+    monkeypatch.setattr(pipeline, "probe_file", inspect_clip)
+    player = AsyncMock()
+    monkeypatch.setattr(pipeline, "open_external_ffplay", player, raising=False)
+
+    await controller._play_console_video("m1")
+
+    if external:
+        player.assert_awaited_once_with(clip)
+        app.push_screen.assert_not_called()
+        assert any("ffplay" in message for message, _ in app.notifications)
+    else:
+        player.assert_not_awaited()
+        app.push_screen.assert_called_once()
+    assert inspect_clip.call_count == int(platform == "win32")
+    assert opened == []
+
+
+def test_chat_screen_os_launcher_is_callable_from_a_screen_instance(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+    import os
+    import subprocess
+    import sys
+
+    launch = Mock()
+    if sys.platform == "win32":
+        monkeypatch.setattr(os, "startfile", launch)
+    else:
+        monkeypatch.setattr(subprocess, "Popen", launch)
+    screen = object.__new__(ChatScreen)
+    screen._open_video_with_os(tmp_path / "clip.mp4")
+    launch.assert_called_once()
