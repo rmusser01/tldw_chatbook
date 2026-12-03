@@ -1741,6 +1741,27 @@ decided to support forks and `/rewind` (point 7), and to leave the Capture Off
 Regenerate limit (point 8) to TASK-33620.1.18.1.14.
 Point 1's wording was clarified after the approval (the compactable-history
 category and the Compact now limit); no rule changed.
+Reconciled on 2026-12-03, when TASK-33620.1.18.1.9 was rebased onto dev
+6d60c2b7b1. Three owner-approved amendments of the same day now govern parts of
+points 7 and 8, and the code follows them:
+- The TASK-33621.220 amendment (decision 5; its reach kept by decision 12):
+  an ordinary rewritten tail may end with the turn's own context rows of
+  either kind. This lifts point 7's "never with project context or a mix of
+  both" and its first remaining refusal. An agent-path `/rewind`, or a send
+  after deleting the last turn, is captured when its request carries context
+  rows (hook context or AGENTS.md). With none, it stays refused: a one-row
+  replacement with no live checkpoint. The hook-only rule and the agent-path
+  gate were removed from the rewritten-tail proof in the rebase.
+- Decision 9 (TASK-33621.208): the first message in an agent-path fork of an
+  AGENTS.md chat is captured, with or without a hook (point 7's second
+  refusal).
+- The re-record amendment (TASK-33621.207, TASK-33621.216, TASK-42658): after
+  a Stop before any response, the next message records that turn again. With a
+  hook's context it does too, on both paths (measured), so point 8's
+  stopped-reply limit no longer holds.
+
+The Capture Off Regenerate limit stays (TASK-33620.1.18.1.14), as the
+TASK-33621.220 amendment's point 4 also says.
 
 This is the full support the owner's 2026-11-26 ruling on TASK-33620.1.18.1.6
 asked for next ("Notice now, full support next"; option C there). Until it,

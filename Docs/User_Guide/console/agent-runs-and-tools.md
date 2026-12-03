@@ -964,19 +964,14 @@ restrictions, never permissions.
   message always sends with capture off.) **Regenerate**, **Edit & resend**,
   **Retry anyway** and **Retry response** do not run the hook, so their
   requests carry no hook context. With Capture On, in a chat whose hook adds
-  context, your next message stops at **Trace capture could not start**, on
-  the agent and the plain path alike, after you stop a reply before any of it
-  arrives (**Resend** the stopped message instead, which is captured) and
-  after a **Regenerate** of the latest reply sent with capture off; **Send
-  without capture** sends it. Project instructions (AGENTS.md) do the same on
-  the agent path only. In a fork, after `/rewind`, and after a message or an
-  **Edit & resend** sent with capture off or a **Continue** of an earlier
-  message, your next message carries only its own context and is captured
-  where it would be in a chat without the hook. Two exceptions hold with or
-  without the hook: on the agent path, the message after `/rewind` (or after
-  you delete the last turn) stops at **Trace capture could not start**, and
-  so does the first message in a fork of a chat with project instructions
-  (AGENTS.md); **Send without capture** sends it. See
+  context, your next message stops at **Trace capture could not start** after
+  a **Regenerate** of the latest reply sent with capture off, on the agent and
+  the plain path alike (project instructions, AGENTS.md, do the same on the
+  agent path only); **Send without capture** sends it. In a fork, after
+  `/rewind` or after you delete the last turn, after a reply you stopped
+  before any of it arrived, and after a message or an **Edit & resend** sent
+  with capture off or a **Continue** of an earlier message, your next message
+  carries only its own context and is captured. See
   [Edits, regeneration, retries, compaction, and forks](semantic-trace-capture.md#edits-regeneration-retries-compaction-and-forks).
   After consent succeeds, execution failures for this event **fail open**:
   a broken hook logs a warning and the send proceeds. Missing or changed consent

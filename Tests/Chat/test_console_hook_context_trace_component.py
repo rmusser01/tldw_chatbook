@@ -696,27 +696,21 @@ def _assert_latest_traced_as_sent(app, *, hooked):
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize("shape", ["context", "silent", "agents-md"])
 @pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
-@pytest.mark.parametrize("flow", ["stopped", "regenerated-without-capture"])
 async def test_turn_context_limits_also_hold_for_hook_context(
-    tmp_path, monkeypatch, hook_file, flow, plain_path, shape
+    tmp_path, monkeypatch, hook_file, plain_path, shape
 ):
-    """Known limits (see the User Guide's trace capture page). With a run
+    """The known limit (see the User Guide's trace capture page): with a run
     hook's context the next captured message stops at the trace card after a
-    reply stopped before any of it arrived (TASK-33621.216) and after a
-    Capture Off Regenerate of the latest reply (TASK-33620.1.18.1.14), on the
-    agent and the plain path. AGENTS.md shares both on the agent path only:
+    Capture Off Regenerate of the latest reply, on the agent and the plain
+    path (TASK-33620.1.18.1.14). AGENTS.md shares it on the agent path only:
     on the plain path its context is not a row of the turn. A silent hook
-    leaves a plain chat, which sends it. Flip these with the follow-ups that
-    lift the limits."""
+    leaves a plain chat, which sends it. Flip these with the follow-up."""
     async with _shaped_console(tmp_path, monkeypatch, hook_file, shape) as app:
         if plain_path:
             app.controller._agent_runtime_enabled = False
         await _send(app, "Hello")
-        if flow == "stopped":
-            await _stop_before_any_reply(app, "Stopped")
-        else:
-            await _send(app, "Again")
-            await _regenerate_without_capture(app)
+        await _send(app, "Again")
+        await _regenerate_without_capture(app)
         app.reservation_errors.clear()
 
         await app.controller.submit_draft("Next", session_id=app.session.id)
@@ -725,6 +719,73 @@ async def test_turn_context_limits_also_hold_for_hook_context(
             _assert_refused_unsent(app, "Next")
             return
         _assert_latest_traced_as_sent(app, hooked=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("shape", list(SHAPES))
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
+async def test_the_message_after_a_stop_before_any_response_is_captured_with_its_own_context(
+    tmp_path, monkeypatch, hook_file, plain_path, shape
+):
+    """Stop while the provider holds the request: the call's delivery stays
+    unknown, and the next message records that turn again (ADR-337 amendment
+    2026-11-30, TASK-33621.216). With a run hook's context it does too: the
+    next two messages are each sent with only their own context and
+    captured, on the agent and the plain path."""
+    import asyncio
+    import threading
+
+    from Tests.Chat.test_console_trace_action_calls import (
+        _settled,
+        _states,
+        _stopped_while_held,
+    )
+
+    script, source_name = SHAPES[shape]
+    async with _hooked_console(
+        tmp_path,
+        monkeypatch,
+        hook_file,
+        script=script,
+        source_name=source_name,
+        hosted=True,
+    ) as app:
+        sent, queue, done = [], [], threading.Event()
+
+        def handler(*_args, **kwargs):
+            reply = queue.pop(0) if queue else None
+            if callable(reply):
+                reply = reply()
+            sent.append(kwargs["messages_payload"])
+            reply = reply or {"role": "assistant", "content": f"Reply {len(sent)}"}
+            return {"choices": [{"message": reply}]}
+
+        monkeypatch.setattr(app.gateway, "_chat_api_call_fn", handler)
+        if plain_path:
+            app.controller._agent_runtime_enabled = False
+        await app.controller.submit_draft("Hello", session_id=app.session.id)
+        queue.append(_stopped_while_held(app, done))
+        await app.controller.submit_draft("Stopped", session_id=app.session.id)
+        await _settled(app, done)
+        # The Stop, pressed from the provider's thread, also asked to cancel
+        # this awaiting task; the controller handled it, so clear the request
+        # (the runtime's disposal refuses to run under a pending cancel).
+        task = asyncio.current_task()
+        while task.cancelling():
+            task.uncancel()
+        assert _states(app)[-1] == "dispatch_unknown"
+
+        for prompt in ("And then?", "Finally?"):
+            app.reservation_errors.clear()
+            await _send(app, prompt)
+
+            assert app.reservation_errors == []
+            assert _calls(app)[-1][1] == "complete"
+            assert _rows(_traced_rows(app)) == _rows(sent[-1])
+            hooked = shape.endswith("context")
+            assert _call_kinds(app)[-1].count("hook_context") == int(hooked)
+            if hooked:
+                _assert_own_context(sent[-1], prompt)
 
 
 async def _fork_at_the_last_reply(app):
@@ -749,17 +810,19 @@ def _rewind_before(app, prompt):
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize("shape", list(SHAPES))
 @pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
-@pytest.mark.parametrize("flow", ["fork", "rewind"])
+@pytest.mark.parametrize("flow", ["fork", "rewind", "deleted-last-turn"])
 async def test_a_fork_or_a_rewind_drops_the_cut_turns_hook_context(
     tmp_path, monkeypatch, hook_file, flow, plain_path, shape
 ):
-    """Owner decision 2026-11-30: support them. The first message in a fork
-    (agent or plain path) or after a plain-path /rewind is sent with its own
+    """Owner decision 2026-11-30: support them. The first message in a fork,
+    or after /rewind or after the last turn was deleted, is sent with its own
     hook context only and captured, and so is the next: the trace drops the
     cut turn's hook_context with the rest of the replaced tail (ADR-337
-    amendment 2026-11-30). As on dev, an agent-path /rewind is refused in
-    every shape, and so is the first message in an agent-path fork of an
-    AGENTS.md chat (TASK-33621.208): hook context does not widen either."""
+    amendments 2026-11-30, with TASK-33621.220's turn-context rule and
+    TASK-33621.208's fork rule). As with AGENTS.md on dev, the tail then ends
+    with the turn's context rows; only on the agent path with no context row
+    at all (a silent hook) are /rewind and a deleted last turn refused, as
+    without any hook (a one-row replacement with no live checkpoint)."""
     hooked = shape.endswith("context")
     async with _shaped_console(tmp_path, monkeypatch, hook_file, shape) as app:
         if plain_path:
@@ -768,13 +831,15 @@ async def test_a_fork_or_a_rewind_drops_the_cut_turns_hook_context(
             await _send(app, prompt)
         if flow == "fork":
             await _fork_at_the_last_reply(app)
-        else:
+        elif flow == "rewind":
             _rewind_before(app, "Later")
+        else:
+            app.store.delete_message(_user(app, "Later").id)
         app.reservation_errors.clear()
 
         await app.controller.submit_draft("Next", session_id=app.session.id)
 
-        if not plain_path and (flow == "rewind" or shape.startswith("agents-md")):
+        if not plain_path and flow != "fork" and shape == "silent":
             _assert_refused_unsent(app, "Next")
             return
         for prompt in ("Next", "After"):
@@ -783,7 +848,7 @@ async def test_a_fork_or_a_rewind_drops_the_cut_turns_hook_context(
             _assert_latest_traced_as_sent(app, hooked=hooked)
             if hooked:
                 _assert_own_context(app.http_payloads[-1]["messages"], prompt)
-        if flow == "rewind":
+        if flow != "fork":
             assert "Later" not in _contents(app.http_payloads[-1]["messages"])
         _assert_no_marker_on_the_wire(app)
 
@@ -977,10 +1042,9 @@ async def test_the_message_after_an_uncaptured_reply_carries_only_its_own_contex
 ):
     """After a reply the trace never saw (a Send without capture, a Capture
     Off Edit & resend, a Continue of an earlier message) the next message
-    rewrites the trace's tail. It may end with its own hook context, as on
-    dev, where the context was withheld (ADR-337 amendment 2026-11-30); it
-    may still not end with project context on the agent path (TASK-42586's
-    and TASK-42560's limit)."""
+    rewrites the trace's tail, which may end with the turn's own context rows
+    of either kind (ADR-337 amendment 2026-11-30, TASK-33621.220): it is sent
+    with only its own context and captured, on both paths."""
     from Tests.Chat.test_console_trace_action_calls import _one_time_capture
 
     async with _shaped_console(tmp_path, monkeypatch, hook_file, shape) as app:
@@ -1009,9 +1073,6 @@ async def test_the_message_after_an_uncaptured_reply_carries_only_its_own_contex
 
         await app.controller.submit_draft("Next", session_id=app.session.id)
 
-        if shape == "agents-md" and not plain_path:
-            _assert_refused_unsent(app, "Next")
-            return
         _assert_latest_traced_as_sent(app, hooked=shape == "context")
         if shape == "context":
             _assert_own_context(app.http_payloads[-1]["messages"], "Next")

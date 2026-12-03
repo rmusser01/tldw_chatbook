@@ -401,12 +401,6 @@ transcript:
   the chat or turn Capture off first. If the trace refuses a later call of the
   Retry's run, after a tool, the reply stops with "Trace capture could not be
   saved, so this reply stopped." and keeps its Retry.
-- If you stop a reply before any of it arrives, in a chat with project
-  instructions (AGENTS.md, on the agent path), prompt mix-ins or a run hook's
-  context, a new message stops at **Trace capture could not start**: the
-  stopped call may have been answered, so the trace cannot replace that turn's
-  rows (TASK-33621.216). **Resend** the stopped message instead, which is
-  captured, or choose **Send without capture**.
 - After a **Regenerate** of the latest reply sent with capture off (a one-time
   **Next send** choice), in a chat with project instructions (AGENTS.md, on the
   agent path) or a run hook's context, a new message stops at **Trace capture
