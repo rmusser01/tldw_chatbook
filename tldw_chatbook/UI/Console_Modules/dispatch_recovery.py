@@ -87,19 +87,22 @@ def derive_dispatch_recovery_presentation(
 class ConsoleDispatchRecoveryRegion(Widget):
     """Small recovery surface whose repeated in-flight intents are inert."""
 
-    # TASK-34100.3.1 AC#7: max-height 10, not 8. In the Console the panel's
-    # border and padding take four rows, so 8 left four: at 80 columns the
-    # copy, the two-line duplicate warning and the buttons, with no room for
-    # the two lines an unavailable Retry anyway's reason wraps to there. The
-    # buttons' row is ``height: auto`` (it was 3): Console buttons are one
-    # row tall, and a fixed 3 would add two blank rows to every panel once
-    # the cap no longer clips them. So only a panel that shows that reason
-    # beside a warning grows.
+    # TASK-34100.3.1 AC#7: in the Console, ``.ds-panel``'s padding (one row
+    # top and bottom) outranks this region's own, so border and padding took
+    # four of the 8 rows: at 80 columns the copy, the two-line duplicate
+    # warning and the buttons, and no room for the two lines an unavailable
+    # Retry anyway's reason wraps to. ``#console-dispatch-recovery`` drops
+    # that vertical padding in ``css/features/_console_panels.tcss`` (a
+    # class-default rule here cannot outrank the app sheet's ``.ds-panel``),
+    # and the cap stays 8, so the transcript keeps its rows at 80x24 (a cap
+    # of 10 left it none, re-review item 3). The buttons' row is
+    # ``height: auto`` (it was 3): Console buttons are one row tall, and a
+    # fixed 3 made every panel overflow its cap with a scroll thumb.
     BUNDLED_CSS = """
     ConsoleDispatchRecoveryRegion {
         display: none;
         height: auto;
-        max-height: 10;
+        max-height: 8;
         padding: 0 1;
         overflow-y: auto;
     }

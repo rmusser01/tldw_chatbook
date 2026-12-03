@@ -1738,6 +1738,15 @@ ChatScreen.-focus #console-workbench-header {
     color: $ds-text-muted;
 }
 
+/* TASK-34100.3.1 (re-review item 3): the dispatch recovery panel drops the
+   shared `.ds-panel` vertical padding. Inside its 8-row cap the border and
+   that padding left four rows, too few at 80 columns for the copy, the
+   two-line duplicate warning, a two-line unavailable-Retry reason and the
+   buttons; raising the cap instead took the transcript's last rows. */
+#console-dispatch-recovery {
+    padding: $ds-space-0 $ds-space-2;
+}
+
 /* RAG UX v2 PR-4 (task-1): the staged-evidence strip -- the MAIN-surface
    reader of the pending live-work launch, mounted directly above the
    composer (the status chips sit below the composer). Hidden entirely

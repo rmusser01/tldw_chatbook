@@ -49,6 +49,9 @@ from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
     DISPATCH_RECOVERY_BUSY_COPY,
     ConsoleDispatchRecoveryRegion,
 )
+from tldw_chatbook.Widgets.Console.console_background_effect import (
+    active_console_transcript,
+)
 
 #: The model's reason for both retry actions (TASK-33621.70), drawn whole.
 REASON = CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
@@ -272,16 +275,18 @@ async def test_the_whole_reason_and_both_buttons_are_painted(
     tmp_path, kind, width, request
 ) -> None:
     """Every row of the reason and of both buttons is painted, at 80 columns
-    too. The panel's border and padding take four rows, so a cap of 8 rows
-    left four for the copy, the two-line duplicate warning and the buttons:
-    a reason on a row of its own pushed both buttons below the fold (live
-    ``g04v6-oai/10``), and beside the buttons the model's reason had 38
-    cells, wrapped to four lines and only "Retry is unavailable because the"
-    was painted (``g04v6-cr-fixes/01``). The reason sits on its own line
-    above the buttons and the cap is 10; only that panel grows, every other
-    one keeps its 8 rows or fewer. 120 columns is a control width. Mounted on
-    the real Console screen, so the panel has its real stylesheet and
-    ``ds-panel`` chrome."""
+    too, and the transcript keeps the rows it has on dev. ``.ds-panel``'s
+    padding (1 row top and bottom) outranked the region's own, so a cap of
+    8 rows left four for the copy, the two-line duplicate warning and the
+    buttons: a reason on a row of its own pushed both buttons below the fold
+    (live ``g04v6-oai/10``), and beside the buttons the model's reason had
+    38 cells, wrapped to four lines and only "Retry is unavailable because
+    the" was painted (``g04v6-cr-fixes/01``). Raising the cap to 10 instead
+    left the transcript no visible row at 80x24 (re-review item 3). The
+    reason sits on its own line above the buttons, the panel drops its
+    vertical padding, and the cap stays 8. 120 columns is a control width.
+    Mounted on the real Console screen, so the panel has its real
+    stylesheet and ``ds-panel`` chrome."""
     truth = replace(_reconstructability(), evidence_reconstructable=False)
     db, conversation_id, repository = _database(tmp_path / "restored.sqlite")
     checkpoint = _insert(
@@ -345,10 +350,16 @@ async def test_the_whole_reason_and_both_buttons_are_painted(
                 rows == height and height >= 1
                 for rows, height in painted.values()
             ), painted
-            # Above the buttons, and the panel grows only where it must.
+            # Above the buttons, in no more rows than dev's panel, and the
+            # transcript keeps dev's two visible rows at 80x24 (re-review
+            # item 3: with a 10-row panel it had none).
             assert reason.region.bottom <= retry.region.y, (reason.region, retry.region)
-            assert region.outer_size.height <= (
-                10 if kind == "dispatch-started" else 8
-            ), region.outer_size
+            assert region.outer_size.height <= 8, region.outer_size
+            transcript = active_console_transcript(console)
+            assert transcript is not None
+            assert _painted_rows(host.screen, transcript)[0] >= 2, (
+                transcript.region,
+                region.region,
+            )
     finally:
         db.close_connection()

@@ -85,7 +85,7 @@ SampleRegion TextArea { height: 1fr; min-height: 4; }
 ConsoleDispatchRecoveryRegion {
     display: none;
     height: auto;
-    max-height: 10;
+    max-height: 8;
     padding: 0 1;
     overflow-y: auto;
 }
