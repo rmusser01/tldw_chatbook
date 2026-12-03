@@ -576,7 +576,6 @@ class LocalMediaReadingService:
                     "limit": limit,
                 }
 
-        results_per_page = limit if library_summary else max(limit + offset, limit)
         fts_match_query = filters.get("fts_match_query")
         fts_match_kwargs = (
             {"fts_match_query": fts_match_query} if fts_match_query is not None else {}
@@ -585,9 +584,9 @@ class LocalMediaReadingService:
         chunking_status_kwargs = (
             {"chunking_status": chunking_status} if chunking_status is not None else {}
         )
-        library_summary_kwargs = (
-            {"offset": offset, "library_summary": True} if library_summary else {}
-        )
+        page_kwargs = {"offset": offset} if offset or library_summary else {}
+        if library_summary:
+            page_kwargs["library_summary"] = True
         rows, total = db.search_media_db(
             search_query=query,
             search_fields=filters.get("fields"),
@@ -600,19 +599,17 @@ class LocalMediaReadingService:
             sort_by=filters.get("sort_by", "last_modified_desc"),
             media_ids_filter=media_ids_filter,
             page=1,
-            results_per_page=results_per_page,
+            results_per_page=limit,
             include_trash=bool(filters.get("include_trash", False)),
             include_deleted=bool(filters.get("include_deleted", False)),
             **fts_match_kwargs,
             **chunking_status_kwargs,
-            **library_summary_kwargs,
+            **page_kwargs,
         )
         items = (
             list(rows)
             if library_summary
-            else self._enrich_rows_with_read_it_later_state(
-                list(rows)[offset : offset + limit]
-            )
+            else self._enrich_rows_with_read_it_later_state(list(rows))
         )
         payload = {
             "items": items,
