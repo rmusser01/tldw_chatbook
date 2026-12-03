@@ -1122,6 +1122,22 @@ def server_nothing_sendable_line(forecast: IngestForecast | None) -> str:
     return line
 
 
+def forecast_import_is_ceiling(forecast: IngestForecast | None) -> bool:
+    """True when ``will_import`` is a ceiling, not a count.
+
+    A capped duplicate probe makes ``will_match`` a floor and so its
+    complement a ceiling. The summary line ("at most N will import") and,
+    since TASK-34000.33, the Import chip and Start label ("up to N files")
+    hedge on this one test.
+    """
+    return bool(
+        forecast is not None
+        and forecast.match_capped
+        and forecast.will_match
+        and forecast.will_import
+    )
+
+
 def forecast_summary_line(forecast: IngestForecast | None) -> str:
     """Render the commit-point forecast line from :func:`build_ingest_forecast`.
 
@@ -1146,9 +1162,7 @@ def forecast_summary_line(forecast: IngestForecast | None) -> str:
     """
     if forecast is None:
         return ""
-    hedged_import = bool(
-        forecast.match_capped and forecast.will_match and forecast.will_import
-    )
+    hedged_import = forecast_import_is_ceiling(forecast)
     if forecast.targets_server:
         lead = f"{forecast.will_import} will be sent to the server"
     else:
@@ -2904,22 +2918,21 @@ ENTER_CHECK_FOLDER_AGAIN = "check again"
 ENTER_START_IMPORT = "start import"
 
 
-def _files_phrase(count: int, capped: bool = False) -> str:
-    if capped:
-        # Fix round 1 (M2): the scan stopped at its cap (``truncated``) and
-        # the submit imports the whole folder, so the count is a floor.
-        return f"{count}+ files"
-    return f"{count} file" + ("" if count == 1 else "s")
+def _files_phrase(count: int, ceiling: bool = False) -> str:
+    # A truncated scan's count is exact: the submit walks the folder with the
+    # same ``collect_directory_files`` and scan cap. A capped duplicate probe
+    # makes it a ceiling (``forecast_import_is_ceiling``).
+    return ("up to " if ceiling else "") + f"{count} file" + ("" if count == 1 else "s")
 
 
-def enter_import_files_label(count: int, *, capped: bool = False) -> str:
-    """The folder Enter chip: ``"import 1 file"`` / ``"import N files"`` / ``"import N+ files"``."""
-    return f"import {_files_phrase(count, capped)}"
+def enter_import_files_label(count: int, *, ceiling: bool = False) -> str:
+    """The folder Enter chip: ``"import N files"`` / ``"import up to N files"``."""
+    return f"import {_files_phrase(count, ceiling)}"
 
 
-def start_import_files_label(count: int, *, capped: bool = False) -> str:
-    """The folder Start label: ``"Import 1 file"`` / ``"Import N files"`` / ``"Import N+ files"``."""
-    return f"Import {_files_phrase(count, capped)}"
+def start_import_files_label(count: int, *, ceiling: bool = False) -> str:
+    """The folder Start label: ``"Import N files"`` / ``"Import up to N files"``."""
+    return f"Import {_files_phrase(count, ceiling)}"
 
 
 def folder_import_count(
@@ -3011,7 +3024,7 @@ def ingest_enter_hint(
     start_enabled: bool,
     source_is_folder: bool,
     import_count: int,
-    import_capped: bool = False,
+    import_is_ceiling: bool = False,
 ) -> str | None:
     """Return the Enter chip's description, or ``None`` for no Enter chip.
 
@@ -3025,8 +3038,8 @@ def ingest_enter_hint(
         source_is_folder: The verdict is for a folder.
         import_count: ``folder_import_count`` for the verdict; at 0 (nothing
             new to import) a folder keeps "start import".
-        import_capped: The folder scan stopped at its cap, so the count is
-            a floor ("import N+ files").
+        import_is_ceiling: ``forecast_import_is_ceiling`` for the verdict
+            ("import up to N files").
 
     Returns:
         What this press does for the field's current text; ``None`` when it
@@ -3045,7 +3058,7 @@ def ingest_enter_hint(
     if not start_enabled:
         return None
     if source_is_folder and import_count > 0:
-        return enter_import_files_label(import_count, capped=import_capped)
+        return enter_import_files_label(import_count, ceiling=import_is_ceiling)
     return ENTER_START_IMPORT
 
 
@@ -3444,7 +3457,7 @@ def build_library_ingest_state(
     folder_count = folder_import_count(forecast, active_preflight)
     start_label = (
         start_import_files_label(
-            folder_count, capped=bool(getattr(active_preflight, "truncated", False))
+            folder_count, ceiling=forecast_import_is_ceiling(forecast)
         )
         if start_enabled
         and folder_count > 0
