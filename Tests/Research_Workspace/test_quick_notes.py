@@ -795,6 +795,8 @@ async def test_local_delete_retry_cleans_membership_when_owner_returns_false() -
     assert registry.get_item_memberships("note", "note-1") == ()
 
 
+# Opening a real per-user Notes owner reads recovery-managed profile settings.
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_local_note_round_trip_uses_real_sqlite_owners_and_cleans_membership(
     tmp_path,
@@ -888,6 +890,7 @@ async def test_local_note_round_trip_uses_real_sqlite_owners_and_cleans_membersh
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_local_create_receipt_recovers_after_link_failure_reopen_and_concurrent_retry(
     tmp_path,
@@ -981,6 +984,7 @@ async def test_local_create_receipt_recovers_after_link_failure_reopen_and_concu
         reopened_notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_pending_create_receipt_with_atomic_owner_row_recovers_after_reopen(
     tmp_path,
@@ -1061,6 +1065,7 @@ async def test_pending_create_receipt_with_atomic_owner_row_recovers_after_reope
         reopened_notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_local_delete_retry_cleans_membership_after_owner_already_deleted(
     tmp_path,
@@ -1488,6 +1493,7 @@ async def test_controller_explicit_note_save_keeps_captured_qualified_owner() ->
     assert controller.selected_ref != LOCAL_REF
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_local_create_token_is_qualified_by_workspace_and_notes_owner_with_real_sqlite(
     tmp_path,
@@ -1536,6 +1542,7 @@ async def test_local_create_token_is_qualified_by_workspace_and_notes_owner_with
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_local_note_and_keywords_are_one_owner_transaction_on_keyword_failure(
     tmp_path, monkeypatch
@@ -1578,6 +1585,7 @@ async def test_local_note_and_keywords_are_one_owner_transaction_on_keyword_fail
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_local_note_update_and_keyword_replacement_roll_back_together(
     tmp_path, monkeypatch
@@ -1634,6 +1642,7 @@ async def test_local_note_update_and_keyword_replacement_roll_back_together(
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_existing_canonical_row_with_mismatched_metadata_is_never_promoted(
     tmp_path,
@@ -1688,6 +1697,7 @@ async def test_existing_canonical_row_with_mismatched_metadata_is_never_promoted
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_delete_receipt_reopen_cleans_all_roles_and_rag_scope_globally(
     tmp_path,
@@ -1975,6 +1985,7 @@ def test_registry_rejects_non_v4_and_blank_qualified_identity_axes(tmp_path) -> 
         registry_db.close()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_preexisting_exact_payload_without_owner_proof_never_promotes(
     tmp_path,
@@ -2395,6 +2406,7 @@ async def test_poison_receipt_backoff_does_not_starve_later_actionable_receipt(
         registry_db.close()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change_after_restore", [False, True])
 async def test_delete_reconciliation_blocks_aba_restored_active_owner(
@@ -2548,6 +2560,7 @@ def test_receipt_updated_at_never_regresses_when_wall_clock_moves_backward(
         registry_db.close()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_internal_receipt_proof_is_atomic_hidden_and_never_logged(
     tmp_path,
@@ -2648,6 +2661,7 @@ async def test_internal_receipt_proof_is_atomic_hidden_and_never_logged(
         logger.remove(sink)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_private_proof_failure_rolls_back_canonical_note_and_sync_log(
     tmp_path,
@@ -2694,6 +2708,7 @@ async def test_private_proof_failure_rolls_back_canonical_note_and_sync_log(
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_create_reopens_from_projection_committed_and_removes_private_proof(
     tmp_path,
@@ -2801,6 +2816,7 @@ async def test_create_reopens_from_projection_committed_and_removes_private_proo
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_create_reopens_after_proof_cleanup_before_receipt_completion(
     tmp_path,
@@ -2876,6 +2892,7 @@ async def test_create_reopens_after_proof_cleanup_before_receipt_completion(
         notes_db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_writer_blocked_past_work_lease_leaves_recoverable_owner_commit(
     tmp_path,
