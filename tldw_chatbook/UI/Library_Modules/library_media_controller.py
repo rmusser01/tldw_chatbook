@@ -10458,6 +10458,16 @@ class LibraryMediaController:
             for row in self.query(".library-media-row")
             if row.is_attached and items_host in row.ancestors
         ]
+        if (
+            request.final_focus_policy == "row"
+            and request.content_signature != request.receipt.content_signature
+        ):
+            # The previous page can still report Resize after the new page was
+            # accepted. Its rows are about to be removed with their focus.
+            _, accepted_ids = request.content_signature
+            mounted_ids = tuple(getattr(row, "media_id", None) for row in rows)
+            if mounted_ids != accepted_ids:
+                return None
         semantic_row = next(
             (
                 row
