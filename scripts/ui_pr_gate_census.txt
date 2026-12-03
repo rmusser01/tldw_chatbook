@@ -4500,3 +4500,8 @@ Tests/UI/test_console_stop_feedback.py
 # (RecoveryRequired raw_source_selection_changed).
 Tests/UI/test_library_notes_w4_layout.py
 Tests/UI/test_library_notes_wave_list.py
+# TASK-34000.30 follow-up (c) (2026-12-03): the Notes wave-3 layout file.
+# Its 7 app-booting tests (the ``_notes_host()`` callers) were red on dev
+# without the bootstrap_profile marker (RecoveryRequired
+# raw_source_selection_changed) because no lane ran the file.
+Tests/UI/test_library_notes_w3_layout.py
