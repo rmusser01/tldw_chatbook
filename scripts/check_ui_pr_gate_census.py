@@ -1580,6 +1580,8 @@ MINIMUM_FILES = 3101
 MINIMUM_FILES = 3106
 # TASK-33621.190: register the first-start dictation cancellation regression.
 MINIMUM_FILES = 3107
+# TASK-41773: register the seven Library fake tests at the tail; the floor is the measured entry count.
+MINIMUM_FILES = 3114
 
 
 def read_census(path: Path) -> list[str]:

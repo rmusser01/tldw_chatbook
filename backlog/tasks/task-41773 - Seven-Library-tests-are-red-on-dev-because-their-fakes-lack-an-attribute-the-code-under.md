@@ -1,10 +1,10 @@
 ---
 id: TASK-41773
 title: "Seven Library tests are red on dev because their fakes lack an attribute the code under test started reading later"
-status: In Progress
+status: Done
 assignee: ['@claude']
 created_date: 2026-11-18 16:14
-updated_date: '2026-12-03 20:56'
+updated_date: '2026-12-03 21:05'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -41,7 +41,7 @@ The seam came from 05b078e1c2 (2026-10-20, TASK-34000.22). The three were alread
 <!-- AC:BEGIN -->
 - [x] #1 Each of the seven tests passes on dev, its fake given what the method now reads, with its assertions unchanged
 - [x] #2 Each is shown red before the fix and green after, by name
-- [ ] #3 The seven run on the UI PR gate, or the reason they do not is recorded
+- [x] #3 The seven run on the UI PR gate, or the reason they do not is recorded
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -61,5 +61,7 @@ The seven fakes now carry the seam each method reads. No assertion and no produc
 - **Deviation from plan step 3.** Binding the real method with `MethodType` turned all seven green, but it moved `test_unbound_library_screen_calls_in_tests_match_their_pin` from 541 to 543. That ratchet forbids raising `_LIBRARY_UNBOUND_TEST_CALLS`, and its pin is outside the two files this task may touch. The stand-in leaves the count at 541. The snapshot's cache keeps its own pin in `Tests/Library/test_review_set_snapshot_cache.py`.
 - **Red/green (AC #2).** At base, serially through the scratch wrapper, all seven failed: the three multiselect tests with `AttributeError ... '_library_media_editor_dirty'`; the footer and progress tests with `AttributeError ... '_active_review_set_snapshot'`; `test_review_set_active_reflects_the_service` fail-closed (`assert False is True`); the toast test with `AssertionError: [('Reviewing 2 items.', 'information')]`. At head, the same seven passed by name (7 passed).
 - **No regression.** Both whole files, `-n 4`: base 11 failed / 162 passed, head 4 failed / 169 passed. The 4 left are identical at base and head and are all `RecoveryRequired: raw_source_selection_changed` (the known local trap for real-screen tests without the profile marker). None of them uses `_media_fake`.
-- **AC #3 not met here.** None of the seven is on `scripts/ui_pr_gate_census.txt`. Sibling nodes from both files are on it, and the seven need no app or profile, so they fit the gate as they are. Census entries go through the coordinator's lane batch; the criterion stays open until that lands.
-- Files: `Tests/UI/test_library_multiselect_media.py`, `Tests/UI/test_review_set_walker.py`.
+- **Overlap with TASK-34000.100 (description, "If TASK-34000.100 lands first").** PR #3423 merged before this base and filed TASK-34000.100, which lists the same three multiselect nodes with the same `_library_media_editor_dirty` cause. Only its task file landed, not a fix: the three were red at this base. So AC #1 here covers all seven, and this change fixes TASK-34000.100's three. That leaves TASK-34000.100 with its two `test_library_media_trash.py` paint tests and its lane criterion. Its file now carries a note saying so.
+- **The lane (AC #3).** The seven node ids are appended at the tail of `scripts/ui_pr_gate_census.txt` under one TASK-41773 comment, and `MINIMUM_FILES` is raised to the measured count. `check_ui_pr_gate_census.py` prints OK. The seven together at `-n 4`, the way the lane runs them, passed 7 of 7 in each of two runs.
+- **Proposed follow-up (unverified in the app).** Only a review-set write bumps `service.revision`, the key of the real `_active_review_set_snapshot` cache. A liveness-only change, such as trashing or restoring an item in the active set, leaves the cached `live_ids` stale. The banner, progress and at-last chip could then count a trashed item as live until the next review-set write. The review's probe showed the cache keeping `live_ids` `[10, 11]` after such a change on a fake, while the uncached stand-in returned `[10]`. The next step is to trash an item in an active set on a mounted screen and read the banner. If it is stale, key the snapshot on Media liveness too, or clear `_active_review_set_cache` on trash and restore. No code changed here.
+- Files: `Tests/UI/test_library_multiselect_media.py`, `Tests/UI/test_review_set_walker.py`, `scripts/ui_pr_gate_census.txt`, `scripts/check_ui_pr_gate_census.py`, and a note in TASK-34000.100's task file.

@@ -4370,3 +4370,11 @@ Tests/UI/test_buddy_conversation_modal.py::test_buddy_dictation_retry_explains_r
 Tests/UI/test_buddy_conversation_modal.py::test_buddy_dictation_start_keeps_other_errors_private
 # TASK-33621.190 review: Cancel during first construction shares one controller.
 Tests/UI/test_console_dictation_firstrun.py::test_cancel_during_first_controller_construction_prevents_capture
+# TASK-41773 (2026-12-03): seven Library fake tests, green once their fakes carry the seams their methods read (about 6 s together).
+Tests/UI/test_library_multiselect_media.py::test_row_press_normal_mode_opens_viewer
+Tests/UI/test_library_multiselect_media.py::test_type_filter_change_exits_select_mode_and_notifies_discard
+Tests/UI/test_library_multiselect_media.py::test_single_delete_arm_supersedes_stale_receipt
+Tests/UI/test_review_set_walker.py::test_review_set_active_reflects_the_service
+Tests/UI/test_review_set_walker.py::test_review_footer_at_last_follows_the_loaded_item_not_the_cursor
+Tests/UI/test_review_set_walker.py::test_active_review_progress_exposes_the_live_index_and_total
+Tests/UI/test_review_set_walker.py::test_create_drops_the_reviewing_toast_the_banner_already_carries
