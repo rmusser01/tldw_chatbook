@@ -145,6 +145,10 @@ def describe_stream_failure(exc: BaseException) -> str:
         # the reply. Worded as provider_error_reason.UNREADABLE_REPLY_CATEGORY
         # (not imported: this module stays off that one's import closure).
         summary = "the app could not read the reply"
+        # Re-review (2026-11-29): its message only restates the summary
+        # ("... could not read the reply (OpenRouter's reply could not be
+        # read)"), and the gateway's console_copy already names the provider.
+        detail = ""
     elif isinstance(exc, ChatConfigurationError) and status_code is None:
         # task-32342: a status-less configuration error never reached the
         # provider -- either the request could not be built or its reply
