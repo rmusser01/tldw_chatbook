@@ -60,12 +60,18 @@ def _character_idle(console) -> bool:
 
 
 async def _tick(console) -> None:
-    """One whole sync tick and its Character check, after earlier work settles."""
-    for _ in range(3):
-        await until(lambda: _settled(console) and _character_idle(console), timeout=30)
-        await asyncio.sleep(0.01)
-    await console._sync_native_console_chat_ui()
-    await until(lambda: _character_idle(console), timeout=30)
+    """Measure a completed sync and the Character worker it hands work to."""
+    async with asyncio.timeout(30):
+        while True:
+            await until(
+                lambda: _settled(console) and _character_idle(console), timeout=30
+            )
+            if await console._sync_native_console_chat_ui():
+                break
+            # A cold presentation may defer even after a quiet entry. A
+            # deferred sync has not requested the Character check yet.
+            await asyncio.sleep(0.01)
+        await until(lambda: _character_idle(console), timeout=30)
 
 
 def _count_scope_reads(console) -> dict[str, int]:
