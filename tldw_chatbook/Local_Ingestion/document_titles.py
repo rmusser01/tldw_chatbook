@@ -29,10 +29,15 @@ _FILE_NAME_TITLE = re.compile(
     r"\.(?:pdf|docx?|odt|rtf|txt|md|pptx?|xlsx?|html?|epub)",
     re.IGNORECASE,
 )
-#: A fence run and what follows it on the line (an opener's info string).
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-_ATX_H1 = re.compile(r"^ {0,3}#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
-_SETEXT_H1_UNDERLINE = re.compile(r"^ {0,3}=+[ \t]*$")
+#: The longest title taken from a document: the Import form's own Title cap
+#: (``safe_text(form.title, max_length=300)`` in ``library_ingest_controller``),
+#: applied the same way -- cut, then the trailing space trimmed.
+TITLE_MAX_CHARS = 300
+#: Markdown lines are read with ``str`` methods, never a regex: a heading
+#: pattern that backtracks is quadratic in a long whitespace run, and the
+#: parse thread cannot be interrupted. CommonMark allows this much indent.
+_MAX_BLOCK_INDENT = 3
+_FENCE_MARKERS = ("```", "~~~")
 #: A front-matter block longer than this is not front matter.
 _FRONT_MATTER_MAX_LINES = 200
 #: A UTF-8 byte-order mark some editors put before the front matter.
@@ -84,7 +89,8 @@ def resolve_title_and_author(
     Order: the user's entry; the processor result's top-level value; its
     ``metadata`` value (``process_pdf`` and ``process_ebook`` report only
     there); then ``fallback_title`` (the file stem, or the URL) and
-    ``"Unknown"``.
+    ``"Unknown"``. A title the document supplies is cut at
+    ``TITLE_MAX_CHARS``, as the form cuts a typed one.
 
     Args:
         result: The processor result built by ``parse_local_file_for_ingest``.
@@ -101,13 +107,15 @@ def resolve_title_and_author(
     metadata = result.get("metadata")
     if not isinstance(metadata, Mapping):
         metadata = {}
-    title = user_title or _first_meaningful(
+    document_title = _first_meaningful(
         (result.get("title"), metadata.get("title")), reject=reject_titles
     )
+    if document_title is not None:
+        document_title = document_title[:TITLE_MAX_CHARS].rstrip()
     author = user_author or _first_meaningful(
         (result.get("author"), metadata.get("author"))
     )
-    return title or fallback_title, author or UNKNOWN_AUTHOR
+    return user_title or document_title or fallback_title, author or UNKNOWN_AUTHOR
 
 
 def markdown_title_author(text: str) -> tuple[str | None, str | None]:
@@ -165,30 +173,82 @@ def _first_h1(body: str) -> str | None:
     fence: str | None = None
     previous = ""
     for line in body.splitlines():
-        run = _FENCE.match(line)
+        run = _fence_run(line)
         if fence is not None:
             # CommonMark: only a run of the opener's character, at least as
             # long, with nothing after it, closes the fence -- a ```python
             # line inside a ```` (or a bare ```) block is still code.
             if (
-                run
-                and run.group(1)[0] == fence[0]
-                and len(run.group(1)) >= len(fence)
-                and not run.group(2).strip()
+                run is not None
+                and run[0][0] == fence[0]
+                and len(run[0]) >= len(fence)
+                and not run[1].strip()
             ):
                 fence = None
             continue
-        if run:
-            fence = run.group(1)
+        if run is not None:
+            fence = run[0]
             previous = ""
             continue
-        atx = _ATX_H1.match(line)
-        if atx:
-            return atx.group(1)
-        if previous.strip() and _SETEXT_H1_UNDERLINE.match(line):
+        heading = _atx_h1_text(line)
+        if heading is not None:
+            return heading
+        if previous.strip() and _is_setext_h1_underline(line):
             return previous.strip()
         previous = line
     return None
+
+
+def _unindented(line: str) -> str | None:
+    """``line`` without its indent, or ``None`` when indented like code."""
+    rest = line.lstrip(" ")
+    return rest if len(line) - len(rest) <= _MAX_BLOCK_INDENT else None
+
+
+def _fence_run(line: str) -> tuple[str, str] | None:
+    """A code-fence line's run (three or more ` or ~) and the rest of it.
+
+    A backtick run whose rest holds a backtick is inline code ("```js```
+    is inline code"), not a fence: CommonMark forbids a backtick in a
+    backtick fence's info string. A tilde fence's info string may hold one.
+    """
+    rest = _unindented(line)
+    if rest is None or rest[:3] not in _FENCE_MARKERS:
+        return None
+    marker = rest[0]
+    info = rest.lstrip(marker)
+    if marker == "`" and "`" in info:
+        return None
+    return rest[: len(rest) - len(info)], info
+
+
+def _atx_h1_text(line: str) -> str | None:
+    """The text of a ``# Heading`` line; ``None`` for any other line.
+
+    ``#`` must be followed by a space, a tab or the line's end ("##" is a
+    lower level, "#tag" no heading). A closing run of ``#`` counts only
+    after a space or tab ("# C#" keeps its "#").
+    """
+    rest = _unindented(line)
+    if rest is None or not rest.startswith("#"):
+        return None
+    rest = rest[1:]
+    if rest and rest[0] not in " \t":
+        return None
+    text = rest.strip(" \t")
+    without_closing = text.rstrip("#")
+    if not without_closing or without_closing[-1] in " \t":
+        text = without_closing.rstrip(" \t")
+    return text or None
+
+
+def _is_setext_h1_underline(line: str) -> bool:
+    """A ``===`` line (indent allowed, trailing space allowed, nothing else)."""
+    rest = _unindented(line)
+    if rest is None:
+        return False
+    rest = rest.rstrip(" \t")
+    return bool(rest) and not rest.strip("=")
 
 
 def _front_matter_author(front_matter: Mapping[str, Any]) -> str | None:
