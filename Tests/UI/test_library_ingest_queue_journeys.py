@@ -16,6 +16,14 @@ from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.Library.library_ingest_jobs import LibraryIngestJobRegistry
 from tldw_chatbook.Library.library_ingest_state import LibraryIngestLastSubmission
 
+# TASK-43600: every test builds the app with `_build_test_app()` (through
+# `_queue_host`), whose `load_settings()` the per-test TLDW_CONFIG_PATH
+# redirect refuses when this file runs on its own (RecoveryRequired
+# raw_source_selection_changed). No test here saves config or writes into
+# `app.app_config`, so keep the collection-time sandbox profile, as
+# app_factory's docstring asks of its callers.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _queue_host(tmp_path, theme):
     source = tmp_path / "notes.txt"

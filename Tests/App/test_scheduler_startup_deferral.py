@@ -72,6 +72,13 @@ def test_real_scheduler_waits_for_readiness_on_a_slow_mount(tmp_path, monkeypatc
     assert set(census.EXPECTED_AT_READY) <= set(modules)
 
 
+# TASK-43600: `_build_test_app()`'s `load_settings()` is refused under the
+# per-test TLDW_CONFIG_PATH redirect when this file runs on its own
+# (RecoveryRequired raw_source_selection_changed). The test saves no config and
+# writes nothing into `app.app_config`, so it keeps the collection-time sandbox
+# profile, as app_factory's docstring asks. The test above boots in its own
+# subprocess profile and needs no marker.
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stop_reason", ["quit", "shutdown", "setup_failure"])
 async def test_pre_ready_exit_does_not_start_the_scheduler(monkeypatch, stop_reason):

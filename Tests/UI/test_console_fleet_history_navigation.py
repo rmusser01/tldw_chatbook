@@ -1,4 +1,10 @@
-"""Fleet preview, full history paging, and selection through the real Console."""
+"""Fleet preview, full history paging, and selection through the real Console.
+
+The app-building tests are ``private_profile_test`` cases (TASK-43600): they
+persist a ready provider, and one saves a Settings value, so each needs a
+profile of its own. Run on their own under the per-test redirect they were
+refused with ``RecoveryRequired: raw_source_selection_changed``.
+"""
 
 import threading
 from dataclasses import replace
@@ -6,6 +12,7 @@ from dataclasses import replace
 import pytest
 from textual.widgets import Button, DataTable, Static
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.test_console_fleet_budget_history import _bridge, _painted_text
 from Tests.UI.test_console_fleet_historical_detail import _StyledConsoleHarness
 from Tests.UI.test_console_fleet_panel import _scroll_into_view, _setup_console
@@ -95,7 +102,8 @@ async def _loaded(pilot, modal):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(180, 48), (120, 35)])
-async def test_view_all_pages_to_old_child_and_drills_into_it(tmp_path, size):
+@private_profile_test
+async def test_view_all_pages_to_old_child_and_drills_into_it(tmp_path, size, request):
     db = AgentRunsDB(tmp_path / "runs.db", client_id="history")
     try:
         parent = db.create_run(conversation_id="conv-A", agent_kind="primary")
@@ -256,7 +264,10 @@ async def test_history_error_is_recoverable_and_dismissed_load_is_safe():
 
 
 @pytest.mark.asyncio
-async def test_history_remains_reachable_after_a_childless_primary_run(tmp_path):
+@private_profile_test
+async def test_history_remains_reachable_after_a_childless_primary_run(
+    tmp_path, request
+):
     db = AgentRunsDB(tmp_path / "runs.db", client_id="history")
     try:
         parent = db.create_run(conversation_id="conv-A", agent_kind="primary")
@@ -318,8 +329,9 @@ async def test_empty_history_paints_recovery_controls():
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_history_selection_rechecks_conversation_and_agent_kind(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, request
 ):
     db = AgentRunsDB(tmp_path / "runs.db", client_id="history")
     try:
@@ -353,8 +365,9 @@ async def test_history_selection_rechecks_conversation_and_agent_kind(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("superseded", [False, True], ids=["one-write", "superseded"])
+@private_profile_test
 async def test_a_config_write_keeps_a_collapsed_fleet_collapsed_with_its_rows(
-    tmp_path, superseded
+    tmp_path, superseded, request
 ):
     """A config write re-keys the historical read; the rows stay (TASK-39044).
 
