@@ -67,7 +67,9 @@ class AudioSourcePager(Horizontal):
                 )
                 self.query_one("#source-page", Static).update(label)
         except Exception as error:
-            self.notify(f"Could not load sources: {error}", severity="error")
+            self.notify(
+                f"Could not load sources: {error}", severity="error", markup=False
+            )
         finally:
             previous.disabled = self.page_offset == 0
             following.disabled = not self.has_more
