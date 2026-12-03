@@ -3913,9 +3913,10 @@ API_MODELS_BY_PROVIDER = {
     # the template's [providers] OpenRouter list. Five unlisted ids were
     # replaced (anthropic/claude-3.7-sonnet, google/gemini-2.0-flash-001,
     # anthropic/claude-sonnet-4, deepseek/deepseek-r1:free,
-    # google/gemini-flash-1.5-8b) and four dropped (google/gemini-2.5-flash-
-    # preview, deepseek/deepseek-chat-v3-0324:free, anthropic/claude-3.7-
-    # sonnet:thinking, google/gemini-2.5-flash-preview-05-20).
+    # google/gemini-flash-1.5-8b) and four dropped
+    # (google/gemini-2.5-flash-preview, deepseek/deepseek-chat-v3-0324:free,
+    # anthropic/claude-3.7-sonnet:thinking,
+    # google/gemini-2.5-flash-preview-05-20).
     "OpenRouter": [
         "openai/gpt-4o-mini",
         "anthropic/claude-sonnet-5",
