@@ -204,11 +204,9 @@ async def _wait(pilot, predicate, tries: int = 100) -> None:
 async def _fresh_readiness_display(console, pilot) -> None:
     """Warm the checked readiness display the poll paints through (TASK-38958).
 
-    The display lasts a second. Under load a test's setup outlived it, so the
-    poll's control bar refused the expired display and left the header to its
-    0.2 s replay, after the test's one pause. With a fresh display the poll
-    paints the header itself, before it returns. Call it before changing the
-    state the poll should paint: its awaits let other syncs run.
+    The display lasts one second. Request a new read so an older, still-valid
+    display cannot expire mid-poll and leave the header to its delayed replay.
+    Warm before changing the evidence because other syncs run during the await.
     """
     from tldw_chatbook.UI.Console_Modules.console_spend_projection import (
         ConsoleReadinessConfigProjection,
@@ -216,6 +214,7 @@ async def _fresh_readiness_display(console, pilot) -> None:
 
     projection = ConsoleReadinessConfigProjection.for_screen(console)
     for _ in range(100):
+        projection.run(lambda: None, life=0)
         if await projection.warm():
             return
         await pilot.pause(0.02)
