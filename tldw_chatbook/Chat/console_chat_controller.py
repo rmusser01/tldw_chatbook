@@ -24811,6 +24811,8 @@ class ConsoleChatController:
             if work_origin is WorkOrigin.AUTOMATIC
             else manual_work_scope()
         )
+        pending_ref: list[Any] = []
+        keep_pending_in_flight = False
         try:
             with scope:
                 return await self._stream_assistant_response_inner(
@@ -24847,8 +24849,18 @@ class ConsoleChatController:
                     mixin_replaces_attempt_id=mixin_replaces_attempt_id,
                     mixin_observation_revision=mixin_observation_revision,
                     compaction_ask_bypassed=compaction_ask_bypassed,
+                    _pending_ref=pending_ref,
                 )
+        except ConsoleDispatchSettlementError:
+            if pending_ref and pending_ref[0].checkpoint is not None:
+                return pending_ref[0].settlement_failed()
+            raise
+        except (TraceProvenancePersistenceError, TraceCallPersistenceError):
+            keep_pending_in_flight = propagate_trace_call_persistence_errors
+            raise
         finally:
+            if pending_ref and not keep_pending_in_flight:
+                pending_ref[0].cancelled()
             if (
                 destination_authority is not None
                 and destination_authority.is_current(self)
@@ -24901,6 +24913,7 @@ class ConsoleChatController:
         compaction_ask_bypassed: bool = False,
         wake_authorization: AgentWakeAuthorization | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
+        _pending_ref: list[Any] | None = None,
     ) -> ConsoleSubmitResult:
         try:
             owner_id = self.store.session_id_for_message(assistant_message_id)
@@ -25031,6 +25044,8 @@ class ConsoleChatController:
                 )
                 if pending is not None:
                     before_provider_dispatch = pending.adopt(saved, before_provider_dispatch)
+                    if _pending_ref is not None:
+                        _pending_ref.append(pending)
             except MixinSnapshotUnavailableError:  # TASK-41137: a close is not a save failure.
                 if self._disposed or owner_id in self._session_close_generations or not any(
                     s.id == owner_id for s in self.store.sessions()

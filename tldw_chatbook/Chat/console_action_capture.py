@@ -821,6 +821,19 @@ def _fail_unsent(
     except Exception as error:  # noqa: BLE001
         if recovering:
             raise
+        from tldw_chatbook.Chat.console_dispatch_repository import (
+            release_unowned_dispatch_locks,
+        )
+
+        owner = controller.store.dispatch_recovery_for_session(session_id)
+        if (
+            owner is not None
+            and owner.assistant_message_id == assistant_id
+            and owner.checkpoint is not None
+            and not owner.recovery_needed
+        ):
+            controller.store.mark_dispatch_recovery_needed(session_id, assistant_id)
+            release_unowned_dispatch_locks(controller.store)
         logger.bind(error_type=type(error).__name__).warning("action_reply_not_failed")
     try:
         controller._append_failure_system_row(session_id, copy)
