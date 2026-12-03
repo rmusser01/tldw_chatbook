@@ -466,8 +466,8 @@ def test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids(tmp_pat
         join_timeout=2,
         grace=2,
     )
-    assert hanging.exists()
-    assert codes == [runner.TIMEOUT_CODE]
+    assert hanging.exists(), outputs[0]
+    assert codes == [runner.TIMEOUT_CODE], outputs[0]
     assert time.monotonic() - started < 120
     assert runner.failed_tests(outputs[0]) == {"Tests/UI/test_stop.py": ["test_fails"]}, outputs[0]
     report = junit.read_text(encoding="utf-8")

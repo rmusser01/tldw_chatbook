@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: '2026-11-30 22:50'
-updated_date: '2026-12-03 16:17'
+updated_date: '2026-12-03 19:03'
 labels:
 - follow-up
 - ci
@@ -49,10 +49,12 @@ The same test passed 3 of 3 alone on the gate tree and on dev, and passed in the
 
 Round 31 (ci stream).
 
-- **Race (evidence).** The deadline was absolute from before the child started (`time.monotonic() + 10 + 2*2 + 2`), so the 10 s had to cover the child's interpreter start, pytest import, collection and `test_fails`. Forced-delay reproduction on the unchanged test: a `time.sleep(12)` at the child module's top (collection) gives exactly the gate's failure, `assert {} == {'Tests/UI/test_stop.py': ['test_fails']}` with the output ending at `collected 0 items` (load ~15-21).
+- **Race (evidence).** The deadline was absolute from before the child started (`time.monotonic() + 10 + 2*2 + 2`), so the 10 s had to cover the child's interpreter start, pytest import, collection and `test_fails`. Forced-delay reproduction on the unchanged test: a `time.sleep(12)` inside the child's `test_fails` gives exactly the gate's failure, `assert {} == {'Tests/UI/test_stop.py': ['test_fails']}` with the output ending at `collected 2 items` (corrected in review round 1: the sleep at the module's top, recorded here first, stops at `collected 0 items` instead).
 - **Fix (test synchronisation, in the test).** `test_hangs` touches a marker as it starts. A `subprocess.Popen` subclass (monkeypatched for this test only) makes run_tagged's first timed wait, its deadline wait, end once that marker exists, so `test_fails` has a result before the stop; the real deadline (120 s + stop budget) is only a bound. The stop (`stop_groups`, SIGINT first), the junit file and the summary parse are the runner's own, unchanged. New assertion: the marker exists (the stop came after `test_hangs` started).
-- **AC#2 kept.** Mutation: `stop_groups` without SIGINT (SIGTERM first) fails the test (`failed_tests` sees no FAILED line). With the forced 12 s delay the fixed test passes (13.4 s).
+- **AC#2 kept.** Mutation: `stop_groups` without SIGINT (SIGTERM first) fails the test (`failed_tests` sees no FAILED line). With the 12 s sleep inside `test_fails` the fixed test passes (12.5 s call).
 - **AC#3 soak** (`-n 4`, scratch soak plugin, process count 1,113-1,126): fixed test 100 of 100 in 20.8 s at load 19.5-23.5. The original under the same soak passed 100 of 100 in 262 s at load 24-36: this machine's soak load does not reach the gate's contention, so the forced delay is the deterministic evidence.
 - Time: the node now takes about 1.3 s, not about 11 s (it no longer waits out a fixed 10 s).
 
 File: `Tests/CI/test_ui_lane_hybrid.py`.
+
+**Review round 1 (2026-12-03).** The `hanging.exists()` and `codes` assertions now print the child's output when they fail. The forced-delay record above is corrected: base (the pre-fix test) with `time.sleep(12)` inside `test_fails`: red, output ending at `collected 2 items`, as in the gate; head: green, 12.5 s.
