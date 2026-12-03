@@ -1846,7 +1846,28 @@ class LibraryMediaController:
             return
         request = self._library_media_return_settlement
         if request is None:
-            self._disarm_library_list_entry_focus()
+            ownership = self._media_state.successful_focus_ownership
+            receipt = self._library_pending_list_entry_media_return
+            if (
+                ownership is not None
+                and ownership.outer_generation == outer_generation
+                and receipt is not None
+                and ownership.request.receipt is receipt
+                and receipt.final_focus_policy == "row"
+                and self.focused is None
+                and any(
+                    canvas.has_pending_recompose_callback
+                    for canvas in self.query("#library-media-canvas")
+                )
+            ):
+                # A queued repaint cleared a row the return already focused.
+                # Its geometry window is over. Keep only its row identity so
+                # the new page can land on that row or its first survivor.
+                self._arm_library_list_entry_focus(
+                    media_return=dataclasses.replace(receipt, scroll_offset=None)
+                )
+            else:
+                self._disarm_library_list_entry_focus()
             return
         if request.request_id != request_id:
             return

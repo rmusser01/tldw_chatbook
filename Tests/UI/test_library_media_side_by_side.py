@@ -537,7 +537,13 @@ async def test_media_reader_back_keeps_a_retained_row_after_origin_removed() -> 
 
 
 @pytest.mark.asyncio
-async def test_compact_media_viewer_back_follows_single_page_clamp() -> None:
+@pytest.mark.parametrize(
+    "expire_while_loading", [True, False], ids=["loading", "clamped"]
+)
+async def test_compact_media_viewer_back_follows_single_page_clamp(
+    monkeypatch: pytest.MonkeyPatch,
+    expire_while_loading: bool,
+) -> None:
     app = _build_media_test_app()
     media = _many_media_items(21)
     _seed_conversations(app, _two_conversations(), media=media)
@@ -590,6 +596,29 @@ async def test_compact_media_viewer_back_follows_single_page_clamp() -> None:
             if service._backing_id(item, index) != target_backing
         ]
         controller = screen._library_media_browse_controller
+        # Fire the old row's deadline while a repaint has removed its focus,
+        # before either the loading rows or the final clamped rows mount.
+        media_controller = screen._media_controller
+        sync_browse = media_controller._sync_library_media_browse_state
+        deadline_fired = False
+
+        def sync_then_expire_old_return(focus_identity: str | None) -> None:
+            nonlocal deadline_fired
+            if deadline_fired or controller.loading != expire_while_loading:
+                return sync_browse(focus_identity)
+            request_id = screen._media_state.return_request_id
+            generation = screen._library_list_entry_focus_generation
+            sync_browse(focus_identity)
+            deadline_fired = True
+            media_controller._expire_library_media_return_settlement(
+                request_id, generation
+            )
+
+        monkeypatch.setattr(
+            media_controller,
+            "_sync_library_media_browse_state",
+            sync_then_expire_old_return,
+        )
         screen._media_controller._request_library_media_browse(
             controller.mutation_refresh_scope,
             focus_identity=None,
@@ -602,6 +631,7 @@ async def test_compact_media_viewer_back_follows_single_page_clamp() -> None:
             ),
             message="Shrunken page 2 did not clamp once to page 1.",
         )
+        assert deadline_fired
         assert [call["offset"] for call in service.search_calls] == [20, 20, 0]
         await _wait_for_condition(
             pilot,
