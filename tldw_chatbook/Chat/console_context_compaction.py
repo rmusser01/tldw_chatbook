@@ -39,6 +39,7 @@ from tldw_chatbook.Chat.console_context_policy import (
     ContextCarryForwardMode,
     ContextCompactionMode,
     ResolvedConsoleContextPolicy,
+    compaction_model_keys,
     parse_compaction_model_thresholds,
 )
 from tldw_chatbook.Chat.console_context_repository import (
@@ -3595,10 +3596,7 @@ class ConsoleCompactionPreflight:
             ),
             global_overrides=global_overrides,
             conversation_overrides=owner.context_policy_overrides,
-            model_keys=(
-                resolution.model,
-                f"{resolution.provider}/{resolution.model}",
-            ),
+            model_keys=compaction_model_keys(resolution.provider, resolution.model),
             model_thresholds=model_thresholds or None,
         )
 

@@ -56,7 +56,7 @@ conversation_budget_mode = "automatic"  # automatic, custom
 compaction_mode = "automatic"
 # Per-model trigger/target ratio overrides (ADR-367): exact model id or
 # "provider/model", case-insensitive. e.g. { "gpt-5.2" = { trigger_ratio = 0.90, target_ratio = 0.60 } }
-compaction_model_thresholds = {}                  # ask, automatic, off
+compaction_model_thresholds = {}
 compaction_representation = "text_summary"  # text_summary, visual_transcript, hybrid
 compaction_trigger_ratio = 0.80
 compaction_target_ratio = 0.55

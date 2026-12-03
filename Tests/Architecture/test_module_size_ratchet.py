@@ -436,7 +436,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-33621.209 review round 2 (growth only): 29041 -> 29046
     # (+5), exact measurement. Every exit of a Retry response's press marks its
     # start gate refused, so a late agent worker cannot send.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29046,
+    # 2026-12-03, TASK-38575 (ADR-367): +5, standalone compaction_model_thresholds getter.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29051,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -447,7 +448,8 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/Chat/console_interrupt_rounds.py": 6301,
     # PR3295, 2026-10-31: explicit user size waiver; measured integrated owner.
     # 2026-10-31 PR3295 R1: user-waived cap; exact remembered-prompt-delta measurement.
-    "tldw_chatbook/Chat/console_context_compaction.py": 4217,
+    # 2026-12-03, TASK-38575 (ADR-367): +2, wire per-model compaction thresholds on send preflight.
+    "tldw_chatbook/Chat/console_context_compaction.py": 4219,
     # 2026-10-29 (TASK-33621.53 review follow-up, owner decision: a fix over
     # a size ratchet raises the row): 22338 -> 22346 (+8) -- the store owns
     # pause_unreserved_failed_commit, a thin method over its body in
@@ -890,7 +892,8 @@ _BUDGETS: dict[str, int] = {
     # what a form opened with: +34 (34,992 -> 35,026). Review r1, same day: a
     # saved Dreams provider is its control's new baseline (+4), a saved Dreams
     # text field shows what was stored (+9) and a docstring says more (+2).
-    "tldw_chatbook/UI/Screens/settings_screen.py": 35041,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # 2026-12-03, TASK-38575 (ADR-367): +13, per-model thresholds honesty note in Settings context memory pane.
+    "tldw_chatbook/UI/Screens/settings_screen.py": 35054,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
@@ -1033,7 +1036,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-23, PR #3517's port onto dev b31e3e9241 (round 24; owner decision
     # 2026-10-04, expand limits): dev measures 6,194, plus this branch's
     # +1, exact: 6,195.
-    "tldw_chatbook/Widgets/Console/console_settings_modal.py": 6195,  # 2026-11-06: +3, a schemeless loopback draft endpoint restores (TASK-39042 review C1, owner waiver)
+    # 2026-12-03, TASK-38575 (ADR-367): +18, pass and render per-model thresholds honesty note in ConsoleSettingsModal.
+    "tldw_chatbook/Widgets/Console/console_settings_modal.py": 6213,  # 2026-11-06: +3, a schemeless loopback draft endpoint restores (TASK-39042 review C1, owner waiver)
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-41630, 2026-11-18 (owner rule: a fix raises the row by its own
     # lines): 7010 -> 7012, the rail gets the Console's MCP off reason.
@@ -1309,7 +1313,8 @@ _BUDGETS: dict[str, int] = {
     # +183, exact: 9,115.
     # Round-24 stack: over #3519's +145 and #3430's +3 (9,080), plus this
     # branch's +183, exact: 9,263.
-    "tldw_chatbook/config.py": 9263,
+    # 2026-12-03, TASK-38574/38575 (ADR-367): +16, schema v3->v4 compaction_mode migration and freeform compaction_model_thresholds prefix.
+    "tldw_chatbook/config.py": 9279,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):

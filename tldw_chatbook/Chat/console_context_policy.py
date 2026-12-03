@@ -263,7 +263,14 @@ def parse_compaction_model_thresholds(
         return {}
     parsed: dict[str, ModelCompactionThreshold] = {}
     for raw_key, raw_value in raw.items():
-        key = str(raw_key).strip().casefold()
+        if not isinstance(raw_key, str) or not raw_key.strip():
+            logger.warning(
+                "Dropping invalid compaction_model_thresholds entry {}: {}",
+                raw_key,
+                "model key must be a non-empty string",
+            )
+            continue
+        key = raw_key.strip().casefold()
         entry = raw_value if isinstance(raw_value, Mapping) else {}
         try:
             trigger = _optional_float(entry, "trigger_ratio")
@@ -349,6 +356,17 @@ def read_global_context_policy_overrides(
     return result
 
 
+def compaction_model_keys(
+    provider: str | None, model: str | None
+) -> tuple[str, ...]:
+    """Return per-model threshold lookup keys, most specific first."""
+    p = provider.strip() if isinstance(provider, str) else ""
+    m = model.strip() if isinstance(model, str) else ""
+    if not m:
+        return ()
+    return (f"{p}/{m}", m) if p else (m,)
+
+
 def merge_context_policy(
     *,
     application_defaults: ConsoleContextPolicyDefaults | None = None,
@@ -356,10 +374,12 @@ def merge_context_policy(
     conversation_overrides: ConsoleContextPolicyOverrides | None = None,
     model_ratio_layer: ModelCompactionThreshold | None = None,
 ) -> ConsoleContextPolicyDefaults:
-    """Resolve field-by-field precedence: conversation > global > app.
+    """Resolve field-by-field precedence: conversation > per-model > global > app.
 
-    The optional ``model_ratio_layer`` (ADR-367) sits between global and app
-    and adjusts only ``trigger_ratio``/``target_ratio``.
+    The optional ``model_ratio_layer`` (ADR-367) sits between conversation and
+    global and adjusts only ``trigger_ratio``/``target_ratio`` so explicit
+    per-model thresholds apply over the global defaults materialized from
+    ``default_config.toml``.
     """
     base = application_defaults or application_context_policy_defaults()
     global_policy = global_overrides or ConsoleContextPolicyOverrides()
@@ -369,11 +389,11 @@ def merge_context_policy(
         local_value = getattr(conversation, name)
         if local_value is not None:
             return local_value
+        if model_ratio_layer is not None and name in ("trigger_ratio", "target_ratio"):
+            return getattr(model_ratio_layer, name)
         global_value = getattr(global_policy, name)
         if global_value is not None:
             return global_value
-        if model_ratio_layer is not None and name in ("trigger_ratio", "target_ratio"):
-            return getattr(model_ratio_layer, name)
         return getattr(base, name)
 
     return ConsoleContextPolicyDefaults(
@@ -410,10 +430,15 @@ def resolve_context_policy(
     matched_model_key: str | None = None
     if model_keys and model_thresholds:
         for key in model_keys:
-            entry = model_thresholds.get(str(key).strip().casefold())
+            if not isinstance(key, str):
+                continue
+            normalized = key.strip().casefold()
+            if not normalized:
+                continue
+            entry = model_thresholds.get(normalized)
             if entry is not None:
                 model_ratio_layer = entry
-                matched_model_key = str(key)
+                matched_model_key = key
                 break
     try:
         policy = merge_context_policy(

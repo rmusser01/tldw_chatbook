@@ -37,12 +37,15 @@ Spec: [2026-10-18-console-compaction-automatic-default-design.md](../../Docs/sup
    future decision, not smuggled in here.
 6. **Per-model compaction thresholds are added as a global-only config layer.**
    `[console] compaction_model_thresholds` (model key → trigger/target ratios)
-   resolves as **conversation > global > per-model > app**, applies only where the
-   model id is available (send path), never disables compaction, and is never
-   persisted per-conversation. Validation is per-entry and isolated: an invalid
-   entry is dropped with a warning rather than failing the shared policy parse
-   (whose failure fallback would silently revert budget mode and failure behavior
-   for the whole config).
+   resolves as **conversation > per-model > global > app** (with `"provider/model"`
+   checked before bare `"model"`), applies only where the model id is available
+   (send path), never disables compaction, and is never persisted per-conversation.
+   Sitting above global is required because `default_config.toml` materializes
+   global `compaction_trigger_ratio` / `compaction_target_ratio` into every
+   loaded config; per-conversation overrides still win. Validation is per-entry
+   and isolated: an invalid entry is dropped with a warning rather than failing
+   the shared policy parse (whose failure fallback would silently revert budget
+   mode and failure behavior for the whole config).
 
 ## Context
 
