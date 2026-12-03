@@ -56,6 +56,11 @@ _PRUNE_XPATHS: tuple[str, ...] = (
 #: Whitespace and Markdown markup, stripped from a block AND from the page's
 #: visible text before they are compared (``drop_repeated_blocks``).
 _KEY_MARKUP = re.compile(r"[\s*_`|#>\-]")
+#: trafilatura's default MIN_EXTRACTED_SIZE: its wild-text pass replays only
+#: a main extraction shorter than this, which opens the output, so only a
+#: repeat whose first copy starts within this many key characters can be a
+#: replay. A higher minimum would only keep a duplicate, never drop text.
+_WILD_PASS_OPENING_CHARS = 250
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _BOILERPLATE = re.compile(
     r"^\s*(subscribe now|sign up|share on \w+|follow us|newsletter|read more|"
@@ -76,7 +81,8 @@ class HtmlArticle:
         content: Markdown article text (headings, lists, ``| a | b |`` table
             rows), page chrome removed. ``""`` when nothing readable exists.
         title: ``<title>``, else ``og:title``, else the article's first
-            ``<h1>``; ``None`` when the page has none.
+            ``<h1>``, else the document's (a page-level title block);
+            ``None`` when the page has none.
         author: ``<meta name="author">``, else what trafilatura found.
         page_title: trafilatura's cleaned title (site suffix removed);
             ``None`` from the fallback.
@@ -110,7 +116,10 @@ def drop_repeated_blocks(text: str, html: str) -> str:
     times in the source. So each repeated block keeps at most as many copies
     as the page shows, earliest first. Every doubt keeps text: a block whose
     text cannot be found on the page keeps all its copies, and a substring
-    match can only raise the count.
+    match can only raise the count. Only a repeat whose first copy starts
+    within the output's opening ``_WILD_PASS_OPENING_CHARS`` key characters
+    is checked (every replayed original sits there); the rest are kept
+    without parsing the page, which keeps the cost linear in its size.
 
     Blocks are separated by blank lines; a fenced code block is one block,
     so rows of one table and lines of one code block are never compared. A
@@ -126,7 +135,18 @@ def drop_repeated_blocks(text: str, html: str) -> str:
     """
     blocks = _markdown_blocks(text)
     keys = [_block_key(block) for block in blocks]
-    repeated = {key for key, count in Counter(keys).items() if key and count > 1}
+    # Only a repeat whose first copy opens the output can be a replay; the
+    # bound keeps the page lookup to a few keys (one scan per key).
+    first_at: dict[str, int] = {}
+    position = 0
+    for key in keys:
+        first_at.setdefault(key, position)
+        position += len(key)
+    repeated = {
+        key
+        for key, count in Counter(keys).items()
+        if key and count > 1 and first_at[key] < _WILD_PASS_OPENING_CHARS
+    }
     if not repeated:
         return text
     page = _block_key(_visible_soup(html).get_text(""))
@@ -195,11 +215,13 @@ def extract_html_article(
     soup = BeautifulSoup(html, "html.parser")
     head_title = _head_title(soup)
     author = _meta_content(soup, "name", "author")
+    # Before pruning: an h1 in a page-level title block, or beside an
+    # image-only <main>, is still the page's h1.
+    document_h1 = _first_h1_text(soup)
     _drop_page_chrome(soup)
     body = soup.body or soup
     root = soup.find("main") or soup.find("article") or body
-    first_h1 = root.find("h1")
-    title = head_title or _clean(first_h1.get_text(" ") if first_h1 else None)
+    title = head_title or _first_h1_text(root) or document_h1
 
     if trafilatura is not None:
         try:
@@ -261,6 +283,14 @@ def _page_title_tag(soup: Any) -> Any:
         for tag in scope.find_all("title"):
             if tag.find_parent("svg") is None:
                 return tag
+    return None
+
+
+def _first_h1_text(scope: Any) -> str | None:
+    """The first ``<h1>`` in ``scope`` that has text, never an inline SVG's."""
+    for tag in scope.find_all("h1"):
+        if tag.find_parent("svg") is None and (text := _clean(tag.get_text(" "))):
+            return text
     return None
 
 
