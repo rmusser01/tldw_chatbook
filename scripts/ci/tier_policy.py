@@ -1120,7 +1120,7 @@ def edited_jobs(
     # job or to none. So a version that names a watched job as a key anywhere
     # but never as a header it reads fails safe; a version without the job at
     # all (it predates the job, or a PR removes it) does not (TASK-42839).
-    for lines, owners in zip(texts, sides):
+    for lines, owners in zip(texts, sides, strict=True):
         for job in watched:
             key = re.compile(rf"(?<![\w.-])['\"]?{re.escape(job)}['\"]?[ \t]*:")
             if job not in owners and any(key.search(line) for line in lines):
