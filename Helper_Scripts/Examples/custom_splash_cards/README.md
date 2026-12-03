@@ -17,12 +17,13 @@ from Helper_Scripts.Examples.custom_splash_cards import custom_animation_effect
 
 ## How to Use
 
-1. Copy any of these example files to your splash cards directory:
+1. Create a `splash_cards` directory beside the active profile’s config.toml. For the default profile, run
    ```bash
+   mkdir -p ~/.config/tldw_cli/splash_cards
    cp simple_static.toml ~/.config/tldw_cli/splash_cards/
    ```
 
-2. Edit the file to customize for your needs
+2. Edit the card and select it using the filename without its .toml extension. Use letters, digits, underscores or hyphens. Built-in cards retain their names.
 
 3. Add your custom card to the active cards list in your config:
    ```toml
@@ -30,7 +31,7 @@ from Helper_Scripts.Examples.custom_splash_cards import custom_animation_effect
    active_cards = ["default", "matrix", "simple_static"]  # Added custom card
    ```
 
-4. Or set it as the only splash screen:
+4. To always show this card, set
    ```toml
    [splash_screen]
    card_selection = "simple_static"  # Always use this card
