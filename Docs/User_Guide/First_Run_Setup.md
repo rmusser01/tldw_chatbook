@@ -941,15 +941,18 @@ machine's own default profile.
 - **Replace selected stored data** first saves an encrypted safety copy of
   what it replaces, with the keychain values that data uses. **Review
   restore** lists each credential that copy cannot keep, by name, under its
-  cause. Replace runs in recovery mode, which never opens a secure system
-  keychain, so keychain-held credentials are listed as "No secure system
-  keychain is available here…" (`credential_store_unavailable`): the safety
-  copy cannot keep them, but the restore does not change the keychain entries
-  themselves, so only a later rollback could not bring those values back.
-  **Confirm reviewed restore** stays disabled until you tick each one
-  ("Replace without: …") and choose **Review restore** again; for a cause you
-  can fix (a locked keychain or settings password), fix it and review again
-  to keep the credential. If Review says
+  cause, and shows "Availability: unavailable
+  (rollback_credential_review_required)". Replace runs in recovery mode,
+  which never opens a secure system keychain, so keychain-held credentials
+  are listed under "No secure system keychain is available here…
+  (credential_keychain_unavailable)": the safety copy cannot keep them, but
+  the restore does not change the keychain entries themselves, so only a
+  later rollback could not bring those values back. None of the listed
+  causes can be fixed from recovery mode, so **Confirm reviewed restore**
+  stays disabled until you tick each one ("Replace without: …") and choose
+  **Review restore** again. If the list changes between two reviews, the
+  earlier ticks no longer count ("rollback_credential_review_changed"):
+  tick what is listed now and review again. If Review says
   credentials could not be checked before replacement (a damaged
   config.toml, for example), the safety copy checks them when you confirm and
   can still stop at `recovery_required`: **Abort untouched replacement**
