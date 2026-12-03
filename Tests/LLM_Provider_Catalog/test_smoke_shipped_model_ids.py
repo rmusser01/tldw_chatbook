@@ -232,8 +232,8 @@ def test_a_shipped_default_that_answers_on_a_retry_passes(smoke, monkeypatch) ->
 # --- TASK-34100.2.2 AC#2: OpenRouter is checked against its public list ---
 #
 # OpenRouter's ``GET /api/v1/models`` needs no key, so the smoke checks the
-# shipped OpenRouter ids by exact match against it (the repo's OpenRouter key
-# answers 401; a key is never sent). A network failure is never a missing id.
+# shipped OpenRouter ids by exact match against it, and never sends a key. A
+# network failure is never a missing id.
 
 _OPENROUTER_TEMPLATE = {
     "api_settings": {"openrouter": {"model": "meta-llama/llama-3.1-8b-instruct"}},
@@ -355,9 +355,10 @@ def test_an_openrouter_id_listed_only_in_other_casing_is_missing(
 
 
 def test_the_openrouter_check_never_sends_a_key(smoke, monkeypatch, capsys) -> None:
-    """The repo's OpenRouter key answers 401: a key on the public list could
-    turn a working check into a refusal, and it would leave the machine for
-    no reason. Nothing is sent even when ``OPENROUTER_API_KEY`` is set."""
+    """The list is public, so a key would leave the machine for no reason
+    (on 2026-12-03 it answered 200 with the repo's invalid key and with
+    none, so a live run cannot show the header's absence; this test does).
+    Nothing is sent even when ``OPENROUTER_API_KEY`` is set."""
     monkeypatch.setattr(smoke, "shipped_template", lambda: _OPENROUTER_TEMPLATE)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-smoke-secret")
     asked = _serve_listing(
