@@ -739,3 +739,25 @@ def test_inspector_public_operations_document_google_style_contracts() -> None:
         assert "Args:" in docstring
         assert "Returns:" in docstring
     assert "Raises:" in (inspect.getdoc(WorkspaceFileInspector.capture_binding) or "")
+
+
+@pytest.mark.bootstrap_profile
+def test_directory_continuations_classify_each_entry_once(tmp_path, monkeypatch):
+    inspector, _registry_service, root, scope = _scope(tmp_path)
+    for index in range(450):
+        (root / f"entry-{index:03}").touch()
+    classify = file_inspector._entry_kind
+    classified = []
+
+    def observe(entry):
+        classified.append(entry.name)
+        return classify(entry)
+
+    monkeypatch.setattr(file_inspector, "_entry_kind", observe)
+    page = inspector.list_directory(scope)
+    sizes = [len(page.entries)]
+    while page.continuation:
+        page = inspector.list_directory(scope, continuation=page.continuation)
+        sizes.append(len(page.entries))
+    assert sizes == [200, 200, 50]
+    assert len(classified) == len(set(classified)) == 450
