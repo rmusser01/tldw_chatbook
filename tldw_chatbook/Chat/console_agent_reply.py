@@ -601,6 +601,8 @@ async def _run_agent_reply(
         if self.prompt_queue_coordinator.continuation_cancelled(session_id):
             self._signal_stop(session_id=session_id)
             raise host.asyncio.CancelledError
+        # A held turn's signals outlive a press: never an earlier press's start.
+        stream_signals.before_provider_dispatch = None
         if getattr(before_provider_dispatch, "at_provider_entry", False):
             # A Retry's start: the bridge runs it at provider entry (TASK-33621.209).
             stream_signals.before_provider_dispatch = before_provider_dispatch

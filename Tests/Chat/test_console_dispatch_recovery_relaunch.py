@@ -789,6 +789,137 @@ async def test_a_cancelled_retry_anyways_worker_cannot_send_after_its_press_ende
         assert app.store.dispatch_recovery_for_session(app.session.id) is None
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+@pytest.mark.parametrize("captured", [False, True], ids=["off", "on"])
+async def test_a_cancelled_held_retry_response_keeps_its_card_and_its_worker_cannot_start(
+    tmp_path, monkeypatch, captured
+):
+    """A held Retry response, agent path: press 1 is cancelled while its agent
+    worker waits before provider entry, and press 2 follows. Nothing went
+    out, so the card comes back with Retry response (owner decision 14).
+    Press 1's worker then reaches provider entry: its press ended, so its
+    start is refused once and the reply is left as it was; press 2 sends
+    once. Press 1 used to fail the turn with an empty reply and no card
+    (press 2: "No response recovery is available."), and its worker retried
+    in place, turning the failed reply back to streaming (TASK-33621.223,
+    review round 1)."""
+    import asyncio
+    import threading
+
+    from tldw_chatbook.Chat import console_agent_bridge as bridge
+
+    async with _traced_console(
+        tmp_path, monkeypatch, hosted=True, project=captured
+    ) as app:
+        if not captured:
+            _chat_capture_off(app)
+        await _hold(app, monkeypatch)
+        held = _held_card(app)
+        reply_id = _last(app, "assistant").id
+        original = bridge._StreamingModelAdapter.chat_call
+        entered = [threading.Event(), threading.Event()]
+        release = [threading.Event(), threading.Event()]
+        first_done = threading.Event()
+        adapters, outcomes = [], {}
+
+        def held_call(self, **kwargs):
+            if self not in adapters:
+                adapters.append(self)
+            index = adapters.index(self)
+            first = index not in outcomes
+            outcomes.setdefault(index, [])
+            if first and index < 2:
+                entered[index].set()
+                release[index].wait(60)
+            try:
+                return original(self, **kwargs)
+            except BaseException as error:
+                outcomes[index].append(type(error).__name__)
+                raise
+            finally:
+                if index == 0:
+                    first_done.set()
+
+        monkeypatch.setattr(bridge._StreamingModelAdapter, "chat_call", held_call)
+        try:
+            first = asyncio.create_task(_retry_anyway(app))
+            assert await asyncio.to_thread(entered[0].wait, 60)
+            first.cancel()
+            try:
+                await first
+            except asyncio.CancelledError:
+                pass
+            assert _held_card(app) == held
+            status = app.store.get_message(reply_id).status
+            second = asyncio.create_task(_retry_anyway(app))
+            assert await asyncio.to_thread(entered[1].wait, 60)
+
+            release[0].set()
+            assert await asyncio.to_thread(first_done.wait, 60)
+            await asyncio.sleep(0.3)
+
+            assert app.sent == []  # its press ended: it never went out
+            assert outcomes[0] == ["TraceCallPersistenceError"]  # no retry in place
+            assert app.store.get_message(reply_id).status == status
+            release[1].set()
+            result = await asyncio.wait_for(second, 60)
+        finally:
+            for event in release:
+                event.set()
+
+        assert result.accepted, result.visible_copy
+        assert len(app.sent) == 1
+        assert _last(app, "assistant").content == "Hosted reply 1"
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+@pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
+async def test_a_held_retry_response_whose_start_write_fails_keeps_its_card(
+    tmp_path, monkeypatch, plain_path
+):
+    """Capture Off: a held Retry response's own accepted -> dispatch_started
+    write fails at provider entry. Nothing went out, so the card keeps Retry
+    response, enabled, and its reply waits. On the agent path it showed the
+    trace card ("Trace capture could not start...") behind which the card's
+    actions were disabled (TASK-33621.223 review round 1); on the plain path
+    it failed the reply and deleted the checkpoint. Pressed again, it is sent
+    once."""
+    async with _traced_console(
+        tmp_path, monkeypatch, hosted=True, plain_path=plain_path
+    ) as app:
+        _chat_capture_off(app)
+        await _hold(app, monkeypatch)
+        held = _held_card(app)
+
+        result = await _hold_press(app, monkeypatch)
+
+        assert app.sent == []
+        assert result.visible_copy == "Accepted turn is retained for recovery."
+        assert _held_card(app) == held
+        assert _last(app, "assistant").status == "pending"
+
+        assert (await _retry_anyway(app)).accepted
+
+        assert len(app.sent) == 1
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None
+
+
+async def _hold_press(app, monkeypatch):
+    """Press Retry response while the checkpoint still cannot start."""
+    with monkeypatch.context() as patch:
+
+        def fails(*_args, **_kwargs):
+            raise RuntimeError("dispatch did not start")
+
+        patch.setattr(
+            app.store.persistence.console_dispatch_repository, "cas_state", fails
+        )
+        return await _retry_anyway(app)
+
+
 MIXIN_UNSAVED = "Mix-in attempt could not be saved; response was not sent."
 
 

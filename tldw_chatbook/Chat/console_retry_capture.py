@@ -54,15 +54,16 @@ class ProviderEntryGate:
 
     ADR-079 and its 2026-11-30 amendment (owner decision 14). The gateway runs
     it after the trace's dispatch commit, before the adapter; on the agent
-    path the bridge's calls carry it until one runs it. Every exit of its
-    press marks it ``refused``, and an unstarted gate checks that on the
-    controller's loop, so an agent worker that outlives its press never starts
-    or sends (TASK-33621.209 review round 2; Retry anyway, whose gate writes
-    nothing, TASK-33621.225). Once started, the run's later calls go out
-    (review round 3). ``then`` runs once it has started: a
-    Retry's Library record (TASK-33621.83), armed only once the request may
-    have gone out. A held Retry response's ``start`` is its move to
-    dispatch_started (TASK-33621.223).
+    path its own run's calls carry it until one runs it. Every exit of its
+    press, a rebuilt or a held one, marks it ``refused``, and an unstarted
+    gate checks that on the controller's loop, so an agent worker that
+    outlives its press never starts or sends (TASK-33621.209 review round 2;
+    Retry anyway, whose gate writes nothing, TASK-33621.225; a held Retry
+    response, TASK-33621.223). Once started, the run's later calls go out
+    (review round 3). ``then`` runs once it has started: a Retry's Library
+    record (TASK-33621.83), armed only once the request may have gone out. A
+    held Retry response's ``start`` is its move to dispatch_started, which
+    refuses itself when its own write fails.
     """
 
     at_provider_entry = True

@@ -13064,6 +13064,7 @@ class ConsoleChatController:
                 raise asyncio.CancelledError
 
         stopped_before_stream = False
+        held_gate = None
         try:
 
             async def publish_identity_and_settings() -> None:
@@ -13229,7 +13230,17 @@ class ConsoleChatController:
                 # TASK-33621.223); a send does not import the gate.
                 from .console_retry_capture import ProviderEntryGate
 
-                start = ProviderEntryGate(enter_provider_dispatch)
+                async def held_start() -> None:
+                    try:
+                        await enter_provider_dispatch()
+                    except Exception:
+                        # Its own write failed: nothing went out (review round 1).
+                        held_gate.refused = True
+                        raise TraceCallPersistenceError(
+                            reservation_status="not_established"
+                        ) from None
+
+                start = held_gate = ProviderEntryGate(held_start)
             bind_trace_owner = getattr(
                 self.provider_gateway, "_bind_trace_preparation", None
             )
@@ -13421,6 +13432,21 @@ class ConsoleChatController:
                             stopped.content,
                             terminal_status=ConsoleRunStatus.STOPPED,
                         )
+                elif (
+                    held_gate is not None
+                    and commit.assistant_message_id
+                    not in self._pending_dispatch_transitions
+                    and "checkpoint_transition"
+                    not in self.store.durable_completed_effects_for(
+                        preparation_id, fingerprint=fingerprint
+                    )
+                ):
+                    # A held Retry response's press ended before its request
+                    # went out: its card stays (owner decision 14, TASK-33621.223).
+                    self._restore_dispatch_recovery_after_settlement_failure(
+                        session_id, commit.assistant_message_id
+                    )
+                    raise
                 else:
                     failed = self.store.mark_message_failed(commit.assistant_message_id)
                     self._set_run_state(
@@ -13486,6 +13512,8 @@ class ConsoleChatController:
                     isinstance(exc, TraceCallPersistenceError)
                     and continuation.origin is ConsoleSubmissionOrigin.MANUAL
                     and not failed_call_started
+                    # A held start that refused itself is not the trace's.
+                    and not getattr(held_gate, "refused", False)
                 ):
                     self._trace_call_boundaries_by_preparation[preparation_id] = (
                         exc.boundary if exc.boundary is not None else exc
@@ -13593,6 +13621,9 @@ class ConsoleChatController:
                     preparation_id=preparation_id,
                     provider_started=any_provider_started,
                 )
+        finally:
+            if held_gate is not None:
+                held_gate.refused = True  # its press ended: an unstarted start cannot
         if not any(row.id == session_id for row in self.store.sessions()):
             return self._session_closed_result(session_id=session_id)
         if not stop_authority.is_current(self):
