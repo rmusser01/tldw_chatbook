@@ -49,17 +49,6 @@ if TYPE_CHECKING:
     )
 
 
-class RetryStartRefused(TraceCallPersistenceError):
-    """A Retry response's start write was refused at provider entry.
-
-    Its checkpoint changed under it (a later press rotated it, or another
-    writer), so nothing went out. Both reply paths hand a
-    ``TraceCallPersistenceError`` back unsettled, and :func:`stream_retry`
-    passes this one on, so the press puts its card back as it was
-    (TASK-33621.209 review A-m1).
-    """
-
-
 class RetryDispatchCheckpoint:
     """A Retry response's move to ``dispatch_started``, as its request goes out.
 
@@ -96,7 +85,7 @@ class RetryDispatchCheckpoint:
         )
         self._then = then
         self._loop = asyncio.get_running_loop()
-        self._written = False
+        self._written = self.refused = False
 
     async def __call__(self) -> None:
         if self._written:
@@ -107,7 +96,11 @@ class RetryDispatchCheckpoint:
             future = asyncio.run_coroutine_threadsafe(self(), self._loop)
             return await asyncio.wrap_future(future)
         if self._write() is None:
-            raise RetryStartRefused(reservation_status="not_established")
+            # The checkpoint changed under it (a later press rotated it, or
+            # another writer): nothing went out. Both reply paths hand a trace
+            # refusal back, and stream_retry passes it on (review A-m1).
+            self.refused = True
+            raise TraceCallPersistenceError(reservation_status="not_established")
         self._written = True
         if self._then is not None:
             await self._then()
@@ -380,9 +373,9 @@ async def stream_retry(
         )
     except TraceProvenancePersistenceError:
         return refused()
-    except RetryStartRefused:
-        raise  # nothing went out; the press puts its card back
     except TraceCallPersistenceError as exc:
+        if getattr(stream.get("before_provider_dispatch"), "refused", False):
+            raise  # its start was refused: nothing went out, the card comes back
         if not _dispatch_may_have_started(exc):
             return refused(exc)
         once.use_up_choice()
@@ -391,9 +384,4 @@ async def stream_retry(
         return fail_stopped()
 
 
-__all__ = [
-    "RetryDispatchCheckpoint",
-    "RetryStartRefused",
-    "freeze_retry_capture",
-    "stream_retry",
-]
+__all__ = ["RetryDispatchCheckpoint", "freeze_retry_capture", "stream_retry"]

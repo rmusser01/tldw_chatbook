@@ -4360,6 +4360,7 @@ async def test_a_retry_response_whose_start_is_refused_keeps_its_card(
                 return None
             return transition(*args, **kwargs)
 
+        _one_time_capture(app, True)
         with monkeypatch.context() as patch:
             patch.setattr(
                 app.store, "transition_dispatch_recovery_for_retry", refuse_the_start
@@ -4368,6 +4369,7 @@ async def test_a_retry_response_whose_start_is_refused_keeps_its_card(
             result = await _retry_anyway(app)
 
         assert refused and app.sent == []
+        assert _next_capture(app) is True  # nothing went out: the choice stays
         assert (result.accepted, result.visible_copy) == (
             False,
             "Response recovery failed. Try again or discard.",
