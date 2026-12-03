@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, tzinfo
 from enum import StrEnum
 from math import ceil
 from typing import TYPE_CHECKING, Literal
@@ -385,6 +385,16 @@ class LastingSyncReview:
     The lines carry the user's file name RAW: a Rich-markup surface (a
     tooltip) must ``escape_markup`` them; the ``markup=False`` status line
     takes them as they are."""
+    activated: bool = False
+    """TASK-34000.30 (N-35, AC#6): this review's root was activated from it.
+    ``source`` stays "setup" (abandon and recheck read it), so this is what
+    lets the receipt reach the now-active root's Resolution history."""
+
+    @property
+    def history_reachable(self) -> bool:
+        """Whether Resolution history can be opened for this review's root."""
+
+        return self.source in {"root", "migration"} or self.activated
 
     @property
     def can_activate(self) -> bool:
@@ -435,7 +445,11 @@ class LastingSyncReview:
             for entry in self.group_totals
         ):
             raise TypeError("group_totals must be (category, effect, count) triples")
-        if type(self.stale) is not bool or type(self.activation) is not bool:
+        if (
+            type(self.stale) is not bool
+            or type(self.activation) is not bool
+            or type(self.activated) is not bool
+        ):
             raise TypeError("review flags must be booleans")
         if type(self.can_apply) is not bool:
             raise TypeError("can_apply must be a boolean")
@@ -1366,6 +1380,89 @@ _CHECK_FAILURE_ROW: dict[str, tuple[str, str]] = {
 }
 
 
+def parse_sync_timestamp(value: str | None) -> datetime | None:
+    """Parse a stored ISO-8601 sync time (TASK-34000.30 N-35).
+
+    Naive text is UTC (how the stores write it); ``Z`` is accepted; anything
+    unparseable is ``None`` so a caller says "unknown" instead of painting it.
+
+    Args:
+        value: The stored text, or ``None``.
+
+    Returns:
+        A timezone-aware moment, or ``None`` when there is nothing to read.
+    """
+
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def local_minute_label(moment: datetime, *, tz: tzinfo | None = None) -> str:
+    """Return ``moment`` as local "YYYY-MM-DD HH:MM", the Receipts form.
+
+    Args:
+        moment: A timezone-aware moment.
+        tz: The zone to show it in; ``None`` is the user's local zone.
+
+    Returns:
+        The minute label.
+    """
+
+    return moment.astimezone(tz).strftime("%Y-%m-%d %H:%M")
+
+
+def comparison_time_lines(
+    comparison: ConflictComparison, *, tz: tzinfo | None = None
+) -> tuple[str, str]:
+    """Return the note's and the file's time phrases, the newer one marked.
+
+    TASK-34000.30 (N-35, AC#4): both sides in one local minute form,
+    compared at microsecond precision (``ns // 1000``, never floats), so a
+    side two seconds newer is still named newer though both read the same
+    minute. A tie says so; an unknown side marks nothing.
+
+    Args:
+        comparison: The bounded Note-to-File comparison.
+        tz: The zone to show both in; ``None`` is the user's local zone.
+
+    Returns:
+        ``(note phrase, file phrase)``, e.g. ``("updated 2026-10-03 09:31",
+        "modified 2026-10-03 09:31 (newer)")``.
+    """
+
+    note_time = parse_sync_timestamp(comparison.note_updated_at)
+    file_time = (
+        datetime(1970, 1, 1, tzinfo=UTC)
+        + timedelta(microseconds=comparison.file_modified_ns // 1000)
+        if comparison.file_modified_ns > 0
+        else None
+    )
+    note_line = (
+        f"updated {local_minute_label(note_time, tz=tz)}"
+        if note_time is not None
+        else "update time unknown"
+    )
+    file_line = (
+        f"modified {local_minute_label(file_time, tz=tz)}"
+        if file_time is not None
+        else "modification time unknown"
+    )
+    if note_time is not None and file_time is not None:
+        if note_time > file_time:
+            note_line += " (newer)"
+        elif file_time > note_time:
+            file_line += " (newer)"
+        else:
+            note_line += " (same time)"
+            file_line += " (same time)"
+    return note_line, file_line
+
+
 def _refusal_reason(error: BaseException) -> str:
     """Return the bounded reason code this failure names, or an empty string.
 
@@ -1404,17 +1501,27 @@ def check_failure_line(error: BaseException, *, root_id: str = "") -> str:
 
     An empty ``root_id`` means the setup path, where no root exists yet; that
     also picks the fallback line, since the two paths send the reader to
-    different places when the cause cannot be named.
+    different places when the cause cannot be named. An unrecognised cause
+    reads as a plain sentence naming the control that retries; its exception
+    class goes to the log only (TASK-34000.30 N-35).
     """
 
     reason = _log_check_refusal(error, root_id)
     if reason:
         return _CHECK_REFUSAL_COPY[reason]
     if root_id:
-        # task-32545 AC#3: was "Review root status, then Check again" -- the
-        # category is the only fact the check can name here, so name it.
-        return f"Check failed — {type(error).__name__}. Check again."
-    return "Check failed. Review the folder and settings, then try again."
+        # TASK-34000.30 (N-35, AC#5): was the exception's class name
+        # (task-32545). The class stays in the log line above; the user gets
+        # a sentence and the control that retries (the stale review's
+        # "Check again").
+        return (
+            "Check failed for a reason Chatbook doesn't recognize. "
+            "Press Check again to retry."
+        )
+    return (
+        "Check failed for a reason Chatbook doesn't recognize. "
+        "Review the folder and settings, then press Check changes."
+    )
 
 
 def check_failure_row(
@@ -1424,13 +1531,17 @@ def check_failure_row(
 
     task-32534 AC#1/#2: the row reads "<verb> failed — <reason phrase>"; the
     next action is one of the root row's known actions so the canvas offers
-    the matching control. An unknown cause names the exception category.
-    Logs the refusal as metadata only, like :func:`check_failure_line`.
+    the matching control. An unknown cause reads plainly ("the cause wasn't
+    recognized") with **Check changes** as its control; the exception class
+    is logged, never shown (TASK-34000.30 N-35). Logs the refusal as metadata
+    only, like :func:`check_failure_line`.
     """
 
     reason = _log_check_refusal(error, root_id)
+    # TASK-34000.30 (N-35, AC#5): no class name on the row; the class is in
+    # the log, and "Check changes" (``sync_now``) is the row's own control.
     phrase, next_action = _CHECK_FAILURE_ROW.get(
-        reason, (type(error).__name__, "sync_now")
+        reason, ("the cause wasn't recognized", "sync_now")
     )
     return f"{verb} failed — {phrase}", next_action
 
@@ -1553,7 +1664,10 @@ __all__ = [
     "build_reconciliation_review",
     "check_failure_line",
     "check_failure_row",
+    "comparison_time_lines",
     "initial_lasting_sync_snapshot",
+    "local_minute_label",
+    "parse_sync_timestamp",
     "set_setup_value",
     "validate_lasting_sync_history_page",
 ]

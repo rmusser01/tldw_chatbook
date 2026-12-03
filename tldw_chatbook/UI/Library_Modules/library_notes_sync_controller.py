@@ -2468,6 +2468,13 @@ class LibraryNotesSyncController:
                     if accepted
                     else ""
                 ),
+                # TASK-34000.30 (N-35, AC#6): the activated root's history is
+                # reachable from its receipt; ``source`` stays as reviewed.
+                review=(
+                    replace(self._state.review, activated=True)
+                    if accepted
+                    else self._state.review
+                ),
             )
             self.refresh_roots()
             return accepted

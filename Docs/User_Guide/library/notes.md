@@ -805,8 +805,11 @@ silently settled by a global winner policy. Server setup is visibly disabled
 with **Unavailable — server sync-folder capability not installed**.
 
 For an eligible conflict where the same bound note and file both changed,
-choose **View comparison** to inspect their current text and metadata, then
-stage exactly one choice:
+choose **View comparison** to inspect their current text and metadata. The
+comparison shows when each side last changed in the same local form — "Note
+v2, updated 2026-10-03 09:31 (newer)" beside "File modified 2026-10-03 07:31"
+— and marks the newer side, or says "(same time)". Then stage exactly one
+choice:
 
 - **Keep file** updates the bound Library note from that file.
 - **Keep note** replaces that file with the bound Library note.
@@ -840,7 +843,9 @@ changed, failed, interrupted, or unsupported resolution remains visible with
 its safe next action instead of guessing or writing through the failure.
 Before a new root is activated, its review shows "Resolution history
 unavailable — it starts after this root is activated" on the line above the
-action bar.
+action bar. Once that root is activated, its receipt opens **Resolution
+history** directly and the line is gone. History rows show their time in the
+same local "YYYY-MM-DD HH:MM" form.
 
 Deletion, identity, move, representation, duplicate-authority, managed-folder,
 pause, capability, and activation attention remain blocked; this conflict
@@ -867,7 +872,10 @@ the app cannot run says so on the row itself: the row flips to "⚠ Needs
 attention · Check failed — <reason> · Next: <action>" and offers that action's
 control — Check changes on a paused root reads "Check failed — folder is
 paused · Next: Resume" and puts **Resume** first. The reason is never the
-exception text; where the cause cannot be named, the row states its category.
+exception text; where the cause cannot be named, the row says "the cause
+wasn't recognized" and offers **Check changes**; the failed Check itself reads
+"Check failed for a reason Chatbook doesn't recognize. Press Check again to
+retry."
 A failure changes only what the row SAYS, never what it is: a disconnected or
 externally-held folder keeps its Check disabled with its own reason, and never
 grows a Pause it should not have. The next action you run on that root clears

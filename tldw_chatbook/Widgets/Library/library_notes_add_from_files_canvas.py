@@ -31,7 +31,10 @@ from tldw_chatbook.Library.library_notes_lasting_sync_state import (
     LastingSyncReviewRow,
     LastingSyncReviewSource,
     LibraryNotesLastingSyncSnapshot,
+    comparison_time_lines,
+    local_minute_label,
     migration_activation_blocked_line,
+    parse_sync_timestamp,
     review_group_key,
 )
 from tldw_chatbook.Notes.notes_sync_conflicts import (
@@ -350,7 +353,7 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
         """
         if self.snapshot.phase not in {"review", "receipt"} or not self._root_id():
             return ""
-        if self.snapshot.review.source in {"root", "migration"}:
+        if self.snapshot.review.history_reachable:
             return ""
         return library_disabled_reason_line(
             "Resolution history", "it starts after this root is activated"
@@ -866,12 +869,14 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
             if comparison.output_elided
             else ""
         )
+        # TASK-34000.30 (N-35, AC#4): both times in one local minute form, the
+        # newer side marked -- was a raw ISO string beside a nanosecond count.
+        note_time, file_time = comparison_time_lines(comparison)
         return (
             f"{comparison.note_title} · {comparison.relative_path}\n"
-            f"Note v{comparison.note_version}, updated "
-            f"{comparison.note_updated_label} · "
+            f"Note v{comparison.note_version}, {note_time} · "
             f"{comparison.note_line_count} lines/{comparison.note_character_count} chars\n"
-            f"File modified {comparison.file_modified_ns} ns · "
+            f"File {file_time} · "
             f"{comparison.file_line_count} lines/{comparison.file_character_count} chars"
             f"{omitted}{clipped}"
         )
@@ -1017,8 +1022,12 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
             classes="library-notes-sync-history-row",
         ):
             yield Static(row.item_label, classes="destination-section", markup=False)
+            # TASK-34000.30 (N-35): the same local minute form as Receipts --
+            # was the stored ISO-8601 text as it is.
+            when = parse_sync_timestamp(row.completed_at or row.updated_at)
             yield Static(
-                f"{_CHOICE_LABELS[row.choice]} · {row.completed_at or row.updated_at} · "
+                f"{_CHOICE_LABELS[row.choice]} · "
+                f"{local_minute_label(when) if when is not None else 'time unknown'} · "
                 f"{row.state}",
                 markup=False,
             )
@@ -1131,10 +1140,7 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
                     )
             root_id = self._root_id()
             if root_id:
-                history_reachable = self.snapshot.review.source in {
-                    "root",
-                    "migration",
-                }
+                history_reachable = self.snapshot.review.history_reachable
                 yield ReviewActionButton(
                     library_disabled_action_label(
                         "Resolution history", not history_reachable
@@ -1165,10 +1171,7 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
         elif phase == "receipt":
             root_id = self._root_id()
             if root_id:
-                history_reachable = self.snapshot.review.source in {
-                    "root",
-                    "migration",
-                }
+                history_reachable = self.snapshot.review.history_reachable
                 yield ReviewActionButton(
                     library_disabled_action_label(
                         "Resolution history", not history_reachable
@@ -1349,7 +1352,7 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
         history = self.query("#notes-sync-history-open")
         if history:
             history_button = history.first(Button)
-            history_reachable = snapshot.review.source in {"root", "migration"}
+            history_reachable = snapshot.review.history_reachable
             history_button.disabled = not history_reachable
             history_button.label = (
                 "Resolution history" if history_reachable else "○ Resolution history"

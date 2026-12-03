@@ -383,7 +383,7 @@ async def test_add_from_files_reopens_on_the_chooser_after_nothing_to_review_and
             message=f"Recovery did not fail: {controller.snapshot.status_line!r}",
         )
         assert controller.snapshot.status_line == (
-            "Recovery failed — RuntimeError. Next: Check changes."
+            "Recovery failed — the cause wasn't recognized. Next: Check changes."
         )
         assert controller.snapshot.phase == "roots"
         await _leave_with_notes_back(screen, pilot, "#notes-sync-roots-back")

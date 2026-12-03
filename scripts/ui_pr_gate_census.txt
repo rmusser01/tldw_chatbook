@@ -4529,3 +4529,9 @@ Tests/UI/test_library_note_export_responsiveness.py::test_returning_to_the_list_
 # reads every sync folder (not the visible page) and re-reads when a row
 # changes or the runtime settles while the list is open.
 Tests/UI/test_library_notes_sync_receipts_honest.py
+# TASK-34000.30 N-35 (2026-12-03): the sync comparison paints both times as
+# local "YYYY-MM-DD HH:MM" with the newer side marked (no raw ns or ISO text),
+# a Resolution history row paints a local minute, and the receipt after a
+# setup activation drops "it starts after this root is activated" and opens
+# Resolution history.
+Tests/UI/test_library_notes_sync_comparison_copy.py
