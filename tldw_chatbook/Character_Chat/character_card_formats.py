@@ -42,9 +42,9 @@ def portable_v2_card_data(
         "personality": char_data.get("personality", ""),
         "scenario": char_data.get("scenario") or "",  # Ensure string
         "first_mes": char_data.get("first_message") or "",  # Ensure string
-        "mes_example": char_data.get(
-            "message_example", char_data.get("example_messages", "")
-        ),
+        "mes_example": char_data.get("message_example")
+        or char_data.get("example_messages")
+        or "",
         "creator_notes": char_data.get("creator_notes", ""),
         "system_prompt": char_data.get("system_prompt", ""),
         "post_history_instructions": char_data.get("post_history_instructions", ""),
