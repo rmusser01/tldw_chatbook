@@ -51,7 +51,6 @@ import asyncio
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -105,7 +104,6 @@ _CONTINUITY_FALLBACK_MAX_CHARS = 400
 _CONTINUITY_SCRATCH_MAX_CHARS = 500
 _CONTINUITY_BLOCK_MAX_CHARS = 6_000
 
-
 @dataclass(frozen=True)
 class ExecutionOutcome:
     """One `recurring_question` run's result, in the server's vocabulary."""
@@ -125,7 +123,6 @@ class ExecutionOutcome:
     #: a set value to ``status="skipped"`` / run ``outcome="no_change"``.
     skip_reason: str | None = None
 
-
 def _bounded(text: str | None) -> str:
     """Cap `text` at `RESULT_SUMMARY_MAX_CHARS`, ellipsis included."""
     value = str(text or "")
@@ -133,14 +130,12 @@ def _bounded(text: str | None) -> str:
         return value
     return value[: RESULT_SUMMARY_MAX_CHARS - len(_SUMMARY_ELLIPSIS)] + _SUMMARY_ELLIPSIS
 
-
 def _sanitize_text(value: Any) -> str | None:
     """A non-blank stripped string, or `None` for blank/junk input."""
     if not isinstance(value, str):
         return None
     stripped = value.strip()
     return stripped or None
-
 
 def _sanitize_positive_int(value: Any) -> int | None:
     """A positive int, or `None` for blank/junk/non-positive input."""
@@ -151,7 +146,6 @@ def _sanitize_positive_int(value: Any) -> int | None:
     except (TypeError, ValueError):
         return None
     return as_int if as_int > 0 else None
-
 
 def resolve_execution_target(definition_row: dict) -> dict:
     """Resolve `{provider, model, max_tokens}` for one execution.
@@ -214,7 +208,6 @@ def resolve_execution_target(definition_row: dict) -> dict:
 
     return {"provider": provider, "model": model, "max_tokens": max_tokens}
 
-
 def _resolve_finding_policy(finding_policy: Any) -> tuple[int, bool]:
     """`(top_k, high_confidence_only)` from a `finding_policy` dict."""
     policy = finding_policy if isinstance(finding_policy, Mapping) else {}
@@ -229,7 +222,6 @@ def _resolve_finding_policy(finding_policy: Any) -> tuple[int, bool]:
         )
     return top_k, preset == _HIGH_CONFIDENCE_PRESET
 
-
 def _filter_high_confidence(results: tuple) -> tuple:
     """Keep rows whose comparable similarity is strong, or has none at all."""
     kept = []
@@ -240,7 +232,6 @@ def _filter_high_confidence(results: tuple) -> tuple:
         if similarity is None or similarity >= LIBRARY_RAG_MATCH_STRONG_THRESHOLD:
             kept.append(row)
     return tuple(kept)
-
 
 def _source_refs(results: tuple) -> list[dict]:
     """One `{source, id, title}` dict per row, from fields the row carries."""
@@ -256,7 +247,6 @@ def _source_refs(results: tuple) -> list[dict]:
         )
     return refs
 
-
 def _evidence_summary(
     *, result_count: int, answer_present: bool, retrieval_status: str, generation_status: str
 ) -> dict:
@@ -266,7 +256,6 @@ def _evidence_summary(
         "retrieval_status": retrieval_status,
         "generation_status": generation_status,
     }
-
 
 def _degraded(
     *, failure_code: str, evidence_summary: dict, failure_reason: dict | None = None
@@ -282,7 +271,6 @@ def _degraded(
         evidence_summary=evidence_summary,
         failure_reason=failure_reason if failure_reason is not None else {"code": failure_code},
     )
-
 
 def _classify(
     *,
@@ -411,7 +399,6 @@ def _classify(
         failure_reason=None,
     )
 
-
 def build_continuity_block(db: ScheduledTasksDB, definition_id: str) -> str | None:
     """Bounded continuity block (ADR-368): last 3 results + scratch state.
 
@@ -467,7 +454,6 @@ def build_continuity_block(db: ScheduledTasksDB, definition_id: str) -> str | No
         logger.warning("Continuity block build failed for {}", definition_id)
         return None
 
-
 async def _prior_context_for(db: Any, definition_id: Any) -> str | None:
     """The run's continuity block, or ``None`` (first run / no reachable DB).
 
@@ -482,11 +468,9 @@ async def _prior_context_for(db: Any, definition_id: Any) -> str | None:
         return None
     return await asyncio.to_thread(build_continuity_block, db, definition_id)
 
-
 def _utcnow_iso() -> str:
     """UTC now in the canonical stored shape (ADR-173: ``...mmmZ``)."""
     return utc_now_iso()
-
 
 def _monitor_skip_outcome(result_count: int, retrieval_status: str) -> ExecutionOutcome:
     """The monitor gate's skip outcome (TASK-38578, ADR-368 B3).
@@ -514,7 +498,6 @@ def _monitor_skip_outcome(result_count: int, retrieval_status: str) -> Execution
         failure_reason=None,
         skip_reason="no_change",
     )
-
 
 async def _monitor_skip(db: Any, definition_id: Any, results: tuple) -> bool:
     """Monitor gate (TASK-38578, ADR-368 B3): should this run skip?
@@ -560,7 +543,6 @@ async def _monitor_skip(db: Any, definition_id: Any, results: tuple) -> bool:
     except Exception:  # noqa: BLE001 — the monitor fails open, always
         logger.warning("Monitor gate failed open for definition {}", definition_id)
         return False
-
 
 async def execute_recurring_question(
     search_service: Any, definition_row: dict, run_state_db: Any = None
