@@ -45,6 +45,7 @@ from tldw_chatbook.Chat.console_environment_state import (
     PrEnvState,
     TasksEnvState,
 )
+from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = pytest.mark.ui
 
@@ -212,8 +213,8 @@ async def test_the_narrow_root_read_equals_the_full_snapshots_roots(
         chat_controller = screen._ensure_console_chat_controller()
         active = chat_controller.store.active_session_id
         own_workspace = chat_controller.store.session_workspace_id(active)
-        consent = chat_controller.app.change_review_consent_service
-        await _prepare_full_snapshot_sources(chat_controller.app)
+        consent = bound_app(chat_controller).change_review_consent_service
+        await _prepare_full_snapshot_sources(bound_app(chat_controller))
         with _original_consent_reads(consent) as reads:
             full = chat_controller.resolve_turn_execution_context(
                 active
@@ -222,7 +223,7 @@ async def test_the_narrow_root_read_equals_the_full_snapshots_roots(
         assert set(full) == {root, str(Path(root).parent / "second")}
         assert full == tuple(
             binding.locator
-            for binding in chat_controller.app.workspace_registry_service.list_folder_bindings(
+            for binding in bound_app(chat_controller).workspace_registry_service.list_folder_bindings(
                 own_workspace
             )
         )

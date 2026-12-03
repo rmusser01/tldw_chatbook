@@ -45,6 +45,7 @@ import weakref
 from types import SimpleNamespace
 
 import pytest
+from Tests.Chat.console_controller_factory import bound_app
 
 # These owners exercise native config participants selected at collection.
 pytestmark = pytest.mark.bootstrap_profile
@@ -332,7 +333,7 @@ async def test_a_launch_delivers_a_wake_owed_from_a_previous_process(tmp_path):
         # `call_from_thread` bridge (the headless-approval landing). A
         # wiring assertion, labelled as one -- the consequence itself is
         # owned by `Tests/UI/test_console_headless_approval.py`.
-        assert app.console_runtime.chat_controller.app is app, (
+        assert bound_app(app.console_runtime.chat_controller) is app, (
             "the launch-built controller has no app handle, so a headless "
             "approval round in a launch wake could surface nothing"
         )

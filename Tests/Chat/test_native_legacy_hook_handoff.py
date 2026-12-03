@@ -13,6 +13,7 @@ from Tests.Agents.test_native_legacy_hooks import opaque_busy
 from Tests.Chat.test_console_first_send_atomicity import _controller
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.console_workflow_runs import native_workflow_qualified
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 hook_file = _hook_file
 
@@ -134,6 +135,7 @@ def _hooked_runtime(tmp_path, owned_console_databases):
     owned_console_databases(db, controller)
     runtime = published_runtime()
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     controller._ensure_run_hooks = runtime.ensure_run_hooks
     controller._hook_permissions_accessor = runtime.ensure_hook_permissions
@@ -149,6 +151,7 @@ async def test_original_failed_publication_retains_hook_until_retry_or_shutdown(
     owned_console_databases(db, controller)
     runtime = published_runtime()
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     controller._ensure_run_hooks = runtime.ensure_run_hooks
     controller._hook_permissions_accessor = runtime.ensure_hook_permissions
@@ -443,6 +446,7 @@ async def test_unpublished_continuation_does_not_orphan_original_hook_handoff(
     owned_console_databases(db, controller)
     runtime = published_runtime()
     runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     controller._ensure_run_hooks = runtime.ensure_run_hooks
     controller._hook_permissions_accessor = runtime.ensure_hook_permissions

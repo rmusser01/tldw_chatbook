@@ -11,6 +11,7 @@ from Tests.Chat.test_console_fleet_wake import _controller_rig, _settle
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.Agents.fleet_messages import MessageIdentity
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
+from Tests.Chat.console_controller_factory import bind_fleet_marks
 
 
 def progress_rig(tmp_path):
@@ -618,7 +619,8 @@ async def test_restart_progress_attempt_is_review_only_and_report_stays_readable
             rig[2].automatic_work.accept_wake("old-progress", owner_id="old-runtime")
         wake = console_fleet_wake.ConsoleFleetWakeCoordinator(rig[7])
         rig[7]._fleet_wake = wake
-        wake.wire(app=rig[1])
+        bind_fleet_marks(rig[7], rig[1])
+        wake.wire()
         rig[7]._register_fleet_wake(rig[6])
         monkeypatch.setattr(console_fleet_wake, "autowake_enabled", lambda: True)
         await wake.recover()
