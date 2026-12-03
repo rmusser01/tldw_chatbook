@@ -206,6 +206,18 @@ async def run():
             elif outcome == 'malformed':
                 module._CONFIG_SOURCE = ()
             else:
+                if outcome == 'dispose':
+                    # Settle separate AgentRuns reads before the original
+                    # compact probe starts measuring its held callback.
+                    from tldw_chatbook.UI.Console_Modules.view_workers import (
+                        capture_console_view_workers,
+                    )
+                    groups = frozenset({'console-subagent-counts', 'console-agent-history'})
+                    workers = capture_console_view_workers(app, screen, groups=groups)[-1]
+                    tasks = {task for _worker, _node, task, _work in workers if not task.done()}
+                    if tasks:
+                        _done, pending = await asyncio.wait(tasks, timeout=10)
+                        assert not pending, 'view_agent_runs_read_unsettled'
                 gate = CompactSetupControlGate(widget, asyncio.get_running_loop(), selected, action, queued=outcome.startswith('queued'))
                 gate.install()  # Source/native preparation precedes real edit.
             try:
