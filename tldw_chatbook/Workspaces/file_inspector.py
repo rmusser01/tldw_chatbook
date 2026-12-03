@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import secrets
 import stat
+from threading import Lock
 from typing import Protocol
 
 from .models import (
@@ -167,6 +168,14 @@ class DirectoryContinuation:
 
 
 @dataclass(frozen=True)
+class _DirectorySnapshot:
+    entries: tuple[DirectoryEntry, ...]
+    vcs_count: int
+    cache_count: int
+    scanned: int
+
+
+@dataclass(frozen=True)
 class DirectoryPage:
     """A bounded direct-child page, never a recursive snapshot."""
 
@@ -267,7 +276,8 @@ class WorkspaceFileInspector:
         self._page_cache: OrderedDict[
             tuple[str, tuple[str, ...], FileRevision], OrderedDict[int, tuple[str, int]]
         ] = OrderedDict()
-        self._continuations: dict[str, DirectoryContinuation] = {}
+        self._continuations: dict[str, tuple[DirectoryContinuation, _DirectorySnapshot]] = {}
+        self._continuation_lock = Lock()
 
     def capture_binding(self, workspace_id: str, binding_id: str) -> BindingScope:
         """Capture one immutable local-folder address for an inspector visit.
@@ -309,16 +319,20 @@ class WorkspaceFileInspector:
         current, error_code = self._revalidate(scope)
         if current is None:
             return DirectoryPage(DirectoryStatus.FAILED, error_code=error_code)
+        snapshot = None
         if continuation is not None:
-            if (
-                continuation.binding_fingerprint != scope.binding_fingerprint
-                or continuation.directory_parts != directory_parts
-                or continuation.offset < 0
-                or continuation.offset % DIRECTORY_PAGE_SIZE
-                or self._continuations.get(continuation.token) != continuation
-            ):
-                return DirectoryPage(DirectoryStatus.FAILED, error_code="invalid_page")
-            del self._continuations[continuation.token]
+            with self._continuation_lock:
+                issued = self._continuations.get(continuation.token)
+                if (
+                    issued is None
+                    or issued[0] != continuation
+                    or continuation.binding_fingerprint != scope.binding_fingerprint
+                    or continuation.directory_parts != directory_parts
+                ):
+                    return DirectoryPage(
+                        DirectoryStatus.FAILED, error_code="invalid_page"
+                    )
+                _, snapshot = self._continuations.pop(continuation.token)
         root_fd, error_code = _open_root_descriptor(current)
         if root_fd is None:
             return DirectoryPage(DirectoryStatus.FAILED, error_code=error_code)
@@ -336,41 +350,59 @@ class WorkspaceFileInspector:
             os.close(directory_fd)
             return DirectoryPage(DirectoryStatus.FAILED, error_code="directory_changed")
 
-        entries: list[DirectoryEntry] = []
-        vcs_count = 0
-        cache_count = 0
-        scanned = 0
         try:
-            with os.scandir(directory_fd) as iterator:
-                for entry in iterator:
-                    scanned += 1
-                    if scanned > DIRECTORY_SCAN_LIMIT:
-                        break
-                    kind = _entry_kind(entry)
-                    if kind in {None, "link"}:
-                        continue
-                    if kind == "vcs":
-                        vcs_count += 1
-                        continue
-                    if kind == "cache":
-                        cache_count += 1
-                        continue
-                    entries.append(
-                        DirectoryEntry(
-                            raw_parts=directory_parts + (entry.name,),
-                            display_name=safe_filesystem_text(entry.name),
-                            is_directory=kind == "dir",
+            if snapshot is None:
+                entries: list[DirectoryEntry] = []
+                vcs_count = 0
+                cache_count = 0
+                scanned = 0
+                with os.scandir(directory_fd) as iterator:
+                    for entry in iterator:
+                        scanned += 1
+                        if scanned > DIRECTORY_SCAN_LIMIT:
+                            break
+                        kind = _entry_kind(entry)
+                        if kind in {None, "link"}:
+                            continue
+                        if kind == "vcs":
+                            vcs_count += 1
+                            continue
+                        if kind == "cache":
+                            cache_count += 1
+                            continue
+                        entries.append(
+                            DirectoryEntry(
+                                raw_parts=directory_parts + (entry.name,),
+                                display_name=safe_filesystem_text(entry.name),
+                                is_directory=kind == "dir",
+                            )
                         )
+                entries.sort(
+                    key=lambda item: (
+                        not item.is_directory,
+                        item.raw_parts[-1].casefold(),
+                        item.raw_parts[-1],
                     )
+                )
+                if directory_revision != _directory_revision_from_stat(
+                    os.fstat(directory_fd)
+                ):
+                    return DirectoryPage(
+                        DirectoryStatus.FAILED, error_code="directory_changed"
+                    )
+                snapshot = _DirectorySnapshot(
+                    tuple(entries), vcs_count, cache_count, scanned
+                )
         except OSError:
-            return DirectoryPage(DirectoryStatus.FAILED, error_code="directory_unavailable")
+            return DirectoryPage(
+                DirectoryStatus.FAILED, error_code="directory_unavailable"
+            )
         finally:
             os.close(directory_fd)
-        entries.sort(key=lambda item: (not item.is_directory, item.raw_parts[-1].casefold(), item.raw_parts[-1]))
         offset = continuation.offset if continuation is not None else 0
-        page_entries = tuple(entries[offset : offset + DIRECTORY_PAGE_SIZE])
-        more_entries = offset + len(page_entries) < len(entries)
-        capped = scanned > DIRECTORY_SCAN_LIMIT
+        page_entries = snapshot.entries[offset : offset + DIRECTORY_PAGE_SIZE]
+        more_entries = offset + len(page_entries) < len(snapshot.entries)
+        capped = snapshot.scanned > DIRECTORY_SCAN_LIMIT
         next_page = (
             DirectoryContinuation(
                 binding_fingerprint=scope.binding_fingerprint,
@@ -383,14 +415,15 @@ class WorkspaceFileInspector:
             else None
         )
         if next_page is not None:
-            self._continuations[next_page.token] = next_page
-            while len(self._continuations) > 8:
-                self._continuations.pop(next(iter(self._continuations)))
+            with self._continuation_lock:
+                self._continuations[next_page.token] = (next_page, snapshot)
+                while len(self._continuations) > 8:
+                    self._continuations.pop(next(iter(self._continuations)))
         if capped:
             status = DirectoryStatus.TRUNCATED
         elif next_page is not None:
             status = DirectoryStatus.PARTIAL
-        elif not entries:
+        elif not snapshot.entries:
             status = DirectoryStatus.EMPTY
         else:
             status = DirectoryStatus.COMPLETE
@@ -398,9 +431,9 @@ class WorkspaceFileInspector:
             status,
             page_entries,
             next_page,
-            excluded_vcs_count=vcs_count,
-            excluded_cache_count=cache_count,
-            scanned_entries=min(scanned, DIRECTORY_SCAN_LIMIT),
+            excluded_vcs_count=snapshot.vcs_count,
+            excluded_cache_count=snapshot.cache_count,
+            scanned_entries=min(snapshot.scanned, DIRECTORY_SCAN_LIMIT),
         )
 
     def filter_paths(

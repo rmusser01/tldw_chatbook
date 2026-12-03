@@ -32,6 +32,7 @@ from tldw_chatbook.Workspaces.file_inspector import (
     FILTER_DEBOUNCE_MS,
     BindingScope,
     DirectoryContinuation,
+    DirectoryEntry,
     DirectoryPage,
     DirectoryStatus,
     FileReadKind,
@@ -718,6 +719,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
             if directory_parts is None
             else directory_parts
         )
+        previous = None
         if continuation is not None:
             previous = self._page_for(directory_parts)
             if previous is None or previous.continuation != continuation:
@@ -734,7 +736,8 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
             filter_result=None,
             status_copy=copy,
         )
-        await self._render_tree()
+        if previous is None or not await self._append_directory_rows(directory_parts, previous, page):
+            await self._render_tree()
         self._sync_status()
 
     def _request_filter(self, query: str) -> None:
@@ -803,6 +806,70 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
         await self._render_viewer()
         self._sync_status()
 
+    def _tree_entry_button(
+        self, entry: DirectoryEntry, depth: int, exclusions: tuple[str, ...]
+    ) -> Button:
+        row_id = f"console-workspace-files-entry-{len(self._tree_entries)}"
+        self._tree_entries[row_id] = entry
+        expanded = entry.raw_parts in self._state.expanded_directory_parts
+        prefix = (
+            "▾ "
+            if entry.is_directory and expanded
+            else "▸ "
+            if entry.is_directory
+            else "  "
+        )
+        label = "  " * depth + prefix + entry.display_name
+        if self._is_excluded("/".join(entry.raw_parts), exclusions):
+            label += " [excluded]"
+        row = Button(
+            Text(label),
+            id=row_id,
+            classes="console-workspace-files-entry",
+            compact=True,
+        )
+        row.set_class(entry.raw_parts == self._state.selected_tree_parts, "-selected")
+        return row
+
+    async def _append_directory_rows(
+        self, parts: tuple[str, ...], previous: DirectoryPage, page: DirectoryPage
+    ) -> bool:
+        """Mount only newly admitted raw entries before their existing Load more row."""
+        more_id = next(
+            (
+                key
+                for key, value in self._tree_more.items()
+                if value == (parts, previous.continuation)
+            ),
+            None,
+        )
+        if more_id is None or self._workspace_files_closing or not self.is_mounted:
+            return False
+        tree = self.query_one("#console-workspace-files-tree", VerticalScroll)
+        more = tree.query_one(f"#{more_id}", Button)
+        additions = page.entries[len(previous.entries) :]
+        if any(
+            entry.raw_parts in self._state.expanded_directory_parts
+            for entry in additions
+        ):
+            return False
+        binding = self._selected_binding()
+        exclusions = binding.exclusions if binding is not None else ()
+        if additions:
+            await tree.mount_all(
+                (
+                    self._tree_entry_button(entry, len(parts), exclusions)
+                    for entry in additions
+                ),
+                before=more,
+            )
+        if page.continuation is None:
+            del self._tree_more[more_id]
+            await more.remove()
+        else:
+            self._tree_more[more_id] = (parts, page.continuation)
+        return True
+
     async def _render_tree(self) -> None:
         if self._workspace_files_closing or not self.is_mounted:
             return
@@ -837,21 +904,8 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
             directory_parts: tuple[str, ...], current: DirectoryPage, depth: int
         ) -> None:
             for entry in current.entries:
-                row_id = f"console-workspace-files-entry-{len(self._tree_entries)}"
-                self._tree_entries[row_id] = entry
+                rows.append(self._tree_entry_button(entry, depth, exclusions))
                 expanded = entry.raw_parts in self._state.expanded_directory_parts
-                prefix = "▾ " if entry.is_directory and expanded else "▸ " if entry.is_directory else "  "
-                label = "  " * depth + prefix + entry.display_name
-                if self._is_excluded("/".join(entry.raw_parts), exclusions):
-                    label += " [excluded]"
-                row = Button(
-                    Text(label),
-                    id=row_id,
-                    classes="console-workspace-files-entry",
-                    compact=True,
-                )
-                row.set_class(entry.raw_parts == self._state.selected_tree_parts, "-selected")
-                rows.append(row)
                 child_page = self._page_for(entry.raw_parts)
                 if entry.is_directory and expanded and child_page is not None:
                     append_page(entry.raw_parts, child_page, depth + 1)
