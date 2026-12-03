@@ -754,9 +754,10 @@ def _resume_persisted_parents(
 
     ``inject_resume_agent_markers`` reads it only for an off-path anchor, to
     find where that run's branch left the active path (TASK-34100.3.1 review
-    r2 F2), so the tree is read only when some anchor is off the path. Any
-    failure returns ``{}``: placement then treats the branch point as
-    unknown and hides the NULL run next to it, as before.
+    r2 F2), so the tree is read only when some anchor is off the path, and
+    then without copying its nodes (code review item 4). Any failure returns
+    ``{}``: placement then treats the branch point as unknown and hides the
+    NULL run next to it, as before.
     """
     on_path = {message.persisted_message_id for message in messages}
     if not any(anchor and anchor not in on_path for anchor, _block in anchored_blocks):
@@ -766,11 +767,7 @@ def _resume_persisted_parents(
         native_id = next(
             message.id for message in messages if message.role is not ConsoleMessageRole.TOOL
         )
-        return {
-            node.persisted_message_id: node.parent_message_id
-            for node in store.all_messages_for_session(store.session_id_for_message(native_id))
-            if node.persisted_message_id
-        }
+        return store.persisted_parents_for_session(store.session_id_for_message(native_id))
     except Exception as error:  # noqa: BLE001 -- resume must not die on this
         logger.debug("Resume marker placement has no conversation tree: {}", type(error).__name__)
         return {}

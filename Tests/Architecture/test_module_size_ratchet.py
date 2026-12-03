@@ -585,6 +585,10 @@ _BUDGETS: dict[str, int] = {
     # that predicate and its row rule; 22,350 + 31 = 22,381, exact.
     # 2026-12-08, TASK-33620.1.10 (PR #3739 rebased onto dev 4308b60ca6):
     # +27, a raw command anchors past unsaved System rows -> 22,408.
+    # owner decision 2026-10-04 (expand limits), 2026-12-03: TASK-34100.3.1
+    # code review item 4 +14: ``persisted_parents_for_session`` reads the
+    # tree's persisted parents without copying a node, for resume marker
+    # placement. 22,309 -> 22,323, exact measurement.
     "tldw_chatbook/Chat/console_chat_store.py": 22408,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,

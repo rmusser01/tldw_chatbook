@@ -603,12 +603,14 @@ _SWIPE_BACK_ROWS = (
     ids=["swiped-back-regenerate", "kept-regenerate"],
 )
 def test_resume_reads_the_branch_point_from_the_restored_tree(
-    tmp_path, active_leaf, runs, expected_owner
+    tmp_path, monkeypatch, active_leaf, runs, expected_owner
 ) -> None:
     """Through the real resume plumbing (ChaChaNotes tree, the store's
     restore, AgentRunsDB, the bridge and the Console's resume seam): the
     seam hands placement the whole tree's parents, so the regenerated run's
-    branch point is known."""
+    branch point is known. It reads them without copying a single node
+    (code review item 4: it snapshotted the whole tree whenever an anchor
+    was off the path, as here)."""
     from types import SimpleNamespace
 
     from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
@@ -683,15 +685,28 @@ def test_resume_reads_the_branch_point_from_the_restored_tree(
             if "trace capture could not be saved" in marker.content
         )
 
+        messages = store.messages_for_session(session.id)
+        copies: list[str] = []
+        snapshot = ConsoleChatStore._snapshot
+
+        def counted(message):
+            copies.append(message.persisted_message_id)
+            return snapshot(message)
+
+        monkeypatch.setattr(ConsoleChatStore, "_snapshot", staticmethod(counted))
         result = ConsoleAgentController._inject_resume_agent_markers(
             SimpleNamespace(
                 _ensure_console_agent_bridge=lambda: bridge,
                 _ensure_console_chat_store=lambda: store,
             ),
-            store.messages_for_session(session.id),
+            messages,
             conversation_id,
         )
 
+        assert copies == []
+        assert store.persisted_parents_for_session(session.id) == {
+            message_id: parent for message_id, parent, _role, _content in _SWIPE_BACK_ROWS
+        }
         contents = [message.content for message in result]
         if expected_owner is None:
             assert error_text not in contents
