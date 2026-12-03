@@ -28,6 +28,7 @@ import asyncio
 import contextlib
 import sqlite3
 from dataclasses import dataclass, field
+from unittest.mock import patch
 
 import pytest
 from textual import events
@@ -454,6 +455,25 @@ async def test_pressing_a_session_tab_leaves_the_keyboard_in_the_composer():
         }
 
 
+@contextlib.contextmanager
+def _postpone_composer_rebind(console):
+    """Keep the real draft owner while the other session projections can paint.
+
+    A sync pass sees no composer during a remount. Expose that same condition
+    only to draft reconciliation; the mounted input still receives the user's
+    Enter, button, spoken-send or Redirect action.
+    """
+    session = console._session
+    reconcile = session._sync_console_session_draft
+
+    def while_unavailable():
+        with patch.object(session, "_composer_accessor", return_value=None):
+            reconcile()
+
+    with patch.object(session, "_sync_console_session_draft", while_unavailable):
+        yield
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("send", ["enter", "send_button", "spoken", "redirect"])
 async def test_send_refuses_and_keeps_the_draft_when_the_composer_is_bound_elsewhere(
@@ -461,10 +481,8 @@ async def test_send_refuses_and_keeps_the_draft_when_the_composer_is_bound_elsew
 ):
     """AC#3: a composer still bound to another chat never sends there.
 
-    The reviewer's screen: a switch path that leaves the rebind to the sync
-    pass moves the store to A while a pass is in flight. That pass synced the
-    draft before the switch, then paints A's tab and transcript, so A is on
-    screen while the composer still holds B's draft.
+    A's tab and transcript repaint while B's mounted composer still owns its
+    draft. Keep that presentation boundary open until the action is handled.
 
     Enter and the Send button both go through ``request_visible_send``;
     ``spoken`` is the spoken "Console, send." (``handle_console_send_message``);
@@ -483,45 +501,39 @@ async def test_send_refuses_and_keeps_the_draft_when_the_composer_is_bound_elsew
         )
         dispatched = _record_dispatch(console)
         notices = _record_notices(console)
-        held_pass = _hold_sync_pass(console)
-        console.run_worker(
-            console._sync_native_console_chat_ui(),
-            exclusive=True,
-            group="console-sync",
-        )
-        await until(held_pass.entered.is_set)
-        store.switch_session(a.id)
-        held_pass.release.set()
-        await _sync_idle(console)
-        await pilot.pause()
-        assert {
-            "draft owner": console._console_visible_draft_session_id == b.id,
-            "highlighted tabs": _active_tabs(console),
-            "transcript": console._last_native_transcript_session_id == a.id,
-            "composer": composer.draft_text(),
-        } == {
-            "draft owner": True,
-            "highlighted tabs": [a.id],
-            "transcript": True,
-            "composer": B_LEFTOVER,
-        }
+        with _postpone_composer_rebind(console):
+            store.switch_session(a.id)
+            await console._sync_native_console_chat_ui()
+            await _sync_idle(console)
+            await pilot.pause()
+            assert {
+                "draft owner": console._console_visible_draft_session_id == b.id,
+                "highlighted tabs": _active_tabs(console),
+                "transcript": console._last_native_transcript_session_id == a.id,
+                "composer": composer.draft_text(),
+            } == {
+                "draft owner": True,
+                "highlighted tabs": [a.id],
+                "transcript": True,
+                "composer": B_LEFTOVER,
+            }
 
-        _record_redirects(console, dispatched)
-        button = console.query_one("#console-send-message", Button)
-        if send == "enter":
-            await pilot.press("enter")
-        elif send == "send_button":
-            button.press()
-        elif send == "spoken":
-            await console.handle_console_send_message(Button.Pressed(button))
-        else:
-            await run_controls.redirect_from_draft(console)
-        await until(lambda: bool(dispatched) or _refused(notices))
-        assert {
-            "dispatched": _named(dispatched, a, b),
-            "composer": composer.draft_text(),
-            "refused": _refused(notices),
-        } == {"dispatched": [], "composer": B_LEFTOVER, "refused": True}
+            _record_redirects(console, dispatched)
+            button = console.query_one("#console-send-message", Button)
+            if send == "enter":
+                await pilot.press("enter")
+            elif send == "send_button":
+                button.press()
+            elif send == "spoken":
+                await console.handle_console_send_message(Button.Pressed(button))
+            else:
+                await run_controls.redirect_from_draft(console)
+            await until(lambda: bool(dispatched) or _refused(notices))
+            assert {
+                "dispatched": _named(dispatched, a, b),
+                "composer": composer.draft_text(),
+                "refused": _refused(notices),
+            } == {"dispatched": [], "composer": B_LEFTOVER, "refused": True}
 
         # The next pass binds the composer to A; B keeps its own draft.
         await console._sync_native_console_chat_ui()
@@ -723,22 +735,22 @@ async def test_send_refuses_when_the_composer_chat_is_off_screen_after_two_switc
         )
         dispatched = _record_dispatch(console)
         notices = _record_notices(console)
-        held_pass = await _store_moves_to_a_while_a_pass_is_held(console, store, a)
-        held_pass.release.set()
-        await _sync_idle(console)
-        await pilot.pause()
-        assert _active_tabs(console) == [a.id]
-        assert console._console_visible_draft_session_id == b.id
-        d = _add_chat(store, b, "Chat D", "d-own:")
-        store.switch_session(d.id)
+        with _postpone_composer_rebind(console):
+            store.switch_session(a.id)
+            await console._sync_native_console_chat_ui()
+            await pilot.pause()
+            assert _active_tabs(console) == [a.id]
+            assert console._console_visible_draft_session_id == b.id
+            d = _add_chat(store, b, "Chat D", "d-own:")
+            store.switch_session(d.id)
 
-        await pilot.press("enter")
-        await until(lambda: bool(dispatched) or _refused(notices))
-        assert {
-            "dispatched": _named(dispatched, a, b),
-            "composer": composer.draft_text(),
-            "refused": _refused(notices),
-        } == {"dispatched": [], "composer": B_LEFTOVER, "refused": True}
+            await pilot.press("enter")
+            await until(lambda: bool(dispatched) or _refused(notices))
+            assert {
+                "dispatched": _named(dispatched, a, b),
+                "composer": composer.draft_text(),
+                "refused": _refused(notices),
+            } == {"dispatched": [], "composer": B_LEFTOVER, "refused": True}
 
 
 @pytest.mark.asyncio
