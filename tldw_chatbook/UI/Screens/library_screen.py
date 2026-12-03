@@ -21189,8 +21189,10 @@ class LibraryScreen(BaseAppScreen):
             if not isinstance(rail_state, dict):
                 rail_state = {}
                 library_config["rail_state"] = rail_state
-            rail_state["sections"] = serialized
-        self._save_library_rail_preferences(serialized)
+            if not isinstance(rail_state.get("sections"), dict):
+                rail_state["sections"] = {}
+            rail_state["sections"].update(serialized)
+        self._save_library_rail_preferences(f"{section_id}_open", open_state)
         rail = self._active_library_rail()
         if rail is None:
             return
@@ -21218,13 +21220,12 @@ class LibraryScreen(BaseAppScreen):
                 group="library_details_db_sizes",
             )
 
-    @work(thread=True)
-    def _save_library_rail_preferences(self, serialized: dict[str, bool]) -> None:
-        """Persist Library rail preferences without blocking the UI thread."""
-        try:
-            save_setting_to_cli_config("library.rail_state", "sections", serialized)
-        except Exception:
-            pass
+    def _save_library_rail_preferences(self, key: str, value: bool) -> None:
+        from ..pane_preferences import pane_preference_writer
+
+        pane_preference_writer(self.app).submit(
+            "library.rail_state.sections", key, value, save_setting_to_cli_config
+        )
 
     def _set_library_rail_collapsed(self, collapsed: bool) -> None:
         """Toggle wide Library navigation in place without rebuilding state."""
