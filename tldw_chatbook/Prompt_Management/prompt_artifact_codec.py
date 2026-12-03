@@ -20,6 +20,39 @@ from .prompt_artifact_models import (
 from .prompt_block_compiler import compile_block_artifact
 
 
+def block_wire_payload(definition: BlockArtifactDefinition) -> dict[str, Any]:
+    """Serialize one validated block definition without optional null fields."""
+    return {
+        "kind": definition.kind,
+        "schema_version": definition.schema_version,
+        "lanes": [
+            {
+                "id": lane.id,
+                "blocks": [
+                    {
+                        "id": block.id,
+                        "title": block.title,
+                        "syntax": block.syntax,
+                        "content": block.content,
+                        **(
+                            {"xml_tag": block.xml_tag}
+                            if block.xml_tag is not None
+                            else {}
+                        ),
+                        **(
+                            {"mapping_hint": block.mapping_hint}
+                            if block.mapping_hint is not None
+                            else {}
+                        ),
+                    }
+                    for block in lane.blocks
+                ],
+            }
+            for lane in definition.lanes
+        ],
+    }
+
+
 def _artifact_type(record: Mapping[str, Any]) -> ArtifactType:
     raw_artifact_type = str(record.get("artifact_type") or "prompt")
     if raw_artifact_type not in {"prompt", "recipe", "mixin"}:
