@@ -477,22 +477,26 @@ async def test_moving_a_folder_into_a_collapsed_folder_shows_the_destinations_no
         # One choice, one mutation: nothing else was asked for.
         assert len(outcomes) == 1, outcomes
 
-        def destination_lists_its_notes() -> bool:
+        def destination_lists_its_contents() -> bool:
+            # The child-folder and note slices may paint on different frames.
             painted = _painted_list(host, screen)
-            return "▾ Study" in painted and all(
-                title in painted for title in STUDY_NOTES
+            study = painted.find("▾ Study")
+            return (
+                study >= 0
+                and painted.find("Projects", study) > study
+                and all(painted.find(title) > study for title in STUDY_NOTES)
             )
 
         await _wait(
             pilot,
-            destination_lists_its_notes,
+            destination_lists_its_contents,
             lambda: (
-                "Study's own notes under ▾ Study after the move: "
+                "Projects and Study's own notes under ▾ Study after the move: "
                 f"{_painted_list(host, screen)}"
             ),
         )
-        painted = _painted_list(host, screen)
-        study = painted.index("▾ Study")
-        assert painted.index("Projects", study) > study, painted
-        for title in STUDY_NOTES:
-            assert painted.index(title) > study, painted
+        with sqlite3.connect(tmp_path / "notes.sqlite3") as connection:
+            assert connection.execute(
+                "SELECT parent_id FROM note_folders WHERE id = ? AND deleted = 0",
+                (tree.ids["/Projects"],),
+            ).fetchone() == (tree.ids["/Study"],)
