@@ -315,9 +315,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-34000.33 L-30a fix round 1 (same owner decision): a
     # click from the path field re-checks on blur, and its press imports when
     # that re-check finds the same folder whose count was on the button
-    # (`_apply_library_ingest_preflight_result`, I1); the chip states a
-    # capped scan's count as a floor (M2): 3285 -> 3296 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3296,
+    # (`_apply_library_ingest_preflight_result`, I1); fix round 2: the chip
+    # hedges a capped duplicate probe's count as "up to N" (N2) and states a
+    # capped scan's count exactly (N1): 3285 -> 3297 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3297,
     # Re-pinned to the measured value 2026-09-19 by the core-review ratchet
     # re-baseline (TASK-32809.1), which SUPERSEDES the prior Library-wave
     # stance of holding this row at 371. That stance was correct FOR A
