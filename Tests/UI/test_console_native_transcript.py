@@ -464,7 +464,10 @@ async def test_assistant_turn_reconcile_preserves_container_and_answer_identity(
             "#console-assistant-turn-a-turn", ConsoleAssistantTurnWidget
         )
         answer = turn.query_one("#console-message-a-turn")
-        activity_stack = turn.activity_stack
+        # 95ca4bf47b: a turn with no activity owns no activity stack; the
+        # first activity to arrive builds it (b5116d4690 pins the same in
+        # test_console_assistant_turn.py).
+        assert turn.activity_stack is None
         unrelated_row = transcript.query_one("#console-message-u-unrelated")
 
         assistant.content = "The workspace contains"
@@ -481,13 +484,33 @@ async def test_assistant_turn_reconcile_preserves_container_and_answer_identity(
         await transcript.refresh_messages()
         await pilot.pause()
 
+        activity_stack = turn.activity_stack
+        disclosures = list(turn.query(ConsoleActivityDisclosure))
+        assert transcript.query_one("#console-assistant-turn-a-turn") is turn
+        assert turn.query_one("#console-message-a-turn") is answer
+        assert activity_stack is not None
+        assert activity_stack.parent is turn
+        assert transcript.query_one("#console-message-u-unrelated") is unrelated_row
+        assert [row.activity_message_id for row in disclosures] == [
+            "thinking-turn",
+            "tool-turn",
+        ]
+
+        # Once built, the stack and its disclosures survive later reconciles.
+        assistant.content = "The workspace contains two files: a.txt and b.txt."
+        transcript.set_messages([user, assistant, thinking, tool, unrelated])
+        await transcript.refresh_messages()
+        await pilot.pause()
+
         assert transcript.query_one("#console-assistant-turn-a-turn") is turn
         assert turn.query_one("#console-message-a-turn") is answer
         assert turn.activity_stack is activity_stack
-        assert transcript.query_one("#console-message-u-unrelated") is unrelated_row
-        assert [
-            row.activity_message_id for row in turn.query(ConsoleActivityDisclosure)
-        ] == ["thinking-turn", "tool-turn"]
+        assert all(
+            current is before
+            for current, before in zip(
+                turn.query(ConsoleActivityDisclosure), disclosures, strict=True
+            )
+        )
 
 
 def test_assistant_turn_signature_ignores_unrelated_selection() -> None:
@@ -1913,7 +1936,9 @@ def test_console_transcript_failed_action_row_includes_retry_without_exceeding_b
         if line.startswith("Copy")
     )
 
-    assert action_row == "Copy Edit Fork Retry ---> More…"
+    # 62621cffc3 (TASK-31383): a failed reply is retried in place, so its
+    # row offers neither Speak nor Continue.
+    assert action_row == "Copy Edit Fork Retry More…"
     assert len(action_row) <= 48
 
 
@@ -2019,14 +2044,25 @@ async def test_console_transcript_more_menu_captures_message_and_closes_before_c
 
         menu = app.query_one("#console-message-more-menu")
         assert menu.message_id == "m2"
+        # The overflow grew after this test was written: the two span note
+        # actions (e4a3a59f8c, TASK-31759), "Capture as note" (task-32146)
+        # and the leading "Copy all" of an assistant row (681bc7becb).
         assert [button.label.plain for button in menu.query(Button)] == [
+            "Copy all",
             "Save as…",
             "Helpful",
             "Not helpful",
             "Delete",
+            "Capture as note",
+            "Summarize up to here as note",
+            "Save transcript up to here as note",
         ]
 
-        await pilot.press("down", "enter")
+        # Two rows down from the leading "Copy all" is "Helpful", the choice
+        # this test has always made.
+        await pilot.press("down", "down")
+        assert app.query_one("#console-message-more-feedback-up", Button).has_focus
+        await pilot.press("enter")
         await pilot.pause()
 
         assert not app.query("#console-message-more-menu")
@@ -2199,7 +2235,9 @@ async def test_console_more_choice_keeps_captured_target_after_selection_race(
         await _wait_for_selector(app, pilot, "#console-message-more-feedback-up")
         captured = []
 
-        def dispatch(message_id, action_id, *, opener_button_id):
+        # 95ca4bf47b: the choice also carries the session the menu was opened
+        # in, which the "Copy all" route checks before it posts.
+        def dispatch(message_id, action_id, *, opener_button_id, source_session_id):
             captured.append(
                 (
                     message_id,
@@ -2207,6 +2245,7 @@ async def test_console_more_choice_keeps_captured_target_after_selection_race(
                     opener_button_id,
                     bool(app.query("#console-message-more-menu")),
                     transcript.selected_message_id,
+                    source_session_id is transcript._session_identity,
                 )
             )
 
@@ -2214,10 +2253,17 @@ async def test_console_more_choice_keeps_captured_target_after_selection_race(
         choice = app.query_one("#console-message-more-feedback-up", Button)
         choice.press()
         transcript.selected_message_id = "m1"
-        await pilot.pause()
+        # The press reaches dispatch three scheduled turns later (the menu's
+        # own handler, the transcript's detach, then the dispatch). One
+        # pilot.pause() spanned them in 16 of 17 runs (TASK-43647), so wait
+        # for the dispatch itself. A choice that is dropped still fails here.
+        for _ in range(100):
+            await pilot.pause(0.02)
+            if captured:
+                break
 
         assert captured == [
-            ("m2", "feedback-up", "console-message-action-more-m2", False, "m1")
+            ("m2", "feedback-up", "console-message-action-more-m2", False, "m1", True)
         ]
 
 
@@ -2284,21 +2330,26 @@ async def test_console_more_tab_traversal_stays_inside_menu_at_80_columns():
         await pilot.click("#console-message-action-more-m2")
         await _wait_for_selector(app, pilot, "#console-message-more-menu")
 
-        save = app.query_one("#console-message-more-save-as", Button)
-        helpful = app.query_one("#console-message-more-feedback-up", Button)
-        delete = app.query_one("#console-message-more-delete", Button)
-        assert save.has_focus
+        # The first row is "Copy all" since 681bc7becb and the last is the
+        # transcript note action since e4a3a59f8c (TASK-31759). The wrap in
+        # both directions is what this test is about.
+        buttons = list(app.query("#console-message-more-menu Button"))
+        first, second, last = buttons[0], buttons[1], buttons[-1]
+        assert first.id == "console-message-more-copy-all"
+        assert second.id == "console-message-more-save-as"
+        assert last.id == "console-message-more-save-transcript-note"
+        assert first.has_focus
 
         await pilot.press("tab")
-        assert helpful.has_focus
+        assert second.has_focus
         assert app.query("#console-message-more-menu")
 
         await pilot.press("shift+tab")
-        assert save.has_focus
+        assert first.has_focus
         await pilot.press("shift+tab")
-        assert delete.has_focus
+        assert last.has_focus
         await pilot.press("tab")
-        assert save.has_focus
+        assert first.has_focus
         assert app.query("#console-message-more-menu")
 
 
@@ -2373,7 +2424,8 @@ async def test_console_more_focus_falls_back_to_composer_after_row_removal():
                 status="failed",
                 id="row-failed",
             ),
-            ("copy", "edit", "fork", "retry", "continue", "more"),
+            # 62621cffc3 (TASK-31383): no Continue on a failed reply.
+            ("copy", "edit", "fork", "retry", "more"),
         ),
         (
             ConsoleChatMessage(
@@ -2608,16 +2660,29 @@ async def test_console_transcript_click_selected_message_clears_selection():
 
 @pytest.mark.asyncio
 async def test_console_transcript_click_background_clears_selection():
-    app = TranscriptHarness()
+    # The app stylesheet is what sizes a row to its content. Without it a row
+    # is a 1fr container (065970aa49 made rows containers), the two rows fill
+    # the viewport, and the old (5, 20) click landed on the Copy button of
+    # the selected row, which keeps the selection by design.
+    app = TranscriptHarness(css_path=str(_BUNDLE))
 
     async with app.run_test(size=(100, 32)) as pilot:
+        transcript = app.query_one("#console-native-transcript", ConsoleTranscript)
         await pilot.click("#console-message-m2")
+        assert transcript.selected_message_id == "m2"
         assert "More…" in _visible_text(app)
 
-        # Click empty space below the rendered messages.
-        await pilot.click("#console-native-transcript", offset=(5, 20))
+        # The rows sit at the bottom of the viewport; the space above them is
+        # the background of the transcript itself.
+        background = (5, 5)
+        under_pointer, _ = app.screen.get_widget_at(
+            transcript.region.x + background[0], transcript.region.y + background[1]
+        )
+        assert under_pointer is transcript
+        await pilot.click("#console-native-transcript", offset=background)
         await pilot.pause()
 
+        assert transcript.selected_message_id is None
         assert "More…" not in _visible_text(app)
 
 
@@ -3118,18 +3183,23 @@ async def test_mounted_console_sync_replaces_effective_memory_banner_without_sta
             )
             is not None
         )
+        # 267413eb56 (TASK-35444): the transcript sync passes
+        # include_global=False. A double without that keyword raised a
+        # TypeError, which the broad except in the sync turned into
+        # "no banner".
+        inputs_calls = []
+
+        def context_control_inputs(_controller, _session_id, *, include_global=True):
+            inputs_calls.append(include_global)
+            return (empty_overrides, None, current_effective[0])
+
         monkeypatch.setattr(
-            type(controller),
-            "context_control_inputs",
-            lambda _controller, _session_id: (
-                empty_overrides,
-                None,
-                current_effective[0],
-            ),
+            type(controller), "context_control_inputs", context_control_inputs
         )
 
         await sync_console()
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        assert False in inputs_calls
         assert transcript.memory_banner_presentation is not None
         await _wait_for_selector(
             console,
@@ -3267,25 +3337,60 @@ async def test_console_tab_reaches_major_console_screen_regions():
         await pilot.pause(0.2)
 
         seen_focus_ids = set()
+        landings = []
 
-        def _record() -> None:
+        def _focused_id() -> str | None:
             focused = getattr(console.app, "focused", None)
-            if focused is not None and getattr(focused, "id", None):
-                seen_focus_ids.add(focused.id)
+            return getattr(focused, "id", None) if focused is not None else None
 
-        # F6 cycles the four panes; a few Tabs inside each pane stay local.
-        for _ in range(8):
-            _record()
+        # F6 enters each of the four panes in turn. Inside a pane, Tab walks
+        # that pane's whole region and comes back to where F6 landed, without
+        # leaving the region.
+        #
+        # The walk used to be six Tabs per pane, which stopped reaching the
+        # Inspector's collapse button when 8863151afe (TASK-32321) moved
+        # F6's landing off that button onto the first content control: the
+        # collapse button is now the region's last-but-one Tab stop. A whole
+        # lap does not depend on how many stops a region has.
+        #
+        # Not covered here: F6 pressed from the session tab strip, which is in
+        # the transcript's Tab region but in no pane, restarts the cycle at
+        # the context rail. The old six Tabs happened to end there. See
+        # TASK-43647's notes.
+        for _ in range(4):
             await pilot.press("f6")
             await pilot.pause(0.05)
-            for _ in range(6):
-                _record()
+            landing = _focused_id()
+            assert landing is not None
+            landings.append(landing)
+            seen_focus_ids.add(landing)
+            region = console._console_tab_region_selector(console.app.focused)
+            assert region is not None
+            for _ in range(40):
                 await pilot.press("tab")
                 await pilot.pause(0.05)
+                focused_id = _focused_id()
+                assert (
+                    console._console_tab_region_selector(console.app.focused) == region
+                ), f"Tab left the region of {landing} for {focused_id}"
+                if focused_id == landing:
+                    break
+                if focused_id:
+                    seen_focus_ids.add(focused_id)
+            else:
+                raise AssertionError(f"Tab never came back to {landing}")
 
+    # 8863151afe (TASK-32321): each rail's first target is a content control.
+    assert landings == [
+        "console-terminal-open",
+        "console-native-transcript",
+        "console-send-authority-summary",
+        "console-native-composer",
+    ]
     assert "console-native-transcript" in seen_focus_ids
     assert "console-native-composer" in seen_focus_ids
     assert "console-inspector-rail-collapse" in seen_focus_ids
+    assert "console-context-rail-collapse" in seen_focus_ids
 
 
 def test_console_streaming_assistant_row_shows_generating_placeholder_until_first_token():
@@ -4437,6 +4542,22 @@ async def test_mounted_console_refreshes_tool_status_after_assistant_preamble():
         assert disclosure.approval_button.display
         activity.observe(
             AgentStep(index=2, kind="tool_execution_started", call_id="read"), 1
+        )
+        await screen._sync_native_console_transcript()
+        await pilot.pause()
+        # a2fcbe61bc: a dispatched tool is "Starting" until its backend
+        # produces output; only then is it "Running".
+        assert "Starting" in disclosure.header.status_widget.content.plain
+        assert not disclosure.approval_button.display
+        activity.observe(
+            AgentStep(
+                index=2,
+                kind="tool_output",
+                call_id="read",
+                source_step_index=1,
+                result="first line",
+            ),
+            1,
         )
         await screen._sync_native_console_transcript()
         await pilot.pause()
