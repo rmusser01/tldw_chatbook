@@ -1486,3 +1486,29 @@ def test_default_repair_advances_only_real_archive_transition(
         assert registry.ensure_default_workspace().archive_revision == 1
     finally:
         registry.db.close()
+
+
+@pytest.mark.bootstrap_profile
+def test_activation_losing_to_archive_preserves_valid_selection(
+    build_test_registry, tmp_path, monkeypatch
+):
+    writer = build_test_registry(tmp_path)
+    activator = build_test_registry(tmp_path)
+    writer.ensure_default_workspace()
+    writer.create_workspace(workspace_id="current", name="Current")
+    writer.create_workspace(workspace_id="target", name="Target")
+    writer.set_active_workspace("current")
+    transaction = activator.db.transaction
+
+    @contextmanager
+    def archive_before_activation_transaction(*, immediate=False):
+        writer.archive_workspace("target")
+        with transaction(immediate=immediate) as conn:
+            yield conn
+
+    monkeypatch.setattr(activator.db, "transaction", archive_before_activation_transaction)
+    with pytest.raises(WorkspaceNotFound):
+        activator.set_active_workspace("target")
+    assert writer.get_active_workspace().workspace_id == "current"
+    target = writer.get_workspace("target")
+    assert target.archived and not target.active
