@@ -144,3 +144,32 @@ def test_acp_runtime_process_manager_reports_launch_failure():
     assert result.status == ACPRuntimeProcessStatus.FAILED
     assert "exited before it became ready" in result.recovery
     assert result.session_state.has_console_session_payload is False
+
+
+def test_stop_timeout_keeps_custody_until_exit_and_allows_one_replacement(monkeypatch):
+    from unittest.mock import Mock
+
+    child = Mock(pid=1234)
+    child.poll.return_value = None
+    child.wait.side_effect = subprocess.TimeoutExpired("child", 2)
+    replacement = Mock(pid=5678)
+    replacement.poll.return_value = None
+    spawn = Mock(side_effect=[child, replacement])
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    manager = ACPRuntimeProcessManager(config=ACPRuntimeProcessConfig(
+        command=sys.executable, startup_timeout_seconds=0.05,
+    ))
+    first = manager.start_session(title="original")
+    assert first.status == ACPRuntimeProcessStatus.RUNNING
+    assert manager.stop().status == ACPRuntimeProcessStatus.FAILED
+    pending = manager.snapshot()
+    assert pending["stop_available"] and not pending["launch_available"]
+    assert pending["session_id"] == first.session_state.session_id
+    assert manager.start_session().status == ACPRuntimeProcessStatus.FAILED
+    assert spawn.call_count == 1
+    assert child.kill.call_count == 2
+    child.poll.return_value = -9
+    assert manager.snapshot()["launch_available"]
+    assert not manager.snapshot()["stop_available"]
+    assert manager.start_session().status == ACPRuntimeProcessStatus.RUNNING
+    assert spawn.call_count == 2
