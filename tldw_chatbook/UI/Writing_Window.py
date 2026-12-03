@@ -222,6 +222,7 @@ class WritingWindow(Container):
             expected_version=self._entity_version(self.detail_panel.entity),
         )
         self.detail_panel.load_entity(self.selected_node, restored)
+        self._apply_version_action_state(kind, source)
         entity_id = str(self.selected_node.get("id") or "")
         self.detail_panel.set_versions(
             await self.controller.list_versions(source, kind, entity_id)
