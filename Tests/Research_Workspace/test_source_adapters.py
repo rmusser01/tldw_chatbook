@@ -1126,3 +1126,51 @@ async def test_server_selection_rejects_nonassociation_ids_before_dispatch() -> 
         await adapter.set_selected_scope(server_ref(provider), (31,))
 
     assert service.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("remove_first", [True, False])
+async def test_remove_and_select_commit_only_attached_source_ids(
+    tmp_path, monkeypatch, remove_first
+):
+    from contextlib import contextmanager
+
+    registry = local_registry(tmp_path)
+    ref = QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "workspace-1")
+    for media_id in ("1", "2"):
+        registry.link_membership(ref.workspace_id, item_type="media", item_id=media_id)
+    adapter = LocalResearchWorkspaceAdapter(registry)
+    await adapter.set_selected_scope(ref, ("1",))
+    other = LocalWorkspaceRegistryService(
+        WorkspaceDB(registry.db.db_path, client_id="other")
+    )
+
+    def remove():
+        try:
+            assert other.unlink_membership(
+                ref.workspace_id, item_type="media", item_id="2"
+            )
+        finally:
+            other.db.close()
+
+    if remove_first:
+        transaction = registry.db.transaction
+
+        @contextmanager
+        def remove_before_selection_write(*args, **kwargs):
+            remove()
+            with transaction(*args, **kwargs) as conn:
+                yield conn
+
+        monkeypatch.setattr(registry.db, "transaction", remove_before_selection_write)
+        with pytest.raises(ValueError, match="attached"):
+            await adapter.set_selected_scope(ref, ("1", "2"))
+    else:
+        result = await adapter.set_selected_scope(ref, ("1", "2"))
+        assert result.desired_source_ids == ("1", "2")
+        remove()
+    scope = registry.get_workspace_scope(ref.workspace_id)
+    assert tuple(item.source_id for item in scope.items) == ("1",)
+    remaining = registry.list_workspace_memberships(ref.workspace_id)
+    assert [item.item_id for item in remaining] == ["1"]
