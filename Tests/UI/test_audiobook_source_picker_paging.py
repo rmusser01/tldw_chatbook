@@ -221,6 +221,24 @@ async def test_bulk_selection_visits_each_note_once(count, monkeypatch):
             assert len(visits) <= 2 * count
 
 
+async def test_source_page_error_renders_literally_in_the_picker():
+    message = "Could not open [bold]draft[/bold]"
+
+    async def load_page(query, offset):
+        raise ValueError(message)
+
+    app = App()
+    async with app.run_test(notifications=True) as pilot:
+        dialog = NoteSelectionDialog([], load_page=load_page, has_more=True)
+        await app.push_screen(dialog)
+        await pilot.pause()
+        dialog.query_one("#source-next", Button).press()
+        await _until(lambda: bool(app.screen.query("Toast")))
+        assert app.screen.query_one("Toast").render().plain == (
+            f"Could not load sources: {message}"
+        )
+
+
 async def test_pointer_selection_returns_uuid_and_cancel_discards_it():
     identity = str(UUID(int=87))
     app = App()
