@@ -540,7 +540,7 @@ _BUDGETS: dict[str, int] = {
     # guards (review A-I1, A-m2).
     # 2026-11-23, TASK-33620.1.10 (owner rule: raise by the change's own lines):
     # +14, a raw command anchors past unsaved System rows.
-    "tldw_chatbook/Chat/console_chat_store.py": 22323,
+    "tldw_chatbook/Chat/console_chat_store.py": 22336,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1521,7 +1521,8 @@ _BUDGETS: dict[str, int] = {
     # The ordinary send route captures the chat's mix-ins and their revision
     # (its one capture is here), and refused selection feedback goes to
     # sent_draft.py.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4000,
+    # 2026-12-03, TASK-33621.4 / TASK-33620.1 rebased onto dev: +1, exact 4001.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4001,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.

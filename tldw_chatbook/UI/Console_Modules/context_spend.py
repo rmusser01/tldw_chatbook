@@ -893,11 +893,16 @@ class ConsoleContextSpendController:
             except Exception:  # noqa: BLE001 - fail open: nothing stored
                 result = {}
             if kind == "load":
+                from ...console_tool_costs import LIMIT
+
                 loaded = dict(result or {})
-                loaded.update(self._console_tool_costs_pending)
-                self._console_tool_costs_dirty |= bool(
-                    self._console_tool_costs_pending
-                )
+                for pending_key, pending_cost in self._console_tool_costs_pending.items():
+                    if pending_cost > loaded.get(pending_key, -1):
+                        loaded.pop(pending_key, None)
+                        loaded[pending_key] = pending_cost
+                        self._console_tool_costs_dirty = True
+                while len(loaded) > LIMIT:
+                    loaded.pop(next(iter(loaded)))
                 self._console_tool_costs_pending.clear()
                 self._console_tool_costs_disk = loaded
                 with contextlib.suppress(Exception):
