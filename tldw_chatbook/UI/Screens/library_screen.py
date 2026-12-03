@@ -12349,11 +12349,6 @@ class LibraryScreen(BaseAppScreen):
                 self._finish_library_canvas_projection()
         return False
 
-    def _schedule_library_entry_canvas_repair(self) -> None:
-        """Project already-settled state under fresh generation authority."""
-        if getattr(self, "_is_mounted", False):
-            self.call_later(self._repair_library_entry_canvas_owner)
-
     def _finish_library_canvas_projection(self) -> None:
         """Close one projection window and replay any suppressed state sync."""
 
@@ -12365,7 +12360,9 @@ class LibraryScreen(BaseAppScreen):
             and self._library_canvas_resync_pending
         ):
             self._library_canvas_resync_pending = False
-            self._schedule_library_entry_canvas_repair()
+            # Project already-settled state under fresh generation authority.
+            if getattr(self, "_is_mounted", False):
+                self.call_later(self._repair_library_entry_canvas_owner)
 
     async def _replace_library_canvas_child(
         self,

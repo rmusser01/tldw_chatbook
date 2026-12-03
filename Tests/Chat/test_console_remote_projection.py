@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.Chat.console_controller_factory import bind_app
 from Tests.Chat.test_console_runtime_lifetime import _pending_call, _ThreadApp
 from tldw_chatbook.Agents.run_context import use_run_id
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
@@ -26,7 +27,7 @@ def remote_case():
     store = ConsoleChatStore()
     session = store.create_session(ephemeral=True)
     controller = ConsoleChatController(store=store, provider_gateway=SimpleNamespace())
-    controller.app = _ThreadApp()
+    bind_app(controller, _ThreadApp())
     runtime = ConsoleRuntime(_ThreadApp())
     runtime.set_chat_store(store)
     runtime.set_chat_controller(controller)

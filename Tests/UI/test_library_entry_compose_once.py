@@ -1826,6 +1826,7 @@ async def test_replace_canvas_child_repairs_current_route_after_remove_race(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # _build_test_app reads the bound config.
 async def test_entry_reconcile_repairs_current_route_after_remove_race(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

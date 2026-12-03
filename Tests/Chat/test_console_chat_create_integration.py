@@ -1114,7 +1114,7 @@ def test_chat_create_completion_uses_the_current_view_sink(
         kwargs
     )
 
-    original_marshal = controller.app.call_from_thread
+    original_marshal = bound_app(controller).call_from_thread
 
     def handoff_after_view_change(callback, *args, **kwargs):
         """Execute the actual queued callback after changing its UI sink.
@@ -1156,7 +1156,7 @@ def test_admitted_chat_create_completion_error_keeps_the_placed_chat(
     source = controller.store.create_session(title="Source")
     prepared = _approve_close_new_chat(controller, source, "Placed chat")
     original_restore = controller.store.restore_persisted_session_owned
-    original_marshal = controller.app.call_from_thread
+    original_marshal = bound_app(controller).call_from_thread
     placed = []
 
     async def place_then_fail(**kwargs):

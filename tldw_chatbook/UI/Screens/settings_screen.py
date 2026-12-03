@@ -2237,14 +2237,12 @@ _WORKSPACE_RECORD_UNSET = object()
 # imported at the top of this module with compatibility aliases.
 
 
-# Task 4 (541 v2 UX AC1): the Library/RAG editor field keys whose disabled
-# state is driven PURELY by a read-only lock (builtin/active read_only, or a
-# profile-picker PREVIEW) -- reranker_model/reranker_top_k are deliberately
-# excluded here (their disabled state ALSO depends on whether reranking is
-# enabled; see `_apply_library_rag_rerank_field_state`). Shared by
-# `_sync_library_rag_profile_widgets` and `_sync_library_rag_widgets`'s
-# `field_disabled` override so the two never drift out of sync with each
-# other.
+# Task 4 (541 v2 UX AC1): the Library/RAG editor field keys whose disabled state is driven
+# PURELY by a read-only lock (builtin/active read_only, or a profile-picker PREVIEW) --
+# reranker_model/reranker_top_k are deliberately excluded here (their disabled state ALSO
+# depends on whether reranking is enabled; see `_apply_library_rag_rerank_field_state`). Shared
+# by `_sync_library_rag_profile_widgets` and `_sync_library_rag_widgets`'s `field_disabled`
+# override so the two never drift out of sync with each other.
 _LIBRARY_RAG_READ_LOCK_FIELD_KEYS: tuple[str, ...] = (
     "default_search_mode",
     "default_top_k",
@@ -3205,12 +3203,10 @@ def _settings_ssh_advisory_probe(
     try:
         executor.ping()
     except Exception as exc:  # noqa: BLE001 - advisory only
-        # The transport-class failures and the pin refusal were ALREADY
-        # recorded by the ping itself (see ``_ssh_ping``) — recording
-        # again here would overwrite their specific reason. Only the
-        # residual contract failures (protocol/bundle mismatch) reach the
-        # cache still READY; those degrade to a plain unreachable rather
-        # than leave a false "ready".
+        # The transport-class failures and the pin refusal were ALREADY recorded by the ping
+        # itself (see ``_ssh_ping``) — recording again here would overwrite their specific
+        # reason. Only the residual contract failures (protocol/bundle mismatch) reach the cache
+        # still READY; those degrade to a plain unreachable rather than leave a false "ready".
         try:
             still_ready = str(cache.status(binding_id).state) == str(BindingState.READY)
         except Exception:  # noqa: BLE001 - unreadable cache, nothing to add
@@ -3675,13 +3671,11 @@ class SettingsScreen(BaseAppScreen):
         ("s", "settings_save_category", "Save Settings category"),
         ("r", "settings_revert_category", "Revert Settings category"),
         ("t", "settings_test_category", "Test Settings category"),
-        # Task 6 (541 AC6): RAG profile-workflow accelerators. Real Textual
-        # bindings (so they're inert, by design, while an Input/TextArea has
-        # focus -- those widgets consume printable keys before they bubble
-        # here), but each action ALSO self-guards to the LIBRARY_RAG
-        # category (see action_settings_rag_*) since this BINDINGS list is
-        # shared by every Settings category, unlike s/r/t which dispatch
-        # per-category internally.
+        # Task 6 (541 AC6): RAG profile-workflow accelerators. Real Textual bindings (so they're
+        # inert, by design, while an Input/TextArea has focus -- those widgets consume printable
+        # keys before they bubble here), but each action ALSO self-guards to the LIBRARY_RAG
+        # category (see action_settings_rag_*) since this BINDINGS list is shared by every
+        # Settings category, unlike s/r/t which dispatch per-category internally.
         ("a", "settings_rag_set_active", "Set active RAG profile"),
         ("c", "settings_rag_clone", "Clone RAG profile"),
         ("b", "settings_rag_backfill", "Backfill RAG index"),
@@ -4564,15 +4558,13 @@ class SettingsScreen(BaseAppScreen):
     def _footer_shortcut_entries(self) -> tuple[tuple[str, str], ...]:
         """Category- and focus-aware footer hints (task-1564/1560).
 
-        Drops the ``s``/``r`` hints for categories outside the guided draft
-        model (read-only pages, autosave Splash, immediate-apply Workspaces,
-        the editor-owned Theme -- everywhere action_settings_save_category
-        answers with an informational toast). Network is the one non-draft
-        exception: its ``s`` reaches a self-contained save branch, so it
-        stays advertised while its no-draft ``r`` does not. Drops the ``t``
-        hint for categories whose test action is the "No test action is
-        available" toast, appends the RAG accelerators only where they act,
-        and prefixes keys with "Esc, " while a text-entry widget owns focus
+        Drops the ``s``/``r`` hints for categories outside the guided draft model (read-only
+        pages, autosave Splash, immediate-apply Workspaces, the editor-owned Theme -- everywhere
+        action_settings_save_category answers with an informational toast). Network is the one
+        non-draft exception: its ``s`` reaches a self-contained save branch, so it stays
+        advertised while its no-draft ``r`` does not. Drops the ``t`` hint for categories whose
+        test action is the "No test action is available" toast, appends the RAG accelerators
+        only where they act, and prefixes keys with "Esc, " while a text-entry widget owns focus
         (printable keys feed the field until Esc).
         """
         active = self._active_category_id()
@@ -4715,12 +4707,10 @@ class SettingsScreen(BaseAppScreen):
 
         This is also where the category-switch follow-ups run. They cannot use
         ``screen.call_after_refresh``: a REGION's recompose is serviced by that
-        region's own message pump, while the screen's callback list is
-        serviced by the screen's, and nothing orders the two -- a follow-up
-        queued on the screen fires against the OLD children or after they are
-        gone. Hanging them off the end of this coroutine, which awaits the
-        rebuilds, restores the ordering the whole-screen recompose gave for
-        free.
+        region's own message pump, while the screen's callback list is serviced by the screen's,
+        and nothing orders the two -- a follow-up queued on the screen fires against the OLD
+        children or after they are gone. Hanging them off the end of this coroutine, which
+        awaits the rebuilds, restores the ordering the whole-screen recompose gave for free.
 
         Focus: a SAME-category rebuild (Workspaces row click, show-archived
         toggle, `_refresh_settings_workspaces_pane`) destroys the control the
@@ -5018,12 +5008,10 @@ class SettingsScreen(BaseAppScreen):
 
         Reuses copy the screen already maintains -- the persistence badge
         (save contract), the State-banner scope line, and the ownership
-        matrix -- so the help body cannot drift from the surfaces it
-        summarizes and never falls back to an empty scroll. Review
-        finding 11's copy rules: Overview's boundary keeps its owner
-        labels, the read-only domain pages say their one sentence once,
-        and a value another note already carries is not repeated under a
-        second prefix.
+        matrix -- so the help body cannot drift from the surfaces it summarizes and never falls
+        back to an empty scroll. Review finding 11's copy rules: Overview's boundary keeps its
+        owner labels, the read-only domain pages say their one sentence once, and a value
+        another note already carries is not repeated under a second prefix.
 
         Args:
             category: The Settings category to describe.
@@ -5244,13 +5232,11 @@ class SettingsScreen(BaseAppScreen):
         Returns:
             True when the observation changed and the category should repaint.
         """
-        # Cheap gate BEFORE the expensive resolution: readiness can only
-        # change when the provider/panel choice changes, the background
-        # credential snapshot goes stale or completes (cached status /
-        # revision), or a draft edit lands. Saves re-render the panel
-        # directly; this poll only covers background subscription
-        # transitions (chat_screen and the console settings modal gate on
-        # the same revision).
+        # Cheap gate BEFORE the expensive resolution: readiness can only change when the
+        # provider/panel choice changes, the background credential snapshot goes stale or
+        # completes (cached status / revision), or a draft edit lands. Saves re-render the panel
+        # directly; this poll only covers background subscription transitions (chat_screen and
+        # the console settings modal gate on the same revision).
         from ...LLM_Calls.anthropic_subscription import (
             AUTH_SOURCE_SUBSCRIPTION,
             subscription_credential_status,
@@ -9266,13 +9252,11 @@ class SettingsScreen(BaseAppScreen):
         self, backend_id: str, badge: str, session: int
     ) -> None:
         if session != self._image_gen_probe_session:
-            # Stale: the category was left (and possibly re-entered, minting
-            # a brand-new panel) since this probe was dispatched. Dropping
-            # it here -- rather than clearing `_image_gen_probe_in_flight`
-            # or touching any widget -- is what keeps a leftover result from
-            # a PREVIOUS visit from ever re-enabling buttons for (or
-            # overwriting a badge on) an unrelated, currently active probe
-            # or freshly (re)opened panel.
+            # Stale: the category was left (and possibly re-entered, minting a brand-new panel)
+            # since this probe was dispatched. Dropping it here -- rather than clearing
+            # `_image_gen_probe_in_flight` or touching any widget -- is what keeps a leftover
+            # result from a PREVIOUS visit from ever re-enabling buttons for (or overwriting a
+            # badge on) an unrelated, currently active probe or freshly (re)opened panel.
             return
         self._image_gen_probe_in_flight = False
         self._image_gen_set_test_buttons_disabled(False)
@@ -10223,8 +10207,7 @@ class SettingsScreen(BaseAppScreen):
                 for button in self.query(f"#{button_id}"):
                     button.disabled = not has_unsaved_changes or self._hooks_saving
         if category is SettingsCategoryId.VIDEO_GENERATION:
-            # task-3401.12: same sibling idiom for Video Gen's in-panel
-            # Save/Revert.
+            # task-3401.12: same sibling idiom for Video Gen's in-panel Save/Revert.
             for button_id in ("settings-videogen-save", "settings-videogen-revert"):
                 try:
                     self.query_one(
@@ -20171,15 +20154,13 @@ class SettingsScreen(BaseAppScreen):
                 classes="settings-status-row",
             )
 
-    # Task 1 (RAG settings v2 UX, AC #4): the citations/reranking toggles
-    # used to be Buttons whose label just said "Enabled"/"Disabled" -- an
-    # honest control here is a real Checkbox (label describes WHAT it does,
-    # `.value` IS the state). The rerank model/results Inputs are dimmed
-    # (never hidden) whenever reranking itself is off, distinct from the
-    # builtin read-only lock: `_library_rag_rerank_field_state` computes
-    # BOTH the shared `disabled` bool and the label suffix, so compose (which
-    # can't query not-yet-mounted widgets) and the post-mount sync/handler
-    # paths below can never drift from each other.
+    # Task 1 (RAG settings v2 UX, AC #4): the citations/reranking toggles used to be Buttons
+    # whose label just said "Enabled"/"Disabled" -- an honest control here is a real Checkbox
+    # (label describes WHAT it does, `.value` IS the state). The rerank model/results Inputs are
+    # dimmed (never hidden) whenever reranking itself is off, distinct from the builtin
+    # read-only lock: `_library_rag_rerank_field_state` computes BOTH the shared `disabled` bool
+    # and the label suffix, so compose (which can't query not-yet-mounted widgets) and the
+    # post-mount sync/handler paths below can never drift from each other.
     @staticmethod
     def _library_rag_rerank_field_state(
         *, rerank_enabled: bool, field_disabled: bool
@@ -20549,13 +20530,11 @@ class SettingsScreen(BaseAppScreen):
         )
         panel.display = True
         if not was_first_run:
-            # The starter panel, not the disabled wall, is the first
-            # impression while first-run -- collapse the Search group too
-            # (the only one that composes expanded by default; Embedding/
-            # Chunking/Vector store/Reranking already compose collapsed).
-            # Symmetric with the exit branch above: only on the ENTERING
-            # transition, never re-forced on every already-first-run
-            # re-evaluation.
+            # The starter panel, not the disabled wall, is the first impression while first-run
+            # -- collapse the Search group too (the only one that composes expanded by default;
+            # Embedding/ Chunking/Vector store/Reranking already compose collapsed). Symmetric
+            # with the exit branch above: only on the ENTERING transition, never re-forced on
+            # every already-first-run re-evaluation.
             try:
                 self.query_one(
                     "#settings-library-rag-search-group", Collapsible
@@ -20649,25 +20628,21 @@ class SettingsScreen(BaseAppScreen):
                     severity="error",
                 )
                 return
-            # M5 (SP3 final review): pre-resolve the shared RAG service
-            # OUTSIDE the transient asyncio.run loop below -- mirrors
-            # SearchRAGWindow._run_index_backfill's PR #700-hardened pattern.
-            # backfill_semantic_index's own default (`rag_service or
-            # get_shared_rag_service()`) would otherwise construct it for the
-            # FIRST time from inside that loop, and the loop closes the
-            # instant this run finishes.
+            # M5 (SP3 final review): pre-resolve the shared RAG service OUTSIDE the transient
+            # asyncio.run loop below -- mirrors SearchRAGWindow._run_index_backfill's PR
+            # #700-hardened pattern. backfill_semantic_index's own default (`rag_service or
+            # get_shared_rag_service()`) would otherwise construct it for the FIRST time from
+            # inside that loop, and the loop closes the instant this run finishes.
             rag_service = get_shared_rag_service()
             if rag_service is None:
-                # task-641 review: get_shared_rag_service() can return None
-                # not only on a genuine construction failure but also when a
-                # concurrent reset/set-active discarded an in-flight build
-                # (the two-lock construction in ingestion_indexing.py). Never
-                # fall through to backfill_semantic_index's own default arg
-                # here -- that would retry construction for the FIRST time
-                # INSIDE the transient asyncio.run loop below, exactly the
-                # PR #700 hazard the pre-resolution above exists to prevent.
-                # Mirrors SearchRAGWindow._run_index_backfill's explicit None
-                # guard.
+                # task-641 review: get_shared_rag_service() can return None not only on a
+                # genuine construction failure but also when a concurrent reset/set-active
+                # discarded an in-flight build (the two-lock construction in
+                # ingestion_indexing.py). Never fall through to backfill_semantic_index's own
+                # default arg here -- that would retry construction for the FIRST time INSIDE
+                # the transient asyncio.run loop below, exactly the PR #700 hazard the
+                # pre-resolution above exists to prevent. Mirrors
+                # SearchRAGWindow._run_index_backfill's explicit None guard.
                 self.app.call_from_thread(
                     self.app.notify,
                     "RAG backfill could not start: the shared RAG service "
@@ -20749,13 +20724,11 @@ class SettingsScreen(BaseAppScreen):
         options = self._library_rag_profile_select_options(grouped)
         valid_ids = {value for _, value in options}
         active_id = grouped["active_id"]
-        # PR #863 review: fall back to `Select.NULL`, NOT `Select.BLANK` --
-        # the latter doesn't exist on this Textual version's `Select`
-        # (resolves to `Widget.BLANK` == False) and composing
-        # `Select(value=False)` raises `InvalidSelectValueError`, breaking
-        # the whole Settings screen the one time this fallback is hit (a
-        # stale/deleted active-profile pointer -> synthetic "(missing)"
-        # active id absent from the options).
+        # PR #863 review: fall back to `Select.NULL`, NOT `Select.BLANK` -- the latter doesn't
+        # exist on this Textual version's `Select` (resolves to `Widget.BLANK` == False) and
+        # composing `Select(value=False)` raises `InvalidSelectValueError`, breaking the whole
+        # Settings screen the one time this fallback is hit (a stale/deleted active-profile
+        # pointer -> synthetic "(missing)" active id absent from the options).
         select_value = active_id if active_id in valid_ids else Select.NULL
         active_label = (
             f"{info['name']} (built-in)" if info["read_only"] else info["name"]
@@ -23105,12 +23078,10 @@ class SettingsScreen(BaseAppScreen):
                 yield Static(
                     "Database paths (configured)", classes="destination-section"
                 )
-                # TASK-720: the inputs edit config.toml values; the files a
-                # session actually uses are resolved at runtime (a profile
-                # from [general].users_name relocates defaults under a
-                # per-profile directory). Without this note the configured
-                # default and the resolved path read as two conflicting
-                # current locations.
+                # TASK-720: the inputs edit config.toml values; the files a session actually
+                # uses are resolved at runtime (a profile from [general].users_name relocates
+                # defaults under a per-profile directory). Without this note the configured
+                # default and the resolved path read as two conflicting current locations.
                 yield Static(
                     "These are the configured config.toml values. The files "
                     "actually in use this session are listed under Active "
@@ -23680,15 +23651,13 @@ class SettingsScreen(BaseAppScreen):
                 classes="destination-section",
             )
             yield Static("Control guide", classes="destination-section")
-            # Task 3 (541 v2 UX AC3): context-sensitive -- follows the
-            # focused field or the last-expanded Collapsible group instead
-            # of always showing the same static blurb (see
-            # _rag_field_guidance_rows, refreshed by handle_descendant_focus
-            # and handle_settings_library_rag_collapsible_toggled). Guidance
-            # values are intentionally terse (UX review item 9): the
-            # original prose wrapped across enough lines in this narrow rail
-            # that the "Citations" row clipped mid-sentence ("...source
-            # markers when") at the pane's unscrolled fold.
+            # Task 3 (541 v2 UX AC3): context-sensitive -- follows the focused field or the
+            # last-expanded Collapsible group instead of always showing the same static blurb
+            # (see _rag_field_guidance_rows, refreshed by handle_descendant_focus and
+            # handle_settings_library_rag_collapsible_toggled). Guidance values are
+            # intentionally terse (UX review item 9): the original prose wrapped across enough
+            # lines in this narrow rail that the "Citations" row clipped mid-sentence
+            # ("...source markers when") at the pane's unscrolled fold.
             for index, (label, value) in enumerate(self._rag_field_guidance_rows()):
                 yield self._detail_row(
                     label,
@@ -24135,15 +24104,13 @@ class SettingsScreen(BaseAppScreen):
     def _jk_category_navigation_blocked(self) -> bool:
         """Guard the j/k category bindings (task-1373, narrowed by task-32944).
 
-        j/k work without first focusing a category button -- from the rail
-        or with nothing focused (landing on the screen) -- but not from the
-        detail or inspector panes: there they yanked focus out of the Theme
-        editor's Tree, preset swatches and buttons. They must also never
-        steal keys from text editing or option search: Input/TextArea
-        consume printable keys before this screen's on_key fires (the
-        isinstance check is belt-and-braces for widgets that do not), a
-        focused Select ignores printable keys, and an OPEN Select overlay
-        type-searches on printable keys. The overlay mounts on the screen
+        j/k work without first focusing a category button -- from the rail or with nothing
+        focused (landing on the screen) -- but not from the detail or inspector panes: there
+        they yanked focus out of the Theme editor's Tree, preset swatches and buttons. They must
+        also never steal keys from text editing or option search: Input/TextArea consume
+        printable keys before this screen's on_key fires (the isinstance check is
+        belt-and-braces for widgets that do not), a focused Select ignores printable keys, and
+        an OPEN Select overlay type-searches on printable keys. The overlay mounts on the screen
         rather than under its Select, so expansion is checked directly.
         """
         focused = self._focused_widget()
@@ -25967,13 +25934,11 @@ class SettingsScreen(BaseAppScreen):
     ) -> str | None:
         """``widget_id`` if the inspector can name it, otherwise ``None``.
 
-        The "Focused setting" row is only honest when the id the screen
-        records as focused is one the guidance actually names, so ask the
-        guidance instead of keeping a second list beside it: a field is
-        guided exactly when its rows differ from the category's no-focus
-        fallback. TASK-23192 -- the two lists had drifted, and "Reduce
-        motion" and "Model context window" each held focus while the line
-        named their category.
+        The "Focused setting" row is only honest when the id the screen records as focused is
+        one the guidance actually names, so ask the guidance instead of keeping a second list
+        beside it: a field is guided exactly when its rows differ from the category's no-focus
+        fallback. TASK-23192 -- the two lists had drifted, and "Reduce motion" and "Model
+        context window" each held focus while the line named their category.
 
         Args:
             category: The active category, which owns the guidance rows.
@@ -26000,16 +25965,14 @@ class SettingsScreen(BaseAppScreen):
     def _scroll_impact_pane_to_field_guide(self, category: SettingsCategoryId) -> None:
         """Scroll the Scope Inspector so the whole Focused field guide shows.
 
-        Fleet-UX review F6 (task-1234): the guide's text changes in place on
-        focus, so the pane must move to it; Qodo PR #1074: from its first row
-        to its last. #3057 capture round 2 (findings 1, 2): pinning the first
-        row to the top hid the guide's own heading and every section above
-        it ("Applies to", "Next new chat will use") even when all of them
-        fit, and a kept offset left a section's tail on top. So the pane
-        scrolls from its top no further than the guide's last row needs,
-        never past the guide's heading, and stops on a heading. Run after a
-        refresh with ``force``: a category switch recomposes the pane, and
-        unsettled bounds clamp a scroll to 0.
+        Fleet-UX review F6 (task-1234): the guide's text changes in place on focus, so the pane
+        must move to it; Qodo PR #1074: from its first row to its last. #3057 capture round 2
+        (findings 1, 2): pinning the first row to the top hid the guide's own heading and every
+        section above it ("Applies to", "Next new chat will use") even when all of them fit, and
+        a kept offset left a section's tail on top. So the pane scrolls from its top no further
+        than the guide's last row needs, never past the guide's heading, and stops on a heading.
+        Run after a refresh with ``force``: a category switch recomposes the pane, and unsettled
+        bounds clamp a scroll to 0.
 
         Args:
             category: The Settings category whose "Focused field guide"
@@ -30091,13 +30054,11 @@ class SettingsScreen(BaseAppScreen):
         if ok:
             # task-32804.2: the profile set (and possibly the active one) changed.
             self._invalidate_library_rag_loaded_cache()
-            # Task 4 (541 v2 UX AC1): a successful clone/rename/delete can
-            # change the active profile's own name (rename) or identity
-            # (delete-the-active-profile's hybrid_basic fallback), or move
-            # the Select onto a brand-new id (clone) -- any lingering
-            # PREVIEW reference is stale either way. A FAILED action
-            # changes nothing, so an unrelated in-progress preview is left
-            # alone (not cleared) below.
+            # Task 4 (541 v2 UX AC1): a successful clone/rename/delete can change the active
+            # profile's own name (rename) or identity (delete-the-active-profile's hybrid_basic
+            # fallback), or move the Select onto a brand-new id (clone) -- any lingering PREVIEW
+            # reference is stale either way. A FAILED action changes nothing, so an unrelated
+            # in-progress preview is left alone (not cleared) below.
             self._rag_preview_profile_id = None
             # UX review item 1 (P0, clone flow): clone_profile_as returns
             # (True, new_profile_id) on success -- `result` IS that id here.
@@ -31764,14 +31725,12 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         enabled = not self._dreams_enabled()
         event.button.disabled = True
-        # Its own group (review of #2921, item 3c), as the provider, model
-        # and region saves have (TASK-41049): sharing one let any of them
-        # cancel a save that was mid-way, though not its write.
-        # And owned by the APP, not by this screen (round 3, T6): Textual
-        # cancels a screen's workers when it is unmounted, so leaving
-        # Settings while the config save was still on its thread hop left
-        # the switch saved and never applied. Everything this worker does
-        # to the screen afterwards is behind ``is_attached``.
+        # Its own group (review of #2921, item 3c), as the provider, model and region saves have
+        # (TASK-41049): sharing one let any of them cancel a save that was mid-way, though not
+        # its write. And owned by the APP, not by this screen (round 3, T6): Textual cancels a
+        # screen's workers when it is unmounted, so leaving Settings while the config save was
+        # still on its thread hop left the switch saved and never applied. Everything this
+        # worker does to the screen afterwards is behind ``is_attached``.
         self.app.run_worker(
             self._persist_dreams_toggle(enabled),
             group="settings-dreams-toggle",
@@ -31947,13 +31906,11 @@ class SettingsScreen(BaseAppScreen):
         typed = value
         if key == "region" and value:
             try:
-                # Review of #2921, item 8: the region is embedded in the
-                # synthesis prompt and in tracked-question searches, so
-                # it passes the same check as a topic or goal. A refusal
-                # writes nothing and leaves the typed text to be fixed.
-                # Checked BEFORE the unchanged-value shortcut below
-                # (round 3, item 7): pressing Enter on a stored region
-                # that Dreams ignores must say why, not say nothing.
+                # Review of #2921, item 8: the region is embedded in the synthesis prompt and in
+                # tracked-question searches, so it passes the same check as a topic or goal. A
+                # refusal writes nothing and leaves the typed text to be fixed. Checked BEFORE
+                # the unchanged-value shortcut below (round 3, item 7): pressing Enter on a
+                # stored region that Dreams ignores must say why, not say nothing.
                 value = validate_dreams_profile_text(value)
             except ValueError as error:
                 self._settings_dreams_result = f"Region not saved: {error}"
@@ -33877,14 +33834,12 @@ class SettingsScreen(BaseAppScreen):
             self._update_draft_status_widgets(category)
             self.app.notify(validation.message, severity="error")
             return
-        # Task 2 (541 v2 UX): gate behind a pre-commit re-index confirm
-        # when this save would re-point the active profile at a fresh,
-        # EMPTY collection while the CURRENT one is actually built (see
-        # _confirm_reindex_then_save's docstring). `pending_activate`
-        # travels through the whole gate/confirm chain as a plain
-        # argument -- `_rag_profile_pending_activate` stays cleared
-        # (from the capture-and-clear above) until the save actually
-        # dispatches, so a Cancel never re-arms it.
+        # Task 2 (541 v2 UX): gate behind a pre-commit re-index confirm when this save would
+        # re-point the active profile at a fresh, EMPTY collection while the CURRENT one is
+        # actually built (see _confirm_reindex_then_save's docstring). `pending_activate`
+        # travels through the whole gate/confirm chain as a plain argument --
+        # `_rag_profile_pending_activate` stays cleared (from the capture-and-clear above) until
+        # the save actually dispatches, so a Cancel never re-arms it.
         self._confirm_reindex_then_save(
             values, pending_activate, _definition_action=action
         )
@@ -33901,12 +33856,10 @@ class SettingsScreen(BaseAppScreen):
         A save that would re-point the active profile at a fresh, EMPTY
         vector collection while the CURRENT collection is actually BUILT
         (has vectors worth losing) must be confirmed by the user BEFORE the
-        save worker dispatches -- silently saving straight into "search
-        returns nothing" is a trap. When the current index has nothing to
-        lose (absent/empty/unknown, or the save doesn't change the
-        collection at all), this proceeds straight through: the existing
-        post-save ``RAG_INDEX_CHANGE_WARNING`` notice already covers that
-        case honestly.
+        save worker dispatches -- silently saving straight into "search returns nothing" is a
+        trap. When the current index has nothing to lose (absent/empty/unknown, or the save
+        doesn't change the collection at all), this proceeds straight through: the existing
+        post-save ``RAG_INDEX_CHANGE_WARNING`` notice already covers that case honestly.
 
         ``index_change_pending`` is pure/fast (in-memory fingerprint
         compare), so it's always computed inline. The index STATUS check,
@@ -33959,14 +33912,12 @@ class SettingsScreen(BaseAppScreen):
                 values, True, pending_activate, _definition_action=_definition_action
             )
             return
-        # task-566: this decision can be reached by a `settings-rag-index-
-        # status` worker callback that was already in flight when the user
-        # navigated away from Library/RAG (`_select_category`'s
-        # `cancel_group` is best-effort, not a guarantee for an
-        # already-running thread). Never surface the destructive "Re-index
-        # required" modal over an unrelated category -- there's no one left
-        # to confirm it, so the save attempt is dropped here rather than
-        # auto-confirmed or shown out of context.
+        # task-566: this decision can be reached by a `settings-rag-index- status` worker
+        # callback that was already in flight when the user navigated away from Library/RAG
+        # (`_select_category`'s `cancel_group` is best-effort, not a guarantee for an
+        # already-running thread). Never surface the destructive "Re-index required" modal over
+        # an unrelated category -- there's no one left to confirm it, so the save attempt is
+        # dropped here rather than auto-confirmed or shown out of context.
         if self._active_category_id() is not SettingsCategoryId.LIBRARY_RAG:
             return
         count = status.get("count", 0)

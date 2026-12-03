@@ -1762,7 +1762,7 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: lines; rebased onto dev 6b2d71de7a): LibraryScreen answers the backup
     #: check for its note and prompts: 33568 -> 33569 lines, 1315 -> 1316 methods
     #: (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33569, 1316),
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33568, 1315),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

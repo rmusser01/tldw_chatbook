@@ -738,10 +738,9 @@ class FileNotesHistoryDialog(
     def _destination(self) -> str | None:
         """Return the validated destination, or ``None`` with a reason.
 
-        PR #3016 review finding 4: the destination passes the workspace's
-        shared text validator (the same check ``#file-notes-path`` input
-        gets) before it is carried onto an export or restore request; the
-        service's own path-safety checks still apply afterwards.
+        PR #3016 review finding 4: the destination passes the workspace's shared text validator
+        (the same check ``#file-notes-path`` input gets) before it is carried onto an export or
+        restore request; the service's own path-safety checks still apply afterwards.
         """
         raw_value = self.query_one("#file-notes-history-destination", Input).value
         destination = raw_value.strip()
@@ -1488,9 +1487,8 @@ class LibraryFileNotesWorkspace(Vertical):
         self._root_transitioning = False
         self._path_transitioning = False
         self._shutdown = False
-        # task-32055: the one in-flight structural wait (a folder change),
-        # its cancellable task, and the timer that repaints it once the
-        # patience window closes.
+        # task-32055: the one in-flight structural wait (a folder change), its cancellable task,
+        # and the timer that repaints it once the patience window closes.
         self._structural_wait: StructuralWait | None = None
         self._structural_wait_task: asyncio.Task[bool] | None = None
         self._structural_wait_timer: Timer | None = None
@@ -1519,9 +1517,8 @@ class LibraryFileNotesWorkspace(Vertical):
         self._opened: OpenedFileNote | None = None
         self._current_path = ""
         self._selected_deleted_path = ""
-        # task-34383: the tombstone whose restore was refused (occupied or
-        # missing parent) and whose exact bytes the Export deleted copy
-        # fallback can still publish to a new path.
+        # task-34383: the tombstone whose restore was refused (occupied or missing parent) and
+        # whose exact bytes the Export deleted copy fallback can still publish to a new path.
         self._restore_refusal_path = ""
         self._session_key = ""
         self._save_state: SaveState = "idle"
@@ -1961,10 +1958,9 @@ class LibraryFileNotesWorkspace(Vertical):
         shell = self._reader_shell
         if shell is not None:
             shell.sync_layout(layout, manual_reopen=manual_reopen)
-            # task-32173: ``sync_layout`` restores ``items`` from the
-            # resolved layout, which knows nothing about whether a folder
-            # is linked. Re-assert the root gate here so a resize cannot
-            # paint the file panes back into the empty state.
+            # task-32173: ``sync_layout`` restores ``items`` from the resolved layout, which
+            # knows nothing about whether a folder is linked. Re-assert the root gate here so a
+            # resize cannot paint the file panes back into the empty state.
             self._sync_body_panes()
         self._schedule_editor_action_layout()
 
@@ -2184,10 +2180,9 @@ class LibraryFileNotesWorkspace(Vertical):
         edit_button.set_class(self._work_mode == "edit", "is-active")
         manage_button.set_class(self._work_mode == "manage", "is-active")
         for button in (edit_button, manage_button):
-            # The app-wide active-state rule adds a physical border. These
-            # compact mode chips are deliberately one row tall, so keep the
-            # semantic class while preventing a selected chip from growing
-            # to two rows and clipping its label.
+            # The app-wide active-state rule adds a physical border. These compact mode chips
+            # are deliberately one row tall, so keep the semantic class while preventing a
+            # selected chip from growing to two rows and clipping its label.
             button.add_class("border-none")
         self._fit_path_surfaces()
         self._sync_editor_action_visibility()
@@ -2400,10 +2395,9 @@ class LibraryFileNotesWorkspace(Vertical):
     def _frontmatter_disclosure_copy(opened: OpenedFileNote) -> str:
         """Say that hidden frontmatter exists and survives an edit.
 
-        task-32264: the editor shows the body only, and writes the
-        frontmatter back byte-for-byte -- so an Obsidian user had no way
-        to know whether their properties survived the round trip. The
-        answer is that they do; this says so.
+        task-32264: the editor shows the body only, and writes the frontmatter back
+        byte-for-byte -- so an Obsidian user had no way to know whether their properties
+        survived the round trip. The answer is that they do; this says so.
         """
         lines = opened.frontmatter_lines
         # Two whole sentences rather than interpolated fragments: three
@@ -3382,9 +3376,8 @@ class LibraryFileNotesWorkspace(Vertical):
             pass
         self._root_status_parts = None
         if wait is not None:
-            # task-32055: the wait owns this slot while it runs -- the line
-            # says what is happening, then that it is still working, and the
-            # button beside it is the way out.
+            # task-32055: the wait owns this slot while it runs -- the line says what is
+            # happening, then that it is still working, and the button beside it is the way out.
             self._root_status_detail = self._structural_wait_line(wait)
             self._root_status_summary = self._root_status_detail
             status.tooltip = None
@@ -3453,9 +3446,8 @@ class LibraryFileNotesWorkspace(Vertical):
         self._root_status_summary = f"{display_state} · Local folder: {folder_name}"
         self._root_status_parts = (display_state, folder_name)
         if self._root_action_reason:
-            # task-32121: the reason a folder change ended owns the row the
-            # user was watching until they try again; the folder it kept
-            # stays in the tooltip and in Details.
+            # task-32121: the reason a folder change ended owns the row the user was watching
+            # until they try again; the folder it kept stays in the tooltip and in Details.
             self._root_status_summary = self._root_action_reason
             self._root_status_parts = None
         status.tooltip = Text(detail)
@@ -3526,10 +3518,9 @@ class LibraryFileNotesWorkspace(Vertical):
             and not self._path_fit_scheduled
             and self._path_fit_attempts < _PATH_FIT_ATTEMPT_LIMIT
         ):
-            # The width this fit used is not the width the last one used, so
-            # the geometry is still moving (the stack class alone changes the
-            # breadcrumb's row twice). Come back once it has settled; when
-            # the same widths come round again this stops on its own.
+            # The width this fit used is not the width the last one used, so the geometry is
+            # still moving (the stack class alone changes the breadcrumb's row twice). Come back
+            # once it has settled; when the same widths come round again this stops on its own.
             self._path_fit_scheduled = True
             self._path_fit_attempts += 1
             self.call_after_refresh(self._refit_path_surfaces)
@@ -3604,9 +3595,8 @@ class LibraryFileNotesWorkspace(Vertical):
             layout = resolve_adaptive_reader_layout(
                 max(width, 0),
                 preferences,
-                # Same profile the screen resolves with
-                # (``LIBRARY_FILE_NOTES_READER_PROFILE``); task-32614 dropped
-                # this destination's 30-cell work-pane floor for the shared
+                # Same profile the screen resolves with (``LIBRARY_FILE_NOTES_READER_PROFILE``);
+                # task-32614 dropped this destination's 30-cell work-pane floor for the shared
                 # default, so the two must not drift apart again.
                 AdaptiveReaderLayoutProfile(),
                 previous=self._reader_layout,
@@ -3784,9 +3774,8 @@ class LibraryFileNotesWorkspace(Vertical):
         self.query_one("#file-notes-delete-spacer", Static).display = (
             delete.display and not needs_stack
         )
-        # The settled work-pane width is what the path has to fit (task-32614);
-        # this is the one hook that runs for a resize, a pane re-split and a
-        # control change alike.
+        # The settled work-pane width is what the path has to fit (task-32614); this is the one
+        # hook that runs for a resize, a pane re-split and a control change alike.
         self._fit_path_surfaces(available_width)
 
     def _rebuild_tree(self) -> None:
@@ -7458,9 +7447,8 @@ class LibraryFileNotesWorkspace(Vertical):
         self._root_change_extension_used = False
         wait = self._begin_structural_wait("Changing folder", change, cancel_event)
         try:
-            # task-32121: ``asyncio.wait`` rather than ``wait_for`` so the
-            # deadline can be extended once by Keep waiting without the
-            # first expiry killing the task.
+            # task-32121: ``asyncio.wait`` rather than ``wait_for`` so the deadline can be
+            # extended once by Keep waiting without the first expiry killing the task.
             budget = ROOT_CHANGE_TIMEOUT_SECONDS
             while True:
                 done, _pending = await asyncio.wait({change}, timeout=budget)

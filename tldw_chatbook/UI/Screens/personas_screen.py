@@ -11379,19 +11379,16 @@ class PersonasScreen(BaseAppScreen):
                     pil = cache.get_pil(cache_key)
                     if pil is not None:
                         renderable = _GraphicsImage(pil)
-                        # Fixed cell size (matches the thumb box CSS), not
-                        # just max-width/max-height: textual_image's "auto"
-                        # sizing resolves its render region from the parent
-                        # container's settled layout, and mounting a widget
-                        # at runtime (vs. compose-time) can paint one tick
-                        # before that settles, asking the renderer to scale
-                        # to a transient 0-width/height region - which PIL's
-                        # resize() raises on. A fixed size is resolvable
-                        # without waiting on parent layout, so it sidesteps
-                        # the race outright. Both dims must stay explicit
-                        # ints (not "auto") to avoid reintroducing that
-                        # crash, so the fit below is computed in cells
-                        # rather than left to the renderer.
+                        # Fixed cell size (matches the thumb box CSS), not just
+                        # max-width/max-height: textual_image's "auto" sizing resolves its
+                        # render region from the parent container's settled layout, and mounting
+                        # a widget at runtime (vs. compose-time) can paint one tick before that
+                        # settles, asking the renderer to scale to a transient 0-width/height
+                        # region - which PIL's resize() raises on. A fixed size is resolvable
+                        # without waiting on parent layout, so it sidesteps the race outright.
+                        # Both dims must stay explicit ints (not "auto") to avoid reintroducing
+                        # that crash, so the fit below is computed in cells rather than left to
+                        # the renderer.
                         w_cells, h_cells = self._fit_avatar_cell_size(
                             pil.width, pil.height
                         )
@@ -12827,14 +12824,12 @@ class PersonasScreen(BaseAppScreen):
         # debounce, so an avatar-oversize error clears at once on removal.
         editor._user_touched = True
         editor._run_validation()
-        # Bump the generation BEFORE dispatching this render (rather than
-        # relying on the render below to be the last word): an earlier
-        # in-flight render from before Remove was clicked shares this
-        # session's token and would otherwise complete afterwards and
-        # re-mount the just-removed image, visually undoing Remove. Bumping
-        # first makes that stale render's token mismatch (dropped), while
-        # this dispatch below captures the NEW token and correctly clears
-        # the thumbnail (image is now None).
+        # Bump the generation BEFORE dispatching this render (rather than relying on the render
+        # below to be the last word): an earlier in-flight render from before Remove was clicked
+        # shares this session's token and would otherwise complete afterwards and re-mount the
+        # just-removed image, visually undoing Remove. Bumping first makes that stale render's
+        # token mismatch (dropped), while this dispatch below captures the NEW token and
+        # correctly clears the thumbnail (image is now None).
         self._character_editor_generation += 1
         self.run_worker(
             self._render_character_editor_avatar(),
@@ -13335,13 +13330,11 @@ class PersonasScreen(BaseAppScreen):
         that happens mid-generation drops the result instead of writing it
         into the wrong (or no-longer-open) character.
 
-        The ``"avatar"`` state stages the result into the editor (persists
-        on the next Save) exactly like a manual avatar upload - rejecting
-        an oversized result the same way ``_read_avatar_image_bytes``
-        rejects an oversized upload - then kicks the same off-thread
-        thumbnail render an upload does. The three DB-backed expression
-        states write straight through ``_apply_expression_upload`` (the
-        same seam a manual upload uses).
+        The ``"avatar"`` state stages the result into the editor (persists on the next Save)
+        exactly like a manual avatar upload - rejecting an oversized result the same way
+        ``_read_avatar_image_bytes`` rejects an oversized upload - then kicks the same
+        off-thread thumbnail render an upload does. The three DB-backed expression states write
+        straight through ``_apply_expression_upload`` (the same seam a manual upload uses).
 
         Never raises: every failure path (prompt composition, request
         validation, adapter call, oversized avatar, DB write) notifies once
@@ -13524,12 +13517,10 @@ class PersonasScreen(BaseAppScreen):
         slots, and each slot's own generation can take long enough for that
         to happen mid-sweep. This deliberately does NOT reuse
         ``_character_editor_session_token()`` for that check: the token's
-        generation counter is bumped by ``_apply_expression_upload`` on
-        every successful write (Task 1's staleness signal for OTHER
-        seams), so a token captured before the loop would already
-        mismatch after this sweep's own first successful slot. Comparing
-        the freshly-resolved editor's loaded character id is immune to
-        that self-inflicted bump.
+        generation counter is bumped by ``_apply_expression_upload`` on every successful write
+        (Task 1's staleness signal for OTHER seams), so a token captured before the loop would
+        already mismatch after this sweep's own first successful slot. Comparing the
+        freshly-resolved editor's loaded character id is immune to that self-inflicted bump.
 
         Task-563 AC3: before the loop, checks whether the sweep would
         overwrite anything already present (a staged avatar or any of the

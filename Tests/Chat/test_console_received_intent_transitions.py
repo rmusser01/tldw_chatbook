@@ -15,6 +15,7 @@ from Tests.Chat import test_console_configuration_preparation as selection_contr
 from Tests.Chat import test_console_configuration_worker_lifetime as worker_controls
 from Tests.Chat import test_console_initial_hook_review as review_controls
 from Tests.Chat import test_console_received_intent_custody as intake_controls
+from Tests.Chat.console_controller_factory import bound_app
 from Tests.Chat.test_console_prompt_queue_coordinator import SequencedGateway
 from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
@@ -1038,9 +1039,11 @@ async def test_command_settings_change_after_capture_refuses_native_promotion(
 async def test_command_reroutes_natively_when_primary_finishes_during_queue_admission(
     received_workspace, monkeypatch, tmp_path, onboarding_completed
 ):
+    from tldw_chatbook import config
+
     case = received_workspace
     gateway = _configure_command_case(case, tmp_path)
-    case.controller.app.app_config.setdefault("console", {}).setdefault(
+    bound_app(case.controller).app_config.setdefault("console", {}).setdefault(
         "onboarding", {}
     )["first_send_completed"] = onboarding_completed
     commands, target, revisions = _command_owner(case)
@@ -1068,17 +1071,29 @@ async def test_command_reroutes_natively_when_primary_finishes_during_queue_admi
         assert second_record.received_intent.queue_revision is not None
         await _wait_for_seam(second_record, entered)
         assert second_record.received_claim is None
+        captured_identity = config.current_config_identity()
         gateway.release[0].set()
         assert (await _outcome(first_record)).accepted
         case.store.set_session_draft(case.session.id, "new desktop next")
+        # First-send persistence waits until the retained command retires.
+        assert config.current_config_identity() == captured_identity
+        if not onboarding_completed:
+            saved = await asyncio.to_thread(
+                config.apply_settings_mutation_to_cli_config,
+                {"chat_defaults": {"temperature": 0.17}},
+            )
+            assert saved.fully_applied
+            after_save = config.current_config_identity()
+            assert after_save[0] > captured_identity[0]
+            assert after_save[1] == captured_identity[1]
         gateway.release[1].set()
         release.set()
         outcome = await _outcome(second_record)
         if onboarding_completed:
             assert outcome.accepted
         else:
-            # Native first-send persistence changes the config source mid-admission.
             assert isinstance(outcome, RecoveryRequired)
+            assert outcome.args == ("console_snapshot_owner_changed",)
     finally:
         release.set()
         for event in gateway.release:
