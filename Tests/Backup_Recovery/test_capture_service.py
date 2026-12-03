@@ -510,11 +510,14 @@ def test_console_opened_profile_archive_passes_isolated_review_on_a_fresh_home(
     had opened Console carried ``tokenizers.custom``, and Review restore of it
     as an isolated profile on a fresh HOME refused every folder with
     ``isolated_destination_parent_overlaps_control`` (g161v5-rt/05-07). The
-    ``legacy_folder`` case is the negative control: an archive made while the
-    empty 0755 folder earlier builds created exists is still refused
-    (TASK-34100.16.1.2), which proves this check can see the failure.
+    ``legacy_folder`` case was this check's negative control: an archive made
+    while the empty 0755 folder earlier builds created exists carries an empty
+    ``tokenizers.custom`` root, and was refused the same way. TASK-34100.16.1.2
+    AC#2 flipped it: an empty tokenizers root has nothing to restore, so it is
+    not published, and that archive restores on a fresh HOME without creating
+    the shared folder.
     """
-    from tldw_chatbook.Backup_Recovery import capture_service
+    from tldw_chatbook.Backup_Recovery import archive_reader, capture_service
     from tldw_chatbook.Backup_Recovery.archive_writer import write_archive
     from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
     from tldw_chatbook.Utils.custom_tokenizers import CustomTokenizerManager
@@ -582,12 +585,23 @@ def test_console_opened_profile_archive_passes_isolated_review_on_a_fresh_home(
                 profile_names={slots[0]: "Restored"},
             )
 
+        plan = review()
+        assert plan.mode == "isolated"
+        shared = config / "tokenizers"
+        assert all(
+            path != shared and shared not in path.parents
+            for _, path in (*plan.destinations, *plan.restore)
+        )
         if legacy_folder:
-            with pytest.raises(
-                ValueError, match="isolated_destination_parent_overlaps_control"
-            ):
-                review()
-        else:
-            assert review().mode == "isolated"
+            # The empty legacy root is in the archive, and the whole restore
+            # goes through without it (TASK-34100.16.1.2 AC#2).
+            doc = archive_reader.verify_sealed(service.inspection(inspection))
+            assert any(
+                row.owner_id == "tokenizers.custom" for row in doc.producer_inventory
+            )
+            status = service.wait(service.start_restore(inspection, plan), timeout=180)
+            assert status["state"] == "succeeded", dict(status)
+            assert status["result"]["restoration_validated"] is True
+            assert not shared.exists()
     finally:
         service.close()
