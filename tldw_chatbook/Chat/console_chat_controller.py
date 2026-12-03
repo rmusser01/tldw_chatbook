@@ -13941,7 +13941,7 @@ class ConsoleChatController:
                     gate := dispatch.get("before_provider_dispatch"),
                     RetryDispatchCheckpoint,
                 ):
-                    gate.refused = True  # its press ended: a late worker cannot start
+                    gate.refused = True  # its press ended: an unstarted gate cannot start
                 if record is not None:
                     await record.settle()
         except asyncio.CancelledError:

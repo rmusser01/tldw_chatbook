@@ -4585,6 +4585,50 @@ async def test_a_cancelled_retry_responses_worker_cannot_start_after_its_press_e
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_later_call_through_a_started_retry_responses_gate_goes_out(
+    tmp_path, monkeypatch
+):
+    """After a Retry response was sent, a later call through the same agent
+    adapter (as a fleet child that outlives the turn makes) passes its start
+    gate and goes out: a started gate never refuses, although its press has
+    ended (TASK-33621.209 review round 3, P8)."""
+    import asyncio
+
+    from tldw_chatbook.Chat import console_agent_bridge as bridge
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "bare", kind="never_sent"
+    ) as app:
+        _chat_capture_off(app)
+        adapters = []
+        original = bridge._StreamingModelAdapter.chat_call
+
+        def recorded(self, **kwargs):
+            adapters.append(self)
+            return original(self, **kwargs)
+
+        monkeypatch.setattr(bridge._StreamingModelAdapter, "chat_call", recorded)
+        assert (await _retry_anyway(app)).accepted
+        assert len(app.sent) == 1
+
+        def late():
+            with adapters[0].child_lifeline():
+                try:
+                    adapters[0].chat_call(
+                        messages_payload=[{"role": "user", "content": "late child"}]
+                    )
+                except Exception as error:  # noqa: BLE001 -- after its send
+                    return error
+            return None
+
+        error = await asyncio.to_thread(late)
+
+        assert len(app.sent) == 2, error
+        assert not isinstance(error, TraceCallPersistenceError)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize("plain_path", [False, True], ids=["agent", "plain"])
 @pytest.mark.parametrize("refused", [False, True], ids=["sent", "refused"])
 async def test_a_retry_response_of_an_automatic_turn_starts_then_records_once(

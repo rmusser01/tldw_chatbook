@@ -236,10 +236,13 @@ one. Retry anyway and a held Retry response are unchanged.
 
 The start names its own press's attempt, and the store and the repository
 refuse it unless the checkpoint is still `accepted` with that attempt. Every
-exit of the press also marks its start refused before the card comes back,
-and the start checks that mark first on the controller's loop. So an agent
-worker that outlives a cancelled press can never start the checkpoint or send
-(review rounds 1 and 2). A refused start is handed back as a trace refusal
+exit of the press also marks its start refused before the card comes back.
+That mark applies only to a start that has not been written: once a call has
+started the checkpoint, the run's later calls (a fleet child that outlives the
+turn among them) go out as before (review round 3). An unwritten start checks
+the mark on the controller's loop before it writes. So an agent worker that
+outlives a cancelled press can never start the checkpoint or send (review
+rounds 1 and 2). A refused start is handed back as a trace refusal
 before dispatch, and the card keeps Retry response. The trace has already
 committed that call's dispatch start, so the call stays `dispatch_unknown`.
 This is a conservative record of a request that was not sent, and it is
