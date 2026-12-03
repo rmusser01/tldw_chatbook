@@ -49,6 +49,8 @@ def _assistant_header(
 
 
 class MarkdownHarness(App):
+    """Mounted rows read the admitted profile for the Console file-card setting."""
+
     CSS = "ConsoleTranscript { height: 24; }"
 
     def compose(self) -> ComposeResult:
@@ -276,6 +278,7 @@ async def test_detached_roleplay_markdown_blocks_take_styles_at_native_mount(
         assert detached_updates == []
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 async def test_immersive_markdown_flavor_is_distinct_and_accessibly_painted(theme):
@@ -383,6 +386,7 @@ async def test_immersive_markdown_flavor_is_distinct_and_accessibly_painted(them
         assert len(failed_styles) == 1
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_assistant_rows_render_markdown_and_other_roles_stay_plain():
     app = MarkdownHarness()
@@ -417,6 +421,7 @@ async def test_assistant_rows_render_markdown_and_other_roles_stay_plain():
         assert row.query_one_optional(".console-markdown-footer") is None
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_roleplay_renderer_preserves_full_markdown_block_structure():
     source = """# Heading
@@ -453,6 +458,7 @@ print("literal")
         } <= widget_types
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_config_off_keeps_plain_assistant_rows():
     app = MarkdownHarness()
@@ -467,6 +473,7 @@ async def test_config_off_keeps_plain_assistant_rows():
         assert not isinstance(row, ConsoleMarkdownMessage)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_streaming_appends_without_reparse(monkeypatch):
     app = MarkdownHarness()
@@ -526,6 +533,7 @@ async def test_streaming_appends_without_reparse(monkeypatch):
         assert len(update_calls) == 1
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_streaming_append_activates_flavor_when_marker_closes(monkeypatch):
     app = MarkdownHarness()
@@ -564,6 +572,7 @@ async def test_streaming_append_activates_flavor_when_marker_closes(monkeypatch)
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_streaming_append_activates_thought_only_when_quote_closes(monkeypatch):
     """Streaming activates thought styling only after the delimiter closes.
@@ -613,6 +622,7 @@ async def test_streaming_append_activates_thought_only_when_quote_closes(monkeyp
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_footer_renders_chips_and_citation_notice():
     app = MarkdownHarness()
@@ -668,6 +678,7 @@ async def test_link_policy_http_opens_browser_other_schemes_do_not(monkeypatch):
         assert opened == ["https://example.com"]  # nothing else opened
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_plain_text_export_unchanged_by_renderer():
     app = MarkdownHarness()
@@ -682,6 +693,7 @@ async def test_plain_text_export_unchanged_by_renderer():
         assert "**bold**" in exported
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_roleplay_markdown_row_uses_literal_named_label_and_updates_in_place():
     app = MarkdownHarness()
