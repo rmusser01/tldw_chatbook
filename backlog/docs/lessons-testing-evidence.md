@@ -1,5 +1,11 @@
 # Lessons: what counts as evidence a change works
 
+## A test that closes its process's startup lease can get it back from a lazy import (TASK-43105, 2026-12-03)
+
+**Incident.** The child script of `test_mcp_real_stdio_admission_and_cleanup[lifecycle]` closes the lease in `storage_admission._startups` after its setup, so that only each call's own admission is observed. Once its stub declared the `tools` capability, the closing `authority.maintenance(..., 1)` still timed out, and kept timing out for 5 s after every child had exited. `lsof` on the script showed one open `recovery-bootstrap/admission/*.lease`. `storage_admission._live_leases`, followed through `gc.get_referrers`, led to one live lease held in `_startups`. A `sys.modules` diff around the hub connect showed `tldw_chatbook.RAG_Search` imported there for the first time, and its import-time `admit_startup()` (ADR-126) had enrolled the process again. Nine other modules also call it at import: `config`, `app`, `MCP.server`, `MCP.__main__`, `Web_Server`, `Web_Server.serve` and three under `TTS.backends`.
+
+**What to do.** A script that closes its startup lease to observe admission must import every module that admits at import before it closes the lease, or close it again after the first lazy import. To find a lease that will not release, look in `_live_leases` and follow each lease's referrers. A dict keyed `(pid, bootstrap root)` is `_startups`.
+
 ## A `RecoveryRequired` that survives the profile marker can be the test's own open transaction (TASK-41772, 2026-11-29)
 
 **Incident.** `test_contended_write_never_paints_a_success_receipt` held `other.transaction(immediate=True)` on the event loop's thread while the app ran. TASK-36952.3.2 could not reach its assert, "`RecoveryRequired` plain and under the marker", and it was filed with 62 tests that only lacked the marker. The plain run stops at `raw_source_selection_changed`; the marked run stops at a different code, `operation_provenance_invalid`. A storage operation is found through a thread-local and checked against the task that opened it (`Backup_Recovery/storage_admission.py`), so while one task holds a transaction, every other task on that thread fails its next config read. Holding the transaction on a thread of its own made the test pass unchanged.

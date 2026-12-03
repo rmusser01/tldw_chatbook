@@ -302,7 +302,7 @@ for line in sys.stdin:
     method=p['method']
     if method=='initialize':
         if sys.argv[1]=='hang': time.sleep(10)
-        result={'protocolVersion':'2025-03-26','capabilities':{},'serverInfo':{}}
+        result={'protocolVersion':'2025-03-26','capabilities':{'tools':{}},'serverInfo':{}}
     elif method=='tools/list': result={'tools':[{'name':'sentinel','inputSchema':{'type':'object'}}]}
     elif method=='resources/list': result={'resources':[]}
     elif method=='prompts/list': result={'prompts':[]}
@@ -327,6 +327,13 @@ client_module._StdioJSONRPCConnection._send_message=send
 if route=='timeout': client_module.CONNECT_TIMEOUT_SECONDS=.15
 async def run():
     if route=='lifecycle':
+        # TASK-43105: the hub path's first import of RAG_Search admits this
+        # process's startup again (ADR-126). Import it first and close that
+        # lease as the setup closed the first, so only the call's own
+        # admission is observed.
+        import tldw_chatbook.RAG_Search
+        startup=storage._startups.pop((os.getpid(),str(root)),None)
+        if startup is not None: startup.close()
         local_store.save_profile(LocalExternalMCPProfile(profile_id='real',command=sys.executable,args=('-u','-c',server,'ok')))
         await plane.connect_local_profile('real')
         result=await client.call_tool('real','sentinel',{})
@@ -479,7 +486,6 @@ async def run():
     entered=base/'entered'; release=base/'release'; finished=base/'finished'
     assert await client.connect_to_server('real',sys.executable,['-u','-c',server,'ok',str(entered),str(release),str(finished)])
     session=client.sessions['real']; process=session.process
-    session.request_timeout_seconds=.05
     client_module._TERMINATE_TIMEOUT_SECONDS=.02
     attempted=asyncio.Event()
     original_terminate=process.terminate; original_kill=process.kill
@@ -488,14 +494,21 @@ async def run():
     process.terminate=refused; process.kill=refused
     waiter=asyncio.create_task(client.call_tool('real','sentinel',{}))
     try:
-        await attempted.wait()
+        for _ in range(200):
+            if entered.exists(): break
+            await asyncio.sleep(.01)
+        # TASK-43105: since TASK-38582 a wire deadline keeps the server, so
+        # only an interrupted call still stops it.
+        waiter.cancel()
+        await asyncio.wait_for(attempted.wait(),5)
         await asyncio.sleep(.1)
         assert entered.exists() and not finished.exists()
         assert process.returncode is None and not waiter.done()
         assert_held()
         release.write_text('go')
-        result=await asyncio.wait_for(waiter,2)
-        assert result['error']=='mcp_transport_unavailable',result
+        try: await asyncio.wait_for(waiter,2)
+        except asyncio.CancelledError: pass
+        else: raise AssertionError('the cancelled call returned')
         assert finished.exists() and process.returncode is not None
     finally:
         process.terminate=original_terminate; process.kill=original_kill
@@ -609,7 +622,8 @@ async def run():
     entered=base/'entered'; release=base/'release'; finished=base/'finished'
     assert await client.connect_to_server('real',sys.executable,['-u','-c',server,'ok',str(entered),str(release),str(finished)])
     session=client.sessions['real']; process=session.process
-    session.request_timeout_seconds=.05
+    # TASK-43105: no short deadline; it would end the call (TASK-38582)
+    # before asyncio.run cancels it.
     client_module._TERMINATE_TIMEOUT_SECONDS=.02
     def refused(): raise PermissionError('disposable signal refusal')
     process.terminate=refused; process.kill=refused
