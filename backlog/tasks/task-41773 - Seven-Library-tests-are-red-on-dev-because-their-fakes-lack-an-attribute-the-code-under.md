@@ -1,8 +1,10 @@
 ---
 id: TASK-41773
 title: "Seven Library tests are red on dev because their fakes lack an attribute the code under test started reading later"
-status: To Do
+status: In Progress
+assignee: ['@claude']
 created_date: 2026-11-18 16:14
+updated_date: '2026-12-03 20:56'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -37,7 +39,27 @@ The seam came from 05b078e1c2 (2026-10-20, TASK-34000.22). The three were alread
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each of the seven tests passes on dev, its fake given what the method now reads, with its assertions unchanged
-- [ ] #2 Each is shown red before the fix and green after, by name
+- [x] #1 Each of the seven tests passes on dev, its fake given what the method now reads, with its assertions unchanged
+- [x] #2 Each is shown red before the fix and green after, by name
 - [ ] #3 The seven run on the UI PR gate, or the reason they do not is recorded
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Re-measure the seven nodes and both whole files at the base; record the failing ids.
+2. Multiselect three: give `_media_fake` and the single-delete arm fake the `_library_media_editor_dirty` predicate in its clean state (`""`, no authoring form open), the stand-in `test_review_set_walker.py` and `test_library_media_reader_flow.py` already use.
+3. Walker four: bind the real `LibraryScreen._active_review_set_snapshot` onto `_walker_fake` and `_entry_fake` with `MethodType`, as both fakes already bind the progress, cursor and banner readers. The snapshot reads only `_review_set_service` and `_review_set_live_ids`, which both fakes carry.
+4. Show the seven green with assertions unchanged; compare the failing ids of both files, head against base.
+5. AC #3: none of the seven is on `scripts/ui_pr_gate_census.txt`; list them for the coordinator's lane batch.
+
+## Implementation Notes
+
+The seven fakes now carry the seam each method reads. No assertion and no product code changed; the diff is fakes only, in the two named files.
+
+- **Multiselect three.** `_media_fake` (row press, type-filter pick) and the inline fake in `test_single_delete_arm_supersedes_stale_receipt` get `_library_media_editor_dirty=lambda: ""`. That is the real predicate's value when no authoring form is open, and the same stand-in `test_review_set_walker.py` and `test_library_media_reader_flow.py` already use. Binding the real controller predicate would also need its baseline chain (`_library_media_detail`, the viewer display state), which these tests do not exercise.
+- **Walker four.** A module helper, `_active_review_set_snapshot(fake)`, returns `LibraryScreen._active_review_set_snapshot`'s `(review_set, live_ids)` pair from the fake's own `_review_set_service` and `_review_set_live_ids`, without the revision cache. `_walker_fake` and `_entry_fake` carry it as a lambda. It reads the seams at call time, so per-test overrides (`_Boom` services, `_auto_resume_fake`'s liveness) still apply.
+- **Deviation from plan step 3.** Binding the real method with `MethodType` turned all seven green, but it moved `test_unbound_library_screen_calls_in_tests_match_their_pin` from 541 to 543. That ratchet forbids raising `_LIBRARY_UNBOUND_TEST_CALLS`, and its pin is outside the two files this task may touch. The stand-in leaves the count at 541. The snapshot's cache keeps its own pin in `Tests/Library/test_review_set_snapshot_cache.py`.
+- **Red/green (AC #2).** At base, serially through the scratch wrapper, all seven failed: the three multiselect tests with `AttributeError ... '_library_media_editor_dirty'`; the footer and progress tests with `AttributeError ... '_active_review_set_snapshot'`; `test_review_set_active_reflects_the_service` fail-closed (`assert False is True`); the toast test with `AssertionError: [('Reviewing 2 items.', 'information')]`. At head, the same seven passed by name (7 passed).
+- **No regression.** Both whole files, `-n 4`: base 11 failed / 162 passed, head 4 failed / 169 passed. The 4 left are identical at base and head and are all `RecoveryRequired: raw_source_selection_changed` (the known local trap for real-screen tests without the profile marker). None of them uses `_media_fake`.
+- **AC #3 not met here.** None of the seven is on `scripts/ui_pr_gate_census.txt`. Sibling nodes from both files are on it, and the seven need no app or profile, so they fit the gate as they are. Census entries go through the coordinator's lane batch; the criterion stays open until that lands.
+- Files: `Tests/UI/test_library_multiselect_media.py`, `Tests/UI/test_review_set_walker.py`.
