@@ -842,7 +842,7 @@ _server_console = False
 
 
 def mark_console_as_server() -> None:
-    """Record that this process is a server, so no TUI will draw on its terminal.
+    """Record that this process serves, so no TUI will draw on its terminal.
 
     TASK-34100.44 code review item 4. Both ``--serve`` branches in
     app_entry.py call it before the server starts. A server's operator
@@ -877,15 +877,18 @@ class WorkerQuietTextualHandler(TextualHandler):
     the Logs screen buffer are separate root handlers and still receive it.
     It no longer reaches the ``textual console`` devtools log, which only
     ever got it as a captured print. With an active app, a record still goes
-    to ``app.log``. On the main thread the print branch is kept everywhere
-    except the loop a running Textual app owns (``_drop_terminal_echo``):
-    before ``app.run()`` starts the loop and after it returns, WARNINGs still
-    print (capped at WARNING under quiet startup, TASK-21147), and so do the
-    records ``tldw-cli --serve`` logs inside its server loop, which runs no
-    TUI (review round r2). Worker-thread records never print while a TUI
-    runs; outside one they reach the log only, the direction TASK-34100.13
-    took for pre-TUI notices, unless no private file sink is installed, in
-    which case the terminal is their only sink and they print.
+    to ``app.log``. ``_drop_terminal_echo`` holds the rule. While a TUI is
+    drawing (the registered app is still running), no record without an
+    active app prints. Outside that, the main thread prints as Textual always
+    did: before ``app.run()`` and after the TUI leaves the screen (capped at
+    WARNING under quiet startup, TASK-21147), and inside a loop no app owns,
+    such as ``tldw-cli --serve``'s server loop (review round r2). A
+    worker-thread record with no TUI prints in three cases, checked in this
+    order: under ``TLDW_VERBOSE_STARTUP=1``; at ERROR or above in a server
+    process (``mark_console_as_server``); and when no private file sink will
+    write it (none installed, its level or filters reject the record, or
+    storage maintenance holds it closed). Otherwise it goes to the log only,
+    the direction TASK-34100.13 took for pre-TUI notices.
     """
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -909,15 +912,15 @@ def _drop_terminal_echo(record: logging.LogRecord) -> bool:
     or callback a worker hands over runs with no active app, and on any
     worker or raw thread. Textual leaves application mode before it runs
     ``on_unmount``, so the app's own unmount is not a TUI that is drawing.
-    With no TUI, a worker-thread record prints under
-    ``TLDW_VERBOSE_STARTUP=1``, and so does one at ERROR or above in a server
-    process (``mark_console_as_server``); otherwise it goes to the log only
-    when the private file sink will write it; when no sink will (none installed, its
-    level filters the record out, or storage maintenance holds it closed) the
-    terminal is its only sink, so it prints (nothing is silently dropped). Elsewhere on the
-    main thread -- before ``app.run()``, after the TUI has left the screen,
-    or inside a loop no app owns, such as ``tldw-cli --serve``'s aiohttp
-    server loop -- Textual prints, as it always did.
+    With no TUI, a worker-thread record prints in three cases, in this
+    order: under ``TLDW_VERBOSE_STARTUP=1``; at ERROR or above in a server
+    process (``mark_console_as_server``); and when no private file sink will
+    write it (none installed, its level or filters reject the record, or
+    storage maintenance holds it closed), because the terminal is then its
+    only sink. Otherwise it goes to the log only. Elsewhere on the main
+    thread -- before ``app.run()``, after the TUI has left the screen, or
+    inside a loop no app owns, such as ``tldw-cli --serve``'s aiohttp server
+    loop -- Textual prints, as it always did.
 
     Args:
         record: The record the root logger dispatched.
