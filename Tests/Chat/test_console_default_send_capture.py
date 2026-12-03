@@ -188,7 +188,13 @@ with user_fixture_default_owner():
         "[splash_screen]\nenabled=false\n"
         '[api_settings.openai]\napi_key="fixture-not-a-real-key"\n'
         '[chat_defaults]\nprovider="openai"\nmodel="gpt-4o-mini"\n'
-        + ("[tools]\nfull_agent_tools_enabled=true\n" if MODE == "full_tools" else ""),
+        + ("[tools]\nfull_agent_tools_enabled=true\n" if MODE == "full_tools" else "")
+        # TASK-43748: workspace bindings are the one-time Full agent tools
+        # check's signal (TASK-34100.5.3.2). Its config write turned Full agent
+        # tools on, and a first send in flight when it landed failed
+        # (TASK-43755). This case measures the light set with writable
+        # bindings, so it keeps the light set explicitly, as a user can.
+        + ("[tools]\nfull_agent_tools_enabled=false\n" if MODE == "writable" else ""),
         encoding="utf-8",
     )
     selected.chmod(0o600)
@@ -200,14 +206,7 @@ with user_fixture_default_owner():
     "surface",
     [
         "default",
-        pytest.param(
-            "writable",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="TASK-43748: red in every run on dev (OriginalSourceChanged, or no provider call)",
-            ),
-        ),
+        "writable",
         "full_tools",
     ],
 )
