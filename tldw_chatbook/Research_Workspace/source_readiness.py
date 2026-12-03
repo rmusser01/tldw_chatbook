@@ -162,8 +162,8 @@ def normalize_local_readiness(
         or detail.get("content")
         or detail.get("transcription")
     )
-    fts_ready = bool(detail.get("has_chunks")) and text_ready
-    vector_ready = vector_status is True or str(vector_status).lower() in {
+    fts_ready = bool(detail.get("fts_ready", False))
+    vector_ready = vector_status == 1 or str(vector_status).lower() in {
         "complete",
         "completed",
         "ready",
@@ -172,11 +172,13 @@ def normalize_local_readiness(
     stale = detail.get("stale") is True
     failed = status in {"failed", "error"}
     missing = status in {"missing", "missing_media"} or detail.get("deleted") is True
-    if stale:
-        state = SourceReadinessState.STALE
-    elif missing:
+    trashed = bool(detail.get("is_trash"))
+    if missing or trashed:
+        text_ready = fts_ready = vector_ready = False
         state = SourceReadinessState.UNAVAILABLE
-    elif vector_ready and fts_ready:
+    elif stale:
+        state = SourceReadinessState.STALE
+    elif vector_ready:
         state = SourceReadinessState.VECTOR_READY
     elif fts_ready:
         state = SourceReadinessState.FTS_READY
@@ -195,13 +197,19 @@ def normalize_local_readiness(
         source_id=source_id,
         catalog_item_id=catalog_item_id,
         state=state,
-        metadata_ready=not missing,
+        metadata_ready=not (missing or trashed),
         text_ready=text_ready,
         fts_ready=fts_ready,
         vector_ready=vector_ready,
         stale=stale,
-        retry_eligible=failed or missing,
-        next_action="Re-add source" if failed or missing else "Refresh status",
+        retry_eligible=failed or missing or trashed,
+        next_action=(
+            "Restore from trash"
+            if trashed
+            else "Re-add source"
+            if failed or missing
+            else "Refresh status"
+        ),
         detail=_safe_detail(status),
     )
 

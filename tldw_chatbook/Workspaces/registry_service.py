@@ -1648,6 +1648,21 @@ class LocalWorkspaceRegistryService:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         return tuple(_membership_from_row(row) for row in rows)
 
+    def list_workspace_media_source_ids(self, workspace_id: str) -> tuple[str, ...]:
+        """List the exact implicit Research selection without hydrating other associations."""
+        workspace_id = _normalize_required_text(workspace_id, "workspace_id")
+        try:
+            with self.db.connection() as conn:
+                rows = conn.execute(
+                    """SELECT item_id FROM workspace_memberships
+                       WHERE workspace_id = ? AND item_type = 'media' AND role = 'source'
+                       ORDER BY created_at ASC, item_id ASC""",
+                    (workspace_id,),
+                )
+                return tuple(row["item_id"] for row in rows)
+        except sqlite3.Error as exc:
+            raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
+
     def list_workspace_source_memberships(
         self,
         workspace_id: str,
@@ -2654,24 +2669,30 @@ class LocalWorkspaceRegistryService:
     ) -> WorkspaceMembership | None:
         """Return one source membership by its association identity."""
 
+        memberships = self.get_workspace_source_memberships(workspace_id, (membership_id,))
+        return next(iter(memberships.values()), None)
+
+    def get_workspace_source_memberships(
+        self, workspace_id: str, membership_ids: tuple[str, ...]
+    ) -> dict[str, WorkspaceMembership]:
+        """Resolve a bounded page of Media source association identities."""
         safe_workspace_id = _normalize_required_text(workspace_id, "workspace_id")
-        safe_membership_id = _normalize_required_text(membership_id, "membership_id")
+        if len(membership_ids) > 100:
+            raise ValueError("source_ids must be a bounded tuple")
+        safe_ids = [_normalize_required_text(item, "membership_id") for item in membership_ids]
+        if not safe_ids:
+            return {}
         try:
             with self.db.connection() as conn:
-                row = conn.execute(
-                    """
-                    SELECT *
-                    FROM workspace_memberships
-                    WHERE workspace_id = ?
-                        AND membership_id = ?
-                        AND item_type = 'media'
-                        AND role = 'source'
-                    """,
-                    (safe_workspace_id, safe_membership_id),
-                ).fetchone()
+                rows = conn.execute(
+                    """SELECT * FROM workspace_memberships
+                       WHERE workspace_id = ? AND item_type = 'media' AND role = 'source'
+                       AND membership_id IN (SELECT value FROM json_each(?))""",
+                    (safe_workspace_id, json.dumps(safe_ids)),
+                ).fetchall()
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
-        return _membership_from_row(row) if row is not None else None
+        return {row["membership_id"]: _membership_from_row(row) for row in rows}
 
     def list_workspace_conversations(
         self,

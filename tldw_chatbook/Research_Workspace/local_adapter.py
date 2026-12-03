@@ -850,13 +850,8 @@ class LocalResearchWorkspaceAdapter:
             self._service.get_workspace_scope, ref.workspace_id
         )
         if desired_scope is None:
-            owner_memberships = await asyncio.to_thread(
-                self._service.list_workspace_memberships, ref.workspace_id
-            )
-            exact_desired_ids = tuple(
-                membership.item_id
-                for membership in owner_memberships
-                if membership.item_type == "media" and membership.role == "source"
+            exact_desired_ids = await asyncio.to_thread(
+                self._service.list_workspace_media_source_ids, ref.workspace_id
             )
         else:
             exact_desired_ids = tuple(
@@ -865,24 +860,18 @@ class LocalResearchWorkspaceAdapter:
                 if item.source_type == "media"
             )
         desired_ids = set(exact_desired_ids)
-        details = await asyncio.gather(
-            *(
-                media_scope.get_media_detail(
-                    mode=MediaReadingBackend.LOCAL,
-                    media_id=membership.item_id,
-                )
-                for membership in memberships
-            )
+        details = await media_scope.local_research_source_metadata(
+            media_ids=tuple(item.item_id for item in memberships)
         )
         rows = tuple(
             self._source_summary(
                 ref,
                 membership,
-                detail,
+                details.get(membership.item_id, {"status": "missing"}),
                 selected=(membership.item_id in desired_ids),
                 position=page_offset + index,
             )
-            for index, (membership, detail) in enumerate(zip(memberships, details))
+            for index, membership in enumerate(memberships)
         )
         return ResearchSourcePage(
             items=rows,
@@ -1106,41 +1095,26 @@ class LocalResearchWorkspaceAdapter:
         if len(set(normalized_ids)) != len(normalized_ids):
             raise ValueError("source_ids must be unique")
         if normalized_ids:
-            memberships = await asyncio.gather(
-                *(
-                    asyncio.to_thread(
-                        self._service.get_workspace_source_membership,
-                        ref.workspace_id,
-                        source_id,
-                    )
-                    for source_id in normalized_ids
-                )
+            by_id = await asyncio.to_thread(
+                self._service.get_workspace_source_memberships, ref.workspace_id, normalized_ids
             )
-            if any(membership is None for membership in memberships):
+            if len(by_id) != len(normalized_ids):
                 raise ValueError("source_ids contains an unattached source")
-            rows = tuple(
-                (membership.membership_id, membership.item_id)
-                for membership in memberships
-                if membership is not None
-            )
+            memberships = tuple(by_id[source_id] for source_id in normalized_ids)
         else:
-            page = await self.list_sources(ref, limit=100, offset=0)
-            rows = tuple((row.source_id, row.catalog_item_id) for row in page.items)
-        readiness: list[SourceReadiness] = []
-        for source_id, catalog_item_id in rows:
-            detail = await self._require_media_scope().get_media_detail(
-                mode=MediaReadingBackend.LOCAL,
-                media_id=catalog_item_id,
+            memberships, _ = await asyncio.to_thread(
+                self._service.list_workspace_source_memberships, ref.workspace_id, limit=100, offset=0
             )
-            readiness.append(
-                normalize_local_readiness(
-                    ref=ref,
-                    source_id=source_id,
-                    catalog_item_id=catalog_item_id,
-                    detail=detail,
-                )
+        details = await self._require_media_scope().local_research_source_metadata(
+            media_ids=tuple(item.item_id for item in memberships)
+        )
+        return tuple(
+            normalize_local_readiness(
+                ref=ref, source_id=item.membership_id, catalog_item_id=item.item_id,
+                detail=details.get(item.item_id, {"status": "missing"}),
             )
-        return tuple(readiness)
+            for item in memberships
+        )
 
     async def set_selected_scope(
         self,

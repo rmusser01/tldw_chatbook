@@ -656,6 +656,10 @@ class LocalMediaReadingService:
         """Return every active local Media type in database order."""
         return list(self._require_db().get_distinct_media_types())
 
+    def research_source_metadata(self, media_ids: tuple[str, ...]) -> dict[str, dict[str, Any]]:
+        """Project a Research Sources page without loading full Reader detail."""
+        return self._require_db().research_source_metadata(media_ids)
+
     def get_media_detail(
         self,
         media_id: Any,
