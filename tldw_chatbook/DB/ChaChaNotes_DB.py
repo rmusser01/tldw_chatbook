@@ -12401,6 +12401,16 @@ DELETE FROM keywords
             "total": total,
         }
 
+    def count_active_conversations(self) -> int:
+        """Count conversations visible across all Library scopes and clients."""
+        where, params = self._conversation_search_filter(
+            None, scope_type=CONVERSATION_SCOPE_ALL
+        )
+        cursor = self.execute_query(
+            f"SELECT COUNT(*) FROM conversations WHERE {where}", tuple(params)
+        )
+        return int(cursor.fetchone()[0])
+
     def get_all_conversation_ids(self) -> List[str]:
         """Return every non-deleted conversation the Library lists (no page cap).
 

@@ -7086,6 +7086,19 @@ class MediaDatabase:
             # Wrap unexpected errors in DatabaseError
             raise DatabaseError(f"Unexpected error during pagination: {e}") from e
 
+    @staticmethod
+    def _active_media_export_filter(media_type: Optional[str]) -> tuple[str, tuple]:
+        predicate = "deleted = 0 AND is_trash = 0"
+        if media_type is None:
+            return predicate, ()
+        return predicate + " AND type = ?", (media_type,)
+
+    def count_active_media(self, media_type: Optional[str] = None) -> int:
+        """Count the active, optionally type-filtered rows eligible for export."""
+        predicate, params = self._active_media_export_filter(media_type)
+        cursor = self.execute_query(f"SELECT COUNT(*) FROM Media WHERE {predicate}", params)
+        return int(cursor.fetchone()[0])
+
     def get_all_active_media_ids(self, media_type: Optional[str] = None) -> List[int]:
         """
         Fetches every active media item id (no page cap), optionally filtered by type.
@@ -7111,12 +7124,8 @@ class MediaDatabase:
         Raises:
             DatabaseError: If a database query fails.
         """
-        query = "SELECT id FROM Media WHERE deleted = 0 AND is_trash = 0"
-        params: List[Any] = []
-        if media_type is not None:
-            query += " AND type = ?"
-            params.append(media_type)
-        query += " ORDER BY id ASC"
+        predicate, params = self._active_media_export_filter(media_type)
+        query = f"SELECT id FROM Media WHERE {predicate} ORDER BY id ASC"
 
         try:
             cursor = self.execute_query(query, tuple(params))
