@@ -42,8 +42,8 @@ def extract_article_for_ingest(
         url: The http(s) URL to fetch. Expected to be syntactically validated
             by the caller (the UI ``validate_url`` gate); a malformed or
             unsupported URL still fails permanently here.
-        options: Ingest options. ``title`` and ``author`` are used as
-            fallbacks when the page supplies none.
+        options: Ingest options. A ``title``/``author`` the user entered wins
+            over the page's own.
         url_provenance: (TASK-20973) How this process came to hold ``url``.
             Only ``UrlProvenance.USER_ENTERED`` lets the URL vouch for its
             own (possibly private) origin; ``None`` means ``UNKNOWN`` and
@@ -134,6 +134,7 @@ def extract_article_for_ingest(
             ) from exc
         raise  # retryable transport error
 
+    from .document_titles import UNKNOWN_AUTHOR, entered, meaningful
     from .html_article_text import ArticleExtractorMissing, extract_html_article
 
     # TASK-34000.33 (L-21): the same extraction a local .html import uses --
@@ -156,8 +157,20 @@ def extract_article_for_ingest(
 
     return {
         "content": content,
-        "title": (article.page_title or options.get("title") or url),
-        "author": (article.author or options.get("author") or "Unknown"),
+        # TASK-34000.33 (L-20): what the user typed always wins; then the
+        # page's own title (trafilatura's, site suffix removed, else
+        # <title>/og:title/first h1); the URL last.
+        "title": (
+            entered(options.get("title"))
+            or meaningful(article.page_title)
+            or meaningful(article.title)
+            or url
+        ),
+        "author": (
+            entered(options.get("author"))
+            or meaningful(article.author)
+            or UNKNOWN_AUTHOR
+        ),
         "keywords": [],
         "chunks": [],
         "analysis": "",
