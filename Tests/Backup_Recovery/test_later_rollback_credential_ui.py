@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -90,6 +91,12 @@ async def until(done, what, idle=60.0):
         if now - still > idle:
             raise AssertionError(f"{what}: no progress for {idle:.0f}s")
 
+# Any awaitable, bounded the same way (TASK-43745 review).
+async def awaited(awaitable, what):
+    task = asyncio.ensure_future(awaitable)
+    await until(task.done, what)
+    return await task
+
 # recovery_service.wait without a wall-clock budget (TASK-43745).
 async def settled(app, operation_id, what):
     def done():
@@ -142,7 +149,7 @@ async def main():
         finally:
             release.set()
             later_rollback.preview_rollback=original_preview
-        await screen.workers.wait_for_complete()
+        await awaited(screen.workers.wait_for_complete(), "stale preview discard")
         assert screen._rollback_plan is None and screen.query_one('#backup-later-start',Button).disabled
         assert not screen._later_review_codes_seen
         retain('stale_native_preview_discarded')
@@ -171,9 +178,7 @@ async def main():
         screen.query_one("#backup-later-start", Button).focus()
         await pilot.press("enter")
         await pilot.pause()
-        starting = asyncio.gather(*(worker.wait() for worker in list(app.workers) if worker.group == "backup-later-start"))
-        await until(starting.done, "later start worker")
-        await starting
+        await awaited(asyncio.gather(*(worker.wait() for worker in list(app.workers) if worker.group == "backup-later-start")), "later start worker")
         current = app.recovery_service.current()
         assert current["kind"] == "later_rollback" and current["operation_id"] != previous_operation, dict(current)
         state = await settled(app, current["operation_id"], "first later rollback")
@@ -239,7 +244,7 @@ async def main():
         retain('later_rollback_complete',state=state['state'],result=dict(state['result']))
         assert state['state']=='succeeded' and state['result']['restoration_validated'],dict(state)
         retain('later_copy_catalog_begin')
-        copies=await asyncio.to_thread(app.recovery_service.recovery_copies)
+        copies=await awaited(asyncio.to_thread(app.recovery_service.recovery_copies), "recovery copy catalog")
         retain('later_copy_catalog_complete')
         assert any(row.operation_id==state['result']['journal_operation_id'] and row.status=='verified' for row in copies)
         assert any(row.operation_id==operation and row.status=='verified' for row in copies)
@@ -280,12 +285,18 @@ assert not blocked_attempts(), blocked_attempts()
 """
 
 
-# Bound the serial seed (110s), replacement (150s), and later child (300s),
-# including setup. Windows retains the native runner's existing 2400s bound.
-@pytest.mark.timeout(2400 if sys.platform == "win32" else 600)
+# Bounds the serial seed (110s) and replacement (150s), which keep their own
+# budgets, and the later child, which has none of its own (TASK-43745): it
+# fails a hang itself, and the parent stops it 30s before this limit.
+# Windows retains the native runner's existing 2400s bound.
+_LIMIT = 2400 if sys.platform == "win32" else 600
+
+
+@pytest.mark.timeout(_LIMIT)
 def test_f9_later_rollback_requires_explicit_credential_review(
     tmp_path, native_package, *, default_profile=False
 ):
+    started = time.monotonic()
     _earn_replacement(tmp_path, native_package, default_profile=default_profile)
     selector = (
         tmp_path / "home" / ".config" / "tldw_cli" / "config.toml"
@@ -316,10 +327,15 @@ def test_f9_later_rollback_requires_explicit_credential_review(
                 stderr=output,
             )
             # Four native reviews, two execution attempts, Abort, and readback
-            # (Linux measured 189s). TASK-43745: the child fails only once its
-            # tree uses no CPU for 60s (a hang), within the test's own limit.
+            # (Linux measured 189s). TASK-43745: the child's own waits fail a
+            # hang (no CPU progress for 60s). The parent's idle kill seldom
+            # fires, because the child's observer threads wake every 10s, so
+            # its bound is what is left of the test's limit less 30s: a stuck
+            # child then fails with its log, not pytest-timeout's dump.
             returncode = _wait_while_busy(
-                process, idle=60, timeout=2400 if sys.platform == "win32" else 600
+                process,
+                idle=60,
+                timeout=max(1.0, _LIMIT - 30 - (time.monotonic() - started)),
             )
     except BaseException as error:
         record_failure(tmp_path / "later-parent-failure.json.log", error=error)

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - '@claude'
 created_date: '2026-11-30 23:42'
-updated_date: '2026-12-03 17:17'
+updated_date: '2026-12-03 19:57'
 labels:
 - follow-up
 - backup
@@ -54,3 +54,14 @@ Round 31 (ci stream). **AC#1 done; AC#2 left open: the highest load reached was 
 - The earlier F9 replacement children this node runs first (`Tests/Backup_Recovery/test_f9_replacement_workflow.py`, shared with other tests) keep their own budgets; the task names this file's child and parent only.
 
 File: `Tests/Backup_Recovery/test_later_rollback_credential_ui.py`.
+
+**Review round 1 (2026-12-03).**
+- **Two awaits had no bound left.** `await screen.workers.wait_for_complete()` (the stale-preview discard) and `asyncio.to_thread(app.recovery_service.recovery_copies)` (the copy catalog) waited unbounded once the child's own 300 s limit was gone. The start-worker `gather` joins them in one helper, `awaited(awaitable, what)`, which runs `until()` on the task.
+- **The parent's limits never fired, and two comments were wrong.** `timeout=600` equalled the test's own `@pytest.mark.timeout(600)`, which also covers `_earn_replacement`. The idle kill seldom fires, because the child's `observe_threads(..., interval=10)` wakes every 10 s. The parent now bounds the child at what is left of the test's limit less 30 s (`_LIMIT - 30 - elapsed`), so a stuck child fails with its log, not pytest-timeout's dump. The two comments now say this.
+- **Self-check of `awaited`** (exec'd from the child script, idle=3): a hung `to_thread(time.sleep, 6)` raised "blocked read: no progress for 3s" after 3.0 s; a thread burning CPU for 5 s returned normally.
+- **Runs** with the job's flags:
+  - the node passed in 375.5 s at load 22-26;
+  - two earlier attempts, a normal run and a forced 90 s hang in the catalog read, at load 27-41, failed before the later child ran. They failed in `_earn_replacement`'s fresh driver (`Tests/Backup_Recovery/test_f9_replacement_workflow.py`), at its fixed 55 s `asyncio.timeout` after `FRESH_REPLACEMENT_REVIEWED`. That shared replacement workflow keeps its own fixed budgets; this task names this file's child and parent only, so they are a proposed follow-up.
+- **Forced hang, real node** (load 12-16, the replacement stage passing this time): a 90 s blocked catalog read (temporary edit, restored) failed the child with "recovery copy catalog: no progress for 60s" (call 467 s, under the parent's bound).
+- AC#2 stays open.
+
