@@ -423,14 +423,14 @@ def test_writing_modules_package_exports_preserve_existing_and_add_assistant() -
 
 
 @pytest.mark.asyncio
-async def test_gateway_backend_mid_stream_failure_retries_and_deduplicates_prefix() -> None:
+async def test_gateway_backend_mid_stream_failure_surfaces_without_splicing_retry() -> None:
     config = {
         "chat_defaults": {"provider": "openai", "model": "gpt-4o-mini"},
         "api_settings": {"openai": {"api_key": "sk-test-valid-key-123456"}},
     }
     gateway = _FakeGateway(
         stream_chunks=["Hello ", "dropped"],
-        non_stream_chunks=["Hello world."],
+        non_stream_chunks=["Completely different phrasing."],
         fail_after_first_chunk=True,
     )
     backend = GatewayWritingAssistantBackend(
@@ -438,11 +438,125 @@ async def test_gateway_backend_mid_stream_failure_retries_and_deduplicates_prefi
         gateway=gateway,
         environ={},
     )
-    req = WritingAssistantRequest("Continue", _sample_context(), ())
+    ctrl = WritingAssistantController(backend)
+    ctx = _sample_context()
+
+    received: list[str] = []
+    with pytest.raises(RuntimeError, match="Mid-stream disconnect"):
+        async for chunk in ctrl.stream_turn(ctx, "Continue"):
+            received.append(chunk)
+
+    assert received == ["Hello "]
+    assert len(gateway.stream_calls) == 1
+    assert ctrl.get_thread("local", "s1") == []
+
+
+@pytest.mark.asyncio
+async def test_gateway_backend_honors_llamacpp_config_and_env_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("TLDW_CONSOLE_LLAMA_CPP_BASE_URL", raising=False)
+    config = {
+        "chat_defaults": {"provider": "llama_cpp"},
+        "api_settings": {"llama_cpp": {"base_url": "http://127.0.0.1:9099"}},
+        "console": {"llama_cpp_base_url_override": "http://127.0.0.1:18080"},
+    }
+    gateway = _FakeGateway(stream_chunks=["Local reply."])
+    backend = GatewayWritingAssistantBackend(
+        config_provider=lambda: config,
+        gateway=gateway,
+        environ={},
+    )
+    req = WritingAssistantRequest("Critique", _sample_context(), ())
     chunks = [chunk async for chunk in backend.stream_reply(req)]
-    assert "".join(chunks) == "Hello world."
-    assert len(gateway.stream_calls) == 2
-    assert gateway.stream_calls[1]["streaming"] is False
+    assert chunks == ["Local reply."]
+    assert gateway.resolved_selections[0].base_url == "http://127.0.0.1:18080"
+
+    monkeypatch.setenv("TLDW_CONSOLE_LLAMA_CPP_BASE_URL", "http://127.0.0.1:19090")
+    chunks_env = [chunk async for chunk in backend.stream_reply(req)]
+    assert chunks_env == ["Local reply."]
+    assert gateway.resolved_selections[1].base_url == "http://127.0.0.1:19090"
+
+
+@pytest.mark.asyncio
+async def test_gateway_backend_logs_error_type_without_secrets_or_prose() -> None:
+    from loguru import logger as loguru_logger
+
+    captured: list[tuple[str, dict[str, Any], Any]] = []
+    sink_id = loguru_logger.add(
+        lambda message: captured.append(
+            (str(message), dict(message.record["extra"]), message.record["exception"])
+        ),
+        level="WARNING",
+    )
+    try:
+        # 1. resolve_provider_label exception path must not log secrets or tracebacks.
+        def _broken_config() -> dict[str, Any]:
+            raise ValueError("secret leak sk-label-secret-999")
+
+        broken_backend = GatewayWritingAssistantBackend(
+            config_provider=_broken_config,
+            environ={},
+        )
+        label, reason = broken_backend.resolve_provider_label()
+        assert label == "Unconfigured"
+        assert reason is not None
+
+        # 2. stream_reply pre-emission fallback warning must not log secrets, raw
+        # error body, manuscript prose, or traceback frames.
+        config = {
+            "chat_defaults": {"provider": "openai", "model": "gpt-4o-mini"},
+            "api_settings": {"openai": {"api_key": "sk-test-secret-api-key-777"}},
+        }
+
+        class _LeakyErrorGateway(_FakeGateway):
+            async def stream_chat(
+                self,
+                resolution: _FakeResolution,
+                messages: list[dict[str, str]],
+                *,
+                route: Any = None,
+            ):
+                if resolution.streaming:
+                    raise RuntimeError("raw provider body sk-raw-error-secret-888")
+                yield "Recovered."
+
+        gateway = _LeakyErrorGateway()
+        backend = GatewayWritingAssistantBackend(
+            config_provider=lambda: config,
+            gateway=gateway,
+            environ={},
+        )
+        ctx = _sample_context(scene_markdown="PRIVATE_MANUSCRIPT_SENTINEL prose.")
+        chunks = [
+            chunk
+            async for chunk in backend.stream_reply(
+                WritingAssistantRequest("PRIVATE_PROMPT_SENTINEL", ctx, ())
+            )
+        ]
+        assert chunks == ["Recovered."]
+    finally:
+        loguru_logger.remove(sink_id)
+
+    writing_records = [
+        (rendered, extra, exc)
+        for rendered, extra, exc in captured
+        if extra.get("module") == "WritingAssistantController"
+    ]
+    assert len(writing_records) >= 2
+    error_types = {extra.get("error_type") for _rendered, extra, _exc in writing_records}
+    assert {"ValueError", "RuntimeError"}.issubset(error_types)
+    for rendered, _extra, exc in writing_records:
+        assert exc is None
+        assert "Traceback" not in rendered
+        for forbidden in (
+            "sk-label-secret-999",
+            "sk-test-secret-api-key-777",
+            "sk-raw-error-secret-888",
+            "PRIVATE_MANUSCRIPT_SENTINEL",
+            "PRIVATE_PROMPT_SENTINEL",
+        ):
+            assert forbidden not in rendered
 
 
 @pytest.mark.asyncio

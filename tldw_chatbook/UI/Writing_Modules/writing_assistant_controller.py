@@ -24,7 +24,7 @@ from ...Chat.console_chat_models import (
     ConsoleWorkspaceContext,
 )
 from ...Chat.console_provider_gateway import ConsoleProviderGateway
-from ...Chat.console_session_settings import build_default_console_session_settings
+from ...Chat.console_session_settings import default_console_session_settings
 from ...Chat.provider_catalog import provider_display_name
 from ...Chat.provider_readiness import get_provider_readiness
 
@@ -270,7 +270,7 @@ class GatewayWritingAssistantBackend:
         provider = str(defaults.get("provider") or "").strip()
         explicit_model = str(defaults.get("model") or "").strip() or None
 
-        settings = build_default_console_session_settings(
+        settings = default_console_session_settings(
             config,
             provider=provider,
             model=explicit_model,
@@ -311,8 +311,8 @@ class GatewayWritingAssistantBackend:
                 return (label, None)
             reason = (readiness.user_message or "").strip() or _UNCONFIGURED_BLOCK_REASON
             return (label, reason)
-        except Exception:
-            logger.opt(exception=True).warning(
+        except Exception as exc:
+            logger.bind(error_type=type(exc).__name__).warning(
                 "Could not resolve writing assistant provider label."
             )
             return ("Unconfigured", _UNCONFIGURED_BLOCK_REASON)
@@ -339,8 +339,8 @@ class GatewayWritingAssistantBackend:
         if callable(aclose):
             try:
                 await aclose()
-            except Exception:
-                logger.opt(exception=True).warning(
+            except Exception as exc:
+                logger.bind(error_type=type(exc).__name__).warning(
                     "Could not close writing assistant provider gateway."
                 )
 
@@ -372,7 +372,9 @@ class GatewayWritingAssistantBackend:
         """Resolve the configured provider and stream reply chunks.
 
         Retries once with ``streaming=False`` if the initial streaming attempt
-        raises before completion and the request was not cancelled.
+        raises before yielding any text and the request was not cancelled.
+        Mid-stream errors after partial emission propagate directly rather than
+        splicing a fresh non-streamed generation onto an interrupted fragment.
 
         Args:
             request: Prompt, scene context, and thread history.
@@ -405,22 +407,23 @@ class GatewayWritingAssistantBackend:
                 getattr(resolution, "visible_copy", None) or _UNCONFIGURED_BLOCK_REASON
             )
 
-        emitted: list[str] = []
+        emitted_any = False
         try:
             async for chunk in self._consume_gateway_stream(
                 gateway, resolution, messages, run_id
             ):
-                emitted.append(chunk)
+                emitted_any = True
                 yield chunk
             return
-        except Exception:
-            if self._generation != run_id or not selection.streaming:
+        except Exception as exc:
+            if self._generation != run_id or not selection.streaming or emitted_any:
                 raise
             logger.bind(
                 provider=selection.provider,
                 model=selection.explicit_model or selection.configured_model or "",
                 attempt="streaming",
-            ).opt(exception=True).warning(
+                error_type=type(exc).__name__,
+            ).warning(
                 "Writing assistant streaming failed; retrying without streaming."
             )
 
@@ -434,18 +437,9 @@ class GatewayWritingAssistantBackend:
                 or _UNCONFIGURED_BLOCK_REASON
             )
 
-        already_emitted = "".join(emitted)
         async for chunk in self._consume_gateway_stream(
             gateway, retry_resolution, messages, run_id
         ):
-            if already_emitted:
-                if chunk.startswith(already_emitted):
-                    chunk = chunk[len(already_emitted) :]
-                    already_emitted = ""
-                else:
-                    already_emitted = ""
-                if not chunk:
-                    continue
             yield chunk
 
 
