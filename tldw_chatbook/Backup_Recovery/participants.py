@@ -524,18 +524,6 @@ def core_getter(function):
 
 
 # Private aliases for importers not yet migrated (TASK-36948.2). Remove once none remain.
-_retire_current_thread_caches = retire_current_thread_caches
-_close_settled_core_cache = close_settled_core_cache
 _repository_participant = repository_participant
-_core_access = core_access
 _core_operation = core_operation
-_core_transaction = core_transaction
-_core_closing = core_closing
 _register_core_connection = register_core_connection
-_retired_core_connections = retired_core_connections
-_core_cached_connection = core_cached_connection
-_core_getter = core_getter
-
-
-# Private aliases for importers not yet migrated (TASK-36948.2). Remove once none remain.
-_repository_types = repository_types

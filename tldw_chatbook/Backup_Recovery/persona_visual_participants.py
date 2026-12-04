@@ -834,7 +834,3 @@ def _check_producer(frame):
                     return module_name, name
                 function = getattr(function, "__wrapped__", None)
     raise bootstrap.RecoveryRequired("persona_visual_producer_not_installed")
-
-
-_identity = path_identity
-_shape = value_shape

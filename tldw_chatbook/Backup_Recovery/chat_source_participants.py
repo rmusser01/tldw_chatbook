@@ -502,7 +502,3 @@ def sidecar_descriptor(source):
             yield descriptor
         finally:
             raw.close_descriptor(state, descriptor)
-
-
-_sidecar_identity = sidecar_identity
-_validate = validate
